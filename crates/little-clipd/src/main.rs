@@ -865,24 +865,6 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                 version: 1,
                 base64_images: true,
             },
-            Ok(IpcRequest::Drives(request)) => {
-                if let Some(service) = &ctx.drives {
-                    let service = service.clone();
-                    match tokio::task::spawn_blocking(move || service.request(request)).await {
-                        Ok(Ok(reply)) => IpcResponse::Drives(reply),
-                        Ok(Err(error)) => IpcResponse::Error {
-                            error: error.to_string(),
-                        },
-                        Err(error) => IpcResponse::Error {
-                            error: error.to_string(),
-                        },
-                    }
-                } else {
-                    IpcResponse::Error {
-                        error: "Drive services are unavailable; check daemon logs".into(),
-                    }
-                }
-            }
             Ok(IpcRequest::Drives(request)) => drive_reply(ctx.drives.as_ref(), request).await,
             Ok(IpcRequest::GetState) => {
                 info!("Processing GetState...");
