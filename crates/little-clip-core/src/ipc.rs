@@ -18,6 +18,8 @@ pub const MAX_IPC_REQUEST_BYTES: usize = 1024 * 1024;
 pub enum IpcRequest {
     /// Read-only feature negotiation before a client sends a new wire format.
     GetCapabilities,
+    /// Controls retained portable storage operations.
+    Drives(crate::drives::DriveRequest),
     /// Queries the complete `SlotManager` state.
     GetState,
     /// Queries lightweight slot cards for polling; use `GetSlotItem` for changed item details.
@@ -155,6 +157,8 @@ fn default_left_hand() -> HandSide {
 pub enum IpcResponse {
     /// Version and optional features of this connection.
     Capabilities { version: u32, base64_images: bool },
+    /// Acknowledges a portable storage operation or supplies a status page.
+    Drives(crate::drives::DriveReply),
     /// Identity-scoped acknowledgement or terminal route observation.
     ClipboardRoute {
         request_id: uuid::Uuid,

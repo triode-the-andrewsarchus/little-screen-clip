@@ -107,6 +107,8 @@ struct DisplayLock {
 
 /// Shared runtime state across daemon IPC handlers, background workers, and display pipelines.
 pub struct DaemonContext {
+    /// Retained portable storage owner, independent from desktop clients.
+    drives: Option<clip_drives::Service>,
     /// Active application configuration.
     pub config: RwLock<little_clip_core::AppConfig>,
     // Serialize disk operations and publication without locking out config readers.
@@ -467,6 +469,16 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let mut manager = SlotManager::default();
     manager.apply_config(&config.slots);
     let ctx = Arc::new(DaemonContext {
+        drives: match clip_drives::Service::start(
+            config.drives.clone(),
+            clip_drives::state_directory(),
+        ) {
+            Ok(service) => Some(service),
+            Err(error) => {
+                warn!("Drive services unavailable: {error}");
+                None
+            }
+        },
         config: RwLock::new(config.clone()),
         config_update: Default::default(),
         previews: Mutex::default(),
@@ -833,6 +845,24 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                 version: 1,
                 base64_images: true,
             },
+            Ok(IpcRequest::Drives(request)) => {
+                if let Some(service) = &ctx.drives {
+                    let service = service.clone();
+                    match tokio::task::spawn_blocking(move || service.request(request)).await {
+                        Ok(Ok(reply)) => IpcResponse::Drives(reply),
+                        Ok(Err(error)) => IpcResponse::Error {
+                            error: error.to_string(),
+                        },
+                        Err(error) => IpcResponse::Error {
+                            error: error.to_string(),
+                        },
+                    }
+                } else {
+                    IpcResponse::Error {
+                        error: "Drive services are unavailable; check daemon logs".into(),
+                    }
+                }
+            }
             Ok(IpcRequest::GetState) => {
                 info!("Processing GetState...");
                 let mgr = ctx.manager.read().await;
@@ -1765,6 +1795,7 @@ mod tests {
         // An isolated handler: no daemon startup, USB thread, capture thread,
         // external clipboard process or user's socket is involved.
         Arc::new(DaemonContext {
+            drives: None,
             config: RwLock::new(config.clone()),
             config_update: Default::default(),
             previews: Mutex::default(),
