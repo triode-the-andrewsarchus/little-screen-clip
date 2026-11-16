@@ -62,11 +62,20 @@ impl FileManager {
             }
         }
 
-        if !self.mounts.entries.is_empty() {
+        let virtual_rows = self.drives.status.ram.len()
+            + self
+                .drives
+                .status
+                .catalogs
+                .iter()
+                .map(|c| &c.drive)
+                .collect::<std::collections::HashSet<_>>()
+                .len();
+        if !self.mounts.entries.is_empty() || virtual_rows > 0 {
             let available_height = ui.available_height();
-            let height = (28.0 + self.mounts.entries.len() as f32 * row)
-                .min(available_height * 0.4)
-                .max(28.0 + row);
+            let height = (44.0 + (self.mounts.entries.len() + virtual_rows) as f32 * row)
+                .min(available_height * 0.5)
+                .max(36.0 + row);
             egui::Panel::bottom("files_mounts")
                 .exact_size(height)
                 .frame(egui::Frame::NONE)

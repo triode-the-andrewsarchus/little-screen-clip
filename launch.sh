@@ -235,6 +235,7 @@ function build_if_needed() {
     ensure_preview_worker "$DAEMON_BIN" clip-diagram-worker clip-diagrams
     ensure_preview_worker "$DAEMON_BIN" clip-scene-worker little-clip-scene
     ensure_preview_worker "$WORKBENCH_BIN" clip-scene-worker little-clip-scene
+    ensure_drive_helper "$DAEMON_BIN"
     ensure_media_worker "$DAEMON_BIN"
     ensure_media_worker "$WORKBENCH_BIN"
 }
@@ -250,6 +251,21 @@ function ensure_preview_worker() {
         flags+=(--release)
     fi
     python3 "$SCRIPT_DIR/scripts/cargo_cache.py" build "${flags[@]}" -p "$3" --bin "$2"
+}
+
+function ensure_drive_helper() {
+    local profile_dir
+    profile_dir=$(dirname "$1")
+    if [ -n "${LITTLE_CLIP_DRIVE_MOUNT_HELPER:-}" ] || [ -x "$profile_dir/clip-drive-mount" ]; then
+        return 0
+    fi
+    local profile
+    profile=$(basename "$profile_dir")
+    if [ "$profile" = "debug" ]; then
+        cargo build -p clip-drives --bin clip-drive-mount
+    else
+        cargo build --release -p clip-drives --bin clip-drive-mount
+    fi
 }
 
 function ensure_media_worker() {
@@ -403,6 +419,7 @@ function run_file_manager() {
         python3 "$SCRIPT_DIR/scripts/cargo_cache.py" build --release -p clip-file-manager -p clip-media-worker
         file_manager_bin="$WORKSPACE_TARGET_DIR/release/clip-file-manager"
     fi
+    ensure_drive_helper "$file_manager_bin"
     ensure_media_worker "$file_manager_bin"
     ensure_sigrok_decoder "$(dirname "$file_manager_bin")"
     "$file_manager_bin" "$@"

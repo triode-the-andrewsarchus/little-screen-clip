@@ -121,6 +121,7 @@ impl FileManager {
                 );
             }
         });
+        self.drive_windows(ui.ctx());
         self.naming_ui(ui.ctx(), palette);
         self.transfer_windows(ui.ctx(), palette);
         self.search_settings_ui(ui.ctx(), palette);
@@ -319,7 +320,8 @@ impl FileManager {
     }
 
     pub(super) fn browser_modal(&self) -> bool {
-        self.edits.dialog.is_some()
+        self.drives.modal()
+            || self.edits.dialog.is_some()
             || self.transfers_modal()
             || self.search.preferences.open
             || self.large_video_copy.is_some()
@@ -968,6 +970,9 @@ impl FileManager {
 
     fn apply_list_actions(&mut self, actions: ListActions) {
         self.engineering_selection = actions.engineering_selection.or(self.engineering_selection);
+        if let Some(path) = &actions.drive_policy {
+            self.open_folder_drive_policy(path);
+        }
         if actions.selection.is_some() || actions.clear {
             self.type_navigation.clear();
         }
@@ -1935,12 +1940,21 @@ struct ListActions {
     can_compare: bool,
     engineering_selection: Option<super::EngineeringAction>,
     analyze_selection: bool,
+    drive_policy: Option<PathBuf>,
+    drive_roots: Vec<PathBuf>,
 }
 
 impl ListActions {
     fn for_browser(browser: &FileManager) -> Self {
         Self {
             analyze_selection: browser.can_analyze_selection(),
+            drive_roots: browser
+                .drives
+                .status
+                .drives
+                .iter()
+                .filter_map(|d| d.mount.clone())
+                .collect(),
             search_results: browser.search.has_result_sources(),
             metadata_only: browser.search.has_offline_results(),
             context: browser.search_preview_context(),
@@ -2174,6 +2188,16 @@ impl ListActions {
                 ui.close();
             }
 
+            if entry.directory
+                && self
+                    .drive_roots
+                    .iter()
+                    .any(|root| entry.path.starts_with(root))
+                && ui.button("Catalog / indexing policy…").clicked()
+            {
+                self.drive_policy = Some(entry.path.clone());
+                ui.close_menu();
+            }
             self.video_audio_menu(ui, entry);
             self.raw_iq_menu(ui, entry);
 

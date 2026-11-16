@@ -805,6 +805,26 @@ async fn reload_config(ctx: &Arc<DaemonContext>) -> IpcResponse {
     }
 }
 
+async fn drive_reply(
+    service: Option<&clip_drives::Service>,
+    request: little_clip_core::drives::DriveRequest,
+) -> IpcResponse {
+    let Some(service) = service.cloned() else {
+        return IpcResponse::Error {
+            error: "Drive services are unavailable; check daemon logs".into(),
+        };
+    };
+    match tokio::task::spawn_blocking(move || service.request(request)).await {
+        Ok(Ok(reply)) => IpcResponse::Drives(reply),
+        Ok(Err(error)) => IpcResponse::Error {
+            error: error.to_string(),
+        },
+        Err(error) => IpcResponse::Error {
+            error: error.to_string(),
+        },
+    }
+}
+
 async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
     info!("Client connected to IPC socket");
     let (reader, mut writer) = stream.into_split();
@@ -863,6 +883,7 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                     }
                 }
             }
+            Ok(IpcRequest::Drives(request)) => drive_reply(ctx.drives.as_ref(), request).await,
             Ok(IpcRequest::GetState) => {
                 info!("Processing GetState...");
                 let mgr = ctx.manager.read().await;
