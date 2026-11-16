@@ -26,6 +26,7 @@ members = [
     "crates/clip-constellation",
     "crates/clip-geography",
     "crates/clip-system",
+    "crates/clip-drives",
     "crates/clip-file-manager",
     "crates/clip-file-formats",
     "crates/clipctl",
