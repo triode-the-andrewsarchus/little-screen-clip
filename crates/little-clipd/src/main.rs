@@ -546,6 +546,10 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
 
     server::serve(listener, Arc::clone(&ctx), terminate, interrupt).await;
     workers.shutdown().await;
+    if let Some(service) = ctx.drives.clone() {
+        info!("Draining accepted drive operations and RAM filesystems...");
+        tokio::task::spawn_blocking(move || service.shutdown()).await??;
+    }
     drop(ctx);
     drop(_capture_worker);
     // Allow the display owner to release the interface after its last send.
