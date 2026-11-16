@@ -47,6 +47,9 @@ pub struct Entry {
     pub modified_time: Option<std::time::SystemTime>,
     pub created_time: Option<std::time::SystemTime>,
     pub warning: Option<String>,
+    /// A disclosed catalog boundary; absent on ordinary or unrecognized sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_status: Option<crate::catalog_metadata::CatalogEntryStatus>,
     pub revision: u64,
     pub identity: Option<Identity>,
 }
@@ -191,7 +194,7 @@ pub struct Directory {
 /// Returns cancellation, directory I/O or observed replacement/mount changes.
 pub fn read_directory(path: &Path, cancelled: &AtomicBool) -> Result<Directory, String> {
     let path = path.canonicalize().map_err(|error| error.to_string())?;
-    let reader = std::fs::read_dir(&path).map_err(|error| error.to_string())?;
+    let reader = std::fs::read_dir(&path).map_err(|error| directory_read_error(&path, error))?;
     collect_directory(path, reader, cancelled, usize::MAX, None)
 }
 
@@ -210,7 +213,7 @@ pub fn read_pinned_directory(
 ) -> Result<Directory, String> {
     use std::os::fd::AsRawFd;
     let held = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
-    let reader = std::fs::read_dir(&held).map_err(|error| error.to_string())?;
+    let reader = std::fs::read_dir(&held).map_err(|error| directory_read_error(&held, error))?;
     collect_directory(path.into(), reader, cancelled, limit, Some(&held))
 }
 
@@ -221,6 +224,7 @@ fn collect_directory(
     limit: usize,
     held: Option<&Path>,
 ) -> Result<Directory, String> {
+    let catalog = crate::catalog_metadata::CatalogMount::detect(held.unwrap_or(&path));
     let object = std::fs::metadata(held.unwrap_or(&path))
         .ok()
         .map(|metadata| (metadata.dev(), metadata.ino()));
@@ -239,9 +243,15 @@ fn collect_directory(
         }
         match child {
             Ok(child) => {
-                let mut entry = read_entry(child, held.is_none());
-                if held.is_none() && entry.regular_file {
+                let mut entry = read_entry(child, held.is_none() && catalog.is_none());
+                if held.is_none() && catalog.is_none() && entry.regular_file {
                     entry.recognized_format = format_hint(&entry.path, cancelled);
+                }
+                if entry.directory
+                    && let Some(status) = catalog.as_ref().and_then(|view| view.status(&entry.path))
+                {
+                    entry.size = status.label().into();
+                    entry.catalog_status = Some(status);
                 }
                 if let Some(held) = held {
                     entry.path =
@@ -315,6 +325,19 @@ fn format_hint(path: &Path, cancelled: &AtomicBool) -> Option<FormatHint> {
     })
 }
 
+fn directory_read_error(path: &Path, error: std::io::Error) -> String {
+    if let Some(status) =
+        crate::catalog_metadata::CatalogMount::detect(path).and_then(|view| view.status(path))
+    {
+        format!(
+            "{}: this folder's contents were excluded from the saved catalog",
+            status.label()
+        )
+    } else {
+        error.to_string()
+    }
+}
+
 /// Observes an entry, optionally probing content hints on the listing worker.
 ///
 /// Protected/nonregular sources never enter that payload probe. Failed metadata
@@ -380,6 +403,7 @@ pub fn read_entry(child: std::fs::DirEntry, inspect_content_hints: bool) -> Entr
         modified_time: modified,
         created_time: metadata.as_ref().ok().and_then(|data| data.created().ok()),
         warning,
+        catalog_status: None,
     }
 }
 
