@@ -767,6 +767,7 @@ async fn reload_config(ctx: &Arc<DaemonContext>) -> IpcResponse {
         }
     };
     let new_audio_config = new_config.audio.clone();
+    let drive_reload = drive_reply(ctx.drives.as_ref(), little_clip_core::drives::DriveRequest::Configure { config: new_config.drives.clone() }, None).await;
     *ctx.config.write().await = new_config.clone();
     ctx.manager.write().await.apply_config(&new_config.slots);
     match ctx.rolling_capture_config.write() {
@@ -804,9 +805,7 @@ async fn reload_config(ctx: &Arc<DaemonContext>) -> IpcResponse {
         }
     }
     ctx.refresh_display().await;
-    IpcResponse::Success {
-        message: "Configuration reloaded and applied".to_string(),
-    }
+    reload_reply(drive_reload, ctx.drives.is_some())
 }
 
 async fn drive_reply(
@@ -831,6 +830,25 @@ async fn drive_reply(
         },
         Err(error) => IpcResponse::Error {
             error: error.to_string(),
+        },
+    }
+}
+
+fn reload_reply(drive_reply: IpcResponse, drive_available: bool) -> IpcResponse {
+    match drive_reply {
+        IpcResponse::Drives(little_clip_core::drives::DriveReply::Accepted(operation)) => {
+            IpcResponse::Success {
+                message: format!("Application configuration applied; drive configuration queued as operation {operation}. Check completion with clipctl drives status."),
+            }
+        }
+        IpcResponse::Error { error } if !drive_available => IpcResponse::Success {
+            message: format!("Application configuration applied; drive configuration was not applied: {error}"),
+        },
+        IpcResponse::Error { error } => IpcResponse::Error {
+            error: format!("Application configuration applied, but drive configuration was not accepted: {error}"),
+        },
+        _ => IpcResponse::Error {
+            error: "Application configuration applied, but the drive service returned an unexpected reload acknowledgement".into(),
         },
     }
 }
@@ -1796,6 +1814,7 @@ pub use little_clip_core::ipc::socket_path as get_socket_path;
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod drive_reload;
 
     #[tokio::test]
     async fn identified_drive_dispatch_reconnects_to_one_retained_operation() {
