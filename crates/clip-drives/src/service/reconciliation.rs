@@ -76,13 +76,15 @@ impl Plan {
         }
         Ok(())
     }
+    /// A partition job can own the receipts for a preflush without issuing a Sync request.
     pub(super) fn run_with_cancel(
         &self,
         db: &Store,
         intent: &Intent,
-        cancel: &AtomicBool,
+        receipt_operation: Option<&str>,
         progress: &mut impl FnMut(u64, u64),
     ) -> Result<String> {
+        let cancel = &intent.cancel;
         cancelled(cancel)?;
         if let Some(save) = &intent.save {
             return save.run(db, cancel, progress);
@@ -108,7 +110,7 @@ impl Plan {
                     paths,
                     cancel,
                     sync::Options {
-                        operation: intent.operation.as_deref(),
+                        operation: receipt_operation,
                         ..Default::default()
                     },
                 )?
@@ -120,7 +122,7 @@ impl Plan {
                     cancel,
                     &mut *progress,
                     sync::Options {
-                        operation: intent.operation.as_deref(),
+                        operation: receipt_operation,
                         reuse: self.cached
                             && self.observed
                             && self.portable.reliable_revision_cache()?
@@ -431,7 +433,7 @@ impl Owner {
             worker.run_with_cancel(
                 &db,
                 &worker_intent,
-                &worker_intent.cancel,
+                worker_intent.operation.as_deref(),
                 &mut |files, bytes| {
                     if let Some(progress) = &mut progress {
                         progress(files, bytes);

@@ -41,6 +41,9 @@ enum Interruption {
     RemoveDuringRecovery,
 }
 
+const PRE_FLUSH_FILE: &str = "a-before-interruption";
+const PRE_FLUSH_BYTES: &[u8] = b"committed by the eject preflush";
+
 #[test]
 #[ignore = "requires vm_usb_writeback.sh, owned virtual USB, tmpfs and packaged RAM helper"]
 fn virtual_usb_removal_retains_ram_and_reconciles_after_return() {
@@ -245,6 +248,12 @@ fn writeback(case: Interruption) {
         fs::read(source.path.join("edit")).unwrap(),
         b"original portable content"
     );
+    if case == Interruption::CancelEject {
+        assert_eq!(
+            fs::read(source.path.join(PRE_FLUSH_FILE)).unwrap(),
+            PRE_FLUSH_BYTES
+        );
+    }
     eprintln!(
         "USB_STAGING_AFTER_RETURN={}",
         source.path.join(&staged).exists()
@@ -338,6 +347,9 @@ fn interrupt(
 ) -> Interrupted {
     let edits = vec![0x6b; 8 * 1024 * 1024];
     source::write_edit(ram, &edits);
+    if case == Interruption::CancelEject {
+        fs::write(ram.path.join(PRE_FLUSH_FILE), PRE_FLUSH_BYTES).unwrap();
+    }
     wait_ram(service, &ram.id, |ram| {
         ram.pending.as_ref().unwrap().paths > 0
     });
@@ -432,12 +444,11 @@ fn interrupt(
         "{}",
         failed.message
     );
-    let completion = if case == Interruption::CancelEject {
-        None
+    if case == Interruption::CancelEject {
+        assert_preflush_receipt(service, ram, &failed);
     } else {
-        Some(SyncCompletion::default())
-    };
-    assert_eq!(failed.sync_completion, completion);
+        assert_eq!(failed.sync_completion, Some(SyncCompletion::default()));
+    }
     let queued_eject = wait_operation(service, &eject, |op| op.finished.is_some());
     let queued_discard = wait_operation(service, &discard, |op| op.finished.is_some());
     let queued_state = if case == Interruption::CancelWrite {
@@ -465,6 +476,43 @@ fn interrupt(
         edits,
         operations,
     }
+}
+
+fn assert_preflush_receipt(service: &Service, ram: &RamSession, operation: &DriveOperation) {
+    let bytes = PRE_FLUSH_BYTES.len() as u64;
+    assert_eq!(
+        operation.sync_completion,
+        Some(SyncCompletion {
+            installed: 1,
+            removed: 0,
+            bytes
+        })
+    );
+    let db = Store::existing(&service.state.join("drives.sqlite"), true).unwrap();
+    let mut statement =
+        db.0.prepare("SELECT pair,path,target,bytes FROM sync_receipts WHERE operation=?1")
+            .unwrap();
+    let receipts = statement
+        .query_map([&operation.id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, u64>(3)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        receipts,
+        [(
+            ram.id.clone(),
+            PRE_FLUSH_FILE.as_bytes().to_vec(),
+            "portable".into(),
+            bytes
+        )]
+    );
 }
 
 fn checkpoint(

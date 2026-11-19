@@ -245,7 +245,9 @@ fn flush_partition(
             writeback: None,
         };
         intent.writeback = plan.writeback_checkpoint(&db, &intent)?;
-        let result = plan.run_with_cancel(&db, &intent, cancel, &mut progress);
+        // Attribute committed writes to the parent job without treating
+        // preflush as an explicit Sync for pair pause/status policy.
+        let result = plan.run_with_cancel(&db, &intent, Some(&operation), &mut progress);
         reconciliation::persist_result(&db, &intent, &result)?;
         result?;
     }

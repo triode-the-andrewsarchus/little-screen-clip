@@ -415,6 +415,7 @@ impl Service {
 }
 fn title(request: &DriveRequest) -> &'static str {
     match request {
+        DriveRequest::Eject { .. } => "Eject drive",
         DriveRequest::MeasureStorage => "Measure local metadata",
         DriveRequest::CopyToRam { .. } => "Copy to RAM",
         DriveRequest::Backup {

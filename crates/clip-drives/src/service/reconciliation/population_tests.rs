@@ -124,8 +124,12 @@ impl Population {
         self.db.get("ram", &self.intent.pair).unwrap().unwrap()
     }
     fn run(&self, progress: &mut impl FnMut(u64, u64)) -> Result<String> {
-        self.plan
-            .run_with_cancel(&self.db, &self.intent, &self.intent.cancel, progress)
+        self.plan.run_with_cancel(
+            &self.db,
+            &self.intent,
+            self.intent.operation.as_deref(),
+            progress,
+        )
     }
     fn after_first_install(&self, edit: impl FnOnce(&Self)) -> Result<String> {
         let mut edit = Some(edit);

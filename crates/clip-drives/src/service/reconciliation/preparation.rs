@@ -250,7 +250,7 @@ mod tests {
         fs::remove_dir(&managed).unwrap();
         std::os::unix::fs::symlink(&plan.portable.path, &managed).unwrap();
         let error = plan
-            .run_with_cancel(&db, &intent, &intent.cancel, &mut |_, _| {})
+            .run_with_cancel(&db, &intent, None, &mut |_, _| {})
             .unwrap_err();
         assert!(error.to_string().contains("managed backups"), "{error}");
         assert!(!plan.portable.path.join("edit").exists());

@@ -464,14 +464,15 @@ impl Root {
         temporary.file.as_file().sync_all()?;
         self.validate()?;
         from.validate()?;
-        if old.is_some() {
-            temporary.file.persist(&destination).map_err(|e| e.error)?;
+        let installed = if old.is_some() {
+            temporary.file.persist(&destination)
         } else {
-            temporary
-                .file
-                .persist_noclobber(&destination)
-                .map_err(|e| e.error)?;
+            temporary.file.persist_noclobber(&destination)
         }
+        .map_err(|error| error.error)?;
+        // FAT can update the file's directory entry during rename. Flush
+        // the installed inode as well as the parent before issuing a receipt.
+        installed.sync_all()?;
         File::open(anchor(&parent))?.sync_all()?;
         Ok(stats.written)
     }
