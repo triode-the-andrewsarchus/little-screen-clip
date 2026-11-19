@@ -439,6 +439,8 @@ fn native_leaf_file_and_symlink_binds_cannot_supply_metadata_or_payloads() {
 #[test]
 #[ignore = "requires the isolated removable-filesystem guest"]
 fn native_union_and_concurrent_edits_keep_both_variants() {
+    use sha2::{Digest, Sha256};
+
     let (_native, fixture, _) = fixture();
     fs::write(fixture.a.join("portable.txt"), b"portable").unwrap();
     fs::write(fixture.b.join("local.txt"), b"local").unwrap();
@@ -461,6 +463,12 @@ fn native_union_and_concurrent_edits_keep_both_variants() {
             .set_times(FileTimes::new().set_modified(observed))
             .unwrap();
     }
+    // Occupy the preferred portable-variant name before this conflict exists.
+    let hash = format!("{:x}", Sha256::digest(b"port"));
+    let key = format!("{:x}", Sha256::digest(hash.as_bytes()));
+    let occupied = PathBuf::from(format!("same.portable-{}.txt", &key[..12]));
+    let user_bytes = b"independent user file occupying the conflict name";
+    fs::write(fixture.a.join(&occupied), user_bytes).unwrap();
     fixture.run().unwrap();
     let conflicts = fixture
         .db
@@ -468,7 +476,9 @@ fn native_union_and_concurrent_edits_keep_both_variants() {
         .unwrap();
     assert_eq!(conflicts.len(), 1);
     assert!(conflicts[0].complete);
+    assert_ne!(conflicts[0].portable, occupied);
     for root in [&fixture.a, &fixture.b] {
+        assert_eq!(fs::read(root.join(&occupied)).unwrap(), user_bytes);
         assert_eq!(
             fs::read(root.join(&conflicts[0].portable)).unwrap(),
             b"port"

@@ -69,9 +69,9 @@ fn matches_variant(
         return Ok(true);
     };
     match entry.kind.as_str() {
-        "file" => {
-            Ok(metadata.is_file() && root.digest(name, entry.size, cancel)? == signature(entry)?)
-        }
+        "file" => Ok(metadata.is_file()
+            && metadata.len() == entry.size
+            && root.digest(name, entry.size, cancel)? == signature(entry)?),
         "symlink" => {
             if !metadata.file_type().is_symlink() {
                 return Ok(false);
