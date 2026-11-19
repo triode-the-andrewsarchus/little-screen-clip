@@ -1,5 +1,7 @@
 //! Complete, resumable preservation of conflicting files and directory trees.
 use super::*;
+mod receipts;
+use receipts::{Copy, Side};
 
 fn variant(path: &Path, side: &str, hash: &str) -> PathBuf {
     let mut name = path.file_stem().unwrap_or_default().to_os_string();
@@ -116,52 +118,64 @@ impl Reconcile<'_> {
         }
         Err("Too many occupied conflict names; existing files retained".into())
     }
-    fn preserve(
+    fn preserve(&self, copy: Copy<'_>, entry: &Entry, tree: Option<&PreservedTree>) -> Result<()> {
+        let to = copy.target.root(self);
+        let name = copy.name;
+        let Some(tree) = tree else {
+            return self.preserve_entry(&copy, copy.origin.root(self), to, entry, name, name);
+        };
+        let target = self.variant_directory(to, &copy)?;
+        for child in scan::Cursor::new(self.db, &tree.scan) {
+            let child = child?;
+            self.preserve_entry(
+                &copy,
+                &tree.root,
+                &target,
+                &child,
+                &child.path,
+                &name.join(&child.path),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn variant_directory(&self, to: &Root, copy: &Copy<'_>) -> Result<Root> {
+        let owner = copy.directory_owner();
+        let recorded = self
+            .db
+            .get::<crate::StorageIdentity>("conflict-owner", &owner)?;
+        if recorded.is_none() && to.metadata(copy.name)?.is_none() {
+            to.ensure_directory(copy.name)?;
+        }
+        let target = to.subtree(copy.name)?;
+        let identity = target.storage_identity()?;
+        match recorded {
+            Some(key) if key != identity => Err("Preserved conflict directory was replaced".into()),
+            Some(_) => Ok(target),
+            None => {
+                self.db.put("conflict-owner", &owner, &identity)?;
+                Ok(target)
+            }
+        }
+    }
+
+    fn preserve_entry(
         &self,
+        copy: &Copy<'_>,
         from: &Root,
         to: &Root,
         entry: &Entry,
         name: &Path,
-        tree: Option<&PreservedTree>,
-        owner: &str,
+        receipt_path: &Path,
     ) -> Result<()> {
-        let db = self.db;
-        let cancel = self.cancel;
-        if let Some(tree) = tree {
-            let recorded = db.get::<crate::StorageIdentity>("conflict-owner", owner)?;
-            if to.metadata(name)?.is_none() {
-                to.ensure_directory(name)?;
-            }
-            let held = to.directory(name, false)?;
-            let target = Root::open(&anchor(&held))?;
-            let identity = target.storage_identity()?;
-            if recorded.as_ref().is_some_and(|key| *key != identity) {
-                return Err("Preserved conflict directory was replaced".into());
-            }
-            if recorded.is_none() {
-                db.put("conflict-owner", owner, &identity)?;
-            }
-            for child in scan::Cursor::new(db, &tree.scan) {
-                let child = child?;
-                if let Some(existing) = scan::observe(&target, &child.path, true, u64::MAX, cancel)?
-                {
-                    if signature(&existing)? != signature(&child)? {
-                        return Err(
-                            "A preserved variant was edited; both originals retained".into()
-                        );
-                    }
-                } else {
-                    self.install(&tree.root, &target, &child, &child.path, None)?;
-                }
-            }
-        } else if let Some(existing) = scan::observe(to, name, true, u64::MAX, cancel)? {
+        if let Some(existing) = scan::observe(to, name, true, u64::MAX, self.cancel)? {
             if signature(&existing)? != signature(entry)? {
                 return Err("A preserved variant was edited; both originals retained".into());
             }
-        } else {
-            self.install(from, to, entry, name, None)?;
+            return Ok(());
         }
-        Ok(())
+        let bytes = self.install(from, to, entry, name, None)?;
+        copy.confirm(self, entry, receipt_path, bytes)
     }
     pub(super) fn resolve_converged(&self, path: &Path) -> Result<()> {
         let mut statement = self
@@ -229,23 +243,22 @@ impl Reconcile<'_> {
         (b, bt): (&Entry, Option<&PreservedTree>),
     ) -> Result<()> {
         blocked::reserve_outputs(self.db, conflict)?;
-        for (root, side) in [(self.portable, "portable"), (self.local, "local")] {
-            self.preserve(
-                self.portable,
-                root,
-                a,
-                &conflict.portable,
-                at,
-                &format!("{}:portable:{side}", conflict.id),
-            )?;
-            self.preserve(
-                self.local,
-                root,
-                b,
-                &conflict.local,
-                bt,
-                &format!("{}:local:{side}", conflict.id),
-            )?;
+        for target in [Side::Portable, Side::Local] {
+            for (origin, entry, tree, name) in [
+                (Side::Portable, a, at, &conflict.portable),
+                (Side::Local, b, bt, &conflict.local),
+            ] {
+                self.preserve(
+                    Copy {
+                        conflict: &conflict.id,
+                        name,
+                        origin,
+                        target,
+                    },
+                    entry,
+                    tree,
+                )?;
+            }
         }
         conflict.complete = true;
         conflict.message="Both sides changed. Complete portable/local variants were preserved on both sides. Choose the same original on both sides to resolve; preserved variants remain available.".into();

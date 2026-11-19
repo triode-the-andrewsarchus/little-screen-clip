@@ -51,9 +51,9 @@ impl Fixture {
     }
 }
 
-fn record_operation(db: &Store) {
+pub(super) fn record_operation(db: &Store, id: &str) {
     let operation = crate::DriveOperation {
-        id: "interrupted-sync".into(),
+        id: id.into(),
         title: "Test sync".into(),
         state: "running".into(),
         message: String::new(),
@@ -163,7 +163,7 @@ impl Case {
         }
     }
     fn run_recorded(&self, progress: impl FnMut(u64, u64)) -> Result<sync::SyncReport> {
-        record_operation(&self.fixture.db);
+        record_operation(&self.fixture.db, "interrupted-sync");
         sync::synchronize_with(
             &self.fixture.db,
             &self.fixture.pair,
@@ -275,7 +275,8 @@ impl Case {
             Some(crate::SyncCompletion {
                 installed: 1,
                 removed: 0,
-                bytes: NEW.len() as u64
+                bytes: NEW.len() as u64,
+                conflict: None,
             })
         );
         let receipts: Vec<(Vec<u8>, String, String, u64)> = self.fixture.db.0
@@ -418,7 +419,8 @@ fn confirmed_file_and_directory_deletions_have_separate_durable_receipts() {
             Some(crate::SyncCompletion {
                 installed: 0,
                 removed: 2,
-                bytes: 0
+                bytes: 0,
+                conflict: None,
             })
         );
         let mut statement = case
@@ -526,7 +528,7 @@ fn killed_sync_workers_retain_receipts_through_actual_service_startup() {
         for existing in [false, true] {
             let case = Case::new(portable_to_local, existing);
             let root = case.fixture._temp.path();
-            record_operation(&case.fixture.db);
+            record_operation(&case.fixture.db, "interrupted-sync");
             fs::write(root.join(".owned-sync-receipt"), b"owned receipt fixture").unwrap();
             fs::write(
                 root.join("roots.json"),
@@ -584,7 +586,8 @@ fn killed_sync_workers_retain_receipts_through_actual_service_startup() {
                 Some(crate::SyncCompletion {
                     installed: 1,
                     removed: 0,
-                    bytes: NEW.len() as u64
+                    bytes: NEW.len() as u64,
+                    conflict: None,
                 })
             );
             case.receipt();

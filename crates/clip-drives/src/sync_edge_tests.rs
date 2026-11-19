@@ -97,6 +97,16 @@ fn file_directory_conflicts_preserve_both_complete_variants() {
         .list::<DriveConflict>("conflict", 0, 100)
         .unwrap();
     assert_eq!(conflicts.len(), 1);
+    let child = conflicts[0].portable.join("child");
+    let copies: u64 = fixture.db.0.query_row(
+        "SELECT count(*) FROM conflict_copy_receipts WHERE conflict=?1 AND path=?2 AND operation IS NULL",
+        rusqlite::params![conflicts[0].id, child.as_os_str().as_encoded_bytes()],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(
+        copies, 2,
+        "Record the child path under each preserved directory"
+    );
     for root in [&fixture.a, &fixture.b] {
         assert_eq!(
             fs::read(root.join(&conflicts[0].portable).join("child")).unwrap(),

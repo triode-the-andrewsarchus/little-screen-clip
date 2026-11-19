@@ -72,6 +72,10 @@ fn snapshot(db: &Store, state: &Root, cancel: &AtomicBool, deadline: Instant) ->
         db,
         "SELECT count(*),coalesce(sum(octet_length(operation)+octet_length(pair)+length(path)+octet_length(target)+coalesce(octet_length(hash),0)+coalesce(octet_length(bytes),0)),0) FROM sync_receipts",
     )?;
+    let conflicts = rows(
+        db,
+        "SELECT count(*),coalesce(sum(coalesce(octet_length(operation),0)+octet_length(conflict)+octet_length(origin)+octet_length(target)+length(path)+octet_length(fingerprint)+octet_length(bytes)),0) FROM conflict_copy_receipts",
+    )?;
     let exports = rows(
         db,
         "SELECT count(*),coalesce(sum(octet_length(operation)+length(path)+octet_length(fingerprint)+octet_length(bytes)),0) FROM ram_export_receipts",
@@ -89,13 +93,15 @@ fn snapshot(db: &Store, state: &Root, cancel: &AtomicBool, deadline: Instant) ->
     transaction.commit()?;
     let state_bytes = state_file_bytes(state, cancel, deadline)?;
     Ok(format!(
-        "Local drive metadata\nSync baselines: {} paths · {} logical bytes\nSync/RAM inventories: {} entries · {} logical bytes\nConfirmed sync receipts: {} records · {} logical bytes\nConfirmed RAM export receipts: {} records · {} logical bytes\nPending paths and sync bookkeeping: {} records · {} logical bytes\nDrive registry (settings, jobs and headers): {} records · {} logical bytes\nSaved catalogs (optional): {} snapshots · {} available file bytes · {} unavailable\nRegistry database, policy snapshot and working files: {state_bytes} apparent bytes\nLogical row payloads are contained in registry storage and exclude page/index overhead; receipt byte counts use their decimal text lengths. Saved catalog files are separate. File sizes can change during measurement.",
+        "Local drive metadata\nSync baselines: {} paths · {} logical bytes\nSync/RAM inventories: {} entries · {} logical bytes\nConfirmed sync receipts: {} records · {} logical bytes\nConfirmed conflict copy receipts: {} records · {} logical bytes\nConfirmed RAM export receipts: {} records · {} logical bytes\nPending paths and sync bookkeeping: {} records · {} logical bytes\nDrive registry (settings, jobs and headers): {} records · {} logical bytes\nSaved catalogs (optional): {} snapshots · {} available file bytes · {} unavailable\nRegistry database, policy snapshot and working files: {state_bytes} apparent bytes\nLogical row payloads are contained in registry storage and exclude page/index overhead; receipt byte counts use their decimal text lengths. Saved catalog files are separate. File sizes can change during measurement.",
         baseline.records,
         baseline.bytes,
         inventory.records,
         inventory.bytes,
         receipts.records,
         receipts.bytes,
+        conflicts.records,
+        conflicts.bytes,
         exports.records,
         exports.bytes,
         pending.records,

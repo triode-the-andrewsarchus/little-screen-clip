@@ -489,7 +489,8 @@ fn assert_preflush_receipt(service: &Service, ram: &RamSession, operation: &Driv
         Some(SyncCompletion {
             installed: 1,
             removed: 0,
-            bytes
+            bytes,
+            conflict: None,
         })
     );
     let db = Store::existing(&service.state.join("drives.sqlite"), true).unwrap();

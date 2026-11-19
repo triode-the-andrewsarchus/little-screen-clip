@@ -453,13 +453,22 @@ pub struct DriveOperation {
 /// Reconciliation changes committed together with their common baseline.
 ///
 /// Counts include installed files, links and directories and confirmed removals.
-/// They exclude scans, pre-existing equal paths and conflict variants that have
-/// no common baseline. An unrecorded installation must be compared again after
-/// interruption; these counters are a lower bound on completed effects.
+/// Common counts exclude scans, pre-existing equal paths and conflict variants.
+/// An unrecorded installation must be compared again after interruption.
+/// These counters are a lower bound on completed effects.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncCompletion {
     pub installed: u64,
     pub removed: u64,
+    pub bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<ConflictWrites>,
+}
+
+/// Confirmed file and link installs made to preserve conflicting edits.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictWrites {
+    pub installed: u64,
     pub bytes: u64,
 }
 
@@ -661,6 +670,7 @@ mod tests {
             installed: 2,
             removed: 1,
             bytes: 12,
+            conflict: None,
         };
         operation.sync_completion = Some(completion.clone());
         let recovered: DriveOperation =

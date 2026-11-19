@@ -28,7 +28,19 @@ fn retry(fixture: Fixture, original: &str) {
     } = fixture;
     let portable = Root::open(&a).unwrap();
     let local = Root::open(&b).unwrap();
-    let run = |db: &Store| sync::synchronize(db, &pair, &portable, &local, &cancel, |_, _| {});
+    let run = |db: &Store, operation: Option<&str>| {
+        sync::synchronize_with(
+            db,
+            &pair,
+            (&portable, &local),
+            &cancel,
+            |_, _| {},
+            sync::Options {
+                operation,
+                ..Default::default()
+            },
+        )
+    };
     fs::write(a.join(original), b"portable edit").unwrap();
     fs::write(b.join(original), b"local edit").unwrap();
     db.0.execute_batch(
@@ -43,8 +55,9 @@ fn retry(fixture: Fixture, original: &str) {
         END;",
     )
     .unwrap();
+    baseline_tests::record_operation(&db, "first");
     assert!(
-        run(&db)
+        run(&db, Some("first"))
             .err()
             .unwrap()
             .to_string()
@@ -66,7 +79,26 @@ fn retry(fixture: Fixture, original: &str) {
         .unwrap();
     drop(db);
 
-    let reopened = Store::existing(&_temp.path().join("state/drives.sqlite"), false).unwrap();
+    let state = _temp.path().join("state");
+    let service = Service::start_with_inventory(
+        DriveConfig {
+            ram_min_available: u64::MAX,
+            ..Default::default()
+        },
+        state.clone(),
+        std::sync::Arc::new(|| Ok(Vec::new())),
+    )
+    .unwrap();
+    service.shutdown().unwrap();
+    let reopened = Store::existing(&state.join("drives.sqlite"), false).unwrap();
+    assert_completion(
+        &reopened,
+        "first",
+        "interrupted",
+        1,
+        b"portable edit".len() as u64,
+    );
+
     let changed = sync::changed(
         &reopened,
         &pair,
@@ -82,7 +114,16 @@ fn retry(fixture: Fixture, original: &str) {
         "A variant-only event cannot mirror pending output"
     );
     assert!(!b.join(&incomplete.portable).exists());
-    let result = run(&reopened).unwrap();
+    baseline_tests::record_operation(&reopened, "retry");
+    let result = run(&reopened, Some("retry")).unwrap();
+    assert_completion(
+        &reopened,
+        "retry",
+        "running",
+        3,
+        (b"portable edit".len() + b"local edit".len() * 2) as u64,
+    );
+    assert_receipts(&reopened, &incomplete);
     assert_eq!(result.conflicts, 1);
     assert_eq!(
         result.files, 0,
@@ -107,11 +148,85 @@ fn retry(fixture: Fixture, original: &str) {
     assert_eq!(fs::read(b.join(original)).unwrap(), b"local edit");
 
     // A fresh scan can reconcile ordinary edits to the now-completed variants.
-    run(&reopened).unwrap();
+    run(&reopened, None).unwrap();
     fs::write(&first, b"later user edit").unwrap();
-    run(&reopened).unwrap();
+    run(&reopened, None).unwrap();
     assert_eq!(
         fs::read(b.join(&incomplete.portable)).unwrap(),
         b"later user edit"
     );
+}
+
+fn assert_completion(db: &Store, id: &str, state: &str, installed: u64, bytes: u64) {
+    let op: DriveOperation = db.get("operation", id).unwrap().unwrap();
+    assert_eq!(op.state, state);
+    assert_eq!(
+        op.sync_completion,
+        Some(SyncCompletion {
+            conflict: Some(ConflictWrites { installed, bytes }),
+            ..Default::default()
+        })
+    );
+}
+
+fn assert_receipts(db: &Store, conflict: &DriveConflict) {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::ffi::OsStrExt;
+    let mut statement = db.0.prepare("SELECT operation,origin,target,path,fingerprint,bytes FROM conflict_copy_receipts WHERE conflict=?1 ORDER BY id").unwrap();
+    type Receipt = (String, String, String, Vec<u8>, String, u64);
+    let actual = statement
+        .query_map([&conflict.id], |r| -> rusqlite::Result<Receipt> {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    let expected = [
+        (
+            "first",
+            "portable",
+            "portable",
+            &conflict.portable,
+            b"portable edit".as_slice(),
+        ),
+        (
+            "retry",
+            "local",
+            "portable",
+            &conflict.local,
+            b"local edit".as_slice(),
+        ),
+        (
+            "retry",
+            "portable",
+            "local",
+            &conflict.portable,
+            b"portable edit".as_slice(),
+        ),
+        (
+            "retry",
+            "local",
+            "local",
+            &conflict.local,
+            b"local edit".as_slice(),
+        ),
+    ]
+    .map(|(op, origin, target, path, bytes)| {
+        (
+            op.to_owned(),
+            origin.to_owned(),
+            target.to_owned(),
+            path.as_os_str().as_bytes().to_vec(),
+            format!("{:x}", Sha256::digest(bytes)),
+            bytes.len() as u64,
+        )
+    });
+    assert_eq!(actual, expected);
 }

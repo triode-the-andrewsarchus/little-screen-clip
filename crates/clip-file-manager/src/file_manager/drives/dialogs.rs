@@ -361,6 +361,12 @@ fn operation_details(ui: &mut Ui, operation: &DriveOperation, requests: &mut Vec
                 "Confirmed common writes: {} installed · {} removed · {} bytes (excludes scans and conflict variants)",
                 completed.installed, completed.removed, completed.bytes
             ));
+            if let Some(conflict) = &completed.conflict {
+                ui.small(format!(
+                    "Confirmed conflict copies: {} files and links · {} bytes",
+                    conflict.installed, conflict.bytes
+                ));
+            }
         }
         if let Some(export) = &operation.ram_export {
             ui.small(format!("RAM export to {}", display_path(&export.destination)));

@@ -35,6 +35,7 @@ fn failed_public_sync_keeps_receipts_and_retry_confirms_only_new_writes() {
         installed: 1,
         removed: 0,
         bytes: 15,
+        conflict: None,
     };
     assert_eq!(failed.sync_completion, Some(expected.clone()));
     let pair = status(&service).pairs.pop().unwrap();

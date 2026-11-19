@@ -13,7 +13,7 @@ pub(super) fn begin(db: &Store, id: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn operation(db: &Store, id: &str) -> Result<DriveOperation> {
+pub(super) fn operation(db: &Store, id: &str) -> Result<DriveOperation> {
     let operation = db
         .get::<DriveOperation>("operation", id)?
         .ok_or("Reconciliation operation disappeared before its completion receipt")?;

@@ -948,8 +948,14 @@ and installed byte count. They stay in the local drive registry; removable media
 receives no operational metadata. **Measure local metadata** reports their logical
 storage separately from optional catalog files.
 
-These are confirmed lower bounds: scans, already equal files and conflict
-variants without a common baseline are excluded. A file installed just before a
+Jobs shows **Confirmed conflict copies** separately when sync preserves files or
+links as variants. These receipts retain the conflict, source side, destination
+side and output path. An interrupted sync keeps its confirmed count, and its retry
+verifies copies already in place before installing the missing ones. Incomplete
+variant paths are held out of ordinary union until their conflict copy completes.
+
+Common write counts exclude scans, already equal files and conflict variants.
+Confirmed totals are lower bounds. A file installed just before a
 journal failure can remain on disk without a confirmed receipt. After interruption,
 the original job retains its confirmed totals; a new synchronization compares
 both sides again before writing. It can recognize that unconfirmed file as already
