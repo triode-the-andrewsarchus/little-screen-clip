@@ -154,6 +154,7 @@ impl WorkbenchApp {
         let mut close = self.pending_image_close;
         let mut pdf_dirty = false;
         let mut gallery_open_request = None;
+        let mut text_open_request = None;
         match viewer {
             ViewerSession::Shared(state) => {
                 show_viewer_panel(root, |ui| state.render(ui, &self.ui_palette, &mut close));
@@ -169,6 +170,9 @@ impl WorkbenchApp {
                 show_viewer_panel(root, |ui| {
                     state.render_ui(ui, ctx, &self.ui_palette, &mut close);
                 });
+                if !close && let Some(target) = state.take_pending_navigation() {
+                    text_open_request = Some(target);
+                }
             }
             ViewerSession::ComponentGallery(state) => {
                 if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
@@ -185,6 +189,11 @@ impl WorkbenchApp {
         if !close && let Some(request) = gallery_open_request {
             self.viewer = Some(gallery_request_to_viewer_session(request, &self.config));
             self.active_image_key = None;
+            ctx.request_repaint();
+            return true;
+        }
+        if !close && let Some(target) = text_open_request {
+            self.open_slot_file_preview(&target, false);
             ctx.request_repaint();
             return true;
         }

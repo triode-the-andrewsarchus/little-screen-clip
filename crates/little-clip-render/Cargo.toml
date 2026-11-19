@@ -25,6 +25,7 @@ tracing.workspace = true
 syntect.workspace = true
 clip-diagram-protocol = { path = "../clip-diagram-protocol" }
 pulldown-cmark = { version = "0.13.6", default-features = false }
+scraper = { version = "0.27", default-features = false }
 
 [dev-dependencies]
 little-clip-scene = { path = "../little-clip-scene" }
