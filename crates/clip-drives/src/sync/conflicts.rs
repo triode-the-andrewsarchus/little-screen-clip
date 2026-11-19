@@ -90,31 +90,32 @@ fn matches_variant(
         _ => Ok(false),
     }
 }
-fn choose_variant(
-    db: &Store,
-    roots: [&Root; 2],
-    entry: &Entry,
-    side: &str,
-    key: &str,
-    tree: Option<&PreservedTree>,
-    cancel: &AtomicBool,
-) -> Result<PathBuf> {
-    for attempt in 0..64 {
-        let side = if attempt == 0 {
-            side.into()
-        } else {
-            format!("{side}-{attempt}")
-        };
-        let name = variant(&entry.path, &side, key);
-        if matches_variant(db, roots[0], &name, entry, tree, cancel)?
-            && matches_variant(db, roots[1], &name, entry, tree, cancel)?
-        {
-            return Ok(name);
-        }
-    }
-    Err("Too many occupied conflict names; existing files retained".into())
-}
 impl Reconcile<'_> {
+    fn choose_variant(
+        &self,
+        entry: &Entry,
+        side: &str,
+        key: &str,
+        tree: Option<&PreservedTree>,
+    ) -> Result<PathBuf> {
+        for attempt in 0..64 {
+            let side = if attempt == 0 {
+                side.into()
+            } else {
+                format!("{side}-{attempt}")
+            };
+            let name = variant(&entry.path, &side, key);
+            if blocked::contains(self.db, &self.pair.id, &name)? {
+                continue;
+            }
+            if matches_variant(self.db, self.portable, &name, entry, tree, self.cancel)?
+                && matches_variant(self.db, self.local, &name, entry, tree, self.cancel)?
+            {
+                return Ok(name);
+            }
+        }
+        Err("Too many occupied conflict names; existing files retained".into())
+    }
     fn preserve(
         &self,
         from: &Root,
@@ -192,60 +193,19 @@ impl Reconcile<'_> {
         digest.update(bh.as_bytes());
         let id = format!("{:x}", digest.finalize());
         if a.kind == "directory" || b.kind == "directory" {
-            let mut prefix = a.path.as_os_str().as_bytes().to_vec();
-            prefix.push(b'/');
-            self.db.0.execute(
-                "INSERT OR IGNORE INTO sync_blocked VALUES(?1,?2)",
-                params![self.pair.id, prefix],
-            )?;
+            blocked::descendants(self.db, &self.pair.id, &a.path)?;
         }
         let mut conflict = if let Some(conflict) = self.db.get::<DriveConflict>("conflict", &id)? {
             conflict
         } else {
-            let portable = choose_variant(
-                self.db,
-                [self.portable, self.local],
-                a,
-                "portable",
-                &ah,
-                at.as_ref(),
-                self.cancel,
-            )?;
-            let local = choose_variant(
-                self.db,
-                [self.portable, self.local],
-                b,
-                "local",
-                &bh,
-                bt.as_ref(),
-                self.cancel,
-            )?;
+            let portable = self.choose_variant(a, "portable", &ah, at.as_ref())?;
+            let local = self.choose_variant(b, "local", &bh, bt.as_ref())?;
             let record=DriveConflict{complete:false,id:id.clone(),pair:self.pair.id.clone(),path:a.path.clone(),portable,local,message:"Preserving both sides; originals remain unchanged until both variants are complete".into(),resolved:false};
             self.db.put("conflict", &id, &record)?;
             record
         };
         if !conflict.complete {
-            for (root, side) in [(self.portable, "portable"), (self.local, "local")] {
-                self.preserve(
-                    self.portable,
-                    root,
-                    a,
-                    &conflict.portable,
-                    at.as_ref(),
-                    &format!("{id}:portable:{side}"),
-                )?;
-                self.preserve(
-                    self.local,
-                    root,
-                    b,
-                    &conflict.local,
-                    bt.as_ref(),
-                    &format!("{id}:local:{side}"),
-                )?;
-            }
-            conflict.complete = true;
-            conflict.message="Both sides changed. Complete portable/local variants were preserved on both sides. Choose the same original on both sides to resolve; preserved variants remain available.".into();
-            self.db.put("conflict", &id, &conflict)?;
+            self.preserve_outputs(&mut conflict, (a, at.as_ref()), (b, bt.as_ref()))?;
         }
         self.db.0.execute(
             "INSERT OR IGNORE INTO conflict_paths VALUES(?1,?2,?3)",
@@ -261,6 +221,35 @@ impl Reconcile<'_> {
             self.db.clear_scan(&tree.scan)?;
         }
         Ok(())
+    }
+    fn preserve_outputs(
+        &self,
+        conflict: &mut DriveConflict,
+        (a, at): (&Entry, Option<&PreservedTree>),
+        (b, bt): (&Entry, Option<&PreservedTree>),
+    ) -> Result<()> {
+        blocked::reserve_outputs(self.db, conflict)?;
+        for (root, side) in [(self.portable, "portable"), (self.local, "local")] {
+            self.preserve(
+                self.portable,
+                root,
+                a,
+                &conflict.portable,
+                at,
+                &format!("{}:portable:{side}", conflict.id),
+            )?;
+            self.preserve(
+                self.local,
+                root,
+                b,
+                &conflict.local,
+                bt,
+                &format!("{}:local:{side}", conflict.id),
+            )?;
+        }
+        conflict.complete = true;
+        conflict.message="Both sides changed. Complete portable/local variants were preserved on both sides. Choose the same original on both sides to resolve; preserved variants remain available.".into();
+        self.db.put("conflict", &conflict.id, conflict)
     }
     pub(super) fn deleted_edit(
         &mut self,

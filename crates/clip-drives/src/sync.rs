@@ -121,6 +121,7 @@ fn save_baseline(db: &Store, pair: &str, path: &Path, hash: Option<&str>) -> Res
     }
     Ok(())
 }
+mod blocked;
 mod completion;
 mod conflicts;
 pub(crate) mod fingerprints;
@@ -196,8 +197,7 @@ impl Reconcile<'_> {
         Ok(written)
     }
     fn path(&mut self, path: &Path, a: Option<Entry>, b: Option<Entry>) -> Result<()> {
-        let blocked:bool=self.db.0.query_row("SELECT EXISTS(SELECT 1 FROM sync_blocked WHERE pair=?1 AND substr(?2,1,length(prefix))=prefix)",params![self.pair.id,path.as_os_str().as_bytes()],|r|r.get(0))?;
-        if blocked {
+        if blocked::contains(self.db, &self.pair.id, path)? {
             return Ok(());
         }
         cancelled(self.cancel)?;
@@ -333,7 +333,7 @@ pub(crate) fn changed(
         entries.push((path, a, b));
     }
     completion::begin(db, options.operation)?;
-    db.0.execute("DELETE FROM sync_blocked WHERE pair=?1", [&pair.id])?;
+    blocked::prepare(db, &pair.id)?;
     let cache_updates = fingerprints::existing(db, pair, portable).map(|provenance| {
         (
             provenance,
@@ -424,7 +424,7 @@ pub(crate) fn synchronize_with(
         }
     }
     completion::begin(db, options.operation)?;
-    db.0.execute("DELETE FROM sync_blocked WHERE pair=?1", [&pair.id])?;
+    blocked::prepare(db, &pair.id)?;
     db.0.execute("DELETE FROM sync_dirs WHERE pair=?1", [&pair.id])?;
     let mut after = Vec::new();
     let mut reconcile = Reconcile {

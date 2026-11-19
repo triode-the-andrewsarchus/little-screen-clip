@@ -15,7 +15,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 2.1 | Complete | Guarded partition/subtree enrollment and persistent pair identities are tested. New bidirectional initial/replacement cases interrupt after the first durable file with cancellation, source disappearance, same-size/mtime source changes, destination changes or baseline-publication faults. Reopened registries retain only verified common baselines, preserve installed identities and recover without needless copies. Failed deletion-baseline commits cannot resurrect removed files. All 22 scenarios pass on host storage and real FAT32/exFAT/NTFS sources. See the common-baseline recovery checkpoint. |
 | 2.2 | Partial | Native FAT32/exFAT/NTFS3 union and concurrent same-timestamp edits preserve both conflict variants; FAT32/exFAT case-fold collisions explicitly fail with both local originals retained. Real overflow now recovers both-sided union and same-size/mtime conflicts through the live daemon without a GUI or periodic scan. Clean eject and changed device/mount-path reconnection now preserve both offline edits and union on all three formats. Unsafe removal during accepted writes still needs its separate interruption evidence. |
 | 2.3 | Partial | Watch overflow clears the root observation epoch; coarse/unknown filesystems never reuse full-scan fingerprints. Full-scan fingerprint reuse additionally requires complete watch registration, while named paths retain fresh bounded comparisons. Native lost-event same-size/mtime conflicts and watcher-unavailable recovery pass. Execution now also enforces per-root cache capabilities, and directory-change fallbacks use fresh scans instead of inheriting named-path coverage. Poisoned-cache controls verify both branches and native coarse-source refusal. Further reconnect matrices remain. |
-| 2.4 | Partial | Native FAT32/exFAT/NTFS tests now cover a larger unrelated file occupying the preferred conflict name. Sync preserves that file, selects an available variant name, and keeps one conflict across repeated reconciliation. Broader provenance and interrupted conflict cases remain. |
+| 2.4 | Partial | Native FAT32/exFAT/NTFS tests now cover a larger unrelated file occupying the preferred conflict name. Sync preserves that file, selects an available variant name, and keeps one conflict across repeated reconciliation. Interrupted conflict outputs now stay out of both named-event sync and the current full-scan union. Native retry verifies one conflict record, preserved originals and no duplicate ordinary copies. Broader provenance and interrupted conflict cases remain. |
 | 2.5 | Partial | Deletion and delete-versus-edit tests exist; event-loss and cancellation matrices remain. |
 | 2.6 | Partial | Native file/directory name tables verify exact directory entries and bytes, or explicit refusal with originals retained. NTFS3 alternate-stream paths and FAT32/exFAT trailing dots/spaces are refused before installation. Native FAT32 oversized-file refusal passes; link/metadata omissions, alternate mount options and ntfs-3g remain. |
 | 2.7 | Partial | Changed-file reconciliation, overflow invalidation and independent-drive scheduling tests pass. Coalesced path batches are shared and capped at 4096 paths/1 MiB; registration is incremental with 8192-watch/16 MiB/depth-256 budgets. Real repeated kernel overflow on FAT32/exFAT/NTFS rebuilds missed nested-directory watches; the live daemon recovers union/conflicts and later nested edits with a one-hour scan interval. Real watch-quota and instance-exhaustion recovery now retry at the periodic boundary, avoiding a continuous full-scan loop. Configured traversal-budget/permission failures and active-worker event-loss matrices remain. See the watcher retry and overflow checkpoints. |
@@ -5749,3 +5749,21 @@ in the confirmed total. Recovery preserves the export tree and remains read-only
 with respect to its contents. Recovery for unpublished staging in an interrupted
 export and broader pressure and responsiveness tests remain open. The full plan's
 backup and conflict receipt gates remain open as well.
+
+## Incomplete conflict variant isolation
+
+Conflict recovery reserves the destination names of incomplete variants before
+applying scan results. A new conflict reserves its names before creating the
+first variant. The reservation for a completed conflict stays in place through
+the current pass, whose inventory predates those installs. The next pass can
+reconcile the completed names as ordinary files. Names reserved by a different
+incomplete conflict are unavailable when picking a new variant name.
+
+The regression stops the copy after its first installation, reopens the registry
+and reports a named event for only that new variant. The prior revision copied
+it as an ordinary file. With the guard, the event writes nothing, the subsequent
+full scan finishes the same conflict while retaining the earlier installation,
+and later ordinary edits to a completed variant still propagate. The host and
+native tests exercise names that sort both before and after the original. The
+negative control and FAT32, exFAT and NTFS reports are in
+`.fitness/evidence/portable-drive-conflict-recovery/`.

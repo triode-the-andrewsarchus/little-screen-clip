@@ -2,6 +2,7 @@
 use crate::{root::Root, store::Store, sync, *};
 use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
 mod baseline_tests;
+mod conflict_retry;
 pub(crate) struct Fixture {
     _temp: tempfile::TempDir,
     db: Store,
