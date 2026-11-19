@@ -489,6 +489,8 @@ impl Root {
         let quarantine = anchor(&parent).join(&name);
         little_clip_core::file_source::rename_noreplace(&path, &quarantine)?;
         let result: Result<()> = (|| {
+            #[cfg(test)]
+            copy_gate::quarantined(self, relative, &parent, &quarantine)?;
             self.validate()?;
             cancelled(cancel)?;
             verify(&quarantine)?;

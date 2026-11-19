@@ -412,6 +412,18 @@ successful newer-content union without transferring or retaining the partial
 staging file. The alternate partition's rule request must complete while the
 write is held. Keep Cargo and sweeps stopped while the guest reads the binaries.
 
+Run the same command with each of these exact test names under
+`service::tests::ram_writeback::usb::` to exercise the other interruption points.
+Use a separate output directory for each filesystem and test.
+
+- `virtual_usb_cancelled_writeback_retains_ram_and_queued_results`
+- `virtual_usb_cancelled_eject_preflush_retains_ram_and_queued_results`
+- `virtual_usb_second_removal_during_staging_cleanup_retains_ram_and_recovers`
+
+The last case requires two completed unplug/replug sequences and verifies that
+the flushed quarantine file survives the second return. The retry must remove
+both recorded temporary names from the two sync trees.
+
 This is controlled USB transport removal, not an electrical power-loss test.
 Unknown persisted lengths or modified staging are deliberately retained and
 reported; their safe-refusal cases also have host-side backend tests.
