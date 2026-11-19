@@ -226,7 +226,7 @@ fn writeback(case: Interruption) {
     source::write_edit(&ram, &edits);
     fs::write(ram.path.join("offline-new"), b"after native removal").unwrap();
     let export = fixture.temp.path().join("export");
-    finish(
+    let saved = finish(
         &service,
         DriveRequest::SaveRam {
             session: ram.id.clone(),
@@ -234,6 +234,10 @@ fn writeback(case: Interruption) {
         },
     );
     let exported = status(&service).ram[0].last_saved.clone().unwrap();
+    let write_receipts = saved.ram_export.expect("RAM export progress");
+    assert_eq!(write_receipts.destination, exported.path);
+    assert_eq!(write_receipts.completed, Some(exported.completed));
+    assert!(write_receipts.inventory_complete && write_receipts.installed >= 2);
     assert!(exported.populated && exported.path.starts_with(&export));
     assert_eq!(fs::read(exported.path.join("edit")).unwrap(), edits);
     assert_eq!(

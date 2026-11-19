@@ -73,7 +73,15 @@ Paused ordinary folder pairs
 retain their paused behavior. Eject preserves the RAM view; discarding it requires
 explicit confirmation, including when the portable partition is already offline.
 
-Saving elsewhere runs on a retained reconciliation worker and creates a new private output folder. Completed files remain there if cancelled or interrupted. A saved copy does not advance the removable media's common baseline or count as a media flush. Details reports the last successful export separately from media writeback, including whether the initial RAM population was complete. Unavailable and incomplete RAM views cannot be opened from the sidebar.
+Saving elsewhere creates a private output folder. Jobs shows its path and the
+number of files and links confirmed after installation and flush. The local drive
+database retains those receipts and the source inventory coverage. Cancelling or
+restarting leaves the output in place. A file installed just before interruption
+may be present before its receipt was recorded. A new export creates a separate
+copy. The RAM entry reports the last successful export and whether it captured a
+completed RAM population. Exporting leaves media writeback and the common
+baseline unchanged. Unavailable and incomplete RAM views cannot be opened from
+the sidebar.
 
 Initial population and an explicit resume perform a second full comparison before
 publishing the ready state. This catches earlier files changed during copying,

@@ -14,7 +14,7 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-fn signature(entry: &Entry) -> Result<String> {
+pub(crate) fn signature(entry: &Entry) -> Result<String> {
     match entry.kind.as_str() {
         "file" => entry
             .hash

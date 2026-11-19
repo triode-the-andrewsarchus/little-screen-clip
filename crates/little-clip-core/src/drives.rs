@@ -442,6 +442,9 @@ pub struct DriveOperation {
     /// Durable reconciliation effects, separate from inventory/copy progress.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_completion: Option<SyncCompletion>,
+    /// Output and durable receipts for a RAM export, even after interruption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram_export: Option<RamExportProgress>,
     /// Retained partition effects and the last durable preparation checkpoint.
     #[serde(default)]
     pub partition: Option<PartitionPreparation>,
@@ -458,6 +461,22 @@ pub struct SyncCompletion {
     pub installed: u64,
     pub removed: u64,
     pub bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RamExportProgress {
+    pub session: String,
+    #[serde(with = "crate::path_serde")]
+    pub destination: PathBuf,
+    /// Complete or partial entry count after the inventory returns.
+    pub inventory_entries: Option<u64>,
+    pub inventory_complete: bool,
+    /// Confirmed installs of regular files and symlinks, excluding directories.
+    pub installed: u64,
+    pub bytes: u64,
+    /// Set only after all files and directory metadata have been flushed.
+    pub completed: Option<u64>,
+    pub populated: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

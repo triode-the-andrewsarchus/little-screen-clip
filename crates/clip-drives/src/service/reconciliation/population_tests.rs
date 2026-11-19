@@ -82,6 +82,7 @@ impl Population {
                 finished: None,
                 partition: None,
                 sync_completion: None,
+                ram_export: None,
             },
         )
         .unwrap();

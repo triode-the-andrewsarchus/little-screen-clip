@@ -87,7 +87,7 @@ impl Plan {
         let cancel = &intent.cancel;
         cancelled(cancel)?;
         if let Some(save) = &intent.save {
-            return save.run(db, cancel, progress);
+            return save.run(db, receipt_operation, cancel, progress);
         }
         self.validate_roots()?;
         if !self.pair.ram && self.pair.last_success.is_none() {
@@ -416,9 +416,6 @@ impl Owner {
             && let Ok(Some(mut op)) = self.db.get::<DriveOperation>("operation", id)
         {
             op.state = "running".into();
-            if let Some(save) = &intent.save {
-                op.message = format!("Saving RAM copy to {}", save.target.path.display());
-            }
             let _ = self.db.put("operation", id, &op);
         }
         let state = self.state.clone();
@@ -459,7 +456,7 @@ impl Owner {
         plan: Option<Plan>,
     ) {
         if let Some(save) = &intent.save {
-            let result = match self.saved_ram_result(save, &result) {
+            let result = match self.saved_ram_failure(save, &result) {
                 Ok(()) => result,
                 Err(error) => Err(format!(
                     "{}; could not persist RAM save status: {error}",

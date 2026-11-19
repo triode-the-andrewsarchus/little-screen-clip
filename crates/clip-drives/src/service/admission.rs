@@ -43,7 +43,16 @@ fn record(
     ) {
         return Err("Mounted-state restoration requires a partition image backup".into());
     }
-    let operation = DriveOperation {
+    let operation = new_operation(id, request);
+    db.put("operation", id, &operation)?;
+    db.put("submission", id, &Submission { fingerprint })?;
+    // Both records become durable before the owner can observe an envelope.
+    transaction.commit()?;
+    Ok(operation)
+}
+
+pub(super) fn new_operation(id: &str, request: &DriveRequest) -> DriveOperation {
+    DriveOperation {
         id: id.into(),
         title: title(request).into(),
         state: "queued".into(),
@@ -53,13 +62,9 @@ fn record(
         started: now(),
         finished: None,
         sync_completion: None,
+        ram_export: None,
         partition: None,
-    };
-    db.put("operation", id, &operation)?;
-    db.put("submission", id, &Submission { fingerprint })?;
-    // Both records become durable before the owner can observe an envelope.
-    transaction.commit()?;
-    Ok(operation)
+    }
 }
 
 fn rejected(db: &Store, mut operation: DriveOperation) -> Error {

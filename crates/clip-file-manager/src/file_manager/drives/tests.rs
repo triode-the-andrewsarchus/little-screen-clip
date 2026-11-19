@@ -13,6 +13,7 @@ fn multiline_job_notice_keeps_the_full_report_in_persistent_details() {
         started: 1,
         finished: Some(2),
         sync_completion: None,
+        ram_export: None,
         partition: None,
     };
     let mut drives = Drives {

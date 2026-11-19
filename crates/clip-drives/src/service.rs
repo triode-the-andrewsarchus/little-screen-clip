@@ -444,6 +444,10 @@ impl Owner {
             }
             for mut op in operations {
                 if op.finished.is_none() {
+                    if ram_save::recover_operation(&mut op) {
+                        self.db.put("operation", &op.id, &op)?;
+                        continue;
+                    }
                     op.state = "interrupted".into();
                     op.message = op.partition.as_ref().map(PartitionPreparation::interruption_message)
                         .unwrap_or_else(|| "Daemon restarted; completed writes retained. Reconcile before retrying.".into());
@@ -1832,6 +1836,7 @@ mod tests {
             started: now(),
             finished: None,
             sync_completion: None,
+            ram_export: None,
             partition: Some(PartitionPreparation {
                 file_mode: Default::default(),
                 collection_mount: None,
@@ -2104,6 +2109,7 @@ mod tests {
                 started: now(),
                 finished: None,
                 sync_completion: None,
+                ram_export: None,
                 partition: Some(partition.clone()),
             };
             db.put("operation", &id, &operation).unwrap();

@@ -26,6 +26,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS ram_pending(id INTEGER PRIMARY KEY AUTOINCREMENT,pair TEXT NOT NULL,path BLOB NOT NULL,UNIQUE(pair,path));
             CREATE TABLE IF NOT EXISTS sync_receipts(id INTEGER PRIMARY KEY,operation TEXT NOT NULL,pair TEXT NOT NULL,path BLOB NOT NULL,target TEXT NOT NULL,hash TEXT,bytes INTEGER);
             CREATE INDEX IF NOT EXISTS sync_receipt_operation ON sync_receipts(operation,id);
+            CREATE TABLE IF NOT EXISTS ram_export_receipts(operation TEXT NOT NULL,path BLOB NOT NULL,fingerprint TEXT NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(operation,path));
             CREATE TABLE IF NOT EXISTS baseline(pair TEXT NOT NULL,path BLOB NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(pair,path));")?;
         db.execute_batch(&format!("CREATE INDEX IF NOT EXISTS entity_mounted_headers ON entities(kind,id) WHERE {VIEW_FILTER}"))?;
         Self::checked(db)
@@ -177,11 +178,12 @@ mod tests {
 
     #[test]
     fn receipt_schema_migration_preserves_each_supported_registry_and_legacy_progress() {
-        for version in 1..=3 {
+        for version in 1..=4 {
             let temp = tempfile::tempdir().unwrap();
             let path = temp.path().join("old.sqlite");
             let db = Store::open(&path).unwrap();
-            db.0.execute_batch("DROP TABLE sync_receipts").unwrap();
+            db.0.execute_batch("DROP TABLE sync_receipts; DROP TABLE ram_export_receipts")
+                .unwrap();
             db.0.execute("UPDATE version SET value=?1", [version])
                 .unwrap();
             db.0.execute(
@@ -202,7 +204,7 @@ mod tests {
                 Some(legacy)
             );
             let operation: crate::DriveOperation = db.get("operation", "old").unwrap().unwrap();
-            assert!(operation.sync_completion.is_none());
+            assert!(operation.sync_completion.is_none() && operation.ram_export.is_none());
             let saved: (Vec<u8>, String) =
                 db.0.query_row("SELECT path,hash FROM baseline", [], |r| {
                     Ok((r.get(0)?, r.get(1)?))
@@ -217,6 +219,10 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(receipts, 0);
+            let exports: u64 =
+                db.0.query_row("SELECT count(*) FROM ram_export_receipts", [], |r| r.get(0))
+                    .unwrap();
+            assert_eq!(exports, 0);
         }
     }
 

@@ -63,6 +63,7 @@ fn record_operation(db: &Store) {
         finished: None,
         partition: None,
         sync_completion: None,
+        ram_export: None,
     };
     db.put("operation", &operation.id, &operation).unwrap();
 }

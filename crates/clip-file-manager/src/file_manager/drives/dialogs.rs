@@ -362,6 +362,13 @@ fn operation_details(ui: &mut Ui, operation: &DriveOperation, requests: &mut Vec
                 completed.installed, completed.removed, completed.bytes
             ));
         }
+        if let Some(export) = &operation.ram_export {
+            ui.small(format!("RAM export to {}", display_path(&export.destination)));
+            ui.small(format!(
+                "Confirmed export writes: {} files and links · {} bytes",
+                export.installed, export.bytes
+            ));
+        }
         ui.label(&operation.message);
         if let Some(partition) = &operation.partition {
             ui.small(format!(

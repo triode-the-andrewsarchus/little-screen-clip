@@ -163,6 +163,7 @@ fn interrupted_read_only_journals_disclose_observed_mounts_without_replaying_aut
                 started: now(),
                 finished: None,
                 sync_completion: None,
+                ram_export: None,
                 partition: Some(PartitionPreparation {
                     drive: fixture.drives.lock().unwrap()[1].clone(),
                     destination: None,
