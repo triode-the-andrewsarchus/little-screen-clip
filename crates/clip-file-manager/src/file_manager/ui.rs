@@ -1343,7 +1343,7 @@ fn status_notice<T>(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
             let result = actions(ui);
             ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(text).color(color)).wrap(true));
+                ui.add(egui::Label::new(egui::RichText::new(text).color(color)).wrap());
             });
             result
         })
@@ -2232,7 +2232,7 @@ impl ListActions {
                 && ui.button("Catalog / indexing policy…").clicked()
             {
                 self.drive_policy = Some(entry.path.clone());
-                ui.close_menu();
+                ui.close();
             }
             self.video_audio_menu(ui, entry);
             self.raw_iq_menu(ui, entry);

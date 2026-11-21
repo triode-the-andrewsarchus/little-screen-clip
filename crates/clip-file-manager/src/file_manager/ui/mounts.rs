@@ -79,7 +79,9 @@ impl FileManager {
             ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
         let has_eject = entry.is_mounted && entry.is_removable;
         // An open popup must follow its mount across inventory reordering.
-        let identity = ui.id().with((&entry.id, &entry.device_path, &entry.mount_point));
+        let identity = ui
+            .scope_id()
+            .with((&entry.id, &entry.device_path, &entry.mount_point));
         let (body_rect, eject_rect, eject_response, response) =
             allocate_mount_row(ui, rect, has_eject, identity);
 
@@ -119,10 +121,12 @@ impl FileManager {
             response.clone().on_hover_text(mount_tooltip(entry));
         }
 
-        response.context_menu(|ui| {
-            mount_context_menu(ui, entry, &mut open, &mut unmount, &mut mount);
-            self.drive_context_menu(ui, entry);
-        });
+        egui::Popup::context_menu(&response)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                mount_context_menu(ui, entry, &mut open, &mut unmount, &mut mount);
+                self.drive_context_menu(ui, entry);
+            });
 
         (open, mount, unmount)
     }
@@ -297,17 +301,20 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let _ = context.run_ui(input, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    for partition in &order {
-                        let (rect, _) = ui.allocate_exact_size(vec2(250.0, 32.0), Sense::hover());
-                        let (_, _, _, response) =
-                            allocate_mount_row(ui, rect, true, ui.id().with(partition));
-                        response.context_menu(|ui| {
-                            open.push((*partition).to_owned());
-                            ui.label(*partition);
-                        });
-                    }
+            clip_ui::test_support::run_frame(&context, input, |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        for partition in &order {
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(250.0, 32.0), Sense::hover());
+                            let (_, _, _, response) =
+                                allocate_mount_row(ui, rect, true, ui.scope_id().with(partition));
+                            response.context_menu(|ui| {
+                                open.push((*partition).to_owned());
+                                ui.label(*partition);
+                            });
+                        }
+                    });
                 });
             });
             open

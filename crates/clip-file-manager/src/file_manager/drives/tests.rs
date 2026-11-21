@@ -193,7 +193,8 @@ fn an_open_catalog_menu_survives_removing_a_transient_status_widget() {
     let ctx = egui::Context::default();
     let mut render = |extra: bool, events: Vec<egui::Event>| {
         let mut point = egui::Pos2::ZERO;
-        let output = ctx.run(
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -203,12 +204,14 @@ fn an_open_catalog_menu_survives_removing_a_transient_status_widget() {
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    if extra {
-                        ui.label("Transient storage status");
-                    }
-                    point = ui.next_widget_position() + egui::vec2(10.0, 8.0);
-                    manager.catalog_mounts_ui(ui, &mut None);
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        if extra {
+                            ui.label("Transient storage status");
+                        }
+                        point = ui.next_widget_position() + egui::vec2(10.0, 8.0);
+                        manager.catalog_mounts_ui(ui, &mut None);
+                    });
                 });
             },
         );
@@ -234,7 +237,7 @@ fn an_open_catalog_menu_survives_removing_a_transient_status_widget() {
         ],
     );
     let has_menu = |output: &egui::FullOutput| {
-        output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("Captured")))
+        output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("Mount saved catalog")))
     };
     assert!(
         has_menu(&render(true, Vec::new()).0),

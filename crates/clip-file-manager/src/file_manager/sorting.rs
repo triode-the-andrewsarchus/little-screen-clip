@@ -424,6 +424,7 @@ mod tests {
             warning: None,
             revision: 0,
             identity: None,
+            catalog_status: None,
         }
     }
 

@@ -421,7 +421,7 @@ impl Drives {
         let mut keep = true;
         let mut requests = Vec::new();
         egui::Window::new(dialog.title())
-            .id(egui::Id::new("portable_drive_dialog"))
+            .id(egui::Id::unique("portable_drive_dialog"))
             .collapsible(false)
             .resizable(true)
             .default_width(540.0)

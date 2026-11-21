@@ -22,24 +22,24 @@ pub(super) fn review(
             ui.add(
                 egui::DragValue::new(&mut limits.entries)
                     .speed(1000)
-                    .clamp_range(0..=u64::MAX),
+                    .range(0..=u64::MAX),
             );
             ui.end_row();
             ui.label("Database bytes");
             ui.add(
                 egui::DragValue::new(&mut limits.bytes)
                     .speed(1024 * 1024)
-                    .clamp_range(128 * 1024..=i64::MAX as u64),
+                    .range(128 * 1024..=i64::MAX as u64),
             );
             ui.end_row();
             ui.label("Maximum depth");
-            ui.add(egui::DragValue::new(&mut limits.depth).clamp_range(1..=usize::MAX));
+            ui.add(egui::DragValue::new(&mut limits.depth).range(1..=usize::MAX));
             ui.end_row();
             ui.label("Time limit (seconds)");
             ui.add(
                 egui::DragValue::new(&mut limits.timeout_seconds)
                     .speed(60)
-                    .clamp_range(1..=u64::MAX),
+                    .range(1..=u64::MAX),
             );
             ui.end_row();
         });

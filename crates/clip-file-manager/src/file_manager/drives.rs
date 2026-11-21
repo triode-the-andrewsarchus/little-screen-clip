@@ -458,7 +458,7 @@ impl Drives {
         });
         if ui.button("Drive operations and conflicts…").clicked() {
             self.dialog = Some(Dialog::Details);
-            ui.close_menu();
+            ui.close();
         }
         open
     }
@@ -475,7 +475,7 @@ impl Drives {
                 .clicked()
             {
                 *open = Some(session.path);
-                ui.close_menu();
+                ui.close();
             }
         } else {
             let reason = if drive.ambiguous {
@@ -494,7 +494,7 @@ impl Drives {
                 self.send(DriveRequest::CopyToRam {
                     drive: drive.id.clone(),
                 });
-                ui.close_menu();
+                ui.close();
             }
             if let Some(reason) = reason {
                 response.on_hover_text(reason);
@@ -519,7 +519,7 @@ impl Drives {
                     relative: PathBuf::new(),
                 },
             });
-            ui.close_menu();
+            ui.close();
         }
         let pairs = self
             .status
@@ -536,7 +536,7 @@ impl Drives {
                 self.send(DriveRequest::Sync {
                     pair: pair.id.clone(),
                 });
-                ui.close_menu();
+                ui.close();
             }
             if ui
                 .button(if pair.paused {
@@ -550,7 +550,7 @@ impl Drives {
                     pair: pair.id.clone(),
                     paused: !pair.paused,
                 });
-                ui.close_menu();
+                ui.close();
             }
             if ui
                 .button(if pair.deletions {
@@ -564,7 +564,7 @@ impl Drives {
                     pair: pair.id,
                     enabled: !pair.deletions,
                 });
-                ui.close_menu();
+                ui.close();
             }
         }
         let conflicts = self
@@ -585,7 +585,7 @@ impl Drives {
             .clicked()
         {
             self.dialog = Some(Dialog::Details);
-            ui.close_menu();
+            ui.close();
         }
     }
     fn catalog_menu(&mut self, ui: &mut Ui, drive: &Drive, open: &mut Option<PathBuf>) {
@@ -600,7 +600,7 @@ impl Drives {
                 drive: Box::new(drive.clone()),
                 limits: CatalogLimits::from(&self.status.config),
             });
-            ui.close_menu();
+            ui.close();
         }
         let catalogs = self
             .status
@@ -615,19 +615,19 @@ impl Drives {
             if let Some(path) = &catalog.mount {
                 if ui.button("Browse mounted catalog").clicked() {
                     *open = Some(path.clone());
-                    ui.close_menu();
+                    ui.close();
                 }
                 if ui.button("Unmount saved catalog").clicked() {
                     self.send(DriveRequest::UnmountCatalog {
                         catalog: catalog.id.clone(),
                     });
-                    ui.close_menu();
+                    ui.close();
                 }
             } else if ui.button("Mount saved catalog").clicked() {
                 self.send(DriveRequest::MountCatalog {
                     catalog: catalog.id.clone(),
                 });
-                ui.close_menu();
+                ui.close();
             }
         }
         if ui.button("Catalog and indexing settings…").clicked() {
@@ -635,7 +635,7 @@ impl Drives {
                 drive: drive.id.clone(),
                 relative: PathBuf::new(),
             });
-            ui.close_menu();
+            ui.close();
         }
     }
     fn image_menu(&mut self, ui: &mut Ui, drive: &Drive) {
@@ -658,7 +658,7 @@ impl Drives {
             .clicked()
         {
             self.backup(drive, BackupKind::Image);
-            ui.close_menu();
+            ui.close();
         }
     }
     fn backup_menu(&mut self, ui: &mut Ui, drive: &Drive, open: &mut Option<PathBuf>) {
@@ -667,7 +667,7 @@ impl Drives {
             .clicked()
         {
             self.backup(drive, BackupKind::Files);
-            ui.close_menu();
+            ui.close();
         }
         self.image_menu(ui, drive);
         let saved_directory = self.status.backup_directory.as_ref().and_then(|root| {
@@ -684,7 +684,7 @@ impl Drives {
             .clicked()
         {
             *open = saved_directory;
-            ui.close_menu();
+            ui.close();
         }
         let images = self
             .status
@@ -701,25 +701,37 @@ impl Drives {
                         if let Some(path) = &version.mount {
                             if ui.button("Browse image contents").clicked() {
                                 *open = Some(path.clone());
-                                ui.close_menu();
+                                ui.close();
                             }
                         } else if ui.button("Mount image read-only").clicked() {
                             self.send(DriveRequest::MountImage {
                                 backup: version.id.clone(),
                             });
-                            ui.close_menu();
+                            ui.close();
                         }
                         if version.loop_object.is_some() && ui.button("Unmount image").clicked() {
                             self.send(DriveRequest::UnmountImage {
                                 backup: version.id.clone(),
                             });
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                 }
             });
         }
-        if ui.add_enabled(self.status.config.backup_keep_versions.is_some(),egui::Button::new("Prune old completed versions")).on_hover_text("Uses the configured number of versions to retain. Mounted catalog providers are kept.").clicked(){self.send(DriveRequest::PruneBackups{drive:drive.id.clone()});ui.close_menu();}
+        if ui
+            .add_enabled(
+                self.status.config.backup_keep_versions.is_some(),
+                egui::Button::new("Prune old completed versions"),
+            )
+            .on_hover_text("Uses the configured number of versions to retain. Mounted catalog providers are kept.")
+            .clicked()
+        {
+            self.send(DriveRequest::PruneBackups {
+                drive: drive.id.clone(),
+            });
+            ui.close();
+        }
         if ui.button("Change backup directory…").clicked() {
             self.dialog = Some(Dialog::Path {
                 error: None,
@@ -732,7 +744,7 @@ impl Drives {
                     .unwrap_or_default(),
                 action: PathAction::Directory,
             });
-            ui.close_menu();
+            ui.close();
         }
     }
 }
@@ -822,61 +834,65 @@ impl FileManager {
                 .iter()
                 .find(|d| d.id == session.drive)
                 .map_or(session.drive.as_str(), |d| d.label.as_str());
-            let response = ui.add(egui::SelectableLabel::new(
-                self.path().starts_with(&session.path),
-                format!(
-                    "RAM: {label}{}",
-                    if session.connected { "" } else { " (offline)" }
-                ),
-            ));
+            let row_id = ui.scope_id().with(("ram-session", &session.id));
+            let response = ui
+                .scope_builder(egui::UiBuilder::new().scope_id(row_id), |ui| {
+                    ui.selectable_label(
+                        self.path().starts_with(&session.path),
+                        format!(
+                            "RAM: {label}{}",
+                            if session.connected { "" } else { " (offline)" }
+                        ),
+                    )
+                })
+                .inner;
             if response.clicked() && session.browsable() {
                 open = Some(session.path.clone());
             }
             ui.small(ram_pending_label(&session));
-            response.clone().on_hover_text(ram_description(&session));
-            let mut menu_response = response;
-            menu_response.id = ui.make_persistent_id(("ram-session-menu", &session.id));
-            menu_response.context_menu(|ui| {
-                ui.set_width((ui.ctx().screen_rect().width() - 32.0).clamp(0.0, 400.0));
-                ui.small(ram_description(&session));
-                if let Some(error) = &self.drives.status.ram_pending_error {
-                    ui.label(format!("Pending changes unavailable: {error}"));
-                }
-                if ui
-                    .add_enabled(session.browsable(), egui::Button::new("Open"))
-                    .clicked()
-                {
-                    open = Some(session.path.clone());
-                    ui.close_menu();
-                }
-                if ui
-                    .add_enabled(
-                        session.connected,
-                        egui::Button::new("Flush pending changes to drive"),
-                    )
-                    .clicked()
-                {
-                    self.drives.send(DriveRequest::FlushRam {
-                        session: session.id.clone(),
-                    });
-                    ui.close_menu();
-                }
-                if ui.button("Save RAM copy elsewhere…").clicked() {
-                    self.drives.dialog = Some(Dialog::Path {
-                        error: None,
-                        title: "Save RAM copy elsewhere".into(),
-                        text: String::new(),
-                        action: PathAction::SaveRam {
+            response
+                .on_hover_text(ram_description(&session))
+                .context_menu(|ui| {
+                    ui.set_width((ui.ctx().content_rect().width() - 32.0).clamp(0.0, 400.0));
+                    ui.small(ram_description(&session));
+                    if let Some(error) = &self.drives.status.ram_pending_error {
+                        ui.label(format!("Pending changes unavailable: {error}"));
+                    }
+                    if ui
+                        .add_enabled(session.browsable(), egui::Button::new("Open"))
+                        .clicked()
+                    {
+                        open = Some(session.path.clone());
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(
+                            session.connected,
+                            egui::Button::new("Flush pending changes to drive"),
+                        )
+                        .clicked()
+                    {
+                        self.drives.send(DriveRequest::FlushRam {
                             session: session.id.clone(),
-                        },
-                    });
-                    ui.close_menu();
-                }
-                if ui.button("Discard RAM copy…").clicked() {
-                    self.drives.dialog = Some(Dialog::Discard(session.id.clone()));
-                    ui.close_menu();
-                }
-            });
+                        });
+                        ui.close();
+                    }
+                    if ui.button("Save RAM copy elsewhere…").clicked() {
+                        self.drives.dialog = Some(Dialog::Path {
+                            error: None,
+                            title: "Save RAM copy elsewhere".into(),
+                            text: String::new(),
+                            action: PathAction::SaveRam {
+                                session: session.id.clone(),
+                            },
+                        });
+                        ui.close();
+                    }
+                    if ui.button("Discard RAM copy…").clicked() {
+                        self.drives.dialog = Some(Dialog::Discard(session.id.clone()));
+                        ui.close();
+                    }
+                });
         }
         self.catalog_mounts_ui(ui, &mut open);
         if let Some(path) = open {
@@ -889,13 +905,18 @@ impl FileManager {
             if !shown.insert(catalog.drive.clone()) {
                 continue;
             }
-            let response = ui.selectable_label(
-                catalog
-                    .mount
-                    .as_ref()
-                    .is_some_and(|p| self.path().starts_with(p)),
-                format!("Catalog: {}", catalog.label),
-            );
+            let row_id = ui.scope_id().with(("saved-catalog", &catalog.id));
+            let response = ui
+                .scope_builder(egui::UiBuilder::new().scope_id(row_id), |ui| {
+                    ui.selectable_label(
+                        catalog
+                            .mount
+                            .as_ref()
+                            .is_some_and(|p| self.path().starts_with(p)),
+                        format!("Catalog: {}", catalog.label),
+                    )
+                })
+                .inner;
             if response.clicked() {
                 if let Some(path) = &catalog.mount {
                     *open = Some(path.clone());
@@ -906,33 +927,28 @@ impl FileManager {
                 }
             }
             response
-                .clone()
-                .on_hover_text(catalog_description(&catalog));
-            // egui 0.27 keys context menus by Response::id. Keep that key
-            // independent of the label's ordinal auto-ID as status rows change.
-            let mut menu_response = response.clone();
-            menu_response.id = ui.make_persistent_id(("saved-catalog-menu", &catalog.id));
-            menu_response.context_menu(|ui| {
-                ui.set_width((ui.ctx().screen_rect().width() - 32.0).clamp(0.0, 400.0));
-                ui.small(catalog_description(&catalog));
-                if let Some(path) = &catalog.mount {
-                    if ui.button("Open saved catalog").clicked() {
-                        *open = Some(path.clone());
-                        ui.close_menu();
-                    }
-                    if ui.button("Unmount saved catalog").clicked() {
-                        self.drives.send(DriveRequest::UnmountCatalog {
+                .on_hover_text(catalog_description(&catalog))
+                .context_menu(|ui| {
+                    ui.set_width((ui.ctx().content_rect().width() - 32.0).clamp(0.0, 400.0));
+                    ui.small(catalog_description(&catalog));
+                    if let Some(path) = &catalog.mount {
+                        if ui.button("Open saved catalog").clicked() {
+                            *open = Some(path.clone());
+                            ui.close();
+                        }
+                        if ui.button("Unmount saved catalog").clicked() {
+                            self.drives.send(DriveRequest::UnmountCatalog {
+                                catalog: catalog.id.clone(),
+                            });
+                            ui.close();
+                        }
+                    } else if ui.button("Mount saved catalog").clicked() {
+                        self.drives.send(DriveRequest::MountCatalog {
                             catalog: catalog.id.clone(),
                         });
-                        ui.close_menu();
+                        ui.close();
                     }
-                } else if ui.button("Mount saved catalog").clicked() {
-                    self.drives.send(DriveRequest::MountCatalog {
-                        catalog: catalog.id.clone(),
-                    });
-                    ui.close_menu();
-                }
-            });
+                });
         }
     }
     pub(super) fn eject_enrolled_drive(&mut self, entry: &MountEntry) -> bool {
