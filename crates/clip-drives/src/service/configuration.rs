@@ -1,6 +1,7 @@
 //! Settings publish only after retained filesystem preparation and fresh metadata admission.
 use super::*;
 use little_clip_core::{jobs::task::Task, mount_inventory::Snapshot};
+use rusqlite::{Transaction, TransactionBehavior};
 
 pub(super) struct Configuration {
     jobs: little_clip_core::jobs::BackgroundJobs,
@@ -119,7 +120,10 @@ impl Prepared {
         if owner.closing.load(Ordering::Acquire) {
             return Err("Daemon stopping; prepared configuration was not applied".into());
         }
-        let transaction = owner.db.0.unchecked_transaction()?;
+        // A concurrent sync receipt can advance the WAL after these reads.
+        // Acquire write intent up front so SQLite can wait before taking the snapshot.
+        let transaction = Transaction::new_unchecked(&owner.db.0, TransactionBehavior::Immediate)?;
+        cancelled(&pending.envelope.cancel)?;
         if !pending.inputs.current(owner, self.mounts.as_deref())? {
             return Err("Configuration inputs changed during preparation; created directories are retained, retry".into());
         }
