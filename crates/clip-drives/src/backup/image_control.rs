@@ -36,7 +36,7 @@ pub(crate) fn mount_image(
     id: &str,
     phase: &mut dyn FnMut(ImagePhase) -> Result<()>,
 ) -> Result<String> {
-    let mut backup: Backup = db.get("backup", id)?.ok_or("Unknown backup version")?;
+    let backup: Backup = db.get("backup", id)?.ok_or("Unknown backup version")?;
     if backup.kind != BackupKind::Image {
         return Err("This backup is a file tree, not an image".into());
     }
@@ -46,24 +46,41 @@ pub(crate) fn mount_image(
     let file = kernel_interface::open_content(&backup.path, false)?;
     let source = little_clip_core::file_source::FileSource::capture_file(&file)?;
     verify_image(&backup, &file)?;
-    let connection = system_connection()?;
-    let object = setup_loop(&connection, &file, phase)?;
+    run_udisks(async |connection| {
+        mount_verified_image(db, &connection, backup, &source, &file, phase).await
+    })
+}
+
+async fn mount_verified_image(
+    db: &Store,
+    connection: &zbus::Connection,
+    mut backup: Backup,
+    source: &little_clip_core::file_source::FileSource,
+    file: &File,
+    phase: &mut dyn FnMut(ImagePhase) -> Result<()>,
+) -> Result<String> {
+    let object = setup_loop(connection, file, phase).await?;
     backup.loop_object = Some(object.to_string());
-    let owner = image_loop::Owned::capture(&connection, &backup, &file).map_err(|error| {
-        let recorded = db.put("backup", id, &backup).err()
+    let owner = image_loop::Owned::capture(connection, &backup, file).await.map_err(|error| {
+        let recorded = db.put("backup", &backup.id, &backup).err()
             .map(|error| format!("; loop owner could not be recorded: {error}"))
             .unwrap_or_default();
         crate::Error::from(format!("Loop was created but descriptor admission failed: {error}{recorded}; mapping retained for recovery"))
     })?;
-    let result = owner
-        .save(db, &backup)
-        .and_then(|()| mount_view(db, &connection, &mut backup, &source, &file, &owner, phase));
-    result.or_else(|error| {
-        // A failed admission may already own a mounted filesystem. Preserve
-        // that fact for retry when cleanup is busy, but still attempt cleanup
-        // using the retained owner if the journal itself is unavailable.
-        let owner_error = db.put("backup", id, &backup).err();
-        retire_image(db, backup, true, Some(owner), phase).map_err(|cleanup| {
+    let result = match owner.save(db, &backup) {
+        Ok(()) => mount_view(db, connection, &mut backup, source, file, &owner, phase).await,
+        Err(error) => Err(error),
+    };
+    let Err(error) = result else {
+        return result;
+    };
+    // A failed admission may already own a mounted filesystem. Preserve
+    // that fact for retry when cleanup is busy, but still attempt cleanup
+    // using the retained owner if the journal itself is unavailable.
+    let owner_error = db.put("backup", &backup.id, &backup).err();
+    retire_image(db, backup, true, Some(owner), phase)
+        .await
+        .map_err(|cleanup| {
             let journal = owner_error
                 .map(|error| format!("; mounted-image recovery record also failed: {error}"))
                 .unwrap_or_default();
@@ -71,25 +88,26 @@ pub(crate) fn mount_image(
                 "{error}; image cleanup also failed: {cleanup}{journal}"
             ))
         })?;
-        Err(error)
-    })
+    Err(error)
 }
 
-pub(super) fn setup_loop(
-    connection: &zbus::blocking::Connection,
+pub(super) async fn setup_loop(
+    connection: &zbus::Connection,
     file: &File,
     phase: &mut dyn FnMut(ImagePhase) -> Result<()>,
-) -> Result<zbus::zvariant::OwnedObjectPath> {
+) -> Result<zbus::OwnedObjectPath> {
     let manager = udisks_proxy(
         connection,
         "/org/freedesktop/UDisks2/Manager",
         "org.freedesktop.UDisks2.Manager",
-    )?;
+    )
+    .await?;
     let mut options = HashMap::new();
-    options.insert("read-only", zbus::zvariant::Value::from(true));
+    options.insert("read-only", zbus::Variant::from(true));
     phase(ImagePhase::StartingLoop)?;
     Ok(manager
-        .call("LoopSetup", &(zbus::zvariant::Fd::from(file), options))
+        .call("LoopSetup", &(zbus::Fd::from(file), options))
+        .await
         .map_err(|error| {
             if image_permission_refusal(&error) {
                 let _ = phase(ImagePhase::NoEffect);
@@ -108,12 +126,12 @@ pub(crate) fn unrecorded_loop_for_test(
     let backup: Backup = db.get("backup", id)?.ok_or("Missing owned image")?;
     let file = kernel_interface::open_content(&backup.path, false)?;
     verify_image(&backup, &file)?;
-    Ok(setup_loop(&system_connection()?, &file, phase)?.to_string())
+    run_udisks(async |connection| Ok(setup_loop(&connection, &file, phase).await?.to_string()))
 }
 
-fn mount_view(
+async fn mount_view(
     db: &Store,
-    connection: &zbus::blocking::Connection,
+    connection: &zbus::Connection,
     backup: &mut Backup,
     source: &little_clip_core::file_source::FileSource,
     file: &File,
@@ -129,16 +147,15 @@ fn mount_view(
             .as_deref()
             .ok_or("Missing image loop owner")?,
         "org.freedesktop.UDisks2.Filesystem",
-    )?;
+    )
+    .await?;
     let mut options = HashMap::new();
-    options.insert(
-        "options",
-        zbus::zvariant::Value::from("ro,nosuid,nodev,noexec"),
-    );
+    options.insert("options", zbus::Variant::from("ro,nosuid,nodev,noexec"));
     phase(ImagePhase::Mounting)?;
     owner.validate()?;
     let mounted: String = filesystem
         .call("Mount", &(options,))
+        .await
         .map_err(|e| e.to_string())?;
     // Retain the actual successful mount even if later validation/publication
     // fails. Cleanup must use this owner, not reload an older partial record.
@@ -160,14 +177,15 @@ pub(crate) fn unmount_image(
     phase: &mut dyn FnMut(ImagePhase) -> Result<()>,
 ) -> Result<String> {
     let backup: Backup = db.get("backup", id)?.ok_or("Unknown backup version")?;
-    let connection = system_connection()?;
-    let owner = match image_loop::Attachment::load(db, &backup)? {
-        Some(attachment) => attachment.reopen(&connection, &backup)?,
-        None => Some(image_loop::Owned::adopt_ready(&connection, db, &backup)?),
-    };
-    retire_image(db, backup, false, owner, phase)
+    run_udisks(async |connection| {
+        let owner = match image_loop::Attachment::load(db, &backup)? {
+            Some(attachment) => attachment.reopen(&connection, &backup).await?,
+            None => Some(image_loop::Owned::adopt_ready(&connection, db, &backup).await?),
+        };
+        retire_image(db, backup, false, owner, phase).await
+    })
 }
-fn retire_image(
+async fn retire_image(
     db: &Store,
     mut backup: Backup,
     fresh: bool,
@@ -182,7 +200,7 @@ fn retire_image(
         phase(ImagePhase::Retiring)?;
     }
     if let Some(owner) = owner {
-        unmount_view(db, &mut backup, fresh, &owner, phase)?;
+        unmount_view(db, &mut backup, fresh, &owner, phase).await?;
         owner.retire()?;
     }
     backup.mount = None;
@@ -218,7 +236,7 @@ fn retire_metadata(db: &Store, backup: &Backup, object: Option<&str>) -> Result<
     Ok(())
 }
 
-fn unmount_view(
+async fn unmount_view(
     db: &Store,
     backup: &mut Backup,
     fresh: bool,
@@ -232,7 +250,8 @@ fn unmount_view(
         ImageMount::validate_view(db, backup)?;
     }
     owner.matches_mount(backup)?;
-    let connection = system_connection()?;
+    // A failed mount may have lost its D-Bus connection after taking effect.
+    let connection = system_connection().await?;
     let filesystem = udisks_proxy(
         &connection,
         backup
@@ -240,10 +259,12 @@ fn unmount_view(
             .as_deref()
             .ok_or("Missing image loop owner")?,
         "org.freedesktop.UDisks2.Filesystem",
-    )?;
-    let options: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+    )
+    .await?;
+    let options: HashMap<&str, zbus::Variant<'_>> = HashMap::new();
     filesystem
         .call::<_, _, ()>("Unmount", &(options,))
+        .await
         .map_err(|error| {
             if !fresh && (image_permission_refusal(&error) || matches!(&error, zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.UDisks2.Error.DeviceBusy")) {
                 let _ = phase(ImagePhase::NoEffect);

@@ -37,9 +37,9 @@ pub(crate) fn measure(state: Arc<Root>, cancel: Arc<AtomicBool>) -> Result<Strin
         return Err("Drive registry database is not an ordinary file".into());
     }
     state_file_bytes(&state, &cancel, deadline)?;
-    let db = Store::existing(&state.path.join("drives.sqlite"), true)?;
+    let mut db = Store::existing(&state.path.join("drives.sqlite"), true)?;
     let pending = cancel.clone();
-    db.0.progress_handler(10_000, Some(move || check(&pending, deadline).is_err()));
+    db.0.progress_handler(10_000, Some(move || check(&pending, deadline).is_err()))?;
     let result = snapshot(&db, &state, &cancel, deadline);
     check(&cancel, deadline)?;
     state.validate()?;

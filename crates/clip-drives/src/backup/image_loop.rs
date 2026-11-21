@@ -51,16 +51,16 @@ impl Attachment {
             namespace: self.node.namespace.clone(),
         }
     }
-    pub(super) fn reopen(
+    pub(super) async fn reopen(
         &self,
-        connection: &zbus::blocking::Connection,
+        connection: &zbus::Connection,
         backup: &Backup,
     ) -> Result<Option<Owned>> {
         self.check_backup(backup)?;
         // Reject a changed boot/namespace/node before asking for device I/O.
         self.node
             .validate(&kernel_interface::pin(&self.device, true)?)?;
-        let (file, device, node) = open(connection, &self.object)?;
+        let (file, device, node) = open(connection, &self.object).await?;
         self.node.validate(&node)?;
         if device != self.device || file.metadata()?.rdev() != self.rdev {
             return Err("Image loop device identity changed; mapping retained".into());
@@ -104,8 +104,8 @@ pub(super) struct Owned {
     file: File,
 }
 impl Owned {
-    pub(super) fn adopt_ready(
-        connection: &zbus::blocking::Connection,
+    pub(super) async fn adopt_ready(
+        connection: &zbus::Connection,
         db: &Store,
         backup: &Backup,
     ) -> Result<Self> {
@@ -113,14 +113,14 @@ impl Owned {
         // observed filesystem and the exact image backing the authorized FD.
         ImageMount::validate_view(db, backup)?;
         let image = kernel_interface::open_content(&backup.path, false)?;
-        let owner = Self::capture(connection, backup, &image)?;
+        let owner = Self::capture(connection, backup, &image).await?;
         owner.matches_mount(backup)?;
         ImageMount::validate_view(db, backup)?;
         owner.save(db, backup)?;
         Ok(owner)
     }
-    pub(super) fn capture(
-        connection: &zbus::blocking::Connection,
+    pub(super) async fn capture(
+        connection: &zbus::Connection,
         backup: &Backup,
         image: &File,
     ) -> Result<Self> {
@@ -132,7 +132,7 @@ impl Owned {
             .loop_object
             .as_deref()
             .ok_or("Missing image loop owner")?;
-        let (file, device, node) = open(connection, object)?;
+        let (file, device, node) = open(connection, object).await?;
         let metadata = image.metadata()?;
         let attachment = Attachment {
             host: ImageOrigin::capture()?.host,
@@ -234,10 +234,11 @@ pub(super) fn recover(db: &Store, id: &str, cancel: &AtomicBool) -> Result<bool>
     Ok(true)
 }
 
-fn open(connection: &zbus::blocking::Connection, object: &str) -> Result<(File, PathBuf, File)> {
-    let block = udisks_proxy(connection, object, "org.freedesktop.UDisks2.Block")?;
+async fn open(connection: &zbus::Connection, object: &str) -> Result<(File, PathBuf, File)> {
+    let block = udisks_proxy(connection, object, "org.freedesktop.UDisks2.Block").await?;
     let bytes: Vec<u8> = block
         .get_property("Device")
+        .await
         .map_err(|error| error.to_string())?;
     let device = PathBuf::from(std::ffi::OsString::from_vec(
         bytes.strip_suffix(&[0]).unwrap_or(&bytes).to_vec(),
@@ -255,10 +256,11 @@ fn open(connection: &zbus::blocking::Connection, object: &str) -> Result<(File, 
     let mut options = HashMap::new();
     options.insert(
         "flags",
-        zbus::zvariant::Value::from(libc::O_CLOEXEC | libc::O_NONBLOCK),
+        zbus::Variant::from(libc::O_CLOEXEC | libc::O_NONBLOCK),
     );
-    let fd: zbus::zvariant::OwnedFd = block
+    let fd: zbus::OwnedFd = block
         .call("OpenDevice", &("r", options))
+        .await
         .map_err(|error| error.to_string())?;
     let fd: OwnedFd = fd.into();
     let file = File::from(fd);

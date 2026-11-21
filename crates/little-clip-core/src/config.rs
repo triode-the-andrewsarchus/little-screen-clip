@@ -1321,9 +1321,9 @@ fn save_settings_at(
     let parent = destination.parent().ok_or("Missing configuration parent")?;
     let directory = kernel_interface::pin_content_directory(parent)?;
     let identity = kernel_interface::MountIdentity::pinned(&directory)?;
-    let current = observed.as_ref().map_or(Ok(""), |(bytes, _)| {
-        std::str::from_utf8(bytes)
-    })?;
+    let current = observed
+        .as_ref()
+        .map_or(Ok(""), |(bytes, _)| std::str::from_utf8(bytes))?;
     let current = edit(current)?;
     let _: toml::Value = toml::from_str(&current)?;
     if kernel_interface::MountIdentity::directory(parent)? != identity {

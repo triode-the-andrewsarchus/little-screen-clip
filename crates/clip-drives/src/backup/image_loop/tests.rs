@@ -104,9 +104,9 @@ fn unprivileged_descriptor_retirement_probe() {
     println!("OWNED_LOOP_DESCRIPTOR_CLEARED");
 }
 
-#[test]
+#[tokio::test]
 #[ignore = "requires the isolated authority guest; creates only private test loops"]
-fn native_authorized_descriptor_retirement_distinguishes_deferred_cleanup() {
+async fn native_authorized_descriptor_retirement_distinguishes_deferred_cleanup() {
     crate::require_disposable_guest();
     assert_eq!(
         std::env::var("LITTLE_CLIP_DRIVE_TEST_AUTHORITY").unwrap(),
@@ -119,9 +119,11 @@ fn native_authorized_descriptor_retirement_distinguishes_deferred_cleanup() {
         image.set_len(1024 * 1024).unwrap();
         drop(image);
         let image = File::open(&path).unwrap();
-        let connection = system_connection().unwrap();
-        let object = setup_loop(&connection, &image, &mut |_| Ok(())).unwrap();
-        let file = open(&connection, object.as_str()).unwrap().0;
+        let connection = system_connection().await.unwrap();
+        let object = setup_loop(&connection, &image, &mut |_| Ok(()))
+            .await
+            .unwrap();
+        let file = open(&connection, object.as_str()).await.unwrap().0;
         let info = Info::read(&file).unwrap();
         assert_eq!(
             (info.device, info.inode),
@@ -131,7 +133,11 @@ fn native_authorized_descriptor_retirement_distinguishes_deferred_cleanup() {
             )
         );
         assert_eq!((info.offset, info.size_limit, info.flags & 1), (0, 0, 1));
-        let reader = deferred.then(|| open(&connection, object.as_str()).unwrap().0);
+        let reader = if deferred {
+            Some(open(&connection, object.as_str()).await.unwrap().0)
+        } else {
+            None
+        };
         let (child, fd) = CommandRequest::new("env").inherit_handle(&file).unwrap();
         let child = child
             .arg(format!("LITTLE_CLIP_OWNED_LOOP_FD={fd}"))
@@ -183,7 +189,7 @@ fn native_authorized_descriptor_retirement_distinguishes_deferred_cleanup() {
             .unwrap();
         assert!(loops.status.success());
         assert!(loops.stdout.is_empty(), "{}", loops.stdout_lossy());
-        let detached = open(&connection, object.as_str()).unwrap().0;
+        let detached = open(&connection, object.as_str()).await.unwrap().0;
         assert_eq!(
             Info::read(&detached).err().unwrap().raw_os_error(),
             Some(libc::ENXIO)

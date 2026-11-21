@@ -386,36 +386,47 @@ pub(crate) fn time(seconds: i64, nanos: i64) -> Option<std::time::SystemTime> {
             .checked_add(Duration::from_nanos(nanos as u64))
     }
 }
-fn system_connection() -> Result<zbus::blocking::Connection> {
-    // zbus defaults to no method timeout. Accepted authority requests retain
-    // their real reply lifetime; a post-effect deadline can lose a created loop.
-    zbus::blocking::connection::Builder::system()
-        .map_err(|e| e.to_string())?
-        .build()
-        .map_err(|e| e.to_string().into())
+fn run_udisks<T>(request: impl AsyncFnOnce(zbus::Connection) -> Result<T>) -> Result<T> {
+    // The retained drive worker owns the request through its real reply and
+    // cleanup. A deadline here could lose an already-created loop mapping.
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async { request(system_connection().await?).await })
 }
-fn udisks_proxy<'a>(
-    connection: &'a zbus::blocking::Connection,
-    path: &'a str,
-    interface: &'a str,
-) -> Result<zbus::blocking::Proxy<'a>> {
-    zbus::blocking::Proxy::new(connection, "org.freedesktop.UDisks2", path, interface)
+async fn system_connection() -> Result<zbus::Connection> {
+    zbus::Connection::system()
+        .await
         .map_err(|error| error.to_string().into())
 }
-fn udisks_path(drive: &Drive) -> Result<String> {
-    let connection = system_connection()?;
+async fn udisks_proxy<'a>(
+    connection: &zbus::Connection,
+    path: &'a str,
+    interface: &'a str,
+) -> Result<zbus::Proxy<'a>> {
+    zbus::Proxy::new(connection, "org.freedesktop.UDisks2", path, interface)
+        .await
+        .map_err(|error| error.to_string().into())
+}
+async fn udisks_path(connection: &zbus::Connection, drive: &Drive) -> Result<String> {
     let manager = udisks_proxy(
-        &connection,
+        connection,
         "/org/freedesktop/UDisks2/Manager",
         "org.freedesktop.UDisks2.Manager",
-    )?;
-    let options: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
-    let devices: Vec<zbus::zvariant::OwnedObjectPath> = manager
+    )
+    .await?;
+    let options: HashMap<&str, zbus::Variant<'_>> = HashMap::new();
+    let devices: Vec<zbus::OwnedObjectPath> = manager
         .call("GetBlockDevices", &(options,))
+        .await
         .map_err(|e| e.to_string())?;
     for path in devices {
-        let proxy = udisks_proxy(&connection, path.as_str(), "org.freedesktop.UDisks2.Block")?;
-        let device: Vec<u8> = proxy.get_property("Device").map_err(|e| e.to_string())?;
+        let proxy =
+            udisks_proxy(connection, path.as_str(), "org.freedesktop.UDisks2.Block").await?;
+        let device: Vec<u8> = proxy
+            .get_property("Device")
+            .await
+            .map_err(|e| e.to_string())?;
         if device.strip_suffix(&[0]).unwrap_or(&device)
             == drive.device.as_os_str().as_encoded_bytes()
         {
@@ -428,16 +439,19 @@ pub(crate) type ImageOpener =
     Arc<dyn Fn(&Drive, &crate::device::Source) -> Result<File> + Send + Sync>;
 
 pub(crate) fn open_image(drive: &Drive, source: &crate::device::Source) -> Result<File> {
-    let connection = system_connection()?;
-    let path = udisks_path(drive)?;
-    let proxy = udisks_proxy(&connection, path.as_str(), "org.freedesktop.UDisks2.Block")?;
-    let options: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
-    source.validate()?;
-    let descriptor: zbus::zvariant::OwnedFd = proxy
-        .call("OpenForBackup", &(options,))
-        .map_err(|e| format!("UDisks authorization or exclusive read failed: {e}"))?;
-    let fd: OwnedFd = descriptor.into();
-    Ok(File::from(fd))
+    run_udisks(async |connection| {
+        let path = udisks_path(&connection, drive).await?;
+        let proxy =
+            udisks_proxy(&connection, path.as_str(), "org.freedesktop.UDisks2.Block").await?;
+        let options: HashMap<&str, zbus::Variant<'_>> = HashMap::new();
+        source.validate()?;
+        let descriptor: zbus::OwnedFd = proxy
+            .call("OpenForBackup", &(options,))
+            .await
+            .map_err(|e| format!("UDisks authorization or exclusive read failed: {e}"))?;
+        let fd: OwnedFd = descriptor.into();
+        Ok(File::from(fd))
+    })
 }
 pub(crate) fn image(
     db: &Store,
