@@ -44,6 +44,7 @@ use little_clip_core::path_serde;
 mod pdf_strip;
 mod photo_ratings;
 use little_clip_core::jobs::task as preview_job;
+mod logic_view;
 mod metadata;
 mod preview_copy;
 mod previews;
@@ -135,6 +136,11 @@ pub(super) enum DocumentPosition {
     ScopeSamples {
         first: u64,
         end: u64,
+        revision: u64,
+    },
+    LogicRegion {
+        start_bits: u64,
+        end_bits: u64,
         revision: u64,
     },
     TouchstoneBand {
