@@ -823,6 +823,7 @@ impl FileManager {
     }
 
     fn apply_list_actions(&mut self, actions: ListActions) {
+        self.compare_selection |= actions.compare_selection;
         if actions.selection.is_some() || actions.clear {
             self.type_navigation.clear();
         }
@@ -1699,6 +1700,7 @@ struct ListActions {
     unmount_binary: Option<PathBuf>,
     search_similar: Option<PathBuf>,
     can_compare: bool,
+    compare_selection: bool,
 }
 
 impl ListActions {
@@ -1807,7 +1809,14 @@ impl ListActions {
             self.transfer = drop_files(ui, response, &entry.path);
         }
         let rename = (!marked || selection_count == 1).then_some(entry.path.as_path());
-        self.row_context_menu(response, entry, can_edit, rename, marked && self.can_compare);
+        self.row_context_menu(
+            response,
+            entry,
+            can_edit,
+            rename,
+            marked && self.can_compare,
+            marked.then_some(selection_count),
+        );
         self.row_activation(ui, response, entry);
     }
 
@@ -1863,7 +1872,10 @@ impl ListActions {
         can_edit: bool,
         rename: Option<&std::path::Path>,
         can_compare: bool,
+        marked_selection: Option<usize>,
     ) {
+        let marked = marked_selection.is_some();
+        let selection_count = marked_selection.unwrap_or_default();
         response.context_menu(|ui| {
             if let Some(path) = inspection_button(ui, entry) {
                 self.inspect = Some(path);
@@ -1893,6 +1905,17 @@ impl ListActions {
 
             self.video_audio_menu(ui, entry);
             self.raw_iq_menu(ui, entry);
+
+            if marked
+                && entry.regular_file
+                && !self.search_results
+                && !self.copy_only
+                && (2..=super::engineering_compare::MAX_SOURCES).contains(&selection_count)
+                && ui.button("Compare selected files").clicked()
+            {
+                self.compare_selection = true;
+                ui.close();
+            }
 
             if entry.is_photo() && ui.button("Find similar photos in canvas").clicked() {
                 self.search_similar = Some(entry.path.clone());
