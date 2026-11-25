@@ -15,8 +15,8 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-const MAX_DEVICES: usize = 128;
-const MAX_PINS: usize = 512;
+const MAX_DEVICES: usize = 256;
+const MAX_PINS: usize = 1024;
 const MAX_PORTS: usize = 24;
 const NET_LABEL_FANOUT: usize = 5;
 
@@ -25,6 +25,7 @@ pub struct Sheet {
     pub bounds: [f64; 4],
     pub devices: Vec<DeviceLocation>,
     pub omitted: Vec<(usize, String)>,
+    pub limited: bool,
     pub external_definitions: usize,
     pub label_fallbacks: usize,
 }
@@ -76,7 +77,7 @@ pub fn generate(
     cancel: &AtomicBool,
 ) -> Result<Sheet, String> {
     check_cancelled(cancel, "Schematic layout cancelled")?;
-    let (devices, omitted) = read_scope(netlist, scope, cancel)?;
+    let (devices, omitted, limited) = read_scope(netlist, scope, cancel)?;
     let mut world = Circuit::new(&devices);
     let mut options = LayoutOptions::layered_default();
     options.effort = Effort::Fast;
@@ -131,6 +132,7 @@ pub fn generate(
         bounds: [x, y, u, v],
         devices: locations,
         omitted,
+        limited,
         external_definitions,
         label_fallbacks,
     })
@@ -140,13 +142,10 @@ fn read_scope(
     netlist: &SpiceNetlistDocument,
     scope: Option<usize>,
     cancel: &AtomicBool,
-) -> Result<(Vec<Device>, Vec<(usize, String)>), String> {
-    if netlist
+) -> Result<(Vec<Device>, Vec<(usize, String)>, bool), String> {
+    let source_prefix = netlist
         .source_excerpt
-        .ends_with("… [source truncated for preview]")
-    {
-        return Err("The deck exceeds the source limit for generated schematics".into());
-    }
+        .strip_suffix(super::super::SOURCE_TRUNCATION);
     let definition_line = scope
         .map(|index| {
             netlist
@@ -163,10 +162,13 @@ fn read_scope(
     let mut omitted = Vec::new();
     let mut pin_count = 0;
     let mut names = BTreeSet::new();
-    for (index, (line, card)) in join_logical_lines(&netlist.source_excerpt)
-        .into_iter()
-        .enumerate()
-    {
+    let mut layout_full = false;
+    let mut cards = join_logical_lines(source_prefix.unwrap_or(&netlist.source_excerpt));
+    if source_prefix.is_some() {
+        // The last card may end in a clipped token or further continuation lines.
+        cards.pop();
+    }
+    for (index, (line, card)) in cards.into_iter().enumerate() {
         if index.is_multiple_of(128) {
             check_cancelled(cancel, "Schematic source inspection cancelled")?;
         }
@@ -215,7 +217,7 @@ fn read_scope(
         {
             continue;
         }
-        if text.starts_with(['.', '*', ';', '$']) || text.is_empty() || line == 1 {
+        if layout_full || text.starts_with(['.', '*', ';', '$']) || text.is_empty() || line == 1 {
             continue;
         }
         let Some(device) = device_from_card(netlist, line, text) else {
@@ -228,18 +230,24 @@ fn read_scope(
                 device.name
             ));
         }
-        pin_count += device.pins.len();
-        if devices.len() >= MAX_DEVICES || pin_count > MAX_PINS {
-            return Err(format!(
-                "Each generated sheet supports up to {MAX_DEVICES} devices and {MAX_PINS} pins"
-            ));
+        if devices.len() == MAX_DEVICES || pin_count + device.pins.len() > MAX_PINS {
+            layout_full = true;
+        } else {
+            pin_count += device.pins.len();
+            devices.push(device);
         }
-        devices.push(device);
     }
     if devices.is_empty() {
-        return Err("This scope has no supported circuit elements to draw".into());
+        let reason = netlist
+            .no_circuit_reason()
+            .unwrap_or(if source_prefix.is_some() {
+                "No supported circuit elements found in the retained source"
+            } else {
+                "This scope has no supported circuit elements to draw"
+            });
+        return Err(reason.into());
     }
-    Ok((devices, omitted))
+    Ok((devices, omitted, layout_full || source_prefix.is_some()))
 }
 
 fn device_from_card(netlist: &SpiceNetlistDocument, line: usize, card: &str) -> Option<Device> {
@@ -1036,5 +1044,59 @@ mod tests {
         let mut bad = BTreeSet::new();
         mark_ambiguous_routes([horizontal, crossing, false_junction].into_iter(), &mut bad);
         assert_eq!(bad, BTreeSet::from(["input", "supply"]));
+    }
+
+    #[test]
+    fn large_deck_counts_all_nodes_and_draws_a_labeled_partial_schematic() {
+        use std::fmt::Write;
+        let cancel = AtomicBool::new(false);
+        let mut deck = String::from("Many independent branches\n");
+        for node in 1..=MAX_DEVICES + 20 {
+            writeln!(deck, "R{node} {node} 0 1k").unwrap();
+        }
+        let net =
+            SpiceNetlistDocument::parse(Path::new("large.sp"), deck.as_bytes(), &cancel).unwrap();
+        assert_eq!(net.node_count, MAX_DEVICES + 21);
+        assert!(net.expensive_schematic(None));
+        let sheet = generate(&net, None, &cancel).unwrap();
+        assert!(sheet.limited);
+        assert_eq!(sheet.devices.len(), MAX_DEVICES);
+        let (thumbnail, limited) = net.render_schematic_thumbnail([240, 144], &cancel).unwrap();
+        assert!(limited);
+        assert!(
+            thumbnail
+                .premultiplied_rgba
+                .chunks_exact(4)
+                .any(|pixel| pixel[2] > 90)
+        );
+    }
+
+    #[test]
+    fn parameter_only_model_corner_explains_an_empty_topology() {
+        let cancel = AtomicBool::new(false);
+        let deck = b"* PDK process corner\n.param\n+ threshold = 0.6\n+ scale = 1.0\n";
+        let net = SpiceNetlistDocument::parse(Path::new("corner.spice"), deck, &cancel).unwrap();
+        assert_eq!(net.node_count, 0);
+        assert_eq!(net.subcircuits.len(), 0);
+        assert!(net.strip_summary().specs.contains("definitions only"));
+        assert_eq!(
+            generate(&net, None, &cancel).err().unwrap(),
+            "Parameter or model definitions only · no circuit to draw"
+        );
+    }
+
+    #[test]
+    fn a_clipped_source_still_draws_complete_cards() {
+        let cancel = AtomicBool::new(false);
+        let deck = b"Circuit\nR1 input 0 1k\nR2 input output 1k\n";
+        let mut net = SpiceNetlistDocument::parse(Path::new("clipped.cir"), deck, &cancel).unwrap();
+        net.source_excerpt = format!(
+            "Circuit\nR1 input 0 1k\nR2 input{}",
+            super::super::super::SOURCE_TRUNCATION
+        );
+        let sheet = generate(&net, None, &cancel).unwrap();
+        assert!(sheet.limited);
+        assert_eq!(sheet.devices.len(), 1);
+        assert_eq!(sheet.devices[0].name, "R1");
     }
 }

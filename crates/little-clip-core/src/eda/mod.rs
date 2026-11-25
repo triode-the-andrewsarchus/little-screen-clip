@@ -24,6 +24,7 @@ use tiny_skia::{Color, Pixmap, Transform};
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum source text retained for interactive source inspection in viewers.
 pub const MAX_SOURCE_CHARS: usize = 2 * 1024 * 1024;
+const SOURCE_TRUNCATION: &str = "\n… [source truncated for preview]";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EdaFormat {
@@ -447,7 +448,7 @@ fn bounded_source_excerpt(text: &str) -> String {
         let end = text.floor_char_boundary(MAX_SOURCE_CHARS);
         let mut out = String::with_capacity(end + 64);
         out.push_str(&text[..end]);
-        out.push_str("\n… [source truncated for preview]");
+        out.push_str(SOURCE_TRUNCATION);
         out
     }
 }

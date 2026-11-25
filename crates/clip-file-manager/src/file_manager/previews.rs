@@ -411,6 +411,8 @@ impl EntryPreviews {
                 })
                 .checked(&entry.path, &self.context),
             );
+        } else {
+            self.cache.request_spice_artwork(id, entry, &self.context);
         }
         self.cache.get(id)
     }
@@ -1406,6 +1408,45 @@ mod tests {
         );
         previews.retain(&BTreeSet::new());
         assert!(previews.cached(&revised).is_none());
+    }
+
+    #[test]
+    fn spice_strip_keeps_counts_while_its_circuit_artwork_loads() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("divider.sp");
+        std::fs::write(
+            &path,
+            "Divider\nV1 vin 0 5\nR1 vin out 1k\nC1 out 0 1u\n.end\n",
+        )
+        .unwrap();
+        let entry = single_entry(root.path());
+        let ctx = egui::Context::default();
+        let mut previews = EntryPreviews::default();
+        let ready = await_listing(&mut previews, &ctx, &entry);
+        assert!(ready.data.detail.contains("3 nodes"));
+        assert!(ready.texture.is_none());
+        wait_for_preview(|| {
+            previews.poll(&ctx);
+            previews
+                .listing(&entry)
+                .is_some_and(|ready| ready.texture.is_some())
+        });
+        let ready = previews.cached(&entry).unwrap();
+        let image = ready.data.image.as_ref().unwrap();
+        assert!(
+            image
+                .premultiplied_rgba
+                .chunks_exact(4)
+                .any(|pixel| pixel[1] > 100 && pixel[1] > pixel[2])
+        );
+        assert!(ready.data.spice_layout.is_none());
+        let texture = ready.texture.as_ref().unwrap().id();
+        let row = paint_document_row(&ctx, &mut previews, &entry, None);
+        assert!(row.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == texture)
+        }));
+        previews.retain(&BTreeSet::new());
+        assert!(previews.cached(&entry).is_none());
     }
 
     #[test]

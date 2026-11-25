@@ -28,6 +28,7 @@ use little_clip_core::eda::{
     kicad::PcbLayerBucket,
     pick_place::{PickAndPlaceDocument, PlacementSide},
     raster_transform, read_document,
+    spice::SpiceNetlistDocument,
 };
 use little_clip_core::jobs::{BackgroundJobs, task::Task};
 use little_clip_core::palette::AppPalette;
@@ -35,12 +36,16 @@ use raster_task::{REPAINT_INTERVAL, RasterTask, poll_current};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{
-    Arc,
+    Arc, LazyLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::task::Poll;
 #[cfg(test)]
 use std::time::Duration;
+
+pub(super) static LARGE_SPICE_JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::new(1, 1));
+pub(super) const SPICE_LAYOUT_SECONDS: u64 = 10;
 
 pub(super) fn is_gerber_gbr_file(path: &Path) -> bool {
     little_clip_core::eda::is_gerber_gbr_path(path)
@@ -67,24 +72,88 @@ pub(super) fn icon_for_format(format: EdaFormat) -> Icon {
 }
 
 pub(super) fn load_listing(path: &Path, revision: u64, token: &AtomicBool) -> PreviewData {
-    super::previews::with_listing_revision(path, revision, Icon::Alert, || load(path, token))
+    super::previews::with_listing_revision(path, revision, Icon::Alert, || {
+        load_preview(path, token, true)
+    })
 }
 
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
-    let mut data = PreviewData::new(String::new(), "EDA / PCB".into(), Icon::Layers);
+    load_preview(path, token, false)
+}
+
+fn load_preview(path: &Path, token: &AtomicBool, defer_netlist: bool) -> PreviewData {
     match read_document(path, token) {
-        Ok(document) => {
-            let summary = document.strip_summary();
-            data.icon = icon_for_format(summary.format);
-            data.detail = summary.detail.clone();
-            if let Ok(image) = document.render_thumbnail([240, 96], token) {
-                data.image = Some(image);
+        Ok(Document::SpiceNetlist(netlist)) => {
+            let mut data = summary_preview(netlist.strip_summary());
+            if netlist.no_circuit_reason().is_none() {
+                if defer_netlist {
+                    data.spice_layout = Some(Arc::from(netlist));
+                } else {
+                    paint_spice_thumbnail(&mut data, &netlist, token);
+                }
             }
-            data.eda = Some(Arc::new(summary));
+            data
         }
-        Err(error) => data.detail = error,
+        Ok(document) => {
+            let mut data = summary_preview(document.strip_summary());
+            data.image = document.render_thumbnail([240, 96], token).ok();
+            data
+        }
+        Err(error) => PreviewData::new(String::new(), error, Icon::Layers),
     }
+}
+
+fn summary_preview(summary: StripSummary) -> PreviewData {
+    let mut data = PreviewData::new(
+        String::new(),
+        summary.detail.clone(),
+        icon_for_format(summary.format),
+    );
+    data.eda = Some(Arc::new(summary));
     data
+}
+
+pub(super) fn load_spice_artwork(
+    path: &Path,
+    revision: u64,
+    netlist: &SpiceNetlistDocument,
+    token: &AtomicBool,
+) -> PreviewData {
+    super::previews::with_listing_revision(path, revision, Icon::Alert, || {
+        let mut data = summary_preview(netlist.strip_summary());
+        paint_spice_thumbnail(&mut data, netlist, token);
+        data
+    })
+}
+
+fn paint_spice_thumbnail(
+    data: &mut PreviewData,
+    netlist: &SpiceNetlistDocument,
+    token: &AtomicBool,
+) {
+    match netlist.render_schematic_thumbnail([240, 144], token) {
+        Ok((image, limited)) => {
+            data.image = Some(image);
+            if limited {
+                spice_artwork_notice(
+                    data,
+                    "Partial schematic",
+                    "The drawing omits some source devices",
+                );
+            }
+        }
+        Err(reason) => spice_artwork_notice(data, "Schematic unavailable", &reason),
+    }
+}
+
+pub(super) fn spice_artwork_notice(data: &mut PreviewData, label: &str, detail: &str) {
+    if let Some(summary) = &mut data.eda {
+        let specs = &mut Arc::make_mut(summary).specs;
+        specs.push_str(" · ");
+        specs.push_str(label);
+    }
+    data.detail.push_str(" · ");
+    data.detail.push_str(detail);
 }
 
 pub(super) fn show_list(
@@ -338,7 +407,8 @@ impl Viewer {
         {
             state.selected_unit = symbol.units[0];
         }
-        let simulation = if matches!(doc, Document::SpiceNetlist(_)) {
+        let simulation = if matches!(&doc, Document::SpiceNetlist(net) if net.no_circuit_reason().is_none())
+        {
             simulation::View::for_deck(&source, cancelled)
         } else {
             simulation::View::default()
@@ -364,7 +434,7 @@ impl Viewer {
     }
 
     pub(super) fn enable_simulation(&mut self, enabled: bool) {
-        self.simulation.enabled = enabled;
+        self.simulation.set_enabled(enabled);
     }
 
     pub(super) fn take_companion_link(&mut self) -> Option<(FileSource, CompanionLink)> {
@@ -1869,6 +1939,26 @@ R2 out 0 1k
         harness.get_by_label("R2").click();
         harness.run();
         assert_eq!(harness.state().state.selected_line, Some(4));
+    }
+
+    #[test]
+    fn parameter_only_spice_view_explains_empty_drawing_and_opens_source() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("corner.spice");
+        std::fs::write(&path, "* Corner parameters\n.param\n+ threshold = 0.6\n").unwrap();
+        let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
+        viewer.enable_simulation(true);
+        let mut harness = viewer_harness(viewer);
+        harness.run();
+        assert!(harness.query_by_label("Run Simulation").is_none());
+        assert!(
+            harness
+                .query_by_label_contains("no circuit to draw")
+                .is_some()
+        );
+        harness.get_by_label("Source").click();
+        harness.run();
+        assert!(harness.query_by_label_contains("threshold = 0.6").is_some());
     }
 
     fn render_single_frame(viewer: &mut Viewer, palette: &AppPalette) {

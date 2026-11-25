@@ -1,5 +1,5 @@
 use super::{
-    CompanionLink, ViewerState, eda_pan_zoom_canvas,
+    CompanionLink, LARGE_SPICE_JOBS, SPICE_LAYOUT_SECONDS, ViewerState, eda_pan_zoom_canvas,
     raster_task::{REPAINT_INTERVAL, RasterTask, poll_current},
     retained::Drawing,
 };
@@ -18,6 +18,7 @@ use little_clip_core::{
 use std::{
     sync::{Arc, LazyLock, atomic::AtomicBool},
     task::Poll,
+    time::Duration,
 };
 
 static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 4));
@@ -61,23 +62,26 @@ impl View {
         let saved = related
             .iter()
             .find(|link| link.format == EdaFormat::LtspiceSchematic);
-        if saved.is_none()
-            && net.component_count == 0
-            && self.scope.is_none()
-            && !net.subcircuits.is_empty()
-        {
-            self.scope = Some(0);
+        if saved.is_none() && self.scope.is_none() {
+            self.scope = net.initial_schematic_scope();
         }
         let key = if saved.is_some() {
             SheetKey::Saved
         } else {
             SheetKey::Generated(self.scope)
         };
-        self.update(ui.ctx(), key, origin, saved, deck);
         self.controls(ui, net, key, &mut state.show_spice_source);
         if state.show_spice_source {
+            self.pending = None;
             return false;
         }
+        if saved.is_none()
+            && let Some(reason) = net.no_circuit_reason()
+        {
+            ui.label(reason);
+            return true;
+        }
+        self.update(ui.ctx(), key, origin, saved, deck);
         let Some((_, result)) = self.active.as_ref().filter(|(active, _)| *active == key) else {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -132,7 +136,7 @@ impl View {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(show_source, false, "Schematic");
             ui.selectable_value(show_source, true, "Source");
-            if *show_source {
+            if *show_source || (key != SheetKey::Saved && net.no_circuit_reason().is_some()) {
                 return;
             }
             ui.separator();
@@ -197,15 +201,25 @@ impl View {
             Poll::Ready(None) => {}
         }
         self.active = None;
+        let pool = match (key, deck.as_ref()) {
+            (SheetKey::Generated(scope), Document::SpiceNetlist(net))
+                if net.expensive_schematic(scope) =>
+            {
+                &*LARGE_SPICE_JOBS
+            }
+            _ => &*JOBS,
+        };
         let deck = Arc::clone(deck);
         let source = saved.map(|link| link.source.clone());
         let origin = origin.clone();
-        self.pending = Some((
-            key,
-            Task::start_unbounded(&JOBS, move |cancel| {
-                prepare(key, &deck, source.as_ref(), &origin, cancel)
-            }),
-        ));
+        let work = move |cancel: &AtomicBool| prepare(key, &deck, source.as_ref(), &origin, cancel);
+        let task = if key == SheetKey::Saved {
+            Task::start_unbounded(pool, work)
+        } else {
+            let timeout = Duration::from_secs(SPICE_LAYOUT_SECONDS);
+            Task::start(pool, timeout, work).with_response_deadline(timeout)
+        };
+        self.pending = Some((key, task));
         ctx.request_repaint_after(REPAINT_INTERVAL);
     }
 }
@@ -250,7 +264,7 @@ fn prepare(
                 devices: sheet.devices,
                 omitted: sheet.omitted,
                 missing_symbols: Vec::new(),
-                drawing_limited: false,
+                drawing_limited: sheet.limited,
                 external_definitions: sheet.external_definitions,
                 label_fallbacks: sheet.label_fallbacks,
             })
@@ -293,7 +307,11 @@ impl Ready {
                 for name in &self.missing_symbols { ui.label(name); }
             }
             if self.drawing_limited {
-                ui.weak("The saved drawing reached the preview limits.");
+                ui.weak(if self.devices.is_empty() {
+                    "The saved drawing reached the preview limits."
+                } else {
+                    "Partial schematic · drawing reached the preview limit."
+                });
             }
             if !self.devices.is_empty() {
                 ui.strong("Devices");

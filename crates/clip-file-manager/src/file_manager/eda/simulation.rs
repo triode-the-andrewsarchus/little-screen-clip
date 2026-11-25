@@ -21,7 +21,7 @@ static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 
 
 #[derive(Default)]
 pub(super) struct View {
-    pub enabled: bool,
+    enabled: bool,
     deck: Option<Result<Arc<PreparedDeck>, DeckIssue>>,
     show_result: bool,
     run: Option<Task<Result<SpiceRawDocument, RunError>>>,
@@ -37,6 +37,10 @@ struct ResultView {
 }
 
 impl View {
+    pub(super) fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled && self.deck.is_some();
+    }
+
     pub(super) fn for_deck(source: &FileSource, cancel: &AtomicBool) -> Self {
         Self {
             deck: Some(prepare(source, cancel).map(Arc::new)),

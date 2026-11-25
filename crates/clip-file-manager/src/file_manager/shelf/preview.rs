@@ -65,6 +65,11 @@ pub(in crate::file_manager) enum Source {
     Engineering(super::super::document_format::Format, PathBuf),
     Embroidery(PathBuf),
     Eda(PathBuf, u64),
+    SpiceArtwork {
+        path: PathBuf,
+        revision: u64,
+        document: Arc<little_clip_core::eda::spice::SpiceNetlistDocument>,
+    },
     SpiceWaveform(PathBuf),
     VcvPatch(PathBuf),
     VcvRaster(super::super::vcv_strip::RasterRequest),
@@ -188,6 +193,14 @@ impl Source {
             Self::VcvPatch(_) | Self::VcvRaster(_) => {
                 (&super::super::vcv_strip::PREVIEW_JOBS, 2, 20)
             }
+            Self::SpiceArtwork { document, .. } => {
+                use super::super::eda::{LARGE_SPICE_JOBS, SPICE_LAYOUT_SECONDS};
+                if document.expensive_schematic(document.initial_schematic_scope()) {
+                    (&LARGE_SPICE_JOBS, 1, SPICE_LAYOUT_SECONDS)
+                } else {
+                    (text_preview_jobs(), 4, SPICE_LAYOUT_SECONDS)
+                }
+            }
             Self::Gallery { .. }
             | Self::Handwritten(_)
             | Self::PdfPage { .. }
@@ -223,6 +236,18 @@ impl Source {
             _ => (BackgroundJobs::global(), 1, 15),
         }
     }
+
+    fn response_timeout(&self, execution_seconds: u64) -> Option<Duration> {
+        match self {
+            Self::System(_) => Some(super::super::system::RESPONSE_DEADLINE),
+            Self::SpiceArtwork { .. } => Some(Duration::from_secs(execution_seconds)),
+            Self::Checked { source, .. } if !matches!(source.as_ref(), Self::System(_)) => {
+                source.response_timeout(execution_seconds)
+            }
+            _ => None,
+        }
+    }
+
     fn load(self, token: &AtomicBool) -> Data {
         match self {
             Self::Checked {
@@ -336,6 +361,11 @@ impl Source {
             Source::Toolpath(path) => super::super::gcode::load(&path, token),
             Source::Embroidery(path) => super::super::embroidery::load_strip(&path, token),
             Source::Eda(path, revision) => super::super::eda::load_listing(&path, revision, token),
+            Source::SpiceArtwork {
+                path,
+                revision,
+                document,
+            } => super::super::eda::load_spice_artwork(&path, revision, &document, token),
             Source::SpiceWaveform(path) => super::super::eda::load(&path, token),
             Source::VcvPatch(path) => super::super::vcv_strip::load(&path, token),
             Source::VcvRaster(request) => request.load(token),
@@ -603,6 +633,27 @@ impl Previews {
     pub fn refresh(&mut self, id: uuid::Uuid, source: Source) -> bool {
         self.start(id, source, true)
     }
+
+    pub fn request_spice_artwork(
+        &mut self,
+        id: uuid::Uuid,
+        entry: &super::super::filesystem::Entry,
+        context: &super::super::search::PreviewContext,
+    ) {
+        if !self.pending.contains_key(&id)
+            && let Some(document) = self
+                .ready
+                .get(&id)
+                .and_then(|r| r.data.spice_layout.clone())
+        {
+            let source = Source::SpiceArtwork {
+                path: entry.path.clone(),
+                revision: entry.revision,
+                document,
+            };
+            self.refresh(id, source.checked(&entry.path, context));
+        }
+    }
     fn start(&mut self, id: uuid::Uuid, source: Source, refresh: bool) -> bool {
         let (executor, limit, deadline) = source.execution();
         if self.pending.contains_key(&id)
@@ -618,8 +669,9 @@ impl Previews {
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         let token = cancelled.clone();
-        let response_deadline = matches!(&source, Source::System(_))
-            .then(|| std::time::Instant::now() + super::super::system::RESPONSE_DEADLINE);
+        let response_deadline = source
+            .response_timeout(deadline)
+            .map(|timeout| std::time::Instant::now() + timeout);
         let (ticket, receiver) =
             executor.submit(Duration::from_secs(deadline), move || source.load(&token));
         self.pending.insert(
@@ -662,6 +714,12 @@ impl Previews {
     }
 
     fn complete(&mut self, ctx: &egui::Context, id: uuid::Uuid, result: Result<Data, JobError>) {
+        if let Err(error) = &result
+            && self.keep_spice_summary(id, error)
+        {
+            ctx.request_repaint();
+            return;
+        }
         let mut data = result.unwrap_or_else(|error| {
             let mut data = Data::new(
                 "Preview unavailable".into(),
@@ -742,6 +800,22 @@ impl Previews {
             },
         );
         ctx.request_repaint();
+    }
+
+    fn keep_spice_summary(&mut self, id: uuid::Uuid, error: &JobError) -> bool {
+        let Some(ready) = self.ready.get_mut(&id) else {
+            return false;
+        };
+        if ready.data.spice_layout.take().is_none() {
+            return false;
+        }
+        let label = if matches!(error, JobError::TimedOut) {
+            "Schematic timed out"
+        } else {
+            "Schematic unavailable"
+        };
+        super::super::eda::spice_artwork_notice(&mut ready.data, label, &error.to_string());
+        true
     }
 }
 
@@ -1355,6 +1429,60 @@ mod tests {
 #[cfg(test)]
 mod gallery_completion_tests {
     use super::*;
+
+    #[test]
+    fn spice_artwork_timeout_preserves_counts_and_cancels_late_artwork() {
+        use little_clip_core::eda::spice::SpiceNetlistDocument;
+        let ctx = egui::Context::default();
+        let mut previews = Previews::default();
+        let id = uuid::Uuid::new_v4();
+        let path = PathBuf::from("divider.cir");
+        let document = Arc::new(
+            SpiceNetlistDocument::parse(
+                &path,
+                b"Divider\nR1 out 0 1k\n.end\n",
+                &AtomicBool::new(false),
+            )
+            .unwrap(),
+        );
+        let summary = document.strip_summary();
+        let mut data = Data::new(String::new(), summary.detail.clone(), Icon::Code);
+        data.spice_layout = Some(document.clone());
+        data.eda = Some(Arc::new(summary));
+        previews.complete(&ctx, id, Ok(data));
+        assert!(previews.refresh(
+            id,
+            Source::SpiceArtwork {
+                path,
+                revision: 0,
+                document,
+            }
+        ));
+        let pending = previews.pending.get_mut(&id).unwrap();
+        let cancelled = pending.cancelled.clone();
+        let deadline = pending.response_deadline.as_mut().unwrap();
+        assert!(
+            deadline.saturating_duration_since(std::time::Instant::now())
+                <= Duration::from_secs(10)
+        );
+        *deadline = std::time::Instant::now();
+        previews.poll(&ctx);
+        let ready = previews.get(id).unwrap();
+        assert!(ready.data.detail.contains("2 nodes"));
+        assert!(
+            ready
+                .data
+                .eda
+                .as_ref()
+                .unwrap()
+                .specs
+                .contains("Schematic timed out")
+        );
+        assert!(ready.data.spice_layout.is_none());
+        assert!(cancelled.load(Ordering::Relaxed));
+        assert!(ready.texture.is_none());
+    }
+
     #[test]
     fn parallel_thumbnail_completions_keep_identity_and_retirement_changes_priority() {
         let ctx = egui::Context::default();

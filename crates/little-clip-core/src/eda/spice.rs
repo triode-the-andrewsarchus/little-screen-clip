@@ -99,6 +99,7 @@ pub struct SpiceNetlistDocument {
     pub category_counts: Vec<(&'static str, usize)>,
     pub subcircuits: Vec<SpiceSubcktInfo>,
     pub models: Vec<SpiceModelInfo>,
+    pub has_parameters: bool,
     pub analyses: Vec<String>,
     pub includes: Vec<String>,
     pub diagnostics: Vec<String>,
@@ -148,6 +149,7 @@ impl SpiceNetlistDocument {
             category_counts: elements.categories.into_iter().collect(),
             subcircuits: scanned.subcircuits,
             models,
+            has_parameters: scanned.has_parameters,
             analyses,
             includes: scanned.includes,
             diagnostics,
@@ -167,6 +169,15 @@ impl SpiceNetlistDocument {
     }
 
     pub fn strip_summary(&self) -> StripSummary {
+        let detail = self.summary_line();
+        if let Some(reason) = self.no_circuit_reason() {
+            return StripSummary {
+                format: super::EdaFormat::SpiceNetlist,
+                headline: format!("SPICE Netlist · {}", self.title),
+                specs: reason.into(),
+                detail: format!("{reason} · {detail}"),
+            };
+        }
         let an = if self.analyses.is_empty() {
             "No analysis".to_string()
         } else {
@@ -181,8 +192,36 @@ impl SpiceNetlistDocument {
                 self.node_count,
                 self.subcircuits.len()
             ),
-            detail: self.summary_line(),
+            detail,
         }
+    }
+
+    /// The default drawing shows a populated local definition when the deck has no top level.
+    pub fn initial_schematic_scope(&self) -> Option<usize> {
+        if self.component_count > 0 {
+            return None;
+        }
+        self.subcircuits
+            .iter()
+            .position(|sub| sub.element_count > 0)
+    }
+
+    pub fn no_circuit_reason(&self) -> Option<&'static str> {
+        if self.component_count > 0 || self.initial_schematic_scope().is_some() {
+            None
+        } else if self.has_parameters || !self.models.is_empty() {
+            Some("Parameter or model definitions only · no circuit to draw")
+        } else {
+            Some("No circuit elements defined in this file")
+        }
+    }
+
+    /// Layout for larger scopes or source text uses the low-concurrency worker.
+    pub fn expensive_schematic(&self, scope: Option<usize>) -> bool {
+        let elements = scope
+            .and_then(|i| self.subcircuits.get(i))
+            .map_or(self.component_count, |sub| sub.element_count);
+        self.source_excerpt.len() > 128 * 1024 || elements > 128
     }
 
     pub fn render_thumbnail(
@@ -190,20 +229,24 @@ impl SpiceNetlistDocument {
         max_size: [u32; 2],
         cancelled: &AtomicBool,
     ) -> Result<ImageThumbnail, String> {
-        check_cancelled(cancelled, "SPICE netlist render cancelled")?;
-        let w = max_size[0].clamp(64, 512);
-        let h = max_size[1].clamp(48, 512);
-        let mut pixmap = Pixmap::new(w, h)
-            .ok_or_else(|| "Could not allocate SPICE netlist preview".to_string())?;
-        pixmap.fill(Color::from_rgba8(
-            SCOPE_BG[0],
-            SCOPE_BG[1],
-            SCOPE_BG[2],
-            SCOPE_BG[3],
-        ));
+        self.render_schematic_thumbnail(max_size, cancelled)
+            .map(|(image, _)| image)
+    }
 
-        draw_component_distribution(&mut pixmap, self);
-        Ok(pixmap_to_thumbnail(pixmap))
+    /// Renders the initial schematic and reports whether its topology was capped.
+    pub fn render_schematic_thumbnail(
+        &self,
+        max_size: [u32; 2],
+        cancelled: &AtomicBool,
+    ) -> Result<(ImageThumbnail, bool), String> {
+        let sheet = schematic::generate(self, self.initial_schematic_scope(), cancelled)?;
+        let image = super::kicad::scene_render::render_scene_thumbnail(
+            &sheet.scene,
+            max_size,
+            Color::from_rgba8(16, 20, 26, 255),
+            cancelled,
+        )?;
+        Ok((image, sheet.limited || !sheet.omitted.is_empty()))
     }
 }
 
@@ -677,6 +720,7 @@ struct ScannedNetlist {
     elements: ElementSummary,
     subcircuits: Vec<SpiceSubcktInfo>,
     models: Vec<SpiceModelInfo>,
+    has_parameters: bool,
     analyses: Vec<String>,
     includes: Vec<String>,
 }
@@ -824,6 +868,7 @@ fn scan_spice_cards(
     let mut active_subckt: Option<SpiceSubcktInfo> = None;
     let mut in_control = false;
     let mut models = Vec::new();
+    let mut has_parameters = false;
     let mut analyses = Vec::new();
     let mut includes = Vec::new();
 
@@ -840,6 +885,10 @@ fn scan_spice_cards(
             if !try_consume_control_or_title(trimmed, &mut in_control, &mut dot_title)
                 && !in_control
             {
+                has_parameters |= trimmed
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|command| command.eq_ignore_ascii_case(".param"));
                 scan_dot_directive(
                     trimmed,
                     *source_line,
@@ -883,6 +932,7 @@ fn scan_spice_cards(
         elements,
         subcircuits,
         models,
+        has_parameters,
         analyses,
         includes,
     })
@@ -1042,34 +1092,6 @@ fn format_ir_analysis(analysis: &Analysis) -> String {
             ..
         } => format!(".noise {output} {fstart:.3e} {fstop:.3e}"),
         other => format!("{other:?}"),
-    }
-}
-
-fn draw_component_distribution(pixmap: &mut Pixmap, doc: &SpiceNetlistDocument) {
-    let w = pixmap.width() as f32;
-    let h = pixmap.height() as f32;
-    let bar_count = doc.category_counts.len().clamp(1, 6);
-    let max_val = doc
-        .category_counts
-        .iter()
-        .map(|(_, c)| *c)
-        .max()
-        .unwrap_or(1)
-        .max(1) as f32;
-
-    let left = w * 0.08;
-    let avail_w = w * 0.84;
-    let bar_h = (h * 0.68 / bar_count as f32).clamp(4.0, 18.0);
-    for idx in 0..doc.category_counts.len().min(6) {
-        let count = doc.category_counts[idx].1 as f32;
-        let bw = (avail_w * (count / max_val)).max(6.0);
-        let y = h * 0.16 + idx as f32 * (bar_h + 3.0);
-        let [r, g, b] = TRACE_PALETTE[idx % TRACE_PALETTE.len()];
-        let mut paint = Paint::default();
-        paint.set_color_rgba8(r, g, b, 230);
-        if let Some(rect) = Rect::from_xywh(left, y, bw, (bar_h * 0.72).max(3.0)) {
-            pixmap.fill_rect(rect, &paint, Transform::identity(), None);
-        }
     }
 }
 
