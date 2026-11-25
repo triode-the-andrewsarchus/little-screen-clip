@@ -1,6 +1,9 @@
 use std::{collections::BTreeSet, sync::LazyLock};
 
-use super::super::{RawAnalysisKind, SpiceRawDocument};
+use super::{
+    super::{RawAnalysisKind, SpiceRawDocument},
+    DeckIssue,
+};
 use regex::Regex;
 
 const MAX_CARDS: usize = 64;
@@ -14,7 +17,7 @@ static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
         .expect("fixed SPICE numeric syntax")
 });
 
-pub(super) fn admit(bytes: &[u8]) -> Result<Analyses, String> {
+pub(super) fn admit(bytes: &[u8]) -> Result<Analyses, DeckIssue> {
     let lines = card_lines(bytes)?;
     let mut names = BTreeSet::new();
     let mut analyses = Analyses::default();
@@ -22,7 +25,10 @@ pub(super) fn admit(bytes: &[u8]) -> Result<Analyses, String> {
     for (index, original) in lines.enumerate() {
         let line = original.trim();
         if original.len() > MAX_LINE {
-            return Err(format!("Line {} exceeds {MAX_LINE} bytes", index + 2));
+            return Err(DeckIssue::new(
+                Some(index + 2),
+                format!("Card exceeds {MAX_LINE} bytes"),
+            ));
         }
         if line.is_empty() || line.starts_with('*') {
             continue;
@@ -41,27 +47,41 @@ pub(super) fn admit(bytes: &[u8]) -> Result<Analyses, String> {
                 _ => element(card, &fields, &mut names),
             };
         if !admitted {
-            return Err(format!(
-                "Line {} is outside the supported self-contained simulation subset",
-                index + 2
-            ));
+            let reason = match card {
+                ".INCLUDE" | ".INC" | ".LIB" => {
+                    "External libraries and includes require a full SPICE installation"
+                }
+                ".CONTROL" | ".ENDC" => "Embedded solver commands are outside the Files runner",
+                ".MODEL" | ".SUBCKT" => "Models and subcircuits are outside the Files runner",
+                ".OP" | ".TRAN" => "Analysis arguments exceed the supported syntax or limits",
+                _ if card.starts_with('.') => "Directive is outside the Files runner",
+                _ => "Element or value is outside the independent-source and RLC subset",
+            };
+            return Err(DeckIssue::new(Some(index + 2), reason));
         }
     }
     if !ended || names.is_empty() || !(analyses.op || analyses.stop.is_some()) {
-        return Err("The deck needs elements, .op or .tran, and a final .end".into());
+        return Err(DeckIssue::new(
+            None,
+            "The deck needs elements, .op or .tran, and a final .end",
+        ));
     }
     Ok(analyses)
 }
 
-fn card_lines(bytes: &[u8]) -> Result<std::str::Lines<'_>, String> {
+fn card_lines(bytes: &[u8]) -> Result<std::str::Lines<'_>, DeckIssue> {
     if !bytes.iter().enumerate().all(|(index, byte)| match byte {
         b'\r' => bytes.get(index + 1) == Some(&b'\n'),
         b'\t' | b'\n' | b' '..=b'~' => true,
         _ => false,
     }) {
-        return Err("Simulation requires ASCII text with LF or CRLF line endings".into());
+        return Err(DeckIssue::new(
+            None,
+            "Simulation requires ASCII text with LF or CRLF line endings",
+        ));
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| "Simulation deck is not ASCII")?;
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| DeckIssue::new(None, "Simulation deck is not ASCII"))?;
     let mut lines = text.lines();
     let title = lines.next().unwrap_or_default().trim();
     if title.len() > MAX_LINE
@@ -73,7 +93,7 @@ fn card_lines(bytes: &[u8]) -> Result<std::str::Lines<'_>, String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b" _+-,.\t".contains(&byte))
     {
-        return Err("Use a plain title on the first line of the simulation deck".into());
+        return Err(DeckIssue::new(Some(1), "Use a plain deck title"));
     }
     Ok(lines)
 }
@@ -85,6 +105,14 @@ pub(super) struct Analyses {
 }
 
 impl Analyses {
+    pub(super) fn label(&self) -> &'static str {
+        match (self.op, self.stop.is_some()) {
+            (true, true) => "Transient and operating point",
+            (true, false) => "Operating point",
+            _ => "Transient",
+        }
+    }
+
     fn add(&mut self, card: &str, fields: &[&str]) -> bool {
         match (card, fields) {
             (".OP", []) if !self.op => {

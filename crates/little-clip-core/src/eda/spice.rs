@@ -57,6 +57,7 @@ pub struct SpiceSubcktInfo {
     pub name: String,
     pub ports: Vec<String>,
     pub element_count: usize,
+    pub source_line: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +74,17 @@ pub struct SpiceComponentInfo {
     pub card: String,
     pub source_line: usize,
     pub inferred_nodes: bool,
+}
+
+impl SpiceComponentInfo {
+    pub fn subcircuit_name(&self) -> Option<&str> {
+        self.name
+            .get(..1)
+            .filter(|first| first.eq_ignore_ascii_case("X"))?;
+        spice_card_tokens(&self.card)
+            .take_while(|token| !parameter_token(token))
+            .last()
+    }
 }
 
 /// Decoded SPICE netlist document (`.cir`, `.sp`, `.spice`).
@@ -829,6 +841,7 @@ fn scan_spice_cards(
             {
                 scan_dot_directive(
                     trimmed,
+                    *source_line,
                     &mut active_subckt,
                     &mut subcircuits,
                     &mut models,
@@ -876,6 +889,7 @@ fn scan_spice_cards(
 
 fn scan_dot_directive(
     line: &str,
+    source_line: usize,
     active_subckt: &mut Option<SpiceSubcktInfo>,
     subcircuits: &mut Vec<SpiceSubcktInfo>,
     models: &mut Vec<SpiceModelInfo>,
@@ -891,8 +905,13 @@ fn scan_dot_directive(
         ".subckt" if tokens.len() >= 2 => {
             *active_subckt = Some(SpiceSubcktInfo {
                 name: tokens[1].to_string(),
-                ports: tokens[2..].iter().map(|s| (*s).to_string()).collect(),
+                ports: tokens[2..]
+                    .iter()
+                    .take_while(|s| !parameter_token(s))
+                    .map(|s| (*s).to_string())
+                    .collect(),
                 element_count: 0,
+                source_line,
             });
         }
         ".ends" => {
@@ -916,14 +935,20 @@ fn scan_dot_directive(
     }
 }
 
-fn record_top_element(line: &str, source_line: usize, elements: &mut ElementSummary) {
-    let tokens: Vec<&str> = line
-        .split(';')
+fn spice_card_tokens(line: &str) -> impl Iterator<Item = &str> {
+    line.split(';')
         .next()
         .unwrap_or_default()
         .split_whitespace()
         .take_while(|token| *token != "$")
-        .collect();
+}
+
+fn parameter_token(token: &str) -> bool {
+    token.eq_ignore_ascii_case("params:") || token.contains('=')
+}
+
+fn record_top_element(line: &str, source_line: usize, elements: &mut ElementSummary) {
+    let tokens: Vec<&str> = spice_card_tokens(line).collect();
     let Some(name) = tokens.first().copied() else {
         return;
     };
@@ -935,7 +960,7 @@ fn record_top_element(line: &str, source_line: usize, elements: &mut ElementSumm
     let end = if first_ch.eq_ignore_ascii_case(&'X') {
         let positional = tokens
             .iter()
-            .position(|token| token.eq_ignore_ascii_case("params:") || token.contains('='))
+            .position(|token| parameter_token(token))
             .unwrap_or(tokens.len());
         positional.saturating_sub(1)
     } else {

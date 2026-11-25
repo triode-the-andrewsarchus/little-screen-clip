@@ -1,7 +1,7 @@
 //! KiCad interactive viewer panels for `.kicad_pcb`, `.kicad_sch`, `.kicad_mod`,
 //! `.kicad_sym`, `.gbrjob`, and `.kicad_pro`.
 
-use super::ViewerState;
+use super::{CompanionLink, ViewerState};
 use egui::{Color32, Ui, vec2};
 use little_clip_core::eda::kicad::{
     GerberJobDocument, KicadFootprintDocument, KicadPcbDocument, KicadProjectDocument,
@@ -334,31 +334,6 @@ pub(super) fn render_gbrjob_details(ui: &mut Ui, job: &GerberJobDocument) {
     }
 }
 
-#[derive(Clone)]
-pub(in crate::file_manager) struct ProjectLink {
-    pub format: little_clip_core::eda::EdaFormat,
-    pub source: crate::file_source::FileSource,
-}
-
-pub(super) fn project_links(source: &crate::file_source::FileSource) -> Vec<ProjectLink> {
-    use little_clip_core::eda::EdaFormat;
-    [
-        ("kicad_pcb", EdaFormat::KicadPcb),
-        ("kicad_sch", EdaFormat::KicadSchematic),
-    ]
-    .into_iter()
-    .filter_map(|(extension, format)| {
-        let path = source.path().with_extension(extension);
-        let file = crate::file_source::open_regular_file(&path, false).ok()?;
-        let sibling = crate::file_source::FileSource::capture_file(&file).ok()?;
-        (sibling.path() == path).then_some(ProjectLink {
-            format,
-            source: sibling,
-        })
-    })
-    .collect()
-}
-
 #[derive(Default)]
 pub(super) struct ProjectPreviews {
     loading: Option<
@@ -368,7 +343,7 @@ pub(super) struct ProjectPreviews {
 }
 
 impl ProjectPreviews {
-    pub(super) fn ui(&mut self, ui: &mut Ui, links: &[ProjectLink]) -> Option<ProjectLink> {
+    pub(super) fn ui(&mut self, ui: &mut Ui, links: &[CompanionLink]) -> Option<CompanionLink> {
         if links.is_empty() {
             ui.label("No matching local board or schematic found.");
             return None;
@@ -428,7 +403,7 @@ impl ProjectPreviews {
         requested
     }
 
-    fn update(&mut self, ctx: &egui::Context, links: &[ProjectLink]) {
+    fn update(&mut self, ctx: &egui::Context, links: &[CompanionLink]) {
         if self.images.is_some() {
             return;
         }

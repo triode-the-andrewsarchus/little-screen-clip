@@ -334,13 +334,14 @@ impl Viewers {
         self.video_start_seconds = 0.0;
         self.document_start = None;
         let source = path.clone();
-        self.start_loading(path, system, move |worker| load(&source, worker));
+        self.start_loading(path, system, related, move |worker| load(&source, worker));
     }
 
     fn start_loading(
         &mut self,
         path: PathBuf,
         system: bool,
+        related: bool,
         load: impl FnOnce(
             &std::sync::atomic::AtomicBool,
         ) -> Result<(Loaded, Option<FileSource>), String>
@@ -366,7 +367,7 @@ impl Viewers {
         });
     }
 
-    fn open_requested_project_link(&mut self) {
+    fn open_requested_companion_link(&mut self) {
         if self.loading.is_some() || self.source_guard.is_some() || self.archive_location.is_some()
         {
             return;
@@ -374,7 +375,7 @@ impl Viewers {
         let Some(ViewerSession::Eda(viewer)) = &mut self.session else {
             return;
         };
-        let Some((origin, link)) = viewer.take_project_link() else {
+        let Some((origin, link)) = viewer.take_companion_link() else {
             return;
         };
         self.error = None;
@@ -383,7 +384,7 @@ impl Viewers {
             false,
             true,
             move |_, cancel| {
-                super::eda::Viewer::follow_project_link(origin, link, cancel)
+                super::eda::Viewer::follow_companion_link(origin, link, cancel)
                     .map(|(viewer, source)| (Loaded::Eda(Box::new(viewer)), Some(source)))
             },
         );
@@ -468,7 +469,7 @@ impl Viewers {
                 }
                 if let ViewerSession::Eda(viewer) = &mut opened {
                     let ordinary = self.source_guard.is_none() && self.archive_location.is_none();
-                    viewer.enable_project_links(ordinary);
+                    viewer.enable_companion_links(ordinary);
                     viewer.enable_simulation(ordinary && self.archive_export_directory.is_none());
                 }
                 self.session = Some(opened);
@@ -585,7 +586,7 @@ impl Viewers {
 
     pub(super) fn tick(&mut self, ctx: &Context) {
         self.poll(ctx);
-        self.open_requested_project_link();
+        self.open_requested_companion_link();
         match self.session.as_mut() {
             Some(ViewerSession::Comparison(state)) => state.tick(ctx),
             Some(ViewerSession::Archive(state)) => state.tick(ctx),
@@ -1590,6 +1591,54 @@ mod tests {
     }
 
     #[test]
+    fn files_plot_settings_open_the_verified_sibling_with_matched_traces() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let plt = folder.path().join("filter.plt");
+        let raw = folder.path().join("filter.raw");
+        std::fs::write(&plt, "[Transient Analysis]\n{\nNpanes: 1\n{\ntraces: 2 {1,0,\"V(out)\"} {2,0,\"V(missing)\"}\nLog: 0 0 0\n}\n}\n").unwrap();
+        std::fs::write(&raw, "Title: Filter\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 3\nNo. Points: 2\nVariables:\n0 time time\n1 v(in) voltage\n2 v(out) voltage\nValues:\n0 0 0 0\n1 1 2 1\n").unwrap();
+        let mut viewers = Viewers::default();
+        viewers.open(plt);
+        let mut harness = files_harness(viewers);
+        let link = "Waveform · filter.raw";
+        wait_for_files(&mut harness, link);
+        harness.get_by_label(link).click();
+        wait_for_files(
+            &mut harness,
+            "Matched 1 of 2 saved traces · View fitted to visible traces",
+        );
+        assert_eq!(harness.state().path.as_ref(), Some(&raw));
+    }
+
+    #[test]
+    fn external_library_deck_explains_before_running_and_links_the_card() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("external.cir");
+        std::fs::write(
+            &path,
+            "External circuit\n.lib \"model.lib\" tt\nV1 in 0 1\n.op\n.end\n",
+        )
+        .unwrap();
+        let mut viewers = Viewers::default();
+        viewers.open(path);
+        let mut harness = files_harness(viewers);
+        wait_for_files(&mut harness, "Run Simulation");
+        assert!(
+            harness
+                .get_by_label("Run Simulation")
+                .accesskit_node()
+                .is_disabled()
+        );
+        harness
+            .get_by_label_contains("Line 2 · External libraries")
+            .click();
+        harness.run();
+        assert!(harness.query_by_label("Simulation results").is_none());
+    }
+
+    #[test]
     fn files_runs_simulation_only_after_explicit_action_and_opens_raw_results() {
         use egui_kittest::kittest::{NodeT, Queryable};
         use little_clip_core::eda::spice::simulation::check_support;
@@ -1604,29 +1653,24 @@ mod tests {
         let mut viewers = Viewers::default();
         viewers.open(path);
         let mut harness = files_harness(viewers);
-        wait_for_files(&mut harness, "Simulation…");
-        assert!(harness.query_by_label("Run Simulation").is_none());
-        assert!(harness.query_by_label("Simulation results").is_none());
-        harness.get_by_label("Simulation…").click();
         wait_for_files(&mut harness, "Run Simulation");
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while harness
-            .query_by_label("Checking Linux sandbox support…")
-            .is_some()
-        {
-            assert!(std::time::Instant::now() < deadline);
-            harness.step();
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        assert!(harness.query_by_label("Simulation results").is_none());
         let run = harness.get_by_label("Run Simulation");
-        if check_support(&std::sync::atomic::AtomicBool::new(false)).is_err() {
-            assert!(run.accesskit_node().is_disabled());
+        if run.accesskit_node().is_disabled() {
+            assert!(check_support(&std::sync::atomic::AtomicBool::new(false)).is_err());
             return;
         }
-        assert!(!run.accesskit_node().is_disabled());
-        assert!(harness.query_by_label("Simulation results").is_none());
         run.click();
+        if let Err(reason) = check_support(&std::sync::atomic::AtomicBool::new(false)) {
+            wait_for_files(&mut harness, &reason);
+            assert!(harness.query_by_label("Simulation results").is_none());
+            return;
+        }
         wait_for_files(&mut harness, "Simulation results");
+        assert!(harness.query_by_label("Analysis: Transient").is_some());
+        harness.get_by_label("Back to deck").click();
+        harness.run();
+        assert!(harness.query_by_label("View results").is_some());
     }
 
     fn files_harness(viewers: Viewers) -> egui_kittest::Harness<'static, Viewers> {

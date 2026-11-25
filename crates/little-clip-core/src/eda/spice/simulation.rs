@@ -11,22 +11,102 @@ use std::sync::atomic::AtomicBool;
 
 const MAX_DECK: usize = 16 * 1024;
 
-/// Simulates a guarded local deck. Only the admitted, privately held bytes reach the solver.
-pub fn simulate(source: &FileSource, cancel: &AtomicBool) -> Result<SpiceRawDocument, String> {
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct DeckIssue {
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+impl DeckIssue {
+    fn new(line: Option<usize>, message: impl Into<String>) -> Self {
+        let message = message.into();
+        let message = line.map_or(message.clone(), |n| format!("Line {n} · {message}"));
+        Self { line, message }
+    }
+}
+
+impl From<String> for DeckIssue {
+    fn from(message: String) -> Self {
+        Self {
+            line: None,
+            message,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    #[error("{0}")]
+    Setup(String),
+    #[error("{0}")]
+    Run(String),
+}
+
+impl From<String> for RunError {
+    fn from(message: String) -> Self {
+        Self::Run(message)
+    }
+}
+
+pub fn check_installation() -> Result<(), String> {
+    platform::check_installation()
+}
+
+/// A checked deck snapshot, kept in memory until explicitly run or closed.
+pub struct PreparedDeck {
+    source: FileSource,
+    bytes: Vec<u8>,
+    analyses: deck::Analyses,
+}
+
+pub fn prepare(source: &FileSource, cancel: &AtomicBool) -> Result<PreparedDeck, DeckIssue> {
     let (mut file, _) = ReadCheck::default().open(source.path(), Some(source), cancel)?;
     let (bytes, snapshot) = read_held_snapshot(&mut file, MAX_DECK)
-        .map_err(|error| format!("Could not pin the simulation deck: {error}"))?;
+        .map_err(|error| format!("Could not pin the simulation deck (16 KiB maximum): {error}"))?;
     if &snapshot != source {
-        return Err("The deck changed. Reopen it before running simulation.".into());
+        return Err("The deck changed. Reopen it before running simulation."
+            .to_owned()
+            .into());
     }
     let analyses = deck::admit(&bytes)?;
     snapshot.check()?;
     check_cancelled(cancel, "Simulation cancelled")?;
-    let raw = platform::run(bytes, cancel)?;
-    let raw = SpiceRawDocument::parse(&raw, cancel)
-        .map_err(|error| format!("Solver RAW output: {error}"))?;
-    analyses.verify(&raw)?;
-    Ok(raw)
+    Ok(PreparedDeck {
+        source: snapshot,
+        bytes,
+        analyses,
+    })
+}
+
+impl PreparedDeck {
+    pub fn analyses(&self) -> &'static str {
+        self.analyses.label()
+    }
+
+    /// Runs the admitted bytes after rechecking their revision and the sandbox.
+    pub fn run(&self, cancel: &AtomicBool) -> Result<SpiceRawDocument, RunError> {
+        check_cancelled(cancel, "Simulation cancelled")?;
+        self.source
+            .check()
+            .map_err(|_| "The deck changed. Reopen it before running simulation.".to_owned())?;
+        check_support(cancel).map_err(RunError::Setup)?;
+        self.source
+            .check()
+            .map_err(|_| "The deck changed. Reopen it before running simulation.".to_owned())?;
+        let raw = platform::run(self.bytes.clone(), cancel)?;
+        let raw = SpiceRawDocument::parse(&raw, cancel)
+            .map_err(|error| format!("Solver RAW output: {error}"))?;
+        self.analyses.verify(&raw)?;
+        Ok(raw)
+    }
+}
+
+pub fn simulate(source: &FileSource, cancel: &AtomicBool) -> Result<SpiceRawDocument, String> {
+    prepare(source, cancel)
+        .map_err(|issue| issue.to_string())?
+        .run(cancel)
+        .map_err(|error| error.to_string())
 }
 
 /// Probes the actual confinement and runtime without loading a deck or invoking the solver.
@@ -65,13 +145,18 @@ mod platform {
         Ok(())
     }
 
-    fn request(timeout: Duration) -> Result<CommandRequest, String> {
+    pub(super) fn check_installation() -> Result<(), String> {
         if geteuid().is_root() {
             return Err("Simulation requires an unprivileged Files session".into());
         }
         for path in [BWRAP, NGSPICE, CAT, SHELL] {
             trusted_executable(path)?;
         }
+        Ok(())
+    }
+
+    fn request(timeout: Duration) -> Result<CommandRequest, String> {
+        check_installation()?;
         let mut request = CommandRequest::new(BWRAP)
             .clear_environment()
             .current_dir("/")
@@ -210,8 +295,12 @@ mod platform {
 mod platform {
     use std::sync::atomic::AtomicBool;
 
-    pub(super) fn probe(_: &AtomicBool) -> Result<(), String> {
+    pub(super) fn check_installation() -> Result<(), String> {
         Err("Simulation requires Linux with Bubblewrap and ngspice".into())
+    }
+
+    pub(super) fn probe(_: &AtomicBool) -> Result<(), String> {
+        check_installation()
     }
 
     pub(super) fn run(_: Vec<u8>, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
@@ -268,9 +357,13 @@ mod tests {
         let source = FileSource::capture(&path).unwrap();
         let cancel = AtomicBool::new(true);
         assert!(simulate(&source, &cancel).is_err());
+        let prepared = prepare(&source, &AtomicBool::new(false)).unwrap();
         std::fs::write(&replacement, RC).unwrap();
         std::fs::rename(replacement, &path).unwrap();
         assert!(simulate(&source, &AtomicBool::new(false)).is_err());
+        assert!(
+            matches!(prepared.run(&AtomicBool::new(false)), Err(RunError::Run(reason)) if reason.contains("deck changed"))
+        );
     }
 
     #[test]

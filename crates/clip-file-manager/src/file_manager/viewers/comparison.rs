@@ -12,7 +12,7 @@ impl Viewers {
         if self.active() {
             return;
         }
-        self.start_loading(paths[0].clone(), false, move |cancelled| {
+        self.start_loading(paths[0].clone(), false, false, move |cancelled| {
             let read = |path: &PathBuf| {
                 SourceGuard::read_checked(guards.get(path), cancelled, || {
                     resolve_diff_target_from_path(path).ok_or_else(|| {

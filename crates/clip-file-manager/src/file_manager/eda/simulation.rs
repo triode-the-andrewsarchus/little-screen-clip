@@ -6,25 +6,29 @@ use little_clip_core::{
     eda::{
         Document,
         spice::{
-            SpiceRawDocument,
-            simulation::{check_support, simulate},
+            RawAnalysisKind, SpiceRawDocument,
+            simulation::{DeckIssue, PreparedDeck, RunError, check_installation, prepare},
         },
     },
     palette::AppPalette,
 };
-use std::sync::{Arc, LazyLock, atomic::Ordering};
+use std::sync::{
+    Arc, LazyLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 1));
 
 #[derive(Default)]
 pub(super) struct View {
     pub enabled: bool,
-    open: bool,
-    support: Option<Result<(), String>>,
-    probe: Option<Task<Result<(), String>>>,
-    run: Option<Task<Result<SpiceRawDocument, String>>>,
+    deck: Option<Result<Arc<PreparedDeck>, DeckIssue>>,
+    show_result: bool,
+    run: Option<Task<Result<SpiceRawDocument, RunError>>>,
     cancelled: bool,
-    result: Option<Result<ResultView, String>>,
+    runner_error: Option<String>,
+    error: Option<String>,
+    result: Option<ResultView>,
 }
 
 struct ResultView {
@@ -33,123 +37,163 @@ struct ResultView {
 }
 
 impl View {
+    pub(super) fn for_deck(source: &FileSource, cancel: &AtomicBool) -> Self {
+        Self {
+            deck: Some(prepare(source, cancel).map(Arc::new)),
+            runner_error: check_installation().err(),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn navigation(&mut self, ui: &mut Ui, palette: &AppPalette) {
         if !self.enabled {
             return;
         }
-        let label = if self.open {
-            "Back to netlist"
-        } else {
-            "Simulation…"
-        };
-        if ui
-            .add(clip_ui::buttons::ButtonRole::Secondary.button(label, palette))
-            .clicked()
-        {
-            if self.open {
-                self.close();
-            } else {
-                self.open = true;
-            }
-        }
-    }
-
-    pub(super) fn is_open(&self) -> bool {
-        self.open
-    }
-
-    fn close(&mut self) {
-        self.open = false;
-        if let Some(task) = &self.run {
-            task.token.store(true, Ordering::Relaxed);
-            self.cancelled = true;
-        }
-        self.probe = None;
-    }
-
-    pub(super) fn ui(&mut self, ui: &mut Ui, source: &FileSource, palette: &AppPalette) {
         self.poll();
-        if self.support.is_none() && self.probe.is_none() {
-            self.probe = Some(Task::start_unbounded(&JOBS, check_support));
+        if self.show_result {
+            if ui.button("Back to deck").clicked() {
+                self.show_result = false;
+            }
+        } else if self.result.is_some() && ui.button("View results").clicked() {
+            self.show_result = true;
         }
-        ui.label("Use ngspice to run a local, self-contained deck you trust.");
-        ui.horizontal(|ui| {
-            let ready = matches!(self.support, Some(Ok(()))) && self.run.is_none();
+
+        if let Some(task) = &self.run {
             if ui
-                .add_enabled(ready, egui::Button::new("Run Simulation"))
+                .add_enabled(!self.cancelled, egui::Button::new("Cancel run"))
                 .clicked()
             {
-                let source = source.clone();
-                self.cancelled = false;
-                self.result = None;
-                self.run = Some(Task::start_unbounded(&JOBS, move |cancel| {
-                    simulate(&source, cancel)
-                }));
+                self.cancelled = true;
+                task.token.store(true, Ordering::Relaxed);
             }
-            if let Some(task) = &self.run {
-                if ui
-                    .add_enabled(!self.cancelled, egui::Button::new("Cancel"))
-                    .clicked()
-                {
-                    self.cancelled = true;
-                    task.token.store(true, Ordering::Relaxed);
-                }
-                ui.spinner();
-                ui.label(if self.cancelled {
-                    "Cancelling…"
-                } else {
-                    "Running ngspice…"
-                });
-            }
-        });
+            ui.ctx().request_repaint_after(REPAINT_INTERVAL);
+            return;
+        }
 
-        match &self.support {
-            Some(Err(reason)) => {
-                ui.label(reason.as_str());
-            }
-            None => {
-                ui.label("Checking Linux sandbox support…");
-            }
-            _ => {}
-        }
-        match &mut self.result {
-            Some(Ok(result)) => result.ui(ui, palette),
-            Some(Err(reason)) => {
-                ui.label(reason.as_str());
-            }
-            None => {}
-        }
-        if self.probe.is_some() || self.run.is_some() {
+        let eligible = self.deck.as_ref().and_then(|result| result.as_ref().ok());
+        if ui
+            .add_enabled(
+                eligible.is_some() && self.runner_error.is_none(),
+                clip_ui::buttons::ButtonRole::Primary.button("Run Simulation", palette),
+            )
+            .on_disabled_hover_text("See the deck compatibility message below.")
+            .on_hover_text("Run this local deck in confined ngspice. Run decks you trust.")
+            .clicked()
+            && let Some(deck) = eligible.cloned()
+        {
+            self.cancelled = false;
+            self.error = None;
+            self.result = None;
+            self.show_result = false;
+            self.run = Some(Task::start_unbounded(&JOBS, move |cancel| deck.run(cancel)));
             ui.ctx().request_repaint_after(REPAINT_INTERVAL);
         }
     }
 
-    fn poll(&mut self) {
-        if let Some(result) = self.probe.as_ref().and_then(Task::poll) {
-            self.probe = None;
-            self.support = Some(result.map_err(|error| error.to_string()).and_then(|r| r));
+    pub(super) fn status(&self, ui: &mut Ui, state: &mut ViewerState) {
+        if !self.enabled {
+            return;
         }
-        if let Some(result) = self.run.as_ref().and_then(Task::poll) {
-            self.run = None;
-            self.result = Some(if self.cancelled {
-                Err("Simulation cancelled".into())
-            } else {
-                result
-                    .map_err(|error| error.to_string())
-                    .and_then(|r| r)
-                    .map(|raw| ResultView {
-                        doc: Arc::new(Document::SpiceRaw(Box::new(raw))),
-                        view: ViewerState::new(Vec::new()),
-                    })
+        if let Some(error) = &self.error {
+            ui.label(error);
+        } else if self.run.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(if self.cancelled {
+                    "Cancelling ngspice…"
+                } else {
+                    "Running confined ngspice…"
+                });
             });
+        } else if let Some(error) = &self.runner_error {
+            ui.label(error);
+        } else if let Some(deck) = &self.deck {
+            match deck {
+                Ok(deck) => {
+                    ui.weak(format!(
+                        "Local ngspice · {} · Run decks you trust",
+                        deck.analyses()
+                    ));
+                }
+                Err(issue) => {
+                    if let Some(line) = issue.line
+                        && line <= state.source_lines.len()
+                    {
+                        if ui
+                            .link(format!("Simulation unavailable · {}", issue.message))
+                            .clicked()
+                        {
+                            state.select_line(line);
+                        }
+                    } else {
+                        ui.weak(format!("Simulation unavailable · {}", issue.message));
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn render_result(&mut self, ui: &mut Ui, palette: &AppPalette) -> bool {
+        if self.show_result
+            && let Some(result) = &mut self.result
+        {
+            result.ui(ui, palette);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn poll(&mut self) {
+        let Some(result) = self.run.as_ref().and_then(Task::poll) else {
+            return;
+        };
+        self.run = None;
+        match result
+            .map_err(|error| RunError::Run(error.to_string()))
+            .and_then(|result| result)
+        {
+            Ok(raw) if !self.cancelled => {
+                self.result = Some(ResultView::new(raw));
+                self.show_result = true;
+            }
+            _ if self.cancelled => self.error = Some("Simulation cancelled".into()),
+            Err(RunError::Setup(error)) => self.runner_error = Some(error),
+            Err(RunError::Run(error)) => self.error = Some(error),
+            Ok(_) => {}
         }
     }
 }
 
 impl ResultView {
+    fn new(raw: SpiceRawDocument) -> Self {
+        let mut view = ViewerState::new(Vec::new());
+        view.selected_plot = raw
+            .plots
+            .iter()
+            .position(|plot| plot.kind == RawAnalysisKind::Transient)
+            .unwrap_or(0);
+        if let Some(plot) = raw.plots.get(view.selected_plot)
+            && plot.kind == RawAnalysisKind::Transient
+            && let Some(output) = plot
+                .traces
+                .iter()
+                .position(|trace| trace.name.eq_ignore_ascii_case("v(out)"))
+        {
+            view.hidden_traces = (0..plot.traces.len())
+                .filter(|&index| index != output)
+                .collect();
+        }
+        Self {
+            doc: Arc::new(Document::SpiceRaw(Box::new(raw))),
+            view,
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, palette: &AppPalette) {
         ui.horizontal(|ui| {
             ui.strong("Simulation results");
+            ui.weak("ngspice · this deck snapshot");
             if ui.button("Fit view").clicked() {
                 self.view.pan = egui::Vec2::ZERO;
                 self.view.zoom = 1.0;

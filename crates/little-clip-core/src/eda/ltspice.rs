@@ -264,8 +264,10 @@ fn resolve_symbols(
             check_cancelled(cancel, "LTspice symbol resolution cancelled")?;
         }
         if !definitions.contains_key(&placement.name) && definitions.len() < MAX_DEFINITIONS {
-            let definition =
-                companion_dir.and_then(|dir| read_symbol(dir, &placement.name, cancel));
+            let definition = companion_dir.and_then(|dir| {
+                read_symbol(dir, &placement.name, cancel)
+                    .or_else(|| read_symbol(&dir.join("lib/sym"), &placement.name, cancel))
+            });
             definitions.insert(placement.name.clone(), definition);
         }
         let definition = definitions.get(&placement.name).and_then(Option::as_ref);
@@ -883,8 +885,9 @@ mod tests {
         let source = base.path().join("demo.asc");
         let bytes = b"Version 4.1\r\nSHEET 1 880 680\r\nWIRE 20 -10 20 80\r\nFLAG 20 80 0\r\nSYMBOL local 20 -10 R90\r\nSYMATTR InstName L1\r\nSYMATTR Value 22\xb5\r\nSYMBOL ../outside 50 70 M0\r\n";
         std::fs::write(&source, bytes).unwrap();
+        std::fs::create_dir_all(base.path().join("lib/sym")).unwrap();
         std::fs::write(
-            base.path().join("local.asy"),
+            base.path().join("lib/sym/local.asy"),
             "Version 4\nSymbolType CELL\nLINE Normal 0 0 10 0\nWINDOW 0 20 0 Left 2\nWINDOW 3 20 10 Left 2\nPIN 10 0 NONE 0\n",
         ).unwrap();
         let cancel = AtomicBool::new(false);

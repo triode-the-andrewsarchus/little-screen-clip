@@ -199,7 +199,9 @@ struct ViewerState {
     filter_query: String,
     show_spice_source: bool,
     spice_node: Option<String>,
-    spice_element: Option<usize>,
+    spice_outline: Vec<(usize, String)>,
+    spice_find: String,
+    spice_find_missed: bool,
     selected_symbol: usize,
     selected_unit: i64,
     selected_plot: usize,
@@ -227,12 +229,75 @@ impl ViewerState {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct CompanionLink {
+    pub format: EdaFormat,
+    pub source: FileSource,
+}
+
+fn companion_links(source: &FileSource, format: EdaFormat) -> Vec<CompanionLink> {
+    use EdaFormat::*;
+    use little_clip_core::eda::{
+        ltspice::is_schematic_bytes,
+        spice::{is_spice_raw_bytes, looks_like_ltspice_plt},
+    };
+    use std::io::Read;
+    let candidates: &[(&str, EdaFormat)] = match format {
+        KicadProject => &[("kicad_pcb", KicadPcb), ("kicad_sch", KicadSchematic)],
+        SpiceNetlist | SpiceRaw | LtspicePlot | LtspiceSchematic => &[
+            ("asc", LtspiceSchematic),
+            ("cir", SpiceNetlist),
+            ("sp", SpiceNetlist),
+            ("spice", SpiceNetlist),
+            ("raw", SpiceRaw),
+            ("plt", LtspicePlot),
+        ],
+        _ => &[],
+    };
+    candidates
+        .iter()
+        .filter_map(|&(extension, kind)| {
+            let path = source.path().with_extension(extension);
+            if path == source.path() {
+                return None;
+            }
+            let file = crate::file_source::open_regular_file(&path, false).ok()?;
+            let sibling = FileSource::capture_file(&file).ok()?;
+            if sibling.path() != path {
+                return None;
+            }
+            let probe: fn(&[u8]) -> bool = match kind {
+                SpiceRaw => is_spice_raw_bytes,
+                LtspiceSchematic => is_schematic_bytes,
+                LtspicePlot => looks_like_ltspice_plt,
+                _ => {
+                    return Some(CompanionLink {
+                        format: kind,
+                        source: sibling,
+                    });
+                }
+            };
+            let mut header = Vec::new();
+            file.take(8192).read_to_end(&mut header).ok()?;
+            if !probe(&header) || sibling.check().is_err() {
+                return None;
+            }
+            Some(CompanionLink {
+                format: kind,
+                source: sibling,
+            })
+        })
+        .collect()
+}
+
 pub(super) struct Viewer {
     doc: Arc<Document>,
     state: ViewerState,
     source: FileSource,
-    related: Vec<kicad::ProjectLink>,
-    requested: Option<kicad::ProjectLink>,
+    related: Vec<CompanionLink>,
+    project_parent: Option<CompanionLink>,
+    requested: Option<CompanionLink>,
+    plot_selection_note: Option<String>,
     show_project_source: bool,
     project_previews: kicad::ProjectPreviews,
     links_enabled: bool,
@@ -250,13 +315,12 @@ impl Viewer {
 
     pub fn load(path: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
         let (doc, source) = little_clip_core::eda::read_viewer_document(path, cancelled)?;
-        let related = if matches!(doc, Document::KicadProject(_)) {
-            kicad::project_links(&source)
-        } else {
-            Vec::new()
-        };
+        let related = companion_links(&source, doc.format());
         let source_lines = index_source_lines(source_text_for(&doc));
         let mut state = ViewerState::new(source_lines);
+        if let Document::SpiceNetlist(net) = &doc {
+            state.spice_outline = spice::netlist_outline(&net.source_excerpt);
+        }
         state.drawing = retained::Drawing::prepare(&doc, cancelled);
         if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("EDA viewer preparation cancelled".into());
@@ -272,20 +336,27 @@ impl Viewer {
         {
             state.selected_unit = symbol.units[0];
         }
+        let simulation = if matches!(doc, Document::SpiceNetlist(_)) {
+            simulation::View::for_deck(&source, cancelled)
+        } else {
+            simulation::View::default()
+        };
         Ok(Self {
             doc: Arc::new(doc),
             state,
             source,
             related,
+            project_parent: None,
             requested: None,
+            plot_selection_note: None,
             show_project_source: false,
             project_previews: Default::default(),
             links_enabled: true,
-            simulation: simulation::View::default(),
+            simulation,
         })
     }
 
-    pub(super) fn enable_project_links(&mut self, enabled: bool) {
+    pub(super) fn enable_companion_links(&mut self, enabled: bool) {
         self.links_enabled = enabled;
     }
 
@@ -293,31 +364,56 @@ impl Viewer {
         self.simulation.enabled = enabled;
     }
 
-    pub(super) fn take_project_link(&mut self) -> Option<(FileSource, kicad::ProjectLink)> {
+    pub(super) fn take_companion_link(&mut self) -> Option<(FileSource, CompanionLink)> {
         self.requested
             .take()
             .map(|link| (self.source.clone(), link))
     }
 
-    pub(super) fn follow_project_link(
+    pub(super) fn follow_companion_link(
         origin: FileSource,
-        link: kicad::ProjectLink,
+        link: CompanionLink,
         cancelled: &AtomicBool,
     ) -> Result<(Self, FileSource), String> {
         origin.check()?;
         link.source.check()?;
         let mut viewer = Self::load(link.source.path(), cancelled)?;
-        if viewer.source != link.source {
+        if viewer.source != link.source || viewer.doc.format() != link.format {
             return Err(
-                "The project file changed. Reopen the project to refresh its links.".into(),
+                "The related file changed. Reopen the original to refresh its links.".into(),
             );
         }
         origin.check()?;
-        if link.format != EdaFormat::KicadProject {
-            viewer.related.push(kicad::ProjectLink {
-                format: EdaFormat::KicadProject,
-                source: origin,
-            });
+        match (
+            EdaFormat::extension_hint(origin.path()),
+            viewer.doc.as_ref(),
+        ) {
+            (Some(EdaFormat::KicadProject), _) => {
+                viewer.project_parent = Some(CompanionLink {
+                    format: EdaFormat::KicadProject,
+                    source: origin,
+                });
+            }
+            (_, Document::SpiceRaw(raw))
+                if origin
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("plt")) =>
+            {
+                let (doc, observed) =
+                    little_clip_core::eda::read_viewer_document(origin.path(), cancelled)?;
+                if observed != origin {
+                    return Err(
+                        "The plot settings changed. Reopen them before opening the waveform."
+                            .into(),
+                    );
+                }
+                if let Document::LtspicePlot(settings) = doc {
+                    viewer.plot_selection_note =
+                        Some(spice::apply_trace_names(&settings, raw, &mut viewer.state));
+                }
+            }
+            _ => {}
         }
         Ok((viewer, link.source))
     }
@@ -342,13 +438,13 @@ impl Viewer {
                 }
             },
         );
-        if self.simulation.is_open() {
-            self.simulation.ui(ui, &self.source, palette);
+        if self.simulation.render_result(ui, palette) {
             return;
         }
+        self.simulation.status(ui, &mut self.state);
         if self.links_enabled
             && format != EdaFormat::KicadProject
-            && let Some(link) = self.related.first()
+            && let Some(link) = &self.project_parent
             && ui.button("Back to project").clicked()
         {
             self.requested = Some(link.clone());
@@ -375,6 +471,20 @@ impl Viewer {
             }
             return;
         }
+        if self.links_enabled
+            && matches!(
+                format,
+                EdaFormat::SpiceNetlist
+                    | EdaFormat::SpiceRaw
+                    | EdaFormat::LtspiceSchematic
+                    | EdaFormat::LtspicePlot
+            )
+        {
+            self.render_spice_companions(ui);
+        }
+        if let Some(note) = &self.plot_selection_note {
+            ui.weak(note);
+        }
         if let Document::LtspicePlot(settings) = self.doc.as_ref() {
             spice_tabs(ui, &mut self.state, "Plot settings");
             if self.state.show_spice_source {
@@ -384,12 +494,52 @@ impl Viewer {
             }
             return;
         }
+        if let Document::LtspiceSchematic(sheet) = self.doc.as_ref() {
+            spice_tabs(ui, &mut self.state, "Schematic");
+            if self.state.show_spice_source {
+                render_source_rows(ui, &sheet.source_excerpt, &mut self.state);
+                return;
+            }
+        }
         if reset_view {
             self.state.zoom = 1.0;
             self.state.pan = Vec2::ZERO;
         }
 
         render_with_panels(ui, &self.doc, &mut self.state, palette);
+    }
+
+    fn render_spice_companions(&mut self, ui: &mut egui::Ui) {
+        if self.related.is_empty() {
+            if self.doc.format() == EdaFormat::LtspicePlot {
+                ui.weak("No same-name waveform file in this folder");
+            }
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Same-name files");
+            for link in &self.related {
+                let label = match link.format {
+                    EdaFormat::SpiceRaw => "Waveform",
+                    EdaFormat::LtspiceSchematic => "Schematic",
+                    EdaFormat::LtspicePlot => "Plot settings",
+                    _ => "Deck",
+                };
+                let file = link
+                    .source
+                    .path()
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                if ui
+                    .link(format!("{label} · {file}"))
+                    .on_hover_text("Matched by filename in this folder")
+                    .clicked()
+                {
+                    self.requested = Some(link.clone());
+                }
+            }
+        });
     }
 }
 
@@ -426,7 +576,7 @@ fn render_left_panel(
         Document::KicadSymbolLib(lib) => kicad::render_symbol_lib_details(ui, lib, state),
         Document::GerberJob(job) => kicad::render_gbrjob_details(ui, job),
         Document::KicadProject(_) => {}
-        Document::SpiceNetlist(net) => spice::render_netlist_details(ui, net),
+        Document::SpiceNetlist(net) => spice::render_netlist_details(ui, net, state),
         Document::SpiceRaw(raw) => spice::render_raw_details(ui, raw, state),
         Document::LtspicePlot(_) => {}
         Document::LtspiceSchematic(sch) => {
@@ -562,12 +712,8 @@ fn render_center_panel(
     colors: WorkbenchColors,
 ) {
     if let Document::SpiceNetlist(net) = doc.as_ref() {
-        spice_tabs(ui, state, "Connectivity");
-        if state.show_spice_source {
-            render_source_rows(ui, &net.source_excerpt, state);
-        } else {
-            spice::render_connectivity(ui, net, state);
-        }
+        spice::source_search(ui, &net.source_excerpt, state);
+        render_source_rows(ui, &net.source_excerpt, state);
         return;
     }
 
@@ -1624,13 +1770,13 @@ mod tests {
         }
         harness.get_by_label(board_preview).click();
         harness.run();
-        let (origin, link) = harness.state_mut().take_project_link().unwrap();
+        let (origin, link) = harness.state_mut().take_companion_link().unwrap();
         let (child, _) =
-            Viewer::follow_project_link(origin.clone(), link.clone(), &cancel).unwrap();
+            Viewer::follow_companion_link(origin.clone(), link.clone(), &cancel).unwrap();
         assert_eq!(child.doc.format(), EdaFormat::KicadPcb);
-        assert_eq!(child.related[0].source, origin);
+        assert_eq!(child.project_parent.unwrap().source, origin);
         std::fs::write(&board, "(kicad_pcb)").unwrap();
-        assert!(Viewer::follow_project_link(origin, link, &cancel).is_err());
+        assert!(Viewer::follow_companion_link(origin, link, &cancel).is_err());
     }
 
     #[test]
@@ -1667,7 +1813,7 @@ mod tests {
     }
 
     #[test]
-    fn netlist_view_defaults_to_connectivity_and_keeps_the_deck_available() {
+    fn netlist_source_and_connected_elements_share_selection() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("divider.cir");
         std::fs::write(
@@ -1691,23 +1837,18 @@ R2 out 0 1k
                 viewer,
             );
         harness.run();
-        assert!(
-            harness
-                .query_by_label("Top-level netlist connectivity")
-                .is_some()
-        );
-        assert!(harness.query_by_label("in · out").is_some());
+        assert!(harness.query_by_label("Find next").is_some());
+        assert!(harness.query_by_label_contains("V1 in 0 12").is_some());
         harness.get_by_label("R1").click();
         harness.run();
-        harness.get_by_label("Go to line 3").click();
-        harness.run();
-        assert!(harness.state().state.show_spice_source);
         assert_eq!(harness.state().state.selected_line, Some(3));
-        assert!(
-            harness
-                .query_by_label("Top-level netlist connectivity")
-                .is_none()
-        );
+        harness.get_by_label("out").click();
+        harness.run();
+        assert_eq!(harness.state().state.spice_node.as_deref(), Some("out"));
+        assert!(harness.query_by_label("V1").is_none());
+        harness.get_by_label("R2").click();
+        harness.run();
+        assert_eq!(harness.state().state.selected_line, Some(4));
     }
 
     fn render_single_frame(viewer: &mut Viewer, palette: &AppPalette) {

@@ -5,80 +5,167 @@ use super::ViewerState;
 use crate::ui_appearance::WorkbenchColors;
 use crate::ui_ext::PlotAxis;
 use egui::{Align2, Color32, FontId, Rect, Stroke, Ui, pos2, vec2};
-use egui_extras::{Column, TableBuilder};
 use little_clip_core::eda::spice::{
-    LtspicePlotDocument, RawAnalysisKind, SpiceComponentInfo, SpiceNetlistDocument,
-    SpicePreviewSample, SpiceRawDocument, SpiceRawPlot, TRACE_PALETTE,
+    LtspicePlotDocument, RawAnalysisKind, SpiceNetlistDocument, SpicePreviewSample,
+    SpiceRawDocument, SpiceRawPlot, TRACE_PALETTE,
 };
 
-pub(super) fn render_netlist_details(ui: &mut Ui, net: &SpiceNetlistDocument) {
-    ui.strong(&net.title);
-    ui.label(format!(
-        "{} top-level elements · {} nodes",
-        net.component_count, net.node_count
-    ));
-    ui.label(format!(
-        "Subcircuits: {} · Models: {}",
-        net.subcircuits.len(),
-        net.models.len()
-    ));
-
-    if !net.category_counts.is_empty() {
-        ui.separator();
-        ui.strong("Components by type");
-        for (category, count) in &net.category_counts {
-            let label = ui.label(format!("{category}  {count}"));
-            ui.add(
-                egui::ProgressBar::new(*count as f32 / net.component_count.max(1) as f32)
-                    .desired_height(4.0),
+pub(super) fn netlist_outline(source: &str) -> Vec<(usize, String)> {
+    source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let line = line.trim();
+            let command = line.split_whitespace().next()?.to_ascii_lowercase();
+            matches!(
+                command.as_str(),
+                ".op"
+                    | ".tran"
+                    | ".ac"
+                    | ".dc"
+                    | ".noise"
+                    | ".tf"
+                    | ".sens"
+                    | ".step"
+                    | ".meas"
+                    | ".subckt"
+                    | ".include"
+                    | ".inc"
+                    | ".lib"
+                    | ".model"
+                    | ".param"
+                    | ".control"
             )
-            .labelled_by(label.id);
-        }
-    }
-    if !net.analyses.is_empty() {
-        ui.separator();
-        ui.strong("Analysis Directives");
-        for a in &net.analyses {
-            ui.add(egui::Label::new(a).wrap());
-        }
-    }
-    if !net.subcircuits.is_empty() {
-        ui.separator();
-        ui.strong(format!("Subcircuits ({})", net.subcircuits.len()));
-        for sub in net.subcircuits.iter().take(64) {
-            ui.add(
-                egui::Label::new(format!(
-                    ".subckt {} ({}) · {} items",
-                    sub.name,
-                    sub.ports.join(" "),
-                    sub.element_count
-                ))
-                .wrap(),
-            );
-        }
-    }
-    if !net.models.is_empty() {
-        ui.separator();
-        ui.strong(format!("Models ({})", net.models.len()));
-        for m in net.models.iter().take(64) {
-            ui.label(format!("{} ({})", m.name, m.kind));
-        }
-    }
-    if !net.includes.is_empty() {
-        ui.separator();
-        ui.strong("External Includes (not opened)");
-        for inc in &net.includes {
-            ui.add(egui::Label::new(inc).wrap());
-        }
-    }
+            .then(|| (index + 1, line.chars().take(120).collect()))
+        })
+        .take(1024)
+        .collect()
 }
 
-pub(super) fn render_connectivity(
+pub(super) fn render_netlist_details(
     ui: &mut Ui,
     net: &SpiceNetlistDocument,
     state: &mut ViewerState,
 ) {
-    ui.strong("Top-level netlist connectivity");
+    ui.strong(&net.title);
+    let mut jump = None;
+    if !state.spice_outline.is_empty() {
+        ui.collapsing("Deck outline", |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("deck-outline")
+                .max_height(180.0)
+                .show_rows(
+                    ui,
+                    ui.spacing().interact_size.y,
+                    state.spice_outline.len(),
+                    |ui, rows| {
+                        for index in rows {
+                            let (line, label) = &state.spice_outline[index];
+                            if ui
+                                .add(
+                                    egui::Button::selectable(
+                                        state.selected_line == Some(*line),
+                                        label,
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(label)
+                                .clicked()
+                            {
+                                jump = Some(*line);
+                            }
+                        }
+                    },
+                );
+        });
+    }
+    if let Some(element) = net
+        .components
+        .iter()
+        .find(|element| Some(element.source_line) == state.selected_line)
+    {
+        ui.separator();
+        ui.strong(format!("{} · {}", element.name, element.kind));
+        if let Some(name) = element.subcircuit_name() {
+            if let Some(definition) = net
+                .subcircuits
+                .iter()
+                .find(|definition| definition.name.eq_ignore_ascii_case(name))
+            {
+                if ui
+                    .link(format!("Definition · {}", definition.name))
+                    .clicked()
+                {
+                    jump = Some(definition.source_line);
+                }
+                for (port, node) in definition.ports.iter().zip(&element.nodes) {
+                    if ui.button(format!("{port} → {node}")).clicked() {
+                        state.spice_node = Some(node.clone());
+                    }
+                }
+                if definition.ports.len() != element.nodes.len() {
+                    ui.weak("Port count differs from the definition");
+                }
+            } else {
+                ui.weak(format!("Definition unavailable · {name}"));
+                node_buttons(ui, &element.nodes, &mut state.spice_node);
+            }
+        } else {
+            node_buttons(ui, &element.nodes, &mut state.spice_node);
+        }
+        if element.inferred_nodes {
+            ui.weak("Connections read from the card");
+        }
+    }
+    ui.separator();
+    ui.strong("Find connected elements");
+    node_picker(ui, net, &mut state.spice_node);
+    ui.add(
+        egui::TextEdit::singleline(&mut state.filter_query)
+            .hint_text("Element, net, model or value"),
+    );
+    let query = state.filter_query.trim().to_ascii_lowercase();
+    let matches: Vec<_> = net
+        .components
+        .iter()
+        .filter(|element| {
+            state.spice_node.as_ref().is_none_or(|node| {
+                element
+                    .nodes
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(node))
+            }) && (query.is_empty() || element.card.to_ascii_lowercase().contains(&query))
+        })
+        .collect();
+    if matches.is_empty() {
+        ui.weak("No matching top-level elements");
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("connected-elements")
+        .max_height(280.0)
+        .show_rows(
+            ui,
+            ui.spacing().interact_size.y,
+            matches.len(),
+            |ui, rows| {
+                for index in rows {
+                    let element = matches[index];
+                    if ui
+                        .add(
+                            egui::Button::selectable(
+                                state.selected_line == Some(element.source_line),
+                                &element.name,
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&element.card)
+                        .clicked()
+                    {
+                        jump = Some(element.source_line);
+                    }
+                }
+            },
+        );
     if net.components.len() < net.component_count {
         ui.weak(format!(
             "{} of {} top-level cards retained",
@@ -86,107 +173,61 @@ pub(super) fn render_connectivity(
             net.component_count
         ));
     }
-    ui.horizontal_wrapped(|ui| {
-        node_picker(ui, net, &mut state.spice_node);
-        ui.add(
-            egui::TextEdit::singleline(&mut state.filter_query)
-                .hint_text("Find element, node, value or model"),
-        );
-    });
-    if let Some(element) = state
-        .spice_element
-        .and_then(|index| net.components.get(index))
-    {
-        render_selected_element(ui, element, state);
+    if let Some(line) = jump {
+        state.select_line(line);
     }
-    let filter = state.filter_query.trim().to_ascii_lowercase();
-    let rows: Vec<_> = net
-        .components
-        .iter()
-        .enumerate()
-        .filter(|(_, element)| {
-            let matches_node = state.spice_node.as_ref().is_none_or(|node| {
-                element
-                    .nodes
-                    .iter()
-                    .any(|other| other.eq_ignore_ascii_case(node))
-            });
-            matches_node
-                && (filter.is_empty()
-                    || element.card.to_ascii_lowercase().contains(&filter)
-                    || element.kind.to_ascii_lowercase().contains(&filter))
-        })
-        .collect();
-    if rows.is_empty() {
-        ui.weak("No matching top-level elements");
-        return;
-    }
-    let height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
-    TableBuilder::new(ui)
-        .id_salt("netlist connectivity")
-        .striped(true)
-        .column(Column::auto().clip(true))
-        .column(Column::auto().at_least(125.0).clip(true))
-        .column(Column::remainder().clip(true))
-        .header(height, |mut row| {
-            for title in ["Element", "Type", "Nodes in card order"] {
-                row.col(|ui| {
-                    ui.strong(title);
-                });
-            }
-        })
-        .body(|body| {
-            body.rows(height, rows.len(), |mut row| {
-                let (index, element) = rows[row.index()];
-                let nodes = element.nodes.join(" · ");
-                row.col(|ui| {
-                    if ui
-                        .selectable_label(state.spice_element == Some(index), &element.name)
-                        .clicked()
-                    {
-                        state.spice_element = Some(index);
-                    }
-                });
-                for value in [element.kind, &nodes] {
-                    row.col(|ui| {
-                        ui.add(egui::Label::new(value).truncate())
-                            .on_hover_text(value);
-                    });
-                }
-            });
-        });
 }
 
-fn render_selected_element(ui: &mut Ui, element: &SpiceComponentInfo, state: &mut ViewerState) {
+fn node_buttons(ui: &mut Ui, nodes: &[String], selected: &mut Option<String>) {
     ui.horizontal_wrapped(|ui| {
-        ui.strong(&element.name);
-        if state
-            .source_lines
-            .get(element.source_line.saturating_sub(1))
-            .is_some()
-            && ui
-                .button(format!("Go to line {}", element.source_line))
-                .clicked()
-        {
-            state.show_spice_source = true;
-            state.select_line(element.source_line);
-        }
-        if element.inferred_nodes {
-            ui.weak("Pin order inferred from the card");
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        for node in &element.nodes {
-            if ui
-                .selectable_label(state.spice_node.as_ref() == Some(node), node)
-                .clicked()
-            {
-                state.spice_node = Some(node.clone());
+        for node in nodes {
+            if ui.button(node).clicked() {
+                *selected = Some(node.clone());
             }
         }
     });
-    ui.add(egui::Label::new(egui::RichText::new(&element.card).monospace()).truncate())
-        .on_hover_text(&element.card);
+}
+
+pub(super) fn source_search(ui: &mut Ui, source: &str, state: &mut ViewerState) {
+    ui.horizontal(|ui| {
+        ui.label("Source");
+        let search = ui.add(
+            egui::TextEdit::singleline(&mut state.spice_find)
+                .hint_text("Find in deck")
+                .desired_width(160.0),
+        );
+        if search.changed() {
+            state.spice_find_missed = false;
+        }
+        let query = state.spice_find.trim().to_ascii_lowercase();
+        let enabled = !query.is_empty();
+        let next = ui
+            .add_enabled(enabled, egui::Button::new("Find next"))
+            .clicked()
+            || (enabled
+                && search.lost_focus()
+                && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+        if next {
+            let start = state
+                .selected_line
+                .unwrap_or(0)
+                .min(state.source_lines.len());
+            let found = (start..state.source_lines.len())
+                .chain(0..start)
+                .find(|&index| {
+                    source[state.source_lines[index].clone()]
+                        .to_ascii_lowercase()
+                        .contains(&query)
+                });
+            state.spice_find_missed = found.is_none();
+            if let Some(index) = found {
+                state.select_line(index + 1);
+            }
+        }
+        if state.spice_find_missed {
+            ui.weak("No matching source lines");
+        }
+    });
     ui.separator();
 }
 
@@ -284,6 +325,62 @@ pub(super) fn render_raw_details(ui: &mut Ui, raw: &SpiceRawDocument, state: &mu
             }
         });
     }
+}
+
+pub(super) fn apply_trace_names(
+    settings: &LtspicePlotDocument,
+    raw: &SpiceRawDocument,
+    state: &mut ViewerState,
+) -> String {
+    for section in &settings.sections {
+        let analysis = section.analysis.to_ascii_lowercase();
+        let kind = match analysis.as_str() {
+            "transient analysis" => RawAnalysisKind::Transient,
+            "ac analysis" => RawAnalysisKind::AcSweep,
+            "dc sweep" | "dc transfer characteristic" => RawAnalysisKind::DcSweep,
+            "dc operating point" => RawAnalysisKind::DcOperatingPoint,
+            "noise analysis" => RawAnalysisKind::Noise,
+            _ => continue,
+        };
+        let names: std::collections::BTreeSet<_> = section
+            .panes
+            .iter()
+            .flat_map(|pane| &pane.traces)
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        for (index, plot) in raw
+            .plots
+            .iter()
+            .enumerate()
+            .filter(|(_, plot)| plot.kind == kind)
+        {
+            let mut matched = std::collections::BTreeSet::new();
+            let hidden = plot
+                .traces
+                .iter()
+                .enumerate()
+                .filter_map(|(index, trace)| {
+                    let name = trace.name.to_ascii_lowercase();
+                    if names.contains(&name) {
+                        matched.insert(name);
+                        None
+                    } else {
+                        Some(index)
+                    }
+                })
+                .collect();
+            if !matched.is_empty() {
+                state.selected_plot = index;
+                state.hidden_traces = hidden;
+                return format!(
+                    "Matched {} of {} saved traces · View fitted to visible traces",
+                    matched.len(),
+                    names.len()
+                );
+            }
+        }
+    }
+    "No saved trace names matched a compatible analysis · Showing the recorded traces".into()
 }
 
 pub(super) fn render_plt_details(ui: &mut Ui, plt: &LtspicePlotDocument) {
