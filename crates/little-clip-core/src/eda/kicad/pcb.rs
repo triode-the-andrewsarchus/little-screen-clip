@@ -15,6 +15,7 @@ use tiny_skia::{
 };
 
 const MAX_PCB_PRIMS: usize = 120_000;
+const MAX_PCB_ZONE_POINTS: usize = 1_000_000;
 const MAX_NET_LIST: usize = 1024;
 const MAX_FOOTPRINT_LIST: usize = 4096;
 const PCB_BG: [u8; 4] = [18, 22, 26, 255];
@@ -265,6 +266,7 @@ pub struct KicadPcbDocument {
     pub zone_count: usize,
     pub track_length_mm: f64,
     pub primitives: Vec<PcbPrim>,
+    pub geometry_limited: bool,
     pub source_excerpt: String,
 }
 
@@ -327,6 +329,7 @@ impl KicadPcbDocument {
             zone_count: acc.zone_count,
             track_length_mm: acc.track_length_mm,
             primitives: acc.primitives,
+            geometry_limited: acc.geometry_limited,
             source_excerpt: bounded_source_text(bytes),
         })
     }
@@ -337,7 +340,8 @@ impl KicadPcbDocument {
             self.bounds_mm[3] - self.bounds_mm[1],
         ]);
         format!(
-            "KiCad PCB · {:.1}×{:.1} mm · {} layers ({} Cu) · {} footprints · {} nets · {:.1} mm tracks",
+            "{} · {:.1}×{:.1} mm · {} layers ({} Cu) · {} footprints · {} nets · {:.1} mm tracks",
+            self.preview_name(),
             dims[0],
             dims[1],
             self.layer_count,
@@ -356,8 +360,12 @@ impl KicadPcbDocument {
         StripSummary {
             format: super::super::EdaFormat::KicadPcb,
             headline: format!(
-                "KiCad PCB · {:.1}×{:.1} mm · {} layers ({} Cu)",
-                dims[0], dims[1], self.layer_count, self.copper_layer_count
+                "{} · {:.1}×{:.1} mm · {} layers ({} Cu)",
+                self.preview_name(),
+                dims[0],
+                dims[1],
+                self.layer_count,
+                self.copper_layer_count
             ),
             specs: format!(
                 "{} footprints · {} nets · {} tracks ({:.1} mm) · {} vias",
@@ -368,6 +376,14 @@ impl KicadPcbDocument {
                 self.via_count
             ),
             detail: self.summary_line(),
+        }
+    }
+
+    fn preview_name(&self) -> &'static str {
+        if self.geometry_limited {
+            "Partial KiCad PCB"
+        } else {
+            "KiCad PCB"
         }
     }
 
@@ -563,6 +579,8 @@ struct PcbAccum {
     track_arc_count: usize,
     via_count: usize,
     zone_count: usize,
+    zone_points: usize,
+    geometry_limited: bool,
     track_length_mm: f64,
     primitives: Vec<PcbPrim>,
     edge_bounds: Option<[f64; 4]>,
@@ -577,6 +595,8 @@ impl PcbAccum {
         }
         if self.primitives.len() < MAX_PCB_PRIMS {
             self.primitives.push(prim);
+        } else {
+            self.geometry_limited = true;
         }
     }
 }
@@ -650,7 +670,7 @@ fn walk_pcb_children(
             Some("segment") => record_track_segment(child, acc),
             Some("arc") => record_track_arc(child, acc),
             Some("via") => record_via(child, acc),
-            Some("zone") => record_zone(child, acc),
+            Some("zone") => record_zone(child, acc, cancelled)?,
             Some("footprint" | "module") => record_footprint(child, acc),
             Some(tag) if tag.starts_with("gr_") => {
                 let mut local = Vec::new();
@@ -753,15 +773,28 @@ fn record_via(node: &SExp, acc: &mut PcbAccum) {
     });
 }
 
-fn record_zone(node: &SExp, acc: &mut PcbAccum) {
+fn record_zone(node: &SExp, acc: &mut PcbAccum, cancelled: &AtomicBool) -> Result<(), String> {
     acc.zone_count += 1;
-    for primitive in node
-        .children_named("filled_polygon")
-        .take(8)
-        .filter_map(filled_zone_primitive)
-    {
-        acc.push_prim(primitive);
+    for (index, polygon) in node.children_named("filled_polygon").enumerate() {
+        if index.is_multiple_of(256) {
+            check_cancelled(cancelled, "KiCad zone parse cancelled")?;
+        }
+        if acc.primitives.len() == MAX_PCB_PRIMS {
+            acc.geometry_limited = true;
+            break;
+        }
+        let remaining = MAX_PCB_ZONE_POINTS - acc.zone_points;
+        let count = polygon.get("pts").map_or(0, |points| {
+            points.children_named("xy").take(remaining + 1).count()
+        });
+        if count > remaining {
+            acc.geometry_limited = true;
+        } else if let Some(primitive) = filled_zone_primitive(polygon) {
+            acc.zone_points += count;
+            acc.push_prim(primitive);
+        }
     }
+    Ok(())
 }
 
 fn filled_zone_primitive(node: &SExp) -> Option<PcbPrim> {
@@ -1278,6 +1311,43 @@ fn pcb_stroke(width: f64) -> Stroke {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn board_preview_keeps_more_than_eight_stored_zone_islands() {
+        use std::fmt::Write;
+        let mut source = String::from("(kicad_pcb (zone (layer \"F.Cu\")");
+        for x in (0..90).step_by(10) {
+            write!(
+                source,
+                "(filled_polygon (layer \"F.Cu\") (pts (xy {x} 0) (xy {} 0) (xy {} 4) (xy {x} 4)))",
+                x + 4,
+                x + 4
+            )
+            .unwrap();
+        }
+        source.push_str("))");
+        let cancelled = AtomicBool::new(false);
+        let board = KicadPcbDocument::parse(source.as_bytes(), &cancelled).unwrap();
+        assert_eq!(board.zone_count, 1);
+        assert_eq!(board.primitives.len(), 9);
+        assert_eq!(board.bounds_mm, [0.0, 0.0, 84.0, 4.0]);
+        assert!(!board.geometry_limited);
+        let image = board.render_thumbnail([200, 100], &cancelled).unwrap();
+        let row = image.height as usize / 2;
+        let width = image.width as usize;
+        let pixels = &image.premultiplied_rgba[row * width * 4..(row + 1) * width * 4];
+        let mut previous = false;
+        let islands = pixels
+            .chunks_exact(4)
+            .filter(|pixel| {
+                let filled = pixel[0] > PCB_BG[0] + 12;
+                let started = filled && !previous;
+                previous = filled;
+                started
+            })
+            .count();
+        assert_eq!(islands, 9);
+    }
 
     #[test]
     fn board_outline_uses_only_the_drawn_arc_sweep() {

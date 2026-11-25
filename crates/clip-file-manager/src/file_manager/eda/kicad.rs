@@ -15,6 +15,9 @@ pub(super) fn render_pcb_details(ui: &mut Ui, pcb: &KicadPcbDocument, state: &mu
         pcb.bounds_mm[3] - pcb.bounds_mm[1],
     ]);
     ui.strong("KiCad PCB Layout");
+    if pcb.geometry_limited {
+        ui.weak("Partial drawing · board geometry exceeded the preview limit.");
+    }
     ui.label(format!("Outline: {:.2} × {:.2} mm", dims[0], dims[1]));
     if let Some(t) = pcb.thickness_mm {
         ui.label(format!("Thickness: {t:.2} mm"));
