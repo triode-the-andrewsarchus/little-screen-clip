@@ -1508,6 +1508,42 @@ mod tests {
     }
 
     #[test]
+    fn files_waveform_strip_opens_another_positively_identified_waveform() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let folder = tempfile::tempdir().unwrap();
+        let [before, after, camera] =
+            ["first.raw", "second.raw", "camera.raw"].map(|name| folder.path().join(name));
+        for (path, signal) in [(&before, "v(in)"), (&after, "v(out)")] {
+            std::fs::write(path, format!(
+                "Title: Strip\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points: 2\nVariables:\n0 time time\n1 {signal} voltage\nValues:\n0 0 0\n1 1 2\n"
+            )).unwrap();
+        }
+        std::fs::write(&camera, b"II\0\0").unwrap();
+        let mut viewers = Viewers::default();
+        viewers.open_collection(
+            before.clone(),
+            vec![before, after.clone(), camera],
+            Default::default(),
+        );
+        let mut harness = files_harness(viewers);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(card) = harness.query_by_label("second.raw")
+                && !card.accesskit_node().is_disabled()
+            {
+                card.click();
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            harness.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        wait_for_files(&mut harness, "v(out) [0.0000..2.0000]");
+        assert_eq!(harness.state().path.as_ref(), Some(&after));
+        assert!(harness.query_by_label("camera.raw").is_none());
+    }
+
+    #[test]
     fn files_compare_opens_ltspice_schematics_with_source_units() {
         use egui_kittest::kittest::Queryable;
         let folder = tempfile::tempdir().unwrap();

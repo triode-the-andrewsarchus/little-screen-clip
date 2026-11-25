@@ -7,8 +7,8 @@ use crate::ui_ext::PlotAxis;
 use egui::{Align2, Color32, FontId, Rect, Stroke, Ui, pos2, vec2};
 use egui_extras::{Column, TableBuilder};
 use little_clip_core::eda::spice::{
-    LtspicePlotDocument, RawAnalysisKind, SpiceNetlistDocument, SpicePreviewSample,
-    SpiceRawDocument, SpiceRawPlot, TRACE_PALETTE,
+    LtspicePlotDocument, RawAnalysisKind, SpiceComponentInfo, SpiceNetlistDocument,
+    SpicePreviewSample, SpiceRawDocument, SpiceRawPlot, TRACE_PALETTE,
 };
 
 pub(super) fn render_netlist_details(ui: &mut Ui, net: &SpiceNetlistDocument) {
@@ -25,9 +25,12 @@ pub(super) fn render_netlist_details(ui: &mut Ui, net: &SpiceNetlistDocument) {
 
     if !net.category_counts.is_empty() {
         ui.separator();
-        ui.strong("Components by Type");
-        for (cat, count) in &net.category_counts {
-            ui.label(format!("{cat}: {count}"));
+        ui.strong("Components by type");
+        for (category, count) in &net.category_counts {
+            ui.add(
+                egui::ProgressBar::new(*count as f32 / net.component_count.max(1) as f32)
+                    .text(format!("{category}  {count}")),
+            );
         }
     }
     if !net.analyses.is_empty() {
@@ -73,32 +76,49 @@ pub(super) fn render_connectivity(
     net: &SpiceNetlistDocument,
     state: &mut ViewerState,
 ) {
-    ui.label("Top-level netlist connectivity");
+    ui.strong("Top-level netlist connectivity");
     if net.components.len() < net.component_count {
         ui.weak(format!(
-            "{} of {} element records retained",
+            "{} of {} top-level cards retained",
             net.components.len(),
             net.component_count
         ));
     }
-    ui.add(
-        egui::TextEdit::singleline(&mut state.filter_query)
-            .hint_text("Filter by element, type or node"),
-    );
+    ui.horizontal_wrapped(|ui| {
+        node_picker(ui, net, &mut state.spice_node);
+        ui.add(
+            egui::TextEdit::singleline(&mut state.filter_query)
+                .hint_text("Find element, node, value or model"),
+        );
+    });
+    if let Some(element) = state
+        .spice_element
+        .and_then(|index| net.components.get(index))
+    {
+        render_selected_element(ui, element, state);
+    }
     let filter = state.filter_query.trim().to_ascii_lowercase();
     let rows: Vec<_> = net
         .components
         .iter()
-        .filter(|element| {
-            filter.is_empty()
-                || element.name.to_ascii_lowercase().contains(&filter)
-                || element.kind.to_ascii_lowercase().contains(&filter)
-                || element
+        .enumerate()
+        .filter(|(_, element)| {
+            let matches_node = state.spice_node.as_ref().is_none_or(|node| {
+                element
                     .nodes
                     .iter()
-                    .any(|node| node.to_ascii_lowercase().contains(&filter))
+                    .any(|other| other.eq_ignore_ascii_case(node))
+            });
+            matches_node
+                && (filter.is_empty()
+                    || element.card.to_ascii_lowercase().contains(&filter)
+                    || element.kind.to_ascii_lowercase().contains(&filter))
         })
         .collect();
+    if rows.is_empty() {
+        ui.weak("No matching top-level elements");
+        return;
+    }
     let height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
     TableBuilder::new(ui)
         .id_salt("netlist connectivity")
@@ -114,15 +134,82 @@ pub(super) fn render_connectivity(
         })
         .body(|body| {
             body.rows(height, rows.len(), |mut row| {
-                let element = rows[row.index()];
+                let (index, element) = rows[row.index()];
                 let nodes = element.nodes.join(" · ");
-                for value in [&element.name, element.kind, &nodes] {
+                row.col(|ui| {
+                    if ui
+                        .selectable_label(state.spice_element == Some(index), &element.name)
+                        .clicked()
+                    {
+                        state.spice_element = Some(index);
+                    }
+                });
+                for value in [element.kind, &nodes] {
                     row.col(|ui| {
                         ui.add(egui::Label::new(value).truncate())
                             .on_hover_text(value);
                     });
                 }
             });
+        });
+}
+
+fn render_selected_element(ui: &mut Ui, element: &SpiceComponentInfo, state: &mut ViewerState) {
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(&element.name);
+        if state
+            .source_lines
+            .get(element.source_line.saturating_sub(1))
+            .is_some()
+            && ui
+                .button(format!("Go to line {}", element.source_line))
+                .clicked()
+        {
+            state.show_spice_source = true;
+            state.select_line(element.source_line);
+        }
+        if element.inferred_nodes {
+            ui.weak("Pin order inferred from the card");
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        for node in &element.nodes {
+            if ui
+                .selectable_label(state.spice_node.as_ref() == Some(node), node)
+                .clicked()
+            {
+                state.spice_node = Some(node.clone());
+            }
+        }
+    });
+    ui.add(egui::Label::new(egui::RichText::new(&element.card).monospace()).truncate())
+        .on_hover_text(&element.card);
+    ui.separator();
+}
+
+fn node_picker(ui: &mut Ui, net: &SpiceNetlistDocument, selected: &mut Option<String>) {
+    egui::ComboBox::new("spice_netlist_node", "Node")
+        .selected_text(selected.as_deref().unwrap_or("All nodes"))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(selected, None, "All nodes");
+            let height = ui.spacing().interact_size.y;
+            egui::ScrollArea::vertical().max_height(240.0).show_rows(
+                ui,
+                height,
+                net.nodes.len(),
+                |ui, range| {
+                    for index in range {
+                        let node = &net.nodes[index];
+                        if ui
+                            .selectable_label(selected.as_ref() == Some(node), node)
+                            .clicked()
+                        {
+                            *selected = Some(node.clone());
+                            ui.close();
+                        }
+                    }
+                },
+            );
         });
 }
 
@@ -262,7 +349,7 @@ pub(super) fn paint_raw_center(
     paint_scope_grid(&painter, plot_rect);
     paint_trace_curves(&painter, plot_rect, plot, [x, y], state);
     paint_axis_labels(&painter, plot_rect, [x, y], log_x, colors);
-    hover_readout(ui, &painter, plot_rect, plot, (x, [xmin, xmax]), state)
+    hover_readout(ui, &painter, plot_rect, plot, [x, y], state)
 }
 
 fn axis_position(x: f64, log_x: bool) -> f64 {
@@ -447,80 +534,99 @@ fn hover_readout(
     painter: &egui::Painter,
     plot_rect: Rect,
     plot: &SpiceRawPlot,
-    (x, [xmin, xmax]): (PlotAxis, [f64; 2]),
+    [x, y]: [PlotAxis; 2],
     state: &ViewerState,
 ) -> String {
-    let default_hint = "Drag to pan · scroll to zoom · hover waveforms for readout".to_string();
+    let default_hint = "Drag to pan · scroll to zoom · hover a trace for values";
     let Some(pos) = super::super::ui::preview_hovered(ui, plot_rect)
-        .then(|| ui.input(|i| i.pointer.hover_pos()))
+        .then(|| ui.input(|input| input.pointer.hover_pos()))
         .flatten()
     else {
-        return default_hint;
+        return default_hint.into();
     };
-    let target_x = x.value_at(pos.x);
-    if !(xmin..=xmax).contains(&target_x) {
-        return default_hint;
-    }
+    let axis = x.value_at(pos.x);
     let log_x = plot.log_x();
-    let Some(reference) = plot
-        .traces
-        .iter()
-        .enumerate()
-        .find(|(idx, tr)| !state.hidden_traces.contains(idx) && !tr.samples().is_empty())
-        .map(|(_, tr)| tr.samples())
-    else {
-        return default_hint;
+    let phase = state.show_phase && plot.is_complex;
+    let x_actual = if log_x { 10_f64.powf(axis) } else { axis };
+    let Some([lo, hi]) = plot.x_range else {
+        return default_hint.into();
     };
-    let Some(index) = nearest_sample(
-        reference.iter().map(|s| axis_position(s.x, log_x)),
-        target_x,
-    ) else {
-        return default_hint;
-    };
-    let sample = reference[index];
-    let x_actual = sample.x;
-
-    let sx = x.screen_at(axis_position(x_actual, log_x));
-    if sx >= plot_rect.left() && sx <= plot_rect.right() {
-        painter.line_segment(
-            [pos2(sx, plot_rect.top()), pos2(sx, plot_rect.bottom())],
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 215, 235, 110)),
-        );
+    if !(lo..=hi).contains(&x_actual) {
+        return default_hint.into();
     }
-
-    let mut samples = Vec::new();
-    for (t_idx, tr) in plot.traces.iter().enumerate() {
-        if state.hidden_traces.contains(&t_idx) {
+    let mut hits = Vec::new();
+    for (index, trace) in plot.traces.iter().enumerate() {
+        if state.hidden_traces.contains(&index) {
             continue;
         }
-        // Peak reduction can retain different source rows for different
-        // traces. A readout compares values from the same row and sweep.
-        if let Some(value) = tr.sample_at(sample.source_index) {
-            let yv = value.ordinate(state.show_phase && plot.is_complex);
-            let unit = if plot.is_complex {
-                if state.show_phase { "°" } else { " dB" }
+        let [r, g, b] = TRACE_PALETTE[index % TRACE_PALETTE.len()];
+        let color = Color32::from_rgb(r, g, b);
+        let stepped = trace.sweeps().nth(1).is_some();
+        let unit = if phase {
+            "°"
+        } else if plot.is_complex {
+            " dB"
+        } else {
+            match trace.unit_type.to_ascii_lowercase().as_str() {
+                "voltage" => " V",
+                "current" => " A",
+                _ => "",
+            }
+        };
+        if let Some((step, value, screen_y)) = trace
+            .sweeps()
+            .enumerate()
+            .flat_map(|(step, sweep)| {
+                sweep_crossings(sweep, axis, log_x, phase)
+                    .map(move |value| (step, value, y.screen_at(value)))
+            })
+            .filter(|&(_, _, screen_y)| plot_rect.y_range().contains(screen_y))
+            .min_by(|a, b| (a.2 - pos.y).abs().total_cmp(&(b.2 - pos.y).abs()))
+        {
+            let step = if stepped {
+                format!(" · Sweep {}", step + 1)
             } else {
-                ""
+                String::new()
             };
-            samples.push(format!("{}={}{unit}", tr.name, fmt_num(yv)));
-        }
-        if samples.len() >= 4 {
-            break;
+            hits.push((
+                screen_y,
+                format!("{}  {}{unit}{step}", trace.name, fmt_num(value)),
+                color,
+            ));
         }
     }
-    if samples.is_empty() {
-        format!("{}={x_actual:.4e}", plot.x_name)
-    } else {
-        format!("{}={x_actual:.4e} · {}", plot.x_name, samples.join("  "))
-    }
+    hits.sort_by(|a, b| (a.0 - pos.y).abs().total_cmp(&(b.0 - pos.y).abs()));
+    super::super::scope_view::hover::paint_intersections(
+        painter,
+        plot_rect,
+        pos.x,
+        hits.into_iter().take(12),
+    );
+    format!("{} = {x_actual:.6e}", plot.x_name)
 }
 
-fn nearest_sample(values: impl Iterator<Item = f64>, target: f64) -> Option<usize> {
-    values
-        .enumerate()
-        .filter(|(_, value)| value.is_finite())
-        .min_by(|(_, a), (_, b)| (*a - target).abs().total_cmp(&(*b - target).abs()))
-        .map(|(index, _)| index)
+fn sweep_crossings(
+    sweep: &[SpicePreviewSample],
+    target: f64,
+    log_x: bool,
+    phase: bool,
+) -> impl Iterator<Item = f64> + '_ {
+    let pairs = sweep.windows(2).filter_map(move |pair| {
+        let [a, b] = [pair[0], pair[1]];
+        if !a.shares_run_with(&b) {
+            return None;
+        }
+        let [x0, x1] = [a.x, b.x].map(|x| axis_position(x, log_x));
+        if x0 == x1 || !(x0.min(x1)..=x0.max(x1)).contains(&target) {
+            return None;
+        }
+        let fraction = (target - x0) / (x1 - x0);
+        Some(a.ordinate(phase) * (1.0 - fraction) + b.ordinate(phase) * fraction)
+    });
+    let exact = sweep.iter().filter_map(move |sample| {
+        (axis_position(sample.x, log_x) == target).then_some(sample.ordinate(phase))
+    });
+    pairs.chain(exact).filter(|value| value.is_finite())
 }
 
 #[cfg(test)]
@@ -528,10 +634,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hover_selects_nearest_sample_across_descending_and_restarted_sweeps() {
-        let values = [3.0, 1.0, f64::NAN, -4.0, 4.0, 0.0];
-        assert_eq!(nearest_sample(values.into_iter(), 2.5), Some(0));
-        assert_eq!(nearest_sample(values.into_iter(), 0.4), Some(5));
-        assert_eq!(nearest_sample([f64::NAN].into_iter(), 1.0), None);
+    fn cursor_interpolates_the_visible_line_in_log_coordinates_without_extrapolating() {
+        let raw = SpiceRawDocument::parse(
+            b"Title: AC test\nPlotname: AC Analysis\nFlags: complex\nNo. Variables: 2\nNo. Points: 2\nVariables:\n0 frequency frequency\n1 v(out) voltage\nValues:\n0 1,0 1,0\n1 100,0 10,0\n",
+            &std::sync::atomic::AtomicBool::new(false),
+        ).unwrap();
+        let sweep = raw.plots[0].traces[0].sweeps().next().unwrap();
+        assert!((sweep_crossings(sweep, 1.0, true, false).next().unwrap() - 10.0).abs() < 1e-9);
+        assert!(sweep_crossings(sweep, 3.0, true, false).next().is_none());
     }
 }

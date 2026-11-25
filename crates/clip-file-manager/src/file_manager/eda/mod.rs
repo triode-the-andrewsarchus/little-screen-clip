@@ -198,6 +198,8 @@ struct ViewerState {
     pcb_layers: BTreeSet<PcbLayerBucket>,
     filter_query: String,
     show_spice_source: bool,
+    spice_node: Option<String>,
+    spice_element: Option<usize>,
     selected_symbol: usize,
     selected_unit: i64,
     selected_plot: usize,
@@ -238,6 +240,14 @@ pub(super) struct Viewer {
 }
 
 impl Viewer {
+    pub(super) fn is_waveform(&self) -> bool {
+        matches!(self.doc.as_ref(), Document::SpiceRaw(_))
+    }
+
+    pub(super) fn source(&self) -> &FileSource {
+        &self.source
+    }
+
     pub fn load(path: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
         let (doc, source) = little_clip_core::eda::read_viewer_document(path, cancelled)?;
         let related = if matches!(doc, Document::KicadProject(_)) {
@@ -1443,6 +1453,7 @@ fn render_hpgl_details(
 
 fn render_source_rows(ui: &mut egui::Ui, source: &str, state: &mut ViewerState) {
     let row_height = crate::ui_ext::selectable_text_row_height(ui, 22.0);
+    let digits = state.source_lines.len().max(1).ilog10() as usize + 1;
     let selected = state.selected_line;
     let mut area = egui::ScrollArea::vertical();
     if std::mem::take(&mut state.source_scroll) {
@@ -1459,13 +1470,16 @@ fn render_source_rows(ui: &mut egui::Ui, source: &str, state: &mut ViewerState) 
                 let range = state.source_lines[index].clone();
                 let line = &source[range];
                 let capped = &line[..line.floor_char_boundary(220.min(line.len()))];
-                if crate::ui_ext::selectable_text_row(
-                    ui,
-                    format!("{}  {capped}", index + 1),
-                    selected == Some(index + 1),
-                    row_height,
-                )
-                .clicked()
+                let text =
+                    egui::RichText::new(format!("{:>digits$}  {capped}", index + 1)).monospace();
+                if ui
+                    .add(
+                        egui::Button::selectable(selected == Some(index + 1), text)
+                            .truncate()
+                            .min_size(vec2(0.0, row_height)),
+                    )
+                    .on_hover_text(line)
+                    .clicked()
                 {
                     state.select_line(index + 1);
                 }
@@ -1683,9 +1697,12 @@ R2 out 0 1k
                 .is_some()
         );
         assert!(harness.query_by_label("in · out").is_some());
-        harness.get_by_label("Source").click();
+        harness.get_by_label("R1").click();
+        harness.run();
+        harness.get_by_label("Go to line 3").click();
         harness.run();
         assert!(harness.state().state.show_spice_source);
+        assert_eq!(harness.state().state.selected_line, Some(3));
         assert!(
             harness
                 .query_by_label("Top-level netlist connectivity")

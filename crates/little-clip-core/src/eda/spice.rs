@@ -71,6 +71,8 @@ pub struct SpiceComponentInfo {
     pub kind: &'static str,
     pub nodes: Vec<String>,
     pub card: String,
+    pub source_line: usize,
+    pub inferred_nodes: bool,
 }
 
 /// Decoded SPICE netlist document (`.cir`, `.sp`, `.spice`).
@@ -105,21 +107,15 @@ impl SpiceNetlistDocument {
             dune_netlist::parse_with_loader(Path::new(name), text.clone(), &mut NoIncludeLoader);
         check_cancelled(cancelled, "SPICE netlist parse cancelled")?;
 
-        let use_card_elements = outcome.netlist.elements.is_empty();
-        let scanned = scan_spice_cards(&text, use_card_elements, cancelled)?;
+        let parsed_by_line = outcome
+            .netlist
+            .elements
+            .iter()
+            .map(|element| (outcome.sources.locate(element.span).line as usize, element))
+            .collect();
+        let scanned = scan_spice_cards(&text, &parsed_by_line, cancelled)?;
         let title = pick_netlist_title(&outcome.netlist.title, &scanned.title, path);
-
-        let mut elements = scanned.elements;
-        for (index, element) in outcome.netlist.elements.iter().enumerate() {
-            if index.is_multiple_of(512) {
-                check_cancelled(cancelled, "SPICE netlist summary cancelled")?;
-            }
-            elements.record(
-                &element.name,
-                element.nodes.iter().map(String::as_str),
-                outcome.sources.snippet(element.span),
-            );
-        }
+        let elements = scanned.elements;
         let models = merge_models(&outcome.netlist.models, scanned.models);
         let analyses = merge_analyses(&outcome.netlist.analyses, scanned.analyses);
 
@@ -680,7 +676,14 @@ struct ElementSummary {
 }
 
 impl ElementSummary {
-    fn record<'a>(&mut self, name: &str, nodes: impl Iterator<Item = &'a str>, card: &str) {
+    fn record<'a>(
+        &mut self,
+        name: &str,
+        nodes: impl Iterator<Item = &'a str>,
+        card: &str,
+        source_line: usize,
+        inferred_nodes: bool,
+    ) {
         let Some(prefix) = name.chars().next() else {
             return;
         };
@@ -699,6 +702,8 @@ impl ElementSummary {
                 name: name.to_owned(),
                 kind,
                 nodes: connections,
+                source_line,
+                inferred_nodes,
                 card: card[..card.floor_char_boundary(card.len().min(1024))]
                     .trim()
                     .to_owned(),
@@ -707,17 +712,17 @@ impl ElementSummary {
     }
 }
 
-fn join_logical_lines(text: &str) -> Vec<String> {
-    let mut cards: Vec<String> = Vec::new();
-    for raw in text.lines() {
+fn join_logical_lines(text: &str) -> Vec<(usize, String)> {
+    let mut cards: Vec<(usize, String)> = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
         let trimmed = raw.trim_end();
-        if let Some(cont) = trimmed.strip_prefix('+') {
-            if let Some(prev) = cards.last_mut() {
+        if let Some(cont) = trimmed.trim_start().strip_prefix('+') {
+            if let Some((_, prev)) = cards.last_mut() {
                 prev.push(' ');
                 prev.push_str(cont.trim_start());
             }
         } else {
-            cards.push(trimmed.to_string());
+            cards.push((index + 1, trimmed.to_string()));
         }
     }
     cards
@@ -795,7 +800,7 @@ fn try_consume_control_or_title(
 
 fn scan_spice_cards(
     text: &str,
-    use_card_elements: bool,
+    parsed: &BTreeMap<usize, &dune_netlist::ir::Element>,
     cancelled: &AtomicBool,
 ) -> Result<ScannedNetlist, String> {
     let cards = join_logical_lines(text);
@@ -809,7 +814,7 @@ fn scan_spice_cards(
     let mut analyses = Vec::new();
     let mut includes = Vec::new();
 
-    for (idx, line) in cards.iter().enumerate() {
+    for (idx, (source_line, line)) in cards.iter().enumerate() {
         if idx.is_multiple_of(512) {
             check_cancelled(cancelled, "SPICE scan cancelled")?;
         }
@@ -840,8 +845,16 @@ fn scan_spice_cards(
             sub.element_count += 1;
             continue;
         }
-        if use_card_elements && idx != 0 {
-            record_top_element(trimmed, &mut elements);
+        if let Some(element) = parsed.get(source_line) {
+            elements.record(
+                trimmed.split_whitespace().next().unwrap_or(&element.name),
+                element.nodes.iter().map(String::as_str),
+                trimmed,
+                *source_line,
+                false,
+            );
+        } else if idx != 0 {
+            record_top_element(trimmed, *source_line, &mut elements);
         }
     }
     if let Some(sub) = active_subckt {
@@ -903,8 +916,14 @@ fn scan_dot_directive(
     }
 }
 
-fn record_top_element(line: &str, elements: &mut ElementSummary) {
-    let tokens: Vec<&str> = line.split_whitespace().collect();
+fn record_top_element(line: &str, source_line: usize, elements: &mut ElementSummary) {
+    let tokens: Vec<&str> = line
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .take_while(|token| *token != "$")
+        .collect();
     let Some(name) = tokens.first().copied() else {
         return;
     };
@@ -914,17 +933,19 @@ fn record_top_element(line: &str, elements: &mut ElementSummary) {
     let (_, _, min_nodes) = spice_device_kind(first_ch);
 
     let end = if first_ch.eq_ignore_ascii_case(&'X') {
-        tokens.len().saturating_sub(1).max(2)
+        let positional = tokens
+            .iter()
+            .position(|token| token.eq_ignore_ascii_case("params:") || token.contains('='))
+            .unwrap_or(tokens.len());
+        positional.saturating_sub(1)
     } else {
-        (1 + min_nodes).min(tokens.len())
+        (1 + min_nodes).min(tokens.len().saturating_sub(1))
     };
-    let nodes = tokens
-        .get(1..end)
-        .unwrap_or(&[])
-        .iter()
-        .copied()
-        .filter(|n| !n.contains('='));
-    elements.record(name, nodes, line);
+    if name.len() <= 1 || !first_ch.is_ascii_alphabetic() || end < 2 {
+        return;
+    }
+    let nodes = tokens[1..end].iter().copied();
+    elements.record(name, nodes, line, source_line, true);
 }
 
 fn pick_netlist_title(ir_title: &str, scan_title: &str, path: &Path) -> String {
@@ -1834,6 +1855,22 @@ end
                 .iter()
                 .any(|px| px[..3] != [SCOPE_BG[0], SCOPE_BG[1], SCOPE_BG[2]])
         );
+    }
+
+    #[test]
+    fn partial_netlist_keeps_subcircuit_instances_in_source_order_with_pin_connections() {
+        let deck = b"Ring oscillator\n.lib \"$PDK_ROOT/tech.lib\" tt\n.subckt nand a b vdd vss out\nXM1 out a vdd vdd pmodes\n.ends\nV1 vdd 0 1.8\nXNAND1 1 1 vdd 0 2 nand\n  + params: strength=2\nXNAND2 2 2 vdd 0 1 nand ; feedback\nC1 2 0 10f\n.control\nrun\n.endc\n.end\n";
+        let doc = SpiceNetlistDocument::parse(Path::new("ring.cir"), deck, &AtomicBool::new(false))
+            .unwrap();
+        let names: Vec<_> = doc.components.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["V1", "XNAND1", "XNAND2", "C1"]);
+        let first = &doc.components[1];
+        assert_eq!(first.source_line, 7);
+        assert_eq!(first.nodes, ["1", "1", "vdd", "0", "2"]);
+        assert!(first.card.contains("strength=2"));
+        assert_eq!(doc.components[2].source_line, 9);
+        assert_eq!(doc.components[2].nodes, ["2", "2", "vdd", "0", "1"]);
+        assert_eq!(doc.includes.len(), 1);
     }
 
     #[test]

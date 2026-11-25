@@ -65,6 +65,7 @@ pub(in crate::file_manager) enum Source {
     Engineering(super::super::document_format::Format, PathBuf),
     Embroidery(PathBuf),
     Eda(PathBuf, u64),
+    SpiceWaveform(PathBuf),
     VcvPatch(PathBuf),
     VcvRaster(super::super::vcv_strip::RasterRequest),
     Multisample(PathBuf),
@@ -209,6 +210,7 @@ impl Source {
             | Self::Engineering(..)
             | Self::Embroidery(_)
             | Self::Eda(..)
+            | Self::SpiceWaveform(..)
             | Self::Multisample(_)
             | Self::Mail(_)
             | Self::FontRaster { .. }
@@ -334,6 +336,7 @@ impl Source {
             Source::Toolpath(path) => super::super::gcode::load(&path, token),
             Source::Embroidery(path) => super::super::embroidery::load_strip(&path, token),
             Source::Eda(path, revision) => super::super::eda::load_listing(&path, revision, token),
+            Source::SpiceWaveform(path) => super::super::eda::load(&path, token),
             Source::VcvPatch(path) => super::super::vcv_strip::load(&path, token),
             Source::VcvRaster(request) => request.load(token),
             Source::Minecraft(path, revision) => {

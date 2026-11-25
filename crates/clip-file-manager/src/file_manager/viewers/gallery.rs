@@ -24,6 +24,7 @@ pub(super) struct Collection {
     status: Option<String>,
     reveal_active: bool,
     visible_photos: Vec<PathBuf>,
+    waveforms: bool,
 }
 impl Collection {
     fn new(
@@ -57,6 +58,7 @@ impl Collection {
             status: None,
             reveal_active: true,
             visible_photos: Vec::new(),
+            waveforms: false,
         }
     }
     pub(super) fn footer(&self, enabled: bool) -> crate::shell::file_editor::PhotoFooter {
@@ -189,6 +191,20 @@ impl Viewers {
         let Some(mut collection) = self.gallery.take() else {
             return;
         };
+        if let Some(ViewerSession::Eda(viewer)) = &self.session {
+            if viewer.is_waveform()
+                && self.source_guard.is_none()
+                && self.archive_location.is_none()
+            {
+                collection.enable_waveforms(self.path.as_deref());
+                let target = collection.controls(ui, self.loading.is_none(), None);
+                self.gallery = Some(collection);
+                if let Some(index) = target {
+                    self.select_waveform(index);
+                }
+            }
+            return;
+        }
         let active = match &mut self.session {
             Some(ViewerSession::Image(state)) => Some(state.as_mut()),
             _ => None,
@@ -213,6 +229,30 @@ impl Viewers {
         if let Some(target) = target {
             self.select_photo(target);
         }
+    }
+
+    fn select_waveform(&mut self, target: usize) {
+        let Some(collection) = &self.gallery else {
+            return;
+        };
+        if target == collection.index || self.loading.is_some() {
+            return;
+        }
+        let Some(entry) = collection.photos.get(target) else {
+            return;
+        };
+        if collection.waveform_ready(entry) != Some(true) {
+            return;
+        }
+        self.error = None;
+        self.start_job(entry.path.clone(), false, true, |path, cancel| {
+            let viewer = super::super::eda::Viewer::load(path, cancel)?;
+            if !viewer.is_waveform() {
+                return Err("File no longer contains a SPICE waveform".into());
+            }
+            let source = viewer.source().clone();
+            Ok((Loaded::Eda(Box::new(viewer)), Some(source)))
+        });
     }
     fn select_photo(&mut self, target: usize) {
         let Some(collection) = &mut self.gallery else {
@@ -261,6 +301,38 @@ impl Viewers {
     }
 }
 impl Collection {
+    fn enable_waveforms(&mut self, current: Option<&Path>) {
+        if !self.waveforms {
+            self.waveforms = true;
+            self.previews = Previews::default();
+            self.photos.retain(|photo| {
+                photo.guard.is_none()
+                    && photo
+                        .path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("raw"))
+            });
+        }
+        if let Some(index) = self
+            .photos
+            .iter()
+            .position(|item| Some(item.path.as_path()) == current)
+            && index != self.index
+        {
+            self.index = index;
+            self.reveal_active = true;
+        }
+    }
+
+    fn waveform_ready(&self, photo: &Photo) -> Option<bool> {
+        let ready = self.previews.get(photo.preview_id)?;
+        Some(
+            ready.data.eda.as_ref().is_some_and(|summary| {
+                summary.format == little_clip_core::eda::EdaFormat::SpiceRaw
+            }),
+        )
+    }
+
     fn controls(
         &mut self,
         ui: &mut Ui,
@@ -276,6 +348,14 @@ impl Collection {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for index in 0..self.photos.len() {
+                        let waveform = self
+                            .waveforms
+                            .then(|| self.waveform_ready(&self.photos[index]))
+                            .flatten();
+                        if waveform == Some(false) {
+                            keep.insert(self.photos[index].preview_id);
+                            continue;
+                        }
                         let photo = &mut self.photos[index];
                         let state = if index == self.index {
                             active
@@ -300,10 +380,14 @@ impl Collection {
                         if self.previews.needs(photo.preview_id) {
                             self.previews.request(
                                 photo.preview_id,
-                                Source::StudioPhoto {
-                                    path: photo.path.clone(),
-                                    snapshot: state
-                                        .map(ImagePreviewState::display_image_snapshot_request),
+                                if self.waveforms {
+                                    Source::SpiceWaveform(photo.path.clone())
+                                } else {
+                                    Source::StudioPhoto {
+                                        path: photo.path.clone(),
+                                        snapshot: state
+                                            .map(ImagePreviewState::display_image_snapshot_request),
+                                    }
                                 },
                             );
                         }
@@ -316,7 +400,17 @@ impl Collection {
                             index == self.index,
                             self.ratings.values.get(&photo.path).copied().unwrap_or(0),
                         );
-                        if ready && response.clicked() {
+                        let selectable = ready && (!self.waveforms || waveform == Some(true));
+                        if self.waveforms {
+                            response.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::Button,
+                                    selectable,
+                                    photo.path.file_name().unwrap_or_default().to_string_lossy(),
+                                )
+                            });
+                        }
+                        if selectable && response.clicked() {
                             target = Some(index);
                         }
                         response.on_hover_text(super::super::display_path(&photo.path));
@@ -332,7 +426,11 @@ impl Collection {
         if let Some(status) = &self.status {
             ui.label(status);
         }
-        self.keyboard(ui, ready).or(target)
+        if self.waveforms {
+            target
+        } else {
+            self.keyboard(ui, ready).or(target)
+        }
     }
     fn keyboard(&mut self, ui: &Ui, ready: bool) -> Option<usize> {
         let text_focused = ui
