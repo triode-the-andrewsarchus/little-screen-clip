@@ -121,6 +121,10 @@ pub fn compare_artwork(
 }
 
 impl ArtworkComparison {
+    pub fn both_empty(&self) -> bool {
+        self.before.is_empty() && self.after.is_empty()
+    }
+
     /// Draw a fitted overview of the existing geometry and its difference.
     pub fn render_overview(&self, cancel: &AtomicBool) -> Result<ArtworkRaster, String> {
         let (changes, transform, _) =
@@ -177,12 +181,20 @@ impl ArtworkComparison {
 }
 
 fn comparison_bounds([before, after]: [&GerberDocument; 2]) -> Result<[f64; 4], String> {
-    use LayerType::UndefinedGerber;
+    use LayerType::{MaskBottom, MaskTop, PasteBottom, PasteTop, UndefinedGerber};
+    let opposing_sides = matches!(
+        (before.layer_role, after.layer_role),
+        (MaskBottom, MaskTop)
+            | (MaskTop, MaskBottom)
+            | (PasteBottom, PasteTop)
+            | (PasteTop, PasteBottom)
+    );
     if before.is_excellon != after.is_excellon
         || (before.layer_role != after.layer_role
+            && !opposing_sides
             && ![before.layer_role, after.layer_role].contains(&UndefinedGerber))
     {
-        return Err("Choose two files for the same fabrication layer.".into());
+        return Err("Choose matching layer roles, two solder masks, or two paste layers.".into());
     }
     let a = before.bounds_mm;
     let b = after.bounds_mm;
@@ -270,6 +282,27 @@ mod tests {
     fn area(a: &GerberDocument, b: &GerberDocument, tolerance_mm: f64) -> [f64; 2] {
         let result = compare_artwork([a, b], tolerance_mm, &CANCEL).unwrap();
         [result.added_mm2, result.removed_mm2]
+    }
+
+    #[test]
+    fn eagle_comment_attributes_keep_their_roles_and_original_source() {
+        let parse = |role: &str, body: &str| {
+            let original = format!(
+                "G04 EAGLE Gerber X2 export*\r\nG04 #@! %TF.Part,Single*\r\nG04 #@! %TF.FileFunction,{role}*\r\n%FSLAX34Y34*%\n%MOMM*%\n{body}M02*\n"
+            );
+            let art = parse_artwork(Path::new("layer.gbr"), original.as_bytes(), &CANCEL).unwrap();
+            assert!(art.issues.is_empty(), "{:?}", art.issues);
+            assert!(art.source_excerpt.contains("G04 #@! %TF.Part,Single*"));
+            art
+        };
+        let bottom = parse("Soldermask,Bot,1", "%ADD10R,2X2*%\nD10*\nX0Y0D03*\n");
+        let top = parse("Soldermask,Top,1", "%ADD10R,2X2*%\nD10*\nX10000Y0D03*\n");
+        assert_eq!(area(&bottom, &top, 0.0), [2.0, 2.0]);
+        let empty_top = parse("Paste,Top", "");
+        let empty_bottom = parse("Paste,Bot", "");
+        let empty = compare_artwork([&empty_top, &empty_bottom], 0.0, &CANCEL).unwrap();
+        assert!(empty.both_empty());
+        assert!(compare_artwork([&empty_top, &top], 0.0, &CANCEL).is_err());
     }
 
     #[test]

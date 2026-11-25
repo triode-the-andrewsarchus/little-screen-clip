@@ -1426,6 +1426,67 @@ mod tests {
     }
 
     #[test]
+    fn files_compare_opens_fabrication_pairs_including_empty_eagle_paste() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let pairs = [
+            (
+                ["soldermask_bottom.gbr", "soldermask_top.gbr"],
+                ["Soldermask,Bot,1", "Soldermask,Top,1"],
+                false,
+            ),
+            (
+                ["solderpaste_bottom.gbr", "solderpaste_top.gbr"],
+                ["Paste,Bot", "Paste,Top"],
+                true,
+            ),
+            (
+                ["before-copper.gbr", "after-copper.gbr"],
+                ["Copper,L2,Bot,Mixed"; 2],
+                false,
+            ),
+        ];
+        for (names, roles, empty) in pairs {
+            let paths = names.map(|name| folder.path().join(name));
+            for (index, (path, role)) in paths.iter().zip(roles).enumerate() {
+                let artwork = if empty {
+                    String::new()
+                } else {
+                    format!("%ADD10R,2X2*%\nD10*\nX{}Y0D03*\n", index * 10000)
+                };
+                std::fs::write(path, format!(
+                    "G04 EAGLE Gerber X2 export*\nG04 #@! %TF.Part,Single*\nG04 #@! %TF.FileFunction,{role}*\nG04 #@! %TF.FilePolarity,Positive*\nG04 #@! %TF.GenerationSoftware,Autodesk,EAGLE,9.0.0*\nG04 #@! %TF.CreationDate,2019-08-08T19:20:38Z*\n%MOMM*%\n%FSLAX34Y34*%\n{artwork}M02*\n"
+                )).unwrap();
+            }
+            let label = if empty {
+                "Both layers are empty"
+            } else {
+                "Added 2.0000 mm²"
+            };
+            let harness = files_comparison(paths.into(), label);
+            assert!(harness.query_by_label("Hold B").is_some());
+        }
+        let paths = ["before.xln", "after.drl"].map(|name| folder.path().join(name));
+        for path in &paths {
+            std::fs::write(path, "M48\nMETRIC,TZ\nT01C1\n%\nT01\nX1.0Y1.0\nM30\n").unwrap();
+        }
+        let harness = files_comparison(paths.into(), "Added 0 mm²");
+        assert!(harness.query_by_label("Changes only").is_some());
+    }
+
+    #[test]
+    fn files_compare_opens_kicad_board_tracks() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = ["before.kicad_pcb", "after.kicad_pcb"].map(|name| folder.path().join(name));
+        for (path, width) in paths.iter().zip([0.25, 0.30]) {
+            std::fs::write(path, format!(
+                "(kicad_pcb (version 20240108) (segment (start 0 0) (end 10 0) (width {width}) (layer \"F.Cu\") (net 0)))"
+            )).unwrap();
+        }
+        files_comparison(paths.into(), "Changed source objects");
+    }
+
+    #[test]
     fn files_compare_opens_spice_waveforms_and_selects_residual() {
         use egui_kittest::kittest::Queryable;
         let folder = tempfile::tempdir().unwrap();

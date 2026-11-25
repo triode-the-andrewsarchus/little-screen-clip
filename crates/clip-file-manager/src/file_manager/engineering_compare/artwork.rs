@@ -135,10 +135,11 @@ impl View {
             .horizontal_wrapped(|ui| {
                 ui.label(format!("A  {}    B  {}", names[0], names[1]));
                 ui.button("Hold B")
-                    .on_hover_text("Hold to temporarily view B at the same zoom and position.")
+                    .on_hover_text("Hold Space or press and hold here to view B.")
                     .is_pointer_button_down_on()
             })
             .inner;
+        let show_b = show_b || hold_space(ui.ctx());
         let wanted = (pair, self.tolerance_um);
         self.update(ui.ctx(), wanted, files, format);
         let Some((_, display)) = self.display.as_ref().filter(|(key, _)| *key == wanted) else {
@@ -465,6 +466,9 @@ impl Display {
             }
             let (added, removed) = match self.comparison.as_ref() {
                 Comparison::Fabrication(result) => {
+                    if result.both_empty() {
+                        ui.label("Both layers are empty");
+                    }
                     (area(result.added_mm2), area(result.removed_mm2))
                 }
                 Comparison::Source(result) => (
@@ -483,6 +487,56 @@ impl Display {
             source_changes(ui, result, &mut focus);
         }
         focus
+    }
+}
+
+fn hold_space(ctx: &egui::Context) -> bool {
+    !egui::Popup::is_any_open(ctx)
+        && !ctx
+            .memory(|memory| memory.focused())
+            .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
+        && ctx.input(|input| {
+            input.focused && input.modifiers.is_none() && input.key_down(egui::Key::Space)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn space_shows_b_only_while_held_and_outside_text_editing() {
+        let mut harness = Harness::builder().build_ui_state(
+            |ui, (text, focus): &mut (String, bool)| {
+                let edit = ui.add(egui::TextEdit::singleline(text).hint_text("Filter"));
+                if *focus {
+                    edit.request_focus();
+                }
+                ui.label(if hold_space(ui.ctx()) { "B" } else { "Changes" });
+            },
+            (String::new(), false),
+        );
+        let space = |pressed| egui::Event::Key {
+            key: egui::Key::Space,
+            physical_key: Some(egui::Key::Space),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        harness.event(space(true));
+        harness.step();
+        assert!(harness.query_by_label("B").is_some());
+        harness.step();
+        assert!(harness.query_by_label("B").is_some());
+        harness.event(space(false));
+        harness.step();
+        assert!(harness.query_by_label("Changes").is_some());
+        harness.state_mut().1 = true;
+        harness.step();
+        harness.event(space(true));
+        harness.step();
+        assert!(harness.query_by_label("Changes").is_some());
     }
 }
 

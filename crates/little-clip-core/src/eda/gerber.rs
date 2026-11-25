@@ -19,6 +19,7 @@ use lib_gerber_edit::gerber_types::{
     Profile, StandardComment, Unit, ZeroOmission,
 };
 use lib_gerber_edit::layer::LayerType;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::TAU;
 use std::io::{BufReader, Cursor};
@@ -126,8 +127,9 @@ impl GerberDocument {
     ) -> Result<Self, String> {
         check_cancelled(cancelled, "Gerber parse cancelled")?;
         let text_lossy = bounded_source_text(bytes);
+        let parser_input = normalize_eagle_file_attributes(bytes);
         let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            gerber_parser::parse(BufReader::new(Cursor::new(bytes)))
+            gerber_parser::parse(BufReader::new(Cursor::new(parser_input.as_ref())))
                 .map_err(|(_, error)| format!("Gerber parse error: {error}"))
         }))
         .map_err(|_| "Gerber parser failed on malformed input".to_string())??;
@@ -343,6 +345,30 @@ impl GerberDocument {
 
         Ok(layer_canvas)
     }
+}
+
+// EAGLE writes the extended-command percent marker inside the X2 comment.
+// Remove that one marker for the parser and preserve the original source and line numbers.
+fn normalize_eagle_file_attributes(bytes: &[u8]) -> Cow<'_, [u8]> {
+    const COMMENT: &[u8] = b"G04 #@! ";
+    let mut result = None;
+    let mut start = 0;
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        let trimmed = line.trim_ascii_start();
+        if trimmed
+            .strip_prefix(COMMENT)
+            .is_some_and(|body| body.starts_with(b"%TF."))
+        {
+            let percent = line.len() - trimmed.len() + COMMENT.len();
+            let normalized = result.get_or_insert_with(|| bytes[..start].to_vec());
+            normalized.extend_from_slice(&line[..percent]);
+            normalized.extend_from_slice(&line[percent + 1..]);
+        } else if let Some(normalized) = &mut result {
+            normalized.extend_from_slice(line);
+        }
+        start += line.len();
+    }
+    result.map_or(Cow::Borrowed(bytes), Cow::Owned)
 }
 
 /// Fast content check used to separate RS-274X Gerber `.gbr` files from binary/random `.gbr`.
