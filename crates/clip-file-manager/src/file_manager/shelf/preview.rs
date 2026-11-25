@@ -742,9 +742,9 @@ impl Previews {
     }
 }
 
-fn upload_texture(
+pub(in crate::file_manager) fn upload_texture(
     ctx: &egui::Context,
-    name: String,
+    name: impl Into<String>,
     image: &ImageThumbnail,
     options: egui::TextureOptions,
 ) -> egui::TextureHandle {

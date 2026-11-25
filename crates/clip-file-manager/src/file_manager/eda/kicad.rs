@@ -359,24 +359,129 @@ pub(super) fn project_links(source: &crate::file_source::FileSource) -> Vec<Proj
     .collect()
 }
 
-pub(super) fn paint_project_links(ui: &mut Ui, links: &[ProjectLink]) -> Option<ProjectLink> {
-    ui.strong("Project files");
-    if links.is_empty() {
-        ui.label("No matching local board or schematic found.");
+#[derive(Default)]
+pub(super) struct ProjectPreviews {
+    loading: Option<
+        crate::file_manager::preview_job::Task<Vec<Option<little_clip_core::ImageThumbnail>>>,
+    >,
+    images: Option<Vec<Option<egui::TextureHandle>>>,
+}
+
+impl ProjectPreviews {
+    pub(super) fn ui(&mut self, ui: &mut Ui, links: &[ProjectLink]) -> Option<ProjectLink> {
+        if links.is_empty() {
+            ui.label("No matching local board or schematic found.");
+            return None;
+        }
+        self.update(ui.ctx(), links);
+        let mut requested = None;
+        ui.columns(links.len(), |columns| {
+            for (index, (ui, link)) in columns.iter_mut().zip(links).enumerate() {
+                let name = link
+                    .source
+                    .path()
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                let width = ui.available_width().min(680.0);
+                let height = (width * 0.64).clamp(140.0, 420.0);
+                let label = format!("{} · {name}", link.format.label());
+                let texture = self
+                    .images
+                    .as_ref()
+                    .and_then(|images| images.get(index))
+                    .and_then(Option::as_ref);
+                let image_clicked = if let Some(texture) = texture {
+                    let response = ui.add(egui::Button::image(
+                        egui::Image::from_texture(texture)
+                            .fit_to_exact_size(vec2(
+                                (width - 10.0).max(1.0),
+                                (height - 8.0).max(1.0),
+                            ))
+                            .maintain_aspect_ratio(true),
+                    ));
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            ui.is_enabled(),
+                            format!("Open {} preview", link.format.label()),
+                        )
+                    });
+                    response.on_hover_text(&label).clicked()
+                } else {
+                    ui.add_sized(
+                        vec2(width, height),
+                        egui::Button::new(if self.images.is_some() {
+                            "Open file"
+                        } else {
+                            "Loading preview…"
+                        }),
+                    )
+                    .clicked()
+                };
+                if ui.link(label).clicked() || image_clicked {
+                    requested = Some(link.clone());
+                }
+            }
+        });
+        ui.separator();
+        requested
     }
-    let mut requested = None;
-    for link in links {
-        let path = link.source.path();
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if ui
-            .link(format!("{} · {name}", link.format.label()))
-            .clicked()
-        {
-            requested = Some(link.clone());
+
+    fn update(&mut self, ctx: &egui::Context, links: &[ProjectLink]) {
+        if self.images.is_some() {
+            return;
+        }
+        if let Some(task) = &self.loading {
+            if let Some(result) = task.poll() {
+                self.loading = None;
+                if !matches!(result, Err(little_clip_core::jobs::JobError::QueueFull)) {
+                    self.images = Some(
+                        result
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|image| {
+                                image.map(|image| {
+                                    crate::file_manager::shelf::preview::upload_texture(
+                                        ctx,
+                                        "KiCad project preview",
+                                        &image,
+                                        egui::TextureOptions::LINEAR,
+                                    )
+                                })
+                            })
+                            .collect(),
+                    );
+                }
+            }
+        } else {
+            let sources: Vec<_> = links.iter().map(|link| link.source.clone()).collect();
+            self.loading = Some(crate::file_manager::preview_job::Task::start_unbounded(
+                little_clip_core::BackgroundJobs::global(),
+                move |cancel| {
+                    sources
+                        .iter()
+                        .map(|source| {
+                            let (doc, observed) = little_clip_core::eda::read_document_with_source(
+                                source.path(),
+                                cancel,
+                            )
+                            .ok()?;
+                            if &observed != source {
+                                return None;
+                            }
+                            let image = doc.render_thumbnail([680, 424], cancel).ok()?;
+                            source.check().ok()?;
+                            Some(image)
+                        })
+                        .collect()
+                },
+            ));
+        }
+        if self.images.is_none() {
+            ctx.request_repaint_after(super::raster_task::REPAINT_INTERVAL);
         }
     }
-    ui.separator();
-    requested
 }
 
 pub(super) fn render_project_details(ui: &mut Ui, proj: &KicadProjectDocument) {

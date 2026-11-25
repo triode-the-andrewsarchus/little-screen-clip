@@ -232,6 +232,7 @@ pub(super) struct Viewer {
     related: Vec<kicad::ProjectLink>,
     requested: Option<kicad::ProjectLink>,
     show_project_source: bool,
+    project_previews: kicad::ProjectPreviews,
     links_enabled: bool,
     simulation: simulation::View,
 }
@@ -268,6 +269,7 @@ impl Viewer {
             related,
             requested: None,
             show_project_source: false,
+            project_previews: Default::default(),
             links_enabled: true,
             simulation: simulation::View::default(),
         })
@@ -354,7 +356,7 @@ impl Viewer {
                     .id_salt("project-overview")
                     .show(ui, |ui| {
                         if self.links_enabled
-                            && let Some(link) = kicad::paint_project_links(ui, &self.related)
+                            && let Some(link) = self.project_previews.ui(ui, &self.related)
                         {
                             self.requested = Some(link);
                         }
@@ -1556,6 +1558,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("demo.kicad_pro");
         let board = dir.path().join("demo.kicad_pcb");
+        let sheet = dir.path().join("demo.kicad_sch");
         std::fs::write(
             &project,
             r#"{"board":{"design_settings":{"rules":{"min_track_width":0.2}}}}"#,
@@ -1564,8 +1567,15 @@ mod tests {
         std::fs::write(&board, "(kicad_pcb (version 20240108) (gr_rect (start 0 0) (end 40 30) (layer \"Edge.Cuts\")))").unwrap();
         let other = dir.path().join("other.kicad_sch");
         std::fs::write(&other, "(kicad_sch (version 20231120))").unwrap();
-        std::os::unix::fs::symlink(&other, dir.path().join("demo.kicad_sch")).unwrap();
+        std::os::unix::fs::symlink(&other, &sheet).unwrap();
         let cancel = AtomicBool::new(false);
+        assert_eq!(Viewer::load(&project, &cancel).unwrap().related.len(), 1);
+        std::fs::remove_file(&sheet).unwrap();
+        std::fs::write(
+            &sheet,
+            "(kicad_sch (version 20231120) (wire (pts (xy 0 0) (xy 10 10))))",
+        )
+        .unwrap();
         let viewer = Viewer::load(&project, &cancel).unwrap();
         let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
         let mut harness = Harness::builder()
@@ -1582,13 +1592,23 @@ mod tests {
                 .query_by_label("Min track width: 0.200 mm")
                 .is_some()
         );
-        assert_eq!(harness.state().related.len(), 1);
+        assert_eq!(harness.state().related.len(), 2);
         harness.get_by_label("Source JSON").click();
         harness.run();
         assert!(harness.state().show_project_source);
         harness.get_by_label("Overview").click();
         harness.run();
-        harness.get_by_label_contains("demo.kicad_pcb").click();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let board_preview = "Open KiCad PCB preview";
+        let sheet_preview = "Open KiCad Schematic preview";
+        while harness.query_by_label(board_preview).is_none()
+            || harness.query_by_label(sheet_preview).is_none()
+        {
+            assert!(std::time::Instant::now() < deadline);
+            harness.step();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        harness.get_by_label(board_preview).click();
         harness.run();
         let (origin, link) = harness.state_mut().take_project_link().unwrap();
         let (child, _) =
