@@ -284,6 +284,7 @@ struct ViewerState {
     show_rapid_moves: bool,
     show_vector_overlay: bool,
     pcb_layers: BTreeSet<PcbLayerBucket>,
+    pcb_footprint_rows: Option<(String, Vec<usize>)>,
     filter_query: String,
     show_spice_source: bool,
     spice_node: Option<String>,

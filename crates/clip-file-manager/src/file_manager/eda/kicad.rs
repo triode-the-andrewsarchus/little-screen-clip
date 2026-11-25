@@ -64,20 +64,7 @@ pub(super) fn render_pcb_details(ui: &mut Ui, pcb: &KicadPcbDocument, state: &mu
     });
     let q = state.filter_query.trim().to_ascii_lowercase();
 
-    ui.strong(format!("Footprints ({})", pcb.footprints.len()));
-    for fp in pcb.footprints.iter().take(200) {
-        if !q.is_empty()
-            && !fp.ref_des.to_ascii_lowercase().contains(&q)
-            && !fp.value.to_ascii_lowercase().contains(&q)
-            && !fp.lib_id.to_ascii_lowercase().contains(&q)
-        {
-            continue;
-        }
-        ui.label(format!(
-            "{} · {} ({}) [{} @ {:.1}, {:.1}]",
-            fp.ref_des, fp.value, fp.lib_id, fp.layer, fp.pos_mm[0], fp.pos_mm[1]
-        ));
-    }
+    render_pcb_footprints(ui, pcb, state, &q);
 
     ui.separator();
     ui.strong(format!("Nets ({})", pcb.net_count));
@@ -93,6 +80,56 @@ pub(super) fn render_pcb_details(ui: &mut Ui, pcb: &KicadPcbDocument, state: &mu
             ui.label(&net.name);
         }
     }
+}
+
+fn render_pcb_footprints(
+    ui: &mut Ui,
+    pcb: &KicadPcbDocument,
+    state: &mut ViewerState,
+    query: &str,
+) {
+    let reset = state
+        .pcb_footprint_rows
+        .as_ref()
+        .is_none_or(|(last, _)| last != query);
+    if reset {
+        let rows = pcb
+            .footprints
+            .iter()
+            .enumerate()
+            .filter_map(|(index, footprint)| {
+                let matches = query.is_empty()
+                    || [&footprint.ref_des, &footprint.value, &footprint.lib_id]
+                        .into_iter()
+                        .any(|field| field.to_ascii_lowercase().contains(query));
+                matches.then_some(index)
+            })
+            .collect();
+        state.pcb_footprint_rows = Some((query.to_owned(), rows));
+    }
+    let Some((_, rows)) = &state.pcb_footprint_rows else {
+        return;
+    };
+    ui.strong(format!("Footprints ({})", rows.len()));
+    let height = ui.text_style_height(&egui::TextStyle::Body);
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt("pcb-footprint-rows")
+        .min_scrolled_height(0.0)
+        .max_height(220.0);
+    if reset {
+        area = area.vertical_scroll_offset(0.0);
+    }
+    area.show_rows(ui, height, rows.len(), |ui, visible| {
+        for &index in &rows[visible] {
+            let fp = &pcb.footprints[index];
+            let label = format!(
+                "{} · {} ({}) [{} @ {:.1}, {:.1}]",
+                fp.ref_des, fp.value, fp.lib_id, fp.layer, fp.pos_mm[0], fp.pos_mm[1]
+            );
+            ui.add(egui::Label::new(&label).truncate())
+                .on_hover_text(label);
+        }
+    });
 }
 
 pub(super) fn render_schematic_details(
@@ -532,5 +569,52 @@ pub(super) fn render_project_details(ui: &mut Ui, proj: &KicadProjectDocument) {
         for (k, v) in &proj.text_vars {
             ui.label(format!("{k} = {v}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fmt::Write, sync::atomic::AtomicBool};
+
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use super::*;
+
+    #[test]
+    fn pcb_footprint_filter_searches_rows_after_two_hundred() {
+        let mut source = String::from("(kicad_pcb");
+        for index in 1..=201 {
+            write!(
+                source,
+                r#"(footprint "Review:R" (layer "F.Cu") (at 1 2) (property "Reference" "R{index:03}") (property "Value" "Fixture"))"#
+            )
+            .unwrap();
+        }
+        source.push(')');
+        let pcb = KicadPcbDocument::parse(source.as_bytes(), &AtomicBool::new(false)).unwrap();
+        let mut harness = Harness::builder()
+            .with_size(vec2(310.0, 260.0))
+            .with_max_steps(24)
+            .build_ui_state(
+                move |ui, (state, query): &mut (ViewerState, String)| {
+                    render_pcb_footprints(ui, &pcb, state, query);
+                },
+                (ViewerState::new(Vec::new()), String::new()),
+            );
+        harness.run();
+        assert!(harness.query_by_label("Footprints (201)").is_some());
+        assert!(harness.query_by_label_contains("R001 · Fixture").is_some());
+        assert!(harness.query_by_label_contains("R201 · Fixture").is_none());
+
+        harness.get_by_label_contains("R001 · Fixture").hover();
+        harness.event(clip_ui::test_support::scroll(vec2(0.0, -25_000.0)));
+        harness.run();
+        assert!(harness.query_by_label_contains("R201 · Fixture").is_some());
+
+        harness.event(egui::Event::PointerGone);
+        harness.state_mut().1 = "r201".into();
+        harness.run();
+        assert!(harness.query_by_label("Footprints (1)").is_some());
+        assert!(harness.query_by_label_contains("R201 · Fixture").is_some());
     }
 }
