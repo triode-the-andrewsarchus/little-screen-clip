@@ -481,7 +481,7 @@ struct SourceEdits {
 #[derive(PartialEq)]
 enum CaptureEdits {
     Scope(scope_view::AnalysisEdits),
-    Logic(logic_view::protocols::SessionSettings),
+    Logic(logic_view::AnalysisEdits),
     Unavailable,
 }
 
@@ -869,6 +869,40 @@ mod tests {
              #0\n0!\n#1000\n1!\n#1250\n0!\n#2000\n1!\n#2500\n0!\n#3000\n",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn archived_logic_ranges_are_edits_and_survive_recipe_save() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("capture.vcd");
+        let path = root.path().join("bench.clip-analysis");
+        logic_fixture(&source);
+        let cancel = AtomicBool::new(false);
+        let viewer = Viewer::load(&source, super::super::Format::LogicCapture, &cancel).unwrap();
+        Recipe::take(&viewer)
+            .write(Target::New(path.clone()))
+            .unwrap();
+
+        let mut viewer = Viewer::load_session(&path, &cancel).unwrap();
+        let Capture::Digital(logic) = &mut viewer.sources[0].capture else {
+            panic!("expected a logic recording");
+        };
+        logic.focus_time(0.001, 0.002);
+        assert!(!viewer.session_dirty());
+
+        let Capture::Digital(logic) = &mut viewer.sources[0].capture else {
+            unreachable!();
+        };
+        logic.archive_selection_for_test();
+        assert!(viewer.session_dirty());
+
+        let saved_path = root.path().join("updated.clip-analysis");
+        Recipe::take(&viewer)
+            .write(Target::New(saved_path.clone()))
+            .unwrap();
+        let loaded = Viewer::load_session(&saved_path, &cancel).unwrap();
+        assert!(!loaded.session_dirty());
+        assert!(AnalysisEdits::take(&loaded) == AnalysisEdits::take(&viewer));
     }
 
     #[test]

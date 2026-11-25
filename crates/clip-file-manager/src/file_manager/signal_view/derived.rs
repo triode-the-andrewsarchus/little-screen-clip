@@ -59,6 +59,7 @@ pub(super) struct AnalysisEdits {
     history_span: Option<Range<f64>>,
     filters: std::collections::BTreeMap<usize, filtering::Settings>,
     decoders: logic_view::protocols::SessionSettings,
+    marks: Vec<super::lane_range::Mark<RangeLane>>,
 }
 
 impl SessionSettings {
@@ -93,6 +94,7 @@ impl Derived {
             history_span: self.history_span.clone(),
             filters: self.frequency.filter_settings().clone(),
             decoders: self.decoders.save().analysis_edits(),
+            marks: self.ranges.archived().to_vec(),
         }
     }
 

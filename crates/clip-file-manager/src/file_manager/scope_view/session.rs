@@ -10,6 +10,7 @@ pub(in crate::file_manager) struct AnalysisEdits {
     math: String,
     digital: super::digital::Settings,
     filters: Vec<SavedFilter>,
+    marks: Vec<(Range<f64>, Scope<ScopeTrace>)>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -54,6 +55,11 @@ impl Viewer {
             math: self.math.clone(),
             digital: self.digital.analysis_edits(),
             filters: self.filters.analysis_edits(),
+            marks: self
+                .marks
+                .iter()
+                .map(|mark| (mark.span.clone(), mark.scope.clone()))
+                .collect(),
         }
     }
 

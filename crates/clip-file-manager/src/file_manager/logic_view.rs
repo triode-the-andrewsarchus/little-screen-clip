@@ -96,6 +96,12 @@ struct Frame {
     transitions: Option<Trace>,
 }
 
+#[derive(PartialEq)]
+pub(in crate::file_manager) struct AnalysisEdits {
+    protocols: protocols::SessionSettings,
+    marks: Vec<lane_range::Mark<usize>>,
+}
+
 enum Wave {
     Exact(Trace, Range<f64>),
     Summary(Envelope),
@@ -103,8 +109,16 @@ enum Wave {
 }
 
 impl Viewer {
-    pub(in crate::file_manager) fn analysis_edits(&self) -> protocols::SessionSettings {
-        self.protocols.session_settings().analysis_edits()
+    #[cfg(test)]
+    pub(in crate::file_manager) fn archive_selection_for_test(&mut self) {
+        self.ranges.archive(&mut self.selected);
+    }
+
+    pub(in crate::file_manager) fn analysis_edits(&self) -> AnalysisEdits {
+        AnalysisEdits {
+            protocols: self.protocols.session_settings().analysis_edits(),
+            marks: self.ranges.archived().to_vec(),
+        }
     }
 
     pub(super) fn restoring_details(&self) -> bool {

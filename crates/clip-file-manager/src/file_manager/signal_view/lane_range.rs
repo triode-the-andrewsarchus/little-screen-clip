@@ -134,8 +134,8 @@ impl<K: Copy + PartialEq> Scope<K> {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-struct Mark<K> {
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(in crate::file_manager) struct Mark<K> {
     time: Range<f64>,
     scope: Scope<K>,
 }
@@ -156,6 +156,10 @@ impl<K> Default for Marks<K> {
 }
 
 impl<K: Copy + PartialEq> Marks<K> {
+    pub fn archived(&self) -> &[Mark<K>] {
+        &self.earlier
+    }
+
     pub fn archive(&mut self, selected: &mut Option<Range<f64>>) {
         let scope = std::mem::take(&mut self.active);
         if let Some(time) = selected.take() {
