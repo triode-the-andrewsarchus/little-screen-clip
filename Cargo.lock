@@ -4883,6 +4883,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "graphlay"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ed2969ffc4a45b29168151bb5f8dc2f5af3644449cc2a568c582b64abf6824b"
+dependencies = [
+ "libm",
+ "serde",
+]
+
+[[package]]
 name = "graphviz-pure"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6759,13 +6769,14 @@ dependencies = [
  "flashraw",
  "flate2",
  "gltf",
+ "graphlay",
  "hayro-jpeg2000",
  "hifitime",
  "hokusai-brush",
  "hokusai-core",
  "hound",
- "ical",
  "i_overlay",
+ "ical",
  "image 0.25.10",
  "imagesize 0.15.0",
  "json-five",

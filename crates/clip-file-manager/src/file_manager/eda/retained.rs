@@ -67,7 +67,7 @@ impl Drawing {
         Self::new(doc.bounds_mm, ARTWORK_SIZE, false, [18, 22, 26], builder)
     }
 
-    fn schematic(
+    pub(super) fn schematic(
         scene: &VectorScene,
         bounds: [f64; 4],
         cancel: &AtomicBool,

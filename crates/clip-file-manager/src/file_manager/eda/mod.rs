@@ -5,6 +5,7 @@ pub(super) mod raster_task;
 mod retained;
 mod simulation;
 pub(super) mod spice;
+mod spice_schematic;
 
 use super::{
     filesystem::Entry,
@@ -302,6 +303,7 @@ pub(super) struct Viewer {
     project_previews: kicad::ProjectPreviews,
     links_enabled: bool,
     simulation: simulation::View,
+    spice_schematic: spice_schematic::View,
 }
 
 impl Viewer {
@@ -353,6 +355,7 @@ impl Viewer {
             project_previews: Default::default(),
             links_enabled: true,
             simulation,
+            spice_schematic: Default::default(),
         })
     }
 
@@ -485,28 +488,43 @@ impl Viewer {
         if let Some(note) = &self.plot_selection_note {
             ui.weak(note);
         }
-        if let Document::LtspicePlot(settings) = self.doc.as_ref() {
-            spice_tabs(ui, &mut self.state, "Plot settings");
-            if self.state.show_spice_source {
-                render_source_rows(ui, &settings.source_excerpt, &mut self.state);
-            } else {
-                egui::ScrollArea::vertical().show(ui, |ui| spice::render_plt_details(ui, settings));
-            }
-            return;
-        }
-        if let Document::LtspiceSchematic(sheet) = self.doc.as_ref() {
-            spice_tabs(ui, &mut self.state, "Schematic");
-            if self.state.show_spice_source {
-                render_source_rows(ui, &sheet.source_excerpt, &mut self.state);
-                return;
-            }
-        }
         if reset_view {
             self.state.zoom = 1.0;
             self.state.pan = Vec2::ZERO;
         }
-
-        render_with_panels(ui, &self.doc, &mut self.state, palette);
+        match self.doc.as_ref() {
+            Document::LtspicePlot(settings) => {
+                spice_tabs(ui, &mut self.state, "Plot settings");
+                if self.state.show_spice_source {
+                    render_source_rows(ui, &settings.source_excerpt, &mut self.state);
+                } else {
+                    egui::ScrollArea::vertical()
+                        .show(ui, |ui| spice::render_plt_details(ui, settings));
+                }
+            }
+            Document::LtspiceSchematic(sheet) => {
+                spice_tabs(ui, &mut self.state, "Schematic");
+                if self.state.show_spice_source {
+                    render_source_rows(ui, &sheet.source_excerpt, &mut self.state);
+                } else {
+                    render_with_panels(ui, &self.doc, &mut self.state, palette);
+                }
+            }
+            Document::SpiceNetlist(net) => {
+                let related = self.links_enabled.then_some(self.related.as_slice());
+                if !self.spice_schematic.ui(
+                    ui,
+                    net,
+                    &self.doc,
+                    &self.source,
+                    related.unwrap_or_default(),
+                    &mut self.state,
+                ) {
+                    render_with_panels(ui, &self.doc, &mut self.state, palette);
+                }
+            }
+            _ => render_with_panels(ui, &self.doc, &mut self.state, palette),
+        }
     }
 
     fn render_spice_companions(&mut self, ui: &mut egui::Ui) {
@@ -1716,9 +1734,19 @@ mod tests {
     use egui_kittest::{Harness, kittest::Queryable};
     use little_clip_core::config::WorkbenchAppearance;
 
+    fn viewer_harness(viewer: Viewer) -> Harness<'static, Viewer> {
+        let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
+        Harness::builder()
+            .allow_missing_glyphs()
+            .with_size(vec2(780.0, 460.0))
+            .build_ui_state(
+                move |ui, viewer: &mut Viewer| viewer.ui(ui, &mut false, &palette),
+                viewer,
+            )
+    }
+
     #[test]
     fn project_overview_opens_a_local_board_and_keeps_json_secondary() {
-        use egui_kittest::{Harness, kittest::Queryable};
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("demo.kicad_pro");
         let board = dir.path().join("demo.kicad_pcb");
@@ -1741,14 +1769,7 @@ mod tests {
         )
         .unwrap();
         let viewer = Viewer::load(&project, &cancel).unwrap();
-        let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
-        let mut harness = Harness::builder()
-            .allow_missing_glyphs()
-            .with_size(vec2(780.0, 460.0))
-            .build_ui_state(
-                move |ui, viewer: &mut Viewer| viewer.ui(ui, &mut false, &palette),
-                viewer,
-            );
+        let mut harness = viewer_harness(viewer);
         harness.run();
         assert!(!harness.state().show_project_source);
         assert!(
@@ -1832,14 +1853,9 @@ R2 out 0 1k
         )
         .unwrap();
         let viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
-        let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
-        let mut harness = Harness::builder()
-            .allow_missing_glyphs()
-            .with_size(vec2(780.0, 460.0))
-            .build_ui_state(
-                move |ui, viewer: &mut Viewer| viewer.ui(ui, &mut false, &palette),
-                viewer,
-            );
+        let mut harness = viewer_harness(viewer);
+        harness.run();
+        harness.get_by_label("Source").click();
         harness.run();
         assert!(harness.query_by_label("Find next").is_some());
         assert!(harness.query_by_label_contains("V1 in 0 12").is_some());

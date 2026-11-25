@@ -124,6 +124,7 @@ impl View {
                             .clicked()
                         {
                             state.select_line(line);
+                            state.show_spice_source = true;
                         }
                     } else {
                         ui.weak(format!("Simulation unavailable · {}", issue.message));

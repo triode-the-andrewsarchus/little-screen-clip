@@ -1639,6 +1639,44 @@ mod tests {
     }
 
     #[test]
+    fn files_opens_generated_schematic_and_prefers_a_saved_drawing() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        for saved in [false, true] {
+            let deck = folder
+                .path()
+                .join(if saved { "saved.cir" } else { "generated.cir" });
+            std::fs::write(
+                &deck,
+                "Circuit\nV1 in 0 1\nR1 in out 1k\nC1 out 0 1u\n.op\n.end\n",
+            )
+            .unwrap();
+            if saved {
+                std::fs::write(deck.with_extension("asc"), "Version 4\nSHEET 1 400 200\nWIRE 0 0 150 0\nSYMBOL missing 150 0 R0\nSYMATTR InstName R1\n").unwrap();
+            }
+            let mut viewers = Viewers::default();
+            viewers.open(deck);
+            let mut harness = files_harness(viewers);
+            wait_for_files(&mut harness, "Circuit drawing");
+            let label = if saved {
+                "Saved drawing"
+            } else {
+                "Generated from netlist"
+            };
+            assert!(harness.query_by_label(label).is_some());
+            if saved {
+                assert!(harness.query_by_label("Missing local symbols").is_some());
+            } else {
+                harness.get_by_label("R1").click();
+                harness.run();
+                harness.get_by_label("Source line 3").click();
+                harness.run();
+                assert!(harness.query_by_label("Find next").is_some());
+            }
+        }
+    }
+
+    #[test]
     fn files_runs_simulation_only_after_explicit_action_and_opens_raw_results() {
         use egui_kittest::kittest::{NodeT, Queryable};
         use little_clip_core::eda::spice::simulation::check_support;
