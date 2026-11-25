@@ -384,26 +384,24 @@ pub(super) fn apply_trace_names(
 }
 
 pub(super) fn render_plt_details(ui: &mut Ui, plt: &LtspicePlotDocument) {
-    ui.label("Waveform samples are stored in the .raw file.");
-    ui.label(format!(
-        "Panes: {} · Traces: {}",
-        plt.pane_count(),
-        plt.trace_count
-    ));
+    let scale = |log| if log { "logarithmic" } else { "linear" };
     for section in &plt.sections {
-        ui.separator();
         ui.strong(&section.analysis);
         for (idx, pane) in section.panes.iter().enumerate() {
             ui.label(format!(
-                "Pane {} (log X: {}, log Y: {})",
+                "Pane {} · X {} · Y {}",
                 idx + 1,
-                pane.log_x,
-                pane.log_y
+                scale(pane.log_x),
+                scale(pane.log_y),
             ));
+            if pane.traces.is_empty() {
+                ui.weak("No traces configured");
+            }
             for tr in &pane.traces {
-                ui.label(tr);
+                ui.monospace(tr);
             }
         }
+        ui.add_space(ui.spacing().item_spacing.y);
     }
 }
 

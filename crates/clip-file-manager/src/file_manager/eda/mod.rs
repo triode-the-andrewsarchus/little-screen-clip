@@ -510,36 +510,40 @@ impl Viewer {
     }
 
     fn render_spice_companions(&mut self, ui: &mut egui::Ui) {
-        if self.related.is_empty() {
-            if self.doc.format() == EdaFormat::LtspicePlot {
-                ui.weak("No same-name waveform file in this folder");
-            }
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Same-name files");
-            for link in &self.related {
-                let label = match link.format {
-                    EdaFormat::SpiceRaw => "Waveform",
-                    EdaFormat::LtspiceSchematic => "Schematic",
-                    EdaFormat::LtspicePlot => "Plot settings",
-                    _ => "Deck",
-                };
-                let file = link
-                    .source
-                    .path()
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy();
-                if ui
-                    .link(format!("{label} · {file}"))
-                    .on_hover_text("Matched by filename in this folder")
-                    .clicked()
-                {
-                    self.requested = Some(link.clone());
+        if !self.related.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Same-name files");
+                for link in &self.related {
+                    let label = match link.format {
+                        EdaFormat::SpiceRaw => "Waveform",
+                        EdaFormat::LtspiceSchematic => "Schematic",
+                        EdaFormat::LtspicePlot => "Plot settings",
+                        _ => "Deck",
+                    };
+                    let file = link
+                        .source
+                        .path()
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy();
+                    if ui
+                        .link(format!("{label} · {file}"))
+                        .on_hover_text("Matched by filename in this folder")
+                        .clicked()
+                    {
+                        self.requested = Some(link.clone());
+                    }
                 }
-            }
-        });
+            });
+        }
+        if self.doc.format() == EdaFormat::LtspicePlot
+            && !self
+                .related
+                .iter()
+                .any(|link| link.format == EdaFormat::SpiceRaw)
+        {
+            ui.weak("No same-name waveform file in this folder");
+        }
     }
 }
 
