@@ -281,18 +281,27 @@ impl Lane {
             );
         }
         let point_at = |pos: egui::Pos2| {
-            if !rect.contains(pos) {
+            if !rect.with_max_y(missing_y(rect) + 3.0).contains(pos) {
                 return None;
             }
             nearest_point(
                 &series.points,
                 activity::at(rect, chart.span, pos.x),
                 |point| {
-                    scale
+                    let y = scale
                         .and_then(|scale| point.decoded.map(|value| scale.y(rect, value.value)))
-                        .map_or(f32::INFINITY, |y| (pos.y - y).abs())
+                        .unwrap_or_else(|| missing_y(rect));
+                    (y - pos.y).abs()
                 },
             )
+            .filter(|point| {
+                let close_x = (activity::x(rect, chart.span, point.time_ns) - pos.x).abs() <= 8.0;
+                if point.decoded.is_none() {
+                    close_x && (missing_y(rect) - pos.y).abs() <= 7.0
+                } else {
+                    !series.reduced || close_x
+                }
+            })
         };
         let clicked = response
             .clicked()
@@ -496,6 +505,19 @@ fn paint_series(
     unit: &str,
     colors: WorkbenchColors,
 ) -> Option<ValueScale> {
+    let mut gaps = egui::Mesh::default();
+    for point in series.points.iter().filter(|point| point.decoded.is_none()) {
+        let position = pos2(activity::x(rect, span, point.time_ns), missing_y(rect));
+        gaps.add_colored_rect(
+            Rect::from_center_size(position, vec2(1.5, 4.0)),
+            colors.text_muted,
+        );
+    }
+    if !gaps.is_empty() {
+        painter
+            .with_clip_rect(rect.with_max_y(missing_y(rect) + 3.0))
+            .add(gaps);
+    }
     let scale = ValueScale::from_points(&series.points)?;
     let font = FontId::monospace(10.0);
     let ticks: &[f64] = if scale.width == 0.0 {
@@ -537,6 +559,10 @@ fn paint_series(
     Some(scale)
 }
 
+fn missing_y(rect: Rect) -> f32 {
+    rect.bottom() + 4.0
+}
+
 fn paint_points(
     painter: &Painter,
     points: &mut Vec<egui::Pos2>,
@@ -564,6 +590,9 @@ fn series_actions(ui: &mut Ui, series: &Arc<Series>, unit: &str, copies: &mut Co
         "{} decoded · {} frames scanned",
         series.observations, series.frames_read
     ));
+    if series.unavailable > 0 {
+        ui.weak(format!("{} unavailable (ticks below)", series.unavailable));
+    }
     if series.reduced {
         ui.weak("Showing time-binned extrema · Zoom for individual values");
     }

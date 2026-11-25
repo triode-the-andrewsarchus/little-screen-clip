@@ -20,10 +20,11 @@ pub struct Point {
     pub decoded: Option<dbc::DecodedValue>,
 }
 
-/// Exact points for a small range or retained extrema for a dense range.
+/// Exact points for a small range or retained extrema and gaps for a dense range.
 pub struct Series {
     pub points: Vec<Point>,
     pub observations: u64,
+    pub unavailable: u64,
     pub frames_read: u64,
     pub reduced: bool,
     pub truncated: bool,
@@ -64,8 +65,13 @@ struct Plot {
     matching: u64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Default)]
 struct Bucket {
+    values: Option<Extrema>,
+    gap: Option<Point>,
+}
+
+struct Extrema {
     first: Point,
     last: Point,
     lower: Point,
@@ -96,19 +102,20 @@ impl Plot {
         if self.exact.len() < EXACT_POINTS {
             self.exact.push(point);
         }
+        let position = frame.timestamp_ns.saturating_sub(self.start_ns) / self.bin_width_ns;
+        let bin = self.bins.entry(position.clamp(0, BINS - 1)).or_default();
         if let Some(reading) = decoded {
             self.observations += 1;
-            let position = frame.timestamp_ns.saturating_sub(self.start_ns) / self.bin_width_ns;
-            let bin = self
-                .bins
-                .entry(position.clamp(0, BINS - 1))
-                .or_insert(Bucket {
+            bin.values
+                .get_or_insert(Extrema {
                     first: point,
                     last: point,
                     lower: point,
                     upper: point,
-                });
-            bin.include(point, reading.value);
+                })
+                .include(point, reading.value);
+        } else if bin.gap.is_none_or(|gap| order(point) < order(gap)) {
+            bin.gap = Some(point);
         }
     }
 
@@ -117,16 +124,22 @@ impl Plot {
         let mut points = if reduced {
             self.bins
                 .into_values()
-                .flat_map(|bin| [bin.first, bin.lower, bin.upper, bin.last])
+                .flat_map(|bin| {
+                    bin.values
+                        .into_iter()
+                        .flat_map(|values| [values.first, values.lower, values.upper, values.last])
+                        .chain(bin.gap)
+                })
                 .collect()
         } else {
             self.exact
         };
-        points.sort_unstable_by_key(|point| (point.time_ns, point.row));
+        points.sort_unstable_by_key(|point| order(*point));
         points.dedup_by_key(|point| point.row);
         Series {
             points,
             observations: self.observations,
+            unavailable: self.matching - self.observations,
             frames_read,
             reduced,
             truncated,
@@ -134,13 +147,16 @@ impl Plot {
     }
 }
 
-impl Bucket {
+fn order(point: Point) -> (i128, u64) {
+    (point.time_ns, point.row)
+}
+
+impl Extrema {
     fn include(&mut self, point: Point, value: f64) {
-        let ordered = |point: Point| (point.time_ns, point.row);
-        if ordered(point) < ordered(self.first) {
+        if order(point) < order(self.first) {
             self.first = point;
         }
-        if ordered(point) > ordered(self.last) {
+        if order(point) > order(self.last) {
             self.last = point;
         }
         if self.lower.decoded.is_some_and(|lower| value < lower.value) {
@@ -211,6 +227,41 @@ BO_ 291 Console: 2 Node
         assert_eq!(trace.points[0].decoded.unwrap().value, 2.0);
         assert_eq!(trace.points[1].row, 3);
         assert!(trace.points[1].decoded.is_none());
+    }
+
+    #[test]
+    fn reduced_series_keeps_source_links_in_missing_and_mixed_time_bins() {
+        let mut plot = Plot::new(&(0..10_000));
+        for row in 0..10_000 {
+            let mut frame = Frame::new(i128::from(row), Channel::Unknown, FrameKind::Classic);
+            frame.row = row;
+            let missing = (1000..2000).contains(&row) || row == 7533;
+            plot.observe(
+                &frame,
+                (!missing).then_some(dbc::DecodedValue {
+                    raw: dbc::RawValue::Unsigned(row),
+                    value: row as f64,
+                }),
+            );
+        }
+        let trace = plot.finish(10_000, false);
+        assert!(trace.reduced);
+        assert_eq!(trace.unavailable, 1001);
+        for row in [1100, 7533] {
+            assert!(
+                trace
+                    .points
+                    .iter()
+                    .any(|point| point.row == row && point.decoded.is_none())
+            );
+        }
+        assert!(
+            trace
+                .points
+                .iter()
+                .any(|point| point.row == 7530 && point.decoded.is_some())
+        );
+        assert!(trace.points.len() <= 5 * BINS as usize);
     }
 
     #[test]
