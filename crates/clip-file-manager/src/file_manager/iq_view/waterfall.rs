@@ -1,5 +1,6 @@
-use egui::{Color32, ColorImage, Pos2, Rect};
+use egui::{Color32, ColorImage, Pos2, Rect, pos2};
 use little_clip_core::engineering::iq::{Spectrum, Waterfall};
+use std::ops::Range;
 
 pub(super) struct Image {
     pub data: Waterfall,
@@ -31,7 +32,29 @@ impl Image {
 pub(super) struct Point<'a> {
     pub spectrum: &'a Spectrum,
     pub bin: usize,
-    pub frequency_fraction: f32,
+}
+
+pub(super) fn image_rect(frame: &Waterfall, rect: Rect, view: &Range<u64>) -> Rect {
+    let first = &frame.rows[0].samples;
+    let last = &frame.rows[frame.rows.len() - 1].samples;
+    let to_y = |offset: f64| {
+        let relative = (i128::from(frame.samples.start) - i128::from(view.start)) as f64 + offset;
+        rect.top() + (relative / (view.end - view.start).max(1) as f64) as f32 * rect.height()
+    };
+    let width = (first.end - first.start) as f64;
+    let center = (first.start - frame.samples.start) as f64 + width * 0.5;
+    let distance = (last.start - first.start) as f64;
+    // The FFT centers are evenly spaced to within a sample. Clip the half-row
+    // margins separately so zooming does not stretch the centers to the edges.
+    let half_row = if frame.rows.len() == 1 {
+        width * 0.5
+    } else {
+        distance / (frame.rows.len() - 1) as f64 * 0.5
+    };
+    Rect::from_min_max(
+        pos2(rect.left(), to_y(center - half_row)),
+        pos2(rect.right(), to_y(center + distance + half_row)),
+    )
 }
 
 pub(super) fn point(frame: &Waterfall, rect: Rect, position: Pos2) -> Point<'_> {
@@ -40,11 +63,7 @@ pub(super) fn point(frame: &Waterfall, rect: Rect, position: Pos2) -> Point<'_> 
     let spectrum = &frame.rows[row];
     let frequency_fraction = ((position.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
     let bin = super::plot::bin_at_fraction(frequency_fraction, spectrum.bins_dbfs.len());
-    Point {
-        spectrum,
-        bin,
-        frequency_fraction,
-    }
+    Point { spectrum, bin }
 }
 
 pub(super) fn time_fraction(rect: Rect, position: Pos2) -> f32 {
@@ -102,7 +121,7 @@ fn tone(value: f32, (low, high): (f32, f32)) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{pos2, vec2};
+    use egui::vec2;
 
     #[test]
     fn texture_and_pointer_share_frequency_columns_and_time_rows() {
@@ -123,6 +142,7 @@ mod tests {
         let image = Image::prepare(waterfall, false);
         assert_eq!(image.pixels.size, [3, 2]);
         let rect = Rect::from_min_size(pos2(20.0, 30.0), vec2(300.0, 200.0));
+        assert_eq!(image_rect(&image.data, rect, &(0..16)), rect);
         for (position, time_row, bin) in [(pos2(70.0, 80.0), 0, 0), (pos2(270.0, 180.0), 1, 2)] {
             let point = point(&image.data, rect, position);
             assert_eq!(point.spectrum.samples.start, time_row as u64 * 8);
@@ -134,6 +154,35 @@ mod tests {
                     (image.low_dbfs, image.high_dbfs)
                 )
             );
+        }
+    }
+
+    #[test]
+    fn overlapping_fft_rows_stay_at_their_measured_times_when_zoomed() {
+        let row = |start| Spectrum {
+            samples: start..start + 4096,
+            sample_rate_hz: None,
+            center_hz: None,
+            crosses_tuning: false,
+            finite_samples: 4096,
+            noise_bandwidth_hz: None,
+            bins_dbfs: vec![-45.0, -90.0],
+        };
+        let span = 9_000..13_608;
+        let frame = Waterfall {
+            samples: span.clone(),
+            rows: vec![row(9_000), row(9_256), row(9_512)],
+            sampled: false,
+        };
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 4608.0));
+        let image = image_rect(&frame, rect, &span);
+        assert!(!image.contains(pos2(100.0, 461.0)));
+        for center in [2048, 2304, 2560] {
+            let position = pos2(100.0, center as f32);
+            let time = super::super::plot::sample_fraction(&span, time_fraction(rect, position));
+            let window = &point(&frame, image, position).spectrum.samples;
+            assert_eq!(time, 9_000 + center);
+            assert_eq!(time, window.start + 2048);
         }
     }
 }

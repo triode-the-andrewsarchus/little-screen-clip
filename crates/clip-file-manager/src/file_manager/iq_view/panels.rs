@@ -293,24 +293,17 @@ impl Viewer {
             ui.make_persistent_id("iq-waterfall"),
             Sense::click_and_drag(),
         );
-        let click = self.paint_waterfall(ui, outer, rect, &response);
-        self.waterfall_input(ui, rect, &response, click);
+        self.paint_waterfall(ui, outer, rect, &response);
+        self.waterfall_input(ui, rect, &response);
     }
 
-    fn paint_waterfall(
-        &self,
-        ui: &Ui,
-        outer: Rect,
-        rect: Rect,
-        response: &Response,
-    ) -> Option<(u64, f32)> {
+    fn paint_waterfall(&self, ui: &Ui, outer: Rect, rect: Rect, response: &Response) {
         let paint = ui.painter_at(outer);
         let ink = ui.visuals().weak_text_color();
         paint.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
         let frame = self.displays.waterfall.as_ref().filter(|frame| {
             frame.data.samples.end > self.view.start && frame.data.samples.start < self.view.end
         });
-        let mut pointed = None;
         if let Some(frame) = frame {
             let image = paint_image(&paint, rect, &self.view, frame);
             if let Some(position) = response
@@ -318,8 +311,8 @@ impl Viewer {
                 .filter(|position| image.contains(*position))
             {
                 let point = waterfall::point(&frame.data, image, position);
-                let cursor = midpoint(&point.spectrum.samples);
-                pointed = Some((cursor, point.frequency_fraction));
+                let cursor =
+                    plot::sample_fraction(&self.view, waterfall::time_fraction(rect, position));
                 let clipped = paint.with_clip_rect(rect);
                 let crosshair = Stroke::new(0.6, Color32::WHITE);
                 clipped.hline(rect.x_range(), position.y, crosshair);
@@ -374,7 +367,6 @@ impl Viewer {
         if inset_has_labels(outer, rect) {
             waterfall_time_labels(&paint, rect, &self.view, self.rate(), ink);
         }
-        pointed
     }
 
     fn paint_spectrum_evidence(&self, painter: &egui::Painter, rect: Rect) {
@@ -403,13 +395,7 @@ impl Viewer {
         }
     }
 
-    fn waterfall_input(
-        &mut self,
-        ui: &Ui,
-        rect: Rect,
-        response: &Response,
-        hover: Option<(u64, f32)>,
-    ) {
+    fn waterfall_input(&mut self, ui: &Ui, rect: Rect, response: &Response) {
         let span = self.view.clone();
         let modified = ui.input(|input| input.modifiers.command || input.modifiers.alt);
         let (_, range) =
@@ -424,13 +410,9 @@ impl Viewer {
         } else if response.clicked()
             && let Some(point) = response.interact_pointer_pos()
         {
-            let (cursor, fraction) = hover.unwrap_or_else(|| {
-                let sample = plot::sample_fraction(&span, waterfall::time_fraction(rect, point));
-                let frequency = x_fraction(rect, point);
-                (sample, frequency)
-            });
+            let cursor = plot::sample_fraction(&span, waterfall::time_fraction(rect, point));
             self.cursor = Some(cursor.min(self.count() - 1));
-            self.frequency = Some(fraction);
+            self.frequency = Some(x_fraction(rect, point));
             self.peak_view_before = None;
             self.selection = None;
             self.delay(ui);
@@ -868,17 +850,14 @@ fn paint_image(
     view: &Range<u64>,
     frame: &WaterfallFrame,
 ) -> Rect {
-    let range = &frame.data.samples;
-    let frame_length = (range.end - range.start).max(1) as f64;
-    let image = Rect::from_min_max(
-        pos2(rect.left(), waterfall_y(rect, view, range.start)),
-        pos2(rect.right(), waterfall_y(rect, view, range.end)),
-    );
+    let image = waterfall::image_rect(&frame.data, rect, view);
     let visible = image.intersect(rect);
-    let start = (view.start.max(range.start) - range.start) as f64 / frame_length;
-    let end = (view.end.min(range.end) - range.start) as f64 / frame_length;
-    let uv = Rect::from_min_max(pos2(0.0, start as f32), pos2(1.0, end as f32));
-    paint.image(frame.texture.id(), visible, uv, Color32::WHITE);
+    if visible.is_positive() {
+        let start = waterfall::time_fraction(image, visible.left_top());
+        let end = waterfall::time_fraction(image, visible.right_bottom());
+        let uv = Rect::from_min_max(pos2(0.0, start), pos2(1.0, end));
+        paint.image(frame.texture.id(), visible, uv, Color32::WHITE);
+    }
     image
 }
 
