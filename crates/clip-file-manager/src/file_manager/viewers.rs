@@ -1550,6 +1550,26 @@ mod tests {
     }
 
     #[test]
+    fn files_compare_shows_changed_inner_gerber_job_rules() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let paths = ["before.gbrjob", "after.gbrjob"].map(|name| folder.path().join(name));
+        for (path, width) in paths.iter().zip(["0.20", "0.30"]) {
+            std::fs::write(path, format!(
+                r#"{{"DesignRules":[{{"Layers":"Outer","MinLineWidth":0.15}},{{"Layers":"Inner","MinLineWidth":{width}}}]}}"#
+            )).unwrap();
+        }
+        let harness = files_comparison(paths.into(), "Rule · Inner · MinLineWidth");
+        assert!(
+            harness
+                .query_by_label("Rule · Outer · MinLineWidth")
+                .is_none()
+        );
+        assert!(harness.query_by_label("0.2").is_some());
+        assert!(harness.query_by_label("0.3").is_some());
+    }
+
+    #[test]
     fn files_waveform_strip_opens_another_positively_identified_waveform() {
         use egui_kittest::kittest::{NodeT, Queryable};
         let folder = tempfile::tempdir().unwrap();

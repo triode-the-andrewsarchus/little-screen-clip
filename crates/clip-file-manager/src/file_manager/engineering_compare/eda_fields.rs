@@ -63,9 +63,14 @@ pub(super) fn prepare(facts: &mut Facts, document: &Document) {
             );
         }
         Document::GerberJob(doc) => {
-            for (key, value) in &doc.design_rules {
-                facts.add(&format!("Rule · {key}"), value);
-            }
+            grouped(
+                facts,
+                doc.design_rules.iter().flat_map(|group| {
+                    group.rules.iter().map(|(key, value)| {
+                        (format!("Rule · {} · {key}", group.layers), value.clone())
+                    })
+                }),
+            );
             for (index, layer) in doc.stackup.iter().enumerate() {
                 facts.add(
                     &format!("Stackup layer {}", index + 1),
@@ -405,5 +410,23 @@ mod tests {
         assert_eq!(super::super::diff_keys(&a, &b, false), ["Element r1"]);
         assert!(a.0["Element r1"].contains("2k"));
         assert!(b.0["Element r1"].contains("3k"));
+    }
+
+    #[test]
+    fn gerber_job_fields_compare_rules_by_layer_selector() {
+        let outer = r#"{"Layers":"Outer","MinLineWidth":0.15}"#;
+        let inner = |width| format!(r#"{{"Layers":"Inner","MinLineWidth":{width}}}"#);
+        let job =
+            |rules: String| fields("board.gbrjob", &format!(r#"{{"DesignRules":[{rules}]}}"#));
+        let original = job(format!("{outer},{}", inner(0.20)));
+        let reordered = job(format!("{},{outer}", inner(0.20)));
+        assert_eq!(original.0, reordered.0);
+        let changed = job(format!("{outer},{}", inner(0.30)));
+        assert_eq!(
+            super::super::diff_keys(&original, &changed, false),
+            ["Rule · Inner · MinLineWidth"]
+        );
+        assert_eq!(original.0["Rule · Inner · MinLineWidth"], "0.2");
+        assert_eq!(changed.0["Rule · Inner · MinLineWidth"], "0.3");
     }
 }

@@ -215,6 +215,13 @@ pub struct GerberJobStackupLayer {
     pub loss_tangent: Option<f64>,
 }
 
+/// A Gerber Job design-rule group and its copper-layer selector.
+#[derive(Clone, Debug)]
+pub struct GerberJobRuleGroup {
+    pub layers: String,
+    pub rules: Vec<(String, String)>,
+}
+
 /// Decoded KiCad `.gbrjob` manufacturing job specification.
 #[derive(Clone, Debug)]
 pub struct GerberJobDocument {
@@ -226,7 +233,7 @@ pub struct GerberJobDocument {
     pub layer_count: Option<u64>,
     pub board_thickness_mm: Option<f64>,
     pub finish: String,
-    pub design_rules: Vec<(String, String)>,
+    pub design_rules: Vec<GerberJobRuleGroup>,
     pub files: Vec<GerberJobFileAttr>,
     pub stackup: Vec<GerberJobStackupLayer>,
     pub source_excerpt: String,
@@ -281,9 +288,7 @@ impl GerberJobDocument {
             .unwrap_or("Unspecified")
             .to_string();
 
-        let design_rules = root
-            .pointer("/DesignRules/0")
-            .map_or_else(Vec::new, |v| collect_key_values(Some(v)));
+        let design_rules = collect_gbrjob_rules(root.get("DesignRules"));
         let files = collect_gbrjob_files(root.get("FilesAttributes"));
         let stackup = collect_gbrjob_stackup(root.get("MaterialStackup"));
 
@@ -529,6 +534,29 @@ fn collect_gbrjob_files(val: Option<&Value>) -> Vec<GerberJobFileAttr> {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string(),
+        })
+        .collect()
+}
+
+fn collect_gbrjob_rules(value: Option<&Value>) -> Vec<GerberJobRuleGroup> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|group| {
+            let fields = group.as_object()?;
+            let layers = fields
+                .get("Layers")
+                .or_else(|| fields.get("Zones"))
+                .and_then(Value::as_str)
+                .unwrap_or("Unspecified")
+                .to_owned();
+            let rules = fields
+                .iter()
+                .filter(|(key, _)| key.as_str() != "Layers")
+                .map(|(key, value)| (key.clone(), format_json_scalar(value)))
+                .collect();
+            Some(GerberJobRuleGroup { layers, rules })
         })
         .collect()
 }

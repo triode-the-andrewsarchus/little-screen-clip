@@ -286,6 +286,18 @@ pub(super) fn render_gbrjob_details(ui: &mut Ui, job: &GerberJobDocument) {
         ui.label(format!("Generator: {}", job.generator));
     }
 
+    if !job.design_rules.is_empty() {
+        ui.separator();
+        ui.collapsing("Design rules", |ui| {
+            for group in &job.design_rules {
+                ui.strong(&group.layers);
+                for (name, value) in &group.rules {
+                    ui.label(format!("{name}  {value}"));
+                }
+            }
+        });
+    }
+
     if !job.stackup.is_empty() {
         ui.separator();
         ui.strong(format!("Material Stackup ({})", job.stackup.len()));
