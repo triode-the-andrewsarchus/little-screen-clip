@@ -1554,7 +1554,7 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let folder = tempfile::tempdir().unwrap();
         let paths = ["before.gbrjob", "after.gbrjob"].map(|name| folder.path().join(name));
-        for (path, width) in paths.iter().zip(["0.20", "0.30"]) {
+        for (path, width) in paths.iter().zip([0.2, 0.3]) {
             std::fs::write(path, format!(
                 r#"{{"DesignRules":[{{"Layers":"Outer","MinLineWidth":0.15}},{{"Layers":"Inner","MinLineWidth":{width}}}]}}"#
             )).unwrap();
@@ -1779,13 +1779,7 @@ mod tests {
     fn archive_ltspice_viewer_leaves_adjacent_symbol_definitions_unresolved() {
         use egui_kittest::kittest::Queryable;
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("circuit.asc");
-        std::fs::write(&path, "Version 4\nSHEET 1 880 680\nSYMBOL local 20 10 R0\n").unwrap();
-        std::fs::write(
-            folder.path().join("local.asy"),
-            "Version 4\nSymbolType CELL\nLINE Normal 0 0 10 0\n",
-        )
-        .unwrap();
+        let path = super::super::eda::ltspice_companion_fixture(folder.path());
         let mut viewers = Viewers {
             archive_location: Some((folder.path().into(), folder.path().join("source.zip"))),
             ..Default::default()

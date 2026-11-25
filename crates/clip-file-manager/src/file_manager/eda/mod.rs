@@ -1833,6 +1833,18 @@ fn cursor_coords(
 }
 
 #[cfg(test)]
+pub(super) fn ltspice_companion_fixture(directory: &Path) -> std::path::PathBuf {
+    let path = directory.join("circuit.asc");
+    std::fs::write(&path, "Version 4\nSHEET 1 880 680\nSYMBOL local 20 10 R0\n").unwrap();
+    std::fs::write(
+        directory.join("local.asy"),
+        "Version 4\nSymbolType CELL\nLINE Normal 0 0 10 0\n",
+    )
+    .unwrap();
+    path
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};

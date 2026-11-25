@@ -1605,13 +1605,7 @@ mod guarded_gallery_tests {
     #[test]
     fn source_only_ltspice_listing_omits_local_symbol_geometry() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("circuit.asc");
-        std::fs::write(&path, "Version 4\nSHEET 1 880 680\nSYMBOL local 20 10 R0\n").unwrap();
-        std::fs::write(
-            folder.path().join("local.asy"),
-            "Version 4\nSymbolType CELL\nLINE Normal 0 0 10 0\n",
-        )
-        .unwrap();
+        let path = super::super::super::eda::ltspice_companion_fixture(folder.path());
         let cancel = AtomicBool::new(false);
         let revision = super::super::super::filesystem::read_directory(folder.path(), &cancel)
             .unwrap()

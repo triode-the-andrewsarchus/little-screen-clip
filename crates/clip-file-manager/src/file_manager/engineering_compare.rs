@@ -239,12 +239,13 @@ impl Viewer {
             let max = self.sources[self.base]
                 .size
                 .max(self.sources[self.other].size);
-            ui.label("Byte offset");
+            let offset_label = ui.label("Byte offset");
             if ui
                 .add_enabled(
                     self.task.is_none(),
                     egui::DragValue::new(&mut self.offset).range(0..=max.saturating_sub(1)),
                 )
+                .labelled_by(offset_label.id)
                 .changed()
             {
                 self.scanned_to = self.offset;
