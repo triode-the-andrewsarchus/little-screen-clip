@@ -39,7 +39,7 @@ impl ConversationKey {
         let key = Self {
             peers,
             transport,
-            vlan: fields.vlan,
+            vlan: fields.vlans[0],
         };
         Some((key, direction))
     }
@@ -174,7 +174,7 @@ mod tests {
                 destination: Some(destination),
                 source_port: Some(source_port),
                 destination_port: Some(destination_port),
-                vlan: Some(1),
+                vlans: [Some(1), None, None, None],
                 ..Default::default()
             },
         }
@@ -202,7 +202,7 @@ mod tests {
         let mut tcp = packet(true, Protocol::Dns, 10);
         tcp.protocol.tcp_flags = Some(0x18);
         let mut vlan = udp.clone();
-        vlan.protocol.vlan = Some(2);
+        vlan.protocol.vlans[0] = Some(2);
         let mut groups = Conversations::new(2);
         for row in [&udp, &tcp, &vlan, &udp] {
             groups.observe(row);

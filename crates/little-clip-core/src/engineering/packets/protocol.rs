@@ -64,11 +64,15 @@ pub struct ProtocolFields {
     pub destination: Option<Endpoint>,
     pub source_port: Option<u16>,
     pub destination_port: Option<u16>,
-    pub vlan: Option<u16>,
+    pub vlans: [Option<u16>; ProtocolFields::MAX_VLANS],
     pub tcp_flags: Option<u16>,
     pub tcp: Option<TcpSegment>,
     pub icmp_type: Option<u8>,
     pub fragmented: bool,
+}
+
+impl ProtocolFields {
+    pub const MAX_VLANS: usize = 4;
 }
 
 /// Fixed TCP header fields available from a complete base header.
@@ -160,12 +164,11 @@ fn ethernet<'a>(bytes: &'a [u8], data: &mut ProtocolFields) -> Option<(u16, &'a 
     data.source = extract(bytes, 6).map(Endpoint::Ethernet);
     let mut kind = word(bytes, 12)?;
     let mut offset = 14;
-    for _ in 0..4 {
+    for slot in &mut data.vlans {
         if !matches!(kind, 0x8100 | 0x88a8 | 0x9100) {
             break;
         }
-        let vlan = word(bytes, offset)? & 0x0fff;
-        data.vlan.get_or_insert(vlan);
+        *slot = Some(word(bytes, offset)? & 0x0fff);
         kind = word(bytes, offset + 2)?;
         offset += 4;
     }

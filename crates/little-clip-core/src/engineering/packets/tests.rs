@@ -163,7 +163,7 @@ fn classic_network_fields_and_precision_survive_exact_window_export() {
         assert_eq!(protocol.protocol, Protocol::Udp);
         assert_eq!(protocol.source_port, Some(12345));
         assert_eq!(protocol.destination_port, Some(8080));
-        assert_eq!(protocol.vlan, Some(7));
+        assert_eq!(protocol.vlans, [Some(7), None, None, None]);
         assert_eq!(protocol.source.unwrap().to_string(), "192.0.2.4");
         let mut bytes = Vec::new();
         assert_eq!(

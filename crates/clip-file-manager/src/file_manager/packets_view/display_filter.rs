@@ -1,5 +1,7 @@
 //! Common display-filter expressions evaluated from capture rows, without a decoder subprocess.
-use little_clip_core::engineering::packets::{Endpoint, PacketRow, Protocol, TcpSegment};
+use little_clip_core::engineering::packets::{
+    Endpoint, PacketRow, Protocol, ProtocolFields, TcpSegment,
+};
 use std::{cmp::Ordering, net::IpAddr, str::FromStr};
 
 pub(super) struct DisplayFilter(Expr);
@@ -228,15 +230,15 @@ impl Field {
         (matches!(self, Self::Ip(..)) == matches!(value, Literal::Address(..))).then_some(value)
     }
 
-    fn values(self, row: &PacketRow) -> [Option<Literal>; 2] {
+    fn values(self, row: &PacketRow) -> [Option<Literal>; ProtocolFields::MAX_VLANS] {
         let data = row.protocol;
-        let number = |value| [Some(Literal::Integer(value)), None];
+        let number = |value| [Some(Literal::Integer(value)), None, None, None];
         match self {
             Self::Protocol(protocol) => {
                 if has_protocol(row, protocol) {
                     number(1)
                 } else {
-                    [None; 2]
+                    [None; ProtocolFields::MAX_VLANS]
                 }
             }
             Self::Ip(ipv6, side) if data.protocol != Protocol::Arp => side
@@ -257,29 +259,37 @@ impl Field {
             Self::WireLength => number(u64::from(row.header.original_len)),
             Self::CapturedLength => number(u64::from(row.header.captured_len)),
             Self::Vlan => data
-                .vlan
-                .map_or([None; 2], |value| number(u64::from(value))),
-            Self::TcpFlags(mask) => data.tcp_flags.map_or([None; 2], |flags| {
-                number(mask.map_or(u64::from(flags), |mask| u64::from(flags & mask != 0)))
-            }),
+                .vlans
+                .map(|id| id.map(|id| Literal::Integer(u64::from(id)))),
+            Self::TcpFlags(mask) => data
+                .tcp_flags
+                .map_or([None; ProtocolFields::MAX_VLANS], |flags| {
+                    number(mask.map_or(u64::from(flags), |mask| u64::from(flags & mask != 0)))
+                }),
             Self::TcpHeader(field) => data
                 .tcp
                 .and_then(|segment| field.value(segment))
-                .map_or([None; 2], number),
+                .map_or([None; ProtocolFields::MAX_VLANS], number),
             Self::IcmpKind(protocol) if protocol == data.protocol => data
                 .icmp_type
-                .map_or([None; 2], |value| number(u64::from(value))),
-            _ => [None; 2],
+                .map_or([None; ProtocolFields::MAX_VLANS], |value| {
+                    number(u64::from(value))
+                }),
+            _ => [None; ProtocolFields::MAX_VLANS],
         }
     }
 }
 
 impl Side {
-    fn values<T>(self, source: Option<T>, destination: Option<T>) -> [Option<T>; 2] {
+    fn values<T>(
+        self,
+        source: Option<T>,
+        destination: Option<T>,
+    ) -> [Option<T>; ProtocolFields::MAX_VLANS] {
         match self {
-            Self::Source => [source, None],
-            Self::Destination => [destination, None],
-            Self::Either => [source, destination],
+            Self::Source => [source, None, None, None],
+            Self::Destination => [destination, None, None, None],
+            Self::Either => [source, destination, None, None],
         }
     }
 }
@@ -480,7 +490,51 @@ fn lex(text: &str) -> Option<Vec<&str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use little_clip_core::engineering::packets::{InterfaceId, PacketHeader, ProtocolFields};
+    use little_clip_core::engineering::packets::{InterfaceId, Packet, PacketHeader};
+
+    #[test]
+    fn decoded_inner_vlan_id_filters_its_own_frame() {
+        let mut bytes = vec![0; 12];
+        bytes.extend([0x88, 0xa8, 0, 100, 0x81, 0, 0, 42, 0x08, 0]);
+        let packet = Packet {
+            header: PacketHeader {
+                row: 0,
+                interface: InterfaceId {
+                    section: 0,
+                    ordinal: 0,
+                },
+                link_type: 1,
+                time: None,
+                captured_len: bytes.len() as u32,
+                original_len: bytes.len() as u32,
+            },
+            bytes,
+        };
+        let row = PacketRow {
+            header: packet.header,
+            protocol: packet.protocol(),
+        };
+        let criteria: Vec<_> = packet
+            .layers()
+            .into_iter()
+            .flat_map(|layer| layer.fields)
+            .filter_map(|field| field.filter)
+            .filter(|filter| filter.starts_with("vlan.id"))
+            .collect();
+        assert_eq!(criteria, ["vlan.id == 100", "vlan.id == 42"]);
+        for filter in criteria
+            .iter()
+            .map(String::as_str)
+            .chain(["vlan.id in {42}"])
+        {
+            assert!(DisplayFilter::compile(filter).unwrap().matches(&row));
+        }
+        assert!(
+            !DisplayFilter::compile("vlan.id != 42")
+                .unwrap()
+                .matches(&row)
+        );
+    }
 
     #[test]
     fn conditions_preserve_protocol_presence_port_pairs_and_operator_precedence() {
