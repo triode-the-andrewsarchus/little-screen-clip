@@ -514,6 +514,7 @@ fn scan_prepared_line(
     line_start: usize,
     line_end: usize,
     depth: usize,
+    protected: &mut std::iter::Peekable<impl Iterator<Item = std::ops::Range<usize>>>,
     prepared: &mut PreparedShortcodes,
 ) -> (usize, bool) {
     let bytes = input.as_bytes();
@@ -521,6 +522,15 @@ fn scan_prepared_line(
     let mut has_any = false;
 
     while pos < line_end {
+        while protected.peek().is_some_and(|range| range.end <= pos) {
+            protected.next();
+        }
+        if let Some(range) = protected.peek().filter(|range| range.contains(&pos)) {
+            let end = range.end.min(line_end);
+            prepared.rewritten.push_str(&input[pos..end]);
+            pos = end;
+            continue;
+        }
         let b = bytes[pos];
         if b == b'\\' && pos + 1 < line_end {
             let next_len = input[pos + 1..line_end]
@@ -530,23 +540,6 @@ fn scan_prepared_line(
             let escaped_end = (pos + 1 + next_len).min(line_end);
             prepared.rewritten.push_str(&input[pos..escaped_end]);
             pos = escaped_end;
-            continue;
-        }
-        if b == b'`' {
-            let tick_run = bytes[pos..line_end]
-                .iter()
-                .take_while(|&&ch| ch == b'`')
-                .count();
-            if let Some(close_end) = find_inline_code_end(input, pos + tick_run, tick_run) {
-                prepared.rewritten.push_str(&input[pos..close_end]);
-                pos = close_end;
-                if pos > line_end {
-                    return (pos, has_any);
-                }
-                continue;
-            }
-            prepared.rewritten.push_str(&input[pos..pos + tick_run]);
-            pos += tick_run;
             continue;
         }
         if has_tag_prefix(&bytes[pos..])
@@ -589,36 +582,32 @@ pub(super) fn prepare_shortcodes(input: &str, depth: usize) -> Option<PreparedSh
         block_close,
     };
 
-    let bytes = input.as_bytes();
     let mut cursor = 0usize;
-    let mut active_fence: Option<(u8, usize)> = None;
+    let mut protected = pulldown_cmark::Parser::new_ext(input, super::gfm_options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(
+                event,
+                pulldown_cmark::Event::Start(pulldown_cmark::Tag::CodeBlock(_))
+                    | pulldown_cmark::Event::Code(_)
+            )
+            .then_some(range)
+        })
+        .peekable();
     let mut has_any = false;
-
     while cursor < input.len() {
         let line_start = cursor;
         let line_end = input[line_start..]
             .find('\n')
             .map_or(input.len(), |n| line_start + n + 1);
-        let raw_line = input[line_start..line_end].trim_end_matches(['\r', '\n']);
-        let is_real_line_start = line_start == 0 || bytes[line_start - 1] == b'\n';
-
-        if let Some((marker, min_run)) = active_fence {
-            if is_real_line_start && is_closing_fence(raw_line, marker, min_run) {
-                active_fence = None;
-            }
-            prepared.rewritten.push_str(&input[line_start..line_end]);
-            cursor = line_end;
-            continue;
-        }
-        if is_real_line_start && let Some((marker, run)) = opening_fence(raw_line) {
-            active_fence = Some((marker, run));
-            prepared.rewritten.push_str(&input[line_start..line_end]);
-            cursor = line_end;
-            continue;
-        }
-
-        let (next_pos, line_matched) =
-            scan_prepared_line(input, line_start, line_end, depth, &mut prepared);
+        let (next_pos, line_matched) = scan_prepared_line(
+            input,
+            line_start,
+            line_end,
+            depth,
+            &mut protected,
+            &mut prepared,
+        );
         has_any |= line_matched;
         cursor = next_pos;
     }
@@ -987,6 +976,41 @@ fn handle_hl_or_link_shortcode(
     }
 }
 
+fn figure_spans(open: &ParsedTag, depth: usize) -> Option<Vec<Vec<MarkdownSpan>>> {
+    let arg = |key| {
+        open.args
+            .iter()
+            .find(|arg| arg.key.as_deref() == Some(key))
+            .map(|arg| arg.value.as_str())
+    };
+    let url = arg("src").filter(|url| !url.is_empty())?.to_owned();
+    let dimension = |key| {
+        arg(key)
+            .and_then(|value| value.trim_end_matches("px").parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0)
+    };
+    let style = super::ImagePresentation {
+        width_px: dimension("width"),
+        height_px: dimension("height"),
+        ..Default::default()
+    };
+    let mut paragraphs = vec![vec![MarkdownSpan::StyledImage {
+        alt: arg("alt").unwrap_or_default().to_owned(),
+        url,
+        href: arg("link").map(str::to_owned),
+        style,
+    }]];
+    let caption = [arg("title"), arg("caption")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !caption.is_empty() {
+        paragraphs.push(super::parse_markdown_spans_at_depth(&caption, depth + 1));
+    }
+    Some(paragraphs)
+}
+
 fn handle_open_shortcode(
     input: &str,
     open: &ParsedTag,
@@ -994,6 +1018,18 @@ fn handle_open_shortcode(
     prepared: &mut PreparedShortcodes,
 ) -> Option<MatchedShortcode> {
     match open.name.as_str() {
+        "figure" => {
+            let blocks = figure_spans(open, depth)?
+                .into_iter()
+                .map(|spans| MarkdownDocBlock::Paragraph { spans })
+                .collect();
+            Some(push_block_replacement(
+                prepared,
+                BlockReplacement::Doc(blocks),
+                open.start,
+                open.end,
+            ))
+        }
         "code" | "mermaid" => Some(handle_raw_block_shortcode(input, open, prepared)),
         "details" | "hint" | "quote" | "bigquote" | "attribution" => {
             handle_container_block_shortcode(input, open, depth, prepared)
@@ -1112,6 +1148,7 @@ pub(super) fn is_supported_name(name: &str) -> bool {
     matches!(
         name,
         "mermaid"
+            | "figure"
             | "katex"
             | "latex"
             | "code"
@@ -1673,6 +1710,7 @@ pub(super) enum LineBlockStart {
         inline_source: Option<String>,
         display: bool,
     },
+    Paragraphs(Vec<Vec<MarkdownSpan>>),
     IgnoreLine,
 }
 
@@ -1776,6 +1814,7 @@ pub(super) fn classify_block_line(trimmed: &str) -> Option<LineBlockStart> {
         return rest.is_empty().then_some(LineBlockStart::IgnoreLine);
     }
     match tag.name.as_str() {
+        "figure" if rest.is_empty() => figure_spans(&tag, 0).map(LineBlockStart::Paragraphs),
         "code" | "mermaid" => classify_code_line(&tag, rest),
         "details" | "hint" | "quote" | "bigquote" | "attribution" | "smalltext" | "tabs"
         | "tab" => classify_container_line(&tag, rest),

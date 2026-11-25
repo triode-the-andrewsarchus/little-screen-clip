@@ -215,6 +215,7 @@ pub enum MarkdownDocBlock {
         level: usize,
         text: String,
         spans: Vec<MarkdownSpan>,
+        id: Option<String>,
     },
     /// Reflowed paragraph of inline spans.
     Paragraph { spans: Vec<MarkdownSpan> },
@@ -444,6 +445,7 @@ fn gfm_options() -> pulldown_cmark::Options {
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_GFM
+        | Options::ENABLE_HEADING_ATTRIBUTES
 }
 
 fn is_gfm_delimiter_row(line: &str) -> bool {
@@ -696,6 +698,11 @@ fn parse_body_into(input: &str, mut sink: impl FnMut(MarkdownLine, std::ops::Ran
 
         if let Some(hugo_start) = hugo::classify_block_line(trimmed) {
             match hugo_start {
+                hugo::LineBlockStart::Paragraphs(paragraphs) => {
+                    for spans in paragraphs {
+                        emit(MarkdownLine::Paragraph { spans });
+                    }
+                }
                 hugo::LineBlockStart::IgnoreLine => {}
                 hugo::LineBlockStart::Code {
                     tag_name,
@@ -940,7 +947,10 @@ pub(super) fn parse_located_body_inner(
         None => range.start + base..range.end + base,
     };
 
-    for segment in split_display_math_segments(effective_body) {
+    let segments = split_display_math_segments(effective_body);
+    let references = (segments.len() > 1)
+        .then(|| pulldown_cmark::Parser::new_ext(effective_body, gfm_options()));
+    for segment in segments {
         match segment {
             BodySegment::DisplayMath { range, source } => {
                 let mapped = map_segment_range(range);
@@ -973,7 +983,17 @@ pub(super) fn parse_located_body_inner(
                 incomplete_fence_start,
             } => {
                 parse_markdown_segment(
-                    &effective_body[range.clone()],
+                    pulldown_cmark::Parser::new_with_broken_link_callback(
+                        &effective_body[range.clone()],
+                        gfm_options(),
+                        Some(|link: pulldown_cmark::BrokenLink<'_>| {
+                            let def = references
+                                .as_ref()?
+                                .reference_definitions()
+                                .get(&link.reference)?;
+                            Some((def.dest.clone(), def.title.clone().unwrap_or("".into())))
+                        }),
+                    ),
                     range.start,
                     base,
                     incomplete_fence_start,
@@ -1146,6 +1166,7 @@ fn plain_text_from_spans(spans: &[MarkdownSpan]) -> String {
 enum OpenFrame {
     Heading {
         level: usize,
+        id: Option<String>,
         spans: SpanBuilder,
     },
     Paragraph {
@@ -1286,7 +1307,7 @@ fn flush_top_item(stack: &mut [OpenFrame], prepared: Option<&hugo::PreparedShort
 fn handle_segment_start<'a>(
     tag: pulldown_cmark::Tag<'a>,
     src: std::ops::Range<usize>,
-    iter: &mut pulldown_cmark::OffsetIter<'a>,
+    iter: &mut pulldown_cmark::OffsetIter<'a, impl pulldown_cmark::BrokenLinkCallback<'a>>,
     ctx: &SegmentContext<'_>,
     stack: &mut Vec<OpenFrame>,
     out: &mut Vec<LocatedBlock>,
@@ -1304,8 +1325,9 @@ fn handle_segment_start<'a>(
                 false,
             );
         }
-        Tag::Heading { level, .. } => stack.push(OpenFrame::Heading {
+        Tag::Heading { level, id, .. } => stack.push(OpenFrame::Heading {
             level: level as usize,
+            id: id.map(|id| id.into_string()),
             spans: SpanBuilder::default(),
         }),
         Tag::Paragraph => {
@@ -1368,13 +1390,18 @@ fn handle_segment_end(
     use pulldown_cmark::TagEnd;
     match end {
         TagEnd::Heading(_) => {
-            if let Some(OpenFrame::Heading { level, spans }) = stack.pop() {
+            if let Some(OpenFrame::Heading { level, id, spans }) = stack.pop() {
                 let spans = spans.finish();
                 let text = plain_text_from_spans(&spans);
                 push_doc_block(
                     stack,
                     out,
-                    MarkdownDocBlock::Heading { level, text, spans },
+                    MarkdownDocBlock::Heading {
+                        level,
+                        text,
+                        spans,
+                        id,
+                    },
                     src,
                     false,
                 );
@@ -1524,8 +1551,8 @@ fn handle_segment_leaf_event<'a>(
     }
 }
 
-fn parse_markdown_segment(
-    segment: &str,
+fn parse_markdown_segment<'a>(
+    parser: pulldown_cmark::Parser<'a, impl pulldown_cmark::BrokenLinkCallback<'a>>,
     segment_rew_start: usize,
     base: usize,
     incomplete_fence_rew_start: Option<usize>,
@@ -1533,8 +1560,8 @@ fn parse_markdown_segment(
     stack: &mut Vec<OpenFrame>,
     out: &mut Vec<LocatedBlock>,
 ) {
-    use pulldown_cmark::{Event, Parser, Tag};
-    let mut iter = Parser::new_ext(segment, gfm_options()).into_offset_iter();
+    use pulldown_cmark::{Event, Tag};
+    let mut iter = parser.into_offset_iter();
     let mut ctx = SegmentContext {
         segment_rew_start,
         base,
@@ -1888,7 +1915,12 @@ pub fn blocks_from_lines(lines: impl IntoIterator<Item = MarkdownLine>) -> Vec<M
                         flush_paragraph(&mut paragraph, &mut blocks);
                         flush_quote(&mut quote, &mut blocks);
                         flush_list(&mut list, &mut blocks);
-                        blocks.push(MarkdownDocBlock::Heading { level, text, spans });
+                        blocks.push(MarkdownDocBlock::Heading {
+                            level,
+                            text,
+                            spans,
+                            id: None,
+                        });
                     }
                     MarkdownLine::Table(table) => {
                         flush_paragraph(&mut paragraph, &mut blocks);
@@ -2016,7 +2048,7 @@ struct SpanBuilder {
     url: Option<String>,
     image: Option<(String, String)>,
     html_styles: Vec<(String, InlineCss, bool)>,
-    html_links: Vec<String>,
+    html_links: Vec<Option<String>>,
     suppressed_html_depth: usize,
 }
 
@@ -2024,7 +2056,7 @@ impl SpanBuilder {
     fn active_url(&self) -> Option<&str> {
         self.html_links
             .last()
-            .map(String::as_str)
+            .and_then(|url| url.as_deref())
             .or(self.url.as_deref())
     }
 
@@ -2053,9 +2085,13 @@ impl SpanBuilder {
                     self.spans.push(MarkdownSpan::HardBreak);
                 }
             }
-            html::InlineHtmlToken::PushLink(href) => self.html_links.push(href),
+            html::InlineHtmlToken::PushLink { href, css, hidden } => {
+                self.html_links.push(href);
+                self.html_styles.push(("a".to_owned(), css, hidden));
+            }
             html::InlineHtmlToken::PopLink => {
                 self.html_links.pop();
+                self.close_html_style("a");
             }
             html::InlineHtmlToken::PushSuppressed => {
                 self.suppressed_html_depth += 1;
@@ -2081,15 +2117,17 @@ impl SpanBuilder {
             html::InlineHtmlToken::OpenStyle { tag, css, hidden } => {
                 self.html_styles.push((tag, css, hidden));
             }
-            html::InlineHtmlToken::CloseStyle { tag } => {
-                if let Some(pos) = self
-                    .html_styles
-                    .iter()
-                    .rposition(|(open, _, _)| *open == tag)
-                {
-                    self.html_styles.truncate(pos);
-                }
-            }
+            html::InlineHtmlToken::CloseStyle { tag } => self.close_html_style(&tag),
+        }
+    }
+
+    fn close_html_style(&mut self, tag: &str) {
+        if let Some(pos) = self
+            .html_styles
+            .iter()
+            .rposition(|(open, _, _)| open == tag)
+        {
+            self.html_styles.truncate(pos);
         }
     }
 
@@ -2275,6 +2313,78 @@ fn push_span(spans: &mut Vec<MarkdownSpan>, span: MarkdownSpan) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_separators_preserve_the_opening_paragraph() {
+        let blocks = parse_blocks("---\n\nOpening paragraph.\n\n---\n\nClosing.");
+        assert!(matches!(blocks.as_slice(), [
+            MarkdownDocBlock::Rule,
+            MarkdownDocBlock::Paragraph { spans },
+            MarkdownDocBlock::Rule,
+            MarkdownDocBlock::Paragraph { .. },
+        ] if spans == &[MarkdownSpan::Text("Opening paragraph.".into())]));
+    }
+
+    #[test]
+    fn malformed_metadata_reports_error_and_retains_following_body() {
+        let blocks = parse_blocks("---\ntitle: [\n---\n\n# Body");
+        assert!(matches!(blocks.as_slice(), [
+            MarkdownDocBlock::FrontMatter(metadata), MarkdownDocBlock::Heading { text, .. }
+        ] if metadata.value.is_err() && text == "Body"));
+    }
+
+    #[test]
+    fn shortcodes_in_commonmark_code_keep_their_literal_source() {
+        let snippet = "{{< ref \"guide.md\" >}}";
+        for source in [
+            format!("    {snippet}\n"),
+            format!(">     {snippet}\n"),
+            format!("- Example\n\n      {snippet}\n"),
+            format!("> ~~~text\n> {snippet}\n> ~~~\n"),
+        ] {
+            assert!(
+                format!("{:?}", parse_blocks(&source))
+                    .contains(&format!("{snippet:?}").trim_matches('"')),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn link_references_survive_display_math_segmentation() {
+        let blocks = parse_blocks("See [guide][g].\n\n$$\nx^2\n$$\n\n[g]: guide.md\n");
+        assert!(matches!(&blocks[0], MarkdownDocBlock::Paragraph { spans }
+            if spans.iter().any(|span| matches!(span, MarkdownSpan::Link { label, url }
+                if label == "guide" && url == "guide.md"))));
+    }
+
+    #[test]
+    fn builtin_figure_shares_image_and_caption_parsing() {
+        let input =
+            "{{< figure src=\"/images/chart.png\" alt=\"Chart\" caption=\"**Figure caption**\" >}}";
+        let expected = MarkdownSpan::StyledImage {
+            alt: "Chart".into(),
+            url: "/images/chart.png".into(),
+            href: None,
+            style: ImagePresentation::default(),
+        };
+        assert!(matches!(parse_blocks(input).as_slice(), [
+            MarkdownDocBlock::Paragraph { spans },
+            MarkdownDocBlock::Paragraph { spans: caption }
+        ] if spans == &[expected.clone()] && caption == &[MarkdownSpan::Bold("Figure caption".into())]));
+        assert!(parse_markdown(input).iter().any(
+            |line| matches!(line, MarkdownLine::Paragraph { spans } if spans.contains(&expected))
+        ));
+    }
+
+    #[test]
+    fn inline_hidden_html_links_leave_surrounding_prose_visible() {
+        let blocks = parse_blocks("Before <a hidden href=\"guide.md\">Hidden link</a> after.");
+        assert!(
+            matches!(blocks.as_slice(), [MarkdownDocBlock::Paragraph { spans }]
+            if plain_text_from_spans(spans) == "Before  after.")
+        );
+    }
 
     #[test]
     fn located_elements_preserve_original_utf8_frontmatter_fences_and_multiline_math() {

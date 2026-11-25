@@ -18,7 +18,11 @@ const MAX_HTML_DEPTH: usize = 64;
 pub(super) enum InlineHtmlToken {
     Ignore,
     HardBreak,
-    PushLink(String),
+    PushLink {
+        href: Option<String>,
+        css: InlineCss,
+        hidden: bool,
+    },
     PopLink,
     PushSuppressed,
     PopSuppressed,
@@ -119,10 +123,12 @@ pub(super) fn parse_inline_token(raw: &str) -> InlineHtmlToken {
         }
         "embed" | "source" | "link" | "meta" | "input" => InlineHtmlToken::Ignore,
         "a" => {
-            if let Some(href) = el.attr("href") {
-                InlineHtmlToken::PushLink(href.to_owned())
-            } else {
-                InlineHtmlToken::Ignore
+            let mut css = InlineCss::default();
+            merge_element_inline_css(el, &mut css);
+            InlineHtmlToken::PushLink {
+                href: el.attr("href").map(str::to_owned),
+                css,
+                hidden,
             }
         }
         "img" => InlineHtmlToken::Image {
@@ -511,7 +517,12 @@ fn convert_block_element(
             let text = plain_text_from_spans(&spans);
             if !spans.is_empty() {
                 out.push(wrap_aligned_block(
-                    MarkdownDocBlock::Heading { level, text, spans },
+                    MarkdownDocBlock::Heading {
+                        level,
+                        text,
+                        spans,
+                        id: el.attr("id").map(str::to_owned),
+                    },
                     effective_align,
                 ));
             }

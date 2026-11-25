@@ -97,14 +97,21 @@ pub fn parse(input: &str) -> Option<FrontMatter> {
         let closing = line.trim_end_matches(['\r', '\n']);
         let complete_line = line.ends_with('\n') || start + offset + line.len() == input.len();
         if complete_line && (closing == delimiter || (format == Format::Yaml && closing == "...")) {
+            let value = decode(&prefix[first.len()..offset], format);
+            if value.is_err() && is_ambiguous_yaml(format, closing, &prefix[first.len()..offset]) {
+                return None;
+            }
             return Some(FrontMatter {
                 format,
                 source: start..start + offset + line.len(),
                 body_start: start + offset + line.len(),
-                value: decode(&prefix[first.len()..offset], format),
+                value,
             });
         }
         offset += line.len();
+    }
+    if input.len() == end && is_ambiguous_yaml(format, delimiter, &prefix[first.len()..]) {
+        return None;
     }
     Some(FrontMatter {
         format,
@@ -112,6 +119,22 @@ pub fn parse(input: &str) -> Option<FrontMatter> {
         body_start: 0,
         value: Err("Front matter is unclosed or exceeds the 64 KiB limit".into()),
     })
+}
+
+// A YAML delimiter is also a Markdown rule. Keep rejected prose as Markdown
+// unless the author used a YAML-only close or wrote a metadata field.
+fn is_ambiguous_yaml(format: Format, closing: &str, body: &str) -> bool {
+    format == Format::Yaml
+        && closing == "---"
+        && !body.lines().any(|line| {
+            let line = line.trim_start();
+            line.starts_with('{')
+                || line.split_once(':').is_some_and(|(key, value)| {
+                    !key.is_empty()
+                        && !key.chars().any(char::is_whitespace)
+                        && (value.is_empty() || value.starts_with(char::is_whitespace))
+                })
+        })
 }
 
 fn bare_json(input: &str, prefix: &str, start: usize) -> Option<FrontMatter> {
@@ -198,6 +221,15 @@ fn toml_metadata(value: toml::Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yaml_delimiters_do_not_claim_blank_separated_markdown_prose() {
+        assert!(parse("---\n\nOpening paragraph.\n\n---\n\nClosing paragraph.").is_none());
+        assert!(parse("---\n\nOpening paragraph.").is_none());
+        let malformed = parse("---\n  title: [\n---\n\nBody").unwrap();
+        assert!(malformed.value.is_err());
+        assert_eq!(malformed.body_start, "---\n  title: [\n---\n".len());
+    }
 
     #[test]
     fn toml_dates_remain_readable_typed_metadata_in_nested_tables_and_arrays() {
