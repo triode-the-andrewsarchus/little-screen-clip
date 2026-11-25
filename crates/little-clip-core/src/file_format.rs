@@ -161,12 +161,12 @@ impl EngineeringProbe {
             "sub" => Self::FlipperRadio,
             "icf" => Self::Icom,
             "pcap" | "pcapng" => return None,
+            _ if packets::is_candidate_path(path) => Self::NetworkCapture,
             "asc" | "blf" | "log" | "candump" => Self::Can,
             "trc" => Self::Trc,
             "trace" => Self::Trace,
             "ibtn" => Self::Tag(Format::OneWire),
             _ if tags::is_candidate_path(path) => Self::Tag(Format::TagCapture),
-            _ if packets::is_candidate_path(path) => Self::NetworkCapture,
             _ => return None,
         })
     }
@@ -209,9 +209,16 @@ impl EngineeringProbe {
             )
             .then_some(Format::PulseSignals),
             Self::Icom => radio::is_icf(bytes).then_some(Format::RadioProgramming),
-            Self::NetworkCapture => {
-                packets::recognizes(bytes, path).then_some(Format::PacketCapture)
-            }
+            Self::NetworkCapture => packets::recognizes(bytes, path)
+                .then_some(Format::PacketCapture)
+                .or_else(|| {
+                    let log = path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("log"));
+                    log.then(|| can::identify(&bytes[..bytes.len().min(can::HEADER_BYTES)]))
+                        .flatten()
+                        .map(|_| Format::CanCapture)
+                }),
             Self::Can => can_format(),
             Self::Trc => scope_format().or_else(can_format),
             Self::Trace => can_format().or_else(|| tag_format(Format::TagCapture)),
@@ -245,20 +252,27 @@ mod tests {
     #[test]
     fn snort_capture_names_require_a_valid_packet_header() {
         let directory = tempfile::tempdir().unwrap();
-        let capture = directory.path().join("snort.log.1427587208");
-        let log = directory.path().join("snort.log");
         let header = [
             0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0,
             0,
         ];
-        std::fs::write(&capture, header).unwrap();
-        std::fs::write(&log, b"Text rule messages").unwrap();
         let cancel = AtomicBool::new(false);
+        for name in ["snort.log", "snort.log.1427587208"] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, header).unwrap();
+            assert_eq!(
+                recognize_engineering(&path, &cancel),
+                Some(Format::PacketCapture)
+            );
+            std::fs::write(&path, b"Text rule messages").unwrap();
+            assert_eq!(recognize_engineering(&path, &cancel), None);
+        }
+        let log = directory.path().join("snort.log");
+        std::fs::write(&log, b"(1700000000.000000) can0 123#0102\n").unwrap();
         assert_eq!(
-            recognize_engineering(&capture, &cancel),
-            Some(Format::PacketCapture)
+            recognize_engineering(&log, &cancel),
+            Some(Format::CanCapture)
         );
-        assert_eq!(recognize_engineering(&log, &cancel), None);
     }
 
     #[test]
