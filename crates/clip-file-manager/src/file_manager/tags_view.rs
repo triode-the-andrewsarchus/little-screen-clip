@@ -1,12 +1,17 @@
-//! Read-only views of tag memory, captured frames, and measured samples.
+//! Saved tag memory, NDEF records, captured frames, and measured samples.
 
 mod memory;
+mod ndef_editor;
+mod ndef_form;
 mod plot;
 mod signal;
 pub(super) mod strip;
 mod trace;
 
-use super::{preview_copy::Copies, preview_job::Task};
+use super::{
+    capture_browse::{Job, keyed_poll, poll, start},
+    preview_copy::Copies,
+};
 use crate::{
     file_source::{FileSource, ReadCheck},
     ui_appearance::WorkbenchColors,
@@ -29,7 +34,6 @@ use std::{
 };
 
 static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 5));
-type Job<T> = Task<Result<T, String>>;
 
 enum Mode {
     Memory(memory::View),
@@ -80,13 +84,24 @@ impl Viewer {
             palette,
             close,
         );
+        if self.dirty() {
+            shell = shell.with_badge("Modified", Some(ui.visuals().warn_fg_color));
+        }
         shell.render_header(ui, |_| {});
         let colors = WorkbenchColors::from_palette(palette);
         match &mut self.mode {
-            Mode::Memory(view) => view.ui(ui, colors),
+            Mode::Memory(view) => view.ui(ui, colors, &self.source),
             Mode::Trace(view) => view.ui(ui, colors, &self.source, copies),
             Mode::Signal(view) => view.ui(ui, colors, &self.source, copies),
         }
+    }
+
+    pub fn dirty(&self) -> bool {
+        matches!(&self.mode, Mode::Memory(view) if view.dirty())
+    }
+
+    pub fn writes_pending(&self) -> bool {
+        matches!(&self.mode, Mode::Memory(view) if view.writes_pending())
     }
 }
 
@@ -138,26 +153,7 @@ fn launch<T: Send + 'static>(
     timeout: Duration,
     run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
 ) -> Job<T> {
-    let context = context.clone();
-    Task::start(&JOBS, timeout, move |cancel| {
-        let result = run(cancel);
-        context.request_repaint();
-        result
-    })
-}
-
-fn poll<T: Send + 'static>(job: &mut Option<Job<T>>) -> Option<Result<T, String>> {
-    let result = job.as_ref()?.poll()?;
-    *job = None;
-    Some(result.map_err(error).and_then(|result| result))
-}
-
-fn keyed_poll<K, T: Send + 'static>(
-    job: &mut Option<(K, Job<T>)>,
-) -> Option<(K, Result<T, String>)> {
-    let result = job.as_ref()?.1.poll()?;
-    let (key, _) = job.take()?;
-    Some((key, result.map_err(error).and_then(|result| result)))
+    start(&JOBS, context, timeout, run)
 }
 
 fn error(error: impl std::fmt::Display) -> String {

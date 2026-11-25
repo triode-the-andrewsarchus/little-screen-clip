@@ -1,5 +1,5 @@
 use super::{Records, message, read_tlvs};
-use crate::engineering::tags::{Error, Format, Memory, MemoryRow, RowRole, hex_bytes};
+use crate::engineering::tags::{Format, Memory, MemoryRow, RowRole, hex_bytes};
 use std::collections::BTreeMap;
 
 fn row_bytes(memory: &Memory, address: u32) -> Option<&[Option<u8>]> {
@@ -22,6 +22,11 @@ pub fn inspect(memory: &Memory) -> Option<Records> {
 
 /// Reads NDEF messages from the capability-container data area of a saved Type 2 tag.
 pub fn type2_records(memory: &Memory) -> Option<Records> {
+    let (_, data) = type2_area(memory)?;
+    Some(read_tlvs(&data, |offset| 4 + (offset / 4) as u32))
+}
+
+pub(super) fn type2_area(memory: &Memory) -> Option<(u8, Vec<Option<u8>>)> {
     if !matches!(memory.format, Format::FlipperNfc | Format::ProxmarkDump)
         || !memory
             .rows
@@ -30,7 +35,7 @@ pub fn type2_records(memory: &Memory) -> Option<Records> {
     {
         return None;
     }
-    let &[Some(0xe1), Some(version), Some(capacity), Some(_)] = row_bytes(memory, 3)? else {
+    let &[Some(0xe1), Some(version), Some(capacity), Some(access)] = row_bytes(memory, 3)? else {
         return None;
     };
     if version >> 4 != 1 || capacity == 0 {
@@ -45,7 +50,7 @@ pub fn type2_records(memory: &Memory) -> Option<Records> {
             slot.copy_from_slice(&row.bytes);
         }
     }
-    Some(read_tlvs(&data, |offset| 4 + (offset / 4) as u32))
+    Some((access, data))
 }
 
 fn type5_records(memory: &Memory) -> Option<Records> {
@@ -89,6 +94,24 @@ fn type5_records(memory: &Memory) -> Option<Records> {
 }
 
 fn classic_records(memory: &Memory) -> Option<Records> {
+    let (sectors, incomplete) = classic_ndef_sectors(memory)?;
+    if sectors.is_empty() {
+        return incomplete.then(unavailable);
+    }
+    let mut data = Vec::new();
+    let mut addresses = Vec::new();
+    for row in &memory.rows {
+        if row.role == RowRole::Data && row.sector.is_some_and(|sector| sectors.contains(&sector)) {
+            data.extend_from_slice(&row.bytes);
+            addresses.extend(std::iter::repeat_n(row.address, row.bytes.len()));
+        }
+    }
+    let mut records = read_tlvs(&data, |offset| addresses[offset]);
+    records.partial |= incomplete;
+    Some(records)
+}
+
+fn classic_ndef_sectors(memory: &Memory) -> Option<(Vec<u16>, bool)> {
     if memory.rows.first()?.sector != Some(0) {
         return None;
     }
@@ -119,35 +142,19 @@ fn classic_records(memory: &Memory) -> Option<Records> {
             }
         }
     }
-    if sectors.is_empty() {
-        return incomplete.then(|| Records {
-            partial: true,
-            ..Default::default()
-        });
-    }
-    let mut data = Vec::new();
-    let mut addresses = Vec::new();
-    for row in &memory.rows {
-        if row.role == RowRole::Data && row.sector.is_some_and(|sector| sectors.contains(&sector)) {
-            data.extend_from_slice(&row.bytes);
-            addresses.extend(std::iter::repeat_n(row.address, row.bytes.len()));
-        }
-    }
-    let mut records = read_tlvs(&data, |offset| addresses[offset]);
-    records.partial |= incomplete;
-    Some(records)
+    Some((sectors, incomplete))
 }
 
 pub(in crate::engineering::tags) fn read_flipper_layout(
     memory: &mut Memory,
     fields: &[(&str, &str)],
-) -> Result<Option<Records>, Error> {
+) -> Option<Records> {
     if memory.protocol.eq_ignore_ascii_case("FeliCa") {
-        Ok(type3_records(memory, fields))
+        type3_records(memory, fields)
     } else if memory.protocol.eq_ignore_ascii_case("Mifare DESFire") {
         type4_records(memory, fields)
     } else {
-        Ok(None)
+        None
     }
 }
 
@@ -244,42 +251,59 @@ fn type3_message(memory: &Memory, blocks: &BTreeMap<u16, u32>) -> Option<Records
     Some(message(&bytes, |offset| blocks[&(1 + (offset / 16) as u16)]).unwrap_or_else(unavailable))
 }
 
-fn type4_records(memory: &mut Memory, fields: &[(&str, &str)]) -> Result<Option<Records>, Error> {
-    let keys = |key: &str| {
-        fields
-            .iter()
-            .find_map(|&(candidate, value)| candidate.eq_ignore_ascii_case(key).then_some(value))
-    };
-    // File numbers follow the standard DESFire mapping; the legacy mapping uses
-    // the low byte of the ISO file identifier. The actual CC is still required.
-    for (application, cc_file, fixed_ndef_file) in [("010000", 1, Some(2)), ("10EEEE", 3, None)] {
-        let prefix = format!("Application {application} File");
-        let Some(cc) = keys(&format!("{prefix} {cc_file}")) else {
+struct CapturedFile {
+    first_row: u32,
+    bytes: Vec<Option<u8>>,
+}
+
+fn type4_records(memory: &mut Memory, fields: &[(&str, &str)]) -> Option<Records> {
+    let mut files = BTreeMap::new();
+    for &(key, value) in fields {
+        let mut words = key.split_ascii_whitespace();
+        let [Some("Application"), Some(app), Some("File"), Some(id), None] =
+            std::array::from_fn(|_| words.next())
+        else {
             continue;
         };
-        let cc = hex_bytes(cc)?;
-        let Some((file_id, capacity, length_size)) = type4_container(&cc) else {
-            return Ok(Some(unavailable()));
+        if app.len() != 6 || !app.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            continue;
+        }
+        let (Ok(id), Ok(bytes)) = (id.parse::<u8>(), hex_bytes(value)) else {
+            continue;
         };
-        let file = fixed_ndef_file.unwrap_or(file_id);
-        let Some(data) = keys(&format!("{prefix} {file}")) else {
-            return Ok(Some(unavailable()));
-        };
-        let data = hex_bytes(data)?;
-        let address = memory.rows.last().map_or(0, |row| row.address + 1);
-        memory
-            .rows
-            .extend(data.chunks(16).enumerate().map(|(index, bytes)| MemoryRow {
-                address: address + index as u32,
-                name: format!("File {file} · 0x{:04X}", index * 16),
-                bytes: bytes.to_vec(),
-                sector: None,
-                role: RowRole::Data,
-            }));
-        let result = type4_message(&data, capacity, length_size, address);
-        return Ok(Some(result.unwrap_or_else(unavailable)));
+        let app = app.to_ascii_uppercase();
+        let first_row = memory.rows.last().map_or(0, |row| row.address + 1);
+        memory.rows.extend(
+            bytes
+                .chunks(16)
+                .enumerate()
+                .map(|(index, bytes)| MemoryRow {
+                    address: first_row + index as u32,
+                    name: format!("Application {app} · File {id} · 0x{:04X}", index * 16),
+                    bytes: bytes.to_vec(),
+                    sector: None,
+                    role: RowRole::Data,
+                }),
+        );
+        files
+            .entry((app, id))
+            .or_insert(CapturedFile { first_row, bytes });
     }
-    Ok(None)
+    // The two NFC Forum mappings use different DESFire application and file IDs.
+    for (app, cc_file, fixed_ndef_file) in [("010000", 1, Some(2)), ("10EEEE", 3, None)] {
+        let Some(cc) = files.get(&(app.to_owned(), cc_file)) else {
+            if files.keys().any(|(id, _)| id == app) {
+                return Some(unavailable());
+            }
+            continue;
+        };
+        let result = type4_container(&cc.bytes).and_then(|(file_id, capacity, length_size)| {
+            let data = files.get(&(app.to_owned(), fixed_ndef_file.unwrap_or(file_id)))?;
+            type4_message(&data.bytes, capacity, length_size, data.first_row)
+        });
+        return Some(result.unwrap_or_else(unavailable));
+    }
+    None
 }
 
 fn type4_container(cc: &[Option<u8>]) -> Option<(u8, usize, usize)> {

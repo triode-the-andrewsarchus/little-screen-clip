@@ -33,9 +33,11 @@ impl RecordData {
 
 mod compose;
 mod layouts;
+mod type2_edit;
 pub use compose::encode;
 pub(super) use layouts::read_flipper_layout;
 pub use layouts::{inspect, type2_records};
+pub use type2_edit::update_type2_image;
 
 fn read_tlvs(data: &[Option<u8>], source: impl Fn(usize) -> u32) -> Records {
     let mut records = Records::default();
@@ -138,6 +140,9 @@ pub(super) fn message(bytes: &[u8], source: impl Fn(usize) -> u32) -> Option<Rec
 }
 
 fn parse(bytes: &[u8], depth: usize, source: impl Fn(usize) -> u32) -> Option<Vec<Record>> {
+    if bytes == [0xd0, 0, 0] {
+        return Some(Vec::new());
+    }
     let mut remaining = bytes;
     let mut records = Vec::new();
     for index in 0..MAX_RECORDS {
@@ -216,18 +221,25 @@ fn describe(tnf: u8, kind: &[u8], payload: &[u8], depth: usize) -> (String, Stri
             "Text".into(),
             text_record(payload).unwrap_or_else(|| "Invalid text record".into()),
         ),
-        (1, b"Sp") if depth < 3 => {
-            let lines = parse(payload, depth + 1, |_| 0).map(|records| {
-                records
-                    .into_iter()
-                    .map(|record| record.value)
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            });
-            (
-                "Smart poster".into(),
-                lines.unwrap_or_else(|| "Invalid nested message".into()),
-            )
+        (1, b"Sp") if depth < 3 => ("Smart poster".into(), nested_message(payload, depth)),
+        (1, b"Hr" | b"Hs") if depth < 3 => {
+            let title = if kind == b"Hr" {
+                "Handover request"
+            } else {
+                "Handover select"
+            };
+            let value = payload.split_first().map_or_else(
+                || "Missing handover version".into(),
+                |(&version, nested)| {
+                    format!(
+                        "{}.{:x}\n{}",
+                        version >> 4,
+                        version & 15,
+                        nested_message(nested, depth)
+                    )
+                },
+            );
+            (title.into(), value)
         }
         (2, _)
             if matches!(
@@ -257,6 +269,19 @@ fn describe(tnf: u8, kind: &[u8], payload: &[u8], depth: usize) -> (String, Stri
             format!("{} payload bytes", payload.len()),
         ),
     }
+}
+
+fn nested_message(payload: &[u8], depth: usize) -> String {
+    parse(payload, depth + 1, |_| 0).map_or_else(
+        || "Invalid nested message".into(),
+        |records| {
+            records
+                .into_iter()
+                .map(|record| record.value)
+                .collect::<Vec<_>>()
+                .join("\n")
+        },
+    )
 }
 
 fn text_record(payload: &[u8]) -> Option<String> {
@@ -359,27 +384,54 @@ fn uri_title(value: &str) -> &'static str {
 }
 
 fn wifi_summary(payload: &[u8]) -> String {
-    fn ssid(mut bytes: &[u8], nested: bool) -> Option<String> {
+    fn attribute(mut bytes: &[u8], tag: u16) -> Option<&[u8]> {
         while !bytes.is_empty() {
-            let tag = u16::from_be_bytes(take(&mut bytes, 2)?.try_into().ok()?);
+            let id = u16::from_be_bytes(take(&mut bytes, 2)?.try_into().ok()?);
             let count = u16::from_be_bytes(take(&mut bytes, 2)?.try_into().ok()?);
             let value = take(&mut bytes, usize::from(count))?;
-            match tag {
-                0x1045 => return Some(String::from_utf8_lossy(value).into_owned()),
-                0x100e if !nested => {
-                    if let Some(value) = ssid(value, true) {
-                        return Some(value);
-                    }
-                }
-                _ => {}
+            if id == tag {
+                return Some(value);
             }
         }
         None
     }
-    ssid(payload, false).map_or_else(
-        || format!("{} bytes", payload.len()),
-        |name| format!("SSID · {name}"),
-    )
+    let credential = attribute(payload, 0x100e).unwrap_or(payload);
+    let Some(ssid) = attribute(credential, 0x1045) else {
+        return format!("{} bytes", payload.len());
+    };
+    let mut summary = format!("SSID · {}", String::from_utf8_lossy(ssid));
+    let word = |id| {
+        Some(u16::from_be_bytes(
+            attribute(credential, id)?.try_into().ok()?,
+        ))
+    };
+    let authentication = match word(0x1003) {
+        Some(0x0001) => Some("Open"),
+        Some(0x0002) => Some("WPA Personal"),
+        Some(0x0004) => Some("Shared key"),
+        Some(0x0008) => Some("WPA Enterprise"),
+        Some(0x0010) => Some("WPA2 Enterprise"),
+        Some(0x0020) => Some("WPA2 Personal"),
+        Some(0x0022) => Some("WPA/WPA2 Personal"),
+        _ => None,
+    };
+    let cipher = match word(0x100f) {
+        Some(1) => Some("None"),
+        Some(2) => Some("WEP"),
+        Some(4) => Some("TKIP"),
+        Some(8) => Some("AES"),
+        Some(12) => Some("TKIP/AES"),
+        _ => None,
+    };
+    for (label, value) in [("Authentication", authentication), ("Cipher", cipher)] {
+        if let Some(value) = value {
+            summary.push_str(&format!("\n{label} · {value}"));
+        }
+    }
+    if let Some(key) = attribute(credential, 0x1027).filter(|key| !key.is_empty()) {
+        summary.push_str(&format!("\nNetwork key · {}", String::from_utf8_lossy(key)));
+    }
+    summary
 }
 
 fn bluetooth_summary(mut payload: &[u8], low_energy: bool) -> Option<String> {

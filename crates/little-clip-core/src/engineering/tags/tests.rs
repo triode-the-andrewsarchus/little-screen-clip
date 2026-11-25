@@ -266,7 +266,11 @@ fn desfire_ndef_needs_its_capability_container_and_visitable_file_bytes() {
             records.entries[0].address,
             records.entries[0].value.as_str()
         ),
-        (0, "https://example.org")
+        (1, "https://example.org")
     );
-    assert!(memory.rows[0].name.starts_with("File 2"));
+    assert!(memory.rows[1].name.contains("File 2"));
+    let damaged = source.replace("File 1: 00 0F", "File 1: malformed");
+    let memory = ndef_memory("damaged-desfire.nfc", damaged.as_bytes());
+    assert!(ndef::inspect(&memory).unwrap().partial);
+    assert!(memory.rows[0].name.contains("File 2"));
 }

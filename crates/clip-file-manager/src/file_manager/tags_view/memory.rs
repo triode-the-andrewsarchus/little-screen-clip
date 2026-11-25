@@ -1,7 +1,8 @@
-use super::hex;
+use super::{Source, hex, ndef_editor::Editor};
 use crate::ui_appearance::WorkbenchColors;
 use egui::{Align, Key, Layout, Modifiers, ScrollArea, Ui, vec2};
 use little_clip_core::engineering::tags::{Format, Memory, MemoryRow, RowRole, ndef};
+use std::sync::Arc;
 
 pub(super) struct View {
     memory: Memory,
@@ -13,6 +14,8 @@ pub(super) struct View {
     reveal_field: bool,
     ndef: Option<ndef::Records>,
     show_records: bool,
+    editor: Option<Editor>,
+    type2: bool,
 }
 
 impl View {
@@ -23,6 +26,12 @@ impl View {
         let show_records = ndef
             .as_ref()
             .is_some_and(|records| !records.entries.is_empty());
+        let editor = ndef.as_ref().map(Editor::new);
+        let type2 = memory.format == Format::FlipperNfc
+            && memory
+                .rows
+                .iter()
+                .any(|row| row.address == 3 && row.name == "Page 3");
         Self {
             memory,
             coverage,
@@ -33,6 +42,8 @@ impl View {
             reveal_field: false,
             ndef,
             show_records,
+            editor,
+            type2,
         }
     }
 
@@ -47,21 +58,48 @@ impl View {
         self.byte = None;
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, colors: WorkbenchColors) {
+    pub fn dirty(&self) -> bool {
+        self.editor.as_ref().is_some_and(Editor::dirty)
+    }
+
+    pub fn writes_pending(&self) -> bool {
+        self.editor.as_ref().is_some_and(Editor::busy)
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, source: &Arc<Source>) {
         self.title(ui, colors);
-        if self.ndef.is_some() {
-            ui.horizontal(|ui| {
+        if let Some(editor) = self.editor.as_mut() {
+            editor.poll();
+            ui.horizontal_wrapped(|ui| {
                 for (label, records) in [("NDEF records", true), ("Memory", false)] {
                     if ui
-                        .add(egui::Button::new(label).selected(self.show_records == records))
+                        .add(
+                            egui::Button::new(label)
+                                .selected(self.show_records == records && !editor.open),
+                        )
                         .clicked()
                     {
                         self.show_records = records;
+                        editor.open = false;
                     }
+                }
+                if ui
+                    .add(egui::Button::new("Edit NDEF message").selected(editor.open))
+                    .clicked()
+                {
+                    self.show_records = true;
+                    editor.open = true;
                 }
             });
         }
         ui.separator();
+        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.open) {
+            if self.ndef.as_ref().is_some_and(|records| records.partial) {
+                ui.weak("Only records read from the partial capture are included.");
+            }
+            editor.ui(ui, source, self.type2);
+            return;
+        }
         if self.show_records {
             self.records(ui);
             return;
@@ -102,6 +140,8 @@ impl View {
             .show(ui, |ui| {
                 if records.partial {
                     ui.weak("Some NDEF data is unread or incomplete");
+                } else if records.entries.is_empty() {
+                    ui.weak("No NDEF records");
                 }
                 for record in &records.entries {
                     ui.horizontal_wrapped(|ui| {

@@ -48,6 +48,7 @@ impl Viewers {
             Some(ViewerSession::Geography(state)) => state.writes_pending(),
             Some(ViewerSession::VcvPatch(state)) => state.panel_job_pending(),
             Some(ViewerSession::Signals(state)) => state.session_write_pending(),
+            Some(ViewerSession::Tags(state)) => state.writes_pending(),
             _ => false,
         }
     }
@@ -66,6 +67,7 @@ impl Viewers {
             Some(ViewerSession::Audio(state)) => self.pad_audio || state.has_session_edits(),
             Some(ViewerSession::Text(state)) => state.dirty(),
             Some(ViewerSession::Signals(state)) => state.session_dirty(),
+            Some(ViewerSession::Tags(state)) => state.dirty(),
             _ => false,
         }
     }

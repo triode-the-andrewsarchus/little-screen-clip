@@ -729,9 +729,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.icf` — Icom configuration records. Channel decoding for IC-R8600, ID-31 and supported ID-51 MapRev1 models. Other identified models expose addressed records.
   - [ ] Sub-GHz, NFC, infrared, and access tokens
     - [x] Identified `.sub` — Flipper Zero Sub-GHz frequency, preset, raw pulse timing and decoded record inspection.
-    - [x] `.nfc`, `.rfid` — Flipper Zero NFC and LF RFID metadata and saved data.
+    - [x] `.nfc`, `.ndef`, `.rfid` — Flipper Zero NFC and LF RFID metadata and saved data. Decode saved NDEF, follow records to source bytes, edit and export a binary NDEF message, or save an edited copy of a compatible Flipper Type 2 image.
     - [x] `.trace`, `.pm3` — positively identified Proxmark frame traces and GraphBuffer waveforms.
-    - [x] `.mfd`, identified `.eml` — supported MIFARE memory layouts and Proxmark hex dumps in a read-only block viewer.
+    - [x] `.mfd`, identified `.eml` — supported MIFARE memory layouts and Proxmark hex dumps with block inspection and NDEF decoding where the dump contains a recognized NDEF mapping.
     - [x] `.ir` — Flipper Zero infrared libraries, protocol fields and raw pulse timing.
     - [x] `.ibtn` — Flipper Zero iButton saved data with ROM CRC checks where applicable.
   - [ ] CAN bus logs (SavvyCAN-compatible families; CSV deliberately omitted because it is already listed under spreadsheets)

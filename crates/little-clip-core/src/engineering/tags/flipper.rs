@@ -136,7 +136,7 @@ impl<'a> Fields<'a> {
             "Password Read",
             "Password Write",
         ]);
-        self.memory.ndef = ndef::read_flipper_layout(&mut self.memory, &self.entries)?;
+        self.memory.ndef = ndef::read_flipper_layout(&mut self.memory, &self.entries);
         Ok(self.memory)
     }
 
