@@ -144,7 +144,7 @@ impl SpiceNetlistDocument {
 
     pub fn summary_line(&self) -> String {
         format!(
-            "SPICE {} · {} components · {} nodes · {} subckts · {} analyses",
+            "SPICE {} · {} top-level elements · {} nodes · {} subckts · {} analyses",
             self.title,
             self.component_count,
             self.node_count,
@@ -163,7 +163,7 @@ impl SpiceNetlistDocument {
             format: super::EdaFormat::SpiceNetlist,
             headline: format!("SPICE Netlist · {}", self.title),
             specs: format!(
-                "{} components · {} nodes · {} subcircuits · {an}",
+                "{} top-level elements · {} nodes · {} subcircuits · {an}",
                 self.component_count,
                 self.node_count,
                 self.subcircuits.len()

@@ -16,12 +16,10 @@ impl Viewers {
     pub(in crate::file_manager) fn menu_controls(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let ready = self.file_controls_ready() && !self.audio_return_saving;
         // The menu is laid out from the right edge inward.
-        if let Some(collection) = &mut self.gallery {
-            let active = match &self.session {
-                Some(ViewerSession::Image(state)) => Some(state.as_ref()),
-                _ => None,
-            };
-            collection.export_controls(ui, active, ready && self.loading.is_none(), palette);
+        if let (Some(collection), Some(ViewerSession::Image(active))) =
+            (&mut self.gallery, &self.session)
+        {
+            collection.export_controls(ui, Some(active), ready && self.loading.is_none(), palette);
         }
         if ui
             .add_enabled(
@@ -178,6 +176,7 @@ impl Viewers {
             photo: self
                 .gallery
                 .as_ref()
+                .filter(|_| matches!(self.session, Some(ViewerSession::Image(_))))
                 .map(|collection| collection.footer(can_rename)),
         };
         if archive_label.is_some() {

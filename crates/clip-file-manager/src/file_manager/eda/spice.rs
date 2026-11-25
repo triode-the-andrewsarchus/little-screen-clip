@@ -14,8 +14,8 @@ use little_clip_core::eda::spice::{
 pub(super) fn render_netlist_details(ui: &mut Ui, net: &SpiceNetlistDocument) {
     ui.strong(&net.title);
     ui.label(format!(
-        "Nodes: {} · Components: {}",
-        net.node_count, net.component_count
+        "{} top-level elements · {} nodes",
+        net.component_count, net.node_count
     ));
     ui.label(format!(
         "Subcircuits: {} · Models: {}",
@@ -27,10 +27,12 @@ pub(super) fn render_netlist_details(ui: &mut Ui, net: &SpiceNetlistDocument) {
         ui.separator();
         ui.strong("Components by type");
         for (category, count) in &net.category_counts {
+            let label = ui.label(format!("{category}  {count}"));
             ui.add(
                 egui::ProgressBar::new(*count as f32 / net.component_count.max(1) as f32)
-                    .text(format!("{category}  {count}")),
-            );
+                    .desired_height(4.0),
+            )
+            .labelled_by(label.id);
         }
     }
     if !net.analyses.is_empty() {
@@ -123,7 +125,8 @@ pub(super) fn render_connectivity(
     TableBuilder::new(ui)
         .id_salt("netlist connectivity")
         .striped(true)
-        .columns(Column::auto().clip(true), 2)
+        .column(Column::auto().clip(true))
+        .column(Column::auto().at_least(125.0).clip(true))
         .column(Column::remainder().clip(true))
         .header(height, |mut row| {
             for title in ["Element", "Type", "Nodes in card order"] {
