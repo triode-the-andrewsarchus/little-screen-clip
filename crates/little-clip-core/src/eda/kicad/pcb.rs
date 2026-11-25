@@ -755,22 +755,28 @@ fn record_via(node: &SExp, acc: &mut PcbAccum) {
 
 fn record_zone(node: &SExp, acc: &mut PcbAccum) {
     acc.zone_count += 1;
-    for fp in node.children_named("filled_polygon").take(8) {
-        if let Some(pts_node) = fp.get("pts") {
-            let pts: Vec<[f64; 2]> = pts_node
-                .children_named("xy")
-                .filter_map(|p| Some([p.float_at(0)?, p.float_at(1)?]))
-                .collect();
-            if pts.len() >= 3 {
-                acc.push_prim(PcbPrim::Polygon {
-                    layer: PcbLayerBucket::Zones,
-                    points: pts,
-                    fill: true,
-                    stroke: 0.0,
-                });
-            }
-        }
+    for primitive in node
+        .children_named("filled_polygon")
+        .take(8)
+        .filter_map(filled_zone_primitive)
+    {
+        acc.push_prim(primitive);
     }
+}
+
+fn filled_zone_primitive(node: &SExp) -> Option<PcbPrim> {
+    let points: Option<Vec<_>> = node
+        .get("pts")?
+        .children_named("xy")
+        .map(|p| Some([p.float_at(0)?, p.float_at(1)?]))
+        .collect();
+    let points = points?;
+    (points.len() >= 3).then_some(PcbPrim::Polygon {
+        layer: PcbLayerBucket::Zones,
+        points,
+        fill: true,
+        stroke: 0.0,
+    })
 }
 
 fn record_footprint(node: &SExp, acc: &mut PcbAccum) {
@@ -1536,13 +1542,18 @@ pub(in crate::eda) fn comparison_drawing(
         return Err("Expected a KiCad board".into());
     }
     let mut net_names = BoardNetNames::new(&root);
-    let has_inner_copper = collect_pcb_layers(&root)
-        .iter()
-        .filter(|layer| layer.name.ends_with(".Cu"))
-        .count()
-        > 2;
+    let layers = collect_pcb_layers(&root);
+    let copper_stack: Vec<&str> = std::iter::once("F.Cu")
+        .chain(
+            layers
+                .iter()
+                .map(|layer| layer.name.as_str())
+                .filter(|name| name.ends_with(".Cu") && !matches!(*name, "F.Cu" | "B.Cu")),
+        )
+        .chain(std::iter::once("B.Cu"))
+        .collect();
     let mut drawing = Drawing::default();
-    drawing.warnings.push("Board view covers tracks, vias, pads, footprints and board edges with assigned nets · zone fills, custom pad stacks, silkscreen and copper contacts are outside coverage".into());
+    drawing.warnings.push("Decoded board layers · padstack details, pad-generated mask and paste, board text and copper contacts are outside coverage".into());
     let mut incomplete = false;
 
     for (index, node) in root.children.iter().enumerate() {
@@ -1553,7 +1564,7 @@ pub(in crate::eda) fn comparison_drawing(
         match tag {
             "segment" | "arc" | "via" => {
                 if let Some(record) =
-                    compare_copper(node, tag, net_names.resolve(node), has_inner_copper)
+                    compare_copper(node, tag, net_names.resolve(node), &copper_stack)
                 {
                     drawing.push(record)?;
                 } else {
@@ -1561,23 +1572,27 @@ pub(in crate::eda) fn comparison_drawing(
                 }
             }
             "footprint" | "module" => {
-                incomplete |= compare_footprint(
-                    node,
-                    has_inner_copper,
-                    &mut net_names,
-                    &mut drawing,
-                    cancel,
-                )?;
+                incomplete |=
+                    compare_footprint(node, &copper_stack, &mut net_names, &mut drawing, cancel)?;
             }
-            _ if tag.starts_with("gr_") && node.child_str("layer") == Some("Edge.Cuts") => {
-                let mut prims = Vec::new();
-                collect_graphic_node(node, tag, [0.0; 3], &mut prims);
-                if !prims.is_empty() {
-                    drawing.push(Record::new(
-                        "Board outline".into(),
-                        "outline",
-                        prims.into_iter().map(Geometry::Board).collect(),
-                    ))?;
+            _ if tag.starts_with("gr_") => {
+                if let Some(record) = compare_board_graphic(node, tag, [0.0; 3], None) {
+                    drawing.push(record)?;
+                }
+            }
+            "zone" => {
+                for polygon in node.children_named("filled_polygon") {
+                    if let (Some(layer), Some(primitive)) =
+                        (polygon.child_str("layer"), filled_zone_primitive(polygon))
+                    {
+                        drawing.push(Record::new(
+                            format!("Stored zone fill · {layer}"),
+                            ("zone fill", layer, net_names.resolve(node)),
+                            vec![Geometry::Board(primitive, vec![layer.into()])],
+                        ))?;
+                    } else {
+                        incomplete = true;
+                    }
                 }
             }
             _ => {}
@@ -1655,11 +1670,11 @@ fn compare_copper(
     node: &SExp,
     tag: &str,
     net: String,
-    has_inner_copper: bool,
+    copper_stack: &[&str],
 ) -> Option<crate::eda::source_compare::Record> {
-    use crate::eda::source_compare::{Geometry, Record};
+    use crate::eda::source_compare::Record;
     let mut acc = PcbAccum {
-        has_inner_copper,
+        has_inner_copper: copper_stack.len() > 2,
         ..Default::default()
     };
     match tag {
@@ -1670,7 +1685,22 @@ fn compare_copper(
     if acc.primitives.is_empty() {
         return None;
     }
-    let layers = object_layers(node);
+    let mut layers = object_layers(node);
+    if tag == "via" {
+        if layers.is_empty() {
+            layers = vec!["F.Cu", "B.Cu"];
+        }
+        if let [a, b] = layers.as_slice()
+            && let (Some(first), Some(last)) = (
+                copper_stack.iter().position(|layer| layer == a),
+                copper_stack.iter().position(|layer| layer == b),
+            )
+        {
+            layers = copper_stack[first.min(last)..=first.max(last)].to_vec();
+        }
+    } else if layers.is_empty() {
+        layers.push("F.Cu");
+    }
     let label = if tag == "via" { "Via" } else { "Track" };
     Some(Record::new(
         format!("{label} · {} · {}", layers.join(", "), net_label(&net)),
@@ -1682,13 +1712,13 @@ fn compare_copper(
             node.child_f64("size"),
             node.child_f64("drill"),
         ),
-        acc.primitives.into_iter().map(Geometry::Board).collect(),
+        compare_primitives(acc.primitives, &layers, copper_stack),
     ))
 }
 
 fn compare_footprint(
     node: &SExp,
-    has_inner_copper: bool,
+    copper_stack: &[&str],
     net_names: &mut BoardNetNames<'_>,
     drawing: &mut crate::eda::source_compare::Drawing,
     cancel: &AtomicBool,
@@ -1699,7 +1729,8 @@ fn compare_footprint(
     let (x, y, angle) = node.at().unwrap_or_default();
     let layer = node.child_str("layer").unwrap_or("");
     let lib = node.string_at(0).unwrap_or("");
-    let mark = eda_view::vector::Prim::Circle {
+    let mark = PcbPrim::Circle {
+        layer: PcbLayerBucket::FabAndCourtyard,
         center: [x, y],
         radius: 0.45,
         fill: false,
@@ -1715,30 +1746,48 @@ fn compare_footprint(
             layer,
             angle.rem_euclid(360.0),
         ),
-        vec![Geometry::Scene(mark)],
+        vec![Geometry::Board(mark, vec!["Footprint anchors".into()])],
     ))?;
+    for graphic in &node.children {
+        let tag = graphic.tag().unwrap_or_default();
+        if tag.starts_with("fp_")
+            && let Some(record) =
+                compare_board_graphic(graphic, tag, [x, y, angle], Some(&reference))
+        {
+            drawing.push(record)?;
+        }
+    }
     for (pad_index, pad) in node.children_named("pad").enumerate() {
         if pad_index.is_multiple_of(128) {
             check_cancelled(cancel, "Board comparison cancelled")?;
         }
         let mut prims = Vec::new();
-        let Some(info) = collect_pad(pad, [x, y, angle], has_inner_copper, &mut prims) else {
+        let Some(info) = collect_pad(pad, [x, y, angle], copper_stack.len() > 2, &mut prims) else {
             incomplete = true;
             continue;
         };
         let layers = object_layers(pad);
+        let drawn_layers = if layers.is_empty() {
+            &["F.Cu"][..]
+        } else {
+            &layers
+        };
         let net = net_names.resolve(pad);
         let rotation = pad.at().map(|(_, _, a)| a.rem_euclid(360.0));
         let label = format!("Pad {reference}.{} · {}", info.number, net_label(&net));
         let geometry = if prims.is_empty() {
-            vec![Geometry::Scene(eda_view::vector::Prim::Circle {
-                center: info.pos_mm,
-                radius: 0.22,
-                fill: true,
-                stroke: 0.0,
-            })]
+            vec![Geometry::Board(
+                PcbPrim::Circle {
+                    layer: PcbLayerBucket::FabAndCourtyard,
+                    center: info.pos_mm,
+                    radius: 0.22,
+                    fill: true,
+                    stroke: 0.0,
+                },
+                vec!["Footprint anchors".into()],
+            )]
         } else {
-            prims.into_iter().map(Geometry::Board).collect()
+            compare_primitives(prims, drawn_layers, copper_stack)
         };
         drawing.push(Record::new(
             label,
@@ -1758,4 +1807,64 @@ fn compare_footprint(
         ))?;
     }
     Ok(incomplete)
+}
+
+fn compare_board_graphic(
+    node: &SExp,
+    tag: &str,
+    transform: [f64; 3],
+    reference: Option<&str>,
+) -> Option<crate::eda::source_compare::Record> {
+    use crate::eda::source_compare::{Geometry, Record};
+    let layer = node.child_str("layer")?;
+    let mut prims = Vec::new();
+    collect_graphic_node(node, tag, transform, &mut prims);
+    (!prims.is_empty()).then(|| {
+        let owner = reference.unwrap_or("Board");
+        Record::new(
+            format!("{owner} graphic · {layer}"),
+            (tag, layer, reference),
+            prims
+                .into_iter()
+                .map(|prim| Geometry::Board(prim, vec![layer.into()]))
+                .collect(),
+        )
+    })
+}
+
+fn compare_primitives(
+    primitives: Vec<PcbPrim>,
+    layer_tokens: &[&str],
+    stack: &[&str],
+) -> Vec<crate::eda::source_compare::Geometry> {
+    use crate::eda::source_compare::Geometry;
+    primitives
+        .into_iter()
+        .filter_map(|primitive| {
+            let bucket = primitive.layer();
+            let layers = if bucket == PcbLayerBucket::Drills {
+                vec![bucket.label().into()]
+            } else {
+                stack
+                    .iter()
+                    .copied()
+                    .chain(
+                        layer_tokens
+                            .iter()
+                            .copied()
+                            .filter(|layer| !stack.contains(layer)),
+                    )
+                    .filter(|&layer| {
+                        PcbLayerBucket::from_layer_name(layer) == bucket
+                            && (layer_tokens.contains(&layer)
+                                || (layer.ends_with(".Cu") && layer_tokens.contains(&"*.Cu"))
+                                || (matches!(layer, "F.Cu" | "B.Cu")
+                                    && layer_tokens.contains(&"F&B.Cu")))
+                    })
+                    .map(Into::into)
+                    .collect::<Vec<_>>()
+            };
+            (!layers.is_empty()).then_some(Geometry::Board(primitive, layers))
+        })
+        .collect()
 }

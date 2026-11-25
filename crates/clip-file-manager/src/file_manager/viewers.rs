@@ -1476,14 +1476,27 @@ mod tests {
 
     #[test]
     fn files_compare_opens_kicad_board_tracks() {
+        use egui_kittest::kittest::Queryable;
         let folder = tempfile::tempdir().unwrap();
         let paths = ["before.kicad_pcb", "after.kicad_pcb"].map(|name| folder.path().join(name));
         for (path, width) in paths.iter().zip([0.25, 0.30]) {
-            std::fs::write(path, format!(
-                "(kicad_pcb (version 20240108) (segment (start 0 0) (end 10 0) (width {width}) (layer \"F.Cu\") (net 0)))"
-            )).unwrap();
+            std::fs::write(
+                path,
+                format!(
+                    r#"(kicad_pcb (version 20240108)
+                (segment (start 0 0) (end 10 0) (width {width}) (layer "F.Cu") (net 0))
+                (segment (start 0 5) (end 10 5) (width 0.25) (layer "B.Cu") (net 0)))"#
+                ),
+            )
+            .unwrap();
         }
-        files_comparison(paths.into(), "Changed source objects");
+        let mut harness = files_comparison(paths.into(), "Added 1 objects");
+        assert!(harness.query_by_label("Layers · A and B").is_some());
+        assert!(harness.query_by_label("B.Cu").is_some());
+        harness.get_by_label("F.Cu").click();
+        wait_for_files(&mut harness, "Added 0 objects");
+        harness.get_by_label("Show all").click();
+        wait_for_files(&mut harness, "Added 1 objects");
     }
 
     #[test]

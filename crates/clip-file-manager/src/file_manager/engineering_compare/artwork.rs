@@ -16,6 +16,7 @@ use little_clip_core::{
     },
 };
 use std::{
+    collections::BTreeSet,
     sync::{Arc, LazyLock},
     task::Poll,
 };
@@ -41,10 +42,13 @@ pub(super) struct View {
     pan: Vec2,
     pending: RasterTask<OverviewKey, Prepared>,
     display: Option<(OverviewKey, Result<Display, String>)>,
-    detail: Detail,
+    detail: RasterCache<RasterRegion>,
+    hidden_layers: HiddenLayers,
+    layer_overview: RasterCache<HiddenLayers>,
 }
 
 type OverviewKey = ([usize; 2], u16);
+type HiddenLayers = BTreeSet<Arc<str>>;
 
 enum Comparison {
     Fabrication(ArtworkComparison),
@@ -62,18 +66,19 @@ impl Comparison {
     fn overview(&self, cancel: &std::sync::atomic::AtomicBool) -> Result<ArtworkRaster, String> {
         match self {
             Self::Fabrication(result) => result.render_overview(cancel),
-            Self::Source(result) => result.render_overview(cancel),
+            Self::Source(result) => result.render_overview(&HiddenLayers::new(), cancel),
         }
     }
 
     fn detail(
         &self,
         region: RasterRegion,
+        hidden: &HiddenLayers,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<ArtworkRaster, String> {
         match self {
             Self::Fabrication(result) => result.render_region(region, cancel),
-            Self::Source(result) => result.render_region(region, cancel),
+            Self::Source(result) => result.render_region(region, hidden, cancel),
         }
     }
 }
@@ -95,11 +100,20 @@ struct Textures {
     pitch: f64,
 }
 
-#[derive(Default)]
-struct Detail {
-    pending: RasterTask<RasterRegion, ArtworkRaster>,
-    display: Option<(RasterRegion, Textures)>,
-    failed: Option<(RasterRegion, String)>,
+struct RasterCache<K> {
+    pending: RasterTask<K, ArtworkRaster>,
+    display: Option<(K, Textures)>,
+    failed: Option<(K, String)>,
+}
+
+impl<K> Default for RasterCache<K> {
+    fn default() -> Self {
+        Self {
+            pending: None,
+            display: None,
+            failed: None,
+        }
+    }
 }
 
 impl View {
@@ -114,6 +128,7 @@ impl View {
     pub(super) fn cancel_pending(&mut self) {
         self.pending = None;
         self.detail.pending = None;
+        self.layer_overview.pending = None;
     }
 
     pub(super) fn ui(
@@ -153,7 +168,43 @@ impl View {
                 return;
             }
         };
-        let focus = display.describe(ui, unit);
+        if let Comparison::Source(result) = display.comparison.as_ref()
+            && !result.board_layers.is_empty()
+            && egui::Panel::left("pcb_compare_layers")
+                .default_size(162.0)
+                .show(ui, |ui| board_layers(ui, result, &mut self.hidden_layers))
+                .inner
+        {
+            self.detail = RasterCache::default();
+        }
+        let overview = if self.hidden_layers.is_empty() {
+            self.layer_overview = RasterCache::default();
+            &display.overview
+        } else {
+            let comparison = Arc::clone(&display.comparison);
+            self.layer_overview.update(
+                ui.ctx(),
+                self.hidden_layers.clone(),
+                move |hidden, cancel| match comparison.as_ref() {
+                    Comparison::Source(result) => result.render_overview(&hidden, cancel),
+                    _ => comparison.overview(cancel),
+                },
+            );
+            if let Some((_, error)) = &self.layer_overview.failed {
+                ui.label(error);
+                return;
+            }
+            let Some((key, textures)) = &self.layer_overview.display else {
+                ui.label("Rendering selected layers…");
+                return;
+            };
+            if *key != self.hidden_layers {
+                ui.label("Rendering selected layers…");
+                return;
+            }
+            textures
+        };
+        let focus = display.describe(ui, unit, &self.hidden_layers);
         let (bounds, y_down) = display.comparison.frame();
         let (rect, response) = ui.allocate_exact_size(
             vec2(
@@ -171,10 +222,10 @@ impl View {
             &mut self.pan,
         );
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        let size = display.overview.images[0].size_vec2();
+        let size = overview.images[0].size_vec2();
         let fit = eda::eda_fit_rect(rect).size() / size;
         let scale = fit.x.min(fit.y) * self.zoom;
-        let texture_size = display.overview.images[0].size().map(|n| n as u32);
+        let texture_size = overview.images[0].size().map(|n| n as u32);
         let mut drawn = Rect::from_center_size(rect.center() + self.pan, size * scale);
         if let Some(point) = focus
             && let Some(mapping) = eda::RasterMapping::new(drawn, texture_size, bounds, y_down)
@@ -189,7 +240,7 @@ impl View {
             only_changes: self.only_changes,
         };
         painter.rect_filled(rect, 0.0, background());
-        canvas.paint(&painter, drawn, &display.overview);
+        canvas.paint(&painter, drawn, overview);
         let Some(mapping) = eda::RasterMapping::new(drawn, texture_size, bounds, y_down) else {
             return;
         };
@@ -201,7 +252,11 @@ impl View {
             .flatten();
         let mut detail_text = String::new();
         if let Some(region) = wanted {
-            self.detail.update(ui.ctx(), region, &display.comparison);
+            let comparison = Arc::clone(&display.comparison);
+            let hidden = self.hidden_layers.clone();
+            self.detail.update(ui.ctx(), region, move |region, cancel| {
+                comparison.detail(region, &hidden, cancel)
+            });
             if let Some((region, textures)) = &self.detail.display {
                 let detail_rect = mapping.region_rect(*region);
                 let clip = detail_rect.intersect(local);
@@ -222,7 +277,7 @@ impl View {
                 });
             }
         } else {
-            self.detail = Detail::default();
+            self.detail = RasterCache::default();
         }
         eda::paint_crosshair(&painter, rect, mapping.screen([0.0, 0.0]));
         if !detail_text.is_empty() {
@@ -293,7 +348,9 @@ impl View {
             return;
         }
         self.display = None;
-        self.detail = Detail::default();
+        self.hidden_layers.clear();
+        self.layer_overview = RasterCache::default();
+        self.detail = RasterCache::default();
         match poll_current(ctx, &mut self.pending, &wanted) {
             Poll::Pending => return,
             Poll::Ready(Some(result)) => {
@@ -369,8 +426,15 @@ impl Textures {
     }
 }
 
-impl Detail {
-    fn update(&mut self, ctx: &egui::Context, wanted: RasterRegion, comparison: &Arc<Comparison>) {
+impl<K: Clone + PartialEq + Send + 'static> RasterCache<K> {
+    fn update(
+        &mut self,
+        ctx: &egui::Context,
+        wanted: K,
+        render: impl FnOnce(K, &std::sync::atomic::AtomicBool) -> Result<ArtworkRaster, String>
+        + Send
+        + 'static,
+    ) {
         if self
             .display
             .as_ref()
@@ -400,11 +464,10 @@ impl Detail {
             }
             Poll::Ready(None) => {}
         }
-        let comparison = Arc::clone(comparison);
         self.pending = Some((
-            wanted,
+            wanted.clone(),
             Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
-                comparison.detail(wanted, cancel)
+                render(wanted, cancel)
             }),
         ));
         ctx.request_repaint_after(REPAINT_INTERVAL);
@@ -457,7 +520,7 @@ impl Canvas {
 }
 
 impl Display {
-    fn describe(&self, ui: &mut Ui, unit: &str) -> Option<[f64; 2]> {
+    fn describe(&self, ui: &mut Ui, unit: &str, hidden: &HiddenLayers) -> Option<[f64; 2]> {
         let mut focus = None;
         ui.horizontal_wrapped(|ui| {
             let [a, b] = &self.roles;
@@ -471,10 +534,23 @@ impl Display {
                     }
                     (area(result.added_mm2), area(result.removed_mm2))
                 }
-                Comparison::Source(result) => (
-                    format!("{} objects", result.counts[1]),
-                    format!("{} objects", result.counts[0]),
-                ),
+                Comparison::Source(result) => {
+                    let counts = if hidden.is_empty() {
+                        result.counts
+                    } else {
+                        let mut counts = [0, 0];
+                        for change in &result.changes {
+                            if change_visible(change, hidden) {
+                                counts[change.side] += 1;
+                            }
+                        }
+                        counts
+                    };
+                    (
+                        format!("{} objects", counts[1]),
+                        format!("{} objects", counts[0]),
+                    )
+                }
             };
             ui.colored_label(Color32::from_rgb(92, 220, 247), format!("Added {added}"));
             ui.colored_label(
@@ -484,7 +560,7 @@ impl Display {
             ui.label(format!("Overview {:.4} {unit}/px", self.overview.pitch));
         });
         if let Comparison::Source(result) = self.comparison.as_ref() {
-            source_changes(ui, result, &mut focus);
+            source_changes(ui, result, &mut focus, hidden);
         }
         focus
     }
@@ -540,7 +616,53 @@ mod tests {
     }
 }
 
-fn source_changes(ui: &mut Ui, result: &SourceComparison, focus: &mut Option<[f64; 2]>) {
+fn board_layers(ui: &mut Ui, result: &SourceComparison, hidden: &mut HiddenLayers) -> bool {
+    ui.strong("Layers · A and B");
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        if ui.small_button("Show all").clicked() {
+            changed = !hidden.is_empty();
+            hidden.clear();
+        }
+        if ui.small_button("Hide all").clicked() {
+            changed = hidden.len() != result.board_layers.len();
+            hidden.extend(result.board_layers.keys().cloned());
+        }
+    });
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for (layer, [r, g, b, _]) in &result.board_layers {
+            let mut visible = !hidden.contains(layer);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(rect, 2.0, Color32::from_rgb(*r, *g, *b));
+                if ui.checkbox(&mut visible, layer.as_ref()).changed() {
+                    changed = true;
+                    if visible {
+                        hidden.remove(layer);
+                    } else {
+                        hidden.insert(Arc::clone(layer));
+                    }
+                }
+            });
+        }
+    });
+    changed
+}
+
+fn change_visible(
+    change: &little_clip_core::eda::source_compare::SourceChange,
+    hidden: &HiddenLayers,
+) -> bool {
+    change.layers.is_empty() || change.layers.iter().any(|layer| !hidden.contains(layer))
+}
+
+fn source_changes(
+    ui: &mut Ui,
+    result: &SourceComparison,
+    focus: &mut Option<[f64; 2]>,
+    hidden: &HiddenLayers,
+) {
     for warning in &result.warnings {
         ui.weak(warning);
     }
@@ -548,14 +670,19 @@ fn source_changes(ui: &mut Ui, result: &SourceComparison, focus: &mut Option<[f6
         return;
     }
     ui.collapsing("Changed source objects", |ui| {
+        let changes: Vec<_> = result
+            .changes
+            .iter()
+            .filter(|change| change_visible(change, hidden))
+            .collect();
         let height = ui.spacing().interact_size.y;
         egui::ScrollArea::vertical().max_height(120.0).show_rows(
             ui,
             height,
-            result.changes.len(),
+            changes.len(),
             |ui, rows| {
                 for index in rows {
-                    let change = &result.changes[index];
+                    let change = changes[index];
                     let side = if change.side == 0 { "A" } else { "B" };
                     if ui
                         .add_enabled(
