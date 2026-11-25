@@ -120,10 +120,12 @@ impl Viewer {
             .unwrap_or(default_rate);
         let input = self.logic_spectrum_input(index, rate);
         let panel = &mut self.frequency;
-        let interval = panel
-            .spectra
-            .region
-            .interval(self.selected.clone(), &self.span);
+        let interval = panel.spectra.region.interval(
+            self.selected
+                .clone()
+                .filter(|_| self.ranges.active.includes(index)),
+            &self.span,
+        );
         panel
             .spectra
             .update(ui.ctx(), Some(input), interval, panel.window);

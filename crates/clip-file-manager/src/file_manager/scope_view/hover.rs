@@ -120,17 +120,73 @@ fn coordinate(channel: &Channel, time: f64) -> Option<u64> {
 }
 
 impl Viewer {
+    pub(super) fn cursor_trace(&self) -> Option<super::ScopeTrace> {
+        self.cursor_scope
+            .preferred(super::ScopeTrace::Recorded(self.active), |trace| {
+                trace.valid(self.overview.channels.len())
+            })
+    }
+
+    pub(super) fn cursor_reading_label(&self, trace: super::ScopeTrace) -> (String, String, f64) {
+        use super::ScopeTrace;
+        match trace {
+            ScopeTrace::Recorded(index) => {
+                let channel = &self.overview.channels[index];
+                (
+                    channel.name.clone(),
+                    channel.unit.clone(),
+                    channel.interval_seconds,
+                )
+            }
+            ScopeTrace::Math => {
+                let step = self.calculated().map_or(
+                    self.overview.channels[self.active].interval_seconds,
+                    |(raw, _)| raw.step,
+                );
+                ("Math".into(), self.math_unit(), step)
+            }
+            ScopeTrace::Filtered(index) => {
+                let channel = &self.overview.channels[index];
+                let name = self
+                    .filtered_channels()
+                    .find(|lane| lane.channel == index)
+                    .map_or_else(
+                        || format!("{} filtered", channel.name),
+                        |lane| lane.name.into(),
+                    );
+                (name, channel.unit.clone(), channel.interval_seconds)
+            }
+        }
+    }
+
+    pub(super) fn cursor_probe(&self, trace: super::ScopeTrace, time: f64) -> (Option<u64>, Probe) {
+        use super::ScopeTrace;
+        let value = match trace {
+            ScopeTrace::Recorded(index) => return self.recorded_probe(index, time),
+            ScopeTrace::Filtered(index) => self.filters.probe(index, time).map(|probe| probe.value),
+            ScopeTrace::Math => self
+                .calculated()
+                .and_then(|(samples, _)| samples.value_at(time)),
+        };
+        (None, value.map_or(Probe::Unavailable, Probe::from_sample))
+    }
+
     pub(super) fn update_hover(&mut self, ctx: &Context) {
         let pointed = self
             .hover
             .time
             .into_iter()
             .flat_map(|time| self.visible_channels().map(move |index| (index, time)));
-        let cursors = self
-            .cursors
-            .into_iter()
-            .flatten()
-            .map(|time| (self.active, time));
+        let index = match self.cursor_trace() {
+            Some(super::ScopeTrace::Recorded(index)) => Some(index),
+            _ => None,
+        };
+        let cursors = index.into_iter().flat_map(|index| {
+            self.cursors
+                .into_iter()
+                .flatten()
+                .map(move |time| (index, time))
+        });
         let wanted = pointed
             .chain(cursors)
             .filter_map(|(index, time)| {

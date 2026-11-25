@@ -22,7 +22,7 @@ impl Trace {
         }
     }
 
-    fn color(self, ui: &Ui) -> egui::Color32 {
+    pub(super) fn color(self, ui: &Ui) -> egui::Color32 {
         match self {
             Self::Recorded(index) => plot::color(index),
             Self::Math => super::MATH_COLOR,
@@ -55,7 +55,10 @@ impl Viewer {
         trace: Trace,
         clock: Clock,
     ) {
-        let interval = self.selection().unwrap_or_else(|| self.span.clone());
+        let interval = self
+            .selection()
+            .filter(|_| self.cursor_scope.includes(trace))
+            .unwrap_or_else(|| self.span.clone());
         let input = match trace {
             Trace::Recorded(index) => Some(spectrum_input::Input::recorded(
                 self.recording.clone(),

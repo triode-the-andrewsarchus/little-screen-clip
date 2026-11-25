@@ -311,6 +311,26 @@ mod tests {
     }
 
     #[test]
+    fn changing_the_active_channel_does_not_move_the_brushed_cursor_readings() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("rigol.csv");
+        recording_fixture(&path);
+        let mut view = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
+        view.cursors = [Some(0.02), Some(0.06)];
+        view.cursor_scope = Scope::new(vec![ScopeTrace::Recorded(0)], None);
+        view.activate_channel(1);
+
+        assert_eq!(view.cursor_trace(), Some(ScopeTrace::Recorded(0)));
+        assert_eq!(view.cursor_reading_label(ScopeTrace::Recorded(0)).0, "CH2");
+        assert_eq!(view.spectrum_interval(), Some(view.span.clone()));
+
+        view.cursor_scope =
+            Scope::new(vec![ScopeTrace::Recorded(0), ScopeTrace::Recorded(1)], None);
+        assert_eq!(view.cursor_trace(), Some(ScopeTrace::Recorded(1)));
+        assert_eq!(view.spectrum_interval(), Some(0.02..0.06));
+    }
+
+    #[test]
     fn restores_scope_display_and_recomputes_all_saved_filters() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("rigol.csv");

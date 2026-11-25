@@ -1329,18 +1329,21 @@ impl Viewer {
     fn cursor_readout(&mut self, ui: &mut Ui, link: Option<&Link>) -> Option<Range<f64>> {
         let clock = Link::clock(link);
         let mut center = None;
-        let channel = &self.overview.channels[self.active];
+        let trace = self
+            .cursor_trace()
+            .unwrap_or(ScopeTrace::Recorded(self.active));
+        let (name, unit, step) = self.cursor_reading_label(trace);
         let selection = self.selection();
         ui.horizontal_wrapped(|ui| {
             if self.cursors.iter().any(Option::is_some) {
-                ui.colored_label(plot::color(self.active), &channel.name);
+                ui.colored_label(trace.color(ui), &name);
             }
             for (label, time) in ["A", "B"].into_iter().zip(self.cursors) {
                 if let Some(time) = time {
-                    let (row, probe) = self.recorded_probe(self.active, time);
+                    let (row, probe) = self.cursor_probe(trace, time);
                     let position = display_axis_value(
                         clock.to_workspace(time),
-                        channel.interval_seconds * clock.scale(),
+                        step * clock.scale(),
                         "s",
                     );
                     let sample =
@@ -1351,7 +1354,7 @@ impl Viewer {
                         }
                         ui.label(format!(
                             "{position} · {sample}{}",
-                            probe.text(&channel.unit)
+                            probe.text(&unit)
                         ));
                     });
                 }
@@ -1375,39 +1378,15 @@ impl Viewer {
                         display_value(width, "s"),
                         display_value(width.recip(), "Hz")
                     ));
-                    let rows = sample_span(channel, range.clone());
-                    ui.weak(format!("{} samples in range", rows.end - rows.start));
+                    if let ScopeTrace::Recorded(index) = trace {
+                        let rows = sample_span(&self.overview.channels[index], range.clone());
+                        ui.weak(format!("{} samples in range", rows.end - rows.start));
+                    }
                 }
                 if let Some(measured) =
                     self.measurements_for(selection.as_ref().unwrap_or(&self.span))
                 {
-                    let missing = measured.raw.samples.len() - measured.valid_samples;
-                    if missing > 0 {
-                        ui.weak(format!(
-                            "{missing} missing samples{}",
-                            if measured.limited { " in window" } else { "" }
-                        ));
-                    }
-                    if measured.extrema.valid() {
-                        let reading = display_value(
-                            f64::from(measured.extrema.max - measured.extrema.min),
-                            &channel.unit,
-                        );
-                        if missing > 0 || measured.limited {
-                            ui.weak(format!("Observed Pk–Pk  {reading}"));
-                        } else {
-                            ui.weak(format!("Pk–Pk  {reading}"));
-                        }
-                    }
-                    if measured.limited {
-                        let start = clock.to_workspace(measured.raw.start);
-                        let end = clock.to_workspace(measured.raw.time(measured.raw.samples.len()));
-                        ui.weak(format!(
-                            "Measured {}–{}",
-                            display_value(start, "s"),
-                            display_value(end, "s"),
-                        ));
-                    }
+                    self.paint_cursor_measurement(ui, trace, &unit, measured, clock);
                 }
                 share
             })
@@ -1415,10 +1394,43 @@ impl Viewer {
         if let Some(time) = center {
             let half = (self.span.end - self.span.start) / 2.0;
             let domain = link.map_or(&self.domain, |link| &link.domain);
-            let step = self.overview.channels[self.active].interval_seconds;
             self.span = timeline::fit(domain, time - half..time + half, step);
         }
         share
+    }
+
+    fn paint_cursor_measurement(
+        &self,
+        ui: &mut Ui,
+        trace: ScopeTrace,
+        unit: &str,
+        measured: &Measurements,
+        clock: Clock,
+    ) {
+        if let Some(peak) = self.range_peak(&measured.peaks, trace) {
+            let value = display_value(f64::from(peak.amplitude), unit);
+            let prefix = if peak.observed { "Observed " } else { "" };
+            ui.weak(format!("{prefix}Pk–Pk  {value}"));
+        }
+        if trace != ScopeTrace::Recorded(self.active) {
+            return;
+        }
+        let missing = measured.raw.samples.len() - measured.valid_samples;
+        if missing > 0 {
+            ui.weak(format!(
+                "{missing} missing samples{}",
+                if measured.limited { " in window" } else { "" }
+            ));
+        }
+        if measured.limited {
+            let start = clock.to_workspace(measured.raw.start);
+            let end = clock.to_workspace(measured.raw.time(measured.raw.samples.len()));
+            ui.weak(format!(
+                "Measured {}–{}",
+                display_value(start, "s"),
+                display_value(end, "s"),
+            ));
+        }
     }
 
     fn power_totals(&self, ui: &mut Ui) {

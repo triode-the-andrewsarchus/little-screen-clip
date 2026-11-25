@@ -1,5 +1,5 @@
 use super::{
-    Viewer, plot,
+    ScopeTrace, Viewer, plot,
     spectrum_input::{Input, LaneKind},
 };
 use crate::file_manager::signal_view::{
@@ -124,7 +124,15 @@ impl Viewer {
     }
 
     pub(super) fn spectrum_interval(&self) -> Option<Range<f64>> {
-        self.spectra.region.interval(self.selection(), &self.span)
+        let trace = match self.spectra.kind {
+            LaneKind::Recorded => ScopeTrace::Recorded(self.active),
+            LaneKind::Calculated => ScopeTrace::Math,
+            LaneKind::Filtered => ScopeTrace::Filtered(self.active),
+        };
+        let selected = self
+            .selection()
+            .filter(|_| self.cursor_scope.includes(trace));
+        self.spectra.region.interval(selected, &self.span)
     }
 
     fn spectrum_input(&self) -> Option<Input> {
