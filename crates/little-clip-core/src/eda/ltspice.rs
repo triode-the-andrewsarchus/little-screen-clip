@@ -896,6 +896,16 @@ mod tests {
             panic!("expected LTspice schematic");
         };
         assert_eq!(doc.unresolved, ["../outside"]);
+        let scoped = crate::eda::read_document_scoped(
+            &source,
+            crate::eda::CompanionScope::SourceOnly,
+            &cancel,
+        )
+        .unwrap();
+        let Document::LtspiceSchematic(scoped) = scoped else {
+            panic!("expected LTspice schematic");
+        };
+        assert_eq!(scoped.unresolved, ["../outside", "local"]);
         assert_eq!(doc.wire_count, 1);
         assert!(doc.source_excerpt.contains("22µ"));
         assert!(doc.scene.items.iter().any(|item| {

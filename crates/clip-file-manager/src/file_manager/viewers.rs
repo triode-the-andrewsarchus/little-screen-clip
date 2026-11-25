@@ -260,15 +260,24 @@ impl Viewers {
         system: bool,
         position: Option<super::DocumentPosition>,
     ) {
+        use little_clip_core::eda::CompanionScope;
         let config = self.config.clone();
         let guard = self.source_guard.clone();
+        let scope = if guard.is_none()
+            && self.archive_location.is_none()
+            && self.archive_export_directory.is_none()
+        {
+            CompanionScope::Local
+        } else {
+            CompanionScope::SourceOnly
+        };
         self.open_job(path, system, move |source, cancel| {
             super::search::SourceGuard::read_checked(guard.as_ref(), cancel, || {
                 if system {
                     super::system::collect(source, cancel)
                         .map(|document| (Loaded::System(Box::new(document)), None))
                 } else {
-                    load_file_session(source, &config, position, cancel)
+                    load_file_session(source, &config, position, scope, cancel)
                 }
             })
         });
@@ -468,9 +477,11 @@ impl Viewers {
                     }
                 }
                 if let ViewerSession::Eda(viewer) = &mut opened {
-                    let ordinary = self.source_guard.is_none() && self.archive_location.is_none();
+                    let ordinary = self.source_guard.is_none()
+                        && self.archive_location.is_none()
+                        && self.archive_export_directory.is_none();
                     viewer.enable_companion_links(ordinary);
-                    viewer.enable_simulation(ordinary && self.archive_export_directory.is_none());
+                    viewer.enable_simulation(ordinary);
                 }
                 self.session = Some(opened);
             }
@@ -978,6 +989,7 @@ fn load_file_session(
     source: &Path,
     config: &AppConfig,
     position: Option<super::DocumentPosition>,
+    scope: little_clip_core::eda::CompanionScope,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<(Loaded, Option<FileSource>), String> {
     use super::DocumentPosition::{self, IqSamples, RawIq, VideoAudioRange, VideoAudioTrack};
@@ -1002,7 +1014,7 @@ fn load_file_session(
         Some(RawIq { .. }) => super::iq_view::Viewer::load_raw(source, cancelled)
             .map(Box::new)
             .map(Loaded::IqCapture)?,
-        _ => load(source, config, cancelled)?,
+        _ => load_scoped(source, config, scope, cancelled)?,
     };
     let identity = if matches!(&loaded, Loaded::System(_) | Loaded::Minecraft(_)) {
         None
@@ -1037,9 +1049,24 @@ fn check_navigation_revision(
     Ok(())
 }
 
+#[cfg(test)]
 fn load(
     path: &Path,
     config: &AppConfig,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Loaded, String> {
+    load_scoped(
+        path,
+        config,
+        little_clip_core::eda::CompanionScope::Local,
+        cancelled,
+    )
+}
+
+fn load_scoped(
+    path: &Path,
+    config: &AppConfig,
+    scope: little_clip_core::eda::CompanionScope,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Loaded, String> {
     if little_clip_core::kernel_interface::classify(path)
@@ -1061,7 +1088,7 @@ fn load(
     if !metadata.is_file() {
         return Err("Only regular files can be inspected".into());
     }
-    if let Some(preview) = identify_special_file(path, cancelled)? {
+    if let Some(preview) = identify_special_file(path, scope, cancelled)? {
         return Ok(preview);
     }
     let kind = little_clip_core::file_format::recognize_engineering(path, cancelled)
@@ -1124,7 +1151,7 @@ fn load(
         Kind::Document(Format::IqCapture) => super::iq_view::Viewer::load(path, cancelled)
             .map(Box::new)
             .map(Loaded::IqCapture),
-        Kind::Document(Format::Eda) => super::eda::Viewer::load(path, cancelled)
+        Kind::Document(Format::Eda) => super::eda::Viewer::load_scoped(path, scope, cancelled)
             .map(Box::new)
             .map(Loaded::Eda),
         Kind::Document(Format::Toolpath) => super::gcode::Viewer::load(path).map(Loaded::Toolpath),
@@ -1192,6 +1219,7 @@ fn load(
 }
 fn identify_special_file(
     path: &Path,
+    scope: little_clip_core::eda::CompanionScope,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Option<Loaded>, String> {
     if let Some(document) = super::multisample::read_if_identified(path, cancelled) {
@@ -1215,7 +1243,7 @@ fn identify_special_file(
         || super::eda::is_spice_raw_file(path)
         || little_clip_core::eda::ltspice::is_schematic_path(path)
     {
-        return super::eda::Viewer::load(path, cancelled)
+        return super::eda::Viewer::load_scoped(path, scope, cancelled)
             .map(Box::new)
             .map(Loaded::Eda)
             .map(Some);
@@ -1725,6 +1753,27 @@ mod tests {
                 },
                 viewers,
             )
+    }
+
+    #[test]
+    fn archive_ltspice_viewer_leaves_adjacent_symbol_definitions_unresolved() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("circuit.asc");
+        std::fs::write(&path, "Version 4\nSHEET 1 880 680\nSYMBOL local 20 10 R0\n").unwrap();
+        std::fs::write(
+            folder.path().join("local.asy"),
+            "Version 4\nSymbolType CELL\nLINE Normal 0 0 10 0\n",
+        )
+        .unwrap();
+        let mut viewers = Viewers {
+            archive_location: Some((folder.path().into(), folder.path().join("source.zip"))),
+            ..Default::default()
+        };
+        viewers.open(path);
+        let mut harness = files_harness(viewers);
+        wait_for_files(&mut harness, "Unresolved local symbol definitions");
+        assert!(harness.query_by_label("local").is_some());
     }
 
     fn wait_for_files(harness: &mut egui_kittest::Harness<'_, Viewers>, ready_label: &str) {

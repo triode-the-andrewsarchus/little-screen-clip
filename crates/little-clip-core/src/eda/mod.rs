@@ -321,12 +321,34 @@ pub fn read_document(path: &Path, cancelled: &AtomicBool) -> Result<Document, St
     read_document_with_source(path, cancelled).map(|(document, _)| document)
 }
 
+/// Controls access to files related to the admitted EDA source.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CompanionScope {
+    SourceOnly,
+    Local,
+}
+
+/// Reads an EDA preview with an explicit companion access policy.
+pub fn read_document_scoped(
+    path: &Path,
+    scope: CompanionScope,
+    cancelled: &AtomicBool,
+) -> Result<Document, String> {
+    read_with_artwork_precision(path, gerber::ARC_TOLERANCE_MM, scope, cancelled)
+        .map(|(document, _)| document)
+}
+
 /// Returns the parsed document and the identity of the guarded snapshot it came from.
 pub fn read_document_with_source(
     path: &Path,
     cancelled: &AtomicBool,
 ) -> Result<(Document, crate::file_source::FileSource), String> {
-    read_with_artwork_precision(path, gerber::ARC_TOLERANCE_MM, cancelled)
+    read_with_artwork_precision(
+        path,
+        gerber::ARC_TOLERANCE_MM,
+        CompanionScope::Local,
+        cancelled,
+    )
 }
 
 /// Loads a guarded document with artwork curves prepared for a zoomable viewer.
@@ -334,16 +356,31 @@ pub fn read_viewer_document(
     path: &Path,
     cancelled: &AtomicBool,
 ) -> Result<(Document, crate::file_source::FileSource), String> {
-    read_with_artwork_precision(path, comparison::CHORD_MM, cancelled)
+    read_viewer_document_scoped(path, CompanionScope::Local, cancelled)
+}
+
+/// Loads viewer geometry with an explicit companion access policy.
+pub fn read_viewer_document_scoped(
+    path: &Path,
+    scope: CompanionScope,
+    cancelled: &AtomicBool,
+) -> Result<(Document, crate::file_source::FileSource), String> {
+    read_with_artwork_precision(path, comparison::CHORD_MM, scope, cancelled)
 }
 
 fn read_with_artwork_precision(
     path: &Path,
     chord_mm: f64,
+    scope: CompanionScope,
     cancelled: &AtomicBool,
 ) -> Result<(Document, crate::file_source::FileSource), String> {
     read_snapshot(path, cancelled, |bytes, source| {
-        parse_with_companions(path, bytes, source.path().parent(), chord_mm, cancelled)
+        let directory = if scope == CompanionScope::Local {
+            source.path().parent()
+        } else {
+            None
+        };
+        parse_with_companions(path, bytes, directory, chord_mm, cancelled)
     })
 }
 

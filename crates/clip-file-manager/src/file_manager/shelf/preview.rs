@@ -3,6 +3,7 @@
 use super::super::content::Payload;
 use super::super::display_path;
 use crate::icons::Icon;
+use little_clip_core::eda::CompanionScope;
 use little_clip_core::ipc::{IpcRequest, IpcResponse};
 use little_clip_core::{
     BackgroundJobs, ClipItem, ClipPayload, ImageThumbnail, JobError, JobTicket, SlotId,
@@ -249,13 +250,19 @@ impl Source {
     }
 
     fn load(self, token: &AtomicBool) -> Data {
+        self.load_scoped(CompanionScope::Local, token)
+    }
+
+    fn load_scoped(self, scope: CompanionScope, token: &AtomicBool) -> Data {
         match self {
             Self::Checked {
                 source,
                 path,
                 context,
             } => context
-                .read(&path, token, || Ok(source.load(token)))
+                .read(&path, token, || {
+                    Ok(source.load_scoped(CompanionScope::SourceOnly, token))
+                })
                 .unwrap_or_else(|error| {
                     Data::new("Preview unavailable".into(), error, Icon::Alert)
                 }),
@@ -279,7 +286,7 @@ impl Source {
                 };
                 data
             }
-            Source::Payload(payload) => payload_preview(&payload),
+            Source::Payload(payload) => payload_preview(&payload, scope),
             Source::ArchiveMember(request) => {
                 super::super::container_preview::archive::preview(&request, token)
             }
@@ -360,13 +367,15 @@ impl Source {
             Source::Multisample(path) => super::super::multisample::load(&path, token),
             Source::Toolpath(path) => super::super::gcode::load(&path, token),
             Source::Embroidery(path) => super::super::embroidery::load_strip(&path, token),
-            Source::Eda(path, revision) => super::super::eda::load_listing(&path, revision, token),
+            Source::Eda(path, revision) => {
+                super::super::eda::load_listing_scoped(&path, revision, scope, token)
+            }
             Source::SpiceArtwork {
                 path,
                 revision,
                 document,
             } => super::super::eda::load_spice_artwork(&path, revision, &document, token),
-            Source::SpiceWaveform(path) => super::super::eda::load(&path, token),
+            Source::SpiceWaveform(path) => super::super::eda::load_scoped(&path, scope, token),
             Source::VcvPatch(path) => super::super::vcv_strip::load(&path, token),
             Source::VcvRaster(request) => request.load(token),
             Source::Minecraft(path, revision) => {
@@ -980,9 +989,9 @@ fn valid_thumbnail(image: &ImageThumbnail) -> bool {
         && image.premultiplied_rgba.len() == image.width as usize * image.height as usize * 4
 }
 
-fn payload_preview(payload: &Payload) -> Data {
+fn payload_preview(payload: &Payload, scope: CompanionScope) -> Data {
     match payload {
-        Payload::Files { paths, .. } => file_preview(paths),
+        Payload::Files { paths, .. } => file_preview_scoped(paths, scope),
         Payload::Content(content) if content.mime.starts_with("image/") => {
             let mut data = Data::new(content.default_name(), content.mime.clone(), Icon::Image);
             data.image = thumbnail(&content.bytes, Some(&content.mime));
@@ -1018,6 +1027,10 @@ fn text_preview(bytes: &[u8], kind: &str) -> Data {
 }
 
 fn file_preview(paths: &[PathBuf]) -> Data {
+    file_preview_scoped(paths, CompanionScope::Local)
+}
+
+fn file_preview_scoped(paths: &[PathBuf], scope: CompanionScope) -> Data {
     let Some(path) = paths.first() else {
         return Data::new("Empty group".into(), String::new(), Icon::Folder);
     };
@@ -1055,12 +1068,12 @@ fn file_preview(paths: &[PathBuf]) -> Data {
                 .join("\n");
         }
     } else if metadata.is_file() {
-        preview_regular_file(path, &mut data);
+        preview_regular_file(path, scope, &mut data);
     }
     data
 }
 
-fn preview_regular_file(path: &Path, data: &mut Data) {
+fn preview_regular_file(path: &Path, scope: CompanionScope, data: &mut Data) {
     if little_clip_core::kernel_interface::require_content(path).is_err() {
         data.detail = "Kernel interface reference; contents not captured".into();
         return;
@@ -1076,7 +1089,7 @@ fn preview_regular_file(path: &Path, data: &mut Data) {
         || super::super::eda::is_spice_raw_file(path)
         || little_clip_core::eda::ltspice::is_schematic_path(path)
     {
-        let loaded = super::super::eda::load(path, &AtomicBool::new(false));
+        let loaded = super::super::eda::load_scoped(path, scope, &AtomicBool::new(false));
         data.icon = loaded.icon;
         data.detail = loaded.detail;
         data.image = loaded.image;
@@ -1558,7 +1571,7 @@ fn document_preview(path: &Path, token: &AtomicBool) -> Data {
     }
     if little_clip_core::document::is_office_document(path) {
         let mut data = Data::new(display_path(path), "Document".into(), Icon::Pdf);
-        preview_regular_file(path, &mut data);
+        preview_regular_file(path, CompanionScope::Local, &mut data);
         return data;
     }
     if let Ok(prefix) = crate::file_source::read_file_bytes(path, 8192, false, true) {
@@ -1588,6 +1601,36 @@ fn document_preview(path: &Path, token: &AtomicBool) -> Data {
 #[cfg(test)]
 mod guarded_gallery_tests {
     use super::*;
+
+    #[test]
+    fn source_only_ltspice_listing_omits_local_symbol_geometry() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("circuit.asc");
+        std::fs::write(&path, "Version 4\nSHEET 1 880 680\nSYMBOL local 20 10 R0\n").unwrap();
+        std::fs::write(
+            folder.path().join("local.asy"),
+            "Version 4\nSymbolType CELL\nLINE Normal 0 0 10 0\n",
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let revision = super::super::super::filesystem::read_directory(folder.path(), &cancel)
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|entry| entry.path == path)
+            .unwrap()
+            .revision;
+        let source = Source::Eda(path, revision);
+        assert_eq!(
+            source.clone().load(&cancel).eda.unwrap().specs,
+            "LTspice drawing"
+        );
+        let restricted = source.load_scoped(CompanionScope::SourceOnly, &cancel);
+        assert_eq!(
+            restricted.eda.unwrap().specs,
+            "1 unresolved symbol definitions"
+        );
+    }
 
     #[test]
     fn unknown_orientation_uses_source_exif_for_embedded_previews_and_studio() {

@@ -22,12 +22,12 @@ use crate::{
 use clip_ui::buttons::ButtonRole;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, TextureHandle, Vec2, pos2, vec2};
 use little_clip_core::eda::{
-    Document, EdaFormat, RasterRegion, StripSummary,
+    CompanionScope, Document, EdaFormat, RasterRegion, StripSummary,
     gerber::GerberDocument,
     hpgl::{HpglDocument, pen_rgb},
     kicad::PcbLayerBucket,
     pick_place::{PickAndPlaceDocument, PlacementSide},
-    raster_transform, read_document,
+    raster_transform, read_document_scoped,
     spice::SpiceNetlistDocument,
 };
 use little_clip_core::jobs::{BackgroundJobs, task::Task};
@@ -72,17 +72,35 @@ pub(super) fn icon_for_format(format: EdaFormat) -> Icon {
 }
 
 pub(super) fn load_listing(path: &Path, revision: u64, token: &AtomicBool) -> PreviewData {
+    load_listing_scoped(path, revision, CompanionScope::Local, token)
+}
+
+pub(super) fn load_listing_scoped(
+    path: &Path,
+    revision: u64,
+    scope: CompanionScope,
+    token: &AtomicBool,
+) -> PreviewData {
     super::previews::with_listing_revision(path, revision, Icon::Alert, || {
-        load_preview(path, token, true)
+        load_preview(path, scope, token, true)
     })
 }
 
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
-    load_preview(path, token, false)
+    load_scoped(path, CompanionScope::Local, token)
 }
 
-fn load_preview(path: &Path, token: &AtomicBool, defer_netlist: bool) -> PreviewData {
-    match read_document(path, token) {
+pub(super) fn load_scoped(path: &Path, scope: CompanionScope, token: &AtomicBool) -> PreviewData {
+    load_preview(path, scope, token, false)
+}
+
+fn load_preview(
+    path: &Path,
+    scope: CompanionScope,
+    token: &AtomicBool,
+    defer_netlist: bool,
+) -> PreviewData {
+    match read_document_scoped(path, scope, token) {
         Ok(Document::SpiceNetlist(netlist)) => {
             let mut data = summary_preview(netlist.strip_summary());
             if netlist.no_circuit_reason().is_none() {
@@ -385,8 +403,22 @@ impl Viewer {
     }
 
     pub fn load(path: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
-        let (doc, source) = little_clip_core::eda::read_viewer_document(path, cancelled)?;
-        let related = companion_links(&source, doc.format());
+        Self::load_scoped(path, CompanionScope::Local, cancelled)
+    }
+
+    pub fn load_scoped(
+        path: &Path,
+        scope: CompanionScope,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, String> {
+        let (doc, source) =
+            little_clip_core::eda::read_viewer_document_scoped(path, scope, cancelled)?;
+        let local = scope == CompanionScope::Local;
+        let related = if local {
+            companion_links(&source, doc.format())
+        } else {
+            Vec::new()
+        };
         let source_lines = index_source_lines(source_text_for(&doc));
         let mut state = ViewerState::new(source_lines);
         if let Document::SpiceNetlist(net) = &doc {
@@ -407,7 +439,8 @@ impl Viewer {
         {
             state.selected_unit = symbol.units[0];
         }
-        let simulation = if matches!(&doc, Document::SpiceNetlist(net) if net.no_circuit_reason().is_none())
+        let simulation = if local
+            && matches!(&doc, Document::SpiceNetlist(net) if net.no_circuit_reason().is_none())
         {
             simulation::View::for_deck(&source, cancelled)
         } else {
@@ -423,7 +456,7 @@ impl Viewer {
             plot_selection_note: None,
             show_project_source: false,
             project_previews: Default::default(),
-            links_enabled: true,
+            links_enabled: local,
             simulation,
             spice_schematic: Default::default(),
         })
