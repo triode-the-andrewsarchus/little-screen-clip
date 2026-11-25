@@ -384,6 +384,11 @@ mod tests {
     }
 
     #[test]
+    fn ndef_messages_sort_with_saved_nfc_data() {
+        assert_eq!(family(&file_entry("records.NDEF")), Category::TagCapture);
+    }
+
+    #[test]
     fn vcv_patches_sort_as_dedicated_vcv_rack_category_with_vcv_metadata() {
         let patch = file_entry("ambient.vcv");
         let uppercase_patch = file_entry("AMBIENT.VCV");
