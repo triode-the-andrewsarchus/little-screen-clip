@@ -210,10 +210,79 @@ fn flush_pen_path(
 
 #[derive(Clone, Copy)]
 struct Scaling {
-    xmin: f64,
-    xmax: f64,
-    ymin: f64,
-    ymax: f64,
+    user_origin: [f64; 2],
+    mode: ScaleMode,
+}
+
+#[derive(Clone, Copy)]
+enum ScaleMode {
+    Range {
+        size: [f64; 2],
+        align: Option<[f64; 2]>,
+    },
+    PointFactor([f64; 2]),
+}
+
+impl Scaling {
+    fn parse(args: &[f64]) -> Option<Self> {
+        let &[x, x_end, y, y_end, ref rest @ ..] = args else {
+            return None;
+        };
+        let make = |mode| {
+            Some(Self {
+                user_origin: [x, y],
+                mode,
+            })
+        };
+        if rest == [2.0] {
+            return (x_end != 0.0 && y_end != 0.0).then_some(Self {
+                user_origin: [x, y],
+                mode: ScaleMode::PointFactor([x_end, y_end]),
+            });
+        }
+        let size = [x_end - x, y_end - y];
+        if size
+            .iter()
+            .any(|length| *length == 0.0 || !length.is_finite())
+        {
+            return None;
+        }
+        let align = match rest {
+            [] | [0.0] | [0.0, _, _] => None,
+            [1.0] => Some([0.5; 2]),
+            [1.0, left, bottom]
+                if (0.0..=100.0).contains(left) && (0.0..=100.0).contains(bottom) =>
+            {
+                Some([left / 100.0, bottom / 100.0])
+            }
+            _ => return None,
+        };
+        make(ScaleMode::Range { size, align })
+    }
+
+    fn plotter_transform(self, p1: [f64; 2], p2: [f64; 2]) -> ([f64; 2], [f64; 2]) {
+        let (size, align) = match self.mode {
+            ScaleMode::Range { size, align } => (size, align),
+            ScaleMode::PointFactor(factors) => return (p1, factors),
+        };
+        let span = [p2[0] - p1[0], p2[1] - p1[1]];
+        let mut factors = [span[0] / size[0], span[1] / size[1]];
+        let mut origin = p1;
+        if let Some(align) = align {
+            let factor = factors[0].abs().min(factors[1].abs());
+            for axis in 0..2 {
+                factors[axis] = factor.copysign(factors[axis]);
+                let spare = span[axis] - factors[axis] * size[axis];
+                let fraction = if span[axis] < 0.0 {
+                    1.0 - align[axis]
+                } else {
+                    align[axis]
+                };
+                origin[axis] += spare * fraction;
+            }
+        }
+        (origin, factors)
+    }
 }
 
 struct Parser<'a> {
@@ -297,6 +366,9 @@ impl<'a> Parser<'a> {
             self.command_count += 1;
             let cmd_line = self.line;
             self.dispatch(mnemonic, cmd_line);
+            if self.stop_reason.is_some() {
+                break;
+            }
         }
         if self.segments.len() >= MAX_SEGMENTS && self.stop_reason.is_none() {
             self.stop_reason = Some("HPGL preview reached its segment limit".into());
@@ -319,7 +391,7 @@ impl<'a> Parser<'a> {
             b"LB" => self.read_label(line),
             b"SP" => self.select_pen(),
             b"IP" => self.apply_ip(),
-            b"SC" => self.apply_sc(),
+            b"SC" => self.apply_sc(line),
             _ => return false,
         }
         true
@@ -512,18 +584,18 @@ impl<'a> Parser<'a> {
         self.cursor_u = self.mm_to_user(position);
     }
 
-    fn apply_sc(&mut self) {
+    fn apply_sc(&mut self, line: usize) {
         let args = self.read_numbers();
         let position = self.user_to_mm(self.cursor_u);
-        if args.len() >= 4 && (args[1] - args[0]).abs() > 1e-9 && (args[3] - args[2]).abs() > 1e-9 {
-            self.scaling = Some(Scaling {
-                xmin: args[0],
-                xmax: args[1],
-                ymin: args[2],
-                ymax: args[3],
-            });
-        } else if args.is_empty() {
+        if args.is_empty() {
             self.scaling = None;
+        } else if let Some(scaling) = Scaling::parse(&args) {
+            self.scaling = Some(scaling);
+        } else {
+            self.stop_reason = Some(format!(
+                "HPGL preview stopped at invalid or unsupported SC parameters on line {line}"
+            ));
+            return;
         }
         self.cursor_u = self.mm_to_user(position);
     }
@@ -531,12 +603,8 @@ impl<'a> Parser<'a> {
     fn user_to_mm(&self, pt: [f64; 2]) -> [f64; 2] {
         let plotter = match self.scaling {
             Some(sc) => {
-                let ux = (pt[0] - sc.xmin) / (sc.xmax - sc.xmin);
-                let uy = (pt[1] - sc.ymin) / (sc.ymax - sc.ymin);
-                [
-                    self.p1_u[0] + ux * (self.p2_u[0] - self.p1_u[0]),
-                    self.p1_u[1] + uy * (self.p2_u[1] - self.p1_u[1]),
-                ]
+                let (origin, factors) = sc.plotter_transform(self.p1_u, self.p2_u);
+                [0, 1].map(|axis| origin[axis] + (pt[axis] - sc.user_origin[axis]) * factors[axis])
             }
             None => pt,
         };
@@ -551,19 +619,15 @@ impl<'a> Parser<'a> {
         let Some(sc) = self.scaling else {
             return plotter;
         };
-        let [px, py] = self.p1_u;
-        let [qx, qy] = self.p2_u;
-        let interpolate = |p, q, v, low, high| {
-            if p == q {
-                low
-            } else {
-                low + (v - p) / (q - p) * (high - low)
-            }
-        };
-        [
-            interpolate(px, qx, plotter[0], sc.xmin, sc.xmax),
-            interpolate(py, qy, plotter[1], sc.ymin, sc.ymax),
-        ]
+        let (origin, factors) = sc.plotter_transform(self.p1_u, self.p2_u);
+        [0, 1].map(|axis| {
+            sc.user_origin[axis]
+                + if factors[axis] == 0.0 {
+                    0.0
+                } else {
+                    (plotter[axis] - origin[axis]) / factors[axis]
+                }
+        })
     }
 
     fn emit_segment(&mut self, from_u: [f64; 2], to_u: [f64; 2], pen_down: bool, line: usize) {
@@ -751,6 +815,54 @@ impl<'a> Parser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hpgl_isotropic_scale_keeps_square_dimensions_and_centers_the_plot() {
+        let cancelled = AtomicBool::new(false);
+        let plot = HpglDocument::parse(
+            b"IN;SP1;IP0,0,4000,2000;SC0,100,0,100,1;PA0,0;PD100,0,100,100,0,100,0,0;PU;",
+            &cancelled,
+        )
+        .unwrap();
+        assert_eq!(plot.bounds_mm, [25.0, 0.0, 75.0, 50.0]);
+        assert_eq!(plot.draw_length_mm, 200.0);
+        assert!(plot.preview_notes.is_empty());
+    }
+
+    #[test]
+    fn hpgl_isotropic_alignment_and_point_factor_keep_physical_coordinates() {
+        let cancelled = AtomicBool::new(false);
+        let mirrored = HpglDocument::parse(
+            b"IN;SP1;IP0,0,4000,2000;SC100,0,0,100,1,0,100;PA0,0;PD100,100;",
+            &cancelled,
+        )
+        .unwrap();
+        let segment = mirrored
+            .segments
+            .iter()
+            .find(|segment| segment.pen_down)
+            .unwrap();
+        assert_eq!(segment.from, [50.0, 0.0]);
+        assert_eq!(segment.to, [0.0, 50.0]);
+        let point_factor = HpglDocument::parse(
+            b"IN;SP1;IP400,800,4000,2000;SC10,40,20,20,2;PA10,20;PD20,30;",
+            &cancelled,
+        )
+        .unwrap();
+        assert_eq!(point_factor.bounds_mm, [10.0, 20.0, 20.0, 25.0]);
+    }
+
+    #[test]
+    fn hpgl_unsupported_scale_marks_the_drawing_partial() {
+        let plot = HpglDocument::parse(
+            b"IN;SP1;PA0,0;PD400,0;SC0,100,0,100,9;PD400,400;",
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(plot.bounds_mm, [0.0, 0.0, 10.0, 0.0]);
+        assert_eq!(plot.draw_count, 1);
+        assert!(plot.preview_notes[0].contains("unsupported SC parameters"));
+    }
 
     #[test]
     fn hpgl_polygon_buffer_stops_a_partial_preview_before_unpainted_edges() {
