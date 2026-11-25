@@ -204,6 +204,7 @@ mod tests {
                 .collect(),
             fields: Vec::new(),
             rom_check: None,
+            ndef: None,
         }
     }
 }

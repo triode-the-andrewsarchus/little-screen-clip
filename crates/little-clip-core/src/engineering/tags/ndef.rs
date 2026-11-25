@@ -1,54 +1,50 @@
-use super::{Format, Memory};
-
-/// One decoded record and the first captured Type 2 page contributing to it.
-#[derive(Debug, PartialEq, Eq)]
+/// One decoded record and the address of the first contributing captured row.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
-    pub page: u32,
+    pub address: u32,
     pub title: String,
     pub value: String,
+    pub data: RecordData,
 }
 
-#[derive(Default)]
+/// NDEF wire fields. Unknown types and record IDs survive export.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordData {
+    pub tnf: u8,
+    pub kind: Vec<u8>,
+    pub id: Vec<u8>,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Records {
     pub entries: Vec<Record>,
     pub partial: bool,
 }
 
-/// Read NDEF messages from the capability-container data area of a saved Type 2 tag.
-pub fn type2_records(memory: &Memory) -> Option<Records> {
-    if memory.format != Format::FlipperNfc {
-        return None;
+const MAX_RECORDS: usize = 128;
+
+impl RecordData {
+    /// Shows a readable summary while retaining the complete wire fields.
+    pub fn summary(&self) -> (String, String) {
+        describe(self.tnf, &self.kind, &self.payload, 0)
     }
-    let cc = memory
-        .rows
-        .iter()
-        .find(|row| row.address == 3 && row.name == "Page 3")?;
-    let &[Some(0xe1), Some(version), Some(capacity), Some(_)] = cc.bytes.as_slice() else {
-        return None;
-    };
-    if version >> 4 != 1 || capacity == 0 {
-        return None;
-    }
-    let mut data = vec![None; usize::from(capacity) * 8];
-    for row in &memory.rows {
-        if let Some(page) = row.address.checked_sub(4)
-            && let Some(slot) = data.chunks_mut(4).nth(page as usize)
-            && row.bytes.len() == slot.len()
-        {
-            slot.copy_from_slice(&row.bytes);
-        }
-    }
-    Some(read_tlvs(&data))
 }
 
-fn read_tlvs(data: &[Option<u8>]) -> Records {
+mod compose;
+mod layouts;
+pub use compose::encode;
+pub(super) use layouts::read_flipper_layout;
+pub use layouts::{inspect, type2_records};
+
+fn read_tlvs(data: &[Option<u8>], source: impl Fn(usize) -> u32) -> Records {
     let mut records = Records::default();
     let mut offset = 0;
     while offset < data.len() {
         match tlv(&mut offset, data) {
             Some(0x00) => continue,
             Some(0xfe) => return records,
-            Some(kind) if read_tlv(kind, &mut offset, data, &mut records).is_some() => {}
+            Some(kind) if read_tlv(kind, &mut offset, data, &source, &mut records).is_some() => {}
             _ => {
                 records.partial = true;
                 return records;
@@ -68,6 +64,7 @@ fn read_tlv(
     kind: u8,
     offset: &mut usize,
     data: &[Option<u8>],
+    source: &impl Fn(usize) -> u32,
     records: &mut Records,
 ) -> Option<()> {
     let len = match tlv(offset, data)? {
@@ -79,7 +76,9 @@ fn read_tlv(
     *offset += len;
     if kind == 0x03 && len != 0 {
         let message: Vec<_> = bytes.iter().copied().collect::<Option<_>>()?;
-        records.entries.extend(parse(&message, start, 0)?);
+        records
+            .entries
+            .extend(parse(&message, 0, |offset| source(start + offset))?);
     }
     Some(())
 }
@@ -90,6 +89,7 @@ struct Raw<'a> {
     continues: bool,
     tnf: u8,
     kind: &'a [u8],
+    id: &'a [u8],
     payload: &'a [u8],
 }
 
@@ -113,38 +113,68 @@ fn raw<'a>(remaining: &mut &'a [u8]) -> Option<Raw<'a>> {
         0
     };
     let kind = take(remaining, type_len)?;
-    take(remaining, id_len)?;
+    let id = take(remaining, id_len)?;
     Some(Raw {
         first: flags & 0x80 != 0,
         last: flags & 0x40 != 0,
         continues: flags & 0x20 != 0,
         tnf: flags & 7,
         kind,
+        id,
         payload: take(remaining, payload_len)?,
     })
 }
 
-fn parse(bytes: &[u8], start: usize, depth: usize) -> Option<Vec<Record>> {
+pub(super) fn message(bytes: &[u8], source: impl Fn(usize) -> u32) -> Option<Records> {
+    let entries = if bytes.is_empty() {
+        Vec::new()
+    } else {
+        parse(bytes, 0, source)?
+    };
+    Some(Records {
+        entries,
+        partial: false,
+    })
+}
+
+fn parse(bytes: &[u8], depth: usize, source: impl Fn(usize) -> u32) -> Option<Vec<Record>> {
     let mut remaining = bytes;
     let mut records = Vec::new();
-    for index in 0..128 {
-        let offset = start + bytes.len() - remaining.len();
+    for index in 0..MAX_RECORDS {
+        let offset = bytes.len() - remaining.len();
         let record = raw(&mut remaining)?;
         if record.first != (index == 0) || record.tnf >= 6 {
             return None;
         }
         let (payload, last) = complete_payload(&record, &mut remaining)?;
+        valid_fields(record.tnf, record.kind, record.id, &payload)?;
         let (title, value) = describe(record.tnf, record.kind, &payload, depth);
         records.push(Record {
-            page: (4 + offset / 4) as u32,
+            address: source(offset),
             title,
             value,
+            data: RecordData {
+                tnf: record.tnf,
+                kind: record.kind.to_vec(),
+                id: record.id.to_vec(),
+                payload: payload.into_owned(),
+            },
         });
         if last {
             return remaining.is_empty().then_some(records);
         }
     }
     None
+}
+
+fn valid_fields(tnf: u8, kind: &[u8], id: &[u8], payload: &[u8]) -> Option<()> {
+    let valid = match tnf {
+        0 => kind.is_empty() && id.is_empty() && payload.is_empty(),
+        1..=4 => !kind.is_empty(),
+        5 => kind.is_empty(),
+        _ => false,
+    };
+    valid.then_some(())
 }
 
 fn complete_payload<'a>(
@@ -162,6 +192,7 @@ fn complete_payload<'a>(
         let chunk = raw(remaining)?;
         if chunk.tnf != 6
             || !chunk.kind.is_empty()
+            || !chunk.id.is_empty()
             || chunk.first
             || (chunk.last && chunk.continues)
         {
@@ -186,7 +217,7 @@ fn describe(tnf: u8, kind: &[u8], payload: &[u8], depth: usize) -> (String, Stri
             text_record(payload).unwrap_or_else(|| "Invalid text record".into()),
         ),
         (1, b"Sp") if depth < 3 => {
-            let lines = parse(payload, 0, depth + 1).map(|records| {
+            let lines = parse(payload, depth + 1, |_| 0).map(|records| {
                 records
                     .into_iter()
                     .map(|record| record.value)
@@ -264,45 +295,46 @@ fn text_record(payload: &[u8]) -> Option<String> {
     })
 }
 
+const PREFIXES: &[&str] = &[
+    "",
+    "http://www.",
+    "https://www.",
+    "http://",
+    "https://",
+    "tel:",
+    "mailto:",
+    "ftp://anonymous:anonymous@",
+    "ftp://ftp.",
+    "ftps://",
+    "sftp://",
+    "smb://",
+    "nfs://",
+    "ftp://",
+    "dav://",
+    "news:",
+    "telnet://",
+    "imap:",
+    "rtsp://",
+    "urn:",
+    "pop:",
+    "sip:",
+    "sips:",
+    "tftp:",
+    "btspp://",
+    "btl2cap://",
+    "btgoep://",
+    "tcpobex://",
+    "irdaobex://",
+    "file://",
+    "urn:epc:id:",
+    "urn:epc:tag:",
+    "urn:epc:pat:",
+    "urn:epc:raw:",
+    "urn:epc:",
+    "urn:nfc:",
+];
+
 fn uri(payload: &[u8]) -> Option<String> {
-    const PREFIXES: &[&str] = &[
-        "",
-        "http://www.",
-        "https://www.",
-        "http://",
-        "https://",
-        "tel:",
-        "mailto:",
-        "ftp://anonymous:anonymous@",
-        "ftp://ftp.",
-        "ftps://",
-        "sftp://",
-        "smb://",
-        "nfs://",
-        "ftp://",
-        "dav://",
-        "news:",
-        "telnet://",
-        "imap:",
-        "rtsp://",
-        "urn:",
-        "pop:",
-        "sip:",
-        "sips:",
-        "tftp:",
-        "btspp://",
-        "btl2cap://",
-        "btgoep://",
-        "tcpobex://",
-        "irdaobex://",
-        "file://",
-        "urn:epc:id:",
-        "urn:epc:tag:",
-        "urn:epc:pat:",
-        "urn:epc:raw:",
-        "urn:epc:",
-        "urn:nfc:",
-    ];
     let (&prefix, suffix) = payload.split_first()?;
     Some(format!(
         "{}{}",
@@ -432,25 +464,21 @@ mod tests {
         let mut bytes = vec![Some(3), Some(message.len() as u8)];
         bytes.extend(message.into_iter().map(Some));
         bytes.push(Some(0xfe));
-        let records = read_tlvs(&bytes);
+        let records = read_tlvs(&bytes, |offset| 4 + (offset / 4) as u32);
         assert!(!records.partial);
         assert_eq!(
-            records.entries,
+            records
+                .entries
+                .iter()
+                .map(|record| (record.address, record.title.as_str(), record.value.as_str()))
+                .collect::<Vec<_>>(),
             [
-                Record {
-                    page: 4,
-                    title: "Link".into(),
-                    value: "https://example.org".into()
-                },
-                Record {
-                    page: 8,
-                    title: "Contact · vCard".into(),
-                    value: String::from_utf8_lossy(card).into_owned()
-                },
+                (4, "Link", "https://example.org"),
+                (8, "Contact · vCard", std::str::from_utf8(card).unwrap())
             ]
         );
         bytes[10] = None;
-        let partial = read_tlvs(&bytes);
+        let partial = read_tlvs(&bytes, |offset| 4 + (offset / 4) as u32);
         assert!(partial.partial && partial.entries.is_empty());
     }
 }

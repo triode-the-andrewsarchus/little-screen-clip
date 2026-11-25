@@ -119,3 +119,154 @@ fn graph_buffer_overview_retains_single_sample_peaks_and_exact_rows() {
     let samples = read_samples(Cursor::new(&signal), &index, 12_344..12_347, &STOP).unwrap();
     assert_eq!(samples, [-3, 127, -3]);
 }
+
+const NDEF_LINK: &[u8] = b"\xd1\x01\x0cU\x04example.org";
+
+fn ndef_memory(path: &str, source: &[u8]) -> Memory {
+    let Document::Memory(memory) = load(path, source) else {
+        panic!("expected tag memory")
+    };
+    memory
+}
+
+fn hex_line(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn raw_ndef_and_proxmark_ultralight_messages_link_to_source_rows() {
+    let memory = ndef_memory("link.ndef", NDEF_LINK);
+    let records = ndef::inspect(&memory).unwrap();
+    assert_eq!(
+        (
+            records.entries[0].address,
+            records.entries[0].value.as_str()
+        ),
+        (0, "https://example.org")
+    );
+
+    let mut dump = [0; 16 * 4];
+    dump[12..16].copy_from_slice(&[0xe1, 0x10, 6, 0]);
+    dump[16..18].copy_from_slice(&[3, NDEF_LINK.len() as u8]);
+    dump[18..18 + NDEF_LINK.len()].copy_from_slice(NDEF_LINK);
+    dump[18 + NDEF_LINK.len()] = 0xfe;
+    let hex = dump.chunks(4).map(hex_line).collect::<Vec<_>>().join("\n");
+    let memory = ndef_memory("ultralight.eml", hex.as_bytes());
+    let records = ndef::inspect(&memory).unwrap();
+    assert_eq!(
+        (
+            records.entries[0].address,
+            records.entries[0].value.as_str()
+        ),
+        (4, "https://example.org")
+    );
+}
+
+#[test]
+fn classic_ndef_follows_mad2_and_skips_the_sector_trailers() {
+    let mut dump = [0; 4096];
+    dump[3 * 16 + 9] = 0xc2;
+    // MAD1 assigns sector 1. MAD2 assigns sector 17.
+    dump[18..20].copy_from_slice(&[0x03, 0xe1]);
+    dump[64 * 16 + 2..64 * 16 + 4].copy_from_slice(&[0x03, 0xe1]);
+    let mut tlv = vec![3, NDEF_LINK.len() as u8];
+    tlv.extend(NDEF_LINK);
+    tlv.push(0xfe);
+    // Start near the end of sector 1 so part of the same record is in sector 17.
+    let start = 7 * 16 - 5;
+    dump[start..7 * 16].copy_from_slice(&tlv[..5]);
+    dump[68 * 16..68 * 16 + tlv.len() - 5].copy_from_slice(&tlv[5..]);
+    let memory = ndef_memory("classic.mfd", &dump);
+    let records = ndef::inspect(&memory).unwrap();
+    assert!(!records.partial);
+    assert_eq!(
+        (
+            records.entries[0].address,
+            records.entries[0].value.as_str()
+        ),
+        (6, "https://example.org")
+    );
+}
+
+#[test]
+fn type5_ndef_handles_short_and_extended_capability_containers() {
+    for cc in [&[0xe1, 0x40, 3, 0][..], &[0xe2, 0x40, 0, 0, 0, 0, 0, 3]] {
+        let mut bytes = cc.to_vec();
+        bytes.extend([3, NDEF_LINK.len() as u8]);
+        bytes.extend(NDEF_LINK);
+        bytes.push(0xfe);
+        bytes.resize(cc.len() + 24, 0);
+        let source = format!(
+            "Filetype: Flipper NFC device\nVersion: 4\nDevice type: SLIX\nUID: E0 04 00 00 00 00 00 00\nBlock Count: {}\nBlock Size: 04\nData Content: {}\n",
+            bytes.len() / 4,
+            hex_line(&bytes)
+        );
+        let memory = ndef_memory("type5.nfc", source.as_bytes());
+        let records = ndef::inspect(&memory).unwrap();
+        assert!(!records.partial);
+        assert_eq!(
+            (
+                records.entries[0].address,
+                records.entries[0].value.as_str()
+            ),
+            ((cc.len() / 4) as u32, "https://example.org")
+        );
+    }
+}
+
+#[test]
+fn felica_ndef_uses_the_recorded_service_and_verifies_the_attribute_block() {
+    let mut attribute = [0u8; 16];
+    attribute[..5].copy_from_slice(&[0x10, 4, 1, 0, 8]);
+    attribute[10] = 1;
+    attribute[13] = NDEF_LINK.len() as u8;
+    let sum: u16 = attribute[..14].iter().map(|&byte| u16::from(byte)).sum();
+    attribute[14..].copy_from_slice(&sum.to_be_bytes());
+    let mut source = format!(
+        "Filetype: Flipper NFC device\nVersion: 4\nDevice type: FeliCa\nUID: 01 01 01 01 01 01 01 01\nSystem 00: 12FC | Key version 0001 |\nBlock 0000: | Service code 000B | Block index 00 | Data: {} |\n",
+        hex_line(&attribute)
+    );
+    let memory = ndef_memory("felica.nfc", source.as_bytes());
+    assert!(ndef::inspect(&memory).unwrap().partial);
+    writeln!(
+        &mut source,
+        "Block 0001: | Service code 000B | Block index 01 | Data: {} |",
+        hex_line(NDEF_LINK)
+    )
+    .unwrap();
+    let memory = ndef_memory("felica.nfc", source.as_bytes());
+    let records = ndef::inspect(&memory).unwrap();
+    assert!(!records.partial);
+    assert_eq!(
+        (
+            records.entries[0].address,
+            records.entries[0].value.as_str()
+        ),
+        (1, "https://example.org")
+    );
+}
+
+#[test]
+fn desfire_ndef_needs_its_capability_container_and_visitable_file_bytes() {
+    let mut file = vec![0, NDEF_LINK.len() as u8];
+    file.extend(NDEF_LINK);
+    let source = format!(
+        "Filetype: Flipper NFC device\nVersion: 4\nDevice type: Mifare DESFire\nUID: 04 00 00 00 00 00 00\nApplication 010000 File 1: 00 0F 20 01 00 00 FF 04 06 E1 04 00 80 00 00\nApplication 010000 File 2: {}\n",
+        hex_line(&file)
+    );
+    let memory = ndef_memory("desfire.nfc", source.as_bytes());
+    let records = ndef::inspect(&memory).unwrap();
+    assert!(!records.partial);
+    assert_eq!(
+        (
+            records.entries[0].address,
+            records.entries[0].value.as_str()
+        ),
+        (0, "https://example.org")
+    );
+    assert!(memory.rows[0].name.starts_with("File 2"));
+}

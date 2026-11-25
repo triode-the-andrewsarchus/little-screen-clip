@@ -44,6 +44,7 @@ pub enum Error {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
+    Ndef,
     FlipperNfc,
     FlipperRfid,
     FlipperIButton,
@@ -56,6 +57,7 @@ pub enum Format {
 impl Format {
     pub fn title(self) -> &'static str {
         match self {
+            Self::Ndef => "NDEF message",
             Self::FlipperNfc => "Flipper NFC",
             Self::FlipperRfid => "Flipper LF RFID",
             Self::FlipperIButton => "Flipper iButton",
@@ -112,6 +114,7 @@ pub struct Memory {
     pub rows: Vec<MemoryRow>,
     pub fields: Vec<(String, String)>,
     pub rom_check: Option<RomCheck>,
+    ndef: Option<ndef::Records>,
 }
 
 impl Memory {
@@ -148,6 +151,7 @@ impl Document {
 fn candidate(path: &Path) -> Option<Format> {
     let ext = path.extension()?;
     [
+        ("ndef", Format::Ndef),
         ("nfc", Format::FlipperNfc),
         ("rfid", Format::FlipperRfid),
         ("ibtn", Format::FlipperIButton),
@@ -174,6 +178,7 @@ pub fn recognizes_with_length(prefix: &[u8], path: &Path, file_bytes: u64) -> bo
     let prefix = &prefix[..prefix.len().min(MAX_PROBE)];
     let whole = file_bytes == prefix.len() as u64;
     match candidate(path) {
+        Some(Format::Ndef) => whole && ndef::message(prefix, |_| 0).is_some(),
         Some(format @ (Format::FlipperNfc | Format::FlipperRfid | Format::FlipperIButton)) => {
             flipper::identify(prefix).ok().map(|(format, _)| format) == Some(format)
         }
@@ -200,6 +205,7 @@ pub fn preview(
         _ => {
             let bytes = read_memory(input, cancel)?;
             let memory = match format {
+                Format::Ndef => memory::ndef(&bytes)?,
                 Format::MifareDump => memory::raw(&bytes)?,
                 Format::ProxmarkDump => memory::hex(&bytes)?,
                 _ => flipper::parse(&bytes, format, cancel)?,

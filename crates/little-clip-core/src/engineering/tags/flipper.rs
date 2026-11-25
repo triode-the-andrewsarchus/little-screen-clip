@@ -79,6 +79,7 @@ impl<'a> Fields<'a> {
                 rows: Vec::new(),
                 fields: Vec::new(),
                 rom_check: None,
+                ndef: None,
             },
         }
     }
@@ -135,6 +136,7 @@ impl<'a> Fields<'a> {
             "Password Read",
             "Password Write",
         ]);
+        self.memory.ndef = ndef::read_flipper_layout(&mut self.memory, &self.entries)?;
         Ok(self.memory)
     }
 

@@ -19,8 +19,7 @@ impl View {
     pub fn new(memory: Memory) -> Self {
         let selected = (!memory.rows.is_empty()).then_some(0);
         let coverage = memory.coverage();
-        let ndef = ndef::type2_records(&memory)
-            .filter(|records| !records.entries.is_empty() || records.partial);
+        let ndef = ndef::inspect(&memory);
         let show_records = ndef
             .as_ref()
             .is_some_and(|records| !records.entries.is_empty());
@@ -107,11 +106,14 @@ impl View {
                 for record in &records.entries {
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(&record.title);
-                        if ui
-                            .small_button(format!("Source page {}", record.page))
-                            .clicked()
+                        if let Some(row) = self
+                            .memory
+                            .rows
+                            .iter()
+                            .find(|row| row.address == record.address)
+                            && ui.small_button(format!("Source · {}", row.name)).clicked()
                         {
-                            jump = Some(record.page);
+                            jump = Some(record.address);
                         }
                         if ui.small_button("Copy value").clicked() {
                             ui.ctx().copy_text(record.value.clone());

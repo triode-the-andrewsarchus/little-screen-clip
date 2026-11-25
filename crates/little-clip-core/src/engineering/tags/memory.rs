@@ -106,6 +106,35 @@ pub(super) fn hex(bytes: &[u8]) -> Result<Memory, Error> {
     Ok(make_memory(Format::ProxmarkDump, geometry, rows))
 }
 
+pub(super) fn ndef(bytes: &[u8]) -> Result<Memory, Error> {
+    let ndef = ndef::message(bytes, |offset| 16 * (offset / 16) as u32)
+        .ok_or(Error::Invalid("NDEF message framing"))?;
+    let rows = bytes
+        .chunks(16)
+        .enumerate()
+        .map(|(index, bytes)| {
+            let address = (index * 16) as u32;
+            MemoryRow {
+                address,
+                name: format!("Offset 0x{address:04X}"),
+                role: RowRole::Data,
+                sector: None,
+                bytes: bytes.iter().copied().map(Some).collect(),
+            }
+        })
+        .collect();
+    Ok(Memory {
+        format: Format::Ndef,
+        version: None,
+        protocol: "NFC Data Exchange Format".into(),
+        identifier: Vec::new(),
+        rows,
+        fields: Vec::new(),
+        rom_check: None,
+        ndef: Some(ndef),
+    })
+}
+
 struct ParsedHex {
     geometry: Geometry,
     data: Vec<Vec<Option<u8>>>,
@@ -166,6 +195,7 @@ fn make_memory(format: Format, geometry: Geometry, rows: Vec<MemoryRow>) -> Memo
         rows,
         fields: vec![("Bytes per row".into(), geometry.width.to_string())],
         rom_check: None,
+        ndef: None,
     }
 }
 
