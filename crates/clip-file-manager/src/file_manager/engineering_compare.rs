@@ -12,7 +12,7 @@ use egui_extras::{Column, TableBuilder};
 use facts::Facts;
 use little_clip_core::{
     BackgroundJobs,
-    eda::EdaFormat,
+    eda::{EdaFormat, is_gerber_gbr_path, is_spice_raw_path, ltspice, read_document_with_source},
     engineering::{
         tags::{Document, Memory},
         waveforms::{Peak, display_value, time_span},
@@ -25,7 +25,7 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     ops::Range,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -578,28 +578,35 @@ fn select_source(ui: &mut Ui, side: &str, sources: &[Input], selected: &mut usiz
         });
 }
 
+fn engineering_format(path: &Path, cancel: &AtomicBool) -> Option<Format> {
+    recognize_engineering(path, cancel)
+        .or_else(|| Format::for_path(path))
+        .filter(|format| format.is_engineering())
+}
+
+fn is_eda_candidate(path: &Path) -> bool {
+    EdaFormat::extension_hint(path).is_some()
+        || is_gerber_gbr_path(path)
+        || is_spice_raw_path(path)
+        || ltspice::is_schematic_path(path)
+}
+
+pub(super) fn supports_semantic_comparison(path: &Path, cancel: &AtomicBool) -> bool {
+    engineering_format(path, cancel).is_some() || is_eda_candidate(path)
+}
+
 impl Input {
     fn load(path: PathBuf, cancel: &AtomicBool) -> Result<Self, String> {
         let (handle, file) = ReadCheck::default().open(&path, None, cancel)?;
         let size = handle.metadata().map_err(error)?.len();
-        let format = recognize_engineering(&path, cancel)
-            .or_else(|| Format::for_path(&path))
-            .filter(|format| format.is_engineering());
+        let format = engineering_format(&path, cancel);
         let data = format.map(|format| preview::load_engineering(format, &path, cancel));
         let mut facts = data
             .as_ref()
             .map(|data| Facts::prepare(data, &path, cancel))
             .unwrap_or_default();
-        use little_clip_core::eda::{
-            EdaFormat, is_gerber_gbr_path, is_spice_raw_path, ltspice, read_document_with_source,
-        };
         let mut eda = None;
-        if format.is_none()
-            && (EdaFormat::extension_hint(&path).is_some()
-                || is_gerber_gbr_path(&path)
-                || is_spice_raw_path(&path)
-                || ltspice::is_schematic_path(&path))
-        {
+        if format.is_none() && is_eda_candidate(&path) {
             match read_document_with_source(&path, cancel) {
                 Ok((document, observed)) => {
                     if observed != file {

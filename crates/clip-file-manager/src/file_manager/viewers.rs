@@ -1450,7 +1450,7 @@ mod tests {
                 "(kicad_sch (version 20231120) (generator eeschema) (wire (pts (xy 0 0) (xy 10 {end_y}))))"
             )).unwrap();
         }
-        let harness = files_comparison(paths.into(), "Changed source objects");
+        let harness = files_comparison(paths, "Changed source objects");
         assert!(harness.query_by_label("Changes only").is_some());
     }
 
@@ -1492,14 +1492,14 @@ mod tests {
             } else {
                 "Added 2.0000 mm²"
             };
-            let harness = files_comparison(paths.into(), label);
+            let harness = files_comparison(paths, label);
             assert!(harness.query_by_label("Hold B").is_some());
         }
         let paths = ["before.xln", "after.drl"].map(|name| folder.path().join(name));
         for path in &paths {
             std::fs::write(path, "M48\nMETRIC,TZ\nT01C1\n%\nT01\nX1.0Y1.0\nM30\n").unwrap();
         }
-        let harness = files_comparison(paths.into(), "Added 0 mm²");
+        let harness = files_comparison(paths, "Added 0 mm²");
         assert!(harness.query_by_label("Changes only").is_some());
     }
 
@@ -1519,7 +1519,7 @@ mod tests {
             )
             .unwrap();
         }
-        let mut harness = files_comparison(paths.into(), "Added 1 objects");
+        let mut harness = files_comparison(paths, "Added 1 objects");
         assert!(harness.query_by_label("Layers · A and B").is_some());
         assert!(harness.query_by_label("B.Cu").is_some());
         harness.get_by_label("F.Cu").click();
@@ -1538,7 +1538,7 @@ mod tests {
                 "Title: Compare\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points: 3\nVariables:\n0 time time\n1 v(out) voltage\nValues:\n0 0 0\n1 1 {middle}\n2 3 0\n"
             )).unwrap();
         }
-        let mut harness = files_comparison(paths.into(), "Overlay");
+        let mut harness = files_comparison(paths, "Overlay");
         assert!(harness.query_by_label("Waveforms").is_some());
         harness.get_by_label("B − A").click();
         harness.run();
@@ -1559,7 +1559,7 @@ mod tests {
                 r#"{{"DesignRules":[{{"Layers":"Outer","MinLineWidth":0.15}},{{"Layers":"Inner","MinLineWidth":{width}}}]}}"#
             )).unwrap();
         }
-        let harness = files_comparison(paths.into(), "Rule · Inner · MinLineWidth");
+        let harness = files_comparison(paths, "Rule · Inner · MinLineWidth");
         assert!(
             harness
                 .query_by_label("Rule · Outer · MinLineWidth")
@@ -1615,7 +1615,7 @@ mod tests {
                 "Version 4\nSHEET 1 880 680\nWIRE 0 0 60 0\nSYMBOL missing 60 0 {angle}\nSYMATTR InstName X1\n"
             )).unwrap();
         }
-        let harness = files_comparison(paths.into(), "Changed source objects");
+        let harness = files_comparison(paths, "Changed source objects");
         assert!(harness.query_by_label_contains("sheet units/px").is_some());
         for side in ["A", "B"] {
             assert!(
@@ -1628,11 +1628,11 @@ mod tests {
     }
 
     fn files_comparison(
-        paths: Vec<PathBuf>,
+        paths: [PathBuf; 2],
         ready_label: &str,
     ) -> egui_kittest::Harness<'static, Viewers> {
         let mut viewers = Viewers::default();
-        viewers.open_engineering(paths, super::super::EngineeringAction::Compare);
+        viewers.open_comparison(paths, std::collections::HashMap::new());
         let mut harness = files_harness(viewers);
         wait_for_files(&mut harness, ready_label);
         harness
