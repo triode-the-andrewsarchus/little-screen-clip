@@ -155,9 +155,38 @@ impl WorkbenchApp {
         let mut pdf_dirty = false;
         let mut gallery_open_request = None;
         let mut text_open_request = None;
+        if !matches!(
+            viewer,
+            ViewerSession::Text(_) | ViewerSession::Shared(Studio::Text(_))
+        ) && let Some(back) = &self.link_back
+        {
+            egui::Panel::top("markdown_link_return").show(root, |ui| {
+                if clip_studios::text_preview::MarkdownNavigation::back_activated(
+                    ui,
+                    &self.ui_palette,
+                ) {
+                    text_open_request = Some(back.clone());
+                }
+            });
+        }
         match viewer {
             ViewerSession::Shared(state) => {
                 show_viewer_panel(root, |ui| state.render(ui, &self.ui_palette, &mut close));
+                if !close
+                    && let Studio::Text(editor) = state
+                    && let Some(target) = editor.take_pending_navigation()
+                {
+                    if editor.dirty() || editor.busy() {
+                        editor.preview.status_toast.set(
+                            ui_ext::StatusMessage::error(
+                                "Save or discard active edits before following a link.",
+                            ),
+                            ui_ext::feedback_time(),
+                        );
+                    } else {
+                        text_open_request = Some(target);
+                    }
+                }
                 pdf_dirty = close && matches!(state, Studio::Pdf(pdf) if pdf.dirty);
             }
             ViewerSession::ImageLoading(_) => return false,
@@ -193,7 +222,10 @@ impl WorkbenchApp {
             return true;
         }
         if !close && let Some(target) = text_open_request {
-            self.open_slot_file_preview(&target, false);
+            self.open_slot_file_preview(&target.path, false);
+            self.link_back = target.previous();
+            self.linked_document =
+                (self.text_load_job.is_some() || self.office_load_job.is_some()).then_some(target);
             ctx.request_repaint();
             return true;
         }
@@ -241,6 +273,7 @@ impl WorkbenchApp {
             }
         }
         if close {
+            self.link_back = None;
             self.cancel_preview_loads();
             if !self.retain_current_image_session() {
                 self.pending_image_close = true;
@@ -360,6 +393,7 @@ impl WorkbenchApp {
     }
 
     pub(crate) fn open_slot_file_preview(&mut self, fp: &std::path::Path, is_image: bool) {
+        self.link_back = None;
         if geographic_path(fp) || self.minecraft_map_available(fp) {
             self.open_geography_file(fp);
         } else if little_clip_core::file_format::is_midi(fp) {

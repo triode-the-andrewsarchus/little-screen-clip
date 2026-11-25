@@ -559,6 +559,15 @@ fn clicking_internal_hugo_link_in_workbench_viewer_navigates_to_target_document(
             },
         ],
     );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.text_load_job.is_none() {
+        let _ = run_modal(&mut app, Vec::new());
+        assert!(
+            std::time::Instant::now() < deadline,
+            "link resolution did not complete"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     wait_for_text_load(&mut app);
     let Some(ViewerSession::Text(state)) = &app.viewer else {
         panic!("expected navigated Text viewer in workbench");

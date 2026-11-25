@@ -198,7 +198,7 @@ impl TextSession {
             diagram: None,
         }
     }
-    pub fn take_pending_navigation(&mut self) -> Option<PathBuf> {
+    pub fn take_pending_navigation(&mut self) -> Option<crate::text_preview::MarkdownNavigation> {
         self.preview.take_pending_navigation()
     }
     pub fn path(&self) -> &Path {
@@ -253,7 +253,8 @@ impl TextSession {
     }
     pub fn tick(&mut self, ctx: &egui::Context) {
         let was_busy = self.busy();
-        if let Some(preview) = self.editor.as_mut().and_then(|editor| editor.poll(ctx)) {
+        if let Some(mut preview) = self.editor.as_mut().and_then(|editor| editor.poll(ctx)) {
+            preview.inherit_markdown_asset_scope(&self.preview, self.file_source());
             self.preview = preview;
         }
         self.preview.tick(ctx);

@@ -72,7 +72,10 @@ impl Hover {
         {
             self.view = Some((
                 data.clone(),
-                MarkdownExcerptView::new(data.clone()).with_base_path(source.path().to_path_buf()),
+                MarkdownExcerptView::new(data.clone()).with_asset_scope(
+                    source.path(),
+                    context.markdown_asset_scope(source.clone(), None),
+                ),
             ));
         }
         ui.label(format!(

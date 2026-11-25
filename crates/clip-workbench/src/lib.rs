@@ -748,6 +748,8 @@ struct WorkbenchApp {
     startup_file_loads: VecDeque<StartupFileLoad>,
     image_load_job: Option<ImageLoadJob>,
     text_load_job: Option<TextPreviewLoadJob>,
+    linked_document: Option<clip_studios::text_preview::MarkdownNavigation>,
+    link_back: Option<clip_studios::text_preview::MarkdownNavigation>,
     spreadsheet_load_job: Option<SpreadsheetLoadJob>,
     midi_load_job: Option<(JobTicket, MidiLoadReceiver)>,
     pub(crate) office_load_job: Option<(JobTicket, OfficeDocLoadReceiver)>,

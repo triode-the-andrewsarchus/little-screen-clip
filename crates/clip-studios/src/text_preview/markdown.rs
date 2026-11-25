@@ -1,7 +1,11 @@
+mod navigation;
+pub use navigation::MarkdownNavigation;
+pub(super) use navigation::Navigation;
 mod excerpt;
 pub use excerpt::{MarkdownExcerptData, MarkdownExcerptView};
 mod images;
 pub(crate) use images::ImageCache;
+pub use images::MarkdownAssetScope;
 mod math;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -14,54 +18,44 @@ pub(super) type Previews = std::collections::HashMap<PreviewKey, crate::diagram_
 #[derive(Clone, Debug)]
 pub(super) struct LinkTarget {
     pub(super) raw_url: String,
-    pub(super) internal_path: Option<std::path::PathBuf>,
+    pub(super) local: bool,
     pub(super) dash_color: Color32,
 }
 
 impl LinkTarget {
     pub(super) fn is_internal(&self) -> bool {
-        self.internal_path.is_some()
+        self.local
     }
 
-    pub(super) fn hover_label(&self) -> String {
-        match &self.internal_path {
-            Some(path) => {
-                let name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("document");
-                format!("Open {name} ({})", self.raw_url)
-            }
-            None => self.raw_url.clone(),
-        }
+    pub(super) fn hover_label(&self) -> &str {
+        &self.raw_url
     }
 }
 
-#[derive(Default)]
-pub(crate) struct LinkCache {
-    base_doc: Option<std::path::PathBuf>,
-    resolved: std::collections::HashMap<String, Option<std::path::PathBuf>>,
+#[derive(Clone, Copy, Default)]
+struct LinkPolicy {
+    active: bool,
+    local: bool,
 }
 
-impl LinkCache {
-    pub(super) fn set_base_path(&mut self, path: Option<&std::path::Path>) {
-        if self.base_doc.as_deref() != path {
-            self.base_doc = path.map(std::path::Path::to_path_buf);
-            self.resolved.clear();
+impl LinkPolicy {
+    fn target(self, url: &str, dash_color: Color32) -> Option<LinkTarget> {
+        if !self.active {
+            return None;
         }
-    }
-
-    pub(super) fn resolve(&mut self, reference: &str) -> Option<std::path::PathBuf> {
-        let base_doc = self.base_doc.as_deref()?;
-        if let Some(cached) = self.resolved.get(reference) {
-            return cached.clone();
-        }
-        let found = little_clip_core::markdown_assets::resolve_document_link(base_doc, reference);
-        if self.resolved.len() >= 512 {
-            self.resolved.clear();
-        }
-        self.resolved.insert(reference.to_owned(), found.clone());
-        found
+        let url = url.trim();
+        let local = self.local
+            && !url.is_empty()
+            && !url.starts_with("//")
+            && !url
+                .split(['/', '#', '?'])
+                .next()
+                .is_some_and(|head| head.contains(':'));
+        (local || is_external_openable_url(url)).then(|| LinkTarget {
+            raw_url: url.to_owned(),
+            local,
+            dash_color,
+        })
     }
 }
 
@@ -69,8 +63,10 @@ impl LinkCache {
 pub(super) struct DocMedia<'a> {
     pub previews: Option<&'a mut Previews>,
     pub images: Option<&'a mut ImageCache>,
-    pub links: Option<&'a mut LinkCache>,
-    pub navigate_to: Option<&'a mut Option<std::path::PathBuf>>,
+    links: LinkPolicy,
+    pub navigate_to: Option<&'a mut Option<String>>,
+    position: Option<PositionTracker<'a>>,
+    heading_jump: Option<&'a str>,
 }
 
 impl<'a> DocMedia<'a> {
@@ -78,21 +74,15 @@ impl<'a> DocMedia<'a> {
         DocMedia {
             previews: self.previews.as_deref_mut(),
             images: self.images.as_deref_mut(),
-            links: self.links.as_deref_mut(),
+            links: self.links,
             navigate_to: self.navigate_to.as_deref_mut(),
+            position: None,
+            heading_jump: self.heading_jump,
         }
     }
 
-    pub(super) fn resolve_target(&mut self, raw_url: &str, dash_color: Color32) -> LinkTarget {
-        let internal_path = self
-            .links
-            .as_deref_mut()
-            .and_then(|cache| cache.resolve(raw_url));
-        LinkTarget {
-            raw_url: raw_url.to_owned(),
-            internal_path,
-            dash_color,
-        }
+    pub(super) fn resolve_target(&self, url: &str, color: Color32) -> Option<LinkTarget> {
+        self.links.target(url, color)
     }
 }
 
@@ -108,11 +98,11 @@ pub(super) fn is_external_openable_url(url: &str) -> bool {
 pub(super) fn activate_link_target(
     ui: &egui::Ui,
     target: &LinkTarget,
-    navigate_to: Option<&mut Option<std::path::PathBuf>>,
+    navigate_to: Option<&mut Option<String>>,
 ) {
-    if let Some(path) = &target.internal_path {
+    if target.local {
         if let Some(slot) = navigate_to {
-            *slot = Some(path.clone());
+            *slot = Some(target.raw_url.clone());
         }
         ui.ctx().request_repaint();
     } else if is_external_openable_url(&target.raw_url) {
@@ -405,8 +395,56 @@ pub(super) fn image_rounding(style: ImagePresentation, size: Vec2) -> egui::Corn
     egui::CornerRadius::from(r.clamp(0.0, size.x.min(size.y) * 0.5))
 }
 
-pub(super) fn parse_blocks(content: &str) -> Vec<MarkdownBlock> {
-    little_clip_render::markdown::parse_blocks(content)
+pub(super) struct Document {
+    pub(super) blocks: Vec<MarkdownBlock>,
+    ranges: Vec<std::ops::Range<usize>>,
+    anchors: std::collections::HashMap<String, usize>,
+}
+
+pub(super) fn parse_blocks(content: &str) -> Document {
+    let mut located = little_clip_render::markdown::parse_located_blocks(content);
+    let anchors = navigation::heading_offsets(&mut located);
+    let (blocks, ranges) = located
+        .into_iter()
+        .map(|item| (item.block, item.source))
+        .unzip();
+    Document {
+        blocks,
+        ranges,
+        anchors,
+    }
+}
+
+struct PositionTracker<'a> {
+    ranges: &'a [std::ops::Range<usize>],
+    jump: Option<(usize, f32)>,
+    byte: &'a mut usize,
+    focus_y: f32,
+}
+
+impl PositionTracker<'_> {
+    fn visit(&mut self, ui: &egui::Ui, index: usize, end: usize, top: f32) {
+        let bottom = ui.cursor().top();
+        if let Some((target, fraction)) = self.jump {
+            if (index..=end).contains(&target) {
+                let y = egui::lerp(top..=bottom, fraction);
+                scroll_to_markdown_y(ui, y);
+            }
+        } else if (top..bottom).contains(&self.focus_y) {
+            let start = self.ranges[index].start;
+            let length = self.ranges[end].end.saturating_sub(start);
+            let fraction = ((self.focus_y - top) / (bottom - top)).clamp(0.0, 1.0);
+            *self.byte = start + (fraction * length.saturating_sub(1) as f32) as usize;
+        }
+    }
+}
+
+fn scroll_to_markdown_y(ui: &egui::Ui, y: f32) {
+    ui.scroll_to_rect_animation(
+        egui::Rect::from_min_size(egui::pos2(ui.min_rect().left(), y), egui::Vec2::ZERO),
+        Some(egui::Align::Center),
+        egui::style::ScrollAnimation::none(),
+    );
 }
 
 pub(super) fn prepare_blocks(lines: impl IntoIterator<Item = MarkdownLine>) -> Vec<MarkdownBlock> {
@@ -414,9 +452,7 @@ pub(super) fn prepare_blocks(lines: impl IntoIterator<Item = MarkdownLine>) -> V
 }
 
 pub(super) fn child_path(parent: u64, index: usize) -> u64 {
-    parent
-        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        .wrapping_add((index as u64).wrapping_add(1))
+    egui::Id::unique(("markdown_child", parent, index)).value()
 }
 
 pub(super) fn inline_code_fg(palette: &AppPalette) -> Color32 {
@@ -452,19 +488,47 @@ impl TextPreviewState {
             preview.tick(ui.ctx());
         }
         self.md_images.set_base_path(self.path.as_deref());
-        self.md_links.set_base_path(self.path.as_deref());
-        let blocks = self.markdown.get_or_init(|| parse_blocks(&self.content));
-        let media = DocMedia {
-            previews: Some(&mut self.diagram_previews),
-            images: Some(&mut self.md_images),
-            links: Some(&mut self.md_links),
-            navigate_to: Some(&mut self.pending_navigation),
-        };
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                render_reading_column(ui, blocks, palette, media);
-            });
+        let document = self.markdown.get_or_init(|| parse_blocks(&self.content));
+        let jump = self.markdown_jump.take().and_then(|byte| {
+            self.markdown_byte = byte;
+            let index = document
+                .ranges
+                .iter()
+                .position(|range| byte < range.end)
+                .or_else(|| document.ranges.len().checked_sub(1))?;
+            let range = &document.ranges[index];
+            let fraction = byte.saturating_sub(range.start) as f32 / range.len().max(1) as f32;
+            Some((index, fraction.clamp(0.0, 1.0)))
+        });
+        let heading_jump = self.markdown_heading_jump.take();
+        let mut activation = None;
+        ui.push_id(self.markdown_view_id, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show_viewport(ui, |ui, viewport| {
+                    let focus_y = ui.max_rect().top() + viewport.center().y;
+                    let media = DocMedia {
+                        previews: Some(&mut self.diagram_previews),
+                        images: Some(&mut self.md_images),
+                        links: LinkPolicy {
+                            active: true,
+                            local: self.path.is_some(),
+                        },
+                        navigate_to: Some(&mut activation),
+                        position: Some(PositionTracker {
+                            ranges: &document.ranges,
+                            jump: jump.filter(|_| heading_jump.is_none()),
+                            byte: &mut self.markdown_byte,
+                            focus_y,
+                        }),
+                        heading_jump: heading_jump.as_deref(),
+                    };
+                    render_reading_column(ui, &document.blocks, palette, media);
+                });
+        });
+        if let Some(reference) = activation {
+            self.activate_markdown_link(reference);
+        }
     }
 }
 
@@ -522,8 +586,7 @@ pub(super) fn render_blocks(
         DocMedia {
             previews,
             images: None,
-            links: None,
-            navigate_to: None,
+            ..Default::default()
         },
     );
 }
@@ -538,7 +601,7 @@ pub(super) fn render_blocks_with_media(
         ui,
         blocks,
         palette,
-        0,
+        ui.scope_id().value(),
         true,
         BlockStyleContext::root(palette),
         media,
@@ -586,17 +649,14 @@ fn render_block_slice(
     blocks: &[MarkdownBlock],
     palette: &AppPalette,
     parent_path: u64,
-    is_doc_root: bool,
+    _is_doc_root: bool,
     ctx: BlockStyleContext,
     mut media: DocMedia<'_>,
 ) {
     let mut i = 0;
     while i < blocks.len() {
-        let block_path = if is_doc_root {
-            i as u64
-        } else {
-            child_path(parent_path, i)
-        };
+        let block_path = child_path(parent_path, i);
+        let top = ui.cursor().top();
         if let MarkdownBlock::Paragraph { spans } = &blocks[i]
             && let Some(imgs) = extract_pure_images(spans)
             && imgs.len() == 1
@@ -621,11 +681,17 @@ fn render_block_slice(
                 media.reborrow(),
             )
         {
+            if let Some(tracker) = &mut media.position {
+                tracker.visit(ui, i, i + 1, top);
+            }
             i += 2;
             continue;
         }
 
         render_block(ui, &blocks[i], palette, block_path, ctx, media.reborrow());
+        if let Some(tracker) = &mut media.position {
+            tracker.visit(ui, i, i, top);
+        }
         i += 1;
     }
 }
@@ -635,15 +701,10 @@ fn resolve_image_link(
     item: &BlockImageItem<'_>,
     dash_color: Color32,
 ) -> Option<LinkTarget> {
-    item.href
-        .map(|href| media.resolve_target(href, dash_color))
-        .or_else(|| {
-            is_web_url(item.url).then(|| LinkTarget {
-                raw_url: item.url.to_owned(),
-                internal_path: None,
-                dash_color,
-            })
-        })
+    let href = item
+        .href
+        .or_else(|| is_web_url(item.url).then_some(item.url))?;
+    media.resolve_target(href, dash_color)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -821,7 +882,7 @@ fn paint_ready_image(
     size: Vec2,
     palette: &AppPalette,
     path: u64,
-    navigate_to: Option<&mut Option<std::path::PathBuf>>,
+    navigate_to: Option<&mut Option<String>>,
 ) {
     let sense = if link_target.is_some() {
         egui::Sense::click()
@@ -862,7 +923,7 @@ fn paint_ready_image(
         }
         let target_hover = target.hover_label();
         let hover = if item.alt.is_empty() {
-            target_hover
+            target_hover.to_owned()
         } else {
             format!("{}\n{target_hover}", item.alt)
         };
@@ -879,7 +940,7 @@ fn render_image_fallback_badge(
     label: &str,
     link_target: Option<&LinkTarget>,
     palette: &AppPalette,
-    navigate_to: Option<&mut Option<std::path::PathBuf>>,
+    navigate_to: Option<&mut Option<String>>,
 ) {
     let color = if link_target.is_some() {
         link_color(palette)
@@ -930,37 +991,33 @@ fn render_frontmatter_block(
     prose_color: Color32,
     bold_color: Color32,
     path: u64,
+    interactive: bool,
 ) {
-    egui::CollapsingHeader::new(format!("{} metadata", metadata.format.name()))
-        .id_salt(("frontmatter", path))
-        .default_open(true)
-        .show(ui, |ui| {
-            if let Err(error) = &metadata.value {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-                return;
-            }
-            egui::Grid::new(("frontmatter_grid", path))
-                .striped(true)
-                .spacing(Vec2::new(16.0, 6.0))
-                .show(ui, |ui| {
-                    for (key, value) in metadata.display_fields() {
-                        ui.label(
-                            egui::RichText::new(key)
-                                .size(BODY_FONT_SIZE)
-                                .color(bold_color),
-                        );
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(value)
-                                    .size(BODY_FONT_SIZE)
-                                    .color(prose_color),
-                            )
-                            .wrap(),
-                        );
-                        ui.end_row();
-                    }
-                });
-        });
+    let fields = |ui: &mut egui::Ui, limit| {
+        if let Err(error) = &metadata.value {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+            return;
+        }
+        let key_width = (ui.available_width() * 0.25).clamp(40.0, 140.0);
+        for (key, value) in metadata.display_fields().into_iter().take(limit) {
+            ui.horizontal_top(|ui| {
+                ui.add_sized(
+                    [key_width, BODY_FONT_SIZE],
+                    egui::Label::new(egui::RichText::new(key).color(bold_color)).truncate(),
+                );
+                ui.add(egui::Label::new(egui::RichText::new(value).color(prose_color)).wrap());
+            });
+        }
+    };
+    if interactive {
+        egui::CollapsingHeader::new(format!("{} metadata", metadata.format.name()))
+            .id_salt(("frontmatter", path))
+            .default_open(metadata.value.is_err())
+            .show(ui, |ui| fields(ui, 32));
+    } else {
+        ui.weak(format!("{} metadata", metadata.format.name()));
+        fields(ui, 2);
+    }
     ui.add_space(crate::ui_ext::SPACE_SM);
 }
 
@@ -1072,8 +1129,15 @@ fn render_details_block(
         ui.available_width().max(1.0),
         egui::Align::LEFT,
         ProseFormatOptions::default(),
-        None,
+        LinkPolicy::default(),
     );
+    if !media.links.active {
+        ui.label(built_summary.job);
+        if details.open {
+            render_block_slice(ui, details.blocks, palette, path, false, ctx, media);
+        }
+        return;
+    }
     egui::Frame::NONE
         .fill(hex_to_c32(&palette.colors.surface_recessed))
         .stroke(Stroke::new(
@@ -1083,7 +1147,11 @@ fn render_details_block(
         .inner_margin(egui::Margin::symmetric(10, 6))
         .corner_radius(egui::CornerRadius::from(crate::ui_ext::BADGE_CORNER_RADIUS))
         .show(ui, |ui| {
+            let reveal = media
+                .heading_jump
+                .is_some_and(|id| navigation::contains_heading(details.blocks, id));
             egui::CollapsingHeader::new(built_summary.job)
+                .open(reveal.then_some(true))
                 .id_salt(("md_details", path))
                 .default_open(details.open)
                 .show(ui, |ui| {
@@ -1253,9 +1321,21 @@ fn render_block(
 
     match block {
         MarkdownBlock::FrontMatter(metadata) => {
-            render_frontmatter_block(ui, metadata, prose_color, bold_color, path);
+            render_frontmatter_block(
+                ui,
+                metadata,
+                prose_color,
+                bold_color,
+                path,
+                media.links.active,
+            );
         }
-        MarkdownBlock::Heading { level, spans, .. } => {
+        MarkdownBlock::Heading {
+            level, spans, id, ..
+        } => {
+            if id.is_some() && id.as_deref() == media.heading_jump {
+                scroll_to_markdown_y(ui, ui.cursor().top());
+            }
             render_heading(ui, *level, spans, palette, path, ctx, media);
         }
         MarkdownBlock::Paragraph { spans } => {
@@ -1520,7 +1600,7 @@ fn render_pull_quote(
                             muted,
                             ctx.bg_color,
                             palette,
-                            child_path(path, 999),
+                            egui::Id::unique(("markdown_attribution", path)).value(),
                             media.reborrow(),
                             egui::Align::Center,
                             ProseFormatOptions::default(),
@@ -1573,7 +1653,7 @@ fn render_pull_quote(
                     muted,
                     bg,
                     palette,
-                    child_path(path, 999),
+                    egui::Id::unique(("markdown_attribution", path)).value(),
                     media.reborrow(),
                     egui::Align::RIGHT,
                     ProseFormatOptions::default(),
@@ -1603,10 +1683,22 @@ fn render_tabs_block(
     if tabs.is_empty() {
         return;
     }
+    if !media.links.active {
+        ui.weak(&tabs[0].title);
+        render_block_slice(ui, &tabs[0].blocks, palette, path, false, ctx, media);
+        return;
+    }
     let state_id = ui.make_persistent_id(("md_hugo_tabs", path));
     let mut active = ui
         .data(|d| d.get_temp::<usize>(state_id).unwrap_or(0))
         .min(tabs.len() - 1);
+    if let Some(index) = media.heading_jump.and_then(|id| {
+        tabs.iter()
+            .position(|tab| navigation::contains_heading(&tab.blocks, id))
+    }) {
+        active = index;
+        ui.data_mut(|d| d.insert_temp(state_id, active));
+    }
 
     let panel_bg = hex_to_c32(&palette.colors.surface_recessed);
     let border = hex_to_c32_alpha(&palette.chrome_border, 150);
@@ -2103,22 +2195,10 @@ struct ProseJobBuilder<'a> {
     muted_fg: Color32,
     palette: &'a AppPalette,
     options: ProseFormatOptions<'a>,
-    link_cache: Option<&'a mut LinkCache>,
+    links_policy: LinkPolicy,
 }
 
 impl<'a> ProseJobBuilder<'a> {
-    fn resolve_target(&mut self, url: &str, dash_color: Color32) -> LinkTarget {
-        let internal_path = self
-            .link_cache
-            .as_deref_mut()
-            .and_then(|cache| cache.resolve(url));
-        LinkTarget {
-            raw_url: url.to_owned(),
-            internal_path,
-            dash_color,
-        }
-    }
-
     fn make_format(&self, font_id: FontId, color: Color32, italics: bool) -> egui::TextFormat {
         egui::TextFormat {
             font_id,
@@ -2187,13 +2267,11 @@ impl<'a> ProseJobBuilder<'a> {
         if self.options.line_height.is_some() {
             fmt.line_height = self.options.line_height;
         }
-        let link = url.map(|raw| {
-            let target = self.resolve_target(raw, fmt.color);
-            if target.is_internal() {
-                fmt.underline = Stroke::NONE;
-            }
-            target
-        });
+        let link = url.and_then(|raw| self.links_policy.target(raw, fmt.color));
+        if link.as_ref().is_some_and(LinkTarget::is_internal) || (link.is_none() && !css.underline)
+        {
+            fmt.underline = Stroke::NONE;
+        }
         self.append_text(text, fmt, link, spoiler_reveal);
     }
 
@@ -2211,14 +2289,8 @@ impl<'a> ProseJobBuilder<'a> {
         };
         let link_fg = self.link_fg;
         let link = href
-            .map(|raw| self.resolve_target(raw, link_fg))
-            .or_else(|| {
-                (!url.is_empty()).then(|| LinkTarget {
-                    raw_url: url.to_owned(),
-                    internal_path: None,
-                    dash_color: link_fg,
-                })
-            });
+            .or_else(|| is_web_url(url).then_some(url))
+            .and_then(|raw| self.links_policy.target(raw, link_fg));
         let mut fmt = self.make_format(FontId::proportional(self.size), self.muted_fg, true);
         if link.as_ref().is_some_and(LinkTarget::is_internal) {
             fmt.underline = Stroke::NONE;
@@ -2277,14 +2349,17 @@ impl<'a> ProseJobBuilder<'a> {
                     self.append_styled_span(text, url.as_deref(), *css, spoiler_reveal);
                 }
                 MarkdownSpan::Link { label, url } => {
-                    let target = self.resolve_target(url, link_fg);
-                    let mut fmt = self.make_format(FontId::proportional(size), link_fg, false);
-                    fmt.underline = if target.is_internal() {
-                        Stroke::NONE
+                    let target = self.links_policy.target(url, link_fg);
+                    let color = if target.is_some() {
+                        link_fg
                     } else {
-                        Stroke::new(1.0_f32, link_fg)
+                        prose_color
                     };
-                    self.append_text(label, fmt, Some(target), spoiler_reveal);
+                    let mut fmt = self.make_format(FontId::proportional(size), color, false);
+                    if target.as_ref().is_some_and(|target| !target.is_internal()) {
+                        fmt.underline = Stroke::new(1.0, color);
+                    }
+                    self.append_text(label, fmt, target, spoiler_reveal);
                 }
                 MarkdownSpan::Image { alt, url } => {
                     self.append_image_placeholder(alt, url, None, spoiler_reveal);
@@ -2309,7 +2384,7 @@ impl<'a> ProseJobBuilder<'a> {
                         .is_some_and(|(ctx, path)| spoiler_is_revealed(ctx, path, idx));
                     let start = self.char_cursor;
                     self.append_spans(inner, Some(spoiler_reveal.unwrap_or(revealed)));
-                    if self.char_cursor > start {
+                    if self.options.reveal_ctx.is_some() && self.char_cursor > start {
                         self.spoilers.push((start..self.char_cursor, idx));
                     }
                 }
@@ -2333,7 +2408,7 @@ fn build_prose_layout_job_with_options(
     max_width: f32,
     align: egui::Align,
     options: ProseFormatOptions<'_>,
-    link_cache: Option<&mut LinkCache>,
+    links_policy: LinkPolicy,
 ) -> BuiltProseJob {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = max_width;
@@ -2354,7 +2429,7 @@ fn build_prose_layout_job_with_options(
         muted_fg: hex_to_c32(&palette.colors.text_muted),
         palette,
         options,
-        link_cache,
+        links_policy,
     };
     builder.append_spans(spans, None);
     BuiltProseJob {
@@ -2425,7 +2500,7 @@ fn render_spans_with_options(
 
     let max_width = ui.available_width().max(1.0);
     let opts = ProseFormatOptions {
-        reveal_ctx: Some((ui.ctx(), path)),
+        reveal_ctx: media.links.active.then_some((ui.ctx(), path)),
         ..options
     };
     let built = build_prose_layout_job_with_options(
@@ -2438,7 +2513,7 @@ fn render_spans_with_options(
         max_width,
         align,
         opts,
-        media.links.as_deref_mut(),
+        media.links,
     );
     let galley = ui.fonts_mut(|f| f.layout_job(built.job));
     render_galley_with_links(
@@ -2490,7 +2565,7 @@ fn render_galley_with_links(
     links: &[(std::ops::Range<usize>, LinkTarget)],
     spoilers: &[(std::ops::Range<usize>, usize)],
     path: u64,
-    navigate_to: Option<&mut Option<std::path::PathBuf>>,
+    navigate_to: Option<&mut Option<String>>,
 ) {
     let halign = galley.job.halign;
     let interactive = !links.is_empty() || !spoilers.is_empty();
@@ -2656,7 +2731,7 @@ fn measure_table_col_widths(
                     f32::INFINITY,
                     egui::Align::LEFT,
                     ProseFormatOptions::default(),
-                    media.links.as_deref_mut(),
+                    media.links,
                 );
                 ui.fonts_mut(|f| f.layout_job(built.job)).size().x
             };
@@ -2763,10 +2838,10 @@ fn measure_table_rows<'a>(
                     inner_w,
                     align,
                     ProseFormatOptions {
-                        reveal_ctx: Some((ui.ctx(), cell_path)),
+                        reveal_ctx: media.links.active.then_some((ui.ctx(), cell_path)),
                         ..Default::default()
                     },
-                    media.links.as_deref_mut(),
+                    media.links,
                 );
                 let galley = ui.fonts_mut(|f| f.layout_job(built.job));
                 max_h = max_h.max(galley.size().y);

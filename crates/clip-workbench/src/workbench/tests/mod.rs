@@ -59,6 +59,8 @@ pub(super) fn test_workbench_app(
         startup_file_loads: VecDeque::new(),
         image_load_job: None,
         text_load_job: None,
+        linked_document: None,
+        link_back: None,
         spreadsheet_load_job: None,
         midi_load_job: None,
         office_load_job: None,

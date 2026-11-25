@@ -239,9 +239,8 @@ fn validate(blocks: &[LocatedBlock], bytes: usize) -> Result<(), String> {
 pub struct MarkdownExcerptView {
     data: Arc<MarkdownExcerptData>,
     previews: Previews,
+    id: u64,
     images: super::images::ImageCache,
-    links: super::LinkCache,
-    pending_navigation: Option<std::path::PathBuf>,
 }
 
 impl MarkdownExcerptView {
@@ -250,22 +249,20 @@ impl MarkdownExcerptView {
         Self {
             data,
             previews: Previews::new(),
+            id: super::NEXT_INLINE_TEXT_ID.fetch_add(1, Ordering::Relaxed),
             images: Default::default(),
-            links: Default::default(),
-            pending_navigation: None,
         }
     }
 
-    /// Binds the Markdown file's path so local/Hugo images and internal links resolve.
-    pub fn with_base_path(mut self, path: std::path::PathBuf) -> Self {
-        self.images.set_base_path(Some(&path));
-        self.links.set_base_path(Some(&path));
+    /// Binds the observed Markdown source and the host's dependent asset policy.
+    pub fn with_asset_scope(
+        mut self,
+        path: &std::path::Path,
+        scope: super::MarkdownAssetScope,
+    ) -> Self {
+        self.images.set_base_path(Some(path));
+        self.images.scope = scope;
         self
-    }
-
-    /// Consumes a clicked internal document link target requested from this excerpt.
-    pub fn take_pending_navigation(&mut self) -> Option<std::path::PathBuf> {
-        self.pending_navigation.take()
     }
 
     /// Advances background diagram and math jobs owned by this excerpt.
@@ -288,11 +285,8 @@ impl MarkdownExcerptView {
         }
         self.tick(ui.ctx());
         egui::ScrollArea::vertical()
-            .id_salt((
-                "markdown_source_excerpt",
-                self.data.source_lines.start(),
-                self.data.source_lines.end(),
-            ))
+            .id_salt(("markdown_source_excerpt", self.id))
+            .scroll_source(egui::scroll_area::ScrollSource::NONE)
             .min_scrolled_height(0.0)
             .max_height(height.clamp(1.0, 640.0))
             .show(ui, |ui| {
@@ -303,8 +297,7 @@ impl MarkdownExcerptView {
                     super::DocMedia {
                         previews: Some(&mut self.previews),
                         images: Some(&mut self.images),
-                        links: Some(&mut self.links),
-                        navigate_to: Some(&mut self.pending_navigation),
+                        ..Default::default()
                     },
                 )
             });

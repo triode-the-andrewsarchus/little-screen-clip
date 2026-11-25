@@ -86,6 +86,7 @@ impl TextPreviewState {
 
     /// Renders the complete preview modal UI.
     pub fn tick(&mut self, ctx: &egui::Context) {
+        self.poll_markdown_link(ctx);
         self.service_search_jobs(ctx, BackgroundJobs::global(), Instant::now());
         if self.minimap_overflows && self.view_mode == TextViewMode::Raw {
             self.minimap_lines.start(
@@ -129,6 +130,7 @@ impl TextPreviewState {
 
         let now = crate::ui_ext::feedback_time();
 
+        self.poll_markdown_link(ctx);
         self.handle_shortcuts(ctx, close);
 
         let trailing = usize::from(self.content.ends_with(['\n', '\r']));
@@ -186,12 +188,28 @@ impl TextPreviewState {
                     return;
                 }
 
+                if self.can_go_back_in_markdown()
+                    && ui
+                        .add(
+                            clip_ui::buttons::ButtonRole::Secondary
+                                .button("Back to document", palette),
+                        )
+                        .on_hover_text("Return to the previous reading position [Alt+Left]")
+                        .clicked()
+                {
+                    self.go_back_in_markdown();
+                }
+
+                if self.resolving_markdown_link() {
+                    ui.weak("Resolving link…");
+                }
+
                 // Zone 2b: Find Toolbar (if open)
                 if self.show_find {
                     if self.view_mode == TextViewMode::SubtitleTimeline {
                         self.show_subtitle_source();
                     } else if self.view_mode == TextViewMode::RenderedMarkdown {
-                        self.view_mode = TextViewMode::Raw;
+                        self.switch_view_mode(TextViewMode::Raw);
                         self.cancel_diagram_previews();
                     }
                     self.render_search_toolbar(ui, palette);
@@ -225,6 +243,11 @@ impl TextPreviewState {
     }
 
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context, close: &mut bool) {
+        if self.can_go_back_in_markdown()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft))
+        {
+            self.go_back_in_markdown();
+        }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             if self.show_find {
                 self.show_find = false;
@@ -337,11 +360,7 @@ impl TextPreviewState {
                 crate::ui_tabs::TabBar::new("markdown_views", self.view_mode, &tabs, palette)
                     .show(ui)
             {
-                if mode == TextViewMode::RenderedMarkdown {
-                    self.show_find = false;
-                    self.focus_find_input = false;
-                }
-                self.view_mode = mode;
+                self.switch_view_mode(mode);
             }
         }
     }

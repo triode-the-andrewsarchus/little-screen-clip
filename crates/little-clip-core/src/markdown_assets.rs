@@ -45,8 +45,9 @@ pub fn resolve_document_asset(doc_path: &Path, reference: &str) -> Option<PathBu
 /// site root when present), supporting omitted Markdown extensions, case-insensitive
 /// Hugo segments, and `_index.md` / `index.md` / `_index.html` section bundles.
 /// Site-root links (`/...`) and rootless Hugo `ref`/`relref` targets search up to
-/// [`MAX_HUGO_ANCESTORS`] `content/` directories. Self-links, external URIs,
-/// fragment-only links, and traversal escapes return `None`.
+/// [`MAX_HUGO_ANCESTORS`] `content/` directories. Links to the originating file
+/// resolve when they include a fragment. Fragment-only links belong to the
+/// current viewer. External URIs and traversal escapes return `None`.
 pub fn resolve_document_link(doc_path: &Path, reference: &str) -> Option<PathBuf> {
     let candidates = clean_reference_variants(reference)?;
     let doc_dir = document_base_dir(doc_path);
@@ -83,14 +84,23 @@ pub fn resolve_document_link(doc_path: &Path, reference: &str) -> Option<PathBuf
                 })
         };
         if let Some(path) = found
-            && self_identity
-                .as_ref()
-                .is_none_or(|self_id| canonical_or_normalized(&path) != *self_id)
+            && (reference
+                .split_once('#')
+                .is_some_and(|(_, fragment)| !fragment.is_empty())
+                || self_identity
+                    .as_ref()
+                    .is_none_or(|self_id| canonical_or_normalized(&path) != *self_id))
         {
             return Some(path);
         }
     }
     None
+}
+
+/// Decodes a nonempty fragment without changing its case or interpreting it as a path.
+pub fn document_link_fragment(reference: &str) -> Option<String> {
+    let (_, fragment) = reference.split_once('#')?;
+    (!fragment.is_empty()).then(|| percent_decode(fragment).into_owned())
 }
 
 fn clean_reference_variants(reference: &str) -> Option<Vec<String>> {
@@ -202,7 +212,7 @@ fn try_regular_file(path: PathBuf) -> Option<PathBuf> {
     if is_system_path(&canon) {
         return None;
     }
-    crate::file_source::open_regular_file(&path, true)
+    crate::file_source::FileSource::capture(&path)
         .ok()
         .map(|_| path)
 }
@@ -722,10 +732,17 @@ mod tests {
         );
         assert_eq!(resolve_document_link(&webdev, "/stale.html"), None);
 
-        // Self-links, missing pages, external URLs, fragments, and site escapes return None.
+        assert_eq!(
+            resolve_document_link(&webdev, "/webdev/#section"),
+            Some(webdev.clone())
+        );
+        assert_eq!(
+            document_link_fragment("/webdev/#caf%C3%A9"),
+            Some("café".into())
+        );
+        // Without a destination fragment, opening the current file again is unnecessary.
         for non_navigable in [
             "/webdev",
-            "/webdev/#section",
             "#section",
             "https://example.com/engineering",
             "mailto:user@example.com",

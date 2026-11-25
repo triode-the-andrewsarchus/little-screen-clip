@@ -44,6 +44,7 @@ impl WorkbenchApp {
     }
 
     pub(crate) fn prepare_preview_load(&mut self) {
+        self.link_back = None;
         if matches!(self.viewer, Some(ViewerSession::ImageLoading(_))) {
             self.replace_viewer(None);
         } else {
@@ -54,6 +55,7 @@ impl WorkbenchApp {
     pub(crate) fn cancel_preview_loads(&mut self) {
         self.image_load_job = None;
         self.text_load_job = None;
+        self.linked_document = None;
         if let Some((ticket, _, _)) = self.spreadsheet_load_job.take() {
             ticket.cancel();
         }
@@ -78,12 +80,19 @@ impl WorkbenchApp {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(JobError::Cancelled),
         };
         self.text_load_job = None;
+        let linked = self.linked_document.take();
         match result {
-            Ok(Ok(TextPreviewLoadResult::Preview(state))) => {
+            Ok(Ok(TextPreviewLoadResult::Preview(mut state))) => {
+                if let Some(linked) = linked {
+                    state.apply_markdown_navigation(linked);
+                }
                 self.replace_viewer(Some(ViewerSession::Text(*state)));
                 self.clear_status_message();
             }
-            Ok(Ok(TextPreviewLoadResult::Editor(state))) => {
+            Ok(Ok(TextPreviewLoadResult::Editor(mut state))) => {
+                if let Some(linked) = linked {
+                    state.preview.apply_markdown_navigation(linked);
+                }
                 self.replace_viewer(Some(ViewerSession::Shared(Studio::Text(state))));
                 self.clear_status_message();
             }
@@ -312,6 +321,9 @@ impl WorkbenchApp {
                     &self.config,
                 );
                 state.path = Some(path);
+                if let Some(linked) = self.linked_document.take() {
+                    state.apply_markdown_navigation(linked);
+                }
                 state.view_mode = crate::text_preview::TextViewMode::RenderedMarkdown;
                 self.replace_viewer(Some(ViewerSession::Text(state)));
                 ctx.request_repaint();

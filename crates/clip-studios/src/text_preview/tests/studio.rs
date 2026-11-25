@@ -1555,6 +1555,21 @@ See [Soatok]({{< relref \"Interviews/soatok\" >}}) and {{< button relref=\"Other
         "external link should not draw dashed segments"
     );
 
+    let wait_for_link = |state: &mut TextPreviewState| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            state.tick(&ctx);
+            if let Some(link) = state.take_pending_navigation() {
+                break link.path;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "link resolution did not complete"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+
     // Clicking the resolved internal link sets pending_navigation cleanly.
     let eng_click_pos = {
         let byte_start = intro_shape.galley.text().find("Engineering Guide").unwrap();
@@ -1584,7 +1599,7 @@ See [Soatok]({{< relref \"Interviews/soatok\" >}}) and {{< button relref=\"Other
             },
         ],
     );
-    assert_eq!(state.take_pending_navigation(), Some(eng_page));
+    assert_eq!(wait_for_link(&mut state), eng_page);
 
     // Math paragraph: verify relref and button links render with dashed segments and navigate on click.
     let toki_word = output
@@ -1618,7 +1633,7 @@ See [Soatok]({{< relref \"Interviews/soatok\" >}}) and {{< button relref=\"Other
             },
         ],
     );
-    assert_eq!(state.take_pending_navigation(), Some(toki));
+    assert_eq!(wait_for_link(&mut state), toki);
 
     // Clicking an external link does not set pending_navigation.
     let ext_click_pos = {

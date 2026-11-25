@@ -92,7 +92,8 @@ fn decode_source(
     if embedded.is_some() {
         return embedded;
     }
-    let (bytes, _) = crate::file_source::read_held_snapshot(file, crate::item::MAX_IMAGE_SOURCE_BYTES).ok()?;
+    let (bytes, _) =
+        crate::file_source::read_held_snapshot(file, crate::item::MAX_IMAGE_SOURCE_BYTES).ok()?;
     raster(&bytes, &mime, edge, 1, cancelled)
 }
 

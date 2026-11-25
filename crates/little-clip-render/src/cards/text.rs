@@ -155,7 +155,7 @@ impl ScreenRenderer {
             Ok((preview, layout)) => {
                 let scale = (avail_w / (layout.width_em * size).max(1.0))
                     .min(max_h / (layout.height_em * size).max(1.0))
-                    .min(1.0);
+                    .clamp(0.0, 1.0);
                 MarkdownRun {
                     text: "".into(),
                     style: FontStyle::Regular,

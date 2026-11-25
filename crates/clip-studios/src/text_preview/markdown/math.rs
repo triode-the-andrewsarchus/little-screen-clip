@@ -297,7 +297,9 @@ fn atoms_for_span(
             url,
         } => {
             let link_fg = super::link_color(line.palette);
-            let link = url.as_deref().map(|raw| media.resolve_target(raw, link_fg));
+            let link = url
+                .as_deref()
+                .and_then(|raw| media.resolve_target(raw, link_fg));
             let Some(previews) = media.previews.as_deref_mut() else {
                 let text: String = source.chars().take(160).collect();
                 let mut rich = egui::RichText::new(text).monospace().size(line.size).color(
@@ -401,14 +403,8 @@ fn image_atoms(
 ) -> Vec<Atom> {
     let dash_color = super::link_color(line.palette);
     let link_target = href
-        .map(|h| media.resolve_target(h, dash_color))
-        .or_else(|| {
-            is_web_url(url).then(|| LinkTarget {
-                raw_url: url.to_owned(),
-                internal_path: None,
-                dash_color,
-            })
-        });
+        .or_else(|| is_web_url(url).then_some(url))
+        .and_then(|raw| media.resolve_target(raw, dash_color));
     if let Some(images) = media.images.as_deref_mut() {
         match images.resolve(ui, url) {
             ImageStatus::Ready {
@@ -589,7 +585,8 @@ fn spoiler_atoms(
     line: &LineContext<'_>,
     media: &mut DocMedia<'_>,
 ) -> Vec<Atom> {
-    let revealed = super::spoiler_is_revealed(ui.ctx(), line.block, span_index);
+    let revealed =
+        media.links.active && super::spoiler_is_revealed(ui.ctx(), line.block, span_index);
     if revealed {
         let mut atoms = Vec::new();
         for (idx, inner_span) in inner.iter().enumerate() {
@@ -620,7 +617,7 @@ fn spoiler_atoms(
         &mut atoms,
     );
     for atom in &mut atoms {
-        atom.spoiler = Some(span_index);
+        atom.spoiler = media.links.active.then_some(span_index);
     }
     atoms
 }
@@ -704,17 +701,21 @@ fn prose_atoms(
         MarkdownSpan::Link { label, url } => {
             let link_fg = super::link_color(line.palette);
             let target = media.resolve_target(url, link_fg);
-            let underline = if target.is_internal() {
-                Stroke::NONE
+            let underline = if target.as_ref().is_some_and(|target| !target.is_internal()) {
+                Stroke::new(1.0, link_fg)
             } else {
-                Stroke::new(1.0_f32, link_fg)
+                Stroke::NONE
             };
             (
                 label.as_str(),
-                Some(target),
+                target,
                 egui::TextFormat {
                     font_id: FontId::proportional(line.size),
-                    color: link_fg,
+                    color: if media.links.active {
+                        link_fg
+                    } else {
+                        line.prose_color
+                    },
                     underline,
                     ..Default::default()
                 },
@@ -723,20 +724,19 @@ fn prose_atoms(
         MarkdownSpan::Styled { text, url, css } => {
             let mut fmt = super::build_inline_css_text_format(
                 *css,
-                url.is_some(),
+                url.is_some() && media.links.active,
                 line.size,
                 line.prose_color,
                 line.bold_color,
                 hex_to_c32(&line.palette.colors.canvas),
                 line.palette,
             );
-            let link = url.as_deref().map(|raw| {
-                let target = media.resolve_target(raw, fmt.color);
-                if target.is_internal() {
-                    fmt.underline = Stroke::NONE;
-                }
-                target
-            });
+            let link = url
+                .as_deref()
+                .and_then(|raw| media.resolve_target(raw, fmt.color));
+            if link.as_ref().is_some_and(LinkTarget::is_internal) {
+                fmt.underline = Stroke::NONE;
+            }
             (text.as_str(), link, fmt)
         }
         MarkdownSpan::Image { .. }
@@ -870,7 +870,8 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_visuals(visuals);
         let (preview, texture_id) = crate::diagram_preview::Preview::equation_fixture(&ctx, layout);
-        let mut previews = Previews::from([(PreviewKey::Span { block: 0, span: 1 }, preview)]);
+        let mut preview = Some(preview);
+        let mut previews = Previews::new();
         let blocks = super::super::parse_blocks(content);
         let palette = AppPalette::default();
         let mut available = egui::Rect::NOTHING;
@@ -886,7 +887,9 @@ mod tests {
             |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     available = ui.available_rect_before_wrap();
-                    super::super::render_blocks(ui, &blocks, &palette, Some(&mut previews));
+                    let block = super::super::child_path(ui.scope_id().value(), 0);
+                    previews.insert(PreviewKey::Span { block, span: 1 }, preview.take().unwrap());
+                    super::super::render_blocks(ui, &blocks.blocks, &palette, Some(&mut previews));
                     following_top = ui.label("Following paragraph").rect.top();
                 });
             },

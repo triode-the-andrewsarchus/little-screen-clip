@@ -4,7 +4,7 @@ fn markdown_source_prepares_shared_code_blocks_and_unicode_count() {
     let text = "# Título\n\n```rs\nlet café = 42;\n\n```\n```txt\nunfinished";
     let data = TextPreviewData::from_source(Arc::new(text.into()), Some("md"));
     assert_eq!(data.character_count, text.chars().count());
-    let blocks = data.markdown.get().unwrap();
+    let blocks = data.markdown.get().unwrap().blocks.as_slice();
     let code: Vec<_> = blocks
         .iter()
         .filter_map(|block| match block {
@@ -28,10 +28,18 @@ fn ordinary_multimarkdown_keeps_embedded_diagram_blocks() {
     for extension in ["mmd", "MMD"] {
         let data = TextPreviewData::from_source(Arc::new(source.into()), Some(extension));
         assert!(data.is_markdown);
-        assert!(data.markdown.get().unwrap().iter().any(|block| {
-            matches!(block, markdown::MarkdownBlock::Code { language, text }
+        assert!(
+            data.markdown
+                .get()
+                .unwrap()
+                .blocks
+                .as_slice()
+                .iter()
+                .any(|block| {
+                    matches!(block, markdown::MarkdownBlock::Code { language, text }
                 if language == "mermaid" && text.contains("A-->B"))
-        }));
+                })
+        );
     }
 }
 
