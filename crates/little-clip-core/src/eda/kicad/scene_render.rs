@@ -4,7 +4,7 @@ use super::super::{
     RasterRegion, allocate_canvas_with_y_flip, check_cancelled, pixmap_to_thumbnail, update_bounds,
 };
 use crate::ImageThumbnail;
-use eda_view::vector::{Layer, Prim, Scene};
+use eda_view::vector::{BBox, Layer, Prim, Scene};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::sync::atomic::AtomicBool;
@@ -26,7 +26,39 @@ pub fn render_scene_thumbnail(
     let canvas = allocate_canvas_with_y_flip(bounds, max_size, bg, scene.y_down)
         .ok_or_else(|| "Could not allocate KiCad preview canvas".to_string())?;
 
-    render_scene(scene, canvas, None, cancelled)
+    render_scene(scene, canvas, None, &[], cancelled)
+}
+
+pub(super) fn render_schematic_content_thumbnail(
+    scene: &Scene,
+    max_size: [u32; 2],
+    bg: Color,
+    cancelled: &AtomicBool,
+) -> Result<ImageThumbnail, String> {
+    check_cancelled(cancelled, "KiCad scene render cancelled")?;
+    // These are the page decorations emitted by eda-view's schematic producer.
+    let hidden: Vec<_> = scene
+        .layers
+        .iter()
+        .filter(|layer| {
+            !layer.visible || matches!(layer.name.as_str(), "Drawing sheet" | "Title block")
+        })
+        .map(|layer| layer.id)
+        .collect();
+    let mut bounds = BBox::EMPTY;
+    for item in scene.items.iter().take(MAX_SCENE_ITEMS) {
+        if !hidden.contains(&item.layer) {
+            bounds.union(&item.prim.bbox());
+        }
+    }
+    if bounds.is_empty() {
+        return render_scene_thumbnail(scene, max_size, bg, cancelled);
+    }
+    let [x0, y0] = bounds.min;
+    let [x1, y1] = bounds.max;
+    let canvas = allocate_canvas_with_y_flip([x0, y0, x1, y1], max_size, bg, scene.y_down)
+        .ok_or_else(|| "Could not allocate KiCad preview canvas".to_string())?;
+    render_scene(scene, canvas, None, &hidden, cancelled)
 }
 
 pub fn render_scene_region(
@@ -35,13 +67,14 @@ pub fn render_scene_region(
     bg: Color,
     cancelled: &AtomicBool,
 ) -> Result<ImageThumbnail, String> {
-    render_scene(scene, region.canvas(bg)?, Some(region), cancelled)
+    render_scene(scene, region.canvas(bg)?, Some(region), &[], cancelled)
 }
 
 fn render_scene(
     scene: &Scene,
     (mut pixmap, transform, scale): (Pixmap, Transform, f32),
     region: Option<RasterRegion>,
+    hidden: &[u16],
     cancelled: &AtomicBool,
 ) -> Result<ImageThumbnail, String> {
     check_cancelled(cancelled, "EDA scene render cancelled")?;
@@ -55,7 +88,10 @@ fn render_scene(
         }
         let item = &scene.items[item_idx];
         if let Some(layer) = layers.get(&item.layer) {
-            if !layer.visible || region.is_some_and(|region| !prim_visible(region, &item.prim)) {
+            if !layer.visible
+                || hidden.contains(&layer.id)
+                || region.is_some_and(|region| !prim_visible(region, &item.prim))
+            {
                 continue;
             }
             draw_scene_prim(&mut pixmap, &item.prim, layer.color, transform, scale);

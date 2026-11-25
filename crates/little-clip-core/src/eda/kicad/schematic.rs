@@ -4,7 +4,10 @@ use super::super::{
     StripSummary, allocate_canvas_with_y_flip, bounded_source_text, check_cancelled,
     pixmap_to_thumbnail, update_bounds,
 };
-use super::scene_render::{render_scene_region, render_scene_thumbnail, resolve_scene_bounds};
+use super::scene_render::{
+    render_scene_region, render_scene_thumbnail, render_schematic_content_thumbnail,
+    resolve_scene_bounds,
+};
 use crate::{ImageThumbnail, eda::RasterRegion};
 use eda_view::kicad::schema::library::{SymbolLibrary, parse_unit_index, resolve_extends};
 use eda_view::kicad::schema::schematic::Schematic;
@@ -248,6 +251,28 @@ impl KicadSchematicDocument {
         let canvas = allocate_canvas_with_y_flip(self.bounds_mm, max_size, bg, true)
             .ok_or_else(|| "Could not allocate schematic fallback canvas".to_string())?;
         render_schematic_fallback(self, canvas, None, cancelled)
+    }
+
+    /// Fits the drawing content for a project card, leaving page decoration to the full viewer.
+    pub fn render_content_thumbnail(
+        &self,
+        max_size: [u32; 2],
+        cancelled: &AtomicBool,
+    ) -> Result<ImageThumbnail, String> {
+        let Some(scene) = self
+            .scene
+            .as_deref()
+            .filter(|scene| !scene.items.is_empty())
+        else {
+            return self.render_thumbnail(max_size, cancelled);
+        };
+        let [r, g, b, a] = SCHEMATIC_BG;
+        render_schematic_content_thumbnail(
+            scene,
+            max_size,
+            Color::from_rgba8(r, g, b, a),
+            cancelled,
+        )
     }
 }
 
@@ -635,6 +660,32 @@ fn render_symbol_grid(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_preview_fits_the_schematic_content_inside_the_page() {
+        let cancel = AtomicBool::new(false);
+        let schematic = KicadSchematicDocument::parse(
+            Path::new("small.kicad_sch"),
+            br#"(kicad_sch (version 20231120) (paper "A4")
+                (wire (pts (xy 50 50) (xy 80 65))))"#,
+            &cancel,
+        )
+        .unwrap();
+        let sheet = schematic.render_thumbnail([400, 400], &cancel).unwrap();
+        let content = schematic
+            .render_content_thumbnail([400, 400], &cancel)
+            .unwrap();
+        assert!(sheet.width < sheet.height * 3 / 2);
+        assert!(content.width > content.height * 9 / 5);
+        assert!(
+            content
+                .premultiplied_rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| *px != SCHEMATIC_BG)
+        );
+    }
 
     #[test]
     fn symbol_preview_uses_the_selected_unit_and_keeps_shared_geometry() {

@@ -470,7 +470,13 @@ impl ProjectPreviews {
                             if &observed != source {
                                 return None;
                             }
-                            let image = doc.render_thumbnail([680, 424], cancel).ok()?;
+                            let image = match doc {
+                                little_clip_core::eda::Document::KicadSchematic(sheet) => {
+                                    sheet.render_content_thumbnail([680, 424], cancel)
+                                }
+                                doc => doc.render_thumbnail([680, 424], cancel),
+                            }
+                            .ok()?;
                             source.check().ok()?;
                             Some(image)
                         })
