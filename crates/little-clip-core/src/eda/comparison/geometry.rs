@@ -34,20 +34,7 @@ const CANCELLED: &str = "Artwork comparison cancelled";
 /// Apply runs of same-polarity objects in source order. Within a run,
 /// nonzero winding unions the filled objects while retaining their holes.
 pub(super) fn compose(doc: &GerberDocument, budget: &mut Budget) -> Result<Coverage, String> {
-    if let Some(issue) = doc.issues.first() {
-        return Err(format!("Incomplete artwork geometry: {issue}"));
-    }
-    if doc.flat.features.contains_key(&SpecFeature::ApertureBlock) {
-        return Err("Geometric comparison does not support aperture blocks".into());
-    }
-    if doc.flat.negative {
-        return Err(
-            "Legacy IPNEG artwork needs a finite image boundary for geometric comparison".into(),
-        );
-    }
-    if doc.aperture_chord_mm > CHORD_MM {
-        return Err("Artwork comparison requires comparison-precision aperture geometry".into());
-    }
+    validate(doc)?;
 
     let mut covered = Coverage::new();
     let mut run = Coverage::new();
@@ -64,6 +51,45 @@ pub(super) fn compose(doc: &GerberDocument, budget: &mut Budget) -> Result<Cover
         append_object(&doc.flat, object, &mut run, budget)?;
     }
     apply_run(&covered, &run, polarity, budget)
+}
+
+pub(super) fn visit_drill_coverage(
+    doc: &GerberDocument,
+    budget: &mut Budget,
+    mut visit: impl FnMut(&Coverage, [u8; 3]) -> Result<(), String>,
+) -> Result<(), String> {
+    validate(doc)?;
+    let mut footprints = Coverage::new();
+    for object in doc.flat.iter_expanded() {
+        budget.check()?;
+        if object.polarity != Polarity::Dark {
+            return Err("Clear drill geometry requires viewport compositing".into());
+        }
+        let color = crate::eda::gerber::drill_color(object.object.aperture);
+        append_object(&doc.flat, object, &mut footprints, budget)?;
+        visit(&footprints, color)?;
+        footprints.clear();
+    }
+    Ok(())
+}
+
+fn validate(doc: &GerberDocument) -> Result<(), String> {
+    if let Some(issue) = doc.issues.first() {
+        return Err(format!("Incomplete artwork geometry: {issue}"));
+    }
+    if doc.flat.features.contains_key(&SpecFeature::ApertureBlock) {
+        return Err("Geometric coverage does not support aperture blocks".into());
+    }
+    if doc.flat.negative {
+        return Err(
+            "Legacy IPNEG artwork needs a finite image boundary for geometric comparison".into(),
+        );
+    }
+    if doc.aperture_chord_mm > CHORD_MM {
+        return Err("Artwork coverage requires detailed aperture geometry".into());
+    }
+
+    Ok(())
 }
 
 fn apply_run(

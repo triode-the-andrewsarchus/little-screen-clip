@@ -8,6 +8,7 @@ pub mod ltspice;
 pub mod pick_place;
 mod region;
 pub mod source_compare;
+pub use eda_view::vector::{Prim as ScenePrimitive, Scene as VectorScene};
 pub use region::RasterRegion;
 pub mod spice;
 
@@ -324,8 +325,24 @@ pub fn read_document_with_source(
     path: &Path,
     cancelled: &AtomicBool,
 ) -> Result<(Document, crate::file_source::FileSource), String> {
+    read_with_artwork_precision(path, gerber::ARC_TOLERANCE_MM, cancelled)
+}
+
+/// Loads a guarded document with artwork curves prepared for a zoomable viewer.
+pub fn read_viewer_document(
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> Result<(Document, crate::file_source::FileSource), String> {
+    read_with_artwork_precision(path, comparison::CHORD_MM, cancelled)
+}
+
+fn read_with_artwork_precision(
+    path: &Path,
+    chord_mm: f64,
+    cancelled: &AtomicBool,
+) -> Result<(Document, crate::file_source::FileSource), String> {
     read_snapshot(path, cancelled, |bytes, source| {
-        parse_with_companions(path, bytes, source.path().parent(), cancelled)
+        parse_with_companions(path, bytes, source.path().parent(), chord_mm, cancelled)
     })
 }
 
@@ -346,13 +363,14 @@ fn read_snapshot<T>(
 
 /// Parses an in-memory buffer according to path extension and content disambiguation.
 pub fn parse_bytes(path: &Path, bytes: &[u8], cancelled: &AtomicBool) -> Result<Document, String> {
-    parse_with_companions(path, bytes, None, cancelled)
+    parse_with_companions(path, bytes, None, gerber::ARC_TOLERANCE_MM, cancelled)
 }
 
 fn parse_with_companions(
     path: &Path,
     bytes: &[u8],
     companion_dir: Option<&Path>,
+    chord_mm: f64,
     cancelled: &AtomicBool,
 ) -> Result<Document, String> {
     let ext = path
@@ -365,13 +383,17 @@ fn parse_with_companions(
             if crate::brushes::is_gimp_gbr_header(bytes) {
                 return Err("File is a GIMP binary brush, not a Gerber layer".into());
             }
-            gerber::GerberDocument::parse_gerber(path, bytes, cancelled)
+            gerber::GerberDocument::parse_gerber_with_tolerance(path, bytes, chord_mm, cancelled)
                 .map(|doc| Document::Gerber(Box::new(doc)))
         }
-        "ger" => gerber::GerberDocument::parse_gerber(path, bytes, cancelled)
-            .map(|doc| Document::Gerber(Box::new(doc))),
-        "drl" | "xln" => gerber::GerberDocument::parse_excellon(path, bytes, cancelled)
-            .map(|doc| Document::Gerber(Box::new(doc))),
+        "ger" => {
+            gerber::GerberDocument::parse_gerber_with_tolerance(path, bytes, chord_mm, cancelled)
+                .map(|doc| Document::Gerber(Box::new(doc)))
+        }
+        "drl" | "xln" => {
+            gerber::GerberDocument::parse_excellon_with_tolerance(path, bytes, chord_mm, cancelled)
+                .map(|doc| Document::Gerber(Box::new(doc)))
+        }
         "pos" => {
             pick_place::PickAndPlaceDocument::parse(bytes, cancelled).map(Document::PickAndPlace)
         }
@@ -444,6 +466,15 @@ pub(crate) fn allocate_canvas_with_y_flip(
     bg: Color,
     y_down: bool,
 ) -> Option<(Pixmap, Transform, f32)> {
+    let [pw, ph] = raster_size(bounds, max_size)?;
+    let transform = raster_transform(bounds, [pw, ph], y_down)?;
+    let mut pixmap = Pixmap::new(pw, ph)?;
+    pixmap.fill(bg);
+    Some((pixmap, transform, transform.sx))
+}
+
+/// Returns the fitted raster dimensions without allocating an image.
+pub fn raster_size(bounds: [f64; 4], max_size: [u32; 2]) -> Option<[u32; 2]> {
     let max_w = max_size[0].clamp(16, 2048);
     let max_h = max_size[1].clamp(16, 2048);
     let (span_x, span_y) = canvas_spans(bounds)?;
@@ -460,10 +491,7 @@ pub(crate) fn allocate_canvas_with_y_flip(
             max_h,
         )
     };
-    let transform = raster_transform(bounds, [pw, ph], y_down)?;
-    let mut pixmap = Pixmap::new(pw, ph)?;
-    pixmap.fill(bg);
-    Some((pixmap, transform, transform.sx))
+    Some([pw, ph])
 }
 
 /// Returns the world-to-pixel transform used by EDA geometry renders at the actual raster size.

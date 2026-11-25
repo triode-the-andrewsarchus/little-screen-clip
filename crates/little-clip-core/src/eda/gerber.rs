@@ -1,8 +1,8 @@
 //! Gerber RS-274X/X2 and Excellon drill parsing, attribute inspection, and bounded rendering.
 
 use super::{
-    allocate_canvas, bounded_source_text, check_cancelled, extend_arc_bounds, pixmap_to_thumbnail,
-    update_bounds,
+    RasterRegion, allocate_canvas, bounded_source_text, check_cancelled, extend_arc_bounds,
+    pixmap_to_thumbnail, update_bounds,
 };
 use crate::ImageThumbnail;
 use lib_gerber_edit::LayerCorners;
@@ -32,7 +32,7 @@ use tiny_skia::{
 const MAX_EXPANDED_OPS: usize = 400_000;
 const MAX_EXCELLON_REPEATS: u32 = 250_000;
 const MAX_OVERLAY_POLYLINES: usize = 24_000;
-const ARC_TOLERANCE_MM: f64 = 0.01;
+pub(super) const ARC_TOLERANCE_MM: f64 = 0.01;
 const BG_COLOR: [u8; 4] = [18, 22, 26, 255];
 
 const DRILL_PALETTE: [[u8; 3]; 8] = [
@@ -45,6 +45,11 @@ const DRILL_PALETTE: [[u8; 3]; 8] = [
     [198, 152, 240],
     [232, 222, 126],
 ];
+
+pub(super) fn drill_color(aperture: Option<i32>) -> [u8; 3] {
+    let index = aperture.map_or(0, |code| code.unsigned_abs() as usize);
+    DRILL_PALETTE[index % DRILL_PALETTE.len()]
+}
 
 /// Aperture metadata captured for Gerber inspection.
 #[derive(Debug, Clone)]
@@ -254,8 +259,29 @@ impl GerberDocument {
     ) -> Result<ImageThumbnail, String> {
         check_cancelled(cancelled, "Gerber render cancelled")?;
         let bg = Color::from_rgba8(BG_COLOR[0], BG_COLOR[1], BG_COLOR[2], BG_COLOR[3]);
-        let (mut image, transform, scale) = allocate_canvas(self.bounds_mm, max_size, bg)
+        let (image, transform, scale) = allocate_canvas(self.bounds_mm, max_size, bg)
             .ok_or_else(|| "Could not allocate Gerber preview".to_string())?;
+        self.render_on(image, transform, scale, cancelled)
+    }
+
+    /// Composites the retained artwork into a bounded output region in board coordinates.
+    pub fn render_region(
+        &self,
+        region: RasterRegion,
+        cancelled: &AtomicBool,
+    ) -> Result<ImageThumbnail, String> {
+        let bg = Color::from_rgba8(BG_COLOR[0], BG_COLOR[1], BG_COLOR[2], BG_COLOR[3]);
+        let (image, transform, scale) = region.canvas(bg)?;
+        self.render_on(image, transform, scale, cancelled)
+    }
+
+    fn render_on(
+        &self,
+        mut image: Pixmap,
+        transform: Transform,
+        scale: f32,
+        cancelled: &AtomicBool,
+    ) -> Result<ImageThumbnail, String> {
         let layer_canvas = self.render_layer(
             [image.width(), image.height()],
             transform,
@@ -290,6 +316,7 @@ impl GerberDocument {
             self.is_excellon,
             transform,
             min_stroke_mm,
+            self.aperture_chord_mm,
             cancelled,
         )?;
 
@@ -1145,6 +1172,7 @@ fn render_flat_objects(
     color_by_tool: bool,
     view: Transform,
     min_stroke_mm: f64,
+    chord_mm: f64,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
     let mut clear_paint = Paint::default();
@@ -1157,12 +1185,7 @@ fn render_flat_objects(
             check_cancelled(cancelled, "Gerber render cancelled")?;
         }
         let rgb = if color_by_tool {
-            let slot = expanded
-                .object
-                .aperture
-                .map(|c| c.unsigned_abs() as usize)
-                .unwrap_or(0);
-            DRILL_PALETTE[slot % DRILL_PALETTE.len()]
+            drill_color(expanded.object.aperture)
         } else {
             base_rgb
         };
@@ -1176,7 +1199,15 @@ fn render_flat_objects(
             &dark_paint
         };
 
-        draw_expanded_object(canvas, flat, &expanded, paint, view, min_stroke_mm);
+        draw_expanded_object(
+            canvas,
+            flat,
+            &expanded,
+            paint,
+            view,
+            min_stroke_mm,
+            chord_mm,
+        );
     }
     Ok(())
 }
@@ -1188,6 +1219,7 @@ fn draw_expanded_object(
     paint: &Paint,
     view: Transform,
     min_stroke_mm: f64,
+    chord_mm: f64,
 ) {
     let image = object
         .object
@@ -1219,7 +1251,7 @@ fn draw_expanded_object(
                 return;
             }
             let points: Vec<Point> = path
-                .to_polyline(ARC_TOLERANCE_MM)
+                .to_polyline(chord_mm)
                 .into_iter()
                 .map(|p| xf.apply(p))
                 .collect();
@@ -1254,7 +1286,7 @@ fn draw_expanded_object(
         Shape::Region { contours } => {
             for contour in contours {
                 let points: Vec<Point> = contour
-                    .to_polyline(ARC_TOLERANCE_MM)
+                    .to_polyline(chord_mm)
                     .into_iter()
                     .map(|p| xf.apply(p))
                     .collect();

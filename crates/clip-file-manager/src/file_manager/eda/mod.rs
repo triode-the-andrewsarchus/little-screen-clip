@@ -2,6 +2,7 @@
 
 mod kicad;
 pub(super) mod raster_task;
+mod retained;
 mod simulation;
 pub(super) mod spice;
 
@@ -180,6 +181,7 @@ fn paint_strip_contents(
 
 #[derive(Default)]
 struct ViewerState {
+    drawing: Option<Result<retained::Drawing, String>>,
     raster: ViewerRaster,
     detail: ViewerRaster,
     source_lines: Vec<std::ops::Range<usize>>,
@@ -236,7 +238,7 @@ pub(super) struct Viewer {
 
 impl Viewer {
     pub fn load(path: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
-        let (doc, source) = little_clip_core::eda::read_document_with_source(path, cancelled)?;
+        let (doc, source) = little_clip_core::eda::read_viewer_document(path, cancelled)?;
         let related = if matches!(doc, Document::KicadProject(_)) {
             kicad::project_links(&source)
         } else {
@@ -244,6 +246,11 @@ impl Viewer {
         };
         let source_lines = index_source_lines(source_text_for(&doc));
         let mut state = ViewerState::new(source_lines);
+        state.drawing = retained::Drawing::prepare(&doc, cancelled);
+        if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("EDA viewer preparation cancelled".into());
+        }
+        source.check()?;
         if let Document::PickAndPlace(placements) = &doc {
             for (index, placement) in placements.placements.iter().enumerate() {
                 state.placement_rows_by_side[placement_side_index(placement.side)].push(index);
@@ -448,14 +455,14 @@ fn paint_canvas_document(
             paint_pick_place_canvas(ui, rect, response, pos_doc, state, colors)
         }
         Document::Hpgl(hpgl) => paint_hpgl_canvas(ui, rect, response, hpgl, state, colors),
-        Document::KicadPcb(_)
-        | Document::KicadSchematic(_)
-        | Document::KicadFootprint(_)
-        | Document::LtspiceSchematic(_) => {
-            paint_raster_canvas(ui, rect, detail_geometry(doc), state)
+        Document::KicadSchematic(_)
+        | Document::LtspiceSchematic(_)
+        | Document::KicadPcb(_)
+        | Document::KicadFootprint(_) => {
+            paint_drawing_canvas(ui, rect, detail_geometry(doc), state)
         }
         Document::KicadSymbolLib(_) | Document::GerberJob(_) => {
-            paint_raster_canvas(ui, rect, None, state)
+            paint_drawing_canvas(ui, rect, None, state)
         }
         Document::SpiceRaw(raw) => {
             raw_readout = Some(spice::paint_raw_center(ui, rect, raw, state, colors));
@@ -576,10 +583,12 @@ fn render_center_panel(
         &mut state.pan,
     );
 
-    if let Some(request) = RasterRequest::for_document(doc, state) {
-        state.raster.update(ui.ctx(), doc, request);
+    if !matches!(state.drawing, Some(Ok(_))) {
+        if let Some(request) = RasterRequest::for_document(doc, state) {
+            state.raster.update(ui.ctx(), doc, request);
+        }
+        update_detail(ui, rect, doc, state);
     }
-    update_detail(ui, rect, doc, state);
     let coord_text = paint_canvas_document(ui, rect, &response, doc, state, colors);
     match state.raster.display.as_ref().map(|(_, image)| image) {
         Some(Err(error)) => {
@@ -590,6 +599,9 @@ fn render_center_panel(
         }
         _ => {
             ui.label(coord_text);
+            if let Some(Err(reason)) = &state.drawing {
+                ui.weak("Viewport rendering").on_hover_text(reason);
+            }
         }
     }
 
@@ -635,7 +647,8 @@ impl RasterRequest {
         Some(match doc {
             Document::KicadPcb(_) => Self::Pcb(state.pcb_layers.clone()),
             Document::KicadSymbolLib(_) => Self::Symbol(state.selected_symbol, state.selected_unit),
-            Document::Gerber(_) | Document::KicadFootprint(_) => Self::Fixed([1024, 1024]),
+            Document::Gerber(_) => Self::Fixed(retained::ARTWORK_SIZE),
+            Document::KicadFootprint(_) => Self::Fixed([1024, 1024]),
             Document::KicadSchematic(_) | Document::LtspiceSchematic(_) => {
                 Self::Fixed([1400, 1000])
             }
@@ -671,6 +684,9 @@ impl RasterRequest {
             }
             (Self::Detail(region, None), Document::LtspiceSchematic(sch)) => {
                 sch.render_region(region, cancelled)
+            }
+            (Self::Detail(region, None), Document::Gerber(artwork)) => {
+                artwork.render_region(region, cancelled)
             }
             _ => return Err("Invalid EDA raster request".into()),
         }?;
@@ -753,7 +769,8 @@ impl ViewerRaster {
 }
 
 pub(super) struct RasterMapping {
-    origin: Pos2,
+    center: Pos2,
+    center_world: [f64; 2],
     points_per_mm: [f64; 2],
 }
 
@@ -762,7 +779,11 @@ impl RasterMapping {
         let transform = raster_transform(bounds, size, y_down)?;
         let scale = drawn.width() / size[0] as f32;
         Some(Self {
-            origin: drawn.min + vec2(transform.tx, transform.ty) * scale,
+            center: drawn.center(),
+            center_world: [
+                bounds[0] * 0.5 + bounds[2] * 0.5,
+                bounds[1] * 0.5 + bounds[3] * 0.5,
+            ],
             points_per_mm: [
                 f64::from(transform.sx * scale),
                 f64::from(transform.sy * scale),
@@ -771,11 +792,14 @@ impl RasterMapping {
     }
 
     pub(super) fn screen(&self, [x, y]: [f64; 2]) -> Pos2 {
-        self.origin
-            + vec2(
-                (x * self.points_per_mm[0]) as f32,
-                (y * self.points_per_mm[1]) as f32,
-            )
+        self.center + self.offset([x - self.center_world[0], y - self.center_world[1]])
+    }
+
+    fn offset(&self, [x, y]: [f64; 2]) -> Vec2 {
+        vec2(
+            (x * self.points_per_mm[0]) as f32,
+            (y * self.points_per_mm[1]) as f32,
+        )
     }
 
     pub(super) fn region_rect(&self, region: RasterRegion) -> Rect {
@@ -783,23 +807,36 @@ impl RasterMapping {
     }
 
     pub(super) fn world(&self, pos: Pos2) -> [f64; 2] {
-        let delta = pos - self.origin;
+        let delta = pos - self.center;
         [
-            f64::from(delta.x) / self.points_per_mm[0],
-            f64::from(delta.y) / self.points_per_mm[1],
+            self.center_world[0] + f64::from(delta.x) / self.points_per_mm[0],
+            self.center_world[1] + f64::from(delta.y) / self.points_per_mm[1],
         ]
     }
 }
 
-fn paint_raster_canvas(
+fn paint_drawing_canvas(
     ui: &egui::Ui,
     rect: Rect,
     geometry: Option<([f64; 4], bool)>,
     state: &ViewerState,
 ) -> Option<[f64; 2]> {
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    paint_raster(&painter, rect, geometry, state)
+    paint_drawing(&painter, rect, geometry, state)
         .and_then(|mapping| raster_cursor(ui, rect, &mapping))
+}
+
+fn paint_drawing(
+    painter: &egui::Painter,
+    rect: Rect,
+    geometry: Option<([f64; 4], bool)>,
+    state: &ViewerState,
+) -> Option<RasterMapping> {
+    if let Some(Ok(drawing)) = &state.drawing {
+        drawing.paint(painter, rect, state.zoom, state.pan)
+    } else {
+        paint_raster(painter, rect, geometry, state)
+    }
 }
 
 fn paint_raster(
@@ -816,7 +853,9 @@ fn paint_raster(
     let mapping = view.mapping(bounds, y_down)?;
     if let Some((RasterRequest::Detail(region, _), Ok(texture))) = &state.detail.display {
         let detail = mapping.region_rect(*region);
-        painter.image(texture.id(), detail, uv, Color32::WHITE);
+        painter
+            .with_clip_rect(view.drawn.intersect(painter.clip_rect()))
+            .image(texture.id(), detail, uv, Color32::WHITE);
     }
     Some(mapping)
 }
@@ -831,9 +870,7 @@ impl<'a> RasterView<'a> {
     fn new(rect: Rect, state: &'a ViewerState) -> Option<Self> {
         let texture = state.raster.texture()?;
         let size = texture.size_vec2();
-        let available = eda_fit_rect(rect).size().max(Vec2::splat(1.0));
-        let scale = (available.x / size.x).min(available.y / size.y) * state.zoom;
-        let drawn = Rect::from_center_size(rect.center() + state.pan, size * scale);
+        let (drawn, scale) = fit_preview(rect, size, state.zoom, state.pan);
         Some(Self {
             texture,
             drawn,
@@ -851,8 +888,18 @@ impl<'a> RasterView<'a> {
     }
 }
 
+fn fit_preview(rect: Rect, size: Vec2, zoom: f32, pan: Vec2) -> (Rect, f32) {
+    let fit = eda_fit_rect(rect).size().max(Vec2::splat(1.0)) / size;
+    let scale = fit.x.min(fit.y) * zoom;
+    (
+        Rect::from_center_size(rect.center() + pan, size * scale),
+        scale,
+    )
+}
+
 fn detail_geometry(doc: &Document) -> Option<([f64; 4], bool)> {
     match doc {
+        Document::Gerber(artwork) => Some((artwork.bounds_mm, false)),
         Document::LtspiceSchematic(sch) => Some((sch.bounds, true)),
         Document::KicadPcb(pcb) => Some((pcb.bounds_mm, true)),
         Document::KicadFootprint(fp) => Some((fp.bounds_mm, true)),
@@ -872,14 +919,14 @@ pub(super) fn detail_region(
     base_scale: f32,
     dpr: f32,
 ) -> Option<RasterRegion> {
-    if base_scale * dpr <= 1.4 {
+    if base_scale * dpr <= 1.0 {
         return None;
     }
     // A quantized density and padded origin let nearby views share a tile.
     let ppm = mapping.points_per_mm[0];
     let side = f64::from(rect.width().max(rect.height())).max(1.0);
     let cap = ppm * f64::from(RasterRegion::MAX_SIDE - 128) / side;
-    let pixels_per_mm = 2.0_f64.powf((ppm * f64::from(dpr)).min(cap).log2().floor());
+    let pixels_per_mm = 2.0_f64.powf((ppm * f64::from(dpr)).log2().ceil()).min(cap);
     if !pixels_per_mm.is_finite() || pixels_per_mm <= ppm / f64::from(base_scale) {
         return None;
     }
@@ -915,7 +962,7 @@ fn paint_gerber_canvas(
     colors: WorkbenchColors,
 ) -> Option<[f64; 2]> {
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let mapping = paint_raster(&painter, rect, Some((gerber.bounds_mm, false)), state)?;
+    let mapping = paint_drawing(&painter, rect, Some((gerber.bounds_mm, false)), state)?;
 
     if state.show_vector_overlay
         || state.selected_aperture.is_some()
@@ -1729,6 +1776,11 @@ R2 out 0 1k
         for path in [&gbr_path, &drl_path, &pos_path, &hpgl_path] {
             let mut viewer = Viewer::load(path, &cancel).unwrap();
             render_single_frame(&mut viewer, &palette);
+            if matches!(viewer.doc.as_ref(), Document::Gerber(_)) {
+                assert!(matches!(viewer.state.drawing, Some(Ok(_))), "{path:?}");
+                assert!(viewer.state.raster.pending.is_none(), "{path:?}");
+                assert!(viewer.state.raster.display.is_none(), "{path:?}");
+            }
         }
 
         let proc_link = dir.path().join("bad.drl");
@@ -1788,6 +1840,16 @@ R2 out 0 1k
             );
             let mut viewer = Viewer::load(path, &cancel).unwrap();
             render_single_frame(&mut viewer, &palette);
+            if path == &sch {
+                assert!(matches!(viewer.state.drawing, Some(Ok(_))));
+                for zoom in [8.0, 1.5] {
+                    viewer.state.zoom = zoom;
+                    render_single_frame(&mut viewer, &palette);
+                    assert!(viewer.state.raster.pending.is_none());
+                    assert!(viewer.state.detail.pending.is_none());
+                    assert!(viewer.state.raster.display.is_none());
+                }
+            }
         }
     }
 
@@ -1963,5 +2025,8 @@ R2 out 0 1k
             "expected zoom > 1.0 after zoom-in scroll, got {}",
             viewer.state.zoom
         );
+        assert!(matches!(viewer.state.drawing, Some(Ok(_))));
+        assert!(viewer.state.raster.pending.is_none());
+        assert!(viewer.state.detail.pending.is_none());
     }
 }

@@ -19,7 +19,9 @@ Open a supported file in Files to inspect its metadata and preview. List strips 
 
 ## Deep zoom
 
-KiCad boards, footprints and schematics, along with LTspice schematics, retain the fitted overview and rerasterize the visible region on a cancellable worker. Tiles use the same world transform as the overview and cursor. Board visibility changes invalidate detail from the old layer set. The detail tile is at most 1,600 pixels on a side and compatible tiles stay registered while new detail arrives.
+Gerber, Excellon, KiCad schematics and LTspice schematics draw retained geometry in the interactive canvas when it fits the direct-rendering budget. Gerber uses the same ordered polarity composition as artwork Compare. Excellon keeps tool colors and drill order. Schematic wires and stroke glyphs are drawn at the current screen scale. File cards and strips use thumbnails.
+
+KiCad boards and footprints, along with fabrication and schematic drawings that need raster compositing, rerender the visible region on a cancellable worker. Tiles share the overview's world coordinates and remain registered with the cursor. A tile is at most 1,600 pixels on a side. KiCad symbol-library and Gerber Job presentations still use fitted previews.
 
 ## Compare files
 

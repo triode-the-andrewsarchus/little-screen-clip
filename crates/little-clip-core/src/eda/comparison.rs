@@ -17,7 +17,32 @@ use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Transform};
 /// One tenth of a micron between neighboring integer coordinates.
 const GRID_MM: f64 = 0.0001;
 /// Target maximum curve chord deviation of half a micron.
-const CHORD_MM: f64 = 0.0005;
+pub(super) const CHORD_MM: f64 = 0.0005;
+
+/// Visits the filled polygons in preview paint order, in board millimeters.
+pub fn visit_artwork_polygons(
+    doc: &GerberDocument,
+    cancel: &AtomicBool,
+    mut visit: impl FnMut(&[Vec<[f64; 2]>], [u8; 3]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut budget = Budget::new(cancel);
+    let mut polygons = |coverage: &Coverage, color| {
+        for polygon in coverage {
+            check_cancelled(cancel, "Artwork preparation cancelled")?;
+            let rings: Vec<_> = polygon
+                .iter()
+                .map(|ring| ring.iter().copied().map(mm).collect())
+                .collect();
+            visit(&rings, color)?;
+        }
+        Ok(())
+    };
+    if doc.is_excellon {
+        geometry::visit_drill_coverage(doc, &mut budget, polygons)
+    } else {
+        polygons(&compose(doc, &mut budget)?, doc.layer_color)
+    }
+}
 
 pub struct ArtworkComparison {
     pub bounds_mm: [f64; 4],
