@@ -133,9 +133,7 @@ impl Editor {
             ui.weak("No records");
             return;
         }
-        if let Some(index) = self.selected {
-            self.record_actions(ui, index);
-        }
+        self.record_actions(ui);
         ScrollArea::vertical()
             .id_salt("ndef record order")
             .show(ui, |ui| {
@@ -161,34 +159,42 @@ impl Editor {
             });
     }
 
-    fn record_actions(&mut self, ui: &mut Ui, index: usize) {
-        ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Edit record").clicked() {
-                self.draft = Some(Form::edit(index, &self.records[index]));
-                self.message = None;
-            }
-            if ui.small_button("Remove record").clicked() {
-                self.records.remove(index);
-                self.selected = index
-                    .checked_sub(1)
-                    .or_else(|| (!self.records.is_empty()).then_some(0));
-                return;
-            }
-            let prior = ui
-                .add_enabled(index > 0, Button::new("Move up").small())
-                .clicked();
-            let next = ui
-                .add_enabled(
-                    index + 1 < self.records.len(),
-                    Button::new("Move down").small(),
+    fn record_actions(&mut self, ui: &mut Ui) {
+        let selected = self.selected;
+        let (edit, remove, prior, next) = ui
+            .horizontal_wrapped(|ui| {
+                (
+                    ui.add_enabled(selected.is_some(), Button::new("Edit record").small())
+                        .clicked(),
+                    ui.add_enabled(selected.is_some(), Button::new("Remove record").small())
+                        .clicked(),
+                    ui.add_enabled(
+                        selected.is_some_and(|index| index > 0),
+                        Button::new("Move up").small(),
+                    )
+                    .clicked(),
+                    ui.add_enabled(
+                        selected.is_some_and(|index| index + 1 < self.records.len()),
+                        Button::new("Move down").small(),
+                    )
+                    .clicked(),
                 )
-                .clicked();
-            if prior || next {
-                let target = if prior { index - 1 } else { index + 1 };
-                self.records.swap(index, target);
-                self.selected = Some(target);
-            }
-        });
+            })
+            .inner;
+        let Some(index) = selected else { return };
+        if edit {
+            self.draft = Some(Form::edit(index, &self.records[index]));
+            self.message = None;
+        } else if remove {
+            self.records.remove(index);
+            self.selected = index
+                .checked_sub(1)
+                .or_else(|| (!self.records.is_empty()).then_some(0));
+        } else if prior || next {
+            let target = if prior { index - 1 } else { index + 1 };
+            self.records.swap(index, target);
+            self.selected = Some(target);
+        }
     }
 
     fn record_form(&mut self, ui: &mut Ui) {
