@@ -118,6 +118,18 @@ impl<K: Copy + PartialEq> Scope<K> {
         self.lanes.as_ref().is_none_or(|lanes| lanes.contains(&key))
     }
 
+    pub fn preferred(&self, active: K, eligible: impl Fn(K) -> bool) -> Option<K> {
+        if self.includes(active) && eligible(active) {
+            Some(active)
+        } else {
+            self.lanes
+                .as_ref()?
+                .iter()
+                .copied()
+                .find(|&key| eligible(key))
+        }
+    }
+
     /// Returns whether any part of the selection remains.
     pub fn remove(&mut self, key: K) -> bool {
         match self.lanes.as_mut() {
@@ -262,6 +274,15 @@ pub(in crate::file_manager) fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lane_choice_prefers_the_active_lane_only_when_selected_and_eligible() {
+        let scope = Scope::new(vec![3, 5, 7], None);
+        assert_eq!(scope.preferred(7, |_| true), Some(7));
+        assert_eq!(scope.preferred(1, |lane| lane >= 5), Some(5));
+        assert_eq!(scope.preferred(5, |lane| lane == 1), None);
+        assert_eq!(Scope::default().preferred(7, |_| true), Some(7));
+    }
     use egui::{pos2, vec2};
 
     fn plot_at(y: f32) -> Rect {

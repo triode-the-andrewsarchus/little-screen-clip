@@ -447,16 +447,24 @@ impl Viewer {
             if !self.refined {
                 ui.weak("Finding capture extent…");
             }
+            let selection = self.selected.clone().zip(
+                self.ranges
+                    .active
+                    .preferred(self.active, |lane| lane < self.overview.lanes.len()),
+            );
             if ui
                 .add_enabled(
-                    self.selected.is_some() && !copies.busy(),
+                    selection.is_some() && !copies.busy(),
                     egui::Button::new("Copy edges"),
                 )
+                .on_hover_text(selection.as_ref().map_or_else(
+                    || "Select a range on a logic waveform to copy its edges".into(),
+                    |&(_, lane)| format!("Copy edges from {}", self.overview.lanes[lane].name),
+                ))
                 .clicked()
-                && let Some(range) = self.selected.clone()
+                && let Some((range, index)) = selection
             {
                 let recording = self.recording.clone();
-                let index = self.active;
                 copies.start(ui.ctx(), move |cancel| {
                     export(&recording, index, range, cancel)
                 });

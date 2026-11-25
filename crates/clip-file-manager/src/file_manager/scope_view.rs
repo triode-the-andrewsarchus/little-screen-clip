@@ -469,21 +469,33 @@ impl Viewer {
     }
 
     fn copy_selection(&mut self, ui: &mut Ui, copies: &mut Copies) {
-        let range = self.selection();
+        let selection = self.selection().zip(self.copy_lane());
+        let help = selection.as_ref().map_or_else(
+            || "Select a range on a recorded waveform to copy its samples".into(),
+            |&(_, lane)| format!("Copy samples from {}", self.overview.channels[lane].name),
+        );
         if ui
             .add_enabled(
-                range.is_some() && !copies.busy(),
+                selection.is_some() && !copies.busy(),
                 egui::Button::new("Copy samples"),
             )
-            .on_hover_text("Copy recorded samples from the selected channel")
+            .on_hover_text(help)
             .clicked()
-            && let Some(range) = range
+            && let Some((range, index)) = selection
         {
             let recording = self.recording.clone();
-            let index = self.active;
             copies.start(ui.ctx(), move |cancel| {
                 copy_samples(&recording, index, range, cancel)
             });
+        }
+    }
+
+    fn copy_lane(&self) -> Option<usize> {
+        match self.cursor_scope.preferred(ScopeTrace::Recorded(self.active), |trace| {
+            matches!(trace, ScopeTrace::Recorded(index) if index < self.overview.channels.len())
+        })? {
+            ScopeTrace::Recorded(index) => Some(index),
+            _ => None,
         }
     }
 
