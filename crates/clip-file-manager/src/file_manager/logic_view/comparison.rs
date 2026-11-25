@@ -49,16 +49,14 @@ impl Viewer {
         key: T,
     ) -> TraceInteraction {
         let visible = self.comparison_visible(index);
-        let lane = Lane::comparison(area, visible);
-        if !ui.is_rect_visible(lane.frame) {
+        let Some((lane, mut heading)) =
+            Lane::comparison_heading(ui, area, visible, "logic-heading")
+        else {
             if let Some(fft) = self.trace_fft.get_mut(&index) {
                 fft.suspend();
             }
             return TraceInteraction::default();
-        }
-        let painter = ui.painter_at(area);
-        lane.background(ui, &painter);
-        let mut heading = lane.heading(ui, "logic-heading");
+        };
         let color = plot::preview_color(index, ui.visuals().dark_mode);
         let (selected, hide) = trace_header(
             &mut heading,
@@ -103,14 +101,26 @@ impl Viewer {
                 ..Default::default()
             };
         }
+        self.comparison_waveform(ui, index, lane.plot, color, link, selected)
+    }
+
+    fn comparison_waveform(
+        &mut self,
+        ui: &Ui,
+        index: usize,
+        rect: Rect,
+        color: Color32,
+        link: &Link,
+        selected: bool,
+    ) -> TraceInteraction {
         self.comparison_lanes.push(index);
         let hit = ui.interact(
-            lane.plot,
+            rect,
             ui.make_persistent_id("logic-trace"),
             Sense::click_and_drag(),
         );
         let previous = self.span.clone();
-        if let Some(span) = timeline::navigate(ui.ctx(), lane.plot, &hit, &self.span, true) {
+        if let Some(span) = timeline::navigate(ui.ctx(), rect, &hit, &self.span, true) {
             self.span = timeline::fit(&link.domain, span, self.interval());
         }
         let pointer_select =
@@ -118,9 +128,8 @@ impl Viewer {
         if pointer_select || selected {
             self.pick_plotted_lane(index);
         }
-        self.move_cursor(&hit, lane.plot, index);
-        let rect = lane.plot;
-        let clipped = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
+        self.move_cursor(&hit, rect, index);
+        let clipped = ui.painter_at(rect);
         self.paint_comparison_wave(&clipped, rect, index, color, link);
         let probe = hit
             .hover_pos()

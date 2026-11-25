@@ -280,29 +280,7 @@ impl Lane {
                 primary,
             );
         }
-        let point_at = |pos: egui::Pos2| {
-            if !rect.with_max_y(missing_y(rect) + 3.0).contains(pos) {
-                return None;
-            }
-            nearest_point(
-                &series.points,
-                activity::at(rect, chart.span, pos.x),
-                |point| {
-                    let y = scale
-                        .and_then(|scale| point.decoded.map(|value| scale.y(rect, value.value)))
-                        .unwrap_or_else(|| missing_y(rect));
-                    (y - pos.y).abs()
-                },
-            )
-            .filter(|point| {
-                let close_x = (activity::x(rect, chart.span, point.time_ns) - pos.x).abs() <= 8.0;
-                if point.decoded.is_none() {
-                    close_x && (missing_y(rect) - pos.y).abs() <= 7.0
-                } else {
-                    !series.reduced || close_x
-                }
-            })
-        };
+        let point_at = |pos| pick_signal_point(pos, rect, chart.span, series, scale);
         let clicked = response
             .clicked()
             .then(|| response.interact_pointer_pos().and_then(point_at))
@@ -380,6 +358,32 @@ fn paint_time_axis(
             colors.text_muted,
         );
     }
+}
+
+fn pick_signal_point(
+    pos: egui::Pos2,
+    rect: Rect,
+    span: &activity::Domain,
+    series: &Series,
+    scale: Option<ValueScale>,
+) -> Option<Point> {
+    if !rect.with_max_y(missing_y(rect) + 3.0).contains(pos) {
+        return None;
+    }
+    nearest_point(&series.points, activity::at(rect, span, pos.x), |point| {
+        let y = scale
+            .and_then(|scale| point.decoded.map(|value| scale.y(rect, value.value)))
+            .unwrap_or_else(|| missing_y(rect));
+        (y - pos.y).abs()
+    })
+    .filter(|point| {
+        let close_x = (activity::x(rect, span, point.time_ns) - pos.x).abs() <= 8.0;
+        if point.decoded.is_none() {
+            close_x && (missing_y(rect) - pos.y).abs() <= 7.0
+        } else {
+            !series.reduced || close_x
+        }
+    })
 }
 
 fn points_at(points: &[Point], time: i128) -> &[Point] {

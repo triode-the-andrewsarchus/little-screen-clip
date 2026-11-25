@@ -57,6 +57,21 @@ impl Lane {
         }
     }
 
+    pub fn comparison_heading(
+        ui: &mut Ui,
+        area: Rect,
+        visible: bool,
+        id: impl egui::AsIdSalt,
+    ) -> Option<(Self, Ui)> {
+        let lane = Self::comparison(area, visible);
+        if !ui.is_rect_visible(lane.frame) {
+            return None;
+        }
+        lane.background(ui, &ui.painter_at(area));
+        let heading = lane.heading(ui, id);
+        Some((lane, heading))
+    }
+
     pub fn label(self, painter: &Painter, name: &str, color: Color32) {
         painter.text(
             self.header.left_center() + vec2(7.0, 0.0),

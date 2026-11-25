@@ -85,17 +85,15 @@ impl Viewer {
         key: T,
     ) -> TraceInteraction {
         let visible = self.comparison_visible(index);
-        let lane = Lane::comparison(area, visible);
-        if !ui.is_rect_visible(lane.frame) {
+        let Some((lane, mut heading)) =
+            Lane::comparison_heading(ui, area, visible, "trace-heading")
+        else {
             if let Some(spectrum) = self.trace_fft.get_mut(&ScopeTrace::Recorded(index)) {
                 spectrum.suspend();
             }
             return TraceInteraction::default();
-        }
-        let painter = ui.painter_at(area);
+        };
         let color = plot::color(index);
-        lane.background(ui, &painter);
-        let mut heading = lane.heading(ui, "trace-heading");
         let (selected, visibility) = super::lanes::trace_header(
             &mut heading,
             key,

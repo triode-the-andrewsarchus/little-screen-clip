@@ -468,28 +468,7 @@ impl Viewer {
             if !self.refined {
                 ui.weak("Finding capture extent…");
             }
-            let selection = self.selected.clone().zip(
-                self.ranges
-                    .active
-                    .preferred(self.active, |lane| lane < self.overview.lanes.len()),
-            );
-            if ui
-                .add_enabled(
-                    selection.is_some() && !copies.busy(),
-                    egui::Button::new("Copy edges"),
-                )
-                .on_hover_text(selection.as_ref().map_or_else(
-                    || "Select a range on a logic waveform to copy its edges".into(),
-                    |&(_, lane)| format!("Copy edges from {}", self.overview.lanes[lane].name),
-                ))
-                .clicked()
-                && let Some((range, index)) = selection
-            {
-                let recording = self.recording.clone();
-                copies.start(ui.ctx(), move |cancel| {
-                    export(&recording, index, range, cancel)
-                });
-            }
+            self.copy_edges(ui, copies);
             if let Some(cursor) = self.cursor {
                 ui.label(display_value(clock.to_workspace(cursor), "s"));
             }
@@ -502,6 +481,31 @@ impl Viewer {
             Link::share_button(link, ui, self.selected.as_ref())
         })
         .inner
+    }
+
+    fn copy_edges(&self, ui: &mut Ui, copies: &mut Copies) {
+        let selection = self.selected.clone().zip(
+            self.ranges
+                .active
+                .preferred(self.active, |lane| lane < self.overview.lanes.len()),
+        );
+        if ui
+            .add_enabled(
+                selection.is_some() && !copies.busy(),
+                egui::Button::new("Copy edges"),
+            )
+            .on_hover_text(selection.as_ref().map_or_else(
+                || "Select a range on a logic waveform to copy its edges".into(),
+                |&(_, lane)| format!("Copy edges from {}", self.overview.lanes[lane].name),
+            ))
+            .clicked()
+            && let Some((range, index)) = selection
+        {
+            let recording = self.recording.clone();
+            copies.start(ui.ctx(), move |cancel| {
+                export(&recording, index, range, cancel)
+            });
+        }
     }
 
     fn channel_choices(&mut self, ui: &mut Ui) {
@@ -597,22 +601,7 @@ impl Viewer {
         let gutter = (outer.width() * 0.3).clamp(85.0, 152.0);
         let rect = Rect::from_min_max(outer.min + vec2(gutter, top), outer.max - vec2(9.0, 18.0));
         let response = ui.interact(rect, frame.id.with("waveform"), Sense::click_and_drag());
-        let lane_height = (rect.height() - extra) / visible.len().max(1) as f32;
-        let mut y = rect.top();
-        let lanes: Vec<_> = visible
-            .iter()
-            .map(|&lane| {
-                let height = lane_height
-                    + if self.trace_fft.contains_key(&lane) {
-                        FFT_LANE_EXTRA
-                    } else {
-                        0.0
-                    };
-                let plot = rect.with_min_y(y).with_max_y(y + height);
-                y += height;
-                (lane, plot)
-            })
-            .collect();
+        let lanes = self.lane_geometry(rect, visible, extra);
         let time_lanes: Vec<_> = lanes
             .iter()
             .copied()
@@ -694,6 +683,25 @@ impl Viewer {
         }
         self.paint_cursor(&clipped, rect, time_lanes.into_iter(), event.is_some());
         probe
+    }
+
+    fn lane_geometry(&self, rect: Rect, visible: &[usize], extra: f32) -> Vec<(usize, Rect)> {
+        let lane_height = (rect.height() - extra) / visible.len().max(1) as f32;
+        let mut y = rect.top();
+        visible
+            .iter()
+            .map(|&lane| {
+                let height = lane_height
+                    + if self.trace_fft.contains_key(&lane) {
+                        FFT_LANE_EXTRA
+                    } else {
+                        0.0
+                    };
+                let plot = rect.with_min_y(y).with_max_y(y + height);
+                y += height;
+                (lane, plot)
+            })
+            .collect()
     }
 
     fn brush(
