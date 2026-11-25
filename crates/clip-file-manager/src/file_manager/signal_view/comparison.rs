@@ -290,7 +290,11 @@ impl Viewer {
                         view.comparison_filter_visible(trace.channel),
                         false,
                     ),
-                    Capture::Digital(view) => (view.comparison_visible(trace.channel), None, true),
+                    Capture::Digital(view) => (
+                        view.comparison_visible(trace.channel),
+                        None,
+                        view.comparison_time_trace(trace.channel),
+                    ),
                     Capture::Unavailable(_) => return None,
                 };
                 Some(TraceRow {
@@ -390,9 +394,12 @@ impl Viewer {
         ];
         plots.extend(geometry.into_iter().filter_map(|(area, trace)| {
             let area = area?;
-            if let Capture::Analog(view) = &self.sources[row.source_index].capture
-                && !view.comparison_time_trace(trace)
-            {
+            let time_trace = match &self.sources[row.source_index].capture {
+                Capture::Analog(view) => view.comparison_time_trace(trace),
+                Capture::Digital(view) => view.comparison_time_trace(row.trace.channel),
+                Capture::Unavailable(_) => false,
+            };
+            if !time_trace {
                 return None;
             }
             Some(((row.trace.source, trace), Lane::comparison(area, true).plot))

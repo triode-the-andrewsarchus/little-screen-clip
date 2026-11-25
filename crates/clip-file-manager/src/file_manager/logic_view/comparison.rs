@@ -1,5 +1,6 @@
 use super::{Copies, Drag, Link, Rect, Sense, Ui, Viewer, plot, timeline, timing};
 use crate::file_manager::scope_view::{Lane, TraceInteraction, lanes::coverage_note, trace_header};
+use crate::file_manager::signal_view::frequency_plot::TraceSpectrum;
 use egui::{Color32, Painter, PointerButton, Stroke, vec2};
 
 impl Viewer {
@@ -28,6 +29,7 @@ impl Viewer {
         self.comparison_lanes.clear();
         if let Some(index) = link.reveal_input {
             self.comparison_hidden.retain(|&hidden| hidden != index);
+            self.trace_fft.remove(&index);
         }
     }
 
@@ -49,6 +51,9 @@ impl Viewer {
         let visible = self.comparison_visible(index);
         let lane = Lane::comparison(area, visible);
         if !ui.is_rect_visible(lane.frame) {
+            if let Some(fft) = self.trace_fft.get_mut(&index) {
+                fft.suspend();
+            }
             return TraceInteraction::default();
         }
         let painter = ui.painter_at(area);
@@ -66,12 +71,33 @@ impl Viewer {
         );
         if hide && visible {
             self.comparison_hidden.push(index);
+            if let Some(fft) = self.trace_fft.get_mut(&index) {
+                fft.suspend();
+            }
             ui.ctx().request_repaint();
         } else if !visible && (selected || hide) {
             self.comparison_hidden.retain(|&hidden| hidden != index);
             ui.ctx().request_repaint();
         }
         if !visible {
+            return TraceInteraction {
+                selected,
+                ..Default::default()
+            };
+        }
+        let fft = !self.comparison_time_trace(index);
+        let toggle = TraceSpectrum::toggle_button(&mut heading, fft);
+        if fft {
+            self.paint_lane_fft(ui, &mut heading, lane.plot, index, color, link.clock);
+            if selected {
+                self.pick_plotted_lane(index);
+            }
+        }
+        if toggle {
+            self.toggle_lane_fft(index);
+            ui.ctx().request_repaint();
+        }
+        if fft || toggle {
             return TraceInteraction {
                 selected,
                 ..Default::default()
@@ -124,17 +150,7 @@ impl Viewer {
         link: &Link,
     ) {
         let inner = rect.shrink2(vec2(0.0, rect.height() * 0.19));
-        let wave = self
-            .frame
-            .as_ref()
-            .filter(|frame| {
-                frame.key.span.start <= self.span.start && frame.key.span.end >= self.span.end
-            })
-            .and_then(|frame| {
-                let offset = frame.key.visible.iter().position(|&shown| shown == index)?;
-                frame.lanes.get(offset)
-            });
-        self.draw_wave(painter, inner, index, wave, color);
+        self.draw_wave(painter, inner, index, self.time_wave(index), color);
         let recorded = &self.overview.lanes[index];
         coverage_note(
             painter,
