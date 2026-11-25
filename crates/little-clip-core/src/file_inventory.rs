@@ -93,8 +93,7 @@ impl Entry {
             && file_format::Format::for_path(&self.path) == Some(file_format::Format::Toolpath)
     }
     pub fn is_eda(&self) -> bool {
-        self.regular_file
-            && file_format::Format::for_path(&self.path) == Some(file_format::Format::Eda)
+        self.document_format() == Some(file_format::Format::Eda)
     }
     pub fn is_minecraft(&self) -> bool {
         self.minecraft_world.is_some()

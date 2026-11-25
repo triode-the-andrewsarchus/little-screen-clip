@@ -1450,6 +1450,33 @@ mod tests {
     }
 
     #[test]
+    fn positively_identified_ltspice_drawing_uses_the_eda_strip() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            folder.path().join("circuit.asc"),
+            "Version 4\nSHEET 1 880 680\nWIRE 0 0 120 0\nWIRE 120 0 120 60\n",
+        )
+        .unwrap();
+        let entry = single_entry(folder.path());
+        assert!(entry.is_eda());
+        assert!(entry.has_content_strip());
+        let ctx = egui::Context::default();
+        let mut previews = EntryPreviews::default();
+        let texture = await_listing(&mut previews, &ctx, &entry)
+            .texture
+            .as_ref()
+            .unwrap()
+            .id();
+        let frame = paint_document_row(&ctx, &mut previews, &entry, None);
+        assert!(frame.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == texture)
+        }));
+        assert!(frame.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("2 wires"))
+        }));
+    }
+
+    #[test]
     fn embroidery_rows_reuse_the_timeline_texture_until_retired() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("Wildflower.VP3");
