@@ -40,7 +40,7 @@ impl Format {
             "eml" => Some(Self::Mail),
             "ics" => Some(Self::Calendar),
             "sqlite" | "sqlite3" | "db" | "db3" => Some(Self::Database),
-            "gpx" | "geojson" | "rctrk" => Some(Self::Geography),
+            "gpx" | "geojson" | "rctrk" | "poi" => Some(Self::Geography),
             "gcode" => Some(Self::Toolpath),
             ext if crate::embroidery::supports_extension(ext) => Some(Self::Embroidery),
             "sfz" | "sf2" | "nki" | "dspreset" | "dslibrary" | "multisample" | "xrni" => {
@@ -87,6 +87,7 @@ mod tests {
             ("a.GPX", Format::Geography),
             ("a.GEOJSON", Format::Geography),
             ("a.RCTRK", Format::Geography),
+            ("a.POI", Format::Geography),
             ("a.GCODE", Format::Toolpath),
             ("a.PES", Format::Embroidery),
             ("a.VIP", Format::Embroidery),

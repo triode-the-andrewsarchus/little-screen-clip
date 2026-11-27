@@ -2,6 +2,7 @@
 pub mod basemap;
 mod geojson;
 pub mod places;
+mod poi;
 pub mod preview;
 mod radiacode;
 pub mod trajectory;
@@ -147,8 +148,26 @@ impl Document {
             Some("geojson") => Self::geojson(&bytes),
             Some("rctrk") => Self::radiacode(&bytes),
             Some("gpx") => Self::gpx(&bytes),
+            Some("poi") => poi::parse(
+                path.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                &bytes,
+            ),
             _ => Err("Unsupported geographic file type".into()),
         }
+    }
+
+    /// Opens the readable POI sources directly inside a folder on a worker.
+    ///
+    /// # Errors
+    /// Returns a folder-read or cancellation error, or an error when no POI source could be opened.
+    pub fn from_poi_folder(
+        folder: &std::path::Path,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, String> {
+        poi::folder(folder, cancelled)
     }
 
     /// Builds a one-point geographic document from a resolved clipboard location.
