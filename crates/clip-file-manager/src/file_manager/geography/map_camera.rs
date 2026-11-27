@@ -7,7 +7,7 @@ use little_clip_core::palette::AppPalette;
 pub(super) const CONTROLS: &str = "Left-drag to pan. Scroll to zoom. Middle-drag up or down to tilt, and left or right to rotate.";
 
 #[derive(Default)]
-pub(super) struct MiddleDrag(Option<egui::Pos2>);
+pub(in crate::file_manager) struct MiddleDrag(Option<egui::Pos2>);
 
 impl MiddleDrag {
     pub(super) fn update(&mut self, response: &egui::Response) -> Option<egui::Vec2> {
@@ -75,12 +75,19 @@ impl MiddleDrag {
 
 pub(super) fn scroll_zoom(response: &egui::Response) -> f64 {
     if response.hovered() {
-        let scroll = response.ctx.input(|input| input.smooth_scroll_delta.y);
-        if scroll.abs() > 0.01 {
-            return (scroll * 0.004).exp() as f64;
-        }
+        scroll_factor(&response.ctx)
+    } else {
+        1.0
     }
-    1.0
+}
+
+fn scroll_factor(ctx: &egui::Context) -> f64 {
+    let scroll = ctx.input(|input| input.smooth_scroll_delta.y);
+    if scroll.abs() > 0.01 {
+        (scroll * 0.004).exp() as f64
+    } else {
+        1.0
+    }
 }
 
 pub(super) fn past_zoom_limit(zoom: f64, limit: f64, factor: f64) -> bool {
@@ -88,14 +95,14 @@ pub(super) fn past_zoom_limit(zoom: f64, limit: f64, factor: f64) -> bool {
     factor < 1.0 && zoom <= limit && zoom * factor < limit
 }
 
-pub(super) fn navigate(
+pub(in crate::file_manager) fn navigate(
     camera: &mut GlobeCamera,
     response: &egui::Response,
     perspective_radius_m: Option<f64>,
-    middle: &mut MiddleDrag,
+    middle: Option<&mut MiddleDrag>,
 ) -> bool {
     let size = [response.rect.width(), response.rect.height()];
-    if let Some(delta) = middle.update(response) {
+    if let Some(delta) = middle.and_then(|middle| middle.update(response)) {
         if delta != egui::Vec2::ZERO {
             camera.orbit.drag(delta.x, delta.y);
             response.ctx.request_repaint();
@@ -108,7 +115,11 @@ pub(super) fn navigate(
             camera.pan_by(delta.x, delta.y, size[0], size[1]);
         }
     }
-    let factor = scroll_zoom(response);
+    let factor = if response.enabled() && response.container_contains_pointer() {
+        scroll_factor(&response.ctx)
+    } else {
+        1.0
+    };
     let exit = past_zoom_limit(camera.zoom, MIN_MAP_ZOOM, factor);
     if factor != 1.0 {
         camera.zoom = (camera.zoom * factor).clamp(MIN_MAP_ZOOM, MAX_MAP_ZOOM);

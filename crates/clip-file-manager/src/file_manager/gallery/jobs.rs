@@ -32,7 +32,7 @@ fn workers() -> usize {
     });
     *COUNT
 }
-fn metadata_jobs() -> &'static BackgroundJobs {
+pub(super) fn metadata_jobs() -> &'static BackgroundJobs {
     static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(workers(), 8));
     &JOBS
 }
@@ -131,6 +131,19 @@ impl Gallery {
         }
     }
 }
+pub(super) fn read_header(
+    context: &super::super::search::PreviewContext,
+    path: &std::path::Path,
+    revision: u64,
+    cancelled: &AtomicBool,
+) -> Option<Metadata> {
+    context
+        .read(path, cancelled, || {
+            metadata::probe_cancellable(path, revision, cancelled)
+        })
+        .ok()
+}
+
 fn start_probe(
     chunk: &Chunk,
     cache: &BTreeMap<Key, Metadata>,
@@ -152,13 +165,7 @@ fn start_probe(
                     cached
                         .or_else(|| {
                             key.photo
-                                .then(|| {
-                                    context
-                                        .read(&key.path, &token, || {
-                                            metadata::probe(&key.path, key.revision)
-                                        })
-                                        .ok()
-                                })
+                                .then(|| read_header(&context, &key.path, key.revision, &token))
                                 .flatten()
                         })
                         .unwrap_or(Metadata {

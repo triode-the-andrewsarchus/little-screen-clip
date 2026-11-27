@@ -161,7 +161,7 @@ impl FileManager {
             return;
         }
         let is_similarity = self.view == super::BrowserView::Photos
-            && self.photo_mode == super::gallery::similarity::PhotoMode::Similarity;
+            && self.photo_mode == super::gallery::PhotoMode::Similarity;
         let (changed, finish) = ctx.input_mut(|input| {
             self.type_navigation
                 .consume(&mut input.events, now, is_similarity)

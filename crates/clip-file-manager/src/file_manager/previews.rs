@@ -283,7 +283,7 @@ impl EntryPreviews {
                     .cached(entry)
                     .is_some_and(|ready| ready.data.binary.is_some()))
     }
-    fn cached(&self, entry: &Entry) -> Option<&super::shelf::preview::Ready> {
+    pub(super) fn cached(&self, entry: &Entry) -> Option<&super::shelf::preview::Ready> {
         self.identities
             .get(&entry.path)
             .filter(|(revision, _)| *revision == entry_revision(entry))

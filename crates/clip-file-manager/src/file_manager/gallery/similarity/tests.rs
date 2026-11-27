@@ -1244,6 +1244,9 @@ fn test_pca_handles_ragged_feature_dimensions_safely() {
 
 #[test]
 fn test_photo_mode_display_and_parsing() {
+    use crate::file_manager::gallery::PhotoMode;
+    assert_eq!(PhotoMode::Globe.to_string(), "globe");
+    assert_eq!("globe".parse::<PhotoMode>(), Ok(PhotoMode::Globe));
     assert_eq!(PhotoMode::Similarity.to_string(), "similarity");
     assert_eq!(PhotoMode::Masonry.to_string(), "masonry");
 

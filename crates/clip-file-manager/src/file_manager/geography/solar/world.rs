@@ -45,7 +45,7 @@ impl World {
             &mut self.camera,
             response,
             Some(radius_m(self.body)),
-            &mut self.middle,
+            Some(&mut self.middle),
         )
     }
 

@@ -102,10 +102,26 @@ impl FileManager {
     /// Entries owned by the active view; recursive Photos is independent of root rows.
     pub(super) fn displayed_entries(&self) -> Vec<&super::filesystem::Entry> {
         if self.view == super::BrowserView::Photos
-            && self.photo_mode == super::gallery::similarity::PhotoMode::Similarity
+            && self.photo_mode == super::gallery::PhotoMode::Similarity
             && self.similarity_canvas.is_current_directory(self.path())
         {
             return self.similarity_canvas.entries.iter().collect();
+        }
+        if self.view == super::BrowserView::Photos
+            && self.photo_mode == super::gallery::PhotoMode::Globe
+        {
+            return self
+                .directory
+                .as_ref()
+                .into_iter()
+                .flat_map(|directory| {
+                    self.photo_globe
+                        .locations
+                        .current_photos(directory)
+                        .iter()
+                        .map(|photo| &directory.entries[photo.index])
+                })
+                .collect();
         }
         let expanded = matches!(
             self.view,

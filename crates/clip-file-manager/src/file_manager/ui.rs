@@ -827,18 +827,8 @@ impl FileManager {
         }
         if let Some(path) = actions.search_similar {
             self.set_view(super::BrowserView::Photos);
-            self.photo_mode = super::gallery::similarity::PhotoMode::Similarity;
-            if let Some(directory) = &self.directory {
-                self.similarity_canvas.sync(
-                    directory,
-                    &self.visible,
-                    self.photo_recurse,
-                    self.show_hidden,
-                    self.photo_recursive_limit,
-                    self.photo_recursive_depth,
-                    self.photo_recursive_timeout_seconds,
-                );
-            }
+            self.set_photo_mode(super::gallery::PhotoMode::Similarity);
+            self.sync_similarity_canvas();
             self.similarity_canvas.search_from_photo(&path);
         }
 

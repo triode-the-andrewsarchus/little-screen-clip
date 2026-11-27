@@ -2000,7 +2000,7 @@ fn recursive_photo_selection_and_keyboard_use_canvas_entries() {
     }
     let (mut manager, _jobs) = loaded(root.path());
     manager.view = BrowserView::Photos;
-    manager.photo_mode = gallery::similarity::PhotoMode::Similarity;
+    manager.photo_mode = gallery::PhotoMode::Similarity;
     manager.similarity_canvas.sync(
         manager.directory.as_ref().unwrap(),
         &manager.visible,
@@ -2040,7 +2040,7 @@ fn image_viewer_collection_ignores_a_previous_similarity_folder() {
     let target = current.join("current.png");
     std::fs::write(&target, b"fixture").unwrap();
     let (mut manager, _jobs) = loaded(&current);
-    manager.photo_mode = gallery::similarity::PhotoMode::Similarity;
+    manager.photo_mode = gallery::PhotoMode::Similarity;
     manager.similarity_canvas.entries = (read(&old).entries).into();
     for view in [BrowserView::List, BrowserView::Photos] {
         manager.view = view;
@@ -2055,7 +2055,7 @@ fn masonry_keyboard_selection_includes_visible_folder_tiles() {
     std::fs::create_dir(&folder).unwrap();
     let (mut manager, _jobs) = loaded(root.path());
     manager.view = BrowserView::Photos;
-    manager.photo_mode = gallery::similarity::PhotoMode::Masonry;
+    manager.photo_mode = gallery::PhotoMode::Masonry;
     manager.move_selection_by(1, false);
     assert_eq!(manager.selected_paths(), vec![folder]);
 }
@@ -2065,7 +2065,7 @@ fn similarity_canvas_retains_browser_keyboard_focus_across_frames() {
     let root = tempfile::tempdir().unwrap();
     let (mut manager, _jobs, ctx) = rendered(root.path());
     manager.view = BrowserView::Photos;
-    manager.photo_mode = gallery::similarity::PhotoMode::Similarity;
+    manager.photo_mode = gallery::PhotoMode::Similarity;
     frame(&mut manager, &ctx, vec![]);
     let focus = super::ui::list_id();
     ctx.memory_mut(|memory| memory.request_focus(focus));

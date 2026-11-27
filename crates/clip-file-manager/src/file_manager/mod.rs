@@ -293,7 +293,8 @@ pub(crate) struct FileManager {
     gallery_last_scroll_y: f32,
     gallery_last_scroll_time: f64,
     gallery_hover: gallery::GalleryHover,
-    pub(in crate::file_manager) photo_mode: gallery::similarity::PhotoMode,
+    photo_globe: ui::gallery::globe::View,
+    pub(in crate::file_manager) photo_mode: gallery::PhotoMode,
     pub(in crate::file_manager) photo_recurse: bool,
     pub(in crate::file_manager) photo_recursive_limit: usize,
     pub(in crate::file_manager) photo_recursive_depth: usize,
@@ -384,7 +385,8 @@ impl FileManager {
             gallery_last_scroll_y: 0.0,
             gallery_last_scroll_time: 0.0,
             gallery_hover: Default::default(),
-            photo_mode: gallery::similarity::PhotoMode::default(),
+            photo_globe: Default::default(),
+            photo_mode: gallery::PhotoMode::default(),
             photo_recurse: false,
             photo_recursive_limit: 10_000,
             photo_recursive_depth: 16,
@@ -450,6 +452,8 @@ impl FileManager {
         self.music.stop();
         self.midi.stop();
         self.gallery_hover.clear();
+        self.photo_globe.locations.suspend();
+        self.previews.geography.suspend();
     }
     fn navigate(&mut self, path: PathBuf, navigation: Navigation) {
         self.archives.cancel();
@@ -815,6 +819,7 @@ impl FileManager {
     }
 
     fn rebuild_visible(&mut self) {
+        self.photo_globe.locations.invalidate_visibility();
         self.single_family = None;
         self.visible = self
             .directory

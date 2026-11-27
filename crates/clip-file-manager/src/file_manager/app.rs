@@ -129,8 +129,7 @@ impl FileManagerApp {
             value @ (1 | 2 | 4 | 8 | 16) => value,
             _ => 1,
         };
-        browser.photo_mode =
-            super::gallery::similarity::PhotoMode::from_str(&config.file_manager.photo_mode);
+        browser.photo_mode = super::gallery::PhotoMode::from_str(&config.file_manager.photo_mode);
         browser.photo_recurse = config.file_manager.photo_recurse;
         browser.photo_recursive_limit = config.file_manager.photo_recursive_limit;
         browser.photo_recursive_depth = config.file_manager.photo_recursive_depth;
@@ -417,41 +416,11 @@ impl FileManagerApp {
                                 }
                                 ui.menu_button("Photos", |ui| {
                                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                                    let current_mode = self.browser.photo_mode;
-                                    if ui
-                                        .selectable_label(
-                                            current_mode
-                                                == super::gallery::similarity::PhotoMode::Masonry,
-                                            "Masonry Grid",
-                                        )
-                                        .clicked()
-                                    {
-                                        let mode = super::gallery::similarity::PhotoMode::Masonry;
-                                        self.browser.photo_mode = mode;
-                                        self.browser.gallery_last_scroll_time =
-                                            ui.input(|i| i.time);
-                                        let _ = AppConfig::save_file_manager_photo_mode_to_file(
-                                            mode.as_str(),
-                                        );
-                                    }
-                                    if ui
-                                    .selectable_label(
-                                        current_mode
-                                            == super::gallery::similarity::PhotoMode::Similarity,
-                                        "Similarity Canvas (1x1)",
-                                    )
-                                    .clicked()
-                                {
-                                    let mode = super::gallery::similarity::PhotoMode::Similarity;
-                                    self.browser.photo_mode = mode;
-                                    let _ = AppConfig::save_file_manager_photo_mode_to_file(
-                                        mode.as_str(),
-                                    );
-                                }
+                                    self.browser.photo_mode_choices(ui);
                                     ui.separator();
                                     let mut recurse = self.browser.photo_recurse;
                                     if ui
-                                        .checkbox(&mut recurse, "Recurse into subfolders")
+                                        .checkbox(&mut recurse, "Recurse in Similarity Canvas")
                                         .clicked()
                                     {
                                         self.browser.photo_recurse = recurse;

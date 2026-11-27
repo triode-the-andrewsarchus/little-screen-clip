@@ -1,9 +1,10 @@
 //! Virtualized tiles share selection, drag/drop, menus and file operations with the list.
 use super::*;
-use crate::file_manager::gallery::similarity::canvas::CanvasGrid;
+use crate::file_manager::gallery::{PhotoMode, similarity::canvas::CanvasGrid};
 use clip_ui::buttons::ButtonRole;
 
 mod controls;
+pub(in crate::file_manager) mod globe;
 mod thumbnails;
 
 const MIN_THUMBNAIL_EDGE: f32 = 80.0;
@@ -33,6 +34,9 @@ impl FileManager {
         }
         self.view_epoch = self.view_epoch.wrapping_add(1);
         self.view = view;
+        if view == super::super::BrowserView::Photos && self.photo_mode == PhotoMode::Globe {
+            self.reconcile_selection();
+        }
         self.focus_list = matches!(
             view,
             super::super::BrowserView::List | super::super::BrowserView::Columns
@@ -91,6 +95,9 @@ impl FileManager {
         if self.view != super::super::BrowserView::Photos {
             return;
         }
+        ui.menu_button(photo_mode_label(self.photo_mode), |ui| {
+            self.photo_mode_choices(ui)
+        });
         if ui
             .add(ButtonRole::Secondary.button(
                 if self.gallery_selecting {
@@ -106,10 +113,8 @@ impl FileManager {
             self.gallery_selecting = !self.gallery_selecting;
         }
         match self.photo_mode {
-            super::super::gallery::similarity::PhotoMode::Masonry => {
-                self.masonry_toolbar(ui, palette)
-            }
-            super::super::gallery::similarity::PhotoMode::Similarity => {
+            PhotoMode::Masonry => self.masonry_toolbar(ui, palette),
+            PhotoMode::Similarity => {
                 if ui
                     .add(ButtonRole::Secondary.button("Reset View", palette))
                     .clicked()
@@ -117,8 +122,48 @@ impl FileManager {
                     self.similarity_canvas.reset_view();
                 }
             }
+            PhotoMode::Globe => {
+                if ui
+                    .add(ButtonRole::Secondary.button("Reset Globe", palette))
+                    .on_hover_text("Drag to turn the globe. Scroll to zoom.")
+                    .clicked()
+                {
+                    self.photo_globe.reset_view();
+                }
+            }
         }
     }
+    pub(in crate::file_manager) fn set_photo_mode(&mut self, mode: PhotoMode) {
+        if mode == self.photo_mode {
+            return;
+        }
+        self.retire_media_previews();
+        self.gallery_hover.clear();
+        self.photo_globe.locations.suspend();
+        self.type_navigation.clear();
+        if mode == PhotoMode::Globe {
+            self.clear_selection();
+        }
+        self.photo_mode = mode;
+    }
+
+    pub(in crate::file_manager) fn photo_mode_choices(&mut self, ui: &mut Ui) {
+        for mode in [PhotoMode::Masonry, PhotoMode::Similarity, PhotoMode::Globe] {
+            if ui
+                .selectable_label(self.photo_mode == mode, photo_mode_label(mode))
+                .clicked()
+            {
+                self.set_view(super::super::BrowserView::Photos);
+                self.set_photo_mode(mode);
+                self.gallery_last_scroll_time = ui.input(|input| input.time);
+                let _ = little_clip_core::config::AppConfig::save_file_manager_photo_mode_to_file(
+                    mode.as_str(),
+                );
+                ui.close();
+            }
+        }
+    }
+
     fn masonry_toolbar(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let is_time = self.sort.column == super::super::sorting::Column::Modified;
         let sort_label = match (self.sort.column, self.sort.descending) {
@@ -174,9 +219,10 @@ impl FileManager {
         colors: WorkbenchColors,
         palette: &AppPalette,
     ) {
-        if self.photo_mode == super::super::gallery::similarity::PhotoMode::Similarity {
-            self.similarity_gallery_ui(ui, colors, palette);
-            return;
+        match self.photo_mode {
+            PhotoMode::Masonry => {}
+            PhotoMode::Similarity => return self.similarity_gallery_ui(ui, colors, palette),
+            PhotoMode::Globe => return self.photo_globe_ui(ui, colors),
         }
 
         self.gallery_previews.poll(ui.ctx());
@@ -405,16 +451,7 @@ impl FileManager {
         scroll
     }
 
-    pub(super) fn similarity_gallery_ui(
-        &mut self,
-        ui: &mut Ui,
-        colors: WorkbenchColors,
-        palette: &AppPalette,
-    ) {
-        self.similarity_canvas.poll(ui.ctx());
-        self.gallery_previews.poll(ui.ctx());
-        self.gallery_hover.poll(ui.ctx());
-
+    pub(super) fn sync_similarity_canvas(&mut self) {
         if let Some(directory) = &self.directory {
             self.similarity_canvas.sync(
                 directory,
@@ -426,6 +463,19 @@ impl FileManager {
                 self.photo_recursive_timeout_seconds,
             );
         }
+    }
+
+    pub(super) fn similarity_gallery_ui(
+        &mut self,
+        ui: &mut Ui,
+        colors: WorkbenchColors,
+        palette: &AppPalette,
+    ) {
+        self.similarity_canvas.poll(ui.ctx());
+        self.gallery_previews.poll(ui.ctx());
+        self.gallery_hover.poll(ui.ctx());
+
+        self.sync_similarity_canvas();
 
         let selected = current_selection(&self.history, self.index);
         let can_edit = self.can_edit();
@@ -540,13 +590,20 @@ impl FileManager {
             return Vec::new();
         }
         if self.view == super::super::BrowserView::Photos
-            && self.photo_mode == super::super::gallery::similarity::PhotoMode::Similarity
+            && self.photo_mode == PhotoMode::Similarity
             && self.similarity_canvas.is_current_directory(self.path())
         {
             let collection = self.similarity_canvas.photo_collection();
             if collection.iter().any(|candidate| candidate == path) {
                 return collection;
             }
+        }
+        if self.view == super::super::BrowserView::Photos && self.photo_mode == PhotoMode::Globe {
+            return self
+                .displayed_entries()
+                .into_iter()
+                .map(|entry| entry.path.clone())
+                .collect();
         }
         self.directory
             .as_ref()
@@ -809,4 +866,12 @@ fn paint_tile_hover_preview(
             }
         }
     });
+}
+
+fn photo_mode_label(mode: PhotoMode) -> &'static str {
+    match mode {
+        PhotoMode::Masonry => "Masonry Grid",
+        PhotoMode::Similarity => "Similarity Canvas (1x1)",
+        PhotoMode::Globe => "Globe",
+    }
 }

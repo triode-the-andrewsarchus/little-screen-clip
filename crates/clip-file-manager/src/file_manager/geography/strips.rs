@@ -50,7 +50,7 @@ impl Strips {
         self.tiles.suspend();
         self.requested = Requests::default();
         self.previous = Requests::default();
-        if matches!(self.surface, Surface::Loading(_)) {
+        if matches!(self.surface, Surface::Loading(_) | Surface::Unavailable) {
             self.surface = Surface::Unloaded;
         }
     }
@@ -80,6 +80,10 @@ impl Strips {
         self.previous = wanted;
     }
 
+    pub(in crate::file_manager) fn unavailable(&self) -> bool {
+        matches!(self.surface, Surface::Unavailable)
+    }
+
     pub(super) fn paint(
         &mut self,
         ui: &egui::Ui,
@@ -87,9 +91,30 @@ impl Strips {
         camera: GlobeCamera,
         show_city_labels: bool,
     ) {
-        let Some(directory) = &self.directory else {
+        let Some(assets) = self.paint_surface(ui, rect, camera) else {
             return;
         };
+        if show_city_labels {
+            paint_cities(
+                ui,
+                &ui.painter_at(rect),
+                rect,
+                &camera,
+                assets,
+                0.0,
+                (2, &[]),
+                None,
+            );
+        }
+    }
+
+    pub(in crate::file_manager) fn paint_surface(
+        &mut self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        camera: GlobeCamera,
+    ) -> Option<&BasemapAssets> {
+        let directory = self.directory.as_ref()?;
         if matches!(self.surface, Surface::Unloaded) {
             let directory = directory.clone();
             self.surface =
@@ -98,9 +123,6 @@ impl Strips {
                 }));
             ui.ctx().request_repaint_after(Duration::from_millis(32));
         }
-        if matches!(self.surface, Surface::Unavailable) {
-            return;
-        }
         let size = [rect.width(), rect.height()];
         let wanted = Requests::preview(&camera, size, ui.ctx().pixels_per_point());
         if !self.previous.covers(&wanted) {
@@ -108,7 +130,7 @@ impl Strips {
         }
         self.requested.include(&wanted);
         let Surface::Ready(assets) = &self.surface else {
-            return;
+            return None;
         };
         let frame = self.tiles.frame(
             wanted,
@@ -121,18 +143,8 @@ impl Strips {
                 roads: true,
             },
         );
-        if gpu::paint(ui, rect, frame).is_ok() && show_city_labels {
-            paint_cities(
-                ui,
-                &ui.painter_at(rect),
-                rect,
-                &camera,
-                assets,
-                0.0,
-                (2, &[]),
-                None,
-            );
-        }
+        gpu::paint(ui, rect, frame).ok()?;
+        Some(assets)
     }
 }
 

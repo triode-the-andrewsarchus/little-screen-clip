@@ -1,6 +1,7 @@
 //! Independent, cached chunks with header metadata, background packing and a height index.
 pub(in crate::file_manager) mod hover;
 mod jobs;
+pub(super) mod locations;
 pub(super) use little_clip_core::gallery_image::metadata;
 mod packing;
 pub(in crate::file_manager) mod similarity;
@@ -322,5 +323,53 @@ impl Gallery {
                 .map_or((item / (self.width.max(2) / 2)) as f32 * 2.0, |tile| {
                     tile.y as f32
                 })
+    }
+}
+
+/// Gallery view layout presentation modes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PhotoMode {
+    /// Adaptive masonry packing of varying aspect ratios.
+    #[default]
+    Masonry,
+    /// Uniform 1x1 image square canvas clustered by perceptual similarity.
+    Similarity,
+    /// Geotagged photos on the Earth basemap.
+    Globe,
+}
+
+impl PhotoMode {
+    /// Parses a photo layout mode from a string identifier.
+    ///
+    /// Falls back to [`PhotoMode::Masonry`] if unrecognized.
+    pub fn from_str(s: &str) -> Self {
+        s.parse().unwrap_or(Self::Masonry)
+    }
+
+    /// Returns the static string representation of the photo layout mode.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Masonry => "masonry",
+            Self::Similarity => "similarity",
+            Self::Globe => "globe",
+        }
+    }
+}
+
+impl std::fmt::Display for PhotoMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for PhotoMode {
+    type Err = std::convert::Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "similarity" => Self::Similarity,
+            "globe" => Self::Globe,
+            _ => Self::Masonry,
+        })
     }
 }

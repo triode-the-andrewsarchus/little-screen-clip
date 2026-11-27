@@ -4,7 +4,7 @@ mod finder;
 mod geometry;
 pub(super) mod gpu;
 pub(super) mod lunar_terrain;
-mod map_camera;
+pub(super) mod map_camera;
 mod overlay;
 mod radiation;
 mod river_coverage;
@@ -678,7 +678,7 @@ impl Viewer {
         let lunar_radius = self.moon_camera.map(|_| map_camera::MOON_RADIUS_M);
         let camera = self.moon_camera.as_mut().unwrap_or(&mut self.camera);
         let departing =
-            map_camera::navigate(camera, &response, lunar_radius, &mut self.middle_drag);
+            map_camera::navigate(camera, &response, lunar_radius, Some(&mut self.middle_drag));
         ui.painter_at(rect).rect_filled(rect, 3.0, colors.recessed);
         let slot = ui.painter_at(rect).add(egui::Shape::Noop);
         if let Some(camera) = self.moon_camera.as_mut() {
