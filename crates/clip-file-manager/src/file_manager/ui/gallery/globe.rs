@@ -21,6 +21,7 @@ const PIN_SPACING: Vec2 = vec2(
 );
 const ROW_SIZE: Vec2 = vec2(97.0, 107.0);
 const ROW_STRIDE: f32 = ROW_SIZE.x + 10.0;
+const ROW_HEIGHT: f32 = 178.0;
 const PAPER: Color32 = Color32::from_rgb(248, 243, 227);
 
 #[derive(Default)]
@@ -39,6 +40,10 @@ impl View {
         self.center_on_first_photo();
     }
 
+    pub fn close_stack(&mut self) -> bool {
+        self.expanded.take().is_some()
+    }
+
     fn center_on_first_photo(&mut self) {
         if !self.positioned
             && let Some(photo) = self.locations.photos.first()
@@ -47,6 +52,19 @@ impl View {
             self.camera.center_lat = lat.clamp(-89.9, 89.9);
             self.camera.center_lon = lon;
             self.positioned = true;
+        }
+    }
+
+    fn navigate(&mut self, ui: &Ui, response: &egui::Response) {
+        if self.expanded.is_some() && ui.rect_contains_pointer(row_rect(response.rect)) {
+            return;
+        }
+        let zoom = self.camera.zoom;
+        map_camera::navigate(&mut self.camera, response, None, None);
+        let moved = response.dragged() || self.camera.zoom != zoom;
+        self.positioned |= moved;
+        if moved || response.clicked() {
+            self.close_stack();
         }
     }
 
@@ -133,17 +151,7 @@ impl FileManager {
         }
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
         ui.interact(rect, list_id(), Sense::focusable_noninteractive());
-        let row_covers_pointer =
-            self.photo_globe.expanded.is_some() && ui.rect_contains_pointer(row_rect(rect));
-        if !row_covers_pointer {
-            map_camera::navigate(&mut self.photo_globe.camera, &response, None, None);
-        }
-        if response.dragged() {
-            self.photo_globe.positioned = true;
-        }
-        if response.clicked() && !row_covers_pointer {
-            self.photo_globe.expanded = None;
-        }
+        self.photo_globe.navigate(ui, &response);
 
         let map = &mut self.previews.geography;
         map.poll(ui.ctx());
@@ -396,7 +404,7 @@ fn row_rect(canvas: Rect) -> Rect {
     Rect::from_min_max(
         pos2(
             canvas.left() + 8.0,
-            (canvas.bottom() - 164.0).max(canvas.top()),
+            (canvas.bottom() - ROW_HEIGHT - 8.0).max(canvas.top()),
         ),
         canvas.right_bottom() - vec2(8.0, 8.0),
     )
@@ -437,10 +445,13 @@ fn stack_row(
                             ui.button("Close").clicked()
                         })
                         .inner;
-                    let height = ui.available_height().clamp(0.0, ROW_SIZE.y + 9.0);
+                    // A long stack can be reached with a wheel, a trackpad, or its scrollbar.
+                    ui.style_mut().always_scroll_the_only_direction = true;
+                    ui.spacing_mut().scroll.floating = false;
+                    let height = ui.available_height();
                     egui::ScrollArea::horizontal()
                         .id_salt(("globe_stack", &directory.entries[stack.cover.index].path))
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .min_scrolled_height(0.0)
                         .max_height(height)
                         .show_viewport(ui, |ui, viewport| {

@@ -19,6 +19,10 @@ const SEARCH_HUD_INSET_Y: f32 = 16.0;
 const BOTTOM_HUD_HEIGHT: f32 = 44.0;
 
 impl FileManager {
+    pub(in crate::file_manager) fn is_photo_globe(&self) -> bool {
+        self.view == super::super::BrowserView::Photos && self.photo_mode == PhotoMode::Globe
+    }
+
     pub(in crate::file_manager) fn set_view(&mut self, view: super::super::BrowserView) {
         if view == self.view
             || (self.search.has_offline_results() && view != super::super::BrowserView::List)
@@ -34,7 +38,7 @@ impl FileManager {
         }
         self.view_epoch = self.view_epoch.wrapping_add(1);
         self.view = view;
-        if view == super::super::BrowserView::Photos && self.photo_mode == PhotoMode::Globe {
+        if self.is_photo_globe() {
             self.reconcile_selection();
         }
         self.focus_list = matches!(
@@ -95,9 +99,15 @@ impl FileManager {
         if self.view != super::super::BrowserView::Photos {
             return;
         }
-        ui.menu_button(photo_mode_label(self.photo_mode), |ui| {
-            self.photo_mode_choices(ui)
-        });
+        let mode_label = match self.photo_mode {
+            PhotoMode::Masonry => "Masonry",
+            PhotoMode::Similarity => "Similarity",
+            PhotoMode::Globe => "Globe",
+        };
+        egui::ComboBox::from_id_salt("photo_layout")
+            .selected_text(mode_label)
+            .width(88.0)
+            .show_ui(ui, |ui| self.photo_mode_choices(ui));
         if ui
             .add(ButtonRole::Secondary.button(
                 if self.gallery_selecting {
@@ -598,7 +608,7 @@ impl FileManager {
                 return collection;
             }
         }
-        if self.view == super::super::BrowserView::Photos && self.photo_mode == PhotoMode::Globe {
+        if self.is_photo_globe() {
             return self
                 .displayed_entries()
                 .into_iter()

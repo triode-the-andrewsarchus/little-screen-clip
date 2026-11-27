@@ -482,7 +482,9 @@ impl FileManager {
         if key(ctx, Modifiers::CTRL, Key::A) {
             self.select_all();
         }
-        if key(ctx, Modifiers::NONE, Key::Escape) {
+        if key(ctx, Modifiers::NONE, Key::Escape)
+            && (!self.is_photo_globe() || !self.photo_globe.close_stack())
+        {
             self.clear_selection();
         }
         if key(ctx, Modifiers::NONE, Key::F2) {
@@ -571,11 +573,15 @@ impl FileManager {
         if self.view == super::BrowserView::Constellation {
             return self.constellation.sample_count_label();
         }
-        let selection = self.location().map(|location| &location.selection);
-        let selected = selection.is_some_and(|paths| !paths.is_empty());
-        let entries = self.displayed_entries().into_iter().filter(|entry| {
-            !selected || selection.is_some_and(|paths| paths.contains(&entry.path))
-        });
+        let selection = self
+            .location()
+            .map(|location| &location.selection)
+            .filter(|paths| !paths.is_empty());
+        let selected = selection.is_some();
+        let entries = self
+            .displayed_entries()
+            .into_iter()
+            .filter(|entry| selection.is_none_or(|paths| paths.contains(&entry.path)));
         let mut folders = 0;
         let mut files = 0;
         let mut bytes = 0_u64;
@@ -602,6 +608,9 @@ impl FileManager {
             ));
         }
         if parts.is_empty() {
+            if self.is_photo_globe() {
+                return String::new();
+            }
             return if self.search.applied.is_some() {
                 "No matching files"
             } else {

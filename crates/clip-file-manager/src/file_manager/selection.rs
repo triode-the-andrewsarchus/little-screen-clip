@@ -107,9 +107,7 @@ impl FileManager {
         {
             return self.similarity_canvas.entries.iter().collect();
         }
-        if self.view == super::BrowserView::Photos
-            && self.photo_mode == super::gallery::PhotoMode::Globe
-        {
+        if self.is_photo_globe() {
             return self
                 .directory
                 .as_ref()
