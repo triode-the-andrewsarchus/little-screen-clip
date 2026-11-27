@@ -1299,11 +1299,11 @@ fn native_fat32_size_limit_is_refused_before_reading_sparse_payload() {
             crate::root::CopySpec {
                 source: Path::new("large.bin"),
                 destination: Path::new("large.bin"),
-                source_hash: None,
                 destination_hash: None,
-                require_reflink: false,
-                basic_metadata: true,
-                staging: None,
+                mode: crate::root::CopyMode::Transfer {
+                    source_hash: None,
+                    staging: None,
+                },
             },
             &fixture.cancel,
         )

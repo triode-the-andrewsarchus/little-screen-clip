@@ -1,7 +1,7 @@
 //! Baseline-based union reconciliation; incomplete scans never authorize deletions.
 use crate::{
     DriveConflict, Result, SyncPair, cancelled,
-    root::{CopySpec, Root, anchor},
+    root::{CopyMode, CopySpec, Root, anchor},
     scan::{self, Entry, Limits},
     store::Store,
 };
@@ -58,11 +58,11 @@ pub(crate) fn install(
             CopySpec {
                 source: &entry.path,
                 destination: target,
-                source_hash: entry.hash.as_deref(),
                 destination_hash: existing.and_then(|e| e.hash.as_deref()),
-                require_reflink: false,
-                basic_metadata: true,
-                staging: options.staging,
+                mode: CopyMode::Transfer {
+                    source_hash: entry.hash.as_deref(),
+                    staging: options.staging,
+                },
             },
             cancel,
         ),

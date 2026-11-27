@@ -671,7 +671,7 @@ fn copy_image(
 #[cfg(test)]
 mod tests {
     use super::*;
-    mod collection;
+    pub(super) mod collection;
     mod metadata;
     pub(super) fn drive(mount: Option<PathBuf>) -> Drive {
         Drive {

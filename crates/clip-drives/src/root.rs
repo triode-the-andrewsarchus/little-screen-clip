@@ -19,12 +19,19 @@ use staging::Temporary;
 pub(crate) struct CopySpec<'a, 's> {
     pub source: &'a Path,
     pub destination: &'a Path,
-    pub source_hash: Option<&'a str>,
     pub destination_hash: Option<&'a str>,
-    pub require_reflink: bool,
-    /// Restore mode/mtime here; false when the caller owns richer restoration.
-    pub basic_metadata: bool,
-    pub staging: Option<&'s mut dyn CopyStage>,
+    pub mode: CopyMode<'a, 's>,
+}
+
+pub(crate) enum CopyMode<'a, 's> {
+    Transfer {
+        source_hash: Option<&'a str>,
+        staging: Option<&'s mut dyn CopyStage>,
+    },
+    Backup {
+        source_hash: &'a str,
+        require_reflink: bool,
+    },
 }
 
 /// A caller-owned journal; root traversal and payload admission remain here.
@@ -421,12 +428,19 @@ impl Root {
         let CopySpec {
             source: path,
             destination: target,
-            source_hash,
             destination_hash: expected,
-            require_reflink,
-            basic_metadata,
-            staging,
+            mode,
         } = spec;
+        let (source_hash, backup_hash, staging, require_reflink) = match mode {
+            CopyMode::Transfer {
+                source_hash,
+                staging,
+            } => (source_hash, None, staging, false),
+            CopyMode::Backup {
+                source_hash,
+                require_reflink,
+            } => (Some(source_hash), Some(source_hash), None, require_reflink),
+        };
         cancelled(cancel)?;
         from.validate()?;
         let mut input = from.input(path)?;
@@ -459,7 +473,7 @@ impl Root {
         if let (Some(old), Some(source)) = (&old, &old_source) {
             source.check_file(old)?;
         }
-        if basic_metadata {
+        if backup_hash.is_none() {
             temporary
                 .file
                 .as_file()
@@ -472,15 +486,10 @@ impl Root {
         temporary.file.as_file().sync_all()?;
         self.validate()?;
         from.validate()?;
-        let installed = if old.is_some() {
-            temporary.file.persist(&destination)
-        } else {
-            temporary.file.persist_noclobber(&destination)
+        let installed = temporary.install(&destination, old.is_some())?;
+        if let Some(hash) = backup_hash {
+            staging::verify_backup(self, target, &installed, hash, cancel)?;
         }
-        .map_err(|error| error.error)?;
-        // FAT can update the file's directory entry during rename. Flush
-        // the installed inode as well as the parent before issuing a receipt.
-        installed.sync_all()?;
         File::open(anchor(&parent))?.sync_all()?;
         Ok(stats.written)
     }
@@ -855,11 +864,11 @@ mod tests {
                 CopySpec {
                     source: name,
                     destination: name,
-                    source_hash: None,
                     destination_hash: None,
-                    require_reflink: false,
-                    basic_metadata: true,
-                    staging: None,
+                    mode: CopyMode::Transfer {
+                        source_hash: None,
+                        staging: None,
+                    },
                 },
                 &cancel,
             )
@@ -874,11 +883,11 @@ mod tests {
                     CopySpec {
                         source: name,
                         destination: name,
-                        source_hash: None,
                         destination_hash: None,
-                        require_reflink: false,
-                        basic_metadata: true,
-                        staging: None,
+                        mode: CopyMode::Transfer {
+                            source_hash: None,
+                            staging: None,
+                        },
                     },
                     &cancel
                 )
@@ -891,11 +900,11 @@ mod tests {
                 CopySpec {
                     source: name,
                     destination: name,
-                    source_hash: None,
                     destination_hash: Some(&hash),
-                    require_reflink: false,
-                    basic_metadata: true,
-                    staging: None,
+                    mode: CopyMode::Transfer {
+                        source_hash: None,
+                        staging: None,
+                    },
                 },
                 &cancel,
             )

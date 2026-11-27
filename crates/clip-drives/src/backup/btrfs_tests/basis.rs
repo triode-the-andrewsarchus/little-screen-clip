@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+#[ignore = "requires explicitly selected native source and Btrfs destination fixtures"]
+fn corrupt_reflink_output_cannot_replace_the_current_backup() {
+    let fixture = Fixture::new();
+    let source_dir = tempfile::tempdir_in(
+        std::env::var_os("LITTLE_CLIP_DRIVE_TEST_SOURCE_DIR").expect("set native source fixture"),
+    )
+    .unwrap();
+    let source = Root::open(source_dir.path()).unwrap();
+    let destination = Root::create(&fixture.0.path().join("backups")).unwrap();
+    let db = Store::open(&fixture.0.path().join("db")).unwrap();
+    let drive = super::super::tests::drive(Some(source.path.clone()));
+    let previous = vec![0x27; 2 * 1024 * 1024];
+    fs::write(source.path.join("file"), &previous).unwrap();
+    let cancel = AtomicBool::new(false);
+    let job = BackupJob::untracked(&db, &cancel);
+    let backup = || files(job, &drive, &source, &destination, |_, _| {});
+    let first = backup().unwrap();
+    let mut updated = previous.clone();
+    updated[1024 * 1024..1024 * 1024 + 4096].fill(0x28);
+    fs::write(source.path.join("file"), &updated).unwrap();
+
+    super::super::tests::collection::corrupt_staged_copy(
+        job,
+        &drive,
+        &source,
+        &destination,
+        &first,
+    );
+    assert_eq!(fs::read(first.path.join("file")).unwrap(), previous);
+    let retry = backup().unwrap();
+    assert!(retry.incremental);
+    assert_eq!(retry.bytes_written, 256 * 1024);
+    let installed = retry.path.join("file");
+    assert_eq!(fs::read(&installed).unwrap(), updated);
+    assert_eq!(fs::read(first.path.join("file")).unwrap(), previous);
+
+    let usage = CommandRequest::new("btrfs")
+        .args(["filesystem", "du", "--raw"])
+        .arg(&installed)
+        .run()
+        .unwrap();
+    assert!(usage.status.success());
+    let output = usage.stdout_lossy();
+    let mut fields = output.lines().nth(1).unwrap().split_whitespace();
+    let total: u64 = fields.next().unwrap().parse().unwrap();
+    let exclusive: u64 = fields.next().unwrap().parse().unwrap();
+    assert_eq!(total, updated.len() as u64, "{output}");
+    assert_eq!(exclusive, 256 * 1024, "{output}");
+}
+
+#[test]
 #[ignore = "requires an explicitly selected writable Btrfs fixture directory"]
 fn btrfs_reuses_only_a_verified_previous_version_in_the_selected_destination() {
     let fixture = Fixture::new();

@@ -175,6 +175,12 @@ collection time. Check that the destination is mounted before using the path.
 
 File backups copy ordinary files, hierarchy, available modes and timestamps. A writable source is collected with per-file fingerprints and revision checks rather than an atomic source-filesystem snapshot. Changed files get up to three collection attempts; a file that keeps changing stops publication and leaves the previous backup current. The manifest records the installed revisions, collection times and retried paths, including raw Unix names. Files can represent different moments, and paths added after enumeration may require another backup. A partition image captures the entire selected partition, including unused sectors. Imaging flushes enrolled changes and unmounts the partition before requesting exclusive read access. A busy partition or declined authentication leaves an actionable failed job.
 
+The collector reads each newly copied file back from the destination and
+compares its SHA-256 fingerprint with the captured source before confirming
+the file. This also checks files created with Btrfs reflinks. A mismatched
+file stops publication and keeps the previous backup current. Readback adds
+destination reads and preserves sharing of unchanged Btrfs ranges.
+
 File backups also capture exposed ownership, modes, access/modification times and
 extended attributes, including POSIX ACLs. Restoration verifies the destination's
 actual values; unsupported fields, timestamp rounding and permission failures

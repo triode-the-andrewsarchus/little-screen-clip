@@ -2,6 +2,25 @@
 use super::*;
 use little_clip_core::file_source::{CopyStats, copy_checked};
 
+/// Checks the actual installed payload while the backup tree is still private.
+pub(super) fn verify_backup(
+    root: &Root,
+    target: &Path,
+    file: &File,
+    expected: &str,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let metadata = file.metadata()?;
+    let source = FileSource::capture_file(file)?;
+    if !root.same_file(target, metadata.dev(), metadata.ino())?
+        || source.sha256(file, cancel, std::time::Duration::MAX)? != expected
+        || !root.same_file(target, metadata.dev(), metadata.ino())?
+    {
+        return Err("Installed backup file failed content or identity verification".into());
+    }
+    Ok(())
+}
+
 pub(super) struct Temporary<'a> {
     pub file: tempfile::NamedTempFile,
     journal: Option<&'a mut dyn CopyStage>,
@@ -58,6 +77,19 @@ impl<'a> Temporary<'a> {
             },
         )?;
         Ok(stats)
+    }
+
+    pub fn install(self, destination: &Path, replace: bool) -> Result<File> {
+        let installed = if replace {
+            self.file.persist(destination)
+        } else {
+            self.file.persist_noclobber(destination)
+        }
+        .map_err(|error| error.error)?;
+        // FAT can update the file's directory entry during rename. Flush the
+        // installed inode before its parent is flushed and a receipt is issued.
+        installed.sync_all()?;
+        Ok(installed)
     }
 }
 

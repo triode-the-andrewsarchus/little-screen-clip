@@ -1,5 +1,8 @@
 use super::*;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::{
+    ffi::{OsStrExt, OsStringExt},
+    fs::FileExt,
+};
 
 impl FileFixture {
     /// Edits after fingerprint capture, while the private version is still unpublished.
@@ -15,23 +18,84 @@ impl FileFixture {
     }
 
     pub(super) fn assert_only_current(&self, expected: &Backup) {
-        let versions = self.db.list::<Backup>("backup", 0, 10).unwrap();
-        assert_eq!(versions.len(), 1);
-        assert_eq!(versions[0].id, expected.id);
-        assert_eq!(
-            publication::current(&self.db, &self.drive.id, BackupKind::Files)
-                .unwrap()
-                .unwrap()
-                .id,
-            expected.id
-        );
-        let reference: Backup = serde_json::from_slice(
-            &fs::read(expected.path.parent().unwrap().join("current-files.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(reference.id, expected.id);
-        publication::check_manifest(expected, &AtomicBool::new(false)).unwrap();
+        assert_only_current(&self.db, expected);
     }
+}
+
+fn assert_only_current(db: &Store, expected: &Backup) {
+    let versions = db.list::<Backup>("backup", 0, 10).unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].id, expected.id);
+    assert_eq!(
+        publication::current(db, &expected.drive, BackupKind::Files)
+            .unwrap()
+            .unwrap()
+            .id,
+        expected.id
+    );
+    let reference: Backup = serde_json::from_slice(
+        &fs::read(expected.path.parent().unwrap().join("current-files.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reference.id, expected.id);
+    publication::check_manifest(expected, &AtomicBool::new(false)).unwrap();
+}
+
+pub(in crate::backup) fn corrupt_staged_copy(
+    job: BackupJob<'_>,
+    drive: &Drive,
+    source: &Root,
+    destination: &Root,
+    first: &Backup,
+) {
+    std::thread::scope(|scope| {
+        let mut writer = None;
+        let error = files(job, drive, source, destination, |count, _| {
+            if count == 0 && writer.is_none() {
+                let bucket = first.path.parent().unwrap();
+                let stage = fs::read_dir(bucket)
+                    .unwrap()
+                    .map(|entry| entry.unwrap())
+                    .find(|entry| entry.file_name().as_bytes().starts_with(b".incomplete-"))
+                    .unwrap();
+                let root = Root::open(&stage.path()).unwrap();
+                let mut gate = crate::root::copy_gate::Gate::arm(&root, Path::new("file"), 1);
+                writer = Some(scope.spawn(move || {
+                    let checkpoint = gate.wait().unwrap();
+                    checkpoint.file.write_all_at(&[0xff], 8).unwrap();
+                    gate.release();
+                }));
+            }
+        })
+        .unwrap_err();
+        writer.unwrap().join().unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("Installed backup file failed content or identity verification"),
+            "{error}"
+        );
+    });
+    assert_only_current(job.db, first);
+}
+
+#[test]
+fn corrupt_copied_output_cannot_replace_the_current_backup() {
+    let fixture = FileFixture::new(b"old contents");
+    let first = fixture.backup(|_, _| {}).unwrap();
+    let replacement = b"new contents";
+    fs::write(fixture.source.path.join("file"), replacement).unwrap();
+    let job = BackupJob::untracked(&fixture.db, &fixture.cancel);
+    corrupt_staged_copy(
+        job,
+        &fixture.drive,
+        &fixture.source,
+        &fixture.destination,
+        &first,
+    );
+    assert_eq!(fs::read(first.path.join("file")).unwrap(), b"old contents");
+    let retry = fixture.backup(|_, _| {}).unwrap();
+    assert_eq!(fs::read(retry.path.join("file")).unwrap(), replacement);
 }
 
 #[test]

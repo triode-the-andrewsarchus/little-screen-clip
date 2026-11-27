@@ -30,7 +30,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 4.2 | Complete | Checksummed SQLite manifests and current-version references survive reference-installation faults. Explicit pruning removes matching manifests and protects current across clock changes. Reviews show measured destination free space and a bounded standalone file-data estimate, with partial inventory disclosure. Full staged inventory rejects FAT32-incompatible sizes before copying. Independent image admission checks full-image space, and Btrfs reviews disclose uncertain allocation when sharing or sparsity is needed. |
 | 4.3 | Partial | Bounded retries, metadata fidelity and hard-link preservation/reuse pass native checks. Read-only source guards now reject writable backing filesystems and policy loss on real FAT32/exFAT/NTFS, retaining current; ordinary live collection is preserved. Selectable reviewed/CLI read-only collection now owns flush/unmount/verified mount/copy/reader retirement/restoration. Real UDisks guest busy refusal, cancellation and late-cancel completion pass on all three source formats. Desktop password-agent, broader fidelity/mount-option and interruption matrices remain. |
 | 4.4 | Partial | Native Btrfs tests cover missing tooling, denied bucket access, invalid bases, destination history and sharing. Late allocation and quota failures remain open. |
-| 4.5 | Partial | Real 4 KiB edits share earlier data and retain old bytes. A failed reflink stops collection. Final target verification evidence remains open. |
+| 4.5 | Complete | Newly installed files are read back through the retained descriptor. A changed byte in a copied or reflinked output stops publication. Native FAT32, exFAT and NTFS sources retain exact prior bytes and confirm 256 KiB of exclusive Btrfs allocation for a 4 KiB edit after retry. |
 | 4.6 | Partial | Explicit retention now protects open providers with cross-process directory leases and checks mounted catalogs beyond status pagination. Durable withdrawal/quarantine, paused recovery and unprivileged Btrfs fallback now pass targeted and native-image acceptance. Broader interruption and responsiveness matrices remain. |
 | 5.1 | Partial | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Interactive password-agent and hotplug/replacement races remain. |
 | 5.2 | Partial | Isolated real UDisks/PolicyKit tests now prove authorized image reads, unprivileged denial and busy-device refusal on FAT32/exFAT/NTFS partitions. The desktop authentication-agent/password interaction remains a separate UI gate. |
@@ -5970,5 +5970,35 @@ and unprivileged retention. The report is in
 Clone groups, dependency cycles and average and maximum complexity remain
 unchanged. The comparison matched two existing `install` functions in the
 sync module and reported a complexity increase. Lizard reports the same two
-values before and after the change. Items 4.4 and 4.5 still need coverage of
-late destination failures and final target verification.
+values before and after the change. At this checkpoint, late destination
+failures and final target verification still needed coverage.
+
+## Destination file verification before backup publication
+
+Newly installed regular files are read back from the private version before a
+file receipt is recorded. The retained output descriptor must still identify
+the installed file. The collector compares its SHA-256 fingerprint with the
+captured source, reading in bounded blocks and checking for cancellation.
+Btrfs delta writes still compare and replace only changed ranges.
+
+The host fixture modifies the actual staging descriptor during a regular copy.
+The native fixtures modify a reflinked byte in an otherwise unchanged range.
+The mismatch stops the job and leaves the previous version and both current
+references intact. Retrying with the same source produces exact bytes. On
+each native source format, `btrfs filesystem du --raw` measures 256 KiB of
+exclusive data for a 4 KiB edit in the 2 MiB file. Old data remains exact after
+retry. The same guest run covers successful copies, timestamp and metadata
+behavior, and bounded retries on FAT32, exFAT and NTFS. All fifteen invocations
+pass. The report is in
+`.fitness/evidence/nov27-verified-reflink-allocation-1795804787/`.
+
+The 291 enabled backend tests pass with the packaged RAM helper. Daemon, CLI
+and file-manager targets type-check, and backend Clippy passes with the
+inherited geography lint allowed. Item 4.4 still needs coverage of late
+allocation and quota failures. Full UI acceptance remains open under 7.5.
+
+Duplication, clone and dependency-cycle counts, and average and maximum
+complexity remain unchanged. The diff reports the new verification branch
+in `Root::copy` and matches two existing sync functions named `install`.
+Direct Lizard measurements give those sync functions the same complexity
+values before and after the change.

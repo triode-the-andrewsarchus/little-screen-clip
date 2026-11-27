@@ -247,11 +247,14 @@ impl Collection<'_> {
                 crate::root::CopySpec {
                     source: &entry.path,
                     destination: &entry.path,
-                    source_hash: entry.hash.as_deref(),
                     destination_hash: old.as_ref().and_then(|entry| entry.hash.as_deref()),
-                    require_reflink: self.incremental,
-                    basic_metadata: false,
-                    staging: None,
+                    mode: crate::root::CopyMode::Backup {
+                        source_hash: entry
+                            .hash
+                            .as_deref()
+                            .ok_or("Missing backup file fingerprint")?,
+                        require_reflink: self.incremental,
+                    },
                 },
                 self.cancel,
             );
