@@ -66,7 +66,7 @@ def click_word(session, shot, word, *, tree=False):
                 break
     if position is None:
         # Rounded small buttons can disappear in full-window segmentation.
-        for bounds in [(114, 332, 193, 359), (105, 270, 225, 325), (105, 320, 240, 400), (105, 390, 300, 670), (820, 505, 888, 520), (1030, 440, 1184, 526)]:
+        for bounds in [(120, 247, 193, 274), (114, 332, 193, 359), (105, 270, 225, 325), (105, 320, 240, 400), (105, 390, 300, 670), (820, 505, 888, 520), (1030, 440, 1184, 526)]:
             crop = session.output / 'drive-button.png'
             with Image.open(session.output / (shot + '.png')) as screen:
                 region = screen.crop(bounds)
@@ -167,7 +167,10 @@ def dismiss_completion_notice(session, shot, title):
 
 def backup_review(session, backups):
     env = session.env
-    session.ocr_regions = [('drive-backup-menu-ocr.png', (306, 450, 475, 775))] + getattr(session, 'ocr_regions', [])
+    session.ocr_regions = [
+        ('drive-backup-dialog-ocr.png', (108, 70, 644, 735)),
+        ('drive-backup-menu-ocr.png', (306, 450, 475, 775)),
+    ] + getattr(session, 'ocr_regions', [])
     drive_menu(session, 'backup-menu')
     click_word(session, 'backup-menu', 'Back', tree=True)
     session.observe('backup-actions', ['As files', 'As partition image'], preserve_pointer=True)
@@ -177,7 +180,9 @@ def backup_review(session, backups):
     session.click(x + 70, y - 27)
     type_text(session, str(backups))
     click_word(session, 'backup-directory', 'Continue')
-    session.observe('backup-review-cancel', ['Review partition backup', 'Available', 'Start backup'])
+    session.observe('backup-review-cancel', [
+        'Review partition backup', 'Available', 'Estimated standalone file data', 'Start backup',
+    ])
     assert status(env)['backup_directory'] is None
     assert not status(env)['backups']
     click_word(session, 'backup-review-cancel', 'Temporarily')
@@ -195,7 +200,9 @@ def backup_review(session, backups):
     type_text(session, str(backups))
     click_word(session, 'backup-retry-directory', 'Continue')
     identity = ['No partition UUID', 'filesystem UUID', 'Saved identity', 'Backup folder'] if status(env)['drives'][0]['part_uuid'] is None else []
-    session.observe('backup-review-start', ['Review partition backup', 'Available', 'Start backup'] + identity)
+    session.observe('backup-review-start', [
+        'Review partition backup', 'Available', 'Estimated standalone file data', 'Start backup',
+    ] + identity)
     click_word(session, 'backup-review-start', 'Start')
     wait_for(lambda: bool(status(env)['backups']), 'completed file backup through lazy directory prompt')
     wait_for(lambda: any(job['title'] == 'Back up files' and job['finished'] is not None and job['state'] == 'complete' for job in status(env)['operations']), 'terminal file backup completion')

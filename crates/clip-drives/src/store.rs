@@ -11,7 +11,12 @@ const VIEW_FILTER: &str = "kind IN ('catalog','backup') AND CASE WHEN json_valid
 pub(crate) struct Store(pub Connection);
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        let db = Connection::open(path)?;
+        Self::initialize(Connection::open(path)?)
+    }
+    pub fn in_memory() -> Result<Self> {
+        Self::initialize(Connection::open_in_memory()?)
+    }
+    fn initialize(db: Connection) -> Result<Self> {
         db.busy_timeout(Duration::from_secs(2))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS version (id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL);

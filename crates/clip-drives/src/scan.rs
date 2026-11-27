@@ -171,6 +171,7 @@ impl Limits {
 }
 pub(crate) struct Coverage {
     pub count: u64,
+    pub largest_file_bytes: u64,
     pub complete: bool,
     pub message: String,
     pub directory: CatalogDirectoryCoverage,

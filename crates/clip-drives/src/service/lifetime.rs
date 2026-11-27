@@ -3,6 +3,7 @@ use super::*;
 pub(super) struct Runtime {
     pub closing: Arc<AtomicBool>,
     pub tokens: Tokens,
+    pub file_estimate: Mutex<()>,
     pub thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 impl Runtime {

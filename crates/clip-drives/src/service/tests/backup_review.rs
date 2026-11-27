@@ -2,6 +2,7 @@
 use super::*;
 
 mod image_staging;
+mod space;
 mod staging;
 
 pub(super) fn preview(service: &Service, kind: BackupKind, destination: &Path) -> BackupPreview {

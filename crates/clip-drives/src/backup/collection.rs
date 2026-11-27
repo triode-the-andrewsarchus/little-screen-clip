@@ -25,6 +25,7 @@ pub(super) struct Collection<'a> {
 
 impl Collection<'_> {
     pub fn run(&self, progress: &mut impl FnMut(u64, u64)) -> Result<(u64, crate::BackupFidelity)> {
+        self.inventory(progress)?;
         let mut metadata = metadata::Report::new(self.db, self.source)?;
         let written = self.populate(&mut metadata, progress)?;
         // A fresh subvolume has no obsolete entries. A snapshot uses this same
@@ -40,6 +41,40 @@ impl Collection<'_> {
         self.target.flush()?;
         self.db.put("collection", "completed_at", &now())?;
         Ok((written, metadata.summary))
+    }
+
+    fn inventory(&self, progress: &mut impl FnMut(u64, u64)) -> Result<()> {
+        let root_metadata =
+            scan::observe(self.source, Path::new(""), false, u64::MAX, self.cancel)?
+                .ok_or("Missing source root metadata")?;
+        self.db.put("source", "root", &root_metadata)?;
+        self.db.put("collection", "started_at", &now())?;
+        self.db.put(
+            "collection",
+            "consistency",
+            &if self.source.read_only_required() {
+                "Read-only filesystem collection; source mount and superblock checked through publication"
+            } else {
+                "Per-file revision checks; live tree, not an atomic source snapshot"
+            },
+        )?;
+        let coverage = scan::scan(
+            self.db,
+            self.source,
+            self.id,
+            &Limits {
+                hashes: false,
+                access_dates: true,
+                ..Default::default()
+            },
+            self.cancel,
+            progress,
+        )?;
+        self.staging.inventory(&coverage)?;
+        if !coverage.complete {
+            return Err(format!("Incomplete source: {}", coverage.message).into());
+        }
+        self.target.check_file_size(coverage.largest_file_bytes)
     }
 
     fn populate(

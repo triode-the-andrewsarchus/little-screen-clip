@@ -229,7 +229,7 @@ fn backup_review(
             "Full independent image estimate: {bytes} bytes, including 64 MiB working headroom"
         ));
     } else {
-        ui.small("File backup allocation depends on file sizes and metadata. Free space is checked again when the job starts.");
+        file_backup_space(ui, &preview.space);
     }
     if preview.space.btrfs {
         ui.label("Btrfs destination: completed versions can share unchanged blocks. Actual additional allocation depends on changes; snapshot/reflink permission failures are reported.");
@@ -279,6 +279,42 @@ fn backup_review(
         });
     }
     !confirmed
+}
+
+fn file_backup_space(ui: &mut Ui, space: &BackupSpace) {
+    let Some(estimate) = &space.file_estimate else {
+        ui.small("File space estimate unavailable. Free space is checked when the job starts.");
+        return;
+    };
+    ui.label(format!(
+        "Estimated standalone file data {} bytes",
+        estimate.full_copy_payload_bytes
+    ));
+    ui.small(format!(
+        "{} files · {} entries inspected · {} logical file bytes",
+        estimate.observed_files, estimate.observed_entries, estimate.logical_bytes
+    ));
+    if !estimate.complete {
+        ui.small("Partial inventory. The estimate covers only the files inspected.");
+    }
+    ui.small("Directory and metadata space is additional. Sharing, hard links and compression can reduce allocation.");
+    if estimate.full_copy_payload_bytes > space.available_bytes {
+        ui.colored_label(
+            egui::Color32::YELLOW,
+            "The estimated standalone file data exceeds available space.",
+        );
+    }
+    if let Some(maximum) = estimate.max_destination_file_bytes
+        && estimate.largest_file_bytes > maximum
+    {
+        ui.colored_label(
+            egui::Color32::LIGHT_RED,
+            format!(
+                "One inspected file is {} bytes. This destination supports up to {maximum} bytes per file.",
+                estimate.largest_file_bytes
+            ),
+        );
+    }
 }
 fn policy_dialog(
     ui: &mut Ui,

@@ -296,6 +296,7 @@ impl Service {
             runtime: Arc::new(lifetime::Runtime {
                 closing,
                 tokens,
+                file_estimate: Mutex::new(()),
                 thread: Mutex::new(Some(thread)),
             }),
         })

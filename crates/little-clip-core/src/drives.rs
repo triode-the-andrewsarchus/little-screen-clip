@@ -159,6 +159,23 @@ pub struct BackupSpace {
     pub full_image_bytes: Option<u64>,
     /// Destination filesystem capability; actual snapshot/reflink operations can fail.
     pub btrfs: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_estimate: Option<FileBackupEstimate>,
+}
+
+/// Bounded metadata observations for a standalone file-tree copy.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FileBackupEstimate {
+    pub observed_entries: u64,
+    pub observed_files: u64,
+    pub logical_bytes: u64,
+    /// File lengths rounded to the destination's reported allocation unit.
+    /// Each observed path contributes separately. Filesystem metadata and
+    /// savings from hard links, compression or shared blocks are excluded.
+    pub full_copy_payload_bytes: u64,
+    pub largest_file_bytes: u64,
+    pub max_destination_file_bytes: Option<u64>,
+    pub complete: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

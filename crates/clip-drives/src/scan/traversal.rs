@@ -13,6 +13,7 @@ pub(super) struct Scanner<'a> {
     count: u64,
     bytes: u64,
     payload: u64,
+    largest_file_bytes: u64,
     complete: bool,
     messages: Vec<String>,
     directory: CatalogDirectoryCoverage,
@@ -38,6 +39,7 @@ impl<'a> Scanner<'a> {
             count: 0,
             bytes: 0,
             payload: 0,
+            largest_file_bytes: 0,
             complete: true,
             messages: Vec::new(),
             directory: CatalogDirectoryCoverage::default(),
@@ -93,6 +95,7 @@ impl<'a> Scanner<'a> {
         };
         Coverage {
             count: self.count,
+            largest_file_bytes: self.largest_file_bytes,
             complete,
             message,
             directory: self.directory,
@@ -154,9 +157,6 @@ impl<'a> Scanner<'a> {
                 unavailable(relative.clone(), &error, self.limits.detailed_coverage)
             }
         };
-        if entry.kind == "file" && self.limits.hashes {
-            self.payload = self.payload.saturating_add(entry.size);
-        }
         let next = self.descend(&mut entry);
         let parent = &mut self.stack.last_mut().expect("active directory").coverage;
         if entry.warning.is_some() {
@@ -178,6 +178,12 @@ impl<'a> Scanner<'a> {
             } else {
                 format!("{}: {warning}", relative.display())
             });
+        }
+        if entry.kind == "file" {
+            self.largest_file_bytes = self.largest_file_bytes.max(entry.size);
+            if self.limits.hashes {
+                self.payload = self.payload.saturating_add(entry.size);
+            }
         }
         self.pending.push(entry);
         self.count += 1;

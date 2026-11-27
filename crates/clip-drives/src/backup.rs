@@ -36,7 +36,9 @@ pub(crate) use image_staging::KIND as IMAGE_STAGING_KIND;
 mod metadata;
 mod publication;
 mod retention;
+mod space_report;
 mod staging;
+pub(crate) use space_report::estimate_files;
 #[cfg(test)]
 pub(crate) fn recover_publications(db: &Store) -> Result<()> {
     recover_with_cancel(db, &AtomicBool::new(false))
@@ -195,36 +197,7 @@ pub(crate) fn files(
     let staging = staging::Staging::begin(job, &id, &parent, &target)?;
     // The same disk-backed scan becomes the durable completed manifest.
     let manifest = publication::Manifest::new(&parent)?;
-    let root_metadata = scan::observe(source, Path::new(""), false, u64::MAX, cancel)?
-        .ok_or("Missing source root metadata")?;
-    manifest.db.put("source", "root", &root_metadata)?;
-    manifest.db.put("collection", "started_at", &now())?;
-    manifest.db.put(
-        "collection",
-        "consistency",
-        &if source.read_only_required() {
-            "Read-only filesystem collection; source mount and superblock checked through publication"
-        } else {
-            "Per-file revision checks; live tree, not an atomic source snapshot"
-        },
-    )?;
     let scan_id = format!("backup:{id}");
-    let coverage = scan::scan(
-        &manifest.db,
-        source,
-        &scan_id,
-        &Limits {
-            hashes: false,
-            access_dates: true,
-            ..Default::default()
-        },
-        cancel,
-        &mut progress,
-    )?;
-    staging.inventory(&coverage)?;
-    if !coverage.complete {
-        return Err(format!("Incomplete source: {}", coverage.message).into());
-    }
     let (written, fidelity) = collection::Collection {
         db: &manifest.db,
         id: &scan_id,

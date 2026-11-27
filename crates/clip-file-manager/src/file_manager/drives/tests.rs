@@ -334,6 +334,7 @@ fn preview(name: &str) -> BackupPreview {
             available_bytes: 100_000_000,
             full_image_bytes: Some(68_108_864),
             btrfs: false,
+            file_estimate: None,
         },
     }
 }

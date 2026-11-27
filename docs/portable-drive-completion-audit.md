@@ -27,7 +27,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 3.6 | Partial | Eject includes paused ready RAM mirrors and refuses incomplete population/failed preflush. Native tests also queue eject and unconfirmed discard behind a held write, preserve ownership through cancellation, keep unrelated controls responsive and retain terminal results after reconnect. The same paused-session preflush/queued-discard barrier now passes with native full and read-only FAT32/exFAT/NTFS sources. The native USB matrix also covers cancellation of a writeback, cancellation of queued eject and confirmed discard, and cancellation during eject preflush. The terminal results survive restart and successful retry. Further interrupted mutations and broader discard cases remain. |
 | 3.7 | Partial | Native quota, restart, directory-fsync kill and cancellation fixtures pass. Bounded guest tests prove available-memory admission refusal, underlying-tmpfs exhaustion/recovery, acknowledged external writes retained across abrupt daemon death while held open, 13 namespace/metadata edits without later data writes/fsync, and immutable-flag recovery with correctly refused truncation. The helper propagates eviction/operation errors and flushes successful mutations before acknowledgement. Interrupted unacknowledged operations and broader concurrent pressure matrices remain. |
 | 4.1 | Partial | Lazy selection produces a five-minute review bound to retained partition/destination roots. Cancel/expiry, replaced roots, changed partition facts, one-shot destination after preference changes and failed preference writes are backend-tested. Pending reviews are bounded and released before unmount. Dark/light focused UI runs prove cancellation, file backup publication, and image review; alias and broader failure matrices remain. |
-| 4.2 | Partial | Durable checksummed SQLite manifests and filesystem/registry current-version references survive reference-installation faults; pruning removes matching manifests and protects current across clock changes. Admission/execution check working headroom; independent images require their full size estimate before unmount, while Btrfs permits shared allocation with explicit uncertainty. Detailed file-allocation estimation remains. |
+| 4.2 | Complete | Checksummed SQLite manifests and current-version references survive reference-installation faults. Explicit pruning removes matching manifests and protects current across clock changes. Reviews show measured destination free space and a bounded standalone file-data estimate, with partial inventory disclosure. Full staged inventory rejects FAT32-incompatible sizes before copying. Independent image admission checks full-image space, and Btrfs reviews disclose uncertain allocation when sharing or sparsity is needed. |
 | 4.3 | Partial | Bounded retries, metadata fidelity and hard-link preservation/reuse pass native checks. Read-only source guards now reject writable backing filesystems and policy loss on real FAT32/exFAT/NTFS, retaining current; ordinary live collection is preserved. Selectable reviewed/CLI read-only collection now owns flush/unmount/verified mount/copy/reader retirement/restoration. Real UDisks guest busy refusal, cancellation and late-cancel completion pass on all three source formats. Desktop password-agent, broader fidelity/mount-option and interruption matrices remain. |
 | 4.4 | Partial | Real read-only Btrfs version snapshots and extent sharing passed; capability failure/admission matrix remains. |
 | 4.5 | Partial | Real 4 KiB edits allocate 256 KiB, old bytes intact; strengthen final target verification evidence. |
@@ -5909,3 +5909,42 @@ CCN 16, which handles both live and restarted ownership and both staged names.
 The structural report also flags the extracted existing image collection
 steps. Recovery for interrupted changes without receipts remains open under
 item 1.4.
+
+## File backup space review
+
+File-backup review reuses the guarded inventory with hashes disabled and an
+in-memory SQLite store. The estimate is limited to 4,096 entries, 4 MiB of
+accounted inventory metadata and a one-second budget checked between entries.
+One estimate can run per service. An unavailable or busy estimate leaves the
+normal space and destination review usable. Review writes no inventory rows to
+the registry or backup destination. The largest observed file is compared with
+the known destination file-size limit. The standalone estimate sums logical file
+lengths rounded to the destination allocation unit, counting each path
+separately and excluding directory and metadata overhead.
+
+The actual collection uses its full manifest inventory for the FAT32 file-size
+check before installing the first payload. Per-file checks still catch length
+changes after inventory. The estimate is advisory for Btrfs sharing, compression
+and hard links, with normal headroom tested again before execution.
+
+The final backend retry passed all 289 enabled cases with four test threads.
+The earlier default-concurrency run had one catalog lease test failure that
+did not recur. Source fixtures verify a 10 GiB sparse length without a payload
+read, hard-linked names, partial inventory coverage and the absence of stored review
+rows. The daemon, CLI and file-manager targets type-check. Backend Clippy
+passes with the inherited geography lint allowed. Native tests verify early
+FAT32 rejection, file-backup version and timestamp behavior on FAT32, exFAT
+and NTFS, and Btrfs file/image extent sharing. The VM report is in
+`.fitness/evidence/nov27-file-backup-space-final-1795802885/`.
+
+The private compositor captured the estimate and visible Start and Cancel
+controls in both appearances. The light run also published a backup through
+the dialog. The broader runner failed later when trying to reopen the drive
+context menu, so this evidence covers the file estimate and publication
+steps. Reports and screenshots are in `/tmp/lsc-space-dark.ScybTw/run/` and
+`/tmp/lsc-space-light.pLmqZ9/run/`. The full current UI acceptance remains
+open under item 7.5.
+
+The architectural comparison kept clone groups, dependency cycles and average
+and maximum complexity unchanged. The diff review still flags duplicates
+touching existing code and found no new high-complexity function.

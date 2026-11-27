@@ -93,6 +93,17 @@ impl Review {
         }
         Ok(())
     }
+    fn estimate_files(&mut self, runtime: &lifetime::Runtime) {
+        if let Some(source) = self
+            .source
+            .as_ref()
+            .filter(|_| self.info.kind == BackupKind::Files)
+            && let Ok(_permit) = runtime.file_estimate.try_lock()
+        {
+            self.info.space.file_estimate =
+                backup::estimate_files(source, &self.destination, &runtime.closing).ok();
+        }
+    }
     pub fn validate(&self, drive: &Drive) -> Result<()> {
         self.validate_lifetime()?;
         if drive != &self.info.drive {
@@ -143,6 +154,7 @@ pub(super) fn space(root: &Root, drive: &Drive, kind: BackupKind) -> Result<Back
         available_bytes,
         full_image_bytes,
         btrfs,
+        file_estimate: None,
     })
 }
 
@@ -189,7 +201,8 @@ impl Service {
                     .and_then(|s| s.backup_directory.clone())
             })
             .ok_or("Choose a DriveBackupDir before reviewing a backup")?;
-        let review = Review::capture(drive, kind, &path, &self.state)?;
+        let mut review = Review::capture(drive, kind, &path, &self.state)?;
+        review.estimate_files(&self.runtime);
         let info = review.info.clone();
         review.validate(&discovery::select((self.inventory)()?, selector)?)?;
         let _admission = self

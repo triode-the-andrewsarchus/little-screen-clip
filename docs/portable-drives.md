@@ -113,9 +113,18 @@ destination and available destination bytes. Image review includes the size of a
 full independent image plus 64 MiB of working headroom. FAT32 destinations reject images above 4,294,967,295 bytes before unmounting the source, regardless of free space. Btrfs sharing and sparse
 zero ranges can reduce actual allocation; shared-image admission requires that
 working headroom and warns when a full independent image would not fit. Other
-image destinations require the full estimate before unmount. File backup admission
-checks working headroom but does not promise a byte-exact allocation estimate.
-Space is checked again at execution; concurrent users can still exhaust it.
+image destinations require the full estimate before unmount. File backup review
+estimates data for a standalone copy without reading file contents. It rounds
+each inspected file length to the destination's reported allocation unit and
+displays partial coverage when the inventory reaches its budget. The estimate
+excludes directory and metadata overhead. Hard links, compression and Btrfs
+sharing can reduce actual allocation. A review can proceed when the estimate
+is unavailable.
+
+File backup admission checks working headroom, and execution checks free space
+again. The full inventory rejects files that exceed FAT32's file-size limit
+before payload copying starts. Source changes and other writers can still
+affect the backup.
 Admission also checks effective-user write/search permissions on the retained
 destination handle and refuses read-only filesystems before requesting unmount.
 
