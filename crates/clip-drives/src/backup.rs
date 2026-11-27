@@ -34,6 +34,7 @@ pub(crate) use image_origin::{Evidence as ImageEvidence, Origin as ImageOrigin};
 mod metadata;
 mod publication;
 mod retention;
+mod staging;
 #[cfg(test)]
 pub(crate) fn recover_publications(db: &Store) -> Result<()> {
     recover_with_cancel(db, &AtomicBool::new(false))
@@ -185,31 +186,10 @@ pub(crate) fn files(
     let id = uuid::Uuid::new_v4().to_string();
     let temporary = format!(".incomplete-{id}");
     let completed = format!("{}-{id}", now());
-    let pin = parent.directory(Path::new(""), false)?;
     let prior = last(db, drive, BackupKind::Files)?;
     let incremental = btrfs(&parent)?;
-    if incremental {
-        if let Some(prior) = prior.as_ref() {
-            let name = prior.path.file_name().ok_or("Invalid prior backup name")?;
-            if prior.path.parent() != Some(parent.path.as_path()) {
-                return Err("Prior backup moved; choose a fresh destination".into());
-            }
-            command(
-                &["subvolume", "snapshot"],
-                &pin,
-                &[name, temporary.as_ref()],
-            )?;
-        } else {
-            command(&["subvolume", "create"], &pin, &[temporary.as_ref()])?;
-        }
-    } else {
-        parent.ensure_directory(Path::new(&temporary))?;
-    }
-    let staged = kernel_interface::pin(&anchor(&pin).join(&temporary), false)?;
-    if !staged.metadata()?.is_dir() {
-        return Err("Backup staging directory was replaced".into());
-    }
-    let target = Root::open(&anchor(&staged))?;
+    let target = staging::file_tree(&parent, temporary.as_ref(), incremental, prior.as_ref())?;
+    let staging = staging::Staging::begin(job, &id, &parent, &target)?;
     // The same disk-backed scan becomes the durable completed manifest.
     let manifest = publication::Manifest::new(&parent)?;
     let root_metadata = scan::observe(source, Path::new(""), false, u64::MAX, cancel)?
@@ -238,6 +218,7 @@ pub(crate) fn files(
         cancel,
         &mut progress,
     )?;
+    staging.inventory(&coverage)?;
     if !coverage.complete {
         return Err(format!("Incomplete source: {}", coverage.message).into());
     }
@@ -248,6 +229,7 @@ pub(crate) fn files(
         target: &target,
         cancel,
         incremental,
+        staging,
     }
     .run(&mut progress)?;
     if incremental {

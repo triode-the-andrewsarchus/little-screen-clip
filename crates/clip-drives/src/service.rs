@@ -448,16 +448,20 @@ impl Owner {
                         self.db.put("operation", &op.id, &op)?;
                         continue;
                     }
-                    let (state, message) = match (&op.partition, &op.backup_publication) {
-                        (Some(partition), _) => ("interrupted", partition.interruption_message()),
-                        (None, Some(backup)) => (
+                    let (state, message) = match (&op.partition, &op.backup_publication, &op.backup_staging) {
+                        (Some(partition), _, _) => ("interrupted", partition.interruption_message()),
+                        (None, Some(backup), _) => (
                             "complete",
                             format!(
                                 "Backup completed before restart: {}",
                                 little_clip_core::path_address::display_path(&backup.path)
                             ),
                         ),
-                        (None, None) => (
+                        (None, None, Some(_)) => (
+                            "interrupted",
+                            "Daemon restarted during file backup collection. A new backup uses a separate staging tree.".into(),
+                        ),
+                        (None, None, None) => (
                             "interrupted",
                             "Daemon restarted; completed writes retained. Reconcile before retrying.".into(),
                         ),
@@ -1850,6 +1854,7 @@ mod tests {
             sync_completion: None,
             ram_export: None,
             backup_publication: None,
+            backup_staging: None,
             partition: Some(PartitionPreparation {
                 file_mode: Default::default(),
                 collection_mount: None,
@@ -2124,6 +2129,7 @@ mod tests {
                 sync_completion: None,
                 ram_export: None,
                 backup_publication: None,
+                backup_staging: None,
                 partition: Some(partition.clone()),
             };
             db.put("operation", &id, &operation).unwrap();

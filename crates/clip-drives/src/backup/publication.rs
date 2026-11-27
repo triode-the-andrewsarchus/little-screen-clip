@@ -281,7 +281,7 @@ fn install(db: &Store, parent: &Root, mut pending: Pending, cancel: &AtomicBool)
         backup.revision = Some(FileSource::capture_file(&file)?.revision_key());
     }
     parent.validate()?;
-    publish_record(db, parent, &pin, backup, pending.operation.as_deref())?;
+    publish_record(db, parent, &pin, &pending)?;
     if let Some(directory) = pending.manifest_staged.parent() {
         // Remove only our now-empty scratch directory; never recursively delete recovery metadata.
         if directory
@@ -293,13 +293,8 @@ fn install(db: &Store, parent: &Root, mut pending: Pending, cancel: &AtomicBool)
     }
     Ok(pending.backup)
 }
-fn publish_record(
-    db: &Store,
-    parent: &Root,
-    pin: &File,
-    backup: &Backup,
-    operation: Option<&str>,
-) -> Result<()> {
+fn publish_record(db: &Store, parent: &Root, pin: &File, pending: &Pending) -> Result<()> {
+    let backup = &pending.backup;
     let advance = advance_current(db, backup)?;
     if advance {
         write_current(parent, pin, backup)?;
@@ -318,14 +313,15 @@ fn publish_record(
             &backup.id,
         )?;
     }
-    if let Some(id) = operation {
-        record_operation(db, id, backup)?;
+    if let Some(id) = pending.operation.as_deref() {
+        record_operation(db, id, pending)?;
     }
     db.remove("backup-publication", &backup.id)?;
     transaction.commit()?;
     Ok(())
 }
-fn record_operation(db: &Store, id: &str, backup: &Backup) -> Result<()> {
+fn record_operation(db: &Store, id: &str, pending: &Pending) -> Result<()> {
+    let backup = &pending.backup;
     db.update_operation(id, |operation| {
         let receipt = BackupPublication {
             id: backup.id.clone(),
@@ -340,6 +336,7 @@ fn record_operation(db: &Store, id: &str, backup: &Backup) -> Result<()> {
         {
             return Err("A different backup is already recorded for this operation".into());
         }
+        staging::published(db, operation, &pending.staged, backup)?;
         operation.backup_publication = Some(receipt);
         let (collecting, published) = match backup.kind {
             BackupKind::Files => {

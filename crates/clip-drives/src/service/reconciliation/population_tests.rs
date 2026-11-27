@@ -84,6 +84,7 @@ impl Population {
                 sync_completion: None,
                 ram_export: None,
                 backup_publication: None,
+                backup_staging: None,
             },
         )
         .unwrap();

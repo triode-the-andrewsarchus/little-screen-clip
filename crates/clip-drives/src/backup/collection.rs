@@ -20,6 +20,7 @@ pub(super) struct Collection<'a> {
     pub target: &'a Root,
     pub cancel: &'a AtomicBool,
     pub incremental: bool,
+    pub staging: staging::Staging<'a>,
 }
 
 impl Collection<'_> {
@@ -66,6 +67,7 @@ impl Collection<'_> {
                 self.collect(&entry, &mut || progress(count, written))?;
             retried +=
                 u64::from(self.record_collected(metadata, &collected, snapshot, attempts, count)?);
+            self.staging.confirm(&collected, bytes)?;
             written += bytes;
             count += 1;
             progress(count, written);

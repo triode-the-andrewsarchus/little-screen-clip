@@ -375,13 +375,7 @@ fn operation_details(ui: &mut Ui, operation: &DriveOperation, requests: &mut Vec
                 export.installed, export.bytes
             ));
         }
-        if let Some(backup) = &operation.backup_publication {
-            ui.small(format!(
-                "Published backup: {} · {} bytes written",
-                display_path(&backup.path),
-                backup.bytes_written,
-            ));
-        }
+        backup_operation_details(ui, operation);
         ui.label(&operation.message);
         if let Some(partition) = &operation.partition {
             ui.small(format!(
@@ -412,6 +406,30 @@ fn operation_details(ui: &mut Ui, operation: &DriveOperation, requests: &mut Vec
         }
     });
 }
+
+fn backup_operation_details(ui: &mut Ui, operation: &DriveOperation) {
+    if let Some(backup) = &operation.backup_publication {
+        ui.small(format!(
+            "Published backup: {} · {} bytes written",
+            display_path(&backup.path),
+            backup.bytes_written,
+        ));
+    }
+    if let Some(stage) = &operation.backup_staging {
+        ui.small(format!(
+            "File backup staged at {}",
+            display_path(&stage.path)
+        ));
+        ui.small(format!(
+            "{} files and links confirmed · {} bytes written",
+            stage.confirmed_files_and_links, stage.bytes_written
+        ));
+        if !stage.inventory_complete && operation.finished.is_some() {
+            ui.small("Source inventory incomplete");
+        }
+    }
+}
+
 impl Drives {
     pub(super) fn windows(&mut self, ctx: &Context, current: &std::path::Path) {
         let Some(mut dialog) = self.dialog.take() else {

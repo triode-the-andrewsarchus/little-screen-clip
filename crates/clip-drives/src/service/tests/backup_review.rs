@@ -1,6 +1,8 @@
 //! Backup review fixtures use private directories and metadata-only device stand-ins.
 use super::*;
 
+mod staging;
+
 pub(super) fn preview(service: &Service, kind: BackupKind, destination: &Path) -> BackupPreview {
     match service
         .request(DriveRequest::PreviewBackup {
@@ -509,6 +511,7 @@ fn published_backup_restart(kind: BackupKind, fault: bool) {
         }
     );
     let receipt = completed.backup_publication.unwrap();
+    assert!(completed.backup_staging.is_none());
     assert_eq!(receipt.id, expected_version);
     let restored = Store::existing(&db_path, true).unwrap();
     let version = backup::current_version(&restored, &drive.id, kind)

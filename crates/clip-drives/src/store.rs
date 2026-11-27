@@ -29,6 +29,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS conflict_copy_receipts(id INTEGER PRIMARY KEY,operation TEXT,conflict TEXT NOT NULL,origin TEXT NOT NULL,target TEXT NOT NULL,path BLOB NOT NULL,fingerprint TEXT NOT NULL,bytes INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS conflict_copy_history ON conflict_copy_receipts(conflict,id);
             CREATE TABLE IF NOT EXISTS ram_export_receipts(operation TEXT NOT NULL,path BLOB NOT NULL,fingerprint TEXT NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(operation,path));
+            CREATE TABLE IF NOT EXISTS backup_file_receipts(operation TEXT NOT NULL,path BLOB NOT NULL,fingerprint TEXT NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(operation,path)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS baseline(pair TEXT NOT NULL,path BLOB NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(pair,path));")?;
         db.execute_batch(&format!("CREATE INDEX IF NOT EXISTS entity_mounted_headers ON entities(kind,id) WHERE {VIEW_FILTER}"))?;
         Self::checked(db)
@@ -207,7 +208,7 @@ mod tests {
             let temp = tempfile::tempdir().unwrap();
             let path = temp.path().join("old.sqlite");
             let db = Store::open(&path).unwrap();
-            db.0.execute_batch("DROP TABLE sync_receipts; DROP TABLE ram_export_receipts; DROP TABLE conflict_copy_receipts")
+            db.0.execute_batch("DROP TABLE sync_receipts; DROP TABLE ram_export_receipts; DROP TABLE conflict_copy_receipts; DROP TABLE backup_file_receipts")
                 .unwrap();
             db.0.execute("UPDATE version SET value=?1", [version])
                 .unwrap();
@@ -230,6 +231,7 @@ mod tests {
             );
             let operation: crate::DriveOperation = db.get("operation", "old").unwrap().unwrap();
             assert!(operation.sync_completion.is_none() && operation.ram_export.is_none());
+            assert!(operation.backup_staging.is_none() && operation.backup_publication.is_none());
             let saved: (Vec<u8>, String) =
                 db.0.query_row("SELECT path,hash FROM baseline", [], |r| {
                     Ok((r.get(0)?, r.get(1)?))
@@ -248,6 +250,12 @@ mod tests {
                 db.0.query_row("SELECT count(*) FROM ram_export_receipts", [], |r| r.get(0))
                     .unwrap();
             assert_eq!(exports, 0);
+            let backup_files: u64 =
+                db.0.query_row("SELECT count(*) FROM backup_file_receipts", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(backup_files, 0);
             let conflicts: u64 =
                 db.0.query_row(
                     "SELECT count(*) FROM conflict_copy_receipts INDEXED BY conflict_copy_history",

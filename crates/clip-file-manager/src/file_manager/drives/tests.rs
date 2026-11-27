@@ -15,6 +15,7 @@ fn multiline_job_notice_keeps_the_full_report_in_persistent_details() {
         sync_completion: None,
         ram_export: None,
         backup_publication: None,
+        backup_staging: None,
         partition: None,
     };
     let mut drives = Drives {

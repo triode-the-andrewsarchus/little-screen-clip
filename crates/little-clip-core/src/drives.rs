@@ -445,12 +445,30 @@ pub struct DriveOperation {
     /// Output and durable receipts for a RAM export, even after interruption.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ram_export: Option<RamExportProgress>,
+    /// The private file collection and its confirmed work before publication.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_staging: Option<BackupStaging>,
     /// The artifact published by this job, retained independently of its terminal status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_publication: Option<BackupPublication>,
     /// Retained partition effects and the last durable preparation checkpoint.
     #[serde(default)]
     pub partition: Option<PartitionPreparation>,
+}
+
+/// Recorded effects in a file backup's private staging tree.
+///
+/// The counts reflect durable receipts at collection time, independent of the
+/// destination's current mount availability and contents.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupStaging {
+    pub id: String,
+    #[serde(with = "crate::path_serde")]
+    pub path: PathBuf,
+    pub inventory_entries: Option<u64>,
+    pub inventory_complete: bool,
+    pub confirmed_files_and_links: u64,
+    pub bytes_written: u64,
 }
 
 /// A completed backup version registered by a drive operation.
