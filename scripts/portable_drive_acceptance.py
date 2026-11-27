@@ -7,9 +7,12 @@ import socket
 import sqlite3
 import csv
 import io
-from PIL import Image, ImageOps
+from PIL import Image
 
-from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance, wait_for
+from file_manager_acceptance import (
+    application_arguments, media_fixture_directory, preserve_file_clipboard,
+    run_application_acceptance, wait_for,
+)
 from file_manager_search_controls_acceptance import type_text
 import ui_acceptance_capture as private
 
@@ -91,7 +94,8 @@ def drive_menu(session, label):
         session.scroll(270, ram[1], 35)
         session.observe(shot, ['Portable test drive'])
     right_click(session, shot, 'Portable', tree=True, last=True)
-    session.observe(label, ['Back up partition', 'Keep in sync', 'Contents catalog'])
+    # Let Files process the secondary click at its original position.
+    session.observe(label, ['Back up partition', 'Keep in sync', 'Contents catalog'], preserve_pointer=True)
 
 
 def caption(session, shot, bounds):
@@ -105,18 +109,27 @@ def caption(session, shot, bounds):
 
 
 def assert_address(session, shot, expected):
-    # Read only the address field: a filename can also appear in a child preview.
-    target = session.output / (shot + '-address.png')
-    with Image.open(session.output / (shot + '.png')) as screen:
-        crop = screen.crop((230, 95, 959, 140)).convert('L')
-        if crop.getpixel((5, 5)) < 128:
-            crop = ImageOps.invert(crop)
-        crop = ImageOps.expand(crop, border=15, fill=255)
-        crop.resize((crop.width * 3, crop.height * 3)).save(target)
-    observed = private.run_checked(['tesseract', str(target), 'stdout', '--psm', '7'], env=session.env)
-    actual = ''.join(observed.split()).strip('|[]')
-    assert actual == ''.join(str(expected).split()), (shot, actual, expected)
+    with preserve_file_clipboard(session.env):
+        session.key('l', 'ctrl')
+        session.key('a', 'ctrl')
+        session.key('c', 'ctrl')
+        actual = private.run_checked(['wl-paste', '--no-newline'], env=session.env)
+        session.key('Escape')
+    assert actual == str(expected), (shot, actual, expected)
     return actual
+
+
+def browse_offline_ram(session, ram_path):
+    session.observe('ram-mounts', ['Mounts'])
+    x, y = session.word('ram-mounts', 'Mounts', tree=True)
+    # Opening the drive menu can scroll the RAM row off the top of Mounts.
+    session.scroll(x + 155, y + 45, -200)
+    session.observe('ram-after-removal', ['RAM:', '(offline)'])
+    x, y = (session.word('ram-after-removal', 'RAM:', tree=True, required=False)
+            or session.word('ram-after-removal', 'RAM', tree=True))
+    session.click(x + 8, y)
+    session.observe('ram-browsed-after-removal', ['readme.txt', '(offline)'])
+    assert_address(session, 'ram-browsed-after-removal', ram_path)
 
 
 def click_status_action(session, shot, label):
@@ -214,11 +227,10 @@ def backup_review(session, backups):
     drive_menu(session, 'image-review-menu')
     click_word(session, 'image-review-menu', 'Back', tree=True)
     session.observe('image-review-actions', ['As files', 'As partition image'], preserve_pointer=True)
-    x, y = session.word('image-review-actions', 'As', required=False) or session.word('image-review-actions', 'As', tree=True)
-    # Full-window OCR merges the adjacent menus. Verify this fixture's image action
-    # separately; its capacity label and mount checkbox occupy the intervening rows.
-    assert caption(session, 'image-review-actions', (x - 1, y + 128, x + 143, y + 156)) == 'aspartitionimage'
-    session.click(x + 50, y + 142)
+    x, y = session.word('image-review-actions', 'partition', last=True)
+    observed = caption(session, 'image-review-actions', (x - 24, y - 13, x + 137, y + 13))
+    assert observed == 'aspartitionimage', ('image-review-actions', observed)
+    session.click(x + 44, y)
     session.observe('image-review-cancel', ['Full independent image estimate', 'Mount again after imaging', 'Start backup'])
     assert len(status(env)['backups']) == 1
     cancel_review(session, 'image-review-cancel')
@@ -314,17 +326,22 @@ def exercise_ram_pending(session, root):
         wait_for(lambda: status(env)['ram'][0]['pending'] == {'paths': 0, 'full_check_required': False}, 'acknowledged online edits')
         session.observe('ram-online', ['RAM:', 'pending changes observed'])
         right_click(session, 'ram-online', 'RAM:', tree=True)
-        session.observe('ram-online-status', ['Last confirmed drive sync', 'Flush pending changes', 'Save RAM copy elsewhere'])
+        session.observe('ram-online-status', ['Last confirmed drive sync', 'Flush pending changes', 'Save RAM copy elsewhere'], preserve_pointer=True)
         session.click(1050, 210)
 
+        session.address(portable)
+        session.observe('ram-source-before-removal', ['readme.txt'])
         portable.rename(root / 'removed-portable')
         wait_for(lambda: not status(env)['ram'][0]['connected'], 'offline status')
         (ram_path / 'readme.txt').write_text('offline RAM edit\n')
         wait_for(lambda: status(env)['ram'][0]['pending']['paths'] >= 1, 'durable observed offline changes')
         before = status(env)['ram'][0]
+        session.observe('portable-detached', ['Cannot open'])
+        browse_offline_ram(session, ram_path)
+        session.address(root)
         session.observe('ram-offline', ['offline', 'pending'])
         right_click(session, 'ram-offline', 'RAM:', tree=True)
-        session.observe('ram-offline-status', ['Last confirmed drive sync', 'Flush pending changes', 'Save RAM copy elsewhere'])
+        session.observe('ram-offline-status', ['Last confirmed drive sync', 'Flush pending changes', 'Save RAM copy elsewhere'], preserve_pointer=True)
         session.click(1050, 210)
         completed(env, request(env, {'SaveRam': {'session': ram['id'], 'destination': str(root / 'saved')}}))
         after = status(env)['ram'][0]
@@ -334,7 +351,7 @@ def exercise_ram_pending(session, root):
         dismiss_completion_notice(session, 'ram-export-completion', 'Save RAM copy')
         session.observe('ram-exported-offline', ['offline', 'pending'])
         right_click(session, 'ram-exported-offline', 'RAM:', tree=True)
-        session.observe('ram-exported-status', ['Last confirmed drive sync', 'Save RAM copy elsewhere'])
+        session.observe('ram-exported-status', ['Last confirmed drive sync', 'Save RAM copy elsewhere'], preserve_pointer=True)
         session.click(1050, 210)
 
         (root / 'removed-portable').rename(portable)
@@ -343,7 +360,7 @@ def exercise_ram_pending(session, root):
         assert status(env)['ram'][0]['last_flushed'] >= before['last_flushed']
         session.observe('ram-reconnected', ['pending changes observed'])
         right_click(session, 'ram-reconnected', 'RAM:', tree=True)
-        session.observe('ram-reconnected-status', ['Last confirmed drive sync', 'Flush pending changes'])
+        session.observe('ram-reconnected-status', ['Last confirmed drive sync', 'Flush pending changes'], preserve_pointer=True)
         session.click(1050, 210)
     finally:
         if ram:
@@ -390,7 +407,7 @@ def exercise(session, root):
         session.address(portable)
         session.observe('portable-folder', ['many', 'readme.txt'])
         right_click(session, 'portable-folder', 'many')
-        session.observe('folder-menu', ['Catalog / indexing'])
+        session.observe('folder-menu', ['Catalog / indexing'], preserve_pointer=True)
         click_word(session, 'folder-menu', 'Catalog')
         session.observe('folder-policy', ['Include metadata', 'Allow explicitly configured'])
         click_word(session, 'folder-policy', 'Include')
@@ -415,6 +432,9 @@ def exercise(session, root):
         wait_for(lambda: not status(env)['drives'], 'removal observation')
         assert ram_path.is_dir()
         (ram_path / 'readme.txt').write_text('offline RAM edit\n')
+        session.observe('portable-detached', ['Cannot open'])
+        browse_offline_ram(session, ram_path)
+
         completed(env, request(env, {'MountCatalog': {'catalog': catalog['id']}}))
         catalog = next(item for item in status(env)['catalogs'] if item['id'] == catalog['id'])
         mount = Path(catalog['mount'])
@@ -428,13 +448,13 @@ def exercise(session, root):
 
         (root / 'removed-portable/readme.txt').write_text('offline portable edit\n')
         (root / 'removed-portable').rename(portable)
-        wait_for(lambda: bool(status(env)['conflicts']), 'reconnection conflict preservation')
-        conflicts = status(env)['conflicts']
+        wait_for(lambda: any(item['pair'] == ram['id'] for item in status(env)['conflicts']),
+                 'RAM reconnection conflict preservation')
+        conflicts = [item for item in status(env)['conflicts'] if item['pair'] == ram['id']]
         for conflict in conflicts:
-            if conflict['pair'] == ram['id']:
-                for folder in [portable, ram_path]:
-                    assert (folder / conflict['portable']).read_text() == 'offline portable edit\n'
-                    assert (folder / conflict['local']).read_text() == 'offline RAM edit\n'
+            for folder in [portable, ram_path]:
+                assert (folder / conflict['portable']).read_text() == 'offline portable edit\n'
+                assert (folder / conflict['local']).read_text() == 'offline RAM edit\n'
         dismiss_completion_notice(session, 'reconnected', 'Drive sync conflict')
         session.observe('conflict-jobs', ['Jobs'])
         click_word(session, 'conflict-jobs', 'Jobs', tree=True)
@@ -541,7 +561,7 @@ def catalog_context_menu(session, name, expected, *, mounted=True):
         normalized = ''.join(text.lower().split())
         if action not in normalized or (not mounted and 'unmountsavedcatalog' in normalized):
             return False
-        session.observe(name, expected)
+        session.observe(name, expected, preserve_pointer=True)
         return True
     def opened():
         if visible():
@@ -600,7 +620,7 @@ def exercise_policy_editor(session, root):
     save_policy_unchanged(session, 'policy-old-root', '', (False, True))
     session.observe('policy-folder-source', ['many', 'readme.txt'])
     right_click(session, 'policy-folder-source', 'many')
-    session.observe('policy-folder-actions', ['Catalog / indexing'])
+    session.observe('policy-folder-actions', ['Catalog / indexing'], preserve_pointer=True)
     click_word(session, 'policy-folder-actions', 'Catalog')
     session.observe('policy-old-folder', ['Catalog and indexing policy', 'Include metadata', 'Allow explicitly configured'])
     save_policy_unchanged(session, 'policy-old-folder', 'many', (True, False))
@@ -624,7 +644,7 @@ def exercise_catalog_redaction(session, root):
         session.address(root / 'portable')
         session.observe('catalog-source', ['many', 'readme.txt'])
         right_click(session, 'catalog-source', 'many')
-        session.observe('catalog-folder-actions', ['Catalog / indexing'])
+        session.observe('catalog-folder-actions', ['Catalog / indexing'], preserve_pointer=True)
         click_word(session, 'catalog-folder-actions', 'Catalog')
         session.observe('catalog-redaction-policy', ['Include metadata', 'removes saved descendant catalog records', 'redaction date'])
         click_word(session, 'catalog-redaction-policy', 'Include')

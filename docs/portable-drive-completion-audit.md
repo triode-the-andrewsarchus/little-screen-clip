@@ -50,7 +50,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 7.2 | Partial | Daemon/reconnect/restart fixtures pass. Real filesystem event loss now recovers union, conflicts, default restoration and later nested edits with no file-manager process. Mount-inventory loss and broader interruption state tests remain. |
 | 7.3 | Partial | Commit `6b876b69` supplies a disposable KVM guest. Real FAT32/exFAT/NTFS format/write/unmount/remount probes pass without host mount privileges or attached media; failed-command and timeout probes are rejected. Eight application tests per filesystem now pass: union/conflicts, deletion policy, versioned file backups/manifests/timestamps, catalog exclusion versus full backup/sync inclusion, case/name handling, and applicable NTFS-stream/FAT32-size checks. The filesystem matrix uses whole-volume loop files with filesystem-UUID fallback; partitioned-device image/flush lifecycles also pass on FAT32/exFAT/NTFS. Native RAM writeback additionally covers full and kernel-read-only sources on all three formats. The owned USB fixture also verifies actual mid-write transport removal/replug, native I/O failure, offline RAM/export/restart and staging recovery on all three kernel drivers. Remaining mount-option and interruption cases remain. |
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Provider concurrency, interrupted-device and capability-failure matrices remain. |
-| 7.5 | Partial | Dark/light private acceptance now includes RAM pending counts, drive confirmation, offline export and reconnect, alongside catalog/policy/backup review flows. Filesystem-UUID fallback pairing, lazy backup review, exact bucket browsing, reconnect and service restart now also pass in both appearances. Resource, broader coverage and interrupted-recovery UI flows remain. |
+| 7.5 | Partial | Current dark/light runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs also cover offline export, catalog redaction and filesystem-UUID identity across restart. Resource and interrupted-recovery UI flows remain. |
 | 7.6 | Partial | Million-file, delta, sparse-active-backup, RAM byte/inode limits, bounded guest available-memory pressure, underlying-tmpfs exhaustion and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Active-worker loss, concurrent pressure/admission and unacknowledged interrupted writes remain. |
 | 7.7 | Partial | Prior worktree passed workspace tests, format, clippy and documented architecture review; rerun affected and final gates after remaining changes. |
 
@@ -6035,3 +6035,39 @@ lint allowed.
 Average and maximum complexity, clone groups and dependency-cycle counts
 remain unchanged. The comparison flagged a clone touching the store and
 reported the same unchanged script cycles as both added and removed.
+
+## Private compositor drive menu and offline RAM browsing
+
+The prior menu timeout reproduced with the current application and daemon.
+Keeping the input pointer in place while the context menu opens let the
+runner verify the rendered menu after cancellation and after completion.
+The image-action click now follows the rendered row, and the offline RAM
+check returns the Mounts list to the RAM row after working with the drive
+menu. It opens the offline row and verifies the displayed RAM address and
+file listing. The address check reads the field through Files' copy shortcut
+on the private clipboard, preserving exact case and spaces.
+
+The focused dark backup review passed lazy directory selection, cancellation
+of read-only collection, file publication and image review. The focused dark
+RAM run opened a disconnected RAM view, exported its edits, and confirmed
+writeback after reconnect. It removed the source while its folder was open
+and verified the RAM copy after the error changed the Mounts layout.
+The light catalog-redaction run also passed.
+The reports and screenshots are in `/tmp/lsc-uip-image.cNVP7O/run/`,
+`/tmp/lsc-uip-dark-ram-detach.ZE2wQB/run/` and
+`/tmp/lsc-uip-redaction.nV3Vil/run/`. Both isolated CLI admission tests
+passed with the rebuilt binaries.
+
+The full dark and light runs each recorded 56 observations. Both exercised
+folder enrollment, file backup, image review, the offline RAM view,
+backup-backed FUSE catalog reads, exclusion navigation and the conflict
+notice and Jobs view. Both verified the exact portable and local variant
+contents on each side. Reports are in `/tmp/lsc-uip-dark-exact.g9g3uz/run/`
+and `/tmp/lsc-uip-light-exact.bKpaBv/run/`. The final image selector located
+the rendered action in both screenshots and passed the live filesystem-UUID
+fallback run in `/tmp/lsc-uip-identity-final.8U1uLR/run/`, including exact
+backup-directory browsing after daemon restart.
+
+Clone and dependency-cycle counts and average and maximum complexity are
+unchanged. The integrated test adds two complexity points for verifying a
+RAM-specific conflict and checking both copies.
