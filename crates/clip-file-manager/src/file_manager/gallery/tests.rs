@@ -147,7 +147,8 @@ fn seed_chunk(gallery: &mut Gallery, index: usize, aspect: f32) {
         Metadata {
             width: (aspect * 120.0) as u32,
             height: 120,
-            orientation: 1
+            orientation: 1,
+            location: None,
         };
         chunk.keys.len()
     ]
@@ -268,7 +269,8 @@ fn headers_without_pixel_data_and_exif_orientation_are_enough_for_layout() {
         Metadata {
             width: 48,
             height: 32,
-            orientation: 6
+            orientation: 6,
+            location: None,
         }
         .aspect(),
         2.0 / 3.0

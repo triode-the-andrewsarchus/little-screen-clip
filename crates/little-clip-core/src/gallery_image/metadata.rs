@@ -1,19 +1,23 @@
 //! Header-only probes and a persistent cache, independent of thumbnail decoding.
+mod location;
+
 use crate::file_source::FileSource;
 use serde::{Deserialize, Serialize};
 use std::{
     hash::{Hash, Hasher},
-    io::{BufReader, Seek},
+    io::{BufRead, BufReader, Seek},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
-/// Header dimensions and orientation, independent from thumbnail/layout state.
+/// Photo header data, independent from thumbnails and layout.
 pub struct Metadata {
     pub width: u32,
     pub height: u32,
     pub orientation: u8,
+    /// Signed latitude and longitude in degrees, when both are available.
+    pub location: Option<[f64; 2]>,
 }
 impl Metadata {
     /// Returns the displayed aspect after observed orientation.
@@ -95,18 +99,19 @@ fn raster_metadata(path: &Path) -> Result<Metadata, String> {
     let file = crate::file_source::open_regular_file(path, true).map_err(|e| e.to_string())?;
     let mime = crate::item::guess_image_mime(path);
     if matches!(mime.as_str(), "image/heic" | "image/heif" | "image/avif") {
-        let (width, height) =
-            crate::gallery_image::heif_dimensions(file).ok_or("HEIF metadata unavailable")?;
+        let context = super::read_context(file).ok_or("HEIF metadata unavailable")?;
+        let primary = context.primary_image_handle().map_err(|e| e.to_string())?;
         return Ok(Metadata {
-            width,
-            height,
+            width: primary.width(),
+            height: primary.height(),
             orientation: 1,
+            location: location::heif(&primary),
         });
     }
     let mut reader = BufReader::new(file);
     let dimensions = imagesize::reader_size(&mut reader).map_err(|e| e.to_string());
     reader.rewind().map_err(|e| e.to_string())?;
-    let orientation = header_orientation(&mut reader, &mime);
+    let (orientation, location) = read_exif(&mut reader, &mime);
     let dimensions = dimensions.or_else(|_| {
         // SVG and hinted formats unsupported by imagesize still use core's
         // bounded header reader, never its raster decoding path.
@@ -126,37 +131,58 @@ fn raster_metadata(path: &Path) -> Result<Metadata, String> {
         width: dimensions.width as u32,
         height: dimensions.height as u32,
         orientation,
+        location,
     })
 }
 
-fn header_orientation(reader: &mut BufReader<std::fs::File>, mime: &str) -> u8 {
+fn read_exif(reader: &mut BufReader<std::fs::File>, mime: &str) -> (u8, Option<[f64; 2]>) {
     use image::ImageDecoder;
-    if matches!(mime, "image/jpeg" | "image/jpg") {
-        // JPEG's EXIF container parser stops at SOS; unlike image's JPEG
-        // decoder constructor, it does not read the compressed pixel stream.
-        return exif::Reader::new()
-            .read_from_container(reader)
-            .ok()
-            .and_then(|exif| {
-                exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
-                    .and_then(|field| field.value.get_uint(0))
-            })
+    if reader
+        .fill_buf()
+        .is_ok_and(|bytes| bytes.starts_with(&[0xff, 0xd8]))
+    {
+        // JPEG EXIF stops at SOS. The magic check excludes TIFF, which this
+        // container reader would otherwise read to EOF.
+        let exif = exif::Reader::new().read_from_container(reader).ok();
+        let orientation = exif
+            .as_ref()
+            .and_then(|exif| exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY))
+            .and_then(|field| field.value.get_uint(0))
             .unwrap_or(1) as u8;
+        return (orientation, exif.as_ref().and_then(location::exif));
+    }
+    if mime == "image/tiff"
+        && let Ok(mut decoder) = tiff::decoder::Decoder::new(&mut *reader)
+    {
+        let orientation = decoder
+            .find_tag_unsigned::<u8>(tiff::tags::Tag::Orientation)
+            .ok()
+            .flatten()
+            .filter(|value| (1..=8).contains(value))
+            .unwrap_or(1);
+        return (orientation, location::tiff(&mut decoder));
     }
     if !matches!(mime, "image/png" | "image/webp" | "image/tiff") {
-        return 1;
+        return (1, None);
     }
-    // These codec constructors inspect metadata/IFDs and seek past encoded
-    // payloads. Never use read_from_container for TIFF (it reads to EOF),
-    // or for PNG/WebP (it consumes compressed chunks while searching).
+    if reader.rewind().is_err() {
+        return (1, None);
+    }
     let mut reader = image::ImageReader::new(reader);
     reader.limits(crate::item::raster_preview_limits());
-    reader
+    let Ok(mut decoder) = reader
         .with_guessed_format()
+        .and_then(|reader| reader.into_decoder().map_err(std::io::Error::other))
+    else {
+        return (1, None);
+    };
+    let location = decoder
+        .exif_metadata()
         .ok()
-        .and_then(|reader| reader.into_decoder().ok())
-        .and_then(|mut decoder| decoder.orientation().ok())
-        .map_or(1, |orientation| orientation.to_exif())
+        .flatten()
+        .and_then(location::exif_bytes);
+    let orientation = decoder.orientation().map_or(1, |value| value.to_exif());
+    (orientation, location)
 }
 
 fn raw_metadata(path: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<Metadata, String> {
@@ -167,6 +193,8 @@ fn raw_metadata(path: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<M
             "-ImageWidth",
             "-ImageHeight",
             "-Orientation",
+            "-Composite:GPSLatitude",
+            "-Composite:GPSLongitude",
             "-PreviewImageWidth",
             "-PreviewImageHeight",
         ])
@@ -199,6 +227,10 @@ fn raw_metadata(path: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<M
         width,
         height,
         orientation: value["Orientation"].as_u64().unwrap_or(1) as u8,
+        location: value["GPSLatitude"]
+            .as_f64()
+            .zip(value["GPSLongitude"].as_f64())
+            .and_then(|(lat, lon)| location::validated(lat, lon)),
     })
 }
 
@@ -213,7 +245,7 @@ fn cache_path(path: &Path, revision: u64) -> Option<PathBuf> {
         "svg-xml-dimensions-v2".hash(&mut hash);
     }
     Some(
-        root.join("little-screen-clip/gallery-metadata-v1")
+        root.join("little-screen-clip/gallery-metadata-v2")
             .join(format!("{:016x}.json", hash.finish())),
     )
 }
@@ -232,6 +264,50 @@ fn save_cache(path: &Path, metadata: Metadata) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{ImageEncoder, codecs::jpeg::JpegEncoder};
+
+    fn gps_exif(latitude_ref: [u8; 4], longitude_ref: [u8; 4]) -> Vec<u8> {
+        let mut exif = b"II*\0\x08\0\0\0".to_vec();
+        // Primary IFD points at the GPS directory, which contains both axes and references.
+        exif.extend([1, 0, 0x25, 0x88, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
+        exif.extend([4, 0]);
+        for (tag, kind, count, value) in [
+            (1u16, 2u16, 2u32, latitude_ref),
+            (2, 5, 3, 80u32.to_le_bytes()),
+            (3, 2, 2, longitude_ref),
+            (4, 5, 3, 104u32.to_le_bytes()),
+        ] {
+            exif.extend(tag.to_le_bytes());
+            exif.extend(kind.to_le_bytes());
+            exif.extend(count.to_le_bytes());
+            exif.extend(value);
+        }
+        exif.extend([0; 4]);
+        for part in [33u32, 1, 30, 1, 0, 1, 70, 1, 30, 1, 0, 1] {
+            exif.extend(part.to_le_bytes());
+        }
+        exif
+    }
+
+    #[test]
+    fn jpeg_headers_publish_signed_gps_and_require_both_references() {
+        let directory = tempfile::tempdir().unwrap();
+        for (name, reference, expected) in [
+            ("mapped.jpg", *b"W\0\0\0", Some([-33.5, -70.5])),
+            ("invalid.jpg", *b"?\0\0\0", None),
+        ] {
+            let path = directory.path().join(name);
+            let mut encoder = JpegEncoder::new(std::fs::File::create(&path).unwrap());
+            encoder
+                .set_exif_metadata(gps_exif(*b"S\0\0\0", reference))
+                .unwrap();
+            encoder
+                .write_image(&[128; 8 * 8 * 3], 8, 8, image::ExtendedColorType::Rgb8)
+                .unwrap();
+            assert_eq!(probe_current(&path).unwrap().location, expected);
+            assert_eq!(probe_current(&path).unwrap().location, expected);
+        }
+    }
     #[test]
     fn cancelled_photo_headers_do_not_return_cached_results() {
         let directory = tempfile::tempdir().unwrap();

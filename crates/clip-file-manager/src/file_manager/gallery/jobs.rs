@@ -165,6 +165,7 @@ fn start_probe(
                             width: 1,
                             height: 1,
                             orientation: 1,
+                            location: None,
                         }),
                 )
             })
@@ -228,6 +229,7 @@ mod tests {
             width: 160,
             height: 90,
             orientation: 1,
+            location: None,
         };
         send1.send(Ok(vec![metadata; 48])).unwrap();
         gallery.poll(&egui::Context::default());
@@ -257,6 +259,7 @@ mod tests {
                             width: 120,
                             height: 80,
                             orientation: 1,
+                            location: None,
                         },
                     )
                 }));
