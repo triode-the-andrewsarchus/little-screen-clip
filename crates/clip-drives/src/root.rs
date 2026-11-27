@@ -21,7 +21,7 @@ pub(crate) struct CopySpec<'a, 's> {
     pub destination: &'a Path,
     pub source_hash: Option<&'a str>,
     pub destination_hash: Option<&'a str>,
-    pub delta: bool,
+    pub require_reflink: bool,
     /// Restore mode/mtime here; false when the caller owns richer restoration.
     pub basic_metadata: bool,
     pub staging: Option<&'s mut dyn CopyStage>,
@@ -423,7 +423,7 @@ impl Root {
             destination: target,
             source_hash,
             destination_hash: expected,
-            delta,
+            require_reflink,
             basic_metadata,
             staging,
         } = spec;
@@ -448,8 +448,8 @@ impl Root {
             return Err("Destination appeared during synchronization".into());
         }
         let mut temporary = Temporary::new(self, target, &parent, staging)?;
-        let cloned = temporary.reflink(delta, old.as_ref());
-        let stats = temporary.stream(&mut input, cancel, cloned, source_hash)?;
+        let clone_from = old.as_ref().filter(|_| require_reflink);
+        let stats = temporary.stream(&mut input, cancel, clone_from, source_hash)?;
         if let Some(expected) = expected
             && self.digest(target, u64::MAX, cancel)? != expected
         {
@@ -857,7 +857,7 @@ mod tests {
                     destination: name,
                     source_hash: None,
                     destination_hash: None,
-                    delta: false,
+                    require_reflink: false,
                     basic_metadata: true,
                     staging: None,
                 },
@@ -876,7 +876,7 @@ mod tests {
                         destination: name,
                         source_hash: None,
                         destination_hash: None,
-                        delta: false,
+                        require_reflink: false,
                         basic_metadata: true,
                         staging: None,
                     },
@@ -893,7 +893,7 @@ mod tests {
                     destination: name,
                     source_hash: None,
                     destination_hash: Some(&hash),
-                    delta: true,
+                    require_reflink: false,
                     basic_metadata: true,
                     staging: None,
                 },

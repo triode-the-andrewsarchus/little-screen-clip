@@ -1,6 +1,7 @@
 //! Backup review fixtures use private directories and metadata-only device stand-ins.
 use super::*;
 
+mod btrfs_capability;
 mod image_staging;
 mod space;
 mod staging;

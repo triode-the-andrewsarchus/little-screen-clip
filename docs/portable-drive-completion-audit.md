@@ -29,8 +29,8 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 4.1 | Partial | Lazy selection produces a five-minute review bound to retained partition/destination roots. Cancel/expiry, replaced roots, changed partition facts, one-shot destination after preference changes and failed preference writes are backend-tested. Pending reviews are bounded and released before unmount. Dark/light focused UI runs prove cancellation, file backup publication, and image review; alias and broader failure matrices remain. |
 | 4.2 | Complete | Checksummed SQLite manifests and current-version references survive reference-installation faults. Explicit pruning removes matching manifests and protects current across clock changes. Reviews show measured destination free space and a bounded standalone file-data estimate, with partial inventory disclosure. Full staged inventory rejects FAT32-incompatible sizes before copying. Independent image admission checks full-image space, and Btrfs reviews disclose uncertain allocation when sharing or sparsity is needed. |
 | 4.3 | Partial | Bounded retries, metadata fidelity and hard-link preservation/reuse pass native checks. Read-only source guards now reject writable backing filesystems and policy loss on real FAT32/exFAT/NTFS, retaining current; ordinary live collection is preserved. Selectable reviewed/CLI read-only collection now owns flush/unmount/verified mount/copy/reader retirement/restoration. Real UDisks guest busy refusal, cancellation and late-cancel completion pass on all three source formats. Desktop password-agent, broader fidelity/mount-option and interruption matrices remain. |
-| 4.4 | Partial | Real read-only Btrfs version snapshots and extent sharing passed; capability failure/admission matrix remains. |
-| 4.5 | Partial | Real 4 KiB edits allocate 256 KiB, old bytes intact; strengthen final target verification evidence. |
+| 4.4 | Partial | Native Btrfs tests cover missing tooling, denied bucket access, invalid bases, destination history and sharing. Late allocation and quota failures remain open. |
+| 4.5 | Partial | Real 4 KiB edits share earlier data and retain old bytes. A failed reflink stops collection. Final target verification evidence remains open. |
 | 4.6 | Partial | Explicit retention now protects open providers with cross-process directory leases and checks mounted catalogs beyond status pagination. Durable withdrawal/quarantine, paused recovery and unprivileged Btrfs fallback now pass targeted and native-image acceptance. Broader interruption and responsiveness matrices remain. |
 | 5.1 | Partial | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Interactive password-agent and hotplug/replacement races remain. |
 | 5.2 | Partial | Isolated real UDisks/PolicyKit tests now prove authorized image reads, unprivileged denial and busy-device refusal on FAT32/exFAT/NTFS partitions. The desktop authentication-agent/password interaction remains a separate UI gate. |
@@ -5948,3 +5948,27 @@ open under item 7.5.
 The architectural comparison kept clone groups, dependency cycles and average
 and maximum complexity unchanged. The diff review still flags duplicates
 touching existing code and found no new high-complexity function.
+
+## Btrfs backup review and reflink failure
+
+Review and preparation check effective write access to an existing partition
+bucket. File backups also check the Btrfs tool and verify that any selected
+base is the recorded read-only subvolume. Image backups verify the recorded
+image revision. Each destination has its own version history. Review creates
+no files or directories. The collector uses the verified base through a held
+descriptor. A refused file reflink stops the backup before writing its payload
+and keeps previous versions available.
+
+The 290 enabled backend tests pass. Daemon, CLI and file-manager targets
+type-check. Backend Clippy passes with the inherited geography lint allowed.
+The Btrfs guest passed six top-level tests on each of FAT32, exFAT and NTFS.
+The suite covers sharing in file and image backups, hard-link groups, base
+identity and destination changes, missing tooling, effective bucket permission
+and unprivileged retention. The report is in
+`.fitness/evidence/nov27-btrfs-capability-matrix-1795804200/`.
+
+Clone groups, dependency cycles and average and maximum complexity remain
+unchanged. The comparison matched two existing `install` functions in the
+sync module and reported a complexity increase. Lizard reports the same two
+values before and after the change. Items 4.4 and 4.5 still need coverage of
+late destination failures and final target verification.

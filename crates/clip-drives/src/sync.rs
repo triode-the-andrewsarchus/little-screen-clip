@@ -37,7 +37,6 @@ pub(crate) fn signature(entry: &Entry) -> Result<String> {
 }
 #[derive(Default)]
 pub(crate) struct InstallOptions<'a> {
-    pub delta: bool,
     pub staging: Option<&'a mut dyn crate::root::CopyStage>,
 }
 pub(crate) fn install(
@@ -61,7 +60,7 @@ pub(crate) fn install(
                 destination: target,
                 source_hash: entry.hash.as_deref(),
                 destination_hash: existing.and_then(|e| e.hash.as_deref()),
-                delta: options.delta,
+                require_reflink: false,
                 basic_metadata: true,
                 staging: options.staging,
             },
@@ -190,7 +189,6 @@ impl Reconcile<'_> {
             self.cancel,
             InstallOptions {
                 staging: Some(&mut stage),
-                ..Default::default()
             },
         )?;
         stage.finish()?;

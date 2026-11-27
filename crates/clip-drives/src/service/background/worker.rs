@@ -98,7 +98,7 @@ impl Worker {
             .ok_or("Missing admitted backup destination")?;
         policy::validate_backup_storage(db, &self.state, destination)?;
         backup::recover_with_cancel(db, &self.cancel)?;
-        preflight::space(destination, &self.drive, kind)?;
+        preflight::space(db, destination, &self.drive, kind)?;
         let job = backup::BackupJob {
             db,
             cancel: &self.cancel,

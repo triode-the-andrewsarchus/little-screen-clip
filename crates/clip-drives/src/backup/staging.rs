@@ -13,13 +13,13 @@ pub(super) fn file_tree(
     let pin = parent.directory(Path::new(""), false)?;
     match (incremental, prior) {
         (true, Some(prior)) => {
-            if prior.path.parent() != Some(parent.path.as_path()) {
-                return Err("Prior backup moved; choose a fresh destination".into());
-            }
-            let prior_name = prior.path.file_name().ok_or("Invalid prior backup name")?;
-            command(&["subvolume", "snapshot"], &pin, &[prior_name, name])?;
+            let basis = snapshot_basis(parent, prior)?;
+            command(
+                &["subvolume", "snapshot"],
+                &[(&basis, OsStr::new("")), (&pin, name)],
+            )?;
         }
-        (true, None) => command(&["subvolume", "create"], &pin, &[name])?,
+        (true, None) => command(&["subvolume", "create"], &[(&pin, name)])?,
         (false, _) => fs::create_dir(anchor(&pin).join(name))?,
     }
     // A Btrfs subvolume may have its own device number within the same mount.
@@ -28,6 +28,37 @@ pub(super) fn file_tree(
         return Err("Backup staging directory was replaced".into());
     }
     Root::open(&anchor(&staged))
+}
+
+pub(super) fn snapshot_basis(parent: &Root, prior: &Backup) -> Result<File> {
+    use std::os::unix::fs::MetadataExt;
+    let name = prior
+        .path
+        .file_name()
+        .ok_or("Missing prior file backup name")?;
+    let pin = parent.pin_child(&parent.directory(Path::new(""), false)?, name)?;
+    let metadata = pin.metadata()?;
+    if !metadata.is_dir()
+        || metadata.ino() != 256
+        || prior.identity.as_ref() != Some(&crate::StorageIdentity::pinned(&pin)?)
+    {
+        return Err("Prior Btrfs file backup is missing or was replaced; its snapshot could not be verified".into());
+    }
+    let (request, fd) = CommandRequest::new("btrfs")
+        .args(["property", "get", "-ts"])
+        .timeout(Duration::from_secs(3))
+        .max_output_bytes(8 * 1024)
+        .own_process_group()
+        .inherit_handle(&pin)?;
+    let output = request
+        .arg(format!("/proc/self/fd/{fd}"))
+        .arg("ro")
+        .run()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() || output.stdout_lossy().trim() != "ro=true" {
+        return Err("Prior Btrfs file backup must be a read-only subvolume before it can be used as a snapshot source".into());
+    }
+    Ok(pin)
 }
 
 pub(super) struct Staging<'a> {

@@ -1301,7 +1301,7 @@ fn native_fat32_size_limit_is_refused_before_reading_sparse_payload() {
                 destination: Path::new("large.bin"),
                 source_hash: None,
                 destination_hash: None,
-                delta: false,
+                require_reflink: false,
                 basic_metadata: true,
                 staging: None,
             },

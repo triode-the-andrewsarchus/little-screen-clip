@@ -371,7 +371,19 @@ Unsupported kernels return a traversal error; there is no unchecked fallback.
 
 Image admission retains a metadata-only pin to the selected device node before flushing or unmounting. Authorization must return that same block-device object and kernel disk sequence. Both image passes periodically recheck its lifetime, with a final check before publication. Device-path replacement fails the job and preserves the previous completed version. Disk sequences are transient observations, separate from persistent folder enrollment. Older `lsblk` versions can still supply browsing and sync inventory; imaging requires `DISK-SEQ` support and a kernel that supplies `BLKGETDISKSEQ`.
 
-On Btrfs, subsequent file versions start from a writable snapshot of the previous version and become read-only when completed. Reflink staging and changed-range writes also share unchanged blocks in large changed files and images. This shares data between versions; it does not promise global deduplication across unrelated backup trees. Other destination filesystems retain independent full versions.
+On Btrfs, file backups are published as read-only subvolumes. If the selected
+destination already has a version for the partition, a new file version starts
+from a writable snapshot of that read-only version. Reflink staging shares
+unchanged blocks in changed files and partition images. Selecting a different
+backup directory starts or continues the history in that directory. [Btrfs
+subvolume documentation](https://btrfs.readthedocs.io/en/stable/btrfs-subvolume.html)
+
+The review checks effective access to the destination and its existing
+partition folder. It checks the Btrfs utility for file backups and verifies the
+previous version's identity before reusing it. Creation and permission changes
+can still cause a job to fail. A required reflink failure stops the job and
+preserves the previous completed version. Other destination filesystems use
+independent copies.
 
 No completed versions are automatically discarded by default. Configure `backup_keep_versions`, then explicitly invoke pruning to remove older completed versions. Mounted image/catalog providers are retained. Incomplete versions have a distinct name and are never presented as completed backups.
 

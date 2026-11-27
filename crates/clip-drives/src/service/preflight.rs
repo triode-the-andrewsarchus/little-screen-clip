@@ -74,7 +74,7 @@ impl Review {
         }
         let info = BackupPreview {
             token: uuid::Uuid::new_v4().to_string(),
-            space: space(&destination, &drive, kind)?,
+            space: space(&db, &destination, &drive, kind)?,
             drive,
             kind,
             destination: destination.path.clone(),
@@ -125,7 +125,12 @@ pub(super) fn expire(previews: &Previews) {
     }
 }
 
-pub(super) fn space(root: &Root, drive: &Drive, kind: BackupKind) -> Result<BackupSpace> {
+pub(super) fn space(
+    db: &Store,
+    root: &Root,
+    drive: &Drive,
+    kind: BackupKind,
+) -> Result<BackupSpace> {
     if kind == BackupKind::Image {
         root.check_file_size(drive.capacity)?;
     }
@@ -149,6 +154,9 @@ pub(super) fn space(root: &Root, drive: &Drive, kind: BackupKind) -> Result<Back
     };
     if available_bytes < required {
         return Err(format!("Backup destination has {available_bytes} available bytes; at least {required} bytes are required for this backup's space admission").into());
+    }
+    if btrfs {
+        backup::check_btrfs_basis(db, root, drive, kind)?;
     }
     Ok(BackupSpace {
         available_bytes,

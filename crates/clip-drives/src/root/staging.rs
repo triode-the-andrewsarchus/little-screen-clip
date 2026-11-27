@@ -28,31 +28,25 @@ impl<'a> Temporary<'a> {
             gate,
         })
     }
-    pub fn reflink(&self, delta: bool, old: Option<&File>) -> bool {
-        delta
-            && old.is_some_and(|old| {
-                // SAFETY: FICLONE borrows two live regular-file descriptors.
-                unsafe {
-                    libc::ioctl(
-                        self.file.as_file().as_raw_fd(),
-                        0x40049409_u64 as libc::c_ulong,
-                        old.as_raw_fd(),
-                    ) == 0
-                }
-            })
-    }
     pub fn stream(
         &mut self,
         input: &mut File,
         cancel: &AtomicBool,
-        cloned: bool,
+        clone_from: Option<&File>,
         source_hash: Option<&str>,
     ) -> Result<CopyStats> {
+        if let Some(old) = clone_from {
+            rustix::fs::ioctl_ficlone(self.file.as_file(), old).map_err(|error| {
+                format!(
+                    "Could not share existing Btrfs file data: {error}. Previous backup retained."
+                )
+            })?;
+        }
         let stats = copy_checked(
             input,
             self.file.as_file_mut(),
             cancel,
-            cloned,
+            clone_from.is_some(),
             source_hash,
             |bytes| {
                 if let Some(stage) = self.journal.as_deref_mut() {
@@ -64,5 +58,37 @@ impl<'a> Temporary<'a> {
             },
         )?;
         Ok(stats)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn required_reflink_failure_stops_before_writing_payload() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = Root::open(temp.path()).unwrap();
+        let parent = root.directory(Path::new(""), false).unwrap();
+        let mut staged = Temporary::new(&root, Path::new("file"), &parent, None).unwrap();
+        let prior = temp.path().join("prior");
+        fs::write(&prior, b"old data").unwrap();
+        let write_only = fs::OpenOptions::new().write(true).open(&prior).unwrap();
+        let mut source = File::open(&prior).unwrap();
+        let error = staged
+            .stream(
+                &mut source,
+                &AtomicBool::new(false),
+                Some(&write_only),
+                None,
+            )
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Could not share existing Btrfs file data")
+        );
+        assert_eq!(staged.file.as_file().metadata().unwrap().len(), 0);
+        assert_eq!(fs::read(prior).unwrap(), b"old data");
     }
 }

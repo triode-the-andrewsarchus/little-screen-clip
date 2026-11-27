@@ -249,7 +249,7 @@ impl Collection<'_> {
                     destination: &entry.path,
                     source_hash: entry.hash.as_deref(),
                     destination_hash: old.as_ref().and_then(|entry| entry.hash.as_deref()),
-                    delta: self.incremental,
+                    require_reflink: self.incremental,
                     basic_metadata: false,
                     staging: None,
                 },
@@ -263,10 +263,7 @@ impl Collection<'_> {
             &entry.path,
             old.as_ref(),
             self.cancel,
-            sync::InstallOptions {
-                delta: self.incremental,
-                ..Default::default()
-            },
+            sync::InstallOptions::default(),
         )
     }
 }

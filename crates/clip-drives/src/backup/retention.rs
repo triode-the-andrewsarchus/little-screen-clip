@@ -493,7 +493,7 @@ fn planned_versions(db: &Store, drive: &str) -> Result<Vec<Backup>> {
 fn remove_tree(parent: &Root, intent: &Intent, root: &Root, cancel: &AtomicBool) -> Result<()> {
     if intent.backup.incremental && btrfs(root)? {
         let pin = parent.directory(Path::new(""), false)?;
-        if command(&["subvolume", "delete"], &pin, &[intent.name().as_ref()]).is_ok() {
+        if command(&["subvolume", "delete"], &[(&pin, intent.name().as_ref())]).is_ok() {
             return Ok(());
         }
         if parent.metadata(Path::new(&intent.name()))?.is_none() {

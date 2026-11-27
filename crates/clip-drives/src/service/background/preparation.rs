@@ -66,7 +66,7 @@ impl Input {
                 self.review.as_ref(),
                 Some(&source.root),
             )?;
-            preflight::space(&destination, &source.drive, BackupKind::Files)?;
+            preflight::space(&db, &destination, &source.drive, BackupKind::Files)?;
             Ok(destination)
         }
     }

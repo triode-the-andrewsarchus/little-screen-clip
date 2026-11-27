@@ -135,7 +135,7 @@ impl Input {
                     self.review.as_ref(),
                     source,
                 )?;
-                preflight::space(&root, drive, kind)?;
+                preflight::space(&db, &root, drive, kind)?;
                 Ok(root)
             })
             .transpose()

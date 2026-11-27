@@ -94,6 +94,9 @@ impl Prepared {
         let target = Self::destination(request, review, claims, inventory)?;
         let db = Store::existing(&state.join("drives.sqlite"), false)?;
         policy::validate_backup_storage(&db, state, &target)?;
+        if let Some(review) = review {
+            preflight::space(&db, &target, &review.info.drive, review.info.kind)?;
+        }
         target.validate()?;
         cancelled(cancel)?;
         if Snapshot::capture()?.signature != mounts {
@@ -110,7 +113,6 @@ impl Prepared {
         if let Some(review) = review {
             let drive = discovery::select(inventory()?, &review.info.drive.id)?;
             review.validate(&drive)?;
-            preflight::space(&review.destination, &drive, review.info.kind)?;
             Ok(review.destination.clone())
         } else {
             let DriveRequest::BackupDirectory { path } = request else {

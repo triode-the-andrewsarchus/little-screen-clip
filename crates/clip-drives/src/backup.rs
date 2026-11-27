@@ -88,6 +88,23 @@ fn btrfs(root: &Root) -> Result<bool> {
     let pin = root.directory(Path::new(""), false)?;
     Ok(rustix::fs::fstatfs(&pin)?.f_type as u32 == 0x9123683e)
 }
+fn check_btrfs_tools() -> Result<()> {
+    let output = CommandRequest::new("btrfs")
+        .arg("--version")
+        .timeout(Duration::from_secs(3))
+        .max_output_bytes(8 * 1024)
+        .own_process_group()
+        .run()
+        .map_err(|error| format!("Btrfs file backups require a working btrfs utility: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Btrfs file backup tooling is unavailable: {}",
+            output.stderr_lossy().trim()
+        )
+        .into());
+    }
+    Ok(())
+}
 fn subvolume_read_only(root: &Root, read_only: bool) -> Result<()> {
     let pin = root.directory(Path::new(""), false)?;
     let (request, fd) = CommandRequest::new("btrfs")
@@ -109,15 +126,15 @@ fn subvolume_read_only(root: &Root, read_only: bool) -> Result<()> {
     }
     root.validate()
 }
-fn command(args: &[&str], parent: &File, names: &[&std::ffi::OsStr]) -> Result<()> {
-    let (mut request, fd) = CommandRequest::new("btrfs")
+fn command(args: &[&str], paths: &[(&File, &std::ffi::OsStr)]) -> Result<()> {
+    let mut request = CommandRequest::new("btrfs")
         .args(args.iter().copied())
         .timeout(Duration::from_secs(60))
         .max_output_bytes(64 * 1024)
-        .own_process_group()
-        .inherit_handle(parent)?;
-    for name in names {
-        request = request.arg(PathBuf::from(format!("/proc/self/fd/{fd}")).join(name));
+        .own_process_group();
+    for (file, name) in paths {
+        let (builder, fd) = request.inherit_handle(file)?;
+        request = builder.arg(PathBuf::from(format!("/proc/self/fd/{fd}")).join(name));
     }
     let output = request.run().map_err(|e| e.to_string())?;
     if !output.status.success() {
@@ -129,11 +146,12 @@ fn command(args: &[&str], parent: &File, names: &[&std::ffi::OsStr]) -> Result<(
     }
     Ok(())
 }
-fn last(db: &Store, drive: &Drive, kind: BackupKind) -> Result<Option<Backup>> {
+fn last(db: &Store, drive: &Drive, kind: BackupKind, bucket: &Path) -> Result<Option<Backup>> {
     if drive.part_uuid.is_none() && drive.filesystem_uuid.is_none() {
         return Ok(None);
     }
-    if let Some(current) = publication::current(db, &drive.id, kind)? {
+    let in_bucket = |backup: &Backup| backup.path.parent() == Some(bucket);
+    if let Some(current) = publication::current(db, &drive.id, kind)?.filter(in_bucket) {
         return Ok(Some(current));
     }
     let mut offset = 0;
@@ -143,12 +161,57 @@ fn last(db: &Store, drive: &Drive, kind: BackupKind) -> Result<Option<Backup>> {
             return Ok(None);
         }
         for version in versions {
-            if version.drive == drive.id && version.kind == kind {
+            if version.drive == drive.id && version.kind == kind && in_bucket(&version) {
                 return Ok(Some(version));
             }
         }
         offset += 128;
     }
+}
+
+pub(crate) fn check_btrfs_basis(
+    db: &Store,
+    destination: &Root,
+    drive: &Drive,
+    kind: BackupKind,
+) -> Result<()> {
+    if kind == BackupKind::Files {
+        check_btrfs_tools()?;
+    }
+    let Some(bucket) = drive.backup_bucket()? else {
+        return Ok(());
+    };
+    let prior = last(db, drive, kind, &destination.path.join(&bucket))?;
+    let bucket = Path::new(&bucket);
+    if prior.is_none() && destination.metadata(bucket)?.is_none() {
+        return Ok(());
+    }
+    let parent = destination.subtree(bucket)?;
+    parent.writable_directory().map_err(|error| {
+        format!("Btrfs backup bucket is not writable/searchable by this user: {error}")
+    })?;
+    let Some(prior) = prior else {
+        return Ok(());
+    };
+    match kind {
+        BackupKind::Files => {
+            staging::snapshot_basis(&parent, &prior)?;
+        }
+        BackupKind::Image => {
+            image_basis(&parent, &prior)?;
+        }
+    }
+    Ok(())
+}
+
+fn image_basis(parent: &Root, prior: &Backup) -> Result<File> {
+    let name = prior
+        .path
+        .file_name()
+        .ok_or("Missing prior partition-image name")?;
+    let file = parent.input(Path::new(name))?;
+    verify_image(prior, &file)?;
+    Ok(file)
 }
 fn backup_parent(destination: &Root, drive: &Drive) -> Result<Root> {
     let key = drive
@@ -191,7 +254,7 @@ pub(crate) fn files(
     let id = uuid::Uuid::new_v4().to_string();
     let temporary = format!(".incomplete-{id}");
     let completed = format!("{}-{id}", now());
-    let prior = last(db, drive, BackupKind::Files)?;
+    let prior = last(db, drive, BackupKind::Files, &parent.path)?;
     let incremental = btrfs(&parent)?;
     let target = staging::file_tree(&parent, temporary.as_ref(), incremental, prior.as_ref())?;
     let staging = staging::Staging::begin(job, &id, &parent, &target)?;
@@ -494,26 +557,18 @@ fn collect_image(
 ) -> Result<Backup> {
     let BackupJob { db, cancel, .. } = job;
     let parent = staged.parent;
-    let prior = last(db, drive, BackupKind::Image)?;
-    let incremental = btrfs(parent)?;
-    let clone = if incremental {
-        prior
-            .as_ref()
-            .map(|p| kernel_interface::open_content(&p.path, false))
-            .transpose()?
-            .is_some_and(|p| unsafe {
-                libc::ioctl(
-                    staged.file.as_file().as_raw_fd(),
-                    0x40049409_u64 as libc::c_ulong,
-                    p.as_raw_fd(),
-                ) == 0
-            })
+    let prior = last(db, drive, BackupKind::Image, &parent.path)?;
+    let clone = if btrfs(parent)?
+        && let Some(prior) = &prior
+    {
+        let previous = image_basis(parent, prior)?;
+        rustix::fs::ioctl_ficlone(staged.file.as_file(), &previous).map_err(|error| {
+            format!("Unable to reflink prior partition image: {error}. Previous image retained.")
+        })?;
+        true
     } else {
         false
     };
-    if incremental && prior.is_some() && !clone {
-        return Err("Unable to reflink prior partition image; old image retained".into());
-    }
     let (written, digest) = copy_image(
         input,
         staged.file.as_file_mut(),
@@ -1085,6 +1140,7 @@ mod tests {
 mod btrfs_tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
+    mod basis;
     struct Fixture(tempfile::TempDir);
     impl Fixture {
         fn new() -> Self {
