@@ -13,11 +13,32 @@ enum Point {
 
 struct Entry {
     token: Arc<()>,
-    root: Scope,
+    root: Destination,
     target: PathBuf,
     point: Point,
     entered: mpsc::SyncSender<Checkpoint>,
     resume: mpsc::Receiver<()>,
+}
+
+enum Destination {
+    Exact(Scope),
+    BackupBucket(Scope),
+}
+impl Destination {
+    fn matches(&self, scope: &Scope) -> bool {
+        match self {
+            Self::Exact(root) => root == scope,
+            Self::BackupBucket(bucket) => {
+                scope.namespace == bucket.namespace
+                    && scope.identity.mount == bucket.identity.mount
+                    && scope.path.parent() == Some(bucket.path.as_path())
+                    && scope
+                        .path
+                        .file_name()
+                        .is_some_and(|name| name.as_encoded_bytes().starts_with(b".incomplete-"))
+            }
+        }
+    }
 }
 pub(crate) struct Checkpoint {
     pub file: File,
@@ -31,13 +52,29 @@ pub(crate) struct Gate {
 }
 impl Gate {
     pub fn arm(root: &Root, target: &Path, after: u64) -> Self {
+        Self::write(root, target, after, Destination::Exact(root.scope()))
+    }
+    pub fn backup_stage(bucket: &Root, target: &Path, after: u64) -> Self {
+        Self::write(
+            bucket,
+            target,
+            after,
+            Destination::BackupBucket(bucket.scope()),
+        )
+    }
+    fn write(root: &Root, target: &Path, after: u64, destination: Destination) -> Self {
         assert!(after > 0);
-        Self::register(root, target, Point::Write(after))
+        Self::register(root, target, Point::Write(after), destination)
     }
     pub fn quarantine(root: &Root, target: &Path) -> Self {
-        Self::register(root, target, Point::Quarantine)
+        Self::register(
+            root,
+            target,
+            Point::Quarantine,
+            Destination::Exact(root.scope()),
+        )
     }
-    fn register(root: &Root, target: &Path, point: Point) -> Self {
+    fn register(root: &Root, target: &Path, point: Point, destination: Destination) -> Self {
         root.validate().unwrap();
         assert!(root.namespace.known() && valid_relative(target));
         let (notify, entered) = mpsc::sync_channel(1);
@@ -45,7 +82,7 @@ impl Gate {
         let token = Arc::new(());
         let entry = Entry {
             token: token.clone(),
-            root: root.scope(),
+            root: destination,
             target: target.into(),
             point,
             entered: notify,
@@ -120,7 +157,9 @@ fn take(root: &Root, target: &Path, point: impl Fn(&Point) -> bool) -> Option<En
     let mut gates = GATES.lock().unwrap();
     gates
         .iter()
-        .position(|entry| entry.root == scope && entry.target == target && point(&entry.point))
+        .position(|entry| {
+            entry.root.matches(&scope) && entry.target == target && point(&entry.point)
+        })
         .map(|index| gates.swap_remove(index))
 }
 fn pause(entry: Entry, file: File, path: PathBuf, written: u64) {

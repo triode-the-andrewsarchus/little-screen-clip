@@ -1,5 +1,7 @@
 use super::*;
 
+mod capacity;
+
 const NATIVE_BTRFS: &str = "LITTLE_CLIP_DRIVE_TEST_BACKUP_DIR";
 
 #[test]

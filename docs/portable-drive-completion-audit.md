@@ -29,7 +29,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 4.1 | Partial | Lazy selection produces a five-minute review bound to retained partition/destination roots. Cancel/expiry, replaced roots, changed partition facts, one-shot destination after preference changes and failed preference writes are backend-tested. Pending reviews are bounded and released before unmount. Dark/light focused UI runs prove cancellation, file backup publication, and image review; alias and broader failure matrices remain. |
 | 4.2 | Complete | Checksummed SQLite manifests and current-version references survive reference-installation faults. Explicit pruning removes matching manifests and protects current across clock changes. Reviews show measured destination free space and a bounded standalone file-data estimate, with partial inventory disclosure. Full staged inventory rejects FAT32-incompatible sizes before copying. Independent image admission checks full-image space, and Btrfs reviews disclose uncertain allocation when sharing or sparsity is needed. |
 | 4.3 | Partial | Bounded retries, metadata fidelity and hard-link preservation/reuse pass native checks. Read-only source guards now reject writable backing filesystems and policy loss on real FAT32/exFAT/NTFS, retaining current; ordinary live collection is preserved. Selectable reviewed/CLI read-only collection now owns flush/unmount/verified mount/copy/reader retirement/restoration. Real UDisks guest busy refusal, cancellation and late-cancel completion pass on all three source formats. Desktop password-agent, broader fidelity/mount-option and interruption matrices remain. |
-| 4.4 | Partial | Native Btrfs tests cover missing tooling, denied bucket access, invalid bases, destination history and sharing. Late allocation and quota failures remain open. |
+| 4.4 | Complete | Review and execution validate access, tooling and the previous version. Native tests cover missing tooling, denied bucket access, invalid bases, destination history and sharing. A real quota limit or full filesystem imposed during a copy fails the job, retains current and permits retry. |
 | 4.5 | Complete | Newly installed files are read back through the retained descriptor. A changed byte in a copied or reflinked output stops publication. Native FAT32, exFAT and NTFS sources retain exact prior bytes and confirm 256 KiB of exclusive Btrfs allocation for a 4 KiB edit after retry. |
 | 4.6 | Partial | Explicit retention now protects open providers with cross-process directory leases and checks mounted catalogs beyond status pagination. Durable withdrawal/quarantine, paused recovery and unprivileged Btrfs fallback now pass targeted and native-image acceptance. Broader interruption and responsiveness matrices remain. |
 | 5.1 | Partial | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Interactive password-agent and hotplug/replacement races remain. |
@@ -5994,11 +5994,44 @@ pass. The report is in
 
 The 291 enabled backend tests pass with the packaged RAM helper. Daemon, CLI
 and file-manager targets type-check, and backend Clippy passes with the
-inherited geography lint allowed. Item 4.4 still needs coverage of late
-allocation and quota failures. Full UI acceptance remains open under 7.5.
+inherited geography lint allowed. At this checkpoint, late allocation and
+quota failures still needed coverage. Full UI acceptance remains open under 7.5.
 
 Duplication, clone and dependency-cycle counts, and average and maximum
 complexity remain unchanged. The diff reports the new verification branch
 in `Root::copy` and matches two existing sync functions named `install`.
 Direct Lizard measurements give those sync functions the same complexity
 values before and after the change.
+
+## Btrfs capacity loss after backup review
+
+The service accepts a reviewed backup while the destination still meets its
+space requirement. At the first flushed copy chunk, the test either limits
+the new snapshot's qgroup or reserves extents until the disposable Btrfs
+volume is full. The worker reports the corresponding kernel error through
+the normal job result. The registry and on-disk current reference still name
+the byte-exact previous version. The failed staging record has zero confirmed
+files and there is no pending publication. Clearing the capacity restriction
+and reviewing again produces an exact new version.
+
+A guest debugger caught `SIGBUS` in SQLite's closing WAL checkpoint before
+the fix. The unpublished manifest now opens in exclusive mode before enabling
+WAL, so SQLite keeps its index in memory during collection and failure
+cleanup. Successful publication still seals the same standalone, checksummed
+manifest. [SQLite write-ahead logging](https://www.sqlite.org/wal.html#use_of_wal_without_shared_memory)
+
+The debugger log is in
+`.fitness/evidence/nov27-btrfs-capacity-debug-1795805096/`. The final guest
+run passed eight top-level cases on each of FAT32, exFAT and NTFS, including
+both capacity-loss cases. See
+`.fitness/evidence/nov27-btrfs-late-capacity-exclusive-1795805178/`.
+Six additional guest cases passed for authorized image publication and
+Btrfs file and image sharing across the three filesystem fixtures. See
+`.fitness/evidence/nov27-btrfs-exclusive-manifest-images-1795805211/`.
+All 291 enabled backend tests passed. Daemon, CLI and file-manager targets
+type-check, and scoped backend Clippy passes with the existing geography
+lint allowed.
+
+Average and maximum complexity, clone groups and dependency-cycle counts
+remain unchanged. The comparison flagged a clone touching the store and
+reported the same unchanged script cycles as both added and removed.

@@ -345,6 +345,16 @@ retain their comparable timestamps. The test reports precision loss explicitly;
 a green run covers conservative refusal, not complete cross-driver compatibility.
 That limitation remains in the completion audit.
 
+## Btrfs capacity failure during file backup
+
+Use `vm_images.sh` with `--memory-mib 4096`. The guest reserves extents in a
+disposable Btrfs volume and applies a per-version quota only to a private staging
+subvolume. Pass the following arguments after the runner's `--`.
+
+```text
+--btrfs-destination /absolute/backend-test-binary btrfs_late_ --ignored --test-threads=1 --nocapture
+```
+
 ## Typed catalog and partial-listing fixtures
 
 New catalogs use database version 2 so a version-1 helper cannot silently serve

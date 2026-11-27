@@ -13,6 +13,14 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         Self::initialize(Connection::open(path)?)
     }
+    /// The unpublished backup manifest has one connection. An exclusive WAL
+    /// stores its index in memory, avoiding mmap faults if destination blocks
+    /// cannot be allocated while a failed backup closes the manifest.
+    pub fn open_private_manifest(path: &Path) -> Result<Self> {
+        let db = Connection::open(path)?;
+        db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+        Self::initialize(db)
+    }
     pub fn in_memory() -> Result<Self> {
         Self::initialize(Connection::open_in_memory()?)
     }

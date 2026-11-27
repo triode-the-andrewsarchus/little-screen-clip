@@ -25,7 +25,7 @@ impl Manifest {
             .prefix(".manifest-")
             .tempdir_in(anchor(&pin))?;
         let path = scratch.path().join("scan.sqlite");
-        let db = Store::open(&path)?;
+        let db = Store::open_private_manifest(&path)?;
         Ok(Self {
             db,
             path,
