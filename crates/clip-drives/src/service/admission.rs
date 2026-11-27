@@ -63,6 +63,7 @@ pub(super) fn new_operation(id: &str, request: &DriveRequest) -> DriveOperation 
         finished: None,
         sync_completion: None,
         ram_export: None,
+        backup_publication: None,
         partition: None,
     }
 }

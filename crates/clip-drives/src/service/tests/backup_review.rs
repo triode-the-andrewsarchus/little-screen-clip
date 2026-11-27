@@ -392,3 +392,153 @@ fn a_btrfs_review_allows_shared_allocation_when_an_independent_image_would_not_f
     assert!(fs::read_dir(destination.path()).unwrap().next().is_none());
     service.shutdown().unwrap();
 }
+
+#[test]
+fn backup_receipts_survive_a_restart_before_worker_completion() {
+    for kind in [BackupKind::Files, BackupKind::Image] {
+        for fault in [false, true] {
+            published_backup_restart(kind, fault);
+        }
+    }
+}
+
+fn published_backup_restart(kind: BackupKind, fault: bool) {
+    let fixture = TestDrives::new(4096);
+    let drive = fixture.drives.lock().unwrap()[1].clone();
+    let source = Root::open(drive.mount.as_ref().unwrap()).unwrap();
+    let destination = Root::create(&destination(&fixture)).unwrap();
+    let state = Root::create(&fixture.temp.path().join("state")).unwrap();
+    let db_path = state.path.join("drives.sqlite");
+    let db = Store::open(&db_path).unwrap();
+    let id = "accepted-backup";
+    let request = DriveRequest::Backup {
+        drive: drive.id.clone(),
+        kind,
+        restore_mounted: kind == BackupKind::Image,
+    };
+    let mut operation = crate::service::admission::new_operation(id, &request);
+    operation.state = "running".into();
+    if kind == BackupKind::Image {
+        operation.partition = Some(PartitionPreparation {
+            drive: drive.clone(),
+            destination: Some(destination.path.clone()),
+            phase: PartitionPhase::PublishingImage,
+            unmounted_by_job: true,
+            restore_mounted: true,
+            completed_backup: None,
+            restore_error: None,
+            file_mode: FileBackupMode::Live,
+            collection_mount: None,
+        });
+    }
+    db.put("operation", id, &operation).unwrap();
+    if fault {
+        db.0.execute_batch(
+            "CREATE TRIGGER reject_backup_receipt BEFORE INSERT ON entities
+             WHEN NEW.kind='operation' AND json_extract(NEW.json,'$.backup_publication') IS NOT NULL
+             BEGIN SELECT RAISE(ABORT, 'backup receipt fault'); END;",
+        )
+        .unwrap();
+    }
+    let cancel = AtomicBool::new(false);
+    let job = backup::BackupJob {
+        db: &db,
+        cancel: &cancel,
+        operation: Some(id),
+    };
+    let outcome = match kind {
+        BackupKind::Files => {
+            fs::write(source.path.join("receipt.txt"), b"published files").unwrap();
+            backup::files(job, &drive, &source, &destination, |_, _| {})
+        }
+        BackupKind::Image => {
+            let path = fixture.temp.path().join("partition-bytes");
+            fs::write(&path, vec![7; drive.capacity as usize]).unwrap();
+            let input = File::open(path).unwrap();
+            backup::image_from(job, &drive, &destination, &input, |_, _| Ok(()), || Ok(()))
+        }
+    };
+    let expected_version = if fault {
+        assert!(
+            outcome
+                .unwrap_err()
+                .to_string()
+                .contains("backup receipt fault")
+        );
+        assert!(
+            backup::current_version(&db, &drive.id, kind)
+                .unwrap()
+                .is_none()
+        );
+        assert!(db.ids("backup", "", 2).unwrap().is_empty());
+        assert!(
+            db.get::<DriveOperation>("operation", id)
+                .unwrap()
+                .unwrap()
+                .backup_publication
+                .is_none()
+        );
+        db.ids("backup-publication", "", 2).unwrap().pop().unwrap()
+    } else {
+        outcome.unwrap().id
+    };
+    drop(db);
+
+    // No worker result was delivered. Startup must preserve the file effect
+    // without treating a partition restoration as acknowledged.
+    let restarted = fixture.start(None, Arc::new(|_| panic!("recovery replayed unmount")));
+    if fault {
+        let interrupted = wait_operation(&restarted, id, |op| op.finished.is_some());
+        assert_eq!(interrupted.state, "interrupted");
+        assert!(interrupted.backup_publication.is_none());
+        Store::existing(&db_path, false)
+            .unwrap()
+            .0
+            .execute_batch("DROP TRIGGER reject_backup_receipt")
+            .unwrap();
+    }
+    let completed = wait_operation(&restarted, id, |op| {
+        op.finished.is_some() && op.backup_publication.is_some()
+    });
+    assert_eq!(
+        completed.state,
+        if kind == BackupKind::Files && !fault {
+            "complete"
+        } else {
+            "interrupted"
+        }
+    );
+    let receipt = completed.backup_publication.unwrap();
+    assert_eq!(receipt.id, expected_version);
+    let restored = Store::existing(&db_path, true).unwrap();
+    let version = backup::current_version(&restored, &drive.id, kind)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.kind, kind);
+    assert_eq!(receipt.path, version.path);
+    assert_eq!(receipt.bytes_written, version.bytes_written);
+    assert!(
+        restored
+            .ids("backup-publication", "", 2)
+            .unwrap()
+            .is_empty()
+    );
+    if kind == BackupKind::Image {
+        let partition = completed.partition.unwrap();
+        assert_eq!(
+            partition.completed_backup.as_deref(),
+            Some(version.id.as_str())
+        );
+        assert_eq!(partition.phase, PartitionPhase::ImagePublished);
+        assert_eq!(
+            fs::read(&receipt.path).unwrap(),
+            vec![7; drive.capacity as usize]
+        );
+    } else {
+        assert_eq!(
+            fs::read(receipt.path.join("receipt.txt")).unwrap(),
+            b"published files"
+        );
+    }
+    restarted.shutdown().unwrap();
+}

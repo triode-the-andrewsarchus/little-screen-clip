@@ -151,6 +151,12 @@ fresh `unidentified-…` folder.
 
 Each completed version has a checksummed SQLite manifest retaining captured paths, hashes, source metadata and filesystem identity. Publication updates the current-version reference only after the version and manifest are durable. A prepared publication interrupted by a reference or registry failure is reconciled on restart or before the next backup; unresolved recovery issues appear in Drive jobs.
 
+Jobs shows the published backup path and bytes written once the version is
+registered. If the daemon stops before a file-backup worker reports back, the
+registry can confirm the completed backup on restart. Partition jobs can show a
+published image or file backup alongside an interrupted remount. A prepared
+backup that completes during recovery adds its publication to the original job.
+
 File backups copy ordinary files, hierarchy, available modes and timestamps. A writable source is collected with per-file fingerprints and revision checks rather than an atomic source-filesystem snapshot. Changed files get up to three collection attempts; a file that keeps changing stops publication and leaves the previous backup current. The manifest records the installed revisions, collection times and retried paths, including raw Unix names. Files can represent different moments, and paths added after enumeration may require another backup. A partition image captures the entire selected partition, including unused sectors. Imaging flushes enrolled changes and unmounts the partition before requesting exclusive read access. A busy partition or declined authentication leaves an actionable failed job.
 
 File backups also capture exposed ownership, modes, access/modification times and

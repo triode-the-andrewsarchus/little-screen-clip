@@ -99,34 +99,33 @@ impl Worker {
         policy::validate_backup_storage(db, &self.state, destination)?;
         backup::recover_with_cancel(db, &self.cancel)?;
         preflight::space(destination, &self.drive, kind)?;
+        let job = backup::BackupJob {
+            db,
+            cancel: &self.cancel,
+            operation: Some(&self.id),
+        };
         let version = match kind {
             BackupKind::Files => {
                 if self.read_only() {
-                    partition::phase(db, &self.id, PartitionPhase::CopyingFiles, None)?;
+                    partition::phase(db, &self.id, PartitionPhase::CopyingFiles)?;
                 }
                 backup::files(
-                    db,
+                    job,
                     &self.drive,
                     self.roots
                         .first()
                         .ok_or("Missing admitted partition root")?,
                     destination,
-                    &self.cancel,
                     progress,
                 )?
             }
-            BackupKind::Image => self.image(db, destination, progress)?,
+            BackupKind::Image => self.image(job, destination, progress)?,
         };
-        let warning = self
-            .record_publication(db, &version)
-            .err()
-            .map(|error| format!("; completion journal update failed: {error}"))
-            .unwrap_or_default();
-        Ok(format!("{}{}", self.describe(&version), warning))
+        Ok(self.describe(&version))
     }
     fn image(
         &self,
-        db: &Store,
+        job: backup::BackupJob<'_>,
         destination: &Root,
         progress: &mut impl FnMut(u64, u64),
     ) -> Result<DriveBackup> {
@@ -136,31 +135,20 @@ impl Worker {
             .ok_or("Missing original device admission context")?;
         let mut previous = None;
         backup::image(
-            db,
+            job,
             &self.drive,
             &context.source,
             destination,
-            &self.cancel,
             &self.authority.open_image,
             |phase, bytes| {
                 if previous != Some(phase) {
-                    partition::phase(db, &self.id, phase, None)?;
+                    partition::phase(job.db, &self.id, phase)?;
                     previous = Some(phase);
                 }
                 progress(0, bytes);
                 Ok(())
             },
         )
-    }
-    fn record_publication(&self, db: &Store, version: &DriveBackup) -> Result<()> {
-        if self.context.is_some() {
-            let phase = match version.kind {
-                BackupKind::Files => PartitionPhase::FilesPublished,
-                BackupKind::Image => PartitionPhase::ImagePublished,
-            };
-            partition::phase(db, &self.id, phase, Some(version))?;
-        }
-        Ok(())
     }
     fn describe(&self, version: &DriveBackup) -> String {
         let fidelity = version.fidelity.as_ref().map(|report| format!(

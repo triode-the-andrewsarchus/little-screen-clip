@@ -445,9 +445,22 @@ pub struct DriveOperation {
     /// Output and durable receipts for a RAM export, even after interruption.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ram_export: Option<RamExportProgress>,
+    /// The artifact published by this job, retained independently of its terminal status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_publication: Option<BackupPublication>,
     /// Retained partition effects and the last durable preparation checkpoint.
     #[serde(default)]
     pub partition: Option<PartitionPreparation>,
+}
+
+/// A completed backup version registered by a drive operation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupPublication {
+    pub id: String,
+    pub kind: BackupKind,
+    #[serde(with = "crate::path_serde")]
+    pub path: PathBuf,
+    pub bytes_written: u64,
 }
 
 /// Reconciliation changes committed together with their common baseline.

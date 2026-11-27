@@ -42,11 +42,10 @@ fn image() -> (super::super::tests::FileFixture, Backup, Origin, Origin) {
     drive.capacity = input.metadata().unwrap().len();
     drive.mount = None;
     let image = image_from(
-        &fixture.db,
+        BackupJob::untracked(&fixture.db, &fixture.cancel),
         &drive,
         &fixture.destination,
         &input,
-        &fixture.cancel,
         |_, _| Ok(()),
         || Ok(()),
     )

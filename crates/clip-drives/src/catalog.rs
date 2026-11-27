@@ -640,11 +640,10 @@ mod tests {
         }
         fn backup(&self) -> Result<Backup> {
             backup::files(
-                &self.db,
+                backup::BackupJob::untracked(&self.db, &AtomicBool::new(false)),
                 &self.drive,
                 &self.source,
                 &Root::create(&self.temp.path().join("backups"))?,
-                &AtomicBool::new(false),
                 |_, _| {},
             )
         }

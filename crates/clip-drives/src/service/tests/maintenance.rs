@@ -32,11 +32,10 @@ impl Fixture {
         )
         .unwrap();
         let old = backup::files(
-            &db,
+            backup::BackupJob::untracked(&db, &AtomicBool::new(false)),
             &drive,
             &source,
             &legacy,
-            &AtomicBool::new(false),
             |_, _| {},
         )
         .unwrap();
@@ -46,11 +45,10 @@ impl Fixture {
         fs::write(source.path.join("current"), b"keep this current version").unwrap();
         let target = Root::create(&drives.temp.path().join("current-backups")).unwrap();
         let current = backup::files(
-            &db,
+            backup::BackupJob::untracked(&db, &AtomicBool::new(false)),
             &drive,
             &source,
             &target,
-            &AtomicBool::new(false),
             |_, _| {},
         )
         .unwrap();

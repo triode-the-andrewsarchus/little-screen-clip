@@ -345,7 +345,7 @@ pub(super) fn finish_record(
     result: Result<String>,
 ) -> Result<()> {
     let result = preference::annotate(db, id, result);
-    if let Some(mut operation) = db.get::<DriveOperation>("operation", id)? {
+    db.update_operation(id, |operation| {
         operation.finished = Some(now());
         match result {
             Ok(message) => {
@@ -371,7 +371,7 @@ pub(super) fn finish_record(
                 operation.message = error.to_string();
             }
         }
-        db.put("operation", id, &operation)?;
-    }
+        Ok(())
+    })?;
     Ok(())
 }

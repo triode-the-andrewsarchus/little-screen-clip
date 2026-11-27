@@ -64,6 +64,7 @@ pub(super) fn record_operation(db: &Store, id: &str) {
         partition: None,
         sync_completion: None,
         ram_export: None,
+        backup_publication: None,
     };
     db.put("operation", &operation.id, &operation).unwrap();
 }

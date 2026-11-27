@@ -151,14 +151,32 @@ fn backup_parent(destination: &Root, drive: &Drive) -> Result<Root> {
     let pin = destination.directory(Path::new(&key), true)?;
     Root::open(&anchor(&pin))
 }
+#[derive(Clone, Copy)]
+pub(crate) struct BackupJob<'a> {
+    pub db: &'a Store,
+    pub cancel: &'a AtomicBool,
+    pub operation: Option<&'a str>,
+}
+
+#[cfg(test)]
+impl<'a> BackupJob<'a> {
+    pub fn untracked(db: &'a Store, cancel: &'a AtomicBool) -> Self {
+        Self {
+            db,
+            cancel,
+            operation: None,
+        }
+    }
+}
+
 pub(crate) fn files(
-    db: &Store,
+    job: BackupJob<'_>,
     drive: &Drive,
     source: &Root,
     destination: &Root,
-    cancel: &AtomicBool,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<Backup> {
+    let BackupJob { db, cancel, .. } = job;
     source.validate()?;
     let parent = backup_parent(destination, drive)?;
     if source.overlap(&parent) {
@@ -256,13 +274,12 @@ pub(crate) fn files(
         identity: Some(target.storage_identity()?),
     };
     publication::publish(
-        db,
+        job,
         &parent,
         manifest,
         backup,
-        temporary.as_ref(),
+        publication::Staged::Tree(temporary.as_ref()),
         drive,
-        cancel,
     )
 }
 pub(crate) fn finish_directories(
@@ -454,11 +471,10 @@ pub(crate) fn open_image(drive: &Drive, source: &crate::device::Source) -> Resul
     })
 }
 pub(crate) fn image(
-    db: &Store,
+    job: BackupJob<'_>,
     drive: &Drive,
     source: &crate::device::Source,
     destination: &Root,
-    cancel: &AtomicBool,
     opener: &ImageOpener,
     mut progress: impl FnMut(PartitionPhase, u64) -> Result<()>,
 ) -> Result<Backup> {
@@ -489,25 +505,17 @@ pub(crate) fn image(
         }
         Ok(())
     };
-    image_from(
-        db,
-        drive,
-        destination,
-        &input,
-        cancel,
-        &mut progress,
-        validate,
-    )
+    image_from(job, drive, destination, &input, &mut progress, validate)
 }
 pub(crate) fn image_from(
-    db: &Store,
+    job: BackupJob<'_>,
     drive: &Drive,
     destination: &Root,
     input: &File,
-    cancel: &AtomicBool,
     mut progress: impl FnMut(PartitionPhase, u64) -> Result<()>,
     validate_source: impl Fn() -> Result<()>,
 ) -> Result<Backup> {
+    let BackupJob { db, cancel, .. } = job;
     if drive.capacity == 0 {
         return Err("Partition capacity is unknown; cannot create a complete image".into());
     }
@@ -573,16 +581,12 @@ pub(crate) fn image_from(
     let manifest = publication::Manifest::new(&parent)?;
     progress(PartitionPhase::PublishingImage, drive.capacity)?;
     publication::publish(
-        db,
+        job,
         &parent,
         manifest,
         backup,
-        staged
-            .path()
-            .file_name()
-            .ok_or("Missing image staging name")?,
+        publication::Staged::Image(&mut staged),
         drive,
-        cancel,
     )
 }
 fn copy_image(
@@ -675,11 +679,10 @@ mod tests {
     impl FileFixture {
         pub(super) fn backup(&self, progress: impl FnMut(u64, u64)) -> Result<Backup> {
             files(
-                &self.db,
+                BackupJob::untracked(&self.db, &self.cancel),
                 &self.drive,
                 &self.source,
                 &self.destination,
-                &self.cancel,
                 progress,
             )
         }
@@ -724,7 +727,14 @@ mod tests {
             fs::create_dir(&path).unwrap();
             fs::write(path.join("canary"), b"unrelated replacement").unwrap();
             let cancel = AtomicBool::new(false);
-            let error = files(&db, &drive, &source, &destination, &cancel, |_, _| {}).unwrap_err();
+            let error = files(
+                BackupJob::untracked(&db, &cancel),
+                &drive,
+                &source,
+                &destination,
+                |_, _| {},
+            )
+            .unwrap_err();
             assert!(
                 error.to_string().contains("replaced or removed"),
                 "{replaced}: {error}"
@@ -733,11 +743,10 @@ mod tests {
                 let input = File::open(source.path.join("file")).unwrap();
                 assert!(
                     image_from(
-                        &db,
+                        BackupJob::untracked(&db, &cancel),
                         &drive,
                         &destination,
                         &input,
-                        &cancel,
                         |_, _| Ok(()),
                         || Ok(())
                     )
@@ -955,6 +964,73 @@ mod tests {
         }));
     }
     #[test]
+    fn an_image_name_collision_retains_the_prepared_bytes_for_recovery() {
+        let fixture = FileFixture::new(b"unused");
+        let drive = drive(None);
+        let bytes = vec![21; drive.capacity as usize];
+        let input_path = fixture.temp.path().join("source.img");
+        fs::write(&input_path, &bytes).unwrap();
+        let job = BackupJob::untracked(&fixture.db, &fixture.cancel);
+        let first = image_from(
+            job,
+            &drive,
+            &fixture.destination,
+            &File::open(input_path).unwrap(),
+            |_, _| Ok(()),
+            || Ok(()),
+        )
+        .unwrap();
+        let parent = Root::open(first.path.parent().unwrap()).unwrap();
+        let mut staged = tempfile::NamedTempFile::new_in(&parent.path).unwrap();
+        staged.as_file_mut().write_all_at(&bytes, 0).unwrap();
+        staged.as_file().sync_all().unwrap();
+        let staged_path = staged.path().to_owned();
+        let mut next = first.clone();
+        next.id = uuid::Uuid::new_v4().to_string();
+        next.path = parent.path.join(format!("{}.img", next.id));
+        next.revision = None;
+        next.identity = Some(crate::StorageIdentity::pinned(staged.as_file()).unwrap());
+        let canary = b"occupied by another file";
+        fs::write(&next.path, canary).unwrap();
+        let result = publication::publish(
+            job,
+            &parent,
+            publication::Manifest::new(&parent).unwrap(),
+            next.clone(),
+            publication::Staged::Image(&mut staged),
+            &drive,
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("artifact identity changed")
+        );
+        drop(staged);
+        assert_eq!(fs::read(&staged_path).unwrap(), bytes);
+        assert_eq!(fs::read(&next.path).unwrap(), canary);
+        assert_eq!(
+            current_version(&fixture.db, &drive.id, BackupKind::Image)
+                .unwrap()
+                .unwrap()
+                .id,
+            first.id
+        );
+
+        fs::remove_file(&next.path).unwrap();
+        recover_publications(&fixture.db).unwrap();
+        assert!(!staged_path.exists());
+        assert_eq!(
+            current_version(&fixture.db, &drive.id, BackupKind::Image)
+                .unwrap()
+                .unwrap()
+                .id,
+            next.id
+        );
+        assert_eq!(fs::read(&next.path).unwrap(), bytes);
+    }
+
+    #[test]
     fn image_is_exact_including_nonzero_unused_sectors() {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("source");
@@ -966,11 +1042,10 @@ mod tests {
         let reject = std::cell::Cell::new(None);
         let make = |validate: &dyn Fn() -> Result<()>| {
             image_from(
-                &db,
+                BackupJob::untracked(&db, &AtomicBool::new(false)),
                 &drive(None),
                 &Root::create(&temp.path().join("backups")).unwrap(),
                 &input,
-                &AtomicBool::new(false),
                 |phase, _| {
                     let mut phases = phases.borrow_mut();
                     if phases.last() != Some(&phase) {
@@ -1109,21 +1184,19 @@ mod btrfs_tests {
         let destination_root = Root::create(&destination).unwrap();
         let make_files = || {
             files(
-                &db,
+                BackupJob::untracked(&db, &cancel),
                 &drive,
                 &source_root,
                 &destination_root,
-                &cancel,
                 |_, _| {},
             )
         };
         let make_image = |input: &File| {
             image_from(
-                &db,
+                BackupJob::untracked(&db, &cancel),
                 &drive,
                 &destination_root,
                 input,
-                &cancel,
                 |_, _| Ok(()),
                 || Ok(()),
             )
@@ -1217,7 +1290,16 @@ mod btrfs_tests {
         let alias = source.path.join("alias");
         fs::write(&file, b"original").unwrap();
         fs::hard_link(&file, &alias).unwrap();
-        let make = || files(&db, &drive, &source, &destination, &cancel, |_, _| {}).unwrap();
+        let make = || {
+            files(
+                BackupJob::untracked(&db, &cancel),
+                &drive,
+                &source,
+                &destination,
+                |_, _| {},
+            )
+            .unwrap()
+        };
         let first = make();
         assert_eq!(first.bytes_written, b"original".len() as u64);
         fs::write(&file, b"new bytes").unwrap();

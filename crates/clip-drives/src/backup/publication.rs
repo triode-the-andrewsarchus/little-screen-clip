@@ -1,5 +1,6 @@
 //! Durable version metadata and recoverable publication of fully prepared backups.
 use super::*;
+use crate::BackupPublication;
 use little_clip_core::file_source::{FileSource, create_file_in, rename_noreplace};
 use serde::{Deserialize, Serialize};
 
@@ -58,6 +59,8 @@ impl Manifest {
 struct Pending {
     parent_identity: crate::StorageIdentity,
     backup: Backup,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    operation: Option<String>,
     #[serde(with = "little_clip_core::path_serde")]
     staged: PathBuf,
     #[serde(with = "little_clip_core::path_serde")]
@@ -75,27 +78,50 @@ pub(crate) fn current(db: &Store, drive: &str, kind: BackupKind) -> Result<Optio
         .get_bounded::<Backup>("backup", &id, 64 * 1024)?
         .filter(|version| version.id == id))
 }
+pub(super) enum Staged<'a> {
+    Tree(&'a std::ffi::OsStr),
+    Image(&'a mut tempfile::NamedTempFile),
+}
+
 pub(super) fn publish(
-    db: &Store,
+    job: BackupJob<'_>,
     parent: &Root,
     manifest: Manifest,
     mut backup: Backup,
-    staged_name: &std::ffi::OsStr,
+    staged: Staged<'_>,
     drive: &Drive,
-    cancel: &AtomicBool,
 ) -> Result<Backup> {
+    let BackupJob {
+        db,
+        cancel,
+        operation,
+    } = job;
     parent.validate()?;
     cancelled(cancel)?;
+    let staged_name = match &staged {
+        Staged::Tree(name) => name,
+        Staged::Image(file) => file
+            .path()
+            .file_name()
+            .ok_or("Missing image staging name")?,
+    };
     backup.manifest = Some(parent.path.join(format!("{}.manifest.sqlite", backup.id)));
     let (manifest_staged, checksum) = manifest.seal(&backup, drive, cancel)?;
     backup.manifest_sha256 = Some(checksum);
     let pending = Pending {
         parent_identity: parent.storage_identity()?,
         backup,
+        operation: operation.map(str::to_owned),
         staged: parent.path.join(staged_name),
         manifest_staged,
     };
+    let pin = parent.directory(Path::new(""), false)?;
+    File::open(anchor(&pin))?.sync_all()?;
     db.put("backup-publication", &pending.backup.id, &pending)?;
+    if let Staged::Image(file) = staged {
+        // The durable intent now owns this name, including after a failed install.
+        file.disable_cleanup(true);
+    }
     install(db, parent, pending, cancel)
 }
 fn artifact_identity(path: &Path, kind: BackupKind) -> Result<crate::StorageIdentity> {
@@ -191,6 +217,7 @@ fn validate_header(backup: &Backup, manifest: &Store) -> Result<()> {
         || header.evidence != backup.evidence
         || header.sha256 != backup.sha256
         || header.source_size != backup.source_size
+        || header.bytes_written != backup.bytes_written
         || header.fidelity != backup.fidelity
     {
         return Err("Manifest does not describe the prepared backup".into());
@@ -254,7 +281,7 @@ fn install(db: &Store, parent: &Root, mut pending: Pending, cancel: &AtomicBool)
         backup.revision = Some(FileSource::capture_file(&file)?.revision_key());
     }
     parent.validate()?;
-    publish_record(db, parent, &pin, backup)?;
+    publish_record(db, parent, &pin, backup, pending.operation.as_deref())?;
     if let Some(directory) = pending.manifest_staged.parent() {
         // Remove only our now-empty scratch directory; never recursively delete recovery metadata.
         if directory
@@ -266,7 +293,13 @@ fn install(db: &Store, parent: &Root, mut pending: Pending, cancel: &AtomicBool)
     }
     Ok(pending.backup)
 }
-fn publish_record(db: &Store, parent: &Root, pin: &File, backup: &Backup) -> Result<()> {
+fn publish_record(
+    db: &Store,
+    parent: &Root,
+    pin: &File,
+    backup: &Backup,
+    operation: Option<&str>,
+) -> Result<()> {
     let advance = advance_current(db, backup)?;
     if advance {
         write_current(parent, pin, backup)?;
@@ -285,10 +318,66 @@ fn publish_record(db: &Store, parent: &Root, pin: &File, backup: &Backup) -> Res
             &backup.id,
         )?;
     }
+    if let Some(id) = operation {
+        record_operation(db, id, backup)?;
+    }
     db.remove("backup-publication", &backup.id)?;
     transaction.commit()?;
     Ok(())
 }
+fn record_operation(db: &Store, id: &str, backup: &Backup) -> Result<()> {
+    db.update_operation(id, |operation| {
+        let receipt = BackupPublication {
+            id: backup.id.clone(),
+            kind: backup.kind,
+            path: backup.path.clone(),
+            bytes_written: backup.bytes_written,
+        };
+        if operation
+            .backup_publication
+            .as_ref()
+            .is_some_and(|existing| existing != &receipt)
+        {
+            return Err("A different backup is already recorded for this operation".into());
+        }
+        operation.backup_publication = Some(receipt);
+        let (collecting, published) = match backup.kind {
+            BackupKind::Files => {
+                operation.files = backup
+                    .fidelity
+                    .as_ref()
+                    .map_or(operation.files, |report| report.entries.saturating_sub(1));
+                operation.bytes = backup.bytes_written;
+                (PartitionPhase::CopyingFiles, PartitionPhase::FilesPublished)
+            }
+            BackupKind::Image => {
+                operation.files = 1;
+                operation.bytes = backup.source_size;
+                (
+                    PartitionPhase::PublishingImage,
+                    PartitionPhase::ImagePublished,
+                )
+            }
+        };
+        if let Some(partition) = &mut operation.partition {
+            partition.completed_backup = Some(backup.id.clone());
+            if partition.phase == collecting {
+                partition.phase = published;
+            }
+        }
+        if operation.finished.is_none() {
+            operation.message = operation
+                .partition
+                .as_ref()
+                .map_or(published, |partition| partition.phase)
+                .description()
+                .into();
+        }
+        Ok(())
+    })?
+    .ok_or_else(|| "Missing accepted backup operation".into())
+}
+
 fn write_current(parent: &Root, pin: &File, backup: &Backup) -> Result<()> {
     let name = if backup.kind == BackupKind::Files {
         "current-files.json"
@@ -302,6 +391,7 @@ fn write_current(parent: &Root, pin: &File, backup: &Backup) -> Result<()> {
     } else {
         create_file_in(&pointer, &bytes, pin)?;
     }
+    File::open(anchor(pin))?.sync_all()?;
     Ok(())
 }
 

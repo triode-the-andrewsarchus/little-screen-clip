@@ -375,6 +375,13 @@ fn operation_details(ui: &mut Ui, operation: &DriveOperation, requests: &mut Vec
                 export.installed, export.bytes
             ));
         }
+        if let Some(backup) = &operation.backup_publication {
+            ui.small(format!(
+                "Published backup: {} · {} bytes written",
+                display_path(&backup.path),
+                backup.bytes_written,
+            ));
+        }
         ui.label(&operation.message);
         if let Some(partition) = &operation.partition {
             ui.small(format!(

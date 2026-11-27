@@ -1,6 +1,6 @@
 //! Transactional drive state, bounded metadata pages and disk-backed scan manifests.
-use crate::Result;
-use rusqlite::{Connection, OptionalExtension, params};
+use crate::{DriveOperation, Result};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{path::Path, time::Duration};
 
@@ -73,6 +73,29 @@ impl Store {
             )
             .optional()?;
         Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+    // Use the enclosing transaction when the update is part of a larger effect.
+    // Otherwise reserve the write before reading so callbacks cannot overwrite
+    // a receipt committed by another connection.
+    pub fn update_operation(
+        &self,
+        id: &str,
+        update: impl FnOnce(&mut DriveOperation) -> Result<()>,
+    ) -> Result<Option<()>> {
+        let transaction = self
+            .0
+            .is_autocommit()
+            .then(|| Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate))
+            .transpose()?;
+        let Some(mut operation) = self.get("operation", id)? else {
+            return Ok(None);
+        };
+        update(&mut operation)?;
+        self.put("operation", id, &operation)?;
+        if let Some(transaction) = transaction {
+            transaction.commit()?;
+        }
+        Ok(Some(()))
     }
     pub fn list<T: DeserializeOwned>(
         &self,

@@ -448,10 +448,22 @@ impl Owner {
                         self.db.put("operation", &op.id, &op)?;
                         continue;
                     }
-                    op.state = "interrupted".into();
-                    op.message = op.partition.as_ref().map(PartitionPreparation::interruption_message)
-                        .unwrap_or_else(|| "Daemon restarted; completed writes retained. Reconcile before retrying.".into());
-                    op.message = preference::annotate(&self.db, &op.id, Ok(op.message))
+                    let (state, message) = match (&op.partition, &op.backup_publication) {
+                        (Some(partition), _) => ("interrupted", partition.interruption_message()),
+                        (None, Some(backup)) => (
+                            "complete",
+                            format!(
+                                "Backup completed before restart: {}",
+                                little_clip_core::path_address::display_path(&backup.path)
+                            ),
+                        ),
+                        (None, None) => (
+                            "interrupted",
+                            "Daemon restarted; completed writes retained. Reconcile before retrying.".into(),
+                        ),
+                    };
+                    op.state = state.into();
+                    op.message = preference::annotate(&self.db, &op.id, Ok(message))
                         .unwrap_or_else(|error| error.to_string());
                     op.finished = Some(now());
                     self.db.put("operation", &op.id, &op)?;
@@ -1034,12 +1046,14 @@ fn job_progress(state: PathBuf, id: String) -> impl FnMut(u64, u64) {
             return;
         }
         last = Instant::now();
-        if let Ok(db) = Store::existing(&state.join("drives.sqlite"), false)
-            && let Ok(Some(mut operation)) = db.get::<DriveOperation>("operation", &id)
-        {
-            operation.files = files;
-            operation.bytes = bytes;
-            let _ = db.put("operation", &id, &operation);
+        if let Ok(db) = Store::existing(&state.join("drives.sqlite"), false) {
+            let _ = db.update_operation(&id, |operation| {
+                if operation.finished.is_none() && operation.backup_publication.is_none() {
+                    operation.files = files;
+                    operation.bytes = bytes;
+                }
+                Ok(())
+            });
         }
     }
 }
@@ -1461,11 +1475,10 @@ mod tests {
             drive.mount = None;
             drive.capacity = input.metadata().unwrap().len();
             backup::image_from(
-                &db,
+                backup::BackupJob::untracked(&db, &AtomicBool::new(false)),
                 &drive,
                 &destination,
                 &input,
-                &AtomicBool::new(false),
                 |_, _| Ok(()),
                 || Ok(()),
             )
@@ -1816,11 +1829,10 @@ mod tests {
         let input = File::open(input_path).unwrap();
         let destination = Root::create(&fixture.temp.path().join("backup")).unwrap();
         let backup = backup::image_from(
-            &db,
+            backup::BackupJob::untracked(&db, &AtomicBool::new(false)),
             &drive,
             &destination,
             &input,
-            &AtomicBool::new(false),
             |_, _| Ok(()),
             || Ok(()),
         )
@@ -1837,6 +1849,7 @@ mod tests {
             finished: None,
             sync_completion: None,
             ram_export: None,
+            backup_publication: None,
             partition: Some(PartitionPreparation {
                 file_mode: Default::default(),
                 collection_mount: None,
@@ -2110,6 +2123,7 @@ mod tests {
                 finished: None,
                 sync_completion: None,
                 ram_export: None,
+                backup_publication: None,
                 partition: Some(partition.clone()),
             };
             db.put("operation", &id, &operation).unwrap();

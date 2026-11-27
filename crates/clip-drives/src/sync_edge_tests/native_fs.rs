@@ -118,11 +118,10 @@ impl Fixture {
         let source = Root::open(&self.a)?;
         let destination = Root::create(&self._temp.path().join("backups"))?;
         backup::files(
-            &self.db,
+            backup::BackupJob::untracked(&self.db, &self.cancel),
             drive,
             &source,
             &destination,
-            &self.cancel,
             progress,
         )
     }
@@ -281,11 +280,10 @@ fn native_read_only_collection_requires_a_read_only_filesystem_and_refuses_polic
     let ordinary_destination =
         Root::create(&fixture._temp.path().join("ordinary-backups")).unwrap();
     let ordinary = backup::files(
-        &ordinary_db,
+        backup::BackupJob::untracked(&ordinary_db, &fixture.cancel),
         &drive,
         &view_root,
         &ordinary_destination,
-        &fixture.cancel,
         |_, _| {},
     )
     .unwrap();
@@ -310,11 +308,10 @@ fn native_read_only_collection_requires_a_read_only_filesystem_and_refuses_polic
     let source = Root::open_with_read_only(&fixture.a, true).unwrap();
     let destination = Root::create(&fixture._temp.path().join("backups")).unwrap();
     let first = backup::files(
-        &fixture.db,
+        backup::BackupJob::untracked(&fixture.db, &fixture.cancel),
         &drive,
         &source,
         &destination,
-        &fixture.cancel,
         |_, _| {},
     )
     .unwrap();
@@ -340,11 +337,10 @@ fn native_read_only_collection_requires_a_read_only_filesystem_and_refuses_polic
     );
     let mut changed = false;
     let error = backup::files(
-        &fixture.db,
+        backup::BackupJob::untracked(&fixture.db, &fixture.cancel),
         &drive,
         &source,
         &destination,
-        &fixture.cancel,
         |count, _| {
             if count == 0 && !changed {
                 mode.writable();
@@ -588,22 +584,20 @@ fn native_live_backup_retries_preserved_timestamp_edits_and_bounds_unstable_sour
     let source = Root::open(&fixture.a).unwrap();
     let destination = Root::create(&fixture._temp.path().join("backups")).unwrap();
     let mut current = backup::files(
-        &fixture.db,
+        backup::BackupJob::untracked(&fixture.db, &fixture.cancel),
         &drive,
         &source,
         &destination,
-        &fixture.cancel,
         |_, _| {},
     )
     .unwrap();
     for continuous in [false, true] {
         let mut changes = 0;
         let result = backup::files(
-            &fixture.db,
+            backup::BackupJob::untracked(&fixture.db, &fixture.cancel),
             &drive,
             &source,
             &destination,
-            &fixture.cancel,
             |count, _| {
                 if count == 0 && (continuous || changes == 0) {
                     changes += 1;
@@ -700,11 +694,10 @@ fn native_attribute_only_source_changes_are_recollected_when_exposed() {
     let destination = Root::create(&fixture._temp.path().join("backups")).unwrap();
     let mut attempts = 0;
     let version = backup::files(
-        &fixture.db,
+        backup::BackupJob::untracked(&fixture.db, &fixture.cancel),
         &drive,
         &source,
         &destination,
-        &fixture.cancel,
         |count, _| {
             if count == 0 {
                 attempts += 1;
@@ -767,11 +760,10 @@ fn native_backup_destinations_disclose_coerced_modes_owner_times_and_missing_att
     drive.filesystem = "tmpfs".into();
     drive.evidence = "owned guest tmpfs source for native destination checks".into();
     let version = backup::files(
-        &fixture.db,
+        backup::BackupJob::untracked(&fixture.db, &fixture.cancel),
         &drive,
         &source,
         &destination,
-        &fixture.cancel,
         |_, _| {},
     )
     .unwrap();
@@ -1107,11 +1099,10 @@ fn native_catalog_exclusion_keeps_backup_and_sync_inclusion() {
     let destination = Root::create(&fixture._temp.path().join("backups")).unwrap();
     let source = Root::open(&fixture.a).unwrap();
     let version = backup::files(
-        &fixture.db,
+        backup::BackupJob::untracked(&fixture.db, &fixture.cancel),
         &drive,
         &source,
         &destination,
-        &fixture.cancel,
         |_, _| {},
     )
     .unwrap();
@@ -1321,11 +1312,10 @@ fn native_fat32_size_limit_is_refused_before_reading_sparse_payload() {
     assert!(!fixture.a.join("large.bin").exists());
     drive.capacity = u32::MAX as u64 + 1;
     let error = backup::image_from(
-        &fixture.db,
+        backup::BackupJob::untracked(&fixture.db, &fixture.cancel),
         &drive,
         &Root::open(&fixture.a).unwrap(),
         &File::open(fixture.b.join("large.bin")).unwrap(),
-        &fixture.cancel,
         |_, _| panic!("oversized FAT32 images must fail before copying"),
         || panic!("oversized FAT32 images must fail before reading input"),
     )

@@ -67,7 +67,7 @@ impl BackupContext {
             );
         }
         cancelled(cancel)?;
-        phase(db, id, PartitionPhase::MountingReadOnly, None)?;
+        phase(db, id, PartitionPhase::MountingReadOnly)?;
         let mut desired = self.original.clone();
         desired.mount = None;
         desired.read_only = true;
@@ -101,7 +101,7 @@ impl BackupContext {
         if !actual.read_only {
             return Err("Inventory did not confirm read-only access".into());
         }
-        phase(db, id, PartitionPhase::ReadOnlyMounted, None)?;
+        phase(db, id, PartitionPhase::ReadOnlyMounted)?;
         Ok(root)
     }
 

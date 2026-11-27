@@ -48,7 +48,7 @@ impl BackupContext {
         // Restoration is accepted cleanup: cancellation cannot discard a mount
         // already requested, nor erase the completed backup result.
         let checkpoint = match &db {
-            Ok(db) => phase(db, id, PartitionPhase::RestoringMount, None),
+            Ok(db) => phase(db, id, PartitionPhase::RestoringMount),
             Err(error) => Err(error.to_string().into()),
         };
         // A live context still owns compensation if its journal write fails.
@@ -65,23 +65,22 @@ impl BackupContext {
             ),
             Err(error) => format!("Mounted-state restoration failed: {error}"),
         };
-        let recorded = (|| -> Result<()> {
-            let db = db?;
-            let mut operation = db
-                .get::<DriveOperation>("operation", id)?
-                .ok_or("Missing partition operation during restoration")?;
-            let partition = operation
-                .partition
-                .as_mut()
-                .ok_or("Missing partition restoration context")?;
-            partition.phase = if restored.is_ok() {
-                PartitionPhase::MountRestored
-            } else {
-                PartitionPhase::MountRestoreFailed
-            };
-            partition.restore_error = restored.as_ref().err().map(ToString::to_string);
-            db.put("operation", id, &operation)
-        })();
+        let recorded = db.and_then(|db| {
+            db.update_operation(id, |operation| {
+                let partition = operation
+                    .partition
+                    .as_mut()
+                    .ok_or("Missing partition restoration context")?;
+                partition.phase = if restored.is_ok() {
+                    PartitionPhase::MountRestored
+                } else {
+                    PartitionPhase::MountRestoreFailed
+                };
+                partition.restore_error = restored.as_ref().err().map(ToString::to_string);
+                Ok(())
+            })?
+            .ok_or_else(|| "Missing partition operation during restoration".into())
+        });
         let message = match checkpoint {
             Ok(()) => message,
             Err(error) => format!("{message}; restoration checkpoint failed: {error}"),
@@ -231,7 +230,7 @@ fn flush_partition(
     } = admission;
     let db = Store::existing(&state.join("drives.sqlite"), false)?;
     let mut progress = job_progress(state, operation.clone());
-    phase(&db, &operation, PartitionPhase::Flushing, None)?;
+    phase(&db, &operation, PartitionPhase::Flushing)?;
     for plan in plans {
         cancelled(cancel)?;
         let mut intent = reconciliation::Intent {
@@ -403,7 +402,7 @@ impl Owner {
         let source = job.source.clone();
         job.stage = Stage::Unmount(write_task(&self.partition_jobs, move || {
             let db = Store::existing(&state.join("drives.sqlite"), false)?;
-            phase(&db, &operation, PartitionPhase::Unmounting, None)?;
+            phase(&db, &operation, PartitionPhase::Unmounting)?;
             unmount_checked(
                 &drive,
                 &selector,
@@ -428,7 +427,7 @@ impl Owner {
                 return;
             }
         };
-        let checkpoint = phase(&self.db, &job.envelope.id, PartitionPhase::Unmounted, None);
+        let checkpoint = phase(&self.db, &job.envelope.id, PartitionPhase::Unmounted);
         if backup {
             let Some(source) = job.source.clone() else {
                 self.finish_operation(&job.envelope.id, &job.cancel, Err("Partition unmounted; missing retained device pin; no backup collection or remount was started".into()));
@@ -558,47 +557,29 @@ fn restores_mount(request: &DriveRequest) -> bool {
             }
         )
 }
-pub(super) fn phase(
-    db: &Store,
-    id: &str,
-    phase: PartitionPhase,
-    backup: Option<&DriveBackup>,
-) -> Result<()> {
-    let mut operation = db
-        .get::<DriveOperation>("operation", id)?
-        .ok_or("Missing accepted partition operation")?;
-    let partition = operation
-        .partition
-        .as_mut()
-        .ok_or("Missing partition preparation journal")?;
-    partition.phase = phase;
-    if phase == PartitionPhase::Unmounted {
-        partition.unmounted_by_job = partition.drive.mount.is_some();
-    }
-    if let Some(backup) = backup {
-        partition.completed_backup = Some(backup.id.clone());
-        if backup.kind == BackupKind::Image {
-            operation.files = 1;
-            operation.bytes = backup.source_size;
-        } else {
-            operation.files = backup
-                .fidelity
-                .as_ref()
-                .map_or(operation.files, |report| report.entries.saturating_sub(1));
-            operation.bytes = backup.bytes_written;
+pub(super) fn phase(db: &Store, id: &str, phase: PartitionPhase) -> Result<()> {
+    db.update_operation(id, |operation| {
+        let partition = operation
+            .partition
+            .as_mut()
+            .ok_or("Missing partition preparation journal")?;
+        partition.phase = phase;
+        if phase == PartitionPhase::Unmounted {
+            partition.unmounted_by_job = partition.drive.mount.is_some();
         }
-    }
-    operation.state = if matches!(
-        phase,
-        PartitionPhase::Flushing | PartitionPhase::Unmounting | PartitionPhase::Unmounted
-    ) {
-        "preparing"
-    } else {
-        "running"
-    }
-    .into();
-    operation.message = phase.description().into();
-    db.put("operation", id, &operation)
+        operation.state = if matches!(
+            phase,
+            PartitionPhase::Flushing | PartitionPhase::Unmounting | PartitionPhase::Unmounted
+        ) {
+            "preparing"
+        } else {
+            "running"
+        }
+        .into();
+        operation.message = phase.description().into();
+        Ok(())
+    })?
+    .ok_or_else(|| "Missing accepted partition operation".into())
 }
 fn unmount_checked(
     drive: &Drive,
