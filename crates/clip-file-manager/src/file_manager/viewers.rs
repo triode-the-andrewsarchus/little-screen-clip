@@ -209,6 +209,16 @@ impl Viewers {
         self.open_on(path, false);
     }
 
+    pub fn open_poi_folder(&mut self, path: PathBuf) {
+        if self.active() {
+            return;
+        }
+        self.start_loading(path.clone(), false, move |cancelled| {
+            super::geography::Viewer::load_poi_folder(&path, cancelled)
+                .map(|viewer| (Loaded::Geography(Box::new(viewer)), None))
+        });
+    }
+
     pub fn open_location(&mut self, location: &little_clip_core::geography::places::Location) {
         match super::geography::Viewer::from_location(location) {
             Ok(viewer) => self.session = Some(ViewerSession::Geography(viewer)),

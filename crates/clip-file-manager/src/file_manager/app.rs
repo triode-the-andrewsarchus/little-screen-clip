@@ -440,6 +440,7 @@ impl FileManagerApp {
                                     ui.close();
                                 }
                             } else if title == "File" {
+                                self.poi_folder_menu(ui);
                                 self.constellation_index_menu(ui);
                             } else {
                                 ui.add_enabled(false, egui::Label::new("No actions yet"));
@@ -608,6 +609,33 @@ impl FileManagerApp {
         }
         false
     }
+    fn poi_folder_menu(&mut self, ui: &mut egui::Ui) {
+        let Some(directory) = &self.browser.directory else {
+            return;
+        };
+        if self.viewers.active()
+            || self.browser.pending.is_some()
+            || directory.system
+            || self.browser.search.has_result_sources()
+            || !directory.entries.iter().any(|entry| {
+                entry.regular_file
+                    && entry
+                        .path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("poi"))
+            })
+        {
+            return;
+        }
+        if ui.button("Map this folder’s POIs").clicked() {
+            let folder = directory.path.clone();
+            self.browser.retire_media_previews();
+            self.browser.stop_previews();
+            self.viewers.open_poi_folder(folder);
+            ui.close();
+        }
+    }
+
     fn constellation_index_menu(&mut self, ui: &mut egui::Ui) {
         let folder = self.browser.path().to_path_buf();
         let state = &self.browser.constellation;

@@ -352,6 +352,12 @@ impl Viewer {
         Ok(Self::from_document(document, timeline, interpolate_gpx))
     }
 
+    pub fn load_poi_folder(path: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
+        let document = Document::from_poi_folder(path, cancelled)?;
+        let timeline = timeline::Timeline::new(&document);
+        Ok(Self::from_document(document, timeline, false))
+    }
+
     pub fn from_trajectory(trajectory: solar::trajectory::Trajectory) -> Result<Self, String> {
         let document = Document::geojson(br#"{"type":"FeatureCollection","features":[]}"#)?;
         let timeline = timeline::Timeline::for_trajectory(trajectory.range());
