@@ -1,6 +1,7 @@
 //! Backup review fixtures use private directories and metadata-only device stand-ins.
 use super::*;
 
+mod image_staging;
 mod staging;
 
 pub(super) fn preview(service: &Service, kind: BackupKind, destination: &Path) -> BackupPreview {

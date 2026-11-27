@@ -11,6 +11,13 @@ pub(super) struct Manifest {
     // Keep the descriptor-relative scratch address valid until it is sealed.
     _parent: File,
 }
+struct SealedManifest {
+    path: PathBuf,
+    checksum: String,
+    scratch: tempfile::TempDir,
+    _parent: File,
+}
+
 impl Manifest {
     pub fn new(parent: &Root) -> Result<Self> {
         let pin = parent.directory(Path::new(""), false)?;
@@ -26,12 +33,7 @@ impl Manifest {
             _parent: pin,
         })
     }
-    fn seal(
-        self,
-        backup: &Backup,
-        drive: &Drive,
-        cancel: &AtomicBool,
-    ) -> Result<(PathBuf, String)> {
+    fn seal(self, backup: &Backup, drive: &Drive, cancel: &AtomicBool) -> Result<SealedManifest> {
         // The backup header deliberately omits its own manifest checksum.
         self.db.put("backup", &backup.id, backup)?;
         self.db.put("source", "drive", drive)?;
@@ -50,9 +52,12 @@ impl Manifest {
         let checksum = FileSource::capture_file(&file)?.sha256(&file, cancel, Duration::MAX)?;
         let path = FileSource::capture_file(&file)?.path().to_owned();
         File::open(self.scratch.path())?.sync_all()?;
-        // Once prepared, metadata must survive an installation failure as well as a crash.
-        let _ = self.scratch.keep();
-        Ok((path, checksum))
+        Ok(SealedManifest {
+            path,
+            checksum,
+            scratch: self.scratch,
+            _parent: self._parent,
+        })
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -106,24 +111,36 @@ pub(super) fn publish(
             .ok_or("Missing image staging name")?,
     };
     backup.manifest = Some(parent.path.join(format!("{}.manifest.sqlite", backup.id)));
-    let (manifest_staged, checksum) = manifest.seal(&backup, drive, cancel)?;
-    backup.manifest_sha256 = Some(checksum);
+    let sealed = manifest.seal(&backup, drive, cancel)?;
+    backup.manifest_sha256 = Some(sealed.checksum);
     let pending = Pending {
         parent_identity: parent.storage_identity()?,
         backup,
         operation: operation.map(str::to_owned),
         staged: parent.path.join(staged_name),
-        manifest_staged,
+        manifest_staged: sealed.path,
     };
     let pin = parent.directory(Path::new(""), false)?;
     File::open(anchor(&pin))?.sync_all()?;
-    db.put("backup-publication", &pending.backup.id, &pending)?;
+    prepare(db, &pending)?;
+    let _ = sealed.scratch.keep();
     if let Staged::Image(file) = staged {
         // The durable intent now owns this name, including after a failed install.
         file.disable_cleanup(true);
     }
     install(db, parent, pending, cancel)
 }
+
+fn prepare(db: &Store, pending: &Pending) -> Result<()> {
+    let transaction = db.0.unchecked_transaction()?;
+    db.put("backup-publication", &pending.backup.id, pending)?;
+    if pending.backup.kind == BackupKind::Image {
+        image_staging::handoff(db, &pending.backup, &pending.staged)?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
 fn artifact_identity(path: &Path, kind: BackupKind) -> Result<crate::StorageIdentity> {
     let held = kernel_interface::pin(path, false)?;
     let metadata = held.metadata()?;

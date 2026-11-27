@@ -253,6 +253,13 @@ limitation; see the completion audit and `scripts/drive_tools/VM_TESTING.md`.
 
 Partition jobs retain their selected drive, destination and typed preparation phase. Image progress distinguishes copying from full verification. After restart, an unfinished job reports its last durable checkpoint and any confirmed unmount/completed-image facts. An interrupted authority request may already have taken effect; its message asks you to inspect current state. Restart does not replay mount actions automatically.
 
+Before copying partition bytes, the daemon records ownership of the temporary
+image. A failed or interrupted copy is cleaned up after the destination and
+temporary file can be verified. If the destination is unavailable or the
+filesystem identity changed, Jobs shows the pending cleanup and retained path.
+The previous completed image stays available. An image that reached verified
+publication is recovered through the publication journal.
+
 Eject, image and read-only backup preparation uses the existing partition worker
 for fresh inventory, device pins, destination checks and pre-unmount sync roots.
 The scheduled partition observation must still match when preparation starts.

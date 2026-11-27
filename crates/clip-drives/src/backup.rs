@@ -24,6 +24,7 @@ mod image_control;
 mod image_loop;
 mod image_mount;
 mod image_origin;
+mod image_staging;
 #[cfg(test)]
 pub(crate) use image_control::unrecorded_loop_for_test;
 pub(crate) use image_control::{
@@ -31,6 +32,7 @@ pub(crate) use image_control::{
 };
 pub(crate) use image_mount::ImageMount;
 pub(crate) use image_origin::{Evidence as ImageEvidence, Origin as ImageOrigin};
+pub(crate) use image_staging::KIND as IMAGE_STAGING_KIND;
 mod metadata;
 mod publication;
 mod retention;
@@ -52,6 +54,7 @@ pub(crate) fn recover_record(
     match kind {
         "backup-publication" => publication::recover_one(db, id, cancel),
         "backup-prune" => retention::resume_one(db, id, None, cancel),
+        IMAGE_STAGING_KIND => image_staging::recover(db, id, cancel),
         "image-loop" => image_loop::recover(db, id, cancel),
         _ => Err("Unknown backup maintenance record".into()),
     }
@@ -494,20 +497,32 @@ pub(crate) fn image_from(
     drive: &Drive,
     destination: &Root,
     input: &File,
-    mut progress: impl FnMut(PartitionPhase, u64) -> Result<()>,
+    progress: impl FnMut(PartitionPhase, u64) -> Result<()>,
     validate_source: impl Fn() -> Result<()>,
 ) -> Result<Backup> {
-    let BackupJob { db, cancel, .. } = job;
     if drive.capacity == 0 {
         return Err("Partition capacity is unknown; cannot create a complete image".into());
     }
     destination.check_file_size(drive.capacity)?;
     validate_source()?;
     let parent = backup_parent(destination, drive)?;
-    let pin = parent.directory(Path::new(""), false)?;
-    let mut staged = tempfile::NamedTempFile::new_in(anchor(&pin))?;
+    let mut staged = image_staging::Image::allocate(job, &parent, drive)?;
+    let result = collect_image(job, drive, input, &mut staged, progress, validate_source);
+    staged.finish(job.db, result)
+}
+
+fn collect_image(
+    job: BackupJob<'_>,
+    drive: &Drive,
+    input: &File,
+    staged: &mut image_staging::Image<'_>,
+    mut progress: impl FnMut(PartitionPhase, u64) -> Result<()>,
+    validate_source: impl Fn() -> Result<()>,
+) -> Result<Backup> {
+    let BackupJob { db, cancel, .. } = job;
+    let parent = staged.parent;
     let prior = last(db, drive, BackupKind::Image)?;
-    let incremental = btrfs(&parent)?;
+    let incremental = btrfs(parent)?;
     let clone = if incremental {
         prior
             .as_ref()
@@ -515,7 +530,7 @@ pub(crate) fn image_from(
             .transpose()?
             .is_some_and(|p| unsafe {
                 libc::ioctl(
-                    staged.as_file().as_raw_fd(),
+                    staged.file.as_file().as_raw_fd(),
                     0x40049409_u64 as libc::c_ulong,
                     p.as_raw_fd(),
                 ) == 0
@@ -528,7 +543,7 @@ pub(crate) fn image_from(
     }
     let (written, digest) = copy_image(
         input,
-        staged.as_file_mut(),
+        staged.file.as_file_mut(),
         drive.capacity,
         clone,
         cancel,
@@ -537,16 +552,15 @@ pub(crate) fn image_from(
     )?;
     validate_source()?;
     parent.validate()?;
-    staged.as_file().sync_all()?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let name = format!("{}-{id}.img", now());
+    staged.file.as_file().sync_all()?;
+    let name = format!("{}-{}.img", now(), staged.id);
     let path = parent.path.join(&name);
     let backup = Backup {
         fidelity: None,
         manifest: None,
         manifest_sha256: None,
         sha256: Some(digest),
-        id: id.clone(),
+        id: staged.id.clone(),
         drive: drive.id.clone(),
         evidence: drive.evidence.clone(),
         kind: BackupKind::Image,
@@ -558,16 +572,16 @@ pub(crate) fn image_from(
         mount: None,
         loop_object: None,
         revision: None,
-        identity: Some(crate::StorageIdentity::pinned(staged.as_file())?),
+        identity: Some(crate::StorageIdentity::pinned(staged.file.as_file())?),
     };
-    let manifest = publication::Manifest::new(&parent)?;
+    let manifest = publication::Manifest::new(parent)?;
     progress(PartitionPhase::PublishingImage, drive.capacity)?;
     publication::publish(
         job,
-        &parent,
+        parent,
         manifest,
         backup,
-        publication::Staged::Image(&mut staged),
+        publication::Staged::Image(&mut staged.file),
         drive,
     )
 }

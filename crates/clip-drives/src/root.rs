@@ -476,7 +476,7 @@ impl Root {
         File::open(anchor(&parent))?.sync_all()?;
         Ok(stats.written)
     }
-    fn remove_verified(
+    pub(crate) fn remove_verified(
         &self,
         relative: &Path,
         cancel: &AtomicBool,

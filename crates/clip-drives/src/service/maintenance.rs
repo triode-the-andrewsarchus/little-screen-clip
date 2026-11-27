@@ -3,7 +3,7 @@ use super::*;
 use little_clip_core::jobs::task::Task;
 use rusqlite::OptionalExtension;
 
-const CANDIDATES: &str = "kind IN ('catalog-redaction','catalog-capture','backup-publication','backup-prune','image-control') OR (kind='image-loop' AND CASE WHEN json_valid(json) THEN coalesce(json_extract(json,'$.node.boot') <> ?1,1) ELSE 1 END)";
+const CANDIDATES: &str = "kind IN ('catalog-redaction','catalog-capture','backup-publication','backup-prune','backup-image-staging','image-control') OR (kind='image-loop' AND CASE WHEN json_valid(json) THEN coalesce(json_extract(json,'$.node.boot') <> ?1,1) ELSE 1 END)";
 
 pub(super) struct Cleanup {
     task: Option<Task<Result<bool>>>,
@@ -108,7 +108,7 @@ fn run(state: Arc<Root>, kind: String, id: String, cancel: Arc<AtomicBool>) -> R
     }
     if matches!(
         kind.as_str(),
-        "backup-publication" | "backup-prune" | "image-loop"
+        "backup-publication" | "backup-prune" | "image-loop" | backup::IMAGE_STAGING_KIND
     ) {
         return backup::recover_record(&db, &kind, &id, &cancel);
     }
