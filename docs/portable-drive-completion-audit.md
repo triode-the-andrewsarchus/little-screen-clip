@@ -8930,3 +8930,40 @@ modified sources map to unchanged bodies (`nov28-legacy-rule-clone-source-checks
 the raw compare also reorders a cycle in unchanged Python code. This checkpoint
 closes the device-only-policy gap without closing the other item 6.2/6.3/6.4
 acceptance work. The ledger remains 26 complete and 21 partial.
+
+
+## Cold NTFS3 inode-validation diagnosis
+
+The standalone owned-VM control now opens the exact stored spelling only after
+both cold alternate-name probes fail. The final tracked script runs on both 6.18.65 and 7.3.6 in
+`.fitness/evidence/nov28-ntfs3-source-review/verified-{0,1}/` record two ENOENT results,
+then `STORED_SPELLING_AFTER_FAILURE_OK`, followed by the same dirty-volume mount
+refusal. Both QEMU guests exited normally with failing test results and no timeout.
+Shell syntax and diff-whitespace checks pass. No application source changed.
+This narrows the failure beyond an absent or unreadable directory record; it
+is not a passing compatibility result.
+
+The versioned upstream 6.18.65 sources explain a matching failure path:
+`cmp_fnames` honors nocase, `dir_search_u` passes the requested spelling to
+`ntfs_iget5`, and a cold `ntfs_read_mft` checks that spelling against stored
+non-DOS names with `ntfs_cmp_names_cpu(..., NULL, false)`. That comparison is
+case-sensitive. A mismatch returns ENOENT, which `ntfs_iget5` turns into
+`NTFS_DIRTY_ERROR`. A previously loaded inode skips the spelling check. Source
+links and the limits of this inference are recorded in the VM guide; this was
+not a traced build of the installed CachyOS module.
+
+The compatibility disposition is to retain the explicit failed case and require
+a corrected driver to pass the cold control, without priming directory entries,
+forcing/repairing volumes or changing mount options behind the user. Ordinary
+NTFS support remains covered by the independently passing default NTFS3,
+kernel NTFS and userspace NTFS profiles. Items 6.2–6.4 remain Partial for their
+other policy/redaction acceptance work. No feature requirement is closed merely
+by documenting this driver limitation.
+
+
+The architecture comparison still uses the pre-legacy-policy baseline and
+reports that already reviewed checkpoint's delta (+621 NLOC, +16 functions,
+unchanged 6.43% duplication and maximum CCN 274). Its flagged Rust spans and
+Python cycle are outside this three-file documentation/control change; this
+checkpoint changes no analyzer-counted application source. Main was fetched
+again and remains 81c8bef6, already contained in the feature branch.

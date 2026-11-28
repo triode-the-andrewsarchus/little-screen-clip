@@ -33,6 +33,17 @@ for name in ("MIXED", "MiXED"):
     else:
         os.close(fd)
         print("CASE_LOOKUP_OK", name, flush=True)
+# Diagnose only after the cold probes have failed. Opening the stored spelling
+# first would warm the inode and invalidate this regression control.
+if failed:
+    path = "/work/case-lookup-remount/" + sys.argv[1] + "/Mixed"
+    try:
+        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+    except OSError as error:
+        print("STORED_SPELLING_AFTER_FAILURE", repr(error), flush=True)
+    else:
+        os.close(fd)
+        print("STORED_SPELLING_AFTER_FAILURE_OK", flush=True)
 sys.exit(1 if failed else 0)
 PY
 

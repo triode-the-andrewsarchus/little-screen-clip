@@ -612,3 +612,32 @@ passing acceptance case. Default NTFS3 and the separate kernel `ntfs` driver
 are tested independently. Preserve the failure evidence when changing the
 kernel or these tests; priming names, forcing mounts or dropping restoration
 assertions would invalidate the control.
+
+
+The control now tries the stored spelling **after a cold probe has failed** and
+prints `STORED_SPELLING_AFTER_FAILURE_OK` if it still opens. This diagnostic never
+changes the failing result or primes the cold probes. On both 6.18.65 and 7.3.6, alternate
+spellings fail, the stored spelling then opens, and the subsequent normal mount
+still refuses the dirty volume.
+
+Upstream source gives a concrete explanation consistent with these observations:
+
+- [`cmp_fnames` in index.c](https://github.com/gregkh/linux/blob/v6.18.65/fs/ntfs3/index.c)
+  honors `nocase` when finding the directory entry.
+- [`dir_search_u` in dir.c](https://github.com/gregkh/linux/blob/v6.18.65/fs/ntfs3/dir.c)
+  passes the requested spelling to `ntfs_iget5` after finding that entry.
+- [`ntfs_read_mft` in inode.c](https://github.com/gregkh/linux/blob/v6.18.65/fs/ntfs3/inode.c)
+  compares that spelling to non-DOS filename attributes with a null upcase table,
+  so the comparison is case-sensitive. No match returns ENOENT. `ntfs_iget5`
+  marks errors as `NTFS_DIRTY_ERROR`. Already loaded inodes skip this filename
+  check, which explains why an earlier exact-spelling lookup masks the failure.
+- [`ntfs_cmp_names_cpu` in upcase.c](https://github.com/gregkh/linux/blob/v6.18.65/fs/ntfs3/upcase.c)
+  confirms that a null upcase table does not fold case.
+
+This is source-based diagnosis, not an instrumented trace of the installed
+CachyOS module. The application cannot make that driver path correct. The tested
+NTFS3 `nocase` mode remains a failing compatibility case; default NTFS3 and the
+other tested NTFS drivers retain their independent passing results. Do not add
+an application name-priming workaround, force/repair a mount, or silently change
+the user's mount options. Re-run this cold control when evaluating a corrected
+driver before accepting that configuration.
