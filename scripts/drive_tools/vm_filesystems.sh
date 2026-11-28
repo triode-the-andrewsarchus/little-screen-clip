@@ -24,9 +24,14 @@ if [ "${1:-}" = --ntfs-3g ] || [ "${1:-}" = --kernel-ntfs ]; then
     ntfs_profile=$2
     shift 2
 fi
+if [ "${1:-}" = --btrfs-source ]; then
+    filesystems=btrfs
+    shift
+fi
 
 mount_media() {
     case "$filesystem" in
+        btrfs) /usr/bin/mount --internal-only -t btrfs -o "subvolid=$source_subvolume" "$media" /work/media ;;
         fuseblk) /usr/bin/ntfs-3g -o "$ntfs_options" "$media" /work/media ;;
         ntfs) /usr/bin/mount --internal-only -t ntfs -o "$ntfs_options" "$media" /work/media ;;
         *) /usr/bin/mount --internal-only -t "$filesystem" "$media" /work/media ;;
@@ -51,6 +56,20 @@ for filesystem in $filesystems; do
     case $filesystem in
         vfat) /usr/bin/mkfs.fat -F 32 "$media" ;;
         exfat) /usr/bin/mkfs.exfat "$media" ;;
+        btrfs)
+            /usr/bin/mkfs.btrfs --force "$media"
+            /usr/bin/mount --internal-only -t btrfs "$media" /work/media
+            selected=/work/media/selected,portable
+            alternate=/work/media/other
+            /usr/bin/btrfs subvolume create "$selected"
+            /usr/bin/btrfs subvolume create "$alternate"
+            printf '%s' 'selected tree' > "$selected/view.txt"
+            printf '%s' 'default tree' > "$alternate/view.txt"
+            source_subvolume=$(/usr/bin/btrfs inspect-internal rootid "$selected")
+            default_subvolume=$(/usr/bin/btrfs inspect-internal rootid "$alternate")
+            /usr/bin/btrfs subvolume set-default "$default_subvolume" /work/media
+            /usr/bin/umount /work/media
+            ;;
         ntfs|ntfs3|fuseblk)
             formatter=$(command -v mkntfs)
             LD_LIBRARY_PATH=/opt/drive-tools/lib "$formatter" --force --quick "$media"

@@ -114,3 +114,51 @@ fn assert_substitution(operation: &DriveOperation, expected: &str) {
     );
     assert!(diagnostic.contains("Found fuseblk "), "{diagnostic}");
 }
+
+#[test]
+#[ignore = "requires private UDisks and the Btrfs source fixture"]
+fn native_btrfs_backup_restores_the_selected_subvolume() {
+    let original = selected(&native_fs::guest_partition());
+    let before = mounted_record(&original);
+    assert_eq!(before.filesystem, "btrfs");
+    assert_eq!(before.root, Path::new("/selected,portable"));
+    assert_eq!(
+        fs::read(original.mount.as_ref().unwrap().join("view.txt")).unwrap(),
+        b"selected tree"
+    );
+    let operation = image(&original);
+    assert_eq!(operation.state, "complete", "{}", operation.message);
+    let preparation = operation.partition.as_ref().unwrap();
+    assert_eq!(preparation.phase, PartitionPhase::MountRestored);
+    assert!(preparation.restore_error.is_none());
+    assert_btrfs_view(&original, &before);
+
+    let temp = tempfile::tempdir().unwrap();
+    let service = start_image_service(temp.path());
+    let operation = finish(&service, read_only::request(&original.id));
+    let partition = operation.partition.unwrap();
+    assert_eq!(partition.phase, PartitionPhase::MountRestored);
+    assert!(partition.collection_mount.is_some());
+    let version = operation.backup_publication.unwrap();
+    assert_eq!(
+        fs::read(version.path.join("view.txt")).unwrap(),
+        b"selected tree"
+    );
+    assert_eq!(fs::read(version.path.join(MARKER)).unwrap(), PAYLOAD);
+    assert_btrfs_view(&original, &before);
+    service.shutdown().unwrap();
+}
+
+fn assert_btrfs_view(original: &Drive, expected: &crate::mounts::Mount) {
+    let drive = selected(original);
+    assert!(!drive.read_only);
+    let current = mounted_record(&drive);
+    assert_eq!(current.filesystem, expected.filesystem);
+    assert_eq!(current.root, expected.root);
+    let selected = drive.mount.unwrap();
+    assert_eq!(
+        fs::read(selected.join("view.txt")).unwrap(),
+        b"selected tree"
+    );
+    assert_eq!(fs::read(selected.join(MARKER)).unwrap(), PAYLOAD);
+}

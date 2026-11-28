@@ -660,7 +660,7 @@ fn filesystem_action(drive: &Drive, verb: &str, view: Option<&MountView>) -> Res
         }
         let mut options = view.map_or_else(Vec::new, MountView::mount_options);
         if drive.read_only {
-            options.push("ro");
+            options.push("ro".into());
         }
         if !options.is_empty() {
             request = request.arg("--options").arg(options.join(","));

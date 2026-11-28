@@ -7,6 +7,7 @@ pub(in crate::service) struct MountView {
     device: u64,
     filesystem: String,
     root: PathBuf,
+    subvolume: Option<u64>,
     request_driver: String,
     options: Vec<&'static str>,
 }
@@ -39,6 +40,7 @@ impl MountView {
             .find(|mount| mount.id == identity.mount && mount.target == root.path)
             .ok_or("Current mounted view cannot be tied to the selected partition")?;
         let options = pathname_options(drive, mount, &root)?;
+        let subvolume = btrfs_subvolume(mount)?;
         let request_driver = if mount.filesystem.starts_with("fuse") {
             drive.filesystem.clone()
         } else {
@@ -49,6 +51,7 @@ impl MountView {
             device,
             filesystem: mount.filesystem.clone(),
             root: mount.root.clone(),
+            subvolume,
             request_driver,
             options,
         })
@@ -58,23 +61,32 @@ impl MountView {
         &self.request_driver
     }
 
-    pub(super) fn mount_options(&self) -> Vec<&'static str> {
-        self.options.clone()
+    pub(super) fn mount_options(&self) -> Vec<String> {
+        let mut options: Vec<_> = self
+            .options
+            .iter()
+            .map(|option| (*option).to_owned())
+            .collect();
+        if let Some(id) = self.subvolume {
+            options.push(format!("subvolid={id}"));
+        }
+        options
     }
 
     pub(super) fn confirm(&self, drive: &Drive, require_driver: bool) -> Result<()> {
         let actual = Self::observe(drive, self.device)?;
         if (require_driver && actual.filesystem != self.filesystem)
-            || (&actual.root, &actual.options) != (&self.root, &self.options)
+            || (&actual.root, actual.subvolume, &actual.options)
+                != (&self.root, self.subvolume, &self.options)
         {
             return Err(format!(
                 "Mounted view differs from the original. Expected {} at filesystem root {} with {:?}. Found {} at filesystem root {} with {:?}",
                 self.filesystem,
                 little_clip_core::path_address::display_path(&self.root),
-                self.options,
+                self.mount_options(),
                 actual.filesystem,
                 little_clip_core::path_address::display_path(&actual.root),
-                actual.options
+                actual.mount_options()
             ).into());
         }
         Ok(())
@@ -107,4 +119,21 @@ fn pathname_options(
         }
         _ => Ok(Vec::new()),
     }
+}
+
+fn btrfs_subvolume(mount: &crate::mounts::Mount) -> Result<Option<u64>> {
+    if mount.filesystem != "btrfs" {
+        return Ok(None);
+    }
+    // The kernel reports the ID of this mount's root, including when a
+    // different subvolume is the filesystem default. Forward only the ID.
+    let id = mount
+        .super_options
+        .split(|byte| *byte == b',')
+        .find_map(|option| option.strip_prefix(b"subvolid="))
+        .and_then(|value| std::str::from_utf8(value).ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|id| *id != 0)
+        .ok_or("Cannot identify the mounted Btrfs subvolume for restoration")?;
+    Ok(Some(id))
 }

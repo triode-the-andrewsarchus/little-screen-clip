@@ -297,9 +297,10 @@ initial population before a mounted partition can be ejected or imaged.
 It restores a previously mounted partition only when this job confirmed its unmount,
 including after cancellation or an imaging failure. Restoration remains owned work
 until the mount request returns, and checks the original device lifetime before
-requesting or accepting a restored mount. It requests the original driver and
-observed NTFS pathname options through UDisks and checks the resulting
-filesystem subtree, driver, pathname options and read-only state. If an
+requesting or accepting a restored mount. It requests the original driver,
+observed NTFS pathname options and the mounted Btrfs subvolume ID through
+UDisks. It checks the resulting driver, filesystem subtree, pathname options
+and read-only state. If an
 installed mount helper selects another driver or UDisks rejects an option,
 Jobs shows the restoration warning alongside the completed backup.
 [UDisks mount authority](https://storaged.org/udisks/docs/gdbus-org.freedesktop.UDisks2.Filesystem.html)

@@ -64,6 +64,15 @@ The test checks that sync leaves an existing named stream intact. The
 installed CachyOS 7.3.6 kernel rejects that mount option. The default
 profile accepts a literal colon filename on that kernel.
 
+For Btrfs source restoration, enable `--btrfs` in the runner and
+use `--guest-script scripts/drive_tools/vm_images.sh` with `--btrfs-source`
+after the runner's `--`. Select
+`service::tests::native_images::restore_view::native_btrfs_backup_restores_the_selected_subvolume`
+with `--exact --ignored --nocapture`. The guest creates a selected subvolume
+with a comma in its name and a different default subvolume. The test checks
+authorized imaging, read-only file collection and restoration of the selected
+writable tree.
+
 The output directory must be new. It retains the initramfs, exact QEMU command,
 console log and JSON result. A zero QEMU exit alone is insufficient: the guest must
 publish exactly one successful completion marker. Failed commands and deadlines
