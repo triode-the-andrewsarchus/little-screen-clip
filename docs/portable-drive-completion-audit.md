@@ -32,7 +32,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 4.4 | Complete | Review and execution validate access, tooling and the previous version. Native tests cover missing tooling, denied bucket access, invalid bases, destination history and sharing. A real quota limit or full filesystem imposed during a copy fails the job, retains current and permits retry. |
 | 4.5 | Complete | Newly installed files are read back through the retained descriptor. A changed byte in a copied or reflinked output stops publication. Native FAT32, exFAT and NTFS sources retain exact prior bytes and confirm 256 KiB of exclusive Btrfs allocation for a 4 KiB edit after retry. |
 | 4.6 | Partial | Explicit retention now protects open providers with cross-process directory leases and checks mounted catalogs beyond status pagination. Durable withdrawal/quarantine, paused recovery and unprivileged Btrfs fallback now pass targeted and native-image acceptance. Broader interruption and responsiveness matrices remain. |
-| 5.1 | Partial | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Real USB removal and return during copying now pass on FAT32/exFAT/NTFS3. The desktop acceptance verifies password dismissal and approval through the installed systemd user service. Earlier preparation-stage hotplug races remain. |
+| 5.1 | Partial | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Real USB removal and return during copying now pass on FAT32/exFAT/NTFS3. The desktop acceptance verifies password dismissal and approval through the installed systemd user service. Native unplug and reinsert now preserve the returned mount before request preparation, after command preparation, after unmount, and before image-read authorization. Removal while UDisks itself awaits authorization after resolving the selector remains unverified. |
 | 5.2 | Complete | Real UDisks/PolicyKit tests prove authorized image reads, unprivileged denial and busy-device refusal on FAT32/exFAT/NTFS partitions. The installed systemd user service now also passes desktop approval and dismissal with the KDE PolicyKit agent registered for the logind Wayland session. Dismissal restores the mount without publishing, and approval publishes a verified image. |
 | 5.3 | Complete | Exact authorized-device/image hashes, partition sizes, durable publication and checksummed source manifests pass on real FAT32/exFAT/NTFS GPT partitions. Manifests retain typed partition number/start/byte offset/logical sector size/type/label/flags and immediate containing-table type/identifier; unknown fields remain unknown. Native tests assert actual GPT layout and exact manifest retention. See the partition-layout checkpoint and its guest report. |
 | 5.4 | Partial | Real Btrfs image delta and exact nonzero sectors pass; real non-Btrfs partition images now pass on FAT32/exFAT/NTFS with exact source SHA-256 and retained earlier images. Removal during copying preserves the current image, its manifest and the current reference on FAT32/exFAT/NTFS3. Mount-option, verification-phase and Btrfs interruption matrices remain. |
@@ -7773,3 +7773,45 @@ Use `scripts/portable_drive_vm.py --systemd` with
 debug build directory, English Tesseract data directory and appearance
 as guest arguments. Reports, prompts, authentication traces and cgroup
 proof are under `.fitness/evidence/nov28-systemd-drive-authority/`.
+
+
+## USB removal at the partition-image preparation boundaries
+
+The original native fixture paused immediately before invoking the
+unmount authority. After USB removal and return, the kernel reused
+`/dev/sda1` and the legacy mount ID. UDisks unmounted the returned
+filesystem using the reused device name. The later device check
+prevented image publication, but the returned mount had already been
+lost. The failing guest log is under
+`.fitness/evidence/nov28-image-preparation-hotplug/lifetime-vfat-before_unmount/`.
+
+Commit `4b13a46b` chooses the admitted disk sequence's udev link for the
+filesystem authority request when one is available. It also refreshes
+the device and expected mount immediately before constructing the
+request. Once a request uses a disk-sequence link, a later disappearance
+of that link leaves the same selector in the request. Compatibility
+with older udev installations without those links uses the fresh
+inventory check and the observed device path.
+[udev disk-sequence paths](https://github.com/systemd/systemd/blob/main/src/shared/dissect-image.c)
+[UDisks device selection](https://github.com/storaged-project/udisks/blob/master/tools/udisksctl.c#L2803)
+
+The disposable USB guest removes and reinserts the same media at four
+points. It pauses before the native unmount authority, after building
+the unmount command but before UDisks lookup, after an actual successful
+unmount, and before exclusive image-read authorization. Each point
+passed with FAT32, exFAT, and NTFS3. All twelve runs reused
+`/dev/sda1`, reported a different disk sequence, and preserved the
+returned mount's non-reused ID. The interrupted operation copied zero
+bytes, published no image, and left no staged image. A restart retained
+its failure message. A new backup request produced a byte-matching image
+of the returned partition.
+
+The native authority and temporary read-only file-collection regressions
+passed for all three filesystems. The preparation matrix is under
+`.fitness/evidence/nov28-image-preparation-hotplug/`.
+
+The installed-user-service desktop regression passed approval and
+dismissal with the rebuilt daemon. All 322 enabled drive backend tests,
+the workspace all-targets check, formatting and scoped Clippy passed.
+Normalized architecture reports retain 4,482 clone groups and 145
+dependency cycles with the same memberships.
