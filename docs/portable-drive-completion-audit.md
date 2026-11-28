@@ -10,12 +10,12 @@ The numbered table remains the requirement ledger. The next checks for its open
 rows are these observed gaps, with their implementation or test scope kept
 explicit:
 
-- **Coordinator and mutation admission (1.5/1.6/4.1):** finish the remaining root-admission and managed-view/image-lifetime review. Native cold case-fold and bind aliases now reject recursive enrollment before destination creation.
+- **Coordinator and mutation admission (1.5/1.6):** finish the remaining root-admission and managed-view/image-lifetime review. Native cold case-fold and bind aliases now reject recursive enrollment before destination creation.
 - **RAM fault/scale acceptance (7.1/7.6):** the live-helper-loss and recovery check now passes; finish the remaining unconfirmed-effect and combined pressure/measurement reports, distinguishing acknowledged content from uncertain effects.
 - **Backup acceptance:** the read-only collection desktop flow now passes with actual PAM dismissal/approval in dark and light appearances. File-backup admission and collection requirements 4.1/4.3 and image-provider requirement 5.6 are complete; cross-cutting mutation/lifetime and final delivery checks remain under their own rows.
-- **No-index consumers (6.2/6.3):** finish end-to-end exclusion checks through filesystem aliases. Offline/remount redaction (6.4) now passes native and dark/light desktop acceptance. Device-only rules have retained, conditional review/removal and explicit publication status. The independently reproduced cold NTFS3 nocase failure needs an explicit disposition.
+- **No-index consumers (6.2/6.3):** finish end-to-end exclusion checks through filesystem aliases. Offline/remount redaction (6.4) now passes native and dark/light desktop acceptance. Device-only rules have retained, conditional review/removal and explicit publication status. The cold NTFS3 nocase failure retains its explicit failed compatibility disposition; safe cold-mode coverage is not claimed.
 - **Catalog providers (6.7/6.8):** finish the remaining uncertainty/precision and provider-transition review against the held-descriptor and no-self-recursion requirements.
-- **Delivery acceptance (7.1–7.7):** finish the remaining private-compositor interruption flows, required scale reports and current workspace tests; recheck lints after the remaining changes. The isolated policy-publication probe failure recorded below remains unexplained despite successful reruns.
+- **Delivery acceptance (7.1–7.7):** finish the current dark full-workflow acceptance rerun, required scale reports and current workspace tests; recheck lints after the remaining changes. The isolated policy-publication probe failure recorded below remains unexplained despite successful reruns.
 
 | Plan item | Audit status | Current evidence / remaining work |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ explicit:
 | 7.2 | Partial | Daemon/reconnect/restart fixtures pass. Real filesystem event loss recovers union, conflicts, default restoration and later nested edits with no file-manager process. Same-path remounts with identical drive records and recovery from injected inventory read errors now trigger fresh automatic union on FAT32/exFAT/NTFS3, even without file notifications. Broader interruption state tests remain. |
 | 7.3 | Partial | Commit `6b876b69` supplies a disposable KVM guest. Real FAT32/exFAT/NTFS format/write/unmount/remount probes pass without host mount privileges or attached media; failed-command and timeout probes are rejected. Eight application tests per filesystem now pass: union/conflicts, deletion policy, versioned file backups/manifests/timestamps, catalog exclusion versus full backup/sync inclusion, case/name handling, and applicable NTFS-stream/FAT32-size checks. The filesystem matrix uses whole-volume loop files with filesystem-UUID fallback; partitioned-device image/flush lifecycles also pass on FAT32/exFAT/NTFS. Native RAM writeback additionally covers full and kernel-read-only sources on all three formats. The owned USB fixture also verifies actual mid-write transport removal/replug, native I/O failure, offline RAM/export/restart and staging recovery on all three kernel drivers. The 7.3.6 kernel ntfs driver also passes native writeback, sync, crash recovery, filename and catalog checks. Remaining mount-option and interruption cases remain. |
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Owned USB removal and return during an authorized image copy pass on FAT32/exFAT/NTFS3. Real FUSE checks also cover stalled-provider admission, metadata responsiveness, an independent provider read and completed requests after resumption. Other interruption boundaries and capability-failure matrices remain. |
-| 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs verify catalog redaction, filesystem-UUID identity across restart, RAM-copy admission limits, offline browsing and writeback after abrupt daemon restart, and live file and partition-image backup progress and cancellation in Jobs followed by a verified retry. The image scenario also covers a remount warning when UDisks chooses a different exFAT driver. Other interrupted UI flows remain. |
+| 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs verify catalog redaction, filesystem-UUID identity across restart, RAM-copy admission limits, offline browsing and writeback after abrupt daemon restart, and live file and partition-image backup progress and cancellation in Jobs followed by a verified retry. The image scenario also covers a remount warning when UDisks chooses a different exFAT driver. The current full light run passes 56 observations. Dark full acceptance is being rerun after correcting viewport/OCR checks for offscreen files and selected sidebar labels; see the full-workflow checkpoint. |
 | 7.6 | Partial | Million-file, delta, sparse-active-backup, bounded guest memory and tmpfs byte/inode exhaustion, and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Simultaneous copy requests respect reservations across separate tmpfs filesystems and their bind aliases. Live RAM helper loss after acknowledged writes now passes on both installed kernels, including independent sync, offline recovery/export and reconnect conflicts. Unconfirmed-effect checks and combined pressure/scale reporting remain. |
 | 7.7 | Partial | The required root cargo fmt --check passes on the current tree. The earlier --all invocation additionally included vendored dependencies. Changed Rust files also pass scoped formatting. With the bundled video helper configured, all 4,044 workspace unit and integration tests passed across 36 targets and 231 were ignored. A separate run passed all 20 doctests. The current full workspace now passes strict all-target Clippy with -D warnings and no command-line lint allowance. The file-manager-specific check also remains green. Current changes introduce no clone groups or dependency cycles. Final verification follows the remaining feature work. |
 
@@ -9477,3 +9477,54 @@ claimed fixed or tested safe by these default-NTFS3 results.
 Row **2.6 is Complete**. This documentation/evidence reconciliation introduces
 no Rust behavior change. The ledger is now **34 Complete / 13 Partial**; the
 other policy, lifetime and delivery requirements remain open.
+
+
+## Full desktop workflow in the owned guest
+
+The existing private desktop wrapper now selects the complete portable-drive
+scenario as `workflow`. The UI fixture uses owned directories and real FUSE;
+separate native matrices prove filesystem behavior and UDisks authorization.
+The wrapper supplies a verified 512 MiB tmpfs and the existing packaged fuse2fs
+helper to its isolated cached build. The original run stopped at the disabled
+RAM action because that build profile had no sibling drive-tools bundle. The
+directory fixture explicitly sets ram_min_available to zero: the earlier
+available-memory explanation was premature, and no production threshold was
+changed. Correct guest setup then completed RAM creation and online writeback.
+
+One shared artifact-export loop now retains all original-size screenshots and
+terminal logs while omitting upscaled OCR intermediates. The scenario also saves
+its actual daemon status before teardown, including on failure, and exports
+cleanup errors rather than losing them with the guest. Shell syntax, Python
+compilation and diff whitespace checks pass.
+
+The full light run at
+`.fitness/evidence/nov28-full-drive-desktop-ready/light-observations/vfat-light/`
+passes all 56 observations and has no cleanup error. It checks RAM writeback,
+union enrollment, lazy/cancellable backup review and verified collection,
+independent catalog/index exclusions, RAM browsing after removal, read-only
+catalog access through the backup, excluded-boundary navigation, both conflict
+variants on both sides after reconnect, and the conflict notification/Jobs view.
+The test verifies actual file bytes and catalog SQLite rows as well as rendered
+controls. The guest exited normally without timing out.
+
+The dark runs exposed capture assumptions: expanded previews can put readme.txt
+below the viewport, and full-window OCR can skip dark text on a selected cyan
+sidebar card. The retained screenshots show successful RAM navigation and both
+visible labels after scrolling. A focused crop of that same screenshot reads the
+actual `(offline)` label. The helper now uses the existing bounded scroll tool
+and a focused sidebar capture. Catalog boundary and readable-file assertions
+also use separate visible portions, preserving every original assertion rather
+than requiring three expanded rows to fit at once. A fresh dark run under
+`nov28-full-drive-desktop-dark-visible-final/` is active; **7.5 remains Partial**
+until its terminal result is inspected. Earlier failed reports remain retained.
+
+The complete current workspace passes locked/offline strict all-target Clippy
+with `-D warnings`, without an allowance (26.71 seconds), recorded in
+`nov28-notice-menu-workspace-clippy.log`. This is a new workspace lint result,
+not a new workspace test result. Final architecture comparison against
+`nov28-before-notice-menu-retention` adds 93 NLOC and one test function, with
+unchanged clone groups, average/maximum CCN and dependency-cycle count. Raw
+modified-file clone and reordered-cycle warnings refer to unchanged baseline
+fragments already reviewed above. Both local main and freshly fetched
+origin/main remain 81c8bef6, included in the feature branch. Stashes are untouched.
+The ledger remains **34 Complete / 13 Partial**.

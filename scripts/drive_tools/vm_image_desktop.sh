@@ -26,9 +26,17 @@ if [ "${1:-}" = --run-case ]; then
         selected=vfat
         scenario=--catalog-redaction-only
     fi
+    if [ "$selected" = workflow ]; then
+        selected=vfat
+        scenario=
+    fi
     if [ -n "$selected" ] && [ "$selected" != "$filesystem" ]; then
         echo "GUEST_IMAGE_DESKTOP_SKIPPED=$filesystem"
         exit 0
+    fi
+    if [ -z "$scenario" ]; then
+        mount -t tmpfs -o size=512m,mode=1777 owned-desktop-ram /tmp
+        export LITTLE_CLIP_RAM_FS_HELPER="$PWD/target/debug/drive-tools/fuse2fs"
     fi
     output="/work/ui-$filesystem"
     evidence="/work/image-evidence/$filesystem-$appearance"
@@ -45,26 +53,23 @@ if [ "${1:-}" = --run-case ]; then
 
         fi
     fi
-    set -- /usr/bin/python3 -u scripts/portable_drive_acceptance.py "$scenario" \
+    set -- /usr/bin/python3 -u scripts/portable_drive_acceptance.py \
         --appearance "$appearance" --output-dir "$output" \
         --drive-build-dir "$build" --binary "$build/clip-file-manager"
+    if [ -n "$scenario" ]; then set -- "$@" "$scenario"; fi
     if [ "$scenario" = --image-authorization-only ] || [ "$scenario" = --read-only-backup-only ]; then
         set -- /usr/bin/setpriv --reuid=1337 --regid=1337 --clear-groups "$@"
     fi
     echo "GUEST_IMAGE_DESKTOP_START=$filesystem:$appearance:$scenario"
     "$@" || result=$?
-    for log in report.json files.log drive-fixture.log; do
+    for log in report.json files.log drive-fixture.log drive-status.json drive-cleanup-error.txt; do
         if [ -f "$output/$log" ]; then
             cp "$output/$log" "$evidence/"
         fi
     done
-    for shot in review progress cancelled retried; do
-        if [ -f "$output/live-image-$shot.png" ]; then
-            cp "$output/live-image-$shot.png" "$evidence/"
-        fi
-    done
-    for shot in "$output"/catalog-*.png "$output"/read-only-*.png "$output"/read-only-*-terminal.log "$output"/image-auth-*.png "$output"/image-auth-*-terminal.log "$output"/failure-state.png; do
-        if [ -f "$shot" ]; then cp "$shot" "$evidence/"; fi
+    for artifact in "$output"/*.png "$output"/*-terminal.log; do
+        case "$artifact" in *-ocr.png) continue ;; esac
+        if [ -f "$artifact" ]; then cp "$artifact" "$evidence/"; fi
     done
     if [ "$scenario" = --image-authorization-only ] || [ "$scenario" = --read-only-backup-only ]; then
         cp /work/auth-helper.log /work/authority/polkit.log "$evidence/"
@@ -75,7 +80,7 @@ fi
 # Arguments: debug build directory, English tessdata directory, appearance, optional filesystem.
 test "$#" -eq 3 || test "$#" -eq 4
 case "${4:-}" in
-    ""|vfat|exfat|ntfs3|authorization|read-only|catalog-redaction) ;;
+    ""|vfat|exfat|ntfs3|authorization|read-only|catalog-redaction|workflow) ;;
     *) exit 2 ;;
 esac
 # The VM runner exposes its caller-owned evidence file as a virtio disk.

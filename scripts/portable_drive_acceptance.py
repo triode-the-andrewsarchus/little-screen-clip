@@ -136,6 +136,8 @@ def assert_address(session, shot, expected):
 
 
 def browse_offline_ram(session, ram_path):
+    # Full-window OCR can skip dark text on the selected cyan sidebar card.
+    session.ocr_regions = [('drive-ram-sidebar-ocr.png', (105, 360, 330, 535))] + getattr(session, 'ocr_regions', [])
     session.observe('ram-mounts', ['Mounts'])
     x, y = session.word('ram-mounts', 'Mounts', tree=True)
     # Opening the drive menu can scroll the RAM row off the top of Mounts.
@@ -144,7 +146,8 @@ def browse_offline_ram(session, ram_path):
     x, y = (session.word('ram-after-removal', 'RAM:', tree=True, required=False)
             or session.word('ram-after-removal', 'RAM', tree=True))
     session.click(x + 8, y)
-    session.observe('ram-browsed-after-removal', ['readme.txt', '(offline)'])
+    session.scroll_to_visible('ram-browsed-after-removal', ['readme.txt', '(offline)'],
+                              attempts=8, position=(1050, 400))
     assert_address(session, 'ram-browsed-after-removal', ram_path)
 
 
@@ -817,7 +820,12 @@ def exercise_ram_pending(session, root, *, restart=None):
 
 def exercise(session, root):
     env = session.env
-    session.ocr_regions = [('drive-confirm-ocr.png', (105, 270, 225, 325)), ('drive-dialog-buttons-ocr.png', (105, 230, 305, 380)), ('drive-catalog-menu-ocr.png', (305, 670, 475, 770))]
+    session.ocr_regions = [
+        ('drive-confirm-ocr.png', (105, 270, 225, 325)),
+        ('drive-dialog-buttons-ocr.png', (105, 230, 305, 380)),
+        ('drive-catalog-menu-ocr.png', (305, 670, 475, 770)),
+        ('drive-status-ocr.png', (100, 440, 1184, 535)),
+    ]
     portable, local, backups = root / 'portable', root / 'local', root / 'backups'
     try:
         initial = session.observe('initial', ['Portable test drive', 'portable', 'local'])
@@ -888,11 +896,17 @@ def exercise(session, root):
         mount = Path(catalog['mount'])
         assert (mount / 'readme.txt').read_text() == 'online RAM edit\n'
         session.address(mount)
-        session.observe('offline-catalog', ['readme.txt', 'many', 'Catalog', 'Not catalogued'])
+        # Expanded previews can put these entries in different visible portions.
+        session.observe('offline-catalog', ['many', 'Catalog', 'Not catalogued'])
+        session.scroll_to_visible('offline-catalog-readable-file', ['readme.txt'],
+                                  attempts=8, position=(1050, 400))
         session.address(mount / 'many')
         session.observe('excluded-catalog-folder', ['Cannot open', 'Not catalogued', 'excluded from the saved catalog'])
         session.address(mount)
-        session.observe('catalog-after-excluded-navigation', ['readme.txt', 'many', 'Not catalogued'])
+        session.scroll_to_visible('catalog-after-excluded-navigation', ['many', 'Not catalogued'],
+                                  step=-150, attempts=8, position=(1050, 400))
+        session.scroll_to_visible('catalog-after-excluded-readable-file', ['readme.txt'],
+                                  attempts=8, position=(1050, 400))
 
         (root / 'removed-portable/readme.txt').write_text('offline portable edit\n')
         (root / 'removed-portable').rename(portable)
@@ -912,6 +926,7 @@ def exercise(session, root):
     finally:
         try:
             snapshot = status(env)
+            (session.output / 'drive-status.json').write_text(json.dumps(snapshot, indent=2))
             for item in snapshot['catalogs']:
                 if item['mount']:
                     completed(env, request(env, {'UnmountCatalog': {'catalog': item['id']}}))
