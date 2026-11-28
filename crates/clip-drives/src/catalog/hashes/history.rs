@@ -1,5 +1,6 @@
 //! Bounded, current-first discovery of completed file-backup fingerprints.
 use super::*;
+use crate::catalog::backup_history::BackupHistory;
 
 impl Reuse<'_> {
     fn candidate(
@@ -78,38 +79,18 @@ impl Reuse<'_> {
         bytes: &mut u64,
         missing: &mut Option<u64>,
     ) -> Result<()> {
-        // The kind-only index carries rowid order: no history-sized sort or
-        // unrelated operation records before the first bounded row is delivered.
-        let Ok(mut query) = state.0.prepare("SELECT CASE WHEN length(id)<=128 THEN id END, CASE WHEN length(CAST(json AS BLOB))<=65536 THEN json END FROM entities INDEXED BY entity_kind WHERE kind='backup' ORDER BY rowid DESC") else {
-            // Standalone callers may still open pre-index state without daemon
-            // startup migration. Retain the current-manifest result in that case.
-            return Ok(());
-        };
-        let mut rows = query.query_map([], |row| {
-            Ok((
-                row.get::<_, Option<String>>(0)?,
-                row.get::<_, Option<String>>(1)?,
-            ))
-        })?;
+        let mut history = BackupHistory::new(state, &drive.id, &drive.evidence);
         while !self.remaining().is_zero() && *bytes > 0 && *missing != Some(0) {
             cancelled(self.cancel)?;
-            let Some(row) = rows.next() else {
+            let Some(versions) = history.next_page()? else {
                 break;
             };
-            let (Some(id), Some(json)) = row? else {
-                continue;
-            };
-            if current == Some(id.as_str()) {
-                continue;
-            }
-            if let Ok(version) = serde_json::from_str::<Backup>(&json)
-                && version.id == id
-            {
-                self.candidate(&version, drive, bytes, missing)?;
+            for version in versions {
+                if current != Some(version.id.as_str()) {
+                    self.candidate(&version, drive, bytes, missing)?;
+                }
             }
         }
-        drop(rows);
-        drop(query);
         Ok(())
     }
 }

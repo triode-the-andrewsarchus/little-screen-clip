@@ -21,6 +21,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
+mod backup_history;
 mod capture_details;
 mod hashes;
 mod providers;

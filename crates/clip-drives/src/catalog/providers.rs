@@ -1,7 +1,8 @@
 //! Bind candidate contents to the captured revision and completed backup owner.
+use super::backup_history::BackupHistory;
 use super::*;
 use crate::discovery;
-use std::{os::unix::fs::MetadataExt, time::Instant};
+use std::{ops::ControlFlow, os::unix::fs::MetadataExt, time::Instant};
 
 pub(super) enum ProviderIdentity {
     Original,
@@ -99,63 +100,47 @@ impl ProviderResolver {
             .collect()
     }
 
-    fn provider_candidates(&self) -> Result<Vec<(PathBuf, ProviderIdentity)>> {
-        let state_db = Store::existing(&self.state.join("drives.sqlite"), true)?;
-        let mut providers = self.original_providers();
-        let mut offset = 0;
-        loop {
-            let versions: Vec<Backup> = state_db.list("backup", offset, 128)?;
-            if versions.is_empty() {
-                break;
-            }
-            for version in versions {
-                if version.drive != self.catalog.drive || version.evidence != self.catalog.evidence
-                {
-                    continue;
-                }
-                let provider = match version.kind {
-                    crate::BackupKind::Files => version
-                        .identity
-                        .is_some()
-                        .then(|| (version.path.clone(), ProviderIdentity::Files(version))),
-                    crate::BackupKind::Image => version.mount.clone().and_then(|mount| {
-                        backup::ImageMount::load(&state_db, &version)
-                            .ok()
-                            .flatten()
-                            .map(|observed| (mount, ProviderIdentity::Image(observed)))
-                    }),
-                };
-                providers.extend(provider);
-            }
-            offset += 128;
-            if providers.len() >= 128 {
-                break;
-            }
-        }
-        Ok(providers)
+    fn history<'a>(&'a self, state: &'a Store) -> BackupHistory<'a> {
+        BackupHistory::new(state, &self.catalog.drive, &self.catalog.evidence)
     }
+
     pub(super) fn resolve(&self, entry: &Entry) -> Result<OpenFile> {
-        let providers = self.provider_candidates()?;
-        let original_entry = self.original_entry(entry, &providers);
+        let state = Store::existing(&self.state.join("drives.sqlite"), true)?;
         let mut image_entry = None;
         let mut stale = false;
-        for (path, identity) in &providers {
-            let Ok(root) = self.open_root(path) else {
-                continue;
-            };
-            let expected = if matches!(identity, ProviderIdentity::Original) {
-                original_entry.as_ref().unwrap_or(entry)
-            } else {
-                entry
-            };
+        let mut attempt = |path: &Path, identity: ProviderIdentity, expected: &Entry| {
+            let root = self.open_root(path).ok()?;
             match identity.open(root, self, expected, || {
                 image_entry
-                    .get_or_insert_with(|| self.image_entry(entry, &providers))
+                    .get_or_insert_with(|| self.image_entry(&state, entry))
                     .clone()
             }) {
-                Ok(Some(open)) => return Ok(open),
-                Ok(None) => {}
-                Err(_) => stale = true,
+                Ok(open) => open,
+                Err(_) => {
+                    stale = true;
+                    None
+                }
+            }
+        };
+
+        let originals = self.original_providers();
+        if !originals.is_empty() {
+            let proof = self.original_entry(&state, entry);
+            let expected = proof.as_ref().unwrap_or(entry);
+            for (path, owner) in originals {
+                if let Some(open) = attempt(&path, owner, expected) {
+                    return Ok(open);
+                }
+            }
+        }
+        let mut history = self.history(&state);
+        while let Some(versions) = history.next_page()? {
+            for version in versions {
+                if let Some((path, owner)) = backup_provider(&state, version)
+                    && let Some(open) = attempt(&path, owner, entry)
+                {
+                    return Ok(open);
+                }
             }
         }
         Err(if stale {
@@ -186,11 +171,7 @@ impl ProviderResolver {
             && rustix::fs::fstatfs(file)?.f_type as u32 == 0x65735546)
     }
 
-    pub(super) fn image_entry(
-        &self,
-        entry: &Entry,
-        providers: &[(PathBuf, ProviderIdentity)],
-    ) -> Option<Entry> {
+    fn image_entry(&self, state: &Store, entry: &Entry) -> Option<Entry> {
         let limits = self
             .catalog
             .limits
@@ -198,43 +179,54 @@ impl ProviderResolver {
         let mut bytes = limits.bytes;
         let timeout = Duration::from_secs(limits.timeout_seconds);
         let start = Instant::now();
-        for (_, owner) in providers {
+        self.file_backup_evidence(state, |version| {
             let remaining = timeout.saturating_sub(start.elapsed());
             if remaining.is_zero() || bytes == 0 {
-                break;
+                return ControlFlow::Break(None);
             }
-            if let ProviderIdentity::Files(version) = owner
-                && let Ok(proven) = self.manifest_entry(version, entry, &mut bytes, remaining)
-            {
-                return Some(proven);
+            match self.manifest_entry(version, entry, &mut bytes, remaining) {
+                Ok(proven) => ControlFlow::Break(Some(proven)),
+                Err(_) => ControlFlow::Continue(()),
             }
-        }
-        None
+        })
     }
 
-    pub(super) fn original_entry(
-        &self,
-        entry: &Entry,
-        providers: &[(PathBuf, ProviderIdentity)],
-    ) -> Option<Entry> {
-        if entry.hash.is_some()
-            || !providers
-                .iter()
-                .any(|(_, owner)| matches!(owner, ProviderIdentity::Original))
-        {
+    fn original_entry(&self, state: &Store, entry: &Entry) -> Option<Entry> {
+        if entry.hash.is_some() {
             return None;
         }
-        // Reuse the same bounded candidates and verified manifest mechanism as
-        // file providers. Coarse source metadata can hide a same-size rewrite.
-        providers.iter().find_map(|(path, owner)| match owner {
-            ProviderIdentity::Files(version) => {
-                let root = self.open_root(path).ok()?;
+        // Coarse source metadata can hide a same-size rewrite.
+        self.file_backup_evidence(state, |version| {
+            let proof = (|| {
+                let root = self.open_root(&version.path).ok()?;
                 let expected = self.backup_entry(version, entry).ok()?;
                 root.validate().ok()?;
                 Some(expected)
+            })();
+            match proof {
+                Some(proven) => ControlFlow::Break(Some(proven)),
+                None => ControlFlow::Continue(()),
             }
-            _ => None,
         })
+    }
+
+    fn file_backup_evidence(
+        &self,
+        state: &Store,
+        mut check: impl FnMut(&Backup) -> ControlFlow<Option<Entry>>,
+    ) -> Option<Entry> {
+        let mut history = self.history(state);
+        while let Some(versions) = history.next_page().ok()? {
+            for version in versions {
+                if version.kind == crate::BackupKind::Files
+                    && version.identity.is_some()
+                    && let ControlFlow::Break(proof) = check(&version)
+                {
+                    return proof;
+                }
+            }
+        }
+        None
     }
 
     fn validate_original(&self, open: &OpenFile, entry: &Entry) -> Result<()> {
@@ -317,5 +309,19 @@ impl ProviderResolver {
             return Err("Backup belongs to a different captured root".into());
         }
         Ok(())
+    }
+}
+
+fn backup_provider(state: &Store, version: Backup) -> Option<(PathBuf, ProviderIdentity)> {
+    match version.kind {
+        crate::BackupKind::Files => version
+            .identity
+            .is_some()
+            .then(|| (version.path.clone(), ProviderIdentity::Files(version))),
+        crate::BackupKind::Image => {
+            let mount = version.mount.clone()?;
+            let observed = backup::ImageMount::load(state, &version).ok()??;
+            Some((mount, ProviderIdentity::Image(observed)))
+        }
     }
 }

@@ -99,6 +99,45 @@ fn check_backup_tampering(fixture: &Fixture, name: &Path) {
     );
 }
 
+fn long_provider_history(fixture: &Fixture, version: &Backup) {
+    for index in 0..160 {
+        let mut unavailable = version.clone();
+        unavailable.id = format!("unavailable-{index:03}");
+        unavailable.path = fixture.temp.path().join(&unavailable.id);
+        fixture
+            .db
+            .put("backup", &unavailable.id, &unavailable)
+            .unwrap();
+    }
+}
+
+#[test]
+fn older_matching_provider_remains_available_beyond_the_first_history_page() {
+    let fixture = fixture();
+    let (view, entry) = fixture.captured_file(Path::new("file.txt"));
+    let good = fixture.backup().unwrap();
+    long_provider_history(&fixture, &good);
+    let open = view.resolve(&entry).unwrap();
+    assert_eq!(open.root.path, good.path);
+    fixture.db.put("backup", "malformed-record", &()).unwrap();
+    let open = view.resolve(&entry).unwrap();
+    assert_eq!(open.root.path, good.path);
+}
+
+#[test]
+#[ignore = "requires /dev/fuse and a built catalog helper"]
+fn older_matching_provider_opens_through_fuse_after_newer_versions_are_unavailable() {
+    let fixture = fixture();
+    let catalog = fixture.capture(&DriveConfig::default()).unwrap();
+    let good = fixture.backup().unwrap();
+    long_provider_history(&fixture, &good);
+    let process = CatalogProcess::start(&fixture, &catalog);
+    assert_eq!(
+        fs::read(process.mount.join("file.txt")).unwrap(),
+        b"catalog payload"
+    );
+}
+
 #[test]
 fn later_backup_cannot_substitute_a_different_source_revision_with_matching_mtime() {
     let fixture = fixture();
