@@ -3094,6 +3094,13 @@ mod tests {
             b"still in RAM"
         );
         use std::io::Write;
+        let awaiting_review: Vec<_> = status(&service)
+            .conflicts
+            .into_iter()
+            .filter(|conflict| conflict.pair == ram.id)
+            .collect();
+        assert_eq!(awaiting_review.len(), 1);
+        assert!(awaiting_review[0].complete && !awaiting_review[0].resolved);
         let mut held = File::create(ram.path.join("daemon-held-open")).unwrap();
         held.write_all(b"accepted before graceful shutdown")
             .unwrap();
@@ -3119,6 +3126,27 @@ mod tests {
             fs::read(ram.path.join("daemon-held-open")).unwrap(),
             b"accepted before graceful shutdown"
         );
+        let restored: Vec<_> = status(&service)
+            .conflicts
+            .into_iter()
+            .filter(|conflict| conflict.pair == ram.id)
+            .collect();
+        // No file-manager process has existed: a future client receives the
+        // same complete, unresolved record, including raw paths and provenance.
+        assert_eq!(
+            serde_json::to_value(&restored).unwrap(),
+            serde_json::to_value(&awaiting_review).unwrap()
+        );
+        for root in [&source, &ram.path] {
+            assert_eq!(
+                fs::read(root.join(&restored[0].portable)).unwrap(),
+                b"portable offline"
+            );
+            assert_eq!(
+                fs::read(root.join(&restored[0].local)).unwrap(),
+                b"RAM offline"
+            );
+        }
         drop(held);
         discard_ram(&service, &ram);
         service.shutdown().unwrap();
