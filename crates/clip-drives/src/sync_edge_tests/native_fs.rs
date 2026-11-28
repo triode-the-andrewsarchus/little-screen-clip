@@ -1062,12 +1062,13 @@ fn native_catalog_exclusion_keeps_backup_and_sync_inclusion() {
     assert_eq!(facts.filesystem.as_deref(), Some(drive.filesystem.as_str()));
     assert_eq!(
         facts.mtime_resolution_ns,
-        Some(match drive.filesystem.as_str() {
-            "vfat" => 2_000_000_000,
-            "exfat" => 10_000_000,
-            "ntfs3" => 100,
+        match drive.filesystem.as_str() {
+            "vfat" => Some(2_000_000_000),
+            "exfat" => Some(10_000_000),
+            "ntfs3" => Some(100),
+            "fuseblk" => None,
             other => panic!("unexpected native source {other}"),
-        })
+        }
     );
     assert!(facts.directory.listing_complete);
     assert!(!facts.directory.subtree_complete);
@@ -1267,7 +1268,28 @@ fn native_unsupported_names_preserve_literal_names_or_report_failure() {
 #[ignore = "requires the isolated removable-filesystem guest"]
 fn native_ntfs_stream_addresses_cannot_modify_a_base_file() {
     let (_native, fixture, drive) = fixture();
-    if drive.filesystem != "ntfs3" {
+    if drive.filesystem == "fuseblk"
+        && std::env::var("LITTLE_CLIP_DRIVE_TEST_NTFS3G_PROFILE").as_deref() == Ok("default")
+    {
+        let literal = Path::new("ordinary:colon.txt");
+        fs::write(fixture.b.join(literal), b"literal file bytes").unwrap();
+        fixture.run().unwrap();
+        assert_eq!(
+            fs::read(fixture.a.join(literal)).unwrap(),
+            b"literal file bytes"
+        );
+        assert_eq!(
+            fs::read_dir(&fixture.a)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name(),
+            literal.as_os_str()
+        );
+        return;
+    }
+    if !matches!(drive.filesystem.as_str(), "ntfs3" | "fuseblk") {
         return;
     }
     fs::write(fixture.a.join("base.txt"), b"base original").unwrap();
@@ -1280,6 +1302,15 @@ fn native_ntfs_stream_addresses_cannot_modify_a_base_file() {
             .is_err()
     );
     assert!(!fixture.a.join("folder").exists());
+    let local = fixture.b.join("base.txt:stream");
+    fs::write(&local, b"local file with colon").unwrap();
+    let error = fixture
+        .run()
+        .err()
+        .expect("NTFS stream address was admitted");
+    assert!(error.to_string().contains("NTFS alternate-stream"));
+    assert_eq!(fs::read(local).unwrap(), b"local file with colon");
+    assert_eq!(fs::read_dir(&fixture.a).unwrap().count(), 1);
     assert_eq!(
         fs::read(fixture.a.join("base.txt")).unwrap(),
         b"base original"

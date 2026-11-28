@@ -261,10 +261,7 @@ impl Root {
             .into_iter()
             .find(|mount| mount.id == self.identity.mount)
             .ok_or("Cannot establish filesystem name semantics; data retained")?;
-        // NTFS3 treats ':' as alternate-stream syntax. A staging rename can
-        // otherwise report success while installing only the basename prefix.
-        // Select semantics from the pinned mount, not a label or pathname hint.
-        if stream && matches!(mount.filesystem.as_str(), "ntfs3" | "ntfs3_64") {
+        if stream && self.ntfs_stream_paths(&mount.filesystem)? {
             return Err(format!(
                 "NTFS alternate-stream syntax is not an ordinary path: {}. Rename this item before synchronizing",
                 little_clip_core::path_address::display_path(relative)
@@ -277,6 +274,30 @@ impl Root {
             ).into());
         }
         Ok(())
+    }
+    fn ntfs_stream_paths(&self, filesystem: &str) -> Result<bool> {
+        if matches!(filesystem, "ntfs3" | "ntfs3_64") {
+            return Ok(true);
+        }
+        if !matches!(filesystem, "fuseblk" | "fuse.ntfs-3g") && !filesystem.starts_with("fuseblk.")
+        {
+            return Ok(false);
+        }
+        let pinned = anchor(&self.file);
+        // The ntfs-3g Windows interface exposes the attribute even with zero
+        // streams. The NTFS attribute word confirms the driver exposes this
+        // interface's metadata when the stream-list query is unsupported.
+        match rustix::fs::getxattr_query(&pinned, "ntfs.streams.list") {
+            Ok(_) => Ok(true),
+            Err(rustix::io::Errno::OPNOTSUPP)
+                if rustix::fs::getxattr_query(&pinned, "system.ntfs_attrib") == Ok(4) =>
+            {
+                Ok(false)
+            }
+            _ => Err(
+                "Cannot verify colon filename semantics on this FUSE mount; data retained".into(),
+            ),
+        }
     }
     pub fn directory(&self, relative: &Path, create: bool) -> Result<File> {
         if !valid_relative(relative) {

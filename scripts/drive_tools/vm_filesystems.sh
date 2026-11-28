@@ -11,8 +11,29 @@ if [ "${1:-}" = --partitioned ]; then
     partitioned=1
     shift
 fi
+filesystems='vfat exfat ntfs3'
+ntfs3g_profile=
+if [ "${1:-}" = --ntfs-3g ]; then
+    ntfs3g_profile=$2
+    case $ntfs3g_profile in
+        default) ntfs3g_options=rw ;;
+        windows) ntfs3g_options=windows_names,streams_interface=windows ;;
+        *) exit 2 ;;
+    esac
+    filesystems=fuseblk
+    shift 2
+fi
+
+mount_media() {
+    if [ "$filesystem" = fuseblk ]; then
+        /usr/bin/ntfs-3g -o "$ntfs3g_options" "$media" /work/media
+    else
+        mount -t "$filesystem" "$media" /work/media
+    fi
+}
+
 overall=0
-for filesystem in vfat exfat ntfs3; do
+for filesystem in $filesystems; do
     if [ "$partitioned" = 1 ]; then
         /usr/bin/truncate -s 320M /work/$filesystem.img
         printf 'label: gpt\nstart=2048, size=524288, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7\n' |
@@ -29,7 +50,7 @@ for filesystem in vfat exfat ntfs3; do
     case $filesystem in
         vfat) /usr/bin/mkfs.fat -F 32 "$media" ;;
         exfat) /usr/bin/mkfs.exfat "$media" ;;
-        ntfs3)
+        ntfs3|fuseblk)
             formatter=$(command -v mkntfs)
             LD_LIBRARY_PATH=/opt/drive-tools/lib "$formatter" --force --quick "$media"
             ;;
@@ -38,11 +59,11 @@ for filesystem in vfat exfat ntfs3; do
         /usr/bin/udevadm trigger --action=change --subsystem-match=block
         /usr/bin/udevadm settle --timeout=10
     fi
-    mount -t "$filesystem" "$media" /work/media
+    mount_media
     echo owned-fixture > /work/media/probe.txt
     sync
-    umount /work/media
-    mount -t "$filesystem" "$media" /work/media
+    /usr/bin/umount /work/media
+    mount_media
     test "$(cat /work/media/probe.txt)" = owned-fixture
     rm /work/media/probe.txt
     echo "GUEST_FILESYSTEM_READY=$filesystem"
@@ -54,6 +75,7 @@ for filesystem in vfat exfat ntfs3; do
         if LITTLE_CLIP_DRIVE_TEST_SOURCE_DIR=/work/media \
            LITTLE_CLIP_DRIVE_TEST_DEVICE="$media" \
            LITTLE_CLIP_DRIVE_TEST_FILESYSTEM="$filesystem" \
+           LITTLE_CLIP_DRIVE_TEST_NTFS3G_PROFILE="$ntfs3g_profile" \
            LITTLE_CLIP_DRIVE_TEST_CAPACITY="$capacity" \
            LITTLE_CLIP_DRIVE_TEST_UUID="$filesystem_uuid" \
            LITTLE_CLIP_DRIVE_TEST_PARTUUID="$part_uuid" \

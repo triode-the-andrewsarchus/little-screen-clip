@@ -466,6 +466,13 @@ watcher creation at that interval. Explicit synchronization remains available.
 
 The daemon validates partition identity and additional device evidence before writing. Ambiguous cloned UUIDs suspend automatic synchronization. Local-folder replacement also requires re-enrollment rather than silently directing writes into a different directory.
 
+NTFS names containing a colon can address an alternate data stream. The daemon
+refuses those paths on NTFS3 and when the `ntfs-3g` Windows stream interface is
+active. With the default `ntfs-3g` interface it preserves literal colon names
+after checking the pinned volume's driver metadata. If a block-backed FUSE
+mount leaves the colon semantics uncertain, the job reports the ambiguity and
+retains the files. [NTFS-3G manual](https://github.com/tuxera/ntfs-3g/wiki/Manual#alternate-data-streams-ads)
+
 Native FAT32, exFAT and NTFS acceptance now verifies the same pair after a safe
 eject and a change to both its device and mount paths. Offline edits merge using
 the saved baseline, including preserved timestamps. Attaching a cloned partition

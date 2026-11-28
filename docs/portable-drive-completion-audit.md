@@ -17,7 +17,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 2.3 | Partial | Watch overflow clears the root observation epoch; coarse/unknown filesystems never reuse full-scan fingerprints. Full-scan fingerprint reuse additionally requires complete watch registration, while named paths retain fresh bounded comparisons. Native lost-event same-size/mtime conflicts and watcher-unavailable recovery pass. Execution now also enforces per-root cache capabilities, and directory-change fallbacks use fresh scans instead of inheriting named-path coverage. Poisoned-cache controls verify both branches and native coarse-source refusal. Further reconnect matrices remain. |
 | 2.4 | Partial | Ordinary sync uses `.portable` and `.local` before the extension when those names are free. Native FAT32/exFAT/NTFS tests cover occupied preferred and hash-suffixed names, including an existing file with identical bytes. Sync preserves the ordinary files, selects an available variant name, and keeps one conflict across repeated reconciliation. Interrupted conflict outputs stay out of both named-event sync and the current full-scan union. Native retry verifies one conflict record, preserved originals and no duplicate ordinary copies. Broader provenance and interrupted conflict cases remain. |
 | 2.5 | Partial | Deletion and delete-versus-edit tests exist; event-loss and cancellation matrices remain. |
-| 2.6 | Partial | Native file/directory name tables verify exact directory entries and bytes, or explicit refusal with originals retained. NTFS3 alternate-stream paths and FAT32/exFAT trailing dots/spaces are refused before installation. Native FAT32 oversized-file refusal passes; link/metadata omissions, alternate mount options and ntfs-3g remain. |
+| 2.6 | Partial | Native file/directory name tables verify exact directory entries and bytes, or explicit refusal with originals retained. NTFS3 alternate-stream paths and FAT32/exFAT trailing dots/spaces are refused before installation. Real ntfs-3g tests verify literal colon names with the default profile and explicit refusal when Windows stream syntax is active. Native FAT32 oversized-file refusal passes. Link/metadata omissions and other mount options remain. |
 | 2.7 | Partial | Changed-file reconciliation, overflow invalidation and independent-drive scheduling tests pass. Coalesced path batches are shared and capped at 4096 paths/1 MiB; registration is incremental with 8192-watch/16 MiB/depth-256 budgets. Real repeated kernel overflow on FAT32/exFAT/NTFS rebuilds missed nested-directory watches; the live daemon recovers union/conflicts and later nested edits with a one-hour scan interval. Real watch-quota and instance-exhaustion recovery now retry at the periodic boundary, avoiding a continuous full-scan loop. Configured traversal-budget/permission failures and active-worker event-loss matrices remain. See the watcher retry and overflow checkpoints. |
 | 3.1 | Partial | Capacity, MemAvailable and expanded contents are checked before admission; configurable per-session/aggregate byte, inode and session reservations now exist. Native quota and aggregate refusal tests pass; full pressure matrix remains. |
 | 3.2 | Complete | Pinned filesystem and effective-user write/search/read-only checks select a usable tmpfs; RAM and backup admission share the directory check. A disposable guest covers /tmp with each native FAT32/exFAT/NTFS mount: all 36 selection cases pass, including XDG/shm fallback, read-only/unavailable candidates, explicit overrides and writable-tmpfs /tmp preference. Positive cases create 0700 private directories/0600 images on verified tmpfs, mount/write/read/discard successfully. Existing quota/restart/unmount tests pass. See the RAM-directory checkpoint. |
@@ -6204,3 +6204,42 @@ and the Jobs view. The first attempts lacked English OCR data. The completed
 runs used a verified temporary copy and did not change system configuration.
 Reports are in `/tmp/lsc-nov27-conflict-final-dark.HS9NRZ/run/` and
 `/tmp/lsc-nov27-conflict-final-light.hlZU4g/run/`.
+
+## Userspace NTFS and colon filenames
+
+The installed ntfs-3g 2026.9.28 reports the same `fuseblk` type for its
+default and Windows stream interfaces. Both provide the NTFS attribute
+word. The Windows interface additionally answers the `ntfs.streams.list`
+size query, including for an empty list. The default interface returns
+`EOPNOTSUPP` for that query. These observations come from
+`.fitness/evidence/nov27-ntfs3g-options-*-1795826164/`.
+
+The control admitted a Windows stream address as a missing ordinary file.
+The guard now checks only colon-bearing paths on the retained FUSE volume
+descriptor. It preserves literal colon names when the default interface is
+verified and refuses a stream address or an ambiguous interface before any
+copy or directory creation. The guarded test checks both original files
+and literal directory entries. [NTFS-3G manual](https://github.com/tuxera/ntfs-3g/wiki/Manual#alternate-data-streams-ads)
+
+Seven cases passed on each ntfs-3g profile and on native FAT32, exFAT and
+NTFS3. They cover union, conflicts, deletions, versioned file backups,
+catalog exclusions, case and filename handling. Results are under
+`.fitness/evidence/nov27-ntfs3g-{default,windows,kernels}-1795826347/`.
+Separate real GPT tests passed live catalog reads and backup fallback,
+temporary read-only collection and restoration, and authorized imaging.
+The Btrfs destination image run also passed. Reports are under
+`.fitness/evidence/nov27-ntfs3g-{authority-final,image-final}-1795826492/`
+and `.fitness/evidence/nov27-ntfs3g-btrfs-image-1795826389/`.
+
+The ordinary RAM copy and writeback passed on ntfs-3g at
+`.fitness/evidence/nov27-ntfs3g-ram-ready-1795826492/`. A separate full
+source test preserved the portable original and RAM edit at ENOSPC but
+found an extra staging entry. The read-only writeback fixture's in-place
+remount is unsupported by fuseblk. Those interrupted-write cases remain
+open. Evidence is in `.fitness/evidence/nov27-ntfs3g-ram-1795826389/`.
+
+All 292 enabled backend tests passed. The daemon, CLI and file manager
+type-check. Backend Clippy passes with the inherited geography lint
+allowed. The architecture check found the same clone groups, cycle count
+and average/maximum complexity. Its flags match baseline clone fragments
+and reordered cycle members in unchanged scripts.

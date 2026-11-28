@@ -275,6 +275,18 @@ option. The guest's default NTFS3 mount is case-sensitive; FAT32 and exFAT fold
 ASCII case. A pass does not imply every requested Unix filename is representable:
 the invariant is exact-name success or explicit refusal with originals retained.
 
+To select userspace NTFS, pass `--ntfs-3g default` or `--ntfs-3g windows` as the
+first guest argument with `vm_filesystems.sh` or `vm_images.sh`. The latter
+also accepts it after `--btrfs-destination`. Both profiles run on a fresh NTFS
+volume using `/usr/bin/ntfs-3g` from the read-only host tools export. The Windows
+profile adds `windows_names,streams_interface=windows`. The backend fixture
+expects the pinned mount to report `fuseblk` and saves timestamp precision as
+unknown while checking the exact observed times.
+
+Select `native_ntfs_stream_addresses_cannot_modify_a_base_file` to verify that
+the default profile syncs a literal colon filename and the Windows profile
+refuses a stream address while preserving both original files.
+
 
 For real device-authority tests, select `vm_images.sh` as the guest script. It
 starts private guest D-Bus, udev, UDisks2 and PolicyKit services, then uses GPT
