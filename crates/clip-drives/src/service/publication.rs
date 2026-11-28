@@ -179,7 +179,12 @@ impl Owner {
             return;
         }
         // A rule edits local state and must not pin or wait on its source.
-        let result = self.execute_recorded(&envelope.id, envelope.request, &envelope.cancel);
+        let result = self.execute_recorded(
+            &envelope.id,
+            envelope.request,
+            &envelope.cancel,
+            envelope.aliases,
+        );
         match result {
             Ok(message) => {
                 if let Ok(Some(mut operation)) =

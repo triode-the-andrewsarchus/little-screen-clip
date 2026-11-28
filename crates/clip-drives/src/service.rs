@@ -24,6 +24,7 @@ struct Envelope {
     request: DriveRequest,
     cancel: Arc<AtomicBool>,
     review: Option<preflight::Review>,
+    aliases: Option<rules::Aliases>,
 }
 #[derive(Clone)]
 pub struct Service {
@@ -327,9 +328,13 @@ impl Service {
             return self.status(offset).map(|s| DriveReply::Status(Box::new(s)));
         }
         if let DriveRequest::GetRule { drive, relative } = request {
-            let drive = rules::drive((self.inventory)()?, &drive)?;
             let db = Store::existing(&self.state.join("drives.sqlite"), true)?;
-            return Ok(DriveReply::Rule(rules::get(&db, &drive, &relative)?));
+            return Ok(DriveReply::Rule(rules::read(
+                &db,
+                (self.inventory)()?,
+                &drive,
+                &relative,
+            )?));
         }
         if let DriveRequest::Cancel { operation } = request {
             let tokens = self
@@ -728,7 +733,7 @@ impl Owner {
             | DriveRequest::CatalogWithLimits { .. } => self.start_background(envelope, source),
             _ => {
                 let id = &envelope.id;
-                let result = self.execute_recorded(id, envelope.request, &envelope.cancel);
+                let result = self.execute_recorded(id, envelope.request, &envelope.cancel, None);
                 self.finish_operation(id, &envelope.cancel, result);
             }
         }
@@ -738,6 +743,7 @@ impl Owner {
         id: &str,
         request: DriveRequest,
         cancel: &AtomicBool,
+        aliases: Option<rules::Aliases>,
     ) -> Result<String> {
         let mut op = self
             .db
@@ -746,7 +752,7 @@ impl Owner {
         op.state = "running".into();
         self.db.put("operation", id, &op)?;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.execute(request, cancel)
+            self.execute(request, cancel, aliases)
         }));
         result.unwrap_or_else(|_| Err("Storage worker failed; completed writes retained".into()))
     }
@@ -765,7 +771,12 @@ impl Owner {
         discovery::select((self.inventory)()?, id)
     }
 
-    fn execute(&mut self, request: DriveRequest, cancel: &AtomicBool) -> Result<String> {
+    fn execute(
+        &mut self,
+        request: DriveRequest,
+        cancel: &AtomicBool,
+        aliases: Option<rules::Aliases>,
+    ) -> Result<String> {
         cancelled(cancel)?;
         match request {
             DriveRequest::Eject { .. } => {
@@ -833,16 +844,15 @@ impl Owner {
                 catalog,
                 index,
             } => {
-                rules::get(&self.db, &drive, &relative)?;
                 let id = rule_id(&drive, &relative);
                 let rule = DriveRule {
-                    id: id.clone(),
+                    id,
                     drive,
                     relative,
                     catalog,
                     index,
                 };
-                catalog::redaction::set_rule(&self.db, &rule)?;
+                rules::save(&self.db, rule, aliases)?;
                 self.publish_policy(true)?;
                 Ok(if catalog {
                     "Catalog and indexing policy updated; saved catalogs retain their capture date"
@@ -2583,6 +2593,13 @@ mod tests {
             restore_mounted,
         }
     }
+    fn intercept_admission(service: &Service) -> (Service, mpsc::Receiver<Envelope>) {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let mut intercepted = service.clone();
+        intercepted.sender = sender;
+        (intercepted, receiver)
+    }
+
     fn accept(service: &Service, request: DriveRequest) -> String {
         match service.request(request).unwrap() {
             DriveReply::Accepted(id) => id,

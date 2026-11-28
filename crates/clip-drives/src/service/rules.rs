@@ -1,6 +1,9 @@
 //! Persistent rule addresses are independent of device-node and spelling aliases.
 use super::*;
 
+mod aliases;
+pub(super) use aliases::Aliases;
+
 pub(super) fn drive(drives: Vec<Drive>, selector: &str) -> Result<String> {
     if selector.is_empty() || selector.contains('\0') {
         return Err("Invalid policy drive identity".into());
@@ -23,21 +26,48 @@ fn relative(path: &Path) -> Result<PathBuf> {
     Ok(path.components().collect())
 }
 
-pub(super) fn bind(request: DriveRequest, inventory: &Inventory) -> Result<DriveRequest> {
-    match request {
+pub(super) fn bind(
+    request: DriveRequest,
+    inventory: &Inventory,
+    state: &Path,
+) -> Result<(DriveRequest, Option<Aliases>)> {
+    let DriveRequest::Rule {
+        drive: selector,
+        relative: path,
+        catalog,
+        index,
+    } = request
+    else {
+        return Ok((request, None));
+    };
+    let drives = inventory()?;
+    let drive = drive(drives.clone(), &selector)?;
+    let relative = relative(&path)?;
+    let db = Store::existing(&state.join("drives.sqlite"), true)?;
+    let aliases = Aliases::observe(&db, &drives, &drive, &relative)?;
+    Ok((
         DriveRequest::Rule {
-            drive: selector,
-            relative: path,
+            drive,
+            relative,
             catalog,
             index,
-        } => Ok(DriveRequest::Rule {
-            drive: drive(inventory()?, &selector)?,
-            relative: relative(&path)?,
-            catalog,
-            index,
-        }),
-        request => Ok(request),
+        },
+        aliases,
+    ))
+}
+
+pub(super) fn read(
+    db: &Store,
+    drives: Vec<Drive>,
+    selector: &str,
+    path: &Path,
+) -> Result<Option<DriveRule>> {
+    let drive = drive(drives.clone(), selector)?;
+    let relative = relative(path)?;
+    if let Some(aliases) = Aliases::observe(db, &drives, &drive, &relative)? {
+        return Ok(aliases.effective(drive, relative));
     }
+    get(db, &drive, &relative)
 }
 
 pub(super) fn get(db: &Store, drive: &str, path: &Path) -> Result<Option<DriveRule>> {
@@ -51,6 +81,14 @@ pub(super) fn get(db: &Store, drive: &str, path: &Path) -> Result<Option<DriveRu
         return Err("Saved rule address does not match its key".into());
     }
     Ok(rule)
+}
+
+pub(super) fn save(db: &Store, rule: DriveRule, aliases: Option<Aliases>) -> Result<()> {
+    if let Some(aliases) = aliases {
+        return aliases.write(db, rule);
+    }
+    get(db, &rule.drive, &rule.relative)?;
+    catalog::redaction::set_rule(db, &rule)
 }
 
 pub(super) fn migrate(db: &Store) -> Result<()> {

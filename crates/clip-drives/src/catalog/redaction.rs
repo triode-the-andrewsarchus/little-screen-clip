@@ -121,10 +121,15 @@ pub(crate) fn set_rule(db: &Store, rule: &DriveRule) -> Result<()> {
     if !little_clip_core::drives::valid_relative(&rule.relative) {
         return Err("Invalid rule subtree".into());
     }
-    let transaction = db.0.unchecked_transaction()?;
+    let transaction =
+        db.0.is_autocommit()
+            .then(|| db.0.unchecked_transaction())
+            .transpose()?;
     db.put("rule", &rule.id, rule)?;
     enqueue_rule(db, rule)?;
-    transaction.commit()?;
+    if let Some(transaction) = transaction {
+        transaction.commit()?;
+    }
     Ok(())
 }
 

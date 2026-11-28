@@ -746,11 +746,11 @@ measurement. The report's scope is local drive-service metadata and registered
 catalogs; backup payloads and the search service's own databases have separate
 owners.
 
-Whole-drive and folder editors read the exact saved rule before displaying editable
+Whole-drive and folder editors read saved rules before displaying editable
 settings, independently of the recent status page. A failed or cancelled lookup
-cannot open an editor with default flags. A missing exact rule means there is no
-explicit override for that subtree; parent exclusions still apply. Saving a rule
-publishes the indexing exclusions before its job reports success.
+cannot open an editor with default flags. If the folder has no explicit rule,
+parent exclusions still apply. Saving a rule publishes the indexing exclusions
+before its job reports success.
 
 The job shows **Updating indexing exclusions** while filesystem observations are
 pending. A changed policy pauses automatic indexing until it can be verified;
@@ -759,7 +759,7 @@ indexing stays paused and the job reports the failure. Saving the rule again
 requests a fresh observation. Cancelling an already-applied rule retains its
 saved settings and eventual publication result.
 
-`clipctl drives get-policy DRIVE_ID [RELATIVE_FOLDER]` reads the same exact rule
+`clipctl drives get-policy DRIVE_ID [RELATIVE_FOLDER]` reads the same rule
 without creating a job. Omit the folder for the whole partition. The `policy`
 write command requires both `--catalog true|false` and `--index true|false`, so an
 omitted flag cannot reset the other setting. Whole-partition `pair` commands also
@@ -778,8 +778,15 @@ combines legacy spelling aliases conservatively: either alias excluding catalog
 or indexing keeps that exclusion until an explicit replacement is saved. The
 migration is paginated and rolls back completely on failure. An inconsistent
 saved key is refused instead of overwriting another policy. Parent escapes and
-NUL bytes are invalid. This normalization does not claim filesystem case-fold or
-bind-mount alias coverage by itself. The observed alias handling below is separate.
+NUL bytes are invalid.
+
+For an existing folder on mounted media, policy lookup uses the filesystem's
+name resolution. If multiple saved spellings resolve to the same folder, the
+editor shows both effective settings and preserves any saved exclusion until an
+explicit save. Saving consolidates those spellings under the observed folder name
+in one transaction. If the saved rules change while the edit is queued, review
+the settings again before saving. Offline and future-folder edits still use the
+supplied relative address.
 
 The daemon's local `index-policy.json` also records filesystem coordinates and
 boot/namespace/mount observations. Background clients use temporary O_PATH metadata

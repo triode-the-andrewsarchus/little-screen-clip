@@ -434,9 +434,7 @@ fn policy_device_selectors_refuse_cloned_persistent_identities() {
 fn accepted_policy_binds_before_a_device_node_is_reused_and_retry_keeps_the_original_binding() {
     let (fixture, drive, _) = policy_fixture();
     let service = fixture.start_authority(None, fixture.image_authority());
-    let mut intercepted = service.clone();
-    let (sender, receiver) = mpsc::sync_channel(1);
-    intercepted.sender = sender;
+    let (intercepted, receiver) = intercept_admission(&service);
     let key = uuid::Uuid::new_v4();
     let request = DriveRequest::Rule {
         drive: drive.device.to_str().unwrap().into(),

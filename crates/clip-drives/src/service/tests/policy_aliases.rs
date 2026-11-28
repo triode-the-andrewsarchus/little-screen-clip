@@ -35,6 +35,107 @@ fn save_policy(excluded: Vec<PathBuf>) {
 }
 
 #[test]
+#[ignore = "requires the disposable native-filesystem guest"]
+fn native_policy_editor_resolves_live_spellings_and_updates_legacy_aliases() {
+    let fixture = TestDrives::new(0);
+    let source = fixture.guest_source().unwrap();
+    let drive = fixture.drives.lock().unwrap()[1].id.clone();
+    fs::create_dir(source.path().join("Mixed")).unwrap();
+    let equivalent = source.path().join("MiXED").is_dir();
+    let state = fixture.temp.path().join("state");
+    fs::create_dir(&state).unwrap();
+    let db = Store::open(&state.join("drives.sqlite")).unwrap();
+    for (path, catalog, index) in [("MIXED", false, true), ("Mixed", true, false)] {
+        let relative = PathBuf::from(path);
+        let id = rule_id(&drive, &relative);
+        db.put(
+            "rule",
+            &id,
+            &DriveRule {
+                id: id.clone(),
+                drive: drive.clone(),
+                relative,
+                catalog,
+                index,
+            },
+        )
+        .unwrap();
+    }
+    let service = fixture.start_authority(None, fixture.image_authority());
+    let read = |path: &str| match service
+        .request(DriveRequest::GetRule {
+            drive: drive.clone(),
+            relative: path.into(),
+        })
+        .unwrap()
+    {
+        DriveReply::Rule(rule) => rule.map(|rule| (rule.relative, rule.catalog, rule.index)),
+        _ => panic!("Expected a policy reply"),
+    };
+    eprintln!("Native policy spelling equivalence: {equivalent}");
+    assert_eq!(
+        read("MiXED"),
+        equivalent.then(|| ("MiXED".into(), false, false)),
+    );
+    assert!(status(&service).operations.is_empty());
+    let enable = || DriveRequest::Rule {
+        drive: drive.clone(),
+        relative: "MiXED".into(),
+        catalog: true,
+        index: true,
+    };
+    if equivalent {
+        db.0.execute_batch(
+            "CREATE TRIGGER reject_policy BEFORE INSERT ON entities WHEN NEW.kind='rule'
+             BEGIN SELECT RAISE(ABORT, 'fixture policy write failed'); END;",
+        )
+        .unwrap();
+        failed(&service, enable(), "fixture policy write failed");
+        db.0.execute_batch("DROP TRIGGER reject_policy").unwrap();
+        assert_eq!(read("MiXED"), Some(("MiXED".into(), false, false)));
+        assert_eq!(status(&service).rules.len(), 2);
+    }
+    finish(&service, enable());
+    assert_eq!(read("MiXED"), Some(("MiXED".into(), true, true)));
+    assert_eq!(read("Mixed"), Some(("Mixed".into(), true, equivalent)));
+    assert_eq!(status(&service).rules.len(), if equivalent { 1 } else { 3 });
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn queued_policy_edit_rejects_a_changed_candidate_set() {
+    let fixture = TestDrives::new(0);
+    let drive = fixture.drives.lock().unwrap()[1].clone();
+    let mount = drive.mount.as_ref().unwrap();
+    fs::create_dir(mount.join("one")).unwrap();
+    fs::create_dir(mount.join("two")).unwrap();
+    let service = fixture.start_authority(None, fixture.image_authority());
+    let (intercepted, receiver) = intercept_admission(&service);
+    let change = |relative: &str| DriveRequest::Rule {
+        drive: drive.id.clone(),
+        relative: relative.into(),
+        catalog: false,
+        index: false,
+    };
+    let id = accept(&intercepted, change("one"));
+    let held = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+    finish(&service, change("two"));
+    service.sender.send(held).unwrap();
+    let operation = wait_operation(&service, &id, |op| op.finished.is_some());
+    assert_eq!(operation.state, "failed");
+    assert!(
+        operation.message.contains("Drive rules changed"),
+        "{}",
+        operation.message
+    );
+    assert_eq!(status(&service).rules[0].relative, Path::new("two"));
+    assert_eq!(status(&service).rules.len(), 1);
+    finish(&service, change("one"));
+    assert_eq!(status(&service).rules.len(), 2);
+    service.shutdown().unwrap();
+}
+
+#[test]
 #[ignore = "requires the disposable native-filesystem guest and real bind mounts"]
 fn native_bind_aliases_and_mount_changes_do_not_bypass_no_index_policy() {
     crate::require_disposable_guest();

@@ -39,7 +39,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 5.5 | Partial | Optional mounted-state restoration now retains actual cleanup completion after imaging, failure or cancellation, refuses changed device lifetimes and reports separate restoration failures without losing completed backups. Owned authority and real FUSE fixtures pass; Real authorized image success and mounted-state restoration now pass on all three guest source formats. Final UI and interrupted-device acceptance remain. |
 | 5.6 | Partial | Real UDisks loop setup/read-only mount/read/unmount passes for each native partition-image format; writes return EROFS. Real FUSE catalog reads through mounted images now pass, with ENOMEDIUM before/after provider availability and ESTALE for lost timestamp precision. Descriptor-bound cleanup now retries recorded partial unmounts, rejects a reused loop and preserves actual detach results on FAT32/exFAT/NTFS with ordinary and Btrfs destinations. Known-host previous-boot cleanup now also covers unrecorded setup, ready views and partial unmounts without touching reused loop numbers; see the real-reboot checkpoint. Current-boot unidentified outcomes, legacy contexts, exFAT FUSE precision compatibility and concurrent-provider matrices remain. |
 | 6.1 | Complete | Version-2 paginated SQLite catalogs preserve raw names, numeric sizes/types, original modification/ctime fields, captured Drive and pinned source mount/namespace, explicit known/unknown driver precision, per-directory coverage and typed stage/reason/errno. Host permission/replacement/raw-name tests, indexed multi-page reads, real FUSE details/errors and native FAT32/exFAT/NTFS precision/metadata checks pass. See the typed catalog coverage checkpoint. |
-| 6.2 | Partial | Independent catalog/search rules exist and full backup/sync inclusion is preserved. Exact read-only lookup now loads old whole-drive/folder settings independently of status pagination; dark/light UI acceptance verifies unchanged saves retain both flags. CLI writes require both flags, omitted subtrees work, and successful rule jobs publish exclusions before completion. Metadata observation now runs off the coordinator; fresh retries and stale-result rejection preserve that completion contract without blocking independent work. Explicit dated Jobs/CLI measurements now separate required sync baselines, inventories and pending bookkeeping from optional catalog files without touching source media or enabling indexing. Cancellation, real SQL deadline and offline persistence checks pass. Device selectors bind to persistent IDs before acceptance; lexical spelling aliases migrate transactionally with exclusions preserved. Queue-time device reuse, replay, clone refusal, offline editing, 1,100-rule migration rollback and dark/light CLI/editor checks pass. Observed bind aliases now use descriptor-free filesystem coordinates and mount-lifetime checks, including retained offline owners and first-time partial views. Filesystem case-fold/relocation aliases and legacy device-only policy review remain. |
+| 6.2 | Partial | Independent catalog/search rules exist and full backup/sync inclusion is preserved. Read-only lookup loads whole-drive/folder settings independently of status pagination. Live equivalent folder spellings share effective flags, and explicit saves consolidate aliases transactionally. CLI writes require both flags, omitted subtrees work, and successful rule jobs publish exclusions before completion. Metadata observation runs off the coordinator. Explicit dated Jobs/CLI measurements separate required sync bookkeeping from optional catalogs and search. Device selectors bind to persistent IDs before acceptance. Queue-time device reuse, replay, clone refusal, offline editing, 1,100-rule migration rollback and dark/light editor checks pass. Observed bind aliases use descriptor-free coordinates and mount-lifetime checks. Offline or relocated spelling aliases and legacy device-only policy review remain. |
 | 6.3 | Partial | Search exclusion routing is reused by Shelf reference summaries, recursive photo discovery/features and audio constellation discovery/cache reads. Excluded roots are rejected before descent, with rechecks before decoding and publication. Isolated fixtures cover policy changes, cached results, symlink discovery aliases and explicit browsing/reads. Observed policy changes now retire Shelf summaries, photo similarity state and audio map discovery while retaining mutation owners. Shared policy matching now covers observed symlink/directory/file bind aliases, new mount events, renamed mount targets and retained offline observations; real FAT32/exFAT/NTFS gates pass. Broader search/answer/image-order caches, case-fold/relocation aliases and the remaining consumer inventory still need verification. |
 | 6.4 | Partial | Future scans honor subtree rules. Saved descendant records now have durable cleanup intents, mounted-reader retention, compaction, restart recovery and separate capture/redaction dates. Real FUSE and dark/light Files acceptance cover pending cleanup, busy readers and reopened Not catalogued boundaries. New captures bind optional live name resolution to their original non-reused mount lifetime; native case aliases, case-only renames and bind-replacement refusal pass. Unresolvable aliases now retain their intent with an error. Arbitrary offline/legacy/remount aliases and concurrent-provider matrices remain with 6.3/6.8. |
 | 6.5 | Complete | Configurable entry/database-byte/depth/time budgets, explicit larger-run review and saved effective limits pass host/native checks and dark/light acceptance. The million-file fixture respects exclusions and caps. Reloadable catalog_workers defaults to one and admits 1..4 independent captures on the retained bulk pool; live increase/decrease, four simultaneous captures, overlapping-source serialization, queued backup exclusivity and concurrent shutdown/restart pass on host and FAT32/exFAT/NTFS. Journaled cancellation/restart cleanup and sealed publication pass all ten lifecycle cases on each format. See the catalog worker and capture lifecycle checkpoints. |
@@ -6071,3 +6071,38 @@ backup-directory browsing after daemon restart.
 Clone and dependency-cycle counts and average and maximum complexity are
 unchanged. The integrated test adds two complexity points for verifying a
 RAM-specific conflict and checking both copies.
+
+## Live policy editor name equivalence
+
+The old rule lookup returned no override for an alternate spelling that FAT32
+and exFAT resolved to a folder with two saved exclusions. Default NTFS3 kept the
+spellings distinct. The control is in
+`.fitness/evidence/nov27-rule-alias-control-1795823731/`.
+
+The editor and CLI now use guarded metadata to recognize equivalent directory
+spellings. The reply keeps the requested address and combines both flags across
+matching records, retaining each exclusion until an explicit save. A save uses
+the observed folder name, atomically retires equivalent older rules and records
+catalog cleanup intent when requested. The coordinator rechecks the relevant
+local rules in a write transaction before committing. The host regression pauses an accepted
+edit, changes those rules, and verifies refusal and a successful fresh edit.
+Offline and nonexistent-folder operations still use their literal addresses.
+
+The final guest runs passed five cases on each of FAT32, exFAT, default NTFS3,
+and NTFS3 with `nocase`. The tests cover live rule reads, rollback and retry,
+distinct directory names, future exclusions, bind aliases and historical
+redaction. Reports are in
+`.fitness/evidence/nov27-policy-live-final-default-1795824136/` and
+`.fitness/evidence/nov27-policy-live-final-nocase-1795824136/`.
+
+All 292 enabled backend tests passed on the two-thread retry. An earlier
+four-thread run hit a SQLite lock in the partition preparation test. Daemon,
+CLI and file-manager targets type-check. Scoped backend Clippy passes with
+the inherited geography lint allowed. Clone groups, dependency cycles,
+and average and maximum complexity remain unchanged. The diff report still
+flags existing clones touching the service.
+
+The focused editor passed in both appearances with a rebuilt fixture daemon.
+Each run retained both flags when saving old rules outside the recent status
+page. Reports are in `/tmp/lsc-policy-final-dark.o5GEBr/run/` and
+`/tmp/lsc-policy-final-light.TCmA0a/run/`.

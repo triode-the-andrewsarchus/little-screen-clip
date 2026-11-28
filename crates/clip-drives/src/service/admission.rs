@@ -134,10 +134,10 @@ impl Service {
                 drop(transaction);
                 drop(db);
                 drop(tokens);
-                prepared = Some(rules::bind(request.clone(), &self.inventory)?);
+                prepared = Some(rules::bind(request.clone(), &self.inventory, &self.state)?);
                 continue;
             }
-            let request = prepared.take().unwrap_or(request);
+            let (request, aliases) = prepared.take().unwrap_or((request, None));
             let (request, mut review) = self.take_backup_review(request)?;
             let result = (|| {
                 let operation = record(&db, transaction, &id, &request, fingerprint)?;
@@ -148,6 +148,7 @@ impl Service {
                     request,
                     cancel,
                     review: review.take(),
+                    aliases,
                 }) {
                     let (mpsc::TrySendError::Full(envelope)
                     | mpsc::TrySendError::Disconnected(envelope)) = error;
