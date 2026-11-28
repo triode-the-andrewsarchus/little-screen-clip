@@ -522,18 +522,6 @@ impl Owner {
             self.finish_operation(id, &intent.cancel, result);
         }
     }
-    pub(super) fn request_drive(&self, request: &DriveRequest) -> Result<Option<String>> {
-        let selector = self.request_selector(request)?;
-        selector
-            .map(|selector| {
-                if selector.starts_with("/dev/") {
-                    Ok(self.drive(&selector)?.id)
-                } else {
-                    Ok(selector)
-                }
-            })
-            .transpose()
-    }
     // Registry-only lookup: device-node resolution belongs to filesystem workers.
     pub(super) fn request_selector(&self, request: &DriveRequest) -> Result<Option<String>> {
         let pair = match request {

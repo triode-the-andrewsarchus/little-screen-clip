@@ -4,56 +4,12 @@ use super::*;
 mod aliases;
 pub(super) use aliases::Aliases;
 
-pub(super) fn drive(drives: Vec<Drive>, selector: &str) -> Result<String> {
-    if selector.is_empty() || selector.contains('\0') {
-        return Err("Invalid policy drive identity".into());
-    }
-    if !selector.starts_with("/dev/") && !drives.iter().any(|drive| drive.id == selector) {
-        // Stable identities remain editable while their media is absent.
-        return Ok(selector.into());
-    }
-    let selected = discovery::select(drives.clone(), selector)?;
-    // A device node can select one clone for an explicit operation, but a
-    // persistent policy would subsequently apply to every clone with that ID.
-    Ok(discovery::select(drives, &selected.id)?.id)
-}
-
-fn relative(path: &Path) -> Result<PathBuf> {
+pub(super) fn relative(path: &Path) -> Result<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     if !valid_relative(path) || path.as_os_str().as_bytes().contains(&0) {
         return Err("Invalid rule subtree".into());
     }
     Ok(path.components().collect())
-}
-
-pub(super) fn bind(
-    request: DriveRequest,
-    inventory: &Inventory,
-    state: &Path,
-) -> Result<(DriveRequest, Option<Aliases>)> {
-    let DriveRequest::Rule {
-        drive: selector,
-        relative: path,
-        catalog,
-        index,
-    } = request
-    else {
-        return Ok((request, None));
-    };
-    let drives = inventory()?;
-    let drive = drive(drives.clone(), &selector)?;
-    let relative = relative(&path)?;
-    let db = Store::existing(&state.join("drives.sqlite"), true)?;
-    let aliases = Aliases::observe(&db, &drives, &drive, &relative)?;
-    Ok((
-        DriveRequest::Rule {
-            drive,
-            relative,
-            catalog,
-            index,
-        },
-        aliases,
-    ))
 }
 
 pub(super) fn read(
@@ -62,7 +18,7 @@ pub(super) fn read(
     selector: &str,
     path: &Path,
 ) -> Result<Option<DriveRule>> {
-    let drive = drive(drives.clone(), selector)?;
+    let drive = discovery::persistent_id(drives.clone(), selector)?;
     let relative = relative(path)?;
     if let Some(aliases) = Aliases::observe(db, &drives, &drive, &relative)? {
         return Ok(aliases.effective(drive, relative));

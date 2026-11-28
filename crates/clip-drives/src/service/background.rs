@@ -184,8 +184,11 @@ impl Owner {
     fn start_prune(&mut self, envelope: Envelope) {
         let prepared = (|| {
             let drive = self
-                .request_drive(&envelope.request)?
+                .request_selector(&envelope.request)?
                 .ok_or("Missing retirement drive")?;
+            if drive.starts_with("/dev/") {
+                return Err("Backup retirement selector was not bound before acceptance; submit a new request".into());
+            }
             let keep = self
                 .config
                 .backup_keep_versions

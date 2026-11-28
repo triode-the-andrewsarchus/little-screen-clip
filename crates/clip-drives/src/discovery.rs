@@ -247,6 +247,21 @@ pub(crate) fn select(drives: Vec<Drive>, id: &str) -> Result<Drive> {
     Ok(drive)
 }
 
+// Bind aliases before accepting work that targets locally persisted state.
+pub(crate) fn persistent_id(drives: Vec<Drive>, selector: &str) -> Result<String> {
+    if selector.is_empty() || selector.contains('\0') {
+        return Err("Invalid persistent drive identity".into());
+    }
+    if !selector.starts_with("/dev/") && !drives.iter().any(|drive| drive.id == selector) {
+        // Stable identities remain usable while their media is absent.
+        return Ok(selector.into());
+    }
+    let selected = select(drives.clone(), selector)?;
+    // Persisted policy and retention state belong to the partition identity,
+    // so a device selector cannot disambiguate clones of that identity.
+    Ok(select(drives, &selected.id)?.id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

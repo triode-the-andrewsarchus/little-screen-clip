@@ -413,6 +413,11 @@ independent copies.
 
 No completed versions are automatically discarded by default. Configure `backup_keep_versions`, then explicitly invoke pruning to remove older completed versions. Mounted image/catalog providers are retained. Incomplete versions have a distinct name and are never presented as completed backups.
 
+Pruning accepts a persistent drive ID while the media is offline. A `/dev/...`
+selector is bound to the current partition identity before the operation is
+accepted. Unplugging the drive or reusing that node does not retarget a queued
+prune. Retrying the same client request returns its original operation result.
+
 Completed images can be mounted explicitly read-only from the backup submenu or CLI. These mounted images can supply contents to an offline catalog. Merely listing a catalog does not mount an image.
 
 Image-provider admission records the exact mounted view in the local drive-state
@@ -816,8 +821,8 @@ write. Policy publication obtains its own fresh inventory and verifies that the
 mount inventory stayed unchanged. Shutdown retains probes until they actually
 exit. Startup initially reports **Checking mounted drives** until its first
 observation completes. Image mount/unmount controls use retained backup workers.
-Measurement and some operation-admission checks still perform synchronous
-filesystem work.
+Measurement's initial state-root pin and some operation-admission checks
+still perform synchronous filesystem work.
 
 Catalog mountpoint preparation, helper readiness, unmount commands and server
 retirement run on one retained catalog-control worker. Requests serialize with

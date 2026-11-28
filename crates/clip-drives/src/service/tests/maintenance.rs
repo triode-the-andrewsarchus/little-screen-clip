@@ -5,6 +5,7 @@ use std::os::unix::ffi::OsStrExt;
 
 struct Fixture {
     drives: TestDrives,
+    original: Drive,
     _media: Option<tempfile::TempDir>,
     db: Store,
     old: DriveBackup,
@@ -58,6 +59,7 @@ impl Fixture {
         // Retention and recovery must also work with the source disconnected.
         drives.drives.lock().unwrap().retain(|d| d.id != drive.id);
         Self {
+            original: drive,
             drives,
             _media: media,
             db,
@@ -358,4 +360,108 @@ fn real_startup_retirement_recovery_runs_while_controls_and_an_independent_pair_
         b"keep this current version"
     );
     restarted.shutdown().unwrap();
+}
+
+#[test]
+fn pruning_binds_the_accepted_partition_before_a_device_node_is_reused() {
+    let fixture = Fixture::new(0);
+    let mut original = fixture.original.clone();
+    original.device = "/dev/owned-prune-selector".into();
+    let mut replacement = fixture.drives.drives.lock().unwrap()[0].clone();
+    replacement.device = original.device.clone();
+    let source = Root::open(replacement.mount.as_ref().unwrap()).unwrap();
+    let destination =
+        Root::create(&fixture.drives.temp.path().join("replacement-backups")).unwrap();
+    let mut versions = Vec::new();
+    for bytes in [b"old replacement".as_slice(), b"new replacement".as_slice()] {
+        fs::write(source.path.join("version"), bytes).unwrap();
+        versions.push(
+            backup::files(
+                backup::BackupJob::untracked(&fixture.db, &AtomicBool::new(false)),
+                &replacement,
+                &source,
+                &destination,
+                |_, _| {},
+            )
+            .unwrap(),
+        );
+    }
+    *fixture.drives.drives.lock().unwrap() = vec![original.clone()];
+    let service = fixture.start();
+    let (intercepted, receiver) = intercept_admission(&service);
+    let request = DriveRequest::PruneBackups {
+        drive: original.device.to_str().unwrap().into(),
+    };
+    let key = uuid::Uuid::new_v4();
+    let DriveReply::Accepted(id) = intercepted.submit(key, request.clone()).unwrap() else {
+        panic!("Missing accepted retirement");
+    };
+    let envelope = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+    let DriveRequest::PruneBackups { drive } = &envelope.request else {
+        panic!("Wrong queued retirement request");
+    };
+    assert_eq!(drive, &original.id);
+    *fixture.drives.drives.lock().unwrap() = vec![replacement];
+    assert!(
+        matches!(service.submit(key, request.clone()).unwrap(), DriveReply::Accepted(replayed) if replayed == id)
+    );
+    service.sender.send(envelope).unwrap();
+    let result = wait_operation(&service, &id, |job| job.finished.is_some());
+    assert_eq!(result.state, "complete", "{}", result.message);
+    assert!(result.message.contains("Pruned 1"), "{}", result.message);
+    assert!(!fixture.old.path.exists());
+    assert!(fixture.current.path.exists());
+    assert!(versions[0].path.exists(), "Replacement history was pruned");
+    assert_eq!(
+        fs::read(versions[1].path.join("version")).unwrap(),
+        b"new replacement"
+    );
+    assert!(
+        matches!(service.submit(key, request.clone()).unwrap(), DriveReply::Accepted(replayed) if replayed == id)
+    );
+    service.shutdown().unwrap();
+    let service = fixture.start();
+    assert!(
+        matches!(service.submit(key, request.clone()).unwrap(), DriveReply::Accepted(replayed) if replayed == id)
+    );
+    assert!(versions[0].path.exists());
+    let next = completed(&service, request);
+    assert_eq!(next.state, "complete", "{}", next.message);
+    assert!(!versions[0].path.exists());
+    assert!(versions[1].path.exists());
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn stable_pruning_works_without_inventory_and_ambiguous_device_aliases_refuse_admission() {
+    let fixture = Fixture::new(0);
+    let service = fixture.start();
+    let mut offline = service.clone();
+    offline.inventory = Arc::new(|| Err("Owned inventory unavailable".into()));
+    let result = completed(
+        &offline,
+        DriveRequest::PruneBackups {
+            drive: fixture.old.drive.clone(),
+        },
+    );
+    assert_eq!(result.state, "complete", "{}", result.message);
+    assert!(!fixture.old.path.exists());
+    assert!(fixture.current.path.exists());
+    let mut original = fixture.original.clone();
+    original.device = "/dev/owned-prune-selector".into();
+    let clone = Drive {
+        device: "/dev/owned-prune-clone".into(),
+        ..original.clone()
+    };
+    *fixture.drives.drives.lock().unwrap() = vec![original, clone];
+    let before = status(&service).operations.len();
+    let error = service
+        .request(DriveRequest::PruneBackups {
+            drive: "/dev/owned-prune-selector".into(),
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("same identity"), "{error}");
+    assert_eq!(status(&service).operations.len(), before);
+    assert!(fixture.current.path.exists());
+    service.shutdown().unwrap();
 }

@@ -118,6 +118,48 @@ fn rejected(db: &Store, mut operation: DriveOperation) -> Error {
     "Drive operation queue is full or unavailable; try again".into()
 }
 
+// Resolve persistent-state targets outside admission locks. Rule aliases also
+// need a live folder observation; retention never needs a source-directory pin.
+fn bind(
+    request: DriveRequest,
+    inventory: &Inventory,
+    state: &Path,
+) -> Result<(DriveRequest, Option<rules::Aliases>)> {
+    let selector = match &request {
+        DriveRequest::Rule { drive, .. } | DriveRequest::PruneBackups { drive } => drive,
+        _ => return Ok((request, None)),
+    };
+    let drives =
+        if matches!(request, DriveRequest::PruneBackups { .. }) && !selector.starts_with("/dev/") {
+            Vec::new()
+        } else {
+            inventory()?
+        };
+    let drive = discovery::persistent_id(drives.clone(), selector)?;
+    if let DriveRequest::Rule {
+        relative: path,
+        catalog,
+        index,
+        ..
+    } = request
+    {
+        let relative = rules::relative(&path)?;
+        let db = Store::existing(&state.join("drives.sqlite"), true)?;
+        let aliases = rules::Aliases::observe(&db, &drives, &drive, &relative)?;
+        Ok((
+            DriveRequest::Rule {
+                drive,
+                relative,
+                catalog,
+                index,
+            },
+            aliases,
+        ))
+    } else {
+        Ok((DriveRequest::PruneBackups { drive }, None))
+    }
+}
+
 impl Service {
     /// Submits a retained operation once for a client-chosen request identity.
     ///
@@ -157,14 +199,18 @@ impl Service {
             if self.runtime.closing.load(Ordering::Acquire) {
                 return Err("Drive services are shutting down; admission is closed".into());
             }
-            if matches!(request, DriveRequest::Rule { .. }) && prepared.is_none() {
+            if matches!(
+                request,
+                DriveRequest::Rule { .. } | DriveRequest::PruneBackups { .. }
+            ) && prepared.is_none()
+            {
                 // Resolve device selectors before acceptance, without holding either
                 // the SQLite write transaction or cancellation/admission mutex while
                 // lsblk runs. Recheck durable replay/closure after preparation.
                 drop(transaction);
                 drop(db);
                 drop(tokens);
-                prepared = Some(rules::bind(request.clone(), &self.inventory, &self.state)?);
+                prepared = Some(bind(request.clone(), &self.inventory, &self.state)?);
                 continue;
             }
             let (request, aliases) = prepared.take().unwrap_or((request, None));

@@ -218,7 +218,17 @@ fn index_policy_client_probe() {
     let allowed = state.parent().unwrap().join("ordinary-data/file.txt");
     fs::create_dir_all(allowed.parent().unwrap()).unwrap();
     fs::write(&allowed, b"ordinary fixture data").unwrap();
-    let policy = little_clip_core::drives::index_policy().unwrap();
+    let policy = little_clip_core::drives::index_policy().unwrap_or_else(|| {
+        let bytes = fs::read(state.join("index-policy.json")).unwrap();
+        let stored: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let current = little_clip_core::mount_inventory::Snapshot::capture().unwrap();
+        panic!(
+            "Policy unavailable: {} bytes, stored signature {:?}, current signature {}",
+            bytes.len(),
+            stored.pointer("/context/signature"),
+            current.signature
+        );
+    });
     for path in &expected.excluded {
         assert!(
             policy.excluded.contains(path),
@@ -662,55 +672,72 @@ fn rule_alias_migration_spans_pages_and_rolls_back_completely_on_install_failure
 }
 
 #[test]
-fn slow_policy_identity_preparation_holds_neither_admission_nor_sqlite_write_ownership() {
-    let (fixture, drive, db) = policy_fixture();
-    let service = fixture.start_authority(None, fixture.image_authority());
-    let mut preparing = service.clone();
-    let inventory = preparing.inventory.clone();
-    let (entered, release, gate) = worker_gate();
-    preparing.inventory = Arc::new(move || {
-        gate();
-        inventory()
-    });
-    std::thread::scope(|scope| {
-        let pending = scope.spawn(|| {
-            preparing.request(DriveRequest::Rule {
-                drive: drive.device.to_str().unwrap().into(),
-                relative: PathBuf::new(),
-                catalog: false,
-                index: false,
-            })
+fn slow_persistent_identity_preparation_holds_neither_admission_nor_sqlite_write_ownership() {
+    for prune in [false, true] {
+        let (fixture, drive, db) = policy_fixture();
+        let service = fixture.start_configured(
+            DriveConfig {
+                backup_keep_versions: Some(1),
+                ..Default::default()
+            },
+            None,
+            fixture.image_authority(),
+        );
+        let mut preparing = service.clone();
+        let inventory = preparing.inventory.clone();
+        let (entered, release, gate) = worker_gate();
+        preparing.inventory = Arc::new(move || {
+            gate();
+            inventory()
         });
-        entered.recv_timeout(Duration::from_secs(3)).unwrap();
-        let (sent, received) = mpsc::channel();
-        let controls = &service;
-        scope.spawn(move || {
-            finish(
-                controls,
-                DriveRequest::Configure {
-                    config: DriveConfig::default(),
-                },
+        std::thread::scope(|scope| {
+            let pending = scope.spawn(|| {
+                let selector = drive.device.to_str().unwrap().into();
+                preparing.request(if prune {
+                    DriveRequest::PruneBackups { drive: selector }
+                } else {
+                    DriveRequest::Rule {
+                        drive: selector,
+                        relative: PathBuf::new(),
+                        catalog: false,
+                        index: false,
+                    }
+                })
+            });
+            entered.recv_timeout(Duration::from_secs(3)).unwrap();
+            let (sent, received) = mpsc::channel();
+            let controls = &service;
+            scope.spawn(move || {
+                finish(
+                    controls,
+                    DriveRequest::Configure {
+                        config: DriveConfig {
+                            backup_keep_versions: Some(1),
+                            ..Default::default()
+                        },
+                    },
+                );
+                sent.send(()).unwrap();
+            });
+            let responsive = received.recv_timeout(Duration::from_secs(3));
+            let unlocked = db.0.execute_batch("BEGIN IMMEDIATE; ROLLBACK");
+            release.send(()).unwrap();
+            let accepted = pending.join().unwrap().unwrap();
+            assert!(
+                responsive.is_ok(),
+                "Selector preparation blocked independent admission"
             );
-            sent.send(()).unwrap();
+            unlocked.expect("Selector preparation held the SQLite write transaction");
+            let DriveReply::Accepted(id) = accepted else {
+                panic!("Missing prepared request")
+            };
+            assert_eq!(
+                wait_operation(&service, &id, |op| op.finished.is_some()).state,
+                "complete"
+            );
         });
-        let responsive = received.recv_timeout(Duration::from_secs(3));
-        let unlocked = db.0.execute_batch("BEGIN IMMEDIATE; ROLLBACK");
-        release.send(()).unwrap();
-        let accepted = pending.join().unwrap().unwrap();
-        assert!(
-            responsive.is_ok(),
-            "Selector preparation blocked independent admission"
-        );
-        unlocked.expect("Selector preparation held the SQLite write transaction");
-        let DriveReply::Accepted(id) = accepted else {
-            panic!("Missing prepared request")
-        };
-        assert_eq!(
-            wait_operation(&service, &id, |op| op.finished.is_some()).state,
-            "complete"
-        );
-    });
-    service.shutdown().unwrap();
+        service.shutdown().unwrap();
+    }
 }
 
 #[test]

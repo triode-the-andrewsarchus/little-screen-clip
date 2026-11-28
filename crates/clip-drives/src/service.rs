@@ -798,10 +798,6 @@ impl Owner {
             );
         }
     }
-    fn drive(&self, id: &str) -> Result<Drive> {
-        discovery::select((self.inventory)()?, id)
-    }
-
     fn execute(
         &mut self,
         request: DriveRequest,
