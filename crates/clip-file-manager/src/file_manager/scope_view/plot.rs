@@ -151,6 +151,12 @@ pub(in crate::file_manager) fn draw_envelope(
     }
     let bins = envelope.columns(samples, width);
     let dt = count as f64 / bins.len().max(1) as f64;
+    // A one-sample bin has a measured time. Wider columns represent intervals.
+    let sample_offset = if envelope.exact && envelope.step == 1 && bins.len() as u64 == count {
+        0.0
+    } else {
+        0.5
+    };
     let mut mesh = egui::Mesh::default();
     let mut line = Vec::with_capacity(bins.len());
     let finish_segment = |line: &mut Vec<Pos2>| {
@@ -168,7 +174,7 @@ pub(in crate::file_manager) fn draw_envelope(
             continue;
         }
         let time = channel.start_seconds
-            + (first as f64 + (index as f64 + 0.5) * dt) * channel.interval_seconds;
+            + (first as f64 + (index as f64 + sample_offset) * dt) * channel.interval_seconds;
         let x = x_at(rect, span, time);
         let (top, bottom) = (y_at(rect, bounds, peak.max), y_at(rect, bounds, peak.min));
         mesh.add_colored_rect(

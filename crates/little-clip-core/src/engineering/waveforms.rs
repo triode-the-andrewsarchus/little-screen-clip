@@ -15,6 +15,8 @@ use std::{
 
 const CHUNK: u64 = 16384;
 const PREVIEW_BINS: u64 = 192;
+// At most 128 KiB of per-sample peaks across all channels of a short preview.
+const PREVIEW_EXACT_SAMPLES: u64 = 16 * 1024;
 const PREVIEW_WINDOW: u64 = 48;
 const INDEX_BINS: u64 = 16384;
 const POWER_REFINEMENT_SAMPLES: u64 = 16 * 1024 * 1024;
@@ -503,10 +505,21 @@ impl Recording {
     ) -> Result<Overview, String> {
         self.checked(cancel, |capture| {
             let channels = &capture.channels()[..count];
+            let exact_samples = matches!(capture, Capture::Scope(_))
+                && channels
+                    .iter()
+                    .map(|channel| channel.sample_count)
+                    .fold(0, u64::saturating_add)
+                    <= PREVIEW_EXACT_SAMPLES;
             let envelopes = channels
                 .iter()
                 .enumerate()
                 .map(|(index, channel)| {
+                    let bins = if exact_samples {
+                        channel.sample_count.max(1)
+                    } else {
+                        bins
+                    };
                     capture.envelope(index, 0..channel.sample_count, bins, false, cancel)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -707,6 +720,40 @@ mod tests {
         for start in (0..channel.sample_count - 1).step_by(37) {
             let time = channel.time_at(start)..channel.time_at(start + 1);
             assert_eq!(sample_span(&channel, time), start..start + 1);
+        }
+    }
+
+    #[test]
+    fn short_scope_previews_keep_exact_sample_positions_with_a_capture_wide_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        for count in [8_000, 9_000] {
+            let path = directory.path().join(format!("scope-{count}.csv"));
+            let mut csv =
+                String::from("X,CH1,CH2,Start,Increment,\nSequence,Volt,Volt,0,0.0001,\n");
+            for index in 0..count {
+                use std::fmt::Write as _;
+                let pulse = if index == 4001 { 5 } else { 0 };
+                writeln!(csv, "{index},{pulse},0,,,").unwrap();
+            }
+            std::fs::write(&path, csv).unwrap();
+            let recording = Recording::open(&path, ReadCheck::default(), &cancel).unwrap();
+            for overview in [
+                recording.overview(&cancel).unwrap(),
+                recording.preview(&cancel).unwrap(),
+            ] {
+                let envelope = &overview.envelopes[0];
+                if count == 8_000 {
+                    assert!(envelope.exact);
+                    assert_eq!(envelope.step, 1);
+                    assert_eq!(envelope.peaks.len(), count);
+                    assert_eq!(envelope.peaks[4001], Peak { min: 5.0, max: 5.0 });
+                    assert_eq!(envelope.peaks[4002].max, 0.0);
+                } else {
+                    assert!(envelope.peaks.len() <= PREVIEW_BINS as usize);
+                }
+                assert_eq!(envelope.extrema().max, 5.0);
+            }
         }
     }
 

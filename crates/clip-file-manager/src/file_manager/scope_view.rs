@@ -1720,7 +1720,13 @@ impl Viewer {
     fn poll(&mut self, ctx: &Context) {
         if !self.index_started {
             self.index_started = true;
-            if self.overview.sampled() || self.recording.power_recording() {
+            if self.recording.power_recording()
+                || self
+                    .overview
+                    .envelopes
+                    .iter()
+                    .any(|envelope| envelope.step > 1)
+            {
                 let recording = self.recording.clone();
                 self.index_job = Some(Task::start(
                     &JOBS,
