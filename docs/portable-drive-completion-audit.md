@@ -66,7 +66,7 @@ explicit:
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Owned USB removal and return during an authorized image copy pass on FAT32/exFAT/NTFS3. Real FUSE checks also cover stalled-provider admission, metadata responsiveness, an independent provider read and completed requests after resumption. Other interruption boundaries and capability-failure matrices remain. |
 | 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs verify catalog redaction, filesystem-UUID identity across restart, RAM-copy admission limits, offline browsing and writeback after abrupt daemon restart, and live file and partition-image backup progress and cancellation in Jobs followed by a verified retry. The image scenario also covers a remount warning when UDisks chooses a different exFAT driver. Other interrupted UI flows remain. |
 | 7.6 | Partial | Million-file, delta, sparse-active-backup, bounded guest memory and tmpfs byte/inode exhaustion, and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Simultaneous copy requests respect reservations across separate tmpfs filesystems and their bind aliases. Active-worker loss, other concurrent pressure cases and unacknowledged interrupted writes remain. |
-| 7.7 | Partial | The required root cargo fmt --check passes on the current tree. The earlier --all invocation additionally included vendored dependencies. Changed Rust files also pass scoped formatting. With the bundled video helper configured, all 4,044 workspace unit and integration tests passed across 36 targets and 231 were ignored. A separate run passed all 20 doctests. The file manager now passes strict no-dependency all-target Clippy without a command-line exception; workspace-wide core/studio lint acceptance remains open. Current changes introduce no clone groups or dependency cycles. Final verification follows the remaining feature work. |
+| 7.7 | Partial | The required root cargo fmt --check passes on the current tree. The earlier --all invocation additionally included vendored dependencies. Changed Rust files also pass scoped formatting. With the bundled video helper configured, all 4,044 workspace unit and integration tests passed across 36 targets and 231 were ignored. A separate run passed all 20 doctests. The current full workspace now passes strict all-target Clippy with -D warnings and no command-line lint allowance. The file-manager-specific check also remains green. Current changes introduce no clone groups or dependency cycles. Final verification follows the remaining feature work. |
 
 ## Descriptor-bound image cleanup checkpoint
 
@@ -8761,3 +8761,45 @@ complexity, duplication, 4,480 clone groups and 145 cycles are unchanged. The ra
 cycle diagnostics reorder members in unchanged Python sources. Event loss
 while reconciliation is active remains a separate acceptance target; item 2.7
 remains partial.
+
+
+## Current workspace strict lint checkpoint
+
+The full locked workspace now passes `cargo clippy --workspace --all-targets --
+-D warnings`, using the existing isolated target directory and offline cache.
+`nov28-current-workspace-clippy-boxed-pdf.log` records terminal success for the
+full command, including workbench and file manager, without a lint allowance.
+Earlier logs retain each exposed diagnostic rather than counting partial
+package checks as workspace acceptance.
+
+Constant-width contour, lake and byte-bend loops now use typed slice chunks;
+unused trailing elements and existing validation remain unchanged. Rendering
+test pixel checks use the same chunk representation, with direct membership
+checks where appropriate. The CLI clipboard restoration, PDF image interaction
+and workbench map action use equivalent short-circuit condition chains. Image
+comparison no longer borrows an already owned formatted label.
+
+The enlarged PDF editor state is now boxed inside workbench's existing viewer
+session enum, following its audio/image ownership pattern. All PDF construction
+routes, startup/gallery queues, office conversion and fixture constructors retain
+that owned state. Matching, ticking, accepted saves and close handling still use
+the same session. No new controller, worker or persisted representation is added.
+
+Against `nov28-before-workbench-viewer-storage` (captured after the initial
+syntax-only lint updates), the viewer change removes one NLOC and adds no
+function or aggregate CCN. Average/max complexity, duplication, 4,480 clone
+groups and 145 cycles remain unchanged. All 61 baseline clone spans touching
+modified sources map to unchanged bodies against the committed source;
+`nov28-lint-clone-source-checks.json` records that check. The raw compare flags
+those existing clones and a reordered cycle in unchanged Python code. This
+checkpoint closes the strict workspace lint sub-gate, while final full workspace
+tests and the other open feature acceptance rows remain required.
+
+Affected-domain verification passes 55 core notebook/basemap tests (3 ignored),
+7 byte-bend tests, 17 render/card tests and 121 PDF/comparison studio tests.
+The first workbench filter selected zero tests and is not counted as acceptance.
+After inspecting its inventory, the entire workbench library passes 195 tests
+with 3 explicitly ignored cases, including startup/gallery routes, PDF dirty
+close and accepted-write/viewer lifecycle checks. Root `cargo fmt --check` also
+passes. Logs are `.fitness/evidence/nov28-lint-{core,ops,render,studios}-tests.log`,
+`nov28-lint-workbench-all-tests.log` and `nov28-lint-fmt.log`.
