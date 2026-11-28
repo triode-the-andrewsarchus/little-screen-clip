@@ -100,13 +100,14 @@ fn interrupt_image_preparation(boundary: Boundary) {
             }
             Boundary::UnmountDispatch => {
                 let command = partition::filesystem_request(drive, "unmount", None)?;
+                let child = command.build_command();
                 assert!(
-                    command
-                        .build_command()
+                    child
                         .get_args()
-                        .any(|arg| { Path::new(arg).starts_with("/dev/disk/by-diskseq") }),
+                        .any(|arg| Path::new(arg).starts_with("/dev/disk/by-diskseq")),
                     "Fixture must advertise a disk-sequence link"
                 );
+                assert!(child.get_args().any(|arg| arg == "--no-user-interaction"));
                 gate();
                 partition::run_filesystem_request(command, "unmount")
             }

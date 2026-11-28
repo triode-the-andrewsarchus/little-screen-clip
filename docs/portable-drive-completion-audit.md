@@ -7815,3 +7815,47 @@ dismissal with the rebuilt daemon. All 322 enabled drive backend tests,
 the workspace all-targets check, formatting and scoped Clippy passed.
 Normalized architecture reports retain 4,482 clone groups and 145
 dependency cycles with the same memberships.
+
+## Authorization wait after UDisks device lookup
+
+The owned USB guest reproduced a further lifetime failure on UDisks 2.12.0.
+A native unmount selected the admitted disk-sequence link and displayed a
+real PAM password prompt. The guest removed that partition, detached its
+old mount and returned the same media as /dev/sda1 with a new disk sequence
+and unique mount ID. Supplying the password completed the old request and
+unmounted the returned filesystem. The reproduction log is
+`.fitness/evidence/nov28-image-preparation-hotplug/auth-probe-vfat-3/guest.log`.
+UDisks retains its resolved block object through authorization and then
+calls the filesystem unmount operation using its stored device or mount
+name. See the [UDisks 2.12 unmount implementation](https://github.com/storaged-project/udisks/blob/udisks-2.12.0/src/udiskslinuxfilesystem.c#L1604).
+
+Automatic filesystem mount/unmount requests now pass
+`--no-user-interaction`. An authorization-required response produces a
+retained permission failure, allowing the user to mount or unmount through
+their desktop and retry. The image descriptor still uses OpenForBackup
+with its existing interactive authorization. This is an interim limitation.
+A guarded interactive filesystem authorization flow remains required before
+the related plan checkpoints can be complete.
+
+The new `vm_usb_unmount_authority.sh` guest exercises the real application
+service with a nonprivileged account and guest-only PolicyKit rules. On
+FAT32, exFAT and NTFS3, the authorization-required unmount refused promptly,
+retained zero copied bytes and no published backup, and preserved the
+original mount. Removal and return reused /dev/sda1 with a new disk sequence.
+Restart retained the failure and preserved the returned unique mount ID.
+After an explicit unmount, a fresh request produced a full image whose
+SHA-256 matched the partition. Evidence is under
+`.fitness/evidence/nov28-image-preparation-hotplug/refusal-*`.
+
+Partition comparisons also ignore the display label while retaining all
+device, disk-sequence, filesystem and partition identity checks. This allows
+the existing native desktop fixture's presentation label to coexist with the
+fresh inventory check.
+
+Scoped formatting and Clippy pass. The backend suite passed 321 enabled
+tests and failed one because the invocation omitted the built RAM helper
+path. That exact test passed with LITTLE_CLIP_RAM_FS_HELPER and
+LITTLE_CLIP_DRIVE_MOUNT_HELPER configured. The architecture comparison
+retains 4,482 clone groups, 145 dependency cycles, average complexity 3.53
+and maximum 274. It flags reordered cycle findings in unchanged files;
+the new test adds four functions and the comparison reports 87 added lines.

@@ -156,6 +156,8 @@ impl BackupContext {
 fn same_partition(actual: &Drive, expected: &Drive) -> bool {
     let mut comparison = actual.clone();
     comparison.mount = expected.mount.clone();
+    // Labels are presentation and may differ in a caller's inventory view.
+    comparison.label = expected.label.clone();
     // A read-only mount can become an unmounted writable block device; these
     // access observations are checked separately from the partition's lifetime.
     comparison.read_only = expected.read_only;
@@ -707,8 +709,11 @@ pub(super) fn filesystem_request(
     view: Option<&MountView>,
 ) -> Result<CommandRequest> {
     let device = filesystem_target(drive, verb == "mount")?;
+    // UDisks resolves the selector before checking authorization. While a
+    // prompt is open it can keep an old object whose device name has already
+    // been reused. Leave interactive authorization to the verified image read.
     let mut request = CommandRequest::new("udisksctl")
-        .args([verb, "--block-device"])
+        .args([verb, "--no-user-interaction", "--block-device"])
         .arg(device);
     if verb == "mount" {
         if let Some(view) = view {
@@ -733,11 +738,16 @@ pub(super) fn filesystem_request(
 pub(super) fn run_filesystem_request(request: CommandRequest, verb: &str) -> Result<()> {
     let output = request.run().map_err(|error| error.to_string())?;
     if !output.status.success() {
-        return Err(format!(
-            "Could not {verb} partition; local and RAM edits retained: {}",
-            output.stderr_lossy()
-        )
-        .into());
+        let detail = output.stderr_lossy();
+        if detail.contains("org.freedesktop.UDisks2.Error.NotAuthorized") {
+            return Err(format!(
+                "UDisks requires permission to {verb} the partition. Use your desktop to {verb} it if needed. Local and RAM edits were retained."
+            )
+            .into());
+        }
+        return Err(
+            format!("Could not {verb} partition; local and RAM edits retained: {detail}").into(),
+        );
     }
     Ok(())
 }

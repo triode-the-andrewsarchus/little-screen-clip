@@ -491,3 +491,18 @@ the new device lifetime, and permits a fresh authorized backup.
 This is controlled USB transport removal, not an electrical power-loss test.
 Unknown persisted lengths or modified staging are deliberately retained and
 reported; their safe-refusal cases also have host-side backend tests.
+
+### Permission-required automatic USB unmount
+
+Use `vm_usb_unmount_authority.sh BUILD_DIRECTORY FILESYSTEM` as the guest
+script with `portable_drive_vm.py --removable-disk OWNED_IMAGE`. The build
+directory must contain the current `examples/drive_fixture` built with
+`clip-drives/test-support`. Supported filesystem arguments are `vfat`,
+`exfat` and `ntfs3`. The owned image needs enough space for the guest's
+partition fixture, for example 320 MiB.
+
+The guest creates a private PolicyKit rule requiring authentication to unmount
+the root-owned source as its unprivileged service account. It verifies prompt
+refusal, zero published image bytes, actual USB removal and return, preservation
+of the returned mount across service restart, and a byte-verified image retry
+after an explicit unmount. All account and policy changes remain in the guest.
