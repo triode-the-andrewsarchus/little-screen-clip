@@ -32,8 +32,8 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 4.4 | Complete | Review and execution validate access, tooling and the previous version. Native tests cover missing tooling, denied bucket access, invalid bases, destination history and sharing. A real quota limit or full filesystem imposed during a copy fails the job, retains current and permits retry. |
 | 4.5 | Complete | Newly installed files are read back through the retained descriptor. A changed byte in a copied or reflinked output stops publication. Native FAT32, exFAT and NTFS sources retain exact prior bytes and confirm 256 KiB of exclusive Btrfs allocation for a 4 KiB edit after retry. |
 | 4.6 | Partial | Explicit retention now protects open providers with cross-process directory leases and checks mounted catalogs beyond status pagination. Durable withdrawal/quarantine, paused recovery and unprivileged Btrfs fallback now pass targeted and native-image acceptance. Broader interruption and responsiveness matrices remain. |
-| 5.1 | Partial | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Real USB removal and return during copying now pass on FAT32/exFAT/NTFS3. The desktop acceptance verifies password dismissal and approval with a registered process agent. Earlier preparation-stage hotplug races remain. |
-| 5.2 | Partial | Isolated real UDisks/PolicyKit tests now prove authorized image reads, unprivileged denial and busy-device refusal on FAT32/exFAT/NTFS partitions. Dark and light runs verify a real PAM password prompt, dismissal with remount and no image, and approval with verified image publication. The process-scoped agent was registered by the fixture. Session-agent discovery under the installed user service remains unverified. |
+| 5.1 | Partial | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Real USB removal and return during copying now pass on FAT32/exFAT/NTFS3. The desktop acceptance verifies password dismissal and approval through the installed systemd user service. Earlier preparation-stage hotplug races remain. |
+| 5.2 | Complete | Real UDisks/PolicyKit tests prove authorized image reads, unprivileged denial and busy-device refusal on FAT32/exFAT/NTFS partitions. The installed systemd user service now also passes desktop approval and dismissal with the KDE PolicyKit agent registered for the logind Wayland session. Dismissal restores the mount without publishing, and approval publishes a verified image. |
 | 5.3 | Complete | Exact authorized-device/image hashes, partition sizes, durable publication and checksummed source manifests pass on real FAT32/exFAT/NTFS GPT partitions. Manifests retain typed partition number/start/byte offset/logical sector size/type/label/flags and immediate containing-table type/identifier; unknown fields remain unknown. Native tests assert actual GPT layout and exact manifest retention. See the partition-layout checkpoint and its guest report. |
 | 5.4 | Partial | Real Btrfs image delta and exact nonzero sectors pass; real non-Btrfs partition images now pass on FAT32/exFAT/NTFS with exact source SHA-256 and retained earlier images. Removal during copying preserves the current image, its manifest and the current reference on FAT32/exFAT/NTFS3. Mount-option, verification-phase and Btrfs interruption matrices remain. |
 | 5.5 | Partial | Optional mounted-state restoration now retains actual cleanup completion after imaging, failure or cancellation, refuses changed device lifetimes and reports separate restoration failures without losing completed backups. Owned authority and real FUSE fixtures pass; Real authorized image success and mounted-state restoration now pass on all three guest source formats. An authorized copy interrupted by USB removal refuses to restore the returned device with a new disk sequence, preserves the prior image and succeeds on a new request. Restoration now requests the observed driver and known NTFS pathname options, then verifies the mounted filesystem subtree, driver and options. Native FAT32, NTFS3 nocase and ntfs-3g default/Windows preservation pass with permitted UDisks options. Kernel exFAT and kernel ntfs helper substitutions retain the completed image and report a separate restoration warning. Btrfs restores by the observed subvolume ID, even when the default points to a different tree. Final UI and other interruption boundaries remain. |
@@ -7741,8 +7741,35 @@ from the unprivileged account.
 Run the existing desktop guest entry point with `authorization` in place
 of the optional filesystem argument. The fixture uses FAT32 and records
 screenshots and reports in its caller-owned evidence archive. This
-exercises a process-scoped agent. Discovery of the login session’s agent
-by the normally installed systemd user service remains a separate check.
+exercises a process-scoped agent. The next checkpoint covers discovery of the login session’s agent
+by the installed systemd user service.
 Reports are under `.fitness/evidence/nov28-desktop-authorization/`.
 The Files file-backup progress regression, workspace all-targets check,
 fixture Clippy and script syntax checks passed.
+
+
+## Installed user service and login-session authorization
+
+Commit `d6262927` boots a network-free drive guest with systemd, logind
+and the packaged D-Bus broker. It creates a Wayland login session through
+`pam_systemd`, installs the shipped unit using `launch.sh install-service`,
+and verifies that the rebuilt daemon runs in the user-service cgroup
+outside the login-session scope. A fixture-only unit drop-in connects the
+daemon to the private compositor and runtime. The KDE PolicyKit agent
+registers for the login session.
+
+With the service running, selecting the partition-image backup in Files
+routes the UDisks read request to that session agent. The D-Bus trace
+contains a `BeginAuthentication` call for each attempt. The first prompt
+is dismissed in the dialog. The job records authorization refusal,
+restores the mount and publishes no image. The second prompt accepts the
+temporary guest password through PAM and publishes a partition-sized
+image whose SHA-256 matches the saved current-version record.
+
+The dark and light fixtures passed. The rebuilt daemon and CLI, workspace
+all-targets check, and all 13 Python VM and hotplug tests passed.
+Use `scripts/portable_drive_vm.py --systemd` with
+`scripts/drive_tools/vm_image_login.sh`, an owned evidence disk, and the
+debug build directory, English Tesseract data directory and appearance
+as guest arguments. Reports, prompts, authentication traces and cgroup
+proof are under `.fitness/evidence/nov28-systemd-drive-authority/`.
