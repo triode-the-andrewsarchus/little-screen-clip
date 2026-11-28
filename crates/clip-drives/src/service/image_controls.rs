@@ -1,5 +1,6 @@
 //! Image controls retain worker ownership and exclude unknown mount locations.
 use super::*;
+use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 pub(super) use crate::backup::IMAGE_CONTROL_KIND as KIND;
@@ -7,6 +8,9 @@ const LIMIT: u64 = 64 * 1024;
 
 use crate::backup::{ImageAction as Action, ImagePhase as Phase};
 use crate::backup::{ImageEvidence as Evidence, ImageOrigin as Origin};
+
+#[cfg(test)]
+mod writer_tests;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Intent {
@@ -22,7 +26,7 @@ struct Intent {
 impl Intent {
     fn begin(db: &Store, id: &str, operation: &str, mounting: bool) -> Result<Self> {
         let boot = kernel_interface::current_boot_id()?;
-        let transaction = db.0.unchecked_transaction()?;
+        let transaction = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
         let evidence = Evidence::capture(db, id)?;
         evidence.check_control_boot(boot)?;
         let previous = db.get_bounded::<Self>(KIND, id, LIMIT)?;
@@ -105,7 +109,7 @@ impl Intent {
         // Host-file reads stay on the retained worker and outside SQLite's writer.
         let mut bound = self.clone();
         bound.origin = Some(Origin::capture()?);
-        let transaction = db.0.unchecked_transaction()?;
+        let transaction = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
         self.check_owner(db)?;
         db.put(KIND, &self.backup, &bound)?;
         transaction.commit()?;
@@ -114,7 +118,9 @@ impl Intent {
     }
     fn phase(&mut self, db: &Store, phase: Phase) -> Result<()> {
         self.phase = phase;
-        let transaction = db.0.unchecked_transaction()?;
+        // Reserve the writer before reading ownership. A deferred reader can
+        // fail its upgrade immediately while another job commits a receipt.
+        let transaction = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
         self.check_owner(db)?;
         db.put(KIND, &self.backup, self)?;
         transaction.commit()?;
@@ -162,7 +168,7 @@ impl Intent {
         }
         // Filesystem proof precedes this transaction: a FUSE wait never holds
         // SQLite's writer. Publication/removal compares the saved evidence again.
-        let transaction = db.0.unchecked_transaction()?;
+        let transaction = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
         self.check_owner(db)?;
         evidence.check_current(db)?;
         if old_boot {
@@ -205,7 +211,7 @@ impl Intent {
         }
     }
     fn record_recovery(&self, db: &Store, message: &str) -> Result<()> {
-        let transaction = db.0.unchecked_transaction()?;
+        let transaction = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
         self.check_owner(db)?;
         let original: DriveBackup = serde_json::from_value(self.original.clone())?;
         let id = format!("image-control:{}", self.backup);

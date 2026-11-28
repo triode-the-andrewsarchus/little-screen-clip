@@ -1,5 +1,6 @@
 //! Image effect checkpoints shared by UDisks and retained admission.
 use super::*;
+use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const KIND: &str = "image-control";
@@ -215,7 +216,7 @@ async fn retire_image(
 }
 
 fn retire_metadata(db: &Store, backup: &Backup, object: Option<&str>) -> Result<()> {
-    let transaction = db.0.unchecked_transaction()?;
+    let transaction = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
     let current: Backup = db
         .get("backup", &backup.id)?
         .ok_or("Image version disappeared during retirement")?;
