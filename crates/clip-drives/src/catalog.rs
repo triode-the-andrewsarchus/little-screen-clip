@@ -576,6 +576,7 @@ mod tests {
                 evidence: self.drive.evidence.clone(),
                 relative: relative.to_owned(),
                 local_identity: Some(local.storage_identity().unwrap()),
+                portable_identity: None,
                 local: local.path,
                 paused: false,
                 deletions: false,

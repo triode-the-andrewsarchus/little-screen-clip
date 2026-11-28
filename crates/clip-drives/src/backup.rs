@@ -84,10 +84,6 @@ pub(crate) fn remember_destination(db: &Store, path: &Path) -> Result<()> {
     )
 }
 
-fn btrfs(root: &Root) -> Result<bool> {
-    let pin = root.directory(Path::new(""), false)?;
-    Ok(rustix::fs::fstatfs(&pin)?.f_type as u32 == 0x9123683e)
-}
 fn check_btrfs_tools() -> Result<()> {
     let output = CommandRequest::new("btrfs")
         .arg("--version")
@@ -255,7 +251,7 @@ pub(crate) fn files(
     let temporary = format!(".incomplete-{id}");
     let completed = format!("{}-{id}", now());
     let prior = last(db, drive, BackupKind::Files, &parent.path)?;
-    let incremental = btrfs(&parent)?;
+    let incremental = parent.is_btrfs()?;
     let target = staging::file_tree(&parent, temporary.as_ref(), incremental, prior.as_ref())?;
     let staging = staging::Staging::begin(job, &id, &parent, &target)?;
     // The same disk-backed scan becomes the durable completed manifest.
@@ -558,7 +554,7 @@ fn collect_image(
     let BackupJob { db, cancel, .. } = job;
     let parent = staged.parent;
     let prior = last(db, drive, BackupKind::Image, &parent.path)?;
-    let clone = if btrfs(parent)?
+    let clone = if parent.is_btrfs()?
         && let Some(prior) = &prior
     {
         let previous = image_basis(parent, prior)?;

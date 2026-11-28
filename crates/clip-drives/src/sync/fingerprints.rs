@@ -55,20 +55,23 @@ impl Provenance {
     fn same_source(&self, other: &Self) -> bool {
         self.context == other.context && !self.generation.is_nil()
     }
+    pub(crate) fn enrolled_root(&self, pair: &SyncPair) -> Option<&StorageIdentity> {
+        (self.context.version == 1
+            && !self.generation.is_nil()
+            && crate::valid_relative(&pair.relative)
+            && self.context.drive == pair.drive
+            && self.context.evidence == pair.evidence
+            && self.context.relative == pair.relative
+            && self.context.root.birth.is_some())
+        .then_some(&self.context.root)
+    }
+
     pub fn validate(&self, pair: &SyncPair, source: &Root) -> Result<()> {
-        if self.context.version != 1
-            || self.generation.is_nil()
-            || !crate::valid_relative(&pair.relative)
-        {
-            return Err("Unsupported sync fingerprint provenance".into());
-        }
+        let root = self
+            .enrolled_root(pair)
+            .ok_or("Unsupported sync fingerprint provenance")?;
         let pin = source.directory(&pair.relative, false)?;
-        if self.context.drive != pair.drive
-            || self.context.evidence != pair.evidence
-            || self.context.relative != pair.relative
-            || self.context.root.birth.is_none()
-            || StorageIdentity::pinned(&pin)? != self.context.root
-        {
+        if &StorageIdentity::pinned(&pin)? != root {
             return Err("Sync fingerprints belong to another source".into());
         }
         Ok(self.context.lifetime.validate(&pin)?)

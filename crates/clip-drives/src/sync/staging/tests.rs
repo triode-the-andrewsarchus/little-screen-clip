@@ -20,6 +20,7 @@ impl Fixture {
             drive: "drive".into(),
             evidence: "test".into(),
             local_identity: None,
+            portable_identity: None,
             relative: PathBuf::new(),
             local: local.path.clone(),
             paused: false,

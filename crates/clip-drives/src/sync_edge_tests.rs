@@ -28,6 +28,7 @@ impl Fixture {
             b,
             pair: SyncPair {
                 local_identity: None,
+                portable_identity: None,
                 id: "edge".into(),
                 drive: "fixture".into(),
                 evidence: "fixture".into(),

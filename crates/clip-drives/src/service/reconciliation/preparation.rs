@@ -9,6 +9,7 @@ pub(in crate::service) struct Input {
     cached: Option<(Arc<Root>, Arc<Root>)>,
     observed: bool,
     enrollment: Option<enrollment::Input>,
+    prior_portable: Option<StorageIdentity>,
 }
 impl Input {
     pub(in crate::service) fn existing(owner: &Owner, pair: SyncPair) -> Result<Self> {
@@ -19,7 +20,16 @@ impl Input {
         pair: SyncPair,
         enrollment: Option<enrollment::Input>,
     ) -> Result<Self> {
+        let prior_portable = if pair.portable_identity.is_none() && enrollment.is_none() {
+            sync::fingerprints::Provenance::load(&owner.db, &format!("{}:portable", pair.id))
+                .ok()
+                .flatten()
+                .and_then(|record| record.enrolled_root(&pair).cloned())
+        } else {
+            None
+        };
         Ok(Self {
+            prior_portable,
             storage: policy::Storage::capture(
                 &owner.db,
                 &owner.state,
@@ -51,7 +61,7 @@ impl Input {
             && self.ram.current(owner, &self.pair.id)?)
     }
     pub fn prepare_pair(&self, drive: &Drive) -> Result<Plan> {
-        let pair = self.pair.clone();
+        let mut pair = self.pair.clone();
         if drive.ambiguous || drive.evidence != pair.evidence {
             return Err("Drive identity differs from the enrollment; sync suspended".into());
         }
@@ -65,6 +75,7 @@ impl Input {
             .ok_or("Drive is offline; local contents retained")?;
         let partition = Root::open(mount)?;
         let portable = Arc::new(partition.subtree(&pair.relative)?);
+        self.bind_portable(drive, &mut pair, &portable)?;
         let local = Arc::new(Root::open(&pair.local)?);
         if pair.local_identity != Some(local.storage_identity()?) {
             return Err("Paired local directory was replaced; re-enroll it explicitly".into());
@@ -84,6 +95,20 @@ impl Input {
             observed: self.observed,
             storage: Some(self.storage.clone()),
         })
+    }
+    fn bind_portable(&self, drive: &Drive, pair: &mut SyncPair, source: &Root) -> Result<()> {
+        let prior = self
+            .prior_portable
+            .as_ref()
+            .filter(|_| drive.filesystem == "btrfs");
+        if let Some(expected) = pair.portable_identity.as_ref().or(prior) {
+            let observed = portable_identity(drive, source)?;
+            if observed.as_ref() != Some(expected) {
+                return Err("Paired portable directory identity changed. Mount the enrolled Btrfs tree to resume synchronization".into());
+            }
+            pair.portable_identity = observed;
+        }
+        Ok(())
     }
     fn run(&self, inventory: &Inventory, cancel: &AtomicBool) -> Result<Prepared> {
         cancelled(cancel)?;
@@ -123,7 +148,9 @@ impl Prepared {
                 Ok(None)
             };
         }
-        if input.enrollment.is_some() {
+        if input.enrollment.is_some()
+            || self.plan.pair.portable_identity != input.pair.portable_identity
+        {
             owner.db.put("pair", &self.plan.pair.id, &self.plan.pair)?;
         }
         Ok(Some(self.plan))
@@ -223,6 +250,7 @@ mod tests {
             relative: PathBuf::new(),
             local: local.path.clone(),
             local_identity: Some(local.storage_identity().unwrap()),
+            portable_identity: None,
             paused: false,
             deletions: false,
             ram: false,

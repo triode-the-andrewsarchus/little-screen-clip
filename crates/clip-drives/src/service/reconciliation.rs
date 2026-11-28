@@ -8,6 +8,18 @@ mod enrollment;
 mod population_tests;
 pub(super) mod preparation;
 
+pub(super) fn portable_identity(drive: &Drive, root: &Root) -> Result<Option<StorageIdentity>> {
+    if drive.filesystem != "btrfs" {
+        return Ok(None);
+    }
+    if !root.is_btrfs()? {
+        return Err("The portable mount does not match its reported Btrfs filesystem".into());
+    }
+    // Btrfs includes the subvolume in the filesystem ID. The directory inode
+    // and birth time also distinguish two selected folders inside that subvolume.
+    root.storage_identity().map(Some)
+}
+
 #[derive(Clone)]
 pub(super) struct Plan {
     pub(super) pair: SyncPair,

@@ -368,6 +368,9 @@ pub struct DriveStatus {
 pub struct SyncPair {
     #[serde(default)]
     pub local_identity: Option<StorageIdentity>,
+    /// Stable mounted source directory when the filesystem can distinguish its trees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portable_identity: Option<StorageIdentity>,
     pub id: String,
     pub drive: String,
     pub evidence: String,

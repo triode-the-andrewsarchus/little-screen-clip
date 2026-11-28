@@ -23,7 +23,6 @@ impl Input {
         if drive.read_only {
             return Err("Drive is read-only; edits remain local".into());
         }
-        self.source.root.validate()?;
         let portable = Arc::new(self.source.root.subtree(&pair.relative)?);
         let target = self
             .claims
@@ -39,6 +38,7 @@ impl Input {
         let mut pair = pair.clone();
         pair.local = local.path.clone();
         pair.local_identity = Some(local.storage_identity()?);
+        pair.portable_identity = portable_identity(drive, &portable)?;
         portable.validate()?;
         local.validate()?;
         Ok(Plan {
@@ -85,6 +85,7 @@ impl Owner {
                 relative: relative.clone(),
                 local: local.clone(),
                 local_identity: None,
+                portable_identity: None,
                 paused: false,
                 deletions: false,
                 ram: false,

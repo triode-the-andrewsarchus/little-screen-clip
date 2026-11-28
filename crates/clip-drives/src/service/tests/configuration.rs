@@ -90,6 +90,7 @@ fn configuration_backup_guard_keeps_legacy_pair_roots_beyond_the_status_page() {
                 other.clone()
             },
             local_identity: None,
+            portable_identity: None,
             paused: true,
             deletions: false,
             ram: false,

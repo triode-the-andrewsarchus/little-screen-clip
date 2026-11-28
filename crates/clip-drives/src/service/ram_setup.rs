@@ -277,6 +277,7 @@ impl Preparation<'_> {
         let path = backing.directory.join("contents");
         let pair = SyncPair {
             local_identity: None,
+            portable_identity: reconciliation::portable_identity(drive, self.source)?,
             id: id.into(),
             drive: drive.id.clone(),
             evidence: drive.evidence.clone(),

@@ -302,7 +302,7 @@ fn real_btrfs_retention_falls_back_to_owned_vfs_removal_without_elevation() {
     assert!(fs::read_dir(&destination).unwrap().next().is_none());
     let mut fixture = FileFixture::new(b"old backup bytes");
     fixture.destination = Root::create(&destination.join("backups")).unwrap();
-    assert!(btrfs(&fixture.destination).unwrap());
+    assert!(fixture.destination.is_btrfs().unwrap());
     let outside = fixture.temp.path().join("outside");
     fs::write(&outside, b"outside bytes").unwrap();
     std::os::unix::fs::symlink(&outside, fixture.source.path.join("outside-link")).unwrap();

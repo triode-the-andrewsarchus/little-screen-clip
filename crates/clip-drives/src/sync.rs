@@ -461,6 +461,7 @@ mod tests {
     fn pair() -> SyncPair {
         SyncPair {
             local_identity: None,
+            portable_identity: None,
             id: "pair".into(),
             drive: "drive".into(),
             evidence: "test".into(),

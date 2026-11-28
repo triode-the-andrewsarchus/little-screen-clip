@@ -478,7 +478,14 @@ discovery next runs, even if the drive label and partition identity are
 unchanged. A failed inventory read preserves local work. Sync catches up
 automatically when discovery can read the mounted drive again.
 
-The daemon validates partition identity and additional device evidence before writing. Ambiguous cloned UUIDs suspend automatic synchronization. Local-folder replacement also requires re-enrollment rather than silently directing writes into a different directory.
+The daemon validates partition identity and additional device evidence before
+writing. Ambiguous cloned UUIDs suspend automatic synchronization. A replaced
+local folder requires re-enrollment. A new Btrfs folder or RAM pair also records
+the selected source directory's persistent identity. Mounting another subvolume
+on the same partition suspends its sync. The pair resumes when the enrolled
+tree returns, including at a new mount path. Older pairs can acquire this
+binding when a previously saved scan proves the source identity. Older pairs
+without that evidence still use their partition identity.
 
 NTFS names containing a colon can address an alternate data stream. The daemon
 guards those paths on NTFS3 and on kernel `ntfs` or userspace `ntfs-3g` mounts

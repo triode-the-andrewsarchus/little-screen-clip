@@ -67,6 +67,7 @@ impl Retained {
             relative: PathBuf::new(),
             local: view.clone(),
             local_identity: Some(local_identity),
+            portable_identity: None,
             paused: true,
             deletions: false,
             ram: true,

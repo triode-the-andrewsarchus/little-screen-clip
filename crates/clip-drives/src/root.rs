@@ -118,6 +118,10 @@ impl Root {
         let file = kernel_interface::create_content_directory(path)?;
         Self::open(&anchor(&file))
     }
+    pub fn is_btrfs(&self) -> Result<bool> {
+        let pin = self.directory(Path::new(""), false)?;
+        Ok(rustix::fs::fstatfs(&pin)?.f_type as u32 == libc::BTRFS_SUPER_MAGIC as u32)
+    }
     pub fn storage_identity(&self) -> Result<little_clip_core::drives::StorageIdentity> {
         // Linux's FUSE statfs protocol omits f_fsid, even when the server supplies it.
         // Our owned RAM mount has a persistent session namespace; callers additionally

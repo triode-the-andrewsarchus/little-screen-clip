@@ -45,6 +45,7 @@ impl Population {
             relative: PathBuf::new(),
             local: path.clone(),
             local_identity: Some(local.storage_identity().unwrap()),
+            portable_identity: None,
             paused: true,
             deletions: false,
             ram: true,
