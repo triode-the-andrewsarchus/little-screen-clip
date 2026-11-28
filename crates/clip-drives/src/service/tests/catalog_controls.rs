@@ -200,6 +200,10 @@ fn stopped_catalog_mountpoint_keeps_controls_sync_and_actual_shutdown_owned() {
 #[ignore = "internal owned process of retained_catalog_mount_commands_keep_controls_and_sync_live"]
 fn catalog_control_owner_probe() {
     let control = PathBuf::from(std::env::var_os("LITTLE_CLIP_CATALOG_CONTROL_FIXTURE").unwrap());
+    if std::env::var("LITTLE_CLIP_CATALOG_CONTROL_CASE").as_deref() == Ok("replacement") {
+        verify_in_flight_target_replacement(&control);
+        return;
+    }
     for case in [
         "mount",
         "mount-shutdown",
@@ -221,6 +225,16 @@ fn catalog_control_owner_probe() {
 #[test]
 #[ignore = "requires /dev/fuse and the packaged catalog helper; owns all subprocesses and mounts"]
 fn retained_catalog_mount_commands_keep_controls_and_sync_live() {
+    run_catalog_control_probe("full");
+}
+
+#[test]
+#[ignore = "requires owned FUSE mounts and the current catalog helper"]
+fn catalog_unmount_keeps_a_replacement_mounted_after_helper_admission() {
+    run_catalog_control_probe("replacement");
+}
+
+fn run_catalog_control_probe(case: &str) {
     let temp = tempfile::tempdir().unwrap();
     let real_unmount = std::env::split_paths(&std::env::var_os("PATH").unwrap())
         .map(|path| path.join("fusermount3"))
@@ -257,12 +271,15 @@ fi
     ] {
         let path = temp.path().join(file);
         let effect = if tag == "unmount" { unmount_effect } else { "" };
+        let admission = gate.replace("TAG", tag);
+        let admission = if tag == "unmount" {
+            format!("if [ \"$1\" = -u ]; then\n{admission}fi\n")
+        } else {
+            admission
+        };
         fs::write(
             &path,
-            format!(
-                "#!/bin/sh\n{}{effect}exec \"${program}\" \"$@\"\n",
-                gate.replace("TAG", tag)
-            ),
+            format!("#!/bin/sh\n{admission}{effect}exec \"${program}\" \"$@\"\n"),
         )
         .unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
@@ -279,6 +296,7 @@ fi
         .die_with_parent()
         .build_command();
     command
+        .env("LITTLE_CLIP_CATALOG_CONTROL_CASE", case)
         .env("LITTLE_CLIP_CATALOG_CONTROL_FIXTURE", temp.path())
         .env("LITTLE_CLIP_CATALOG_REAL_HELPER", real_helper)
         .env("LITTLE_CLIP_CATALOG_REAL_UNMOUNT", real_unmount)
@@ -551,6 +569,76 @@ fn verify_in_flight_parent_rename(control: &Path) {
         fs::remove_dir_all(parent).unwrap();
         fs::rename(&moved, parent).unwrap();
     }
+    service.shutdown().unwrap();
+    tested.unwrap();
+}
+
+fn verify_in_flight_target_replacement(control: &Path) {
+    let (_fixture, service, catalog, view) = mounted_catalog_fixture();
+    let second = {
+        save_large_catalog(&service);
+        status(&service)
+            .catalogs
+            .into_iter()
+            .find(|saved| saved.id != catalog)
+            .unwrap()
+    };
+    let unmount = PathBuf::from(std::env::var_os("LITTLE_CLIP_CATALOG_REAL_UNMOUNT").unwrap());
+    let helper = PathBuf::from(std::env::var_os("LITTLE_CLIP_CATALOG_REAL_HELPER").unwrap());
+    fs::write(control.join("armed"), "unmount").unwrap();
+    let operation = accept(&service, DriveRequest::UnmountCatalog { catalog });
+    let mut replacement = None;
+    let tested = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        wait_contents(&control.join("entered"), b"ready");
+        assert_unfinished(&service, &operation);
+        let removed = CommandRequest::new(&unmount)
+            .args(["-u", "--"])
+            .arg(&view)
+            .run()
+            .unwrap();
+        assert!(removed.status.success(), "{}", removed.stderr_lossy());
+        replacement = Some(crate::test_child::Owned(
+            CommandRequest::new(&helper)
+                .arg(&service.state)
+                .arg(&second.id)
+                .arg(&view)
+                .die_with_parent()
+                .build_command()
+                .spawn()
+                .unwrap(),
+        ));
+        let started = Instant::now();
+        let expected = loop {
+            if let Some(mount) = crate::mounts::catalog_mount(&view, &second.id).unwrap() {
+                break mount;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        fs::write(control.join("release"), b"release").unwrap();
+        let result = wait_operation(&service, &operation, |job| job.finished.is_some());
+        let observed = crate::mounts::catalog_mount(&view, &second.id).unwrap();
+        eprintln!(
+            "LATE_CATALOG_REPLACEMENT expected={} actual={observed:?}; operation={result:?}",
+            expected.id
+        );
+        assert_eq!(result.state, "failed", "{}", result.message);
+        assert_eq!(observed.as_ref().map(|mount| mount.id), Some(expected.id));
+    }));
+    fs::remove_file(control.join("armed")).unwrap();
+    fs::write(control.join("release"), b"release").unwrap();
+    if crate::mounts::catalog_mount(&view, &second.id)
+        .unwrap()
+        .is_some()
+    {
+        let result = CommandRequest::new(unmount)
+            .args(["-u", "--"])
+            .arg(&view)
+            .run()
+            .unwrap();
+        assert!(result.status.success(), "{}", result.stderr_lossy());
+    }
+    drop(replacement);
     service.shutdown().unwrap();
     tested.unwrap();
 }
