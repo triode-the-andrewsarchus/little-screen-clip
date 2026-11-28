@@ -1,6 +1,5 @@
 use super::{Copies, Drag, Link, Rect, Sense, Ui, Viewer, plot, timeline, timing};
 use crate::file_manager::scope_view::{Lane, TraceInteraction, lanes::coverage_note, trace_header};
-use crate::file_manager::signal_view::frequency_plot::TraceSpectrum;
 use egui::{Color32, Painter, PointerButton, Stroke, vec2};
 
 impl Viewer {
@@ -29,7 +28,6 @@ impl Viewer {
         self.comparison_lanes.clear();
         if let Some(index) = link.reveal_input {
             self.comparison_hidden.retain(|&hidden| hidden != index);
-            self.trace_fft.remove(&index);
         }
     }
 
@@ -52,9 +50,6 @@ impl Viewer {
         let Some((lane, mut heading)) =
             Lane::comparison_heading(ui, area, visible, "logic-heading")
         else {
-            if let Some(fft) = self.trace_fft.get_mut(&index) {
-                fft.suspend();
-            }
             return TraceInteraction::default();
         };
         let color = plot::preview_color(index, ui.visuals().dark_mode);
@@ -69,33 +64,12 @@ impl Viewer {
         );
         if hide && visible {
             self.comparison_hidden.push(index);
-            if let Some(fft) = self.trace_fft.get_mut(&index) {
-                fft.suspend();
-            }
             ui.ctx().request_repaint();
         } else if !visible && (selected || hide) {
             self.comparison_hidden.retain(|&hidden| hidden != index);
             ui.ctx().request_repaint();
         }
         if !visible {
-            return TraceInteraction {
-                selected,
-                ..Default::default()
-            };
-        }
-        let fft = !self.comparison_time_trace(index);
-        let toggle = TraceSpectrum::toggle_button(&mut heading, fft);
-        if fft {
-            self.paint_lane_fft(ui, &mut heading, lane.plot, index, color, link.clock);
-            if selected {
-                self.pick_plotted_lane(index);
-            }
-        }
-        if toggle {
-            self.toggle_lane_fft(index);
-            ui.ctx().request_repaint();
-        }
-        if fft || toggle {
             return TraceInteraction {
                 selected,
                 ..Default::default()

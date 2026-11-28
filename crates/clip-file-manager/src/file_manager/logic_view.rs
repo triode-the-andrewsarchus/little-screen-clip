@@ -29,7 +29,6 @@ use little_clip_core::{
 };
 use protocols::wiring::{Pin, Role, Wiring};
 use std::{
-    collections::BTreeMap,
     io::Write,
     ops::Range,
     path::Path,
@@ -41,7 +40,6 @@ const LANES_PER_PAGE: usize = 8;
 const DISPLAY_BINS: usize = 1024;
 const DISPLAY_EDGES: usize = 4096;
 const MAX_COPY_EDGES: usize = 100_000;
-const FFT_LANE_EXTRA: f32 = 112.0;
 static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 3));
 
 pub(super) struct Viewer {
@@ -67,7 +65,6 @@ pub(super) struct Viewer {
     protocols: protocols::Panel,
     sigrok: sigrok::Panel,
     frequency: frequency::Frequency,
-    trace_fft: BTreeMap<usize, super::signal_view::frequency_plot::TraceSpectrum>,
     error: Option<String>,
 }
 
@@ -83,8 +80,6 @@ pub(in crate::file_manager) struct SessionSettings {
     comparison_hidden: Vec<usize>,
     protocols: protocols::SessionSettings,
     frequency: frequency::SavedFrequency,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    fft_lanes: Vec<usize>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -140,7 +135,6 @@ impl Viewer {
             comparison_hidden: self.comparison_hidden.clone(),
             protocols: self.protocols.session_settings(),
             frequency: self.frequency.save(),
-            fft_lanes: self.trace_fft.keys().copied().collect(),
         }
     }
 
@@ -167,12 +161,6 @@ impl Viewer {
             .filter(|&index| index < count)
             .collect();
         self.frequency.restore(state.frequency, count);
-        self.trace_fft = state
-            .fft_lanes
-            .into_iter()
-            .filter(|&lane| lane < count)
-            .map(|lane| (lane, Default::default()))
-            .collect();
         Ok(())
     }
 
@@ -203,7 +191,6 @@ impl Viewer {
             protocols,
             sigrok: sigrok::Panel::default(),
             frequency: frequency::Frequency::default(),
-            trace_fft: BTreeMap::new(),
             error: None,
         })
     }
@@ -285,9 +272,8 @@ impl Viewer {
         self.poll(ui.ctx());
         self.refine(ui.ctx(), link.is_none());
         self.evidence_lane = link.and_then(|link| link.visiting_input);
-        if let Some(index) = link.and_then(|link| link.reveal_input) {
+        if link.is_some_and(|link| link.reveal_input.is_some()) {
             self.frequency.visible = false;
-            self.trace_fft.remove(&index);
         }
         let share = self.toolbar(ui, copies, link, true);
         self.channel_choices(ui);
@@ -306,7 +292,6 @@ impl Viewer {
             self.protocols.close();
             let origin = self.sigrok.close();
             self.restore_sigrok_view(origin);
-            self.trace_fft.values_mut().for_each(|fft| fft.suspend());
             self.frequency(ui, link);
             return Interaction {
                 share,
@@ -316,14 +301,9 @@ impl Viewer {
         self.decoder_controls(ui);
         let reserved = if self.show_transitions { 238.0 } else { 39.0 };
         let visible = self.visible_lanes();
-        let extra = FFT_LANE_EXTRA
-            * visible
-                .iter()
-                .filter(|lane| self.trace_fft.contains_key(lane))
-                .count() as f32;
-        let minimum = (44.0 + 24.0 * visible.len() as f32 + extra).max(75.0);
+        let minimum = (44.0 + 24.0 * visible.len() as f32).max(75.0);
         let height = (ui.available_height() - reserved).max(minimum);
-        let probe = self.waveforms(ui, height, link, &visible, extra);
+        let probe = self.waveforms(ui, height, link, &visible);
         self.overview(ui);
         self.request_window(ui.ctx());
         self.decode_events(ui, link);
@@ -592,7 +572,6 @@ impl Viewer {
         height: f32,
         link: Option<&Link>,
         visible: &[usize],
-        extra: f32,
     ) -> Option<f64> {
         let (outer, frame) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
@@ -601,13 +580,12 @@ impl Viewer {
         let gutter = (outer.width() * 0.3).clamp(85.0, 152.0);
         let rect = Rect::from_min_max(outer.min + vec2(gutter, top), outer.max - vec2(9.0, 18.0));
         let response = ui.interact(rect, frame.id.with("waveform"), Sense::click_and_drag());
-        let lanes = self.lane_geometry(rect, visible, extra);
-        let time_lanes: Vec<_> = lanes
+        let lanes: Vec<_> = visible
             .iter()
-            .copied()
-            .filter(|(lane, _)| self.comparison_time_trace(*lane))
+            .enumerate()
+            .map(|(slot, &lane)| (lane, timing::lane(rect, slot, visible.len())))
             .collect();
-        let time_at = |point| time_lanes.iter().find(|(_, plot)| plot.contains(point));
+        let time_at = |point| lanes.iter().find(|(_, plot)| plot.contains(point));
         let over_time = response.hover_pos().and_then(time_at).is_some();
         if over_time
             && let Some(span) = timeline::navigate(ui.ctx(), rect, &response, &self.span, true)
@@ -615,7 +593,7 @@ impl Viewer {
             let domain = link.map_or(&self.overview.span, |link| &link.domain);
             self.span = timeline::fit(domain, span, self.interval());
         }
-        let draft = self.brush(ui, &response, time_lanes.iter().copied());
+        let draft = self.brush(ui, &response, lanes.iter().copied());
         let painter = ui.painter_at(outer);
         let ink = ui.visuals().weak_text_color();
         if annotations {
@@ -651,7 +629,7 @@ impl Viewer {
             .hover_pos()
             .filter(|_| over_time)
             .map(|point| timing::at(rect, &self.span, point.x));
-        for &(lane, plot) in &time_lanes {
+        for &(lane, plot) in &lanes {
             let clipped = clipped.with_clip_rect(plot.intersect(clipped.clip_rect()));
             super::signal_view::frequency_plot::paint_origin(
                 ui,
@@ -681,27 +659,8 @@ impl Viewer {
                 clipped.vline(x, plot.y_range(), Stroke::new(1.0, ink));
             }
         }
-        self.paint_cursor(&clipped, rect, time_lanes.into_iter(), event.is_some());
+        self.paint_cursor(&clipped, rect, lanes.into_iter(), event.is_some());
         probe
-    }
-
-    fn lane_geometry(&self, rect: Rect, visible: &[usize], extra: f32) -> Vec<(usize, Rect)> {
-        let lane_height = (rect.height() - extra) / visible.len().max(1) as f32;
-        let mut y = rect.top();
-        visible
-            .iter()
-            .map(|&lane| {
-                let height = lane_height
-                    + if self.trace_fft.contains_key(&lane) {
-                        FFT_LANE_EXTRA
-                    } else {
-                        0.0
-                    };
-                let plot = rect.with_min_y(y).with_max_y(y + height);
-                y += height;
-                (lane, plot)
-            })
-            .collect()
     }
 
     fn brush(
@@ -757,26 +716,8 @@ impl Viewer {
         let picking = self.protocols.wiring_active() || self.channel_picker.active();
         for &(index, lane) in lanes {
             if !ui.is_rect_visible(lane) {
-                if let Some(fft) = self.trace_fft.get_mut(&index) {
-                    fft.suspend();
-                }
                 continue;
             }
-            let fft = self.trace_fft.contains_key(&index);
-            let left = lane.left() - gutter;
-            let header =
-                Rect::from_min_size(pos2(left + 2.0, lane.top() + 1.0), vec2(gutter - 5.0, 22.0));
-            let mut tools = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt(("logic trace tools", index))
-                    .max_rect(header)
-                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
-            );
-            tools.set_clip_rect(ui.clip_rect().intersect(header));
-            let toggle = !picking
-                && super::signal_view::frequency_plot::TraceSpectrum::toggle_button(
-                    &mut tools, fft,
-                );
             Link::reveal_trace(link, ui, lane, index);
             let color = plot::preview_color(index, ui.visuals().dark_mode);
             let name = &self.overview.lanes[index].name;
@@ -786,8 +727,8 @@ impl Viewer {
                 }
             } else {
                 let label = Rect::from_min_max(
-                    pos2(left + 2.0, lane.top()),
-                    pos2(tools.min_rect().left() - 3.0, lane.top() + 24.0),
+                    pos2(lane.left() - gutter + 2.0, lane.top()),
+                    pos2(lane.left() - 5.0, lane.top() + 24.0),
                 );
                 let hit = ui.interact(
                     label,
@@ -814,21 +755,6 @@ impl Viewer {
                     wired = Some(index);
                 }
             }
-            if fft {
-                painter.rect_filled(lane, 0.0, ui.visuals().extreme_bg_color);
-                let plot = lane.with_min_y(lane.top() + 24.0);
-                let mut heading = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt(("logic spectrum reading", index))
-                        .max_rect(lane.with_max_y(plot.top()).shrink2(vec2(5.0, 0.0)))
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                self.paint_lane_fft(ui, &mut heading, plot, index, color, Link::clock(link));
-                if toggle {
-                    self.toggle_lane_fft(index);
-                }
-                continue;
-            }
             Link::paint_trace_evidence(link, clipped, lane, &self.span, index);
             clipped.hline(
                 lane.x_range(),
@@ -837,14 +763,20 @@ impl Viewer {
             );
             let inner = lane.shrink2(vec2(0.0, lane.height() * 0.2));
             self.draw_wave(clipped, inner, index, self.time_wave(index), color);
-            if toggle {
-                self.toggle_lane_fft(index);
-            }
         }
         if let Some(lane) = wired {
             self.pick_plotted_lane(lane);
             ui.ctx().request_repaint();
         }
+    }
+
+    fn time_wave(&self, index: usize) -> Option<&Wave> {
+        let frame = self.frame.as_ref()?;
+        if frame.key.span.start > self.span.start || frame.key.span.end < self.span.end {
+            return None;
+        }
+        let offset = frame.key.visible.iter().position(|&shown| shown == index)?;
+        frame.lanes.get(offset)
     }
 
     fn draw_wave(
@@ -1049,12 +981,7 @@ impl Viewer {
     }
 
     fn request_window(&mut self, ctx: &Context) {
-        let lanes = self
-            .visible_lanes()
-            .into_iter()
-            .filter(|&lane| self.comparison_time_trace(lane))
-            .collect();
-        self.request_lanes(ctx, lanes);
+        self.request_lanes(ctx, self.visible_lanes());
     }
 
     fn request_lanes(&mut self, ctx: &Context, visible: Vec<usize>) {

@@ -1,19 +1,16 @@
-use super::{Viewer, Wave};
+use super::Viewer;
 use crate::file_manager::{
     scope_view::plot,
     signal_view::{
         frequency_plot::{
-            Display, TraceSpectrum, measurement_readout, paint_measurement, settings, spectrum_rect,
+            Display, measurement_readout, paint_measurement, settings, spectrum_rect,
         },
         spectra::{Input, PeakWindow, Spectra},
         timeline::Link,
     },
 };
-use egui::{Color32, Rect, Ui};
-use little_clip_core::engineering::{
-    analysis::{Clock, SpectrumWindow},
-    waveforms::display_value,
-};
+use egui::Ui;
+use little_clip_core::engineering::{analysis::SpectrumWindow, waveforms::display_value};
 use std::ops::Range;
 
 #[derive(Default)]
@@ -39,62 +36,6 @@ pub(super) struct SavedFrequency {
 }
 
 impl Viewer {
-    pub(in crate::file_manager) fn comparison_time_trace(&self, index: usize) -> bool {
-        !self.trace_fft.contains_key(&index)
-    }
-
-    pub(super) fn toggle_lane_fft(&mut self, index: usize) {
-        if self.trace_fft.remove(&index).is_none() {
-            self.trace_fft.insert(index, TraceSpectrum::default());
-        }
-    }
-
-    pub(super) fn time_wave(&self, index: usize) -> Option<&Wave> {
-        let frame = self.frame.as_ref()?;
-        if frame.key.span.start > self.span.start || frame.key.span.end < self.span.end {
-            return None;
-        }
-        let offset = frame.key.visible.iter().position(|&shown| shown == index)?;
-        frame.lanes.get(offset)
-    }
-
-    pub(super) fn paint_lane_fft(
-        &mut self,
-        ui: &mut Ui,
-        heading: &mut Ui,
-        rect: Rect,
-        index: usize,
-        color: Color32,
-        clock: Clock,
-    ) {
-        let lane = &self.overview.lanes[index];
-        let interval = self
-            .selected
-            .clone()
-            .filter(|_| self.ranges.active.includes(index))
-            .unwrap_or_else(|| self.span.clone());
-        let default_rate = (32_768.0 / (interval.end - interval.start)).clamp(1.0, 1e12);
-        let rate = lane
-            .sample_rate
-            .or(self.frequency.sampled_rate)
-            .unwrap_or(default_rate);
-        let input = self.logic_spectrum_input(index, rate);
-        if let Some(fft) = self.trace_fft.get_mut(&index) {
-            fft.paint(
-                ui,
-                heading,
-                rect,
-                ("logic-fft", index),
-                color,
-                Some(input),
-                interval,
-                self.frequency.window,
-                true,
-                clock,
-            );
-        }
-    }
-
     fn logic_spectrum_input(&self, index: usize, rate: f64) -> Input {
         let lane = &self.overview.lanes[index];
         let domain = if lane.sample_rate.is_none() {

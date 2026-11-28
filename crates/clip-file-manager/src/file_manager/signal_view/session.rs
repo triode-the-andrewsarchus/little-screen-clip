@@ -1048,6 +1048,28 @@ mod tests {
     }
 
     #[test]
+    fn legacy_logic_fft_lanes_open_as_digital_waveforms() {
+        let directory = tempfile::tempdir().unwrap();
+        let recording = directory.path().join("recording.vcd");
+        logic_fixture(&recording);
+        let cancel = AtomicBool::new(false);
+        let viewer = Viewer::load(&recording, super::super::Format::LogicCapture, &cancel).unwrap();
+        let mut recipe = serde_json::to_value(Recipe::take(&viewer)).unwrap();
+        recipe["sources"][0]["capture"]["Logic"]["fft_lanes"] = serde_json::json!([0]);
+        let path = directory.path().join("legacy.clip-analysis");
+        fs::write(&path, serde_json::to_vec(&recipe).unwrap()).unwrap();
+
+        let loaded = Viewer::load_session(&path, &cancel).unwrap();
+        assert!(matches!(loaded.sources[0].capture, Capture::Digital(_)));
+        let saved = serde_json::to_value(Recipe::take(&loaded)).unwrap();
+        assert!(
+            saved["sources"][0]["capture"]["Logic"]
+                .get("fft_lanes")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn missing_and_revised_recordings_keep_bindings_until_explicit_relink() {
         let directory = tempfile::tempdir().unwrap();
         let first = directory.path().join("missing.vcd");

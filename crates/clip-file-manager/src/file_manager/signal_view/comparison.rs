@@ -290,11 +290,7 @@ impl Viewer {
                         view.comparison_filter_visible(trace.channel),
                         false,
                     ),
-                    Capture::Digital(view) => (
-                        view.comparison_visible(trace.channel),
-                        None,
-                        view.comparison_time_trace(trace.channel),
-                    ),
+                    Capture::Digital(view) => (view.comparison_visible(trace.channel), None, true),
                     Capture::Unavailable(_) => return None,
                 };
                 Some(TraceRow {
@@ -396,7 +392,7 @@ impl Viewer {
             let area = area?;
             let time_trace = match &self.sources[row.source_index].capture {
                 Capture::Analog(view) => view.comparison_time_trace(trace),
-                Capture::Digital(view) => view.comparison_time_trace(row.trace.channel),
+                Capture::Digital(_) => true,
                 Capture::Unavailable(_) => false,
             };
             if !time_trace {
