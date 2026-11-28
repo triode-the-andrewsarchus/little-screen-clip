@@ -20,16 +20,42 @@ impl MountedRoot {
     }
 }
 
+#[derive(PartialEq, Eq)]
+struct MountedViews {
+    primary: Option<MountedRoot>,
+    btrfs: Vec<crate::mounts::Mount>,
+}
+impl MountedViews {
+    fn observe_all(drives: &[Drive]) -> Vec<Self> {
+        let mounts = if drives.iter().any(|drive| drive.filesystem == "btrfs") {
+            crate::mounts::inventory().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        drives
+            .iter()
+            .map(|drive| Self {
+                primary: MountedRoot::observe(drive),
+                btrfs: discovery::btrfs_views(drive, &mounts)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .cloned()
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
 pub(super) struct Observation {
     drives: Result<Vec<Drive>>,
-    mounts: Vec<Option<MountedRoot>>,
+    mounts: Vec<MountedViews>,
     ram_unavailable: Option<String>,
 }
 fn observe(inventory: &Inventory, config: &DriveConfig) -> Observation {
     let drives = inventory();
     let mounts = drives
         .as_ref()
-        .map(|drives| drives.iter().map(MountedRoot::observe).collect())
+        .map(|drives| MountedViews::observe_all(drives))
         .unwrap_or_default();
     let ram_unavailable = ram_reason(config).err().map(|error| error.to_string());
     Observation {
@@ -46,7 +72,7 @@ pub(super) struct Refresh {
     pending: Option<(DriveConfig, Task<Result<Observation>>)>,
     again: bool,
     observed: bool,
-    mounts: Vec<Option<MountedRoot>>,
+    mounts: Vec<MountedViews>,
 }
 impl Refresh {
     pub(super) fn new(inventory: Inventory) -> Self {

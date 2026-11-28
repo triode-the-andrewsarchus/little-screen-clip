@@ -203,6 +203,9 @@ impl Root {
             queried_change_metadata(uname.release().to_bytes(), &filesystem)
         }))
     }
+    pub fn matches_mount(&self, mount: &crate::mounts::Mount) -> bool {
+        self.identity.mount == mount.id && self.path == mount.target
+    }
     pub fn same_root(&self, other: &Self) -> bool {
         self.identity == other.identity && self.namespace == other.namespace
     }

@@ -74,7 +74,11 @@ pub struct Drive {
     #[serde(default)]
     pub partition_layout: Option<Box<PartitionLayout>>,
     pub removable: bool,
+    /// Reports effective read-only state for the selected drive mount.
     pub read_only: bool,
+    /// Reports block-device read-only state independently of mount options.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_read_only: Option<bool>,
     /// Hardware/partition evidence distinguishes cloned filesystem identifiers.
     pub evidence: String,
     pub ambiguous: bool,
@@ -826,6 +830,7 @@ mod tests {
             partition_layout: None,
             removable: true,
             read_only: false,
+            block_read_only: None,
             evidence: "owned".into(),
             ambiguous: false,
         };

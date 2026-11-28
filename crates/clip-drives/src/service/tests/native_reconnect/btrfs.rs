@@ -241,3 +241,100 @@ fn staging_receipt_survives_sync_of_another_subvolume() {
             .is_none()
     );
 }
+
+#[test]
+#[ignore = "requires two native Btrfs views of the disposable guest partition"]
+fn secondary_btrfs_view_resumes_automatic_sync_without_primary_mount_change() {
+    let drive = native_images::selected(&native_fs::guest_partition());
+    let primary = drive.mount.as_ref().unwrap();
+    let selected = current_subvolume(primary);
+    let temp = tempfile::tempdir().unwrap();
+    let registry = temp.path().join("state");
+    let subtree = Path::new("paired-folder");
+    fs::create_dir(primary.join(subtree)).unwrap();
+    let service = start(&registry, DriveConfig::default());
+    let pair = enroll_pair(&service, &drive.id, subtree, &temp.path().join("mirror"));
+    service.shutdown().unwrap();
+
+    partition::unmount(&drive).unwrap();
+    let alternate = mount(&drive.device, primary, None);
+    fs::create_dir(primary.join(subtree)).unwrap();
+    let primary_read_only = std::env::var_os("LITTLE_CLIP_TEST_READ_ONLY_BTRFS_PRIMARY").is_some();
+    if primary_read_only {
+        let remount = CommandRequest::new("/usr/bin/mount")
+            .args(["--internal-only", "-o", "remount,bind,ro"])
+            .arg(primary)
+            .run()
+            .unwrap();
+        assert!(remount.status.success(), "{}", remount.stderr_lossy());
+        assert!(
+            crate::mounts::inventory()
+                .unwrap()
+                .iter()
+                .any(|view| { view.target == *primary && view.read_only && !view.super_read_only })
+        );
+    }
+    let device = drive.device.clone();
+    let advertised = primary.clone();
+    let inventory = Arc::new(move || {
+        let mut drives = discovery::discover()?;
+        // lsblk is free to choose either view as its primary. Keep that view
+        // stable here so the daemon must notice secondary mount changes itself.
+        for candidate in &mut drives {
+            if candidate.device == device {
+                candidate.mount = Some(advertised.clone());
+                candidate.read_only = primary_read_only;
+            }
+        }
+        Ok(drives)
+    });
+    let service = Service::start_with_inventory(
+        DriveConfig {
+            sync_interval_seconds: 3600,
+            ..Default::default()
+        },
+        registry,
+        inventory,
+    )
+    .unwrap();
+    let edit = pair.local.join("queued.txt");
+    fs::write(edit, PENDING).unwrap();
+    let request = DriveRequest::Sync {
+        pair: pair.id.clone(),
+    };
+    let before = completed(&service, request);
+    assert_eq!(before.state, "failed", "{}", before.message);
+    let returned_path = temp.path().join("returned");
+    fs::create_dir(&returned_path).unwrap();
+    // Allow the failed startup checks to settle before the secondary attach.
+    std::thread::sleep(Duration::from_secs(1));
+    let returned = mount(&drive.device, &returned_path, Some(selected));
+    let started = Instant::now();
+    let copied = loop {
+        if fs::read(returned_path.join(subtree).join("queued.txt"))
+            .is_ok_and(|data| data == PENDING)
+        {
+            break true;
+        }
+        if started.elapsed() >= Duration::from_secs(12) {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let report = status(&service);
+    let observed = report.drives.iter().find(|d| d.id == drive.id).unwrap();
+    let untouched = !primary.join(subtree).join("queued.txt").exists()
+        && fs::read(primary.join("view.txt")).unwrap() == b"default tree";
+    service.shutdown().unwrap();
+    drop(returned);
+    drop(alternate);
+    assert_eq!(observed.mount.as_ref(), Some(primary));
+    assert_eq!(observed.read_only, primary_read_only);
+    assert_eq!(observed.block_read_only, Some(false));
+    assert!(untouched);
+    assert!(
+        copied,
+        "enrolled secondary view did not resume automatic sync: {}",
+        report.pairs[0].status
+    );
+}

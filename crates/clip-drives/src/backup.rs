@@ -697,6 +697,7 @@ mod tests {
             partition_layout: None,
             removable: true,
             read_only: false,
+            block_read_only: None,
             evidence: "fixture".into(),
             ambiguous: false,
         }
@@ -1208,6 +1209,7 @@ mod btrfs_tests {
             partition_layout: None,
             removable: true,
             read_only: false,
+            block_read_only: None,
             evidence: "fixture".into(),
             ambiguous: false,
         };

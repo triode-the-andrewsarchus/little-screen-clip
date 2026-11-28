@@ -45,6 +45,7 @@ pub(crate) fn guest_partition() -> Drive {
         partition_layout: None,
         removable: true,
         read_only: false,
+        block_read_only: None,
         evidence: format!("owned-guest:{uuid}"),
         ambiguous: false,
     }

@@ -325,6 +325,7 @@ fn preview(name: &str) -> BackupPreview {
             partition_layout: None,
             removable: true,
             read_only: false,
+            block_read_only: None,
             evidence: name.into(),
             ambiguous: false,
         },

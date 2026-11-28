@@ -69,19 +69,22 @@ impl Input {
     }
     fn prepare(&self, inventory: &Inventory, cancel: &AtomicBool) -> Result<Prepared> {
         cancelled(cancel)?;
-        let mounts = Snapshot::capture()?.signature.clone();
+        let mounts = Snapshot::capture()?;
         let drive = discovery::select(inventory()?, &self.expected.id)?;
         self.validate_drive(&drive)?;
         cancelled(cancel)?;
-        let admission = self.pin(drive, cancel)?;
+        let admission = self.pin(drive, &mounts.mounts, cancel)?;
         cancelled(cancel)?;
         if discovery::select(inventory()?, &admission.drive.id)? != admission.drive {
             return Err("Drive changed while pinning pre-unmount roots".into());
         }
-        if Snapshot::capture()?.signature != mounts {
+        if Snapshot::capture()?.signature != mounts.signature {
             return Err("Mount inventory changed during partition preparation; retry".into());
         }
-        Ok(Prepared { admission, mounts })
+        Ok(Prepared {
+            admission,
+            mounts: mounts.signature.clone(),
+        })
     }
     fn validate_drive(&self, drive: &Drive) -> Result<()> {
         if drive != &self.expected {
@@ -95,7 +98,12 @@ impl Input {
         }
         Ok(())
     }
-    fn pin(&self, drive: Drive, cancel: &AtomicBool) -> Result<Admission> {
+    fn pin(
+        &self,
+        drive: Drive,
+        mounts: &[crate::mounts::Mount],
+        cancel: &AtomicBool,
+    ) -> Result<Admission> {
         let source = self
             .kind
             .is_some()
@@ -105,7 +113,7 @@ impl Input {
         cancelled(cancel)?;
         let destination = self.destination(&drive, flush.as_deref())?;
         let plans = if flush.is_some() {
-            self.plans(&drive, cancel)?
+            self.plans(&drive, mounts, cancel)?
         } else {
             Vec::new()
         };
@@ -140,7 +148,12 @@ impl Input {
             })
             .transpose()
     }
-    fn plans(&self, drive: &Drive, cancel: &AtomicBool) -> Result<Vec<reconciliation::Plan>> {
+    fn plans(
+        &self,
+        drive: &Drive,
+        mounts: &[crate::mounts::Mount],
+        cancel: &AtomicBool,
+    ) -> Result<Vec<reconciliation::Plan>> {
         if self.incomplete_ram {
             return Err("RAM population is incomplete; resume synchronization or explicitly discard this RAM copy before ejecting or imaging. Save it elsewhere first if you need its current contents".into());
         }
@@ -148,7 +161,7 @@ impl Input {
             .iter()
             .map(|input| {
                 cancelled(cancel)?;
-                input.prepare_pair(drive)
+                input.prepare_pair(drive, mounts)
             })
             .collect()
     }

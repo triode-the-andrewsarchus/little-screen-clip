@@ -60,22 +60,17 @@ impl Input {
             )? == self.storage
             && self.ram.current(owner, &self.pair.id)?)
     }
-    pub fn prepare_pair(&self, drive: &Drive) -> Result<Plan> {
+    pub fn prepare_pair(&self, drive: &Drive, mounts: &[crate::mounts::Mount]) -> Result<Plan> {
         let mut pair = self.pair.clone();
         if drive.ambiguous || drive.evidence != pair.evidence {
             return Err("Drive identity differs from the enrollment; sync suspended".into());
         }
         let initial_ram = self.ram.validate(&pair, drive)?;
-        if drive.read_only && !initial_ram {
+        let (portable, read_only) = self.portable(drive, &mut pair, mounts)?;
+        if read_only && !initial_ram {
             return Err("Drive is read-only; edits remain local".into());
         }
-        let mount = drive
-            .mount
-            .as_ref()
-            .ok_or("Drive is offline; local contents retained")?;
-        let partition = Root::open(mount)?;
-        let portable = Arc::new(partition.subtree(&pair.relative)?);
-        self.bind_portable(drive, &mut pair, &portable)?;
+        let portable = Arc::new(portable);
         let local = Arc::new(Root::open(&pair.local)?);
         if pair.local_identity != Some(local.storage_identity()?) {
             return Err("Paired local directory was replaced; re-enroll it explicitly".into());
@@ -96,28 +91,36 @@ impl Input {
             storage: Some(self.storage.clone()),
         })
     }
-    fn bind_portable(&self, drive: &Drive, pair: &mut SyncPair, source: &Root) -> Result<()> {
+    fn portable(
+        &self,
+        drive: &Drive,
+        pair: &mut SyncPair,
+        mounts: &[crate::mounts::Mount],
+    ) -> Result<(Root, bool)> {
         let prior = self
             .prior_portable
             .as_ref()
             .filter(|_| drive.filesystem == "btrfs");
         if let Some(expected) = pair.portable_identity.as_ref().or(prior) {
-            let observed = portable_identity(drive, source)?;
-            if observed.as_ref() != Some(expected) {
-                return Err("Paired portable directory identity changed. Mount the enrolled Btrfs tree to resume synchronization".into());
-            }
-            pair.portable_identity = observed;
+            let source = enrolled_btrfs_view(drive, mounts, &pair.relative, expected)?;
+            pair.portable_identity = Some(expected.clone());
+            return Ok(source);
         }
-        Ok(())
+        let mount = drive
+            .mount
+            .as_ref()
+            .ok_or("Drive is offline; local contents retained")?;
+        let root = Root::open(mount)?.subtree(&pair.relative)?;
+        Ok((root, drive.read_only))
     }
     fn run(&self, inventory: &Inventory, cancel: &AtomicBool) -> Result<Prepared> {
         cancelled(cancel)?;
-        let mounts = Snapshot::capture()?.signature.clone();
+        let mounts = Snapshot::capture()?;
         let drive = discovery::select(inventory()?, &self.pair.drive)?;
         let plan = if let Some(enrollment) = &self.enrollment {
             enrollment.prepare(&self.pair, &self.storage, &drive, cancel)?
         } else {
-            self.prepare_pair(&drive)?
+            self.prepare_pair(&drive, &mounts.mounts)?
         };
         cancelled(cancel)?;
         if discovery::select(inventory()?, &drive.id)? != drive {
@@ -126,12 +129,46 @@ impl Input {
             );
         }
         plan.validate_roots()?;
-        if Snapshot::capture()?.signature != mounts {
+        if Snapshot::capture()?.signature != mounts.signature {
             return Err("Mount inventory changed while preparing synchronization; retry".into());
         }
-        Ok(Prepared { plan, mounts })
+        Ok(Prepared {
+            plan,
+            mounts: mounts.signature.clone(),
+        })
     }
 }
+fn enrolled_btrfs_view(
+    drive: &Drive,
+    mounts: &[crate::mounts::Mount],
+    relative: &Path,
+    expected: &StorageIdentity,
+) -> Result<(Root, bool)> {
+    let mut views = discovery::btrfs_views(drive, mounts)?;
+    let read_only = |mount: &crate::mounts::Mount| {
+        drive.block_read_only.unwrap_or(drive.read_only) || mount.read_only || mount.super_read_only
+    };
+    // Prefer a writable route and keep the advertised route when it ties.
+    views.sort_by_key(|mount| {
+        (
+            read_only(mount),
+            Some(&mount.target) != drive.mount.as_ref(),
+        )
+    });
+    views
+        .into_iter()
+        .find_map(|mount| {
+            let partition = Root::open(&mount.target).ok()?;
+            if !partition.matches_mount(mount) {
+                return None;
+            }
+            let source = partition.subtree(relative).ok()?;
+            let identity = portable_identity(drive, &source).ok()?;
+            (identity.as_ref() == Some(expected)).then(|| (source, read_only(mount)))
+        })
+        .ok_or_else(|| "Paired portable directory identity changed. Mount the enrolled Btrfs tree to resume synchronization".into())
+}
+
 struct Prepared {
     plan: Plan,
     mounts: String,

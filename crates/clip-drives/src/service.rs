@@ -154,6 +154,7 @@ impl Service {
                     partition_layout: None,
                     removable: true,
                     read_only: false,
+                    block_read_only: None,
                     evidence: "owned-directory-fixture".into(),
                     ambiguous: false,
                 }])
@@ -1236,6 +1237,7 @@ mod tests {
             partition_layout: None,
             removable: true,
             read_only: false,
+            block_read_only: None,
             evidence: id.into(),
             ambiguous: false,
         }

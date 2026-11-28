@@ -63,6 +63,23 @@ pub(crate) fn select_mount<'a>(
         })
 }
 
+pub(crate) fn btrfs_views<'a>(
+    drive: &Drive,
+    mounts: &'a [crate::mounts::Mount],
+) -> Result<Vec<&'a crate::mounts::Mount>> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    if drive.filesystem != "btrfs" {
+        return Ok(Vec::new());
+    }
+    let device = std::fs::metadata(&drive.device)?;
+    if !device.file_type().is_block_device() {
+        return Err("The enrolled Btrfs device is unavailable".into());
+    }
+    Ok(device_mounts(mounts, device.rdev())
+        .filter(|mount| mount.filesystem == "btrfs")
+        .collect())
+}
+
 pub(crate) fn device_mounts(
     mounts: &[crate::mounts::Mount],
     device: u64,
@@ -179,6 +196,9 @@ fn append(v: &Value, parent: &Value, table: &Value, drives: &mut Vec<Drive>) {
             .and_then(|a| a.iter().find_map(Value::as_str))
             .filter(|p| !p.is_empty())
             .map(Into::into);
+        let block_read_only = v["ro"]
+            .as_bool()
+            .or_else(|| optional_number(v, "ro").map(|value| value != 0));
         drives.push(Drive {
             id,
             label: if text(v, "label").is_empty() {
@@ -196,7 +216,8 @@ fn append(v: &Value, parent: &Value, table: &Value, drives: &mut Vec<Drive>) {
             disk_sequence: Some(number(v, "disk-seq")).filter(|value| *value != 0),
             partition_layout: partition_layout(v, table),
             removable: flag(parent, "rm") || flag(parent, "hotplug"),
-            read_only: flag(v, "ro"),
+            read_only: block_read_only.unwrap_or(false),
+            block_read_only,
             evidence,
             ambiguous: false,
         });
@@ -257,6 +278,25 @@ mod tests {
             assert_eq!(layout.offset_bytes, Some(1_048_576));
             assert_eq!(layout.number, None);
             assert_eq!(layout.table_uuid, None);
+        }
+    }
+    #[test]
+    fn block_writeability_retains_observed_values_and_defaults_legacy_rows() {
+        for (raw, expected) in [
+            (serde_json::json!(true), Some(true)),
+            (serde_json::json!("0"), Some(false)),
+            (serde_json::Value::Null, None),
+        ] {
+            let tree = serde_json::json!({"blockdevices":[{"type":"part","path":"/dev/example1","ro":raw}]});
+            let mut drives = parse(&tree).unwrap();
+            let drive = drives.pop().unwrap();
+            assert_eq!(drive.block_read_only, expected);
+            assert_eq!(drive.read_only, expected.unwrap_or(false));
+            let mut record = serde_json::to_value(&drive).unwrap();
+            record.as_object_mut().unwrap().remove("block_read_only");
+            let old: Drive = serde_json::from_value(record).unwrap();
+            assert_eq!(old.block_read_only, None);
+            assert_eq!(old.read_only, drive.read_only);
         }
     }
     #[test]

@@ -483,8 +483,11 @@ writing. Ambiguous cloned UUIDs suspend automatic synchronization. A replaced
 local folder requires re-enrollment. A new Btrfs folder or RAM pair also records
 the selected source directory's persistent identity. Mounting another subvolume
 on the same partition suspends its sync. The pair resumes when the enrolled
-tree returns, including at a new mount path. Older pairs can acquire this
-binding when a previously saved scan proves the source identity. Older pairs
+tree returns, including at a new mount path. The daemon can find the enrolled
+tree through another visible mount of the same partition. It prefers a
+writable route to that tree and checks block-device write protection
+independently of each mount's options. Older pairs can acquire this binding
+when a previously saved scan proves the source identity. Older pairs
 without that evidence still use their partition identity.
 
 An interrupted copy or deletion on a Btrfs source keeps its recovery record
