@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Exercise portable-drive controls and real backend jobs in the private compositor."""
 from pathlib import Path
+import hashlib
 import json
 import os
 import signal
 import socket
 import sqlite3
+import stat
 import csv
 import io
 from PIL import Image
@@ -37,7 +39,7 @@ def status(env):
     return request(env, {'Status': {'offset': 0}})['Status']
 
 
-def completed(env, reply, expected_state='complete'):
+def completed(env, reply, expected_state='complete', *, timeout_seconds=20):
     operation = reply['Accepted']
     result = {}
     def ready():
@@ -46,7 +48,7 @@ def completed(env, reply, expected_state='complete'):
                 result.update(item)
                 return True
         return False
-    wait_for(ready, 'retained drive operation completion')
+    wait_for(ready, 'retained drive operation completion', timeout_seconds=timeout_seconds)
     assert result['state'] == expected_state, result
     return result
 
@@ -227,13 +229,7 @@ def backup_review(session, backups):
     saved = status(env)['backups'][0]
     assert Path(status(env)['backup_directory']) == backups
 
-    drive_menu(session, 'image-review-menu')
-    click_word(session, 'image-review-menu', 'Back', tree=True)
-    session.observe('image-review-actions', ['As files', 'As partition image'], preserve_pointer=True)
-    x, y = session.word('image-review-actions', 'partition', last=True)
-    observed = caption(session, 'image-review-actions', (x - 24, y - 13, x + 137, y + 13))
-    assert observed == 'aspartitionimage', ('image-review-actions', observed)
-    session.click(x + 44, y)
+    choose_image_backup(session, 'image-review')
     session.observe('image-review-cancel', ['Full independent image estimate', 'Mount again after imaging', 'Start backup'])
     assert len(status(env)['backups']) == 1
     cancel_review(session, 'image-review-cancel')
@@ -312,6 +308,26 @@ def exercise_backup_review(session, root):
     assert not status(session.env)['catalogs']
 
 
+def choose_image_backup(session, label):
+    menu = label + '-menu'
+    drive_menu(session, menu)
+    click_word(session, menu, 'Back', tree=True)
+    actions = label + '-actions'
+    session.observe(actions, ['As files', 'As partition image'], preserve_pointer=True)
+    x, y = session.word(actions, 'partition', last=True)
+    observed = caption(session, actions, (x - 24, y - 13, x + 137, y + 13))
+    assert observed == 'aspartitionimage', (actions, observed)
+    session.click(x + 44, y)
+
+
+def open_drive_jobs(session, jobs):
+    session.observe(jobs, ['Mounts'])
+    x, y = session.word(jobs, 'Mounts', tree=True)
+    label = caption(session, jobs, (x + 90, y - 8, x + 138, y + 9))
+    assert label in {'jobs', 'lobs'}, (jobs, label)
+    session.click(x + 113, y)
+
+
 def exercise_backup_progress(session, root):
     env = session.env
     session.observe('initial', ['Portable test drive', 'portable', 'local'])
@@ -358,12 +374,7 @@ def exercise_backup_progress(session, root):
     assert json.loads(current.read_text())['id'] == previous['id']
     assert (Path(stage['path']) / 'readme.txt').read_bytes() == updated
 
-    jobs = 'held-backup-jobs-ready'
-    session.observe(jobs, ['Mounts'])
-    x, y = session.word(jobs, 'Mounts', tree=True)
-    label = caption(session, jobs, (x + 90, y - 8, x + 138, y + 9))
-    assert label == 'jobs', (jobs, label)
-    session.click(x + 113, y)
+    open_drive_jobs(session, 'held-backup-jobs-ready')
     confirmed = ['2 files and links confirmed', f'{confirmed_bytes} bytes written']
     session.observe('held-backup-progress', [
         'Back up files', 'Source inventory', f"{stage['inventory_entries']} entries",
@@ -391,6 +402,82 @@ def exercise_backup_progress(session, root):
     assert (Path(version['path']) / 'z-hold.txt').read_bytes() == (portable / 'z-hold.txt').read_bytes()
     assert (previous_path / 'readme.txt').read_bytes() == original
     session.observe('held-backup-retried', ['Back up files'])
+
+
+def exercise_image_progress(session, root):
+    env = session.env
+    source = Path(env['LITTLE_CLIP_DRIVE_TEST_DEVICE'])
+    session.observe('image-initial', ['Portable test drive'])
+    drive, = status(env)['drives']
+    assert drive['device'] == str(source) and drive['mount']
+    assert stat.S_ISBLK(source.stat().st_mode)
+    capacity = int(env['LITTLE_CLIP_DRIVE_TEST_CAPACITY'])
+    assert drive['capacity'] == capacity
+
+    choose_image_backup(session, 'live-image')
+    review = 'live-image-review'
+    session.observe(review, [
+        'Full independent image estimate', 'Mount again after imaging', 'Start backup',
+    ])
+    click_word(session, review, 'Mount')
+    session.observe('live-image-restore', ['Mount again after imaging', 'Start backup'])
+    click_word(session, 'live-image-restore', 'Start')
+    active = {}
+
+    def copy_reached():
+        for job in status(env)['operations']:
+            partition = job.get('partition') or {}
+            if job['finished'] is None and partition.get('phase') == 'CopyingImage' and job['bytes']:
+                active.update(job)
+                return True
+        return False
+
+    wait_for(copy_reached, 'nonzero progress from the held image copy')
+    assert active['partition']['unmounted_by_job'] and active['partition']['restore_mounted'], active
+    assert 0 < active['bytes'] < capacity, active
+    assert not status(env)['backups']
+
+    open_drive_jobs(session, 'live-image-jobs-ready')
+    session.observe('live-image-progress', [
+        'Back up partition image', 'Copying partition bytes',
+        f"Copied {active['bytes']} of {capacity} partition bytes", 'Cancel remaining work',
+    ])
+    click_word(session, 'live-image-progress', 'Cancel')
+    result = completed(env, {'Accepted': active['id']}, 'cancelled')
+    assert not result.get('backup_publication'), result
+    partition = result['partition']
+    restored_text = []
+    if partition['phase'] == 'MountRestoreFailed':
+        # Some UDisks setups route exFAT to mount.exfat-fuse. The job must
+        # retain the cancellation and disclose the changed mounted view.
+        assert env['LITTLE_CLIP_DRIVE_TEST_FILESYSTEM'] == 'exfat', result
+        assert 'Expected exfat at filesystem root /' in partition['restore_error'], result
+        assert 'Found fuseblk at filesystem root /' in partition['restore_error'], result
+        restored_text.append('Mounted view differs from the original')
+    else:
+        assert partition['phase'] == 'MountRestored' and partition['restore_error'] is None, result
+    wait_for(lambda: status(env)['drives'][0]['mount'], 'present guest mount after cancellation')
+    wait_for(lambda: 'released its held write after cancellation'
+             in (session.output / 'drive-fixture.log').read_text(), 'cancellation released the image write')
+    bucket = root / 'backups' / drive['part_uuid']
+    pointer = bucket / 'current-image.json'
+    assert not pointer.exists() and not list(bucket.glob('*.img'))
+    assert not list(bucket.glob('.incomplete-image-*'))
+    session.observe('live-image-cancelled', ['Back up partition image', 'cancelled', 'Finished', *restored_text])
+
+    retry = completed(env, request(env, {'Backup': {
+        'drive': drive['id'], 'kind': 'Image', 'restore_mounted': False,
+    }}), timeout_seconds=60)
+    version = retry['backup_publication']
+    image = Path(version['path'])
+    assert image.parent == bucket and image.stat().st_size == capacity
+    current = json.loads(pointer.read_text())
+    assert current['id'] == version['id'] and current['path'] == str(image)
+    wait_for(lambda: status(env)['drives'][0]['mount'] is None, 'unmounted partition after retry')
+    with image.open('rb') as saved, source.open('rb') as original:
+        assert hashlib.file_digest(saved, 'sha256').hexdigest() == current['sha256']
+        assert hashlib.file_digest(original, 'sha256').hexdigest() == current['sha256']
+    session.observe('live-image-retried', ['Back up partition image'])
 
 
 def exercise_ram_admission(session, root):
@@ -1027,6 +1114,8 @@ def main():
             'Backup review: lazy selection, cancellation, file backup publication and image review'),
         'backup-progress-only': (exercise_backup_progress,
             'Live file-backup progress, cancellation with retained staging, and verified retry'),
+        'image-progress-only': (exercise_image_progress,
+            'Live partition imaging in the disposable VM, cancellation with remount, and byte-verified retry'),
         'fallback-identity-only': (lambda session, root: exercise_fallback_identity(session, root, fixture['restart']),
             'Filesystem UUID fallback disclosure, explicit pairing, lazy backup, exact backup browsing and persistent restart identity'),
         'catalog-boundary-only': (exercise_catalog_boundary,
@@ -1063,6 +1152,13 @@ def main():
             group.add_argument('--' + name, dest='scenario', action='store_const', const=name)
     args = application_arguments(__doc__, repository / 'target/debug/clip-file-manager', configure=configure)
     indexed = args.scenario == 'indexed-search-policy-only'
+    native_image = args.scenario == 'image-progress-only'
+    if native_image:
+        local_boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        if (os.environ.get('LITTLE_CLIP_DRIVE_VM') != '1'
+                or not Path('/work/.owned-vm-fixture').is_file()
+                or local_boot == os.environ['LITTLE_CLIP_HOST_BOOT_ID']):
+            raise RuntimeError('The image progress scenario requires the disposable drive guest')
     output, root = media_fixture_directory(args)
     for name in ['portable', 'local', 'backups']:
         (root / name).mkdir()
@@ -1093,7 +1189,13 @@ def main():
         env['LITTLE_CLIP_DRIVE_MOUNT_HELPER'] = str(drive_build / 'clip-drive-mount')
         if indexed:
             link_installed_inference(Path(env['XDG_DATA_HOME']) / 'little-screen-clip/search/index.sqlite')
-        arguments = [str(drive_build / 'examples/drive_fixture'), str(state), str(root / 'portable'), *fixture_args]
+        arguments = [str(drive_build / 'examples/drive_fixture'), str(state)]
+        if native_image:
+            bucket = root / 'backups' / os.environ['LITTLE_CLIP_DRIVE_TEST_PARTUUID']
+            bucket.mkdir()
+            arguments.extend(['--hold-image', str(bucket)])
+        else:
+            arguments.extend([str(root / 'portable'), *fixture_args])
         fixture['process'] = children.start('drive-fixture', arguments, env=env, cwd=output, log_path=output / 'drive-fixture.log')
         def restart(*, abrupt=False):
             old = fixture['process']

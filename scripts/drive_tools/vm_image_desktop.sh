@@ -1,0 +1,58 @@
+#!/bin/sh
+# Run the Files image workflow on the real UDisks service inside the drive guest.
+set -eu
+test "${LITTLE_CLIP_DRIVE_VM:-}" = 1
+test -f /work/.owned-vm-fixture
+test "$(cat /proc/sys/kernel/random/boot_id)" != "$LITTLE_CLIP_HOST_BOOT_ID"
+
+if [ "${1:-}" = --run-case ]; then
+    shift
+    build=$1
+    export TESSDATA_PREFIX=$2
+    appearance=$3
+    export HOME=/work FONTCONFIG_PATH=/usr/share/fontconfig OMP_THREAD_LIMIT=1
+    filesystem=$LITTLE_CLIP_DRIVE_TEST_FILESYSTEM
+    if [ -n "${4:-}" ] && [ "$4" != "$filesystem" ]; then
+        echo "GUEST_IMAGE_DESKTOP_SKIPPED=$filesystem"
+        exit 0
+    fi
+    output="/work/ui-$filesystem"
+    evidence="/work/image-evidence/$filesystem-$appearance"
+    mkdir -p "$evidence"
+    result=0
+    echo "GUEST_IMAGE_DESKTOP_START=$filesystem:$appearance"
+    /usr/bin/python3 -u scripts/portable_drive_acceptance.py --image-progress-only \
+        --appearance "$appearance" --output-dir "$output" \
+        --drive-build-dir "$build" --binary "$build/clip-file-manager" || result=$?
+    for log in report.json files.log drive-fixture.log; do
+        if [ -f "$output/$log" ]; then
+            cp "$output/$log" "$evidence/"
+        fi
+    done
+    for shot in review progress cancelled retried; do
+        if [ -f "$output/live-image-$shot.png" ]; then
+            cp "$output/live-image-$shot.png" "$evidence/"
+        fi
+    done
+    if [ -f "$output/failure-state.png" ]; then
+        cp "$output/failure-state.png" "$evidence/"
+    fi
+    exit "$result"
+fi
+
+# Arguments: debug build directory, English tessdata directory, appearance, optional filesystem.
+test "$#" -eq 3 || test "$#" -eq 4
+case "${4:-}" in
+    ""|vfat|exfat|ntfs3) ;;
+    *) exit 2 ;;
+esac
+# The VM runner exposes its caller-owned evidence file as a virtio disk.
+test -b /dev/vda
+mkdir -p /work/image-evidence
+result=0
+/bin/sh scripts/drive_tools/vm_images.sh /bin/sh "$0" --run-case "$@" || result=$?
+archive=/work/image-evidence.tar
+/usr/bin/tar -C /work/image-evidence -cf "$archive" .
+test "$(/usr/bin/stat -c %s "$archive")" -le "$(/usr/bin/blockdev --getsize64 /dev/vda)"
+/usr/bin/dd if="$archive" of=/dev/vda conv=fsync status=none
+exit "$result"

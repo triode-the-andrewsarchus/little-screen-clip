@@ -21,6 +21,7 @@ struct Entry {
     point: Point,
     entered: mpsc::SyncSender<Checkpoint>,
     resume: mpsc::Receiver<()>,
+    timeout: Duration,
 }
 
 enum Destination {
@@ -54,20 +55,24 @@ pub(crate) struct Gate {
     resume: Option<mpsc::Sender<()>>,
 }
 impl Gate {
+    #[cfg(test)]
     pub fn arm(root: &Root, target: &Path, after: u64) -> Self {
-        Self::write(root, target, after, Destination::Exact(root.scope()))
-    }
-    pub fn backup_stage(bucket: &Root, target: &Path, after: u64) -> Self {
-        Self::write(
-            bucket,
+        Self::register(
+            root,
             target,
-            after,
-            Destination::BackupBucket(bucket.scope()),
+            Point::Write(after),
+            Destination::Exact(root.scope()),
+            Duration::from_secs(20),
         )
     }
-    fn write(root: &Root, target: &Path, after: u64, destination: Destination) -> Self {
-        assert!(after > 0);
-        Self::register(root, target, Point::Write(after), destination)
+    pub fn backup_stage(bucket: &Root, target: &Path, after: u64) -> Self {
+        Self::register(
+            bucket,
+            target,
+            Point::Write(after),
+            Destination::BackupBucket(bucket.scope()),
+            Duration::from_secs(20),
+        )
     }
     #[cfg(test)]
     pub fn link_stage(root: &Root, target: &Path) -> Self {
@@ -76,6 +81,7 @@ impl Gate {
             target,
             Point::LinkStage,
             Destination::Exact(root.scope()),
+            Duration::from_secs(20),
         )
     }
     #[cfg(test)]
@@ -85,9 +91,17 @@ impl Gate {
             target,
             Point::Quarantine,
             Destination::Exact(root.scope()),
+            Duration::from_secs(20),
         )
     }
-    fn register(root: &Root, target: &Path, point: Point, destination: Destination) -> Self {
+    fn register(
+        root: &Root,
+        target: &Path,
+        point: Point,
+        destination: Destination,
+        timeout: Duration,
+    ) -> Self {
+        assert!(!matches!(point, Point::Write(0)));
         root.validate().unwrap();
         assert!(root.namespace.known() && valid_relative(target));
         let (notify, entered) = mpsc::sync_channel(1);
@@ -100,6 +114,7 @@ impl Gate {
             point,
             entered: notify,
             resume: wait,
+            timeout,
         };
         let mut gates = GATES.lock().unwrap();
         assert!(gates.len() < 16, "Copy gate registration budget exceeded");
@@ -155,10 +170,14 @@ pub fn hold_fixture_backup(
 pub fn hold_fixture_image(bucket: &Path) -> Result<impl FnOnce() -> Result<()> + Send + use<>> {
     crate::require_disposable_guest();
     let bucket = Root::open(bucket)?;
-    Ok(fixture_release(
-        Gate::arm(&bucket, Path::new(""), 1),
-        bucket.path,
-    ))
+    let gate = Gate::register(
+        &bucket,
+        Path::new(""),
+        Point::Write(1),
+        Destination::Exact(bucket.scope()),
+        Duration::from_secs(75),
+    );
+    Ok(fixture_release(gate, bucket.path))
 }
 
 #[cfg(feature = "test-support")]
@@ -244,7 +263,7 @@ fn pause(entry: Entry, file: File, path: PathBuf, written: u64) {
     });
     // A dropped controller releases the accepted writer too. Neither boundary
     // retains the registry mutex or retires write ownership while held.
-    let _ = entry.resume.recv_timeout(Duration::from_secs(20));
+    let _ = entry.resume.recv_timeout(entry.timeout);
 }
 /// Flush the renamed file and its filesystem before requesting USB removal.
 #[cfg(test)]
