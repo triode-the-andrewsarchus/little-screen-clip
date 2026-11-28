@@ -1,17 +1,21 @@
 //! Owned helper gates exercise actual mount command and shutdown lifetimes.
 use super::*;
 
-#[test]
-fn startup_catalog_cleanup_visits_saved_headers_beyond_status_pagination() {
-    let fixture = TestDrives::new(0);
-    let service = fixture.start_observed_reads(Arc::new(|| {}));
+fn save_large_catalog(service: &Service) -> Catalog {
     finish(
-        &service,
+        service,
         DriveRequest::Catalog {
             drive: "part:large".into(),
         },
     );
-    let catalog = status(&service).catalogs.pop().unwrap();
+    status(service).catalogs.pop().unwrap()
+}
+
+#[test]
+fn startup_catalog_cleanup_visits_saved_headers_beyond_status_pagination() {
+    let fixture = TestDrives::new(0);
+    let service = fixture.start_observed_reads(Arc::new(|| {}));
+    let catalog = save_large_catalog(&service);
     service.shutdown().unwrap();
     let db = Store::existing(&service.state.join("drives.sqlite"), false).unwrap();
     let transaction = db.0.unchecked_transaction().unwrap();
@@ -65,13 +69,7 @@ fn stopped_catalog_mountpoint_keeps_controls_sync_and_actual_shutdown_owned() {
     let fixture = TestDrives::new(0);
     let service = fixture.start_observed_reads(Arc::new(|| {}));
     let local = fixture.pair(&service, "small", "");
-    finish(
-        &service,
-        DriveRequest::Catalog {
-            drive: "part:large".into(),
-        },
-    );
-    let catalog = status(&service).catalogs.pop().unwrap();
+    let catalog = save_large_catalog(&service);
     let (backing, id, mut native, view) = fixture.native_source("catalog-target");
     std::os::unix::fs::symlink(&view, service.state.join("mounts")).unwrap();
     let mut operation = None;
@@ -149,6 +147,7 @@ fn catalog_control_owner_probe() {
     ] {
         run_case(&control, case);
     }
+    verify_unmount_effects(&control);
 }
 
 #[test]
@@ -171,15 +170,23 @@ fn retained_catalog_mount_commands_keep_controls_and_sync_live() {
                 .join("clip-drive-mount")
         });
     let gate = "if [ \"$(cat \"$LITTLE_CLIP_CATALOG_CONTROL_FIXTURE/armed\" 2>/dev/null)\" = TAG ]; then\n printf ready > \"$LITTLE_CLIP_CATALOG_CONTROL_FIXTURE/entered\"\n while [ ! -f \"$LITTLE_CLIP_CATALOG_CONTROL_FIXTURE/release\" ]; do sleep 0.02; done\nfi\n";
+    let unmount_effect = r#"if [ "$1" = -u ]; then
+ case "$(cat "$LITTLE_CLIP_CATALOG_CONTROL_FIXTURE/unmount-outcome" 2>/dev/null)" in
+  no-effect) exit 0 ;;
+  lost-status) "$LITTLE_CLIP_CATALOG_REAL_UNMOUNT" "$@" || exit "$?"; exit 37 ;;
+ esac
+fi
+"#;
     for (file, tag, program) in [
         ("catalog-helper", "mount", "LITTLE_CLIP_CATALOG_REAL_HELPER"),
         ("fusermount3", "unmount", "LITTLE_CLIP_CATALOG_REAL_UNMOUNT"),
     ] {
         let path = temp.path().join(file);
+        let effect = if tag == "unmount" { unmount_effect } else { "" };
         fs::write(
             &path,
             format!(
-                "#!/bin/sh\n{}exec \"${program}\" \"$@\"\n",
+                "#!/bin/sh\n{}{effect}exec \"${program}\" \"$@\"\n",
                 gate.replace("TAG", tag)
             ),
         )
@@ -210,6 +217,90 @@ fn retained_catalog_mount_commands_keep_controls_and_sync_live() {
     assert!(child.wait(Duration::from_secs(120)).success());
 }
 
+fn verify_unmount_effects(control: &Path) {
+    let fixture = TestDrives::new(0);
+    let _media = fixture.guest_source();
+    let mut service = fixture.start_observed_reads(Arc::new(|| {}));
+    let catalog = save_large_catalog(&service).id;
+    let view = service.state.join("mounts").join(&catalog);
+    let db = Store::existing(&service.state.join("drives.sqlite"), false).unwrap();
+    let mount = DriveRequest::MountCatalog {
+        catalog: catalog.clone(),
+    };
+    let unmount = DriveRequest::UnmountCatalog {
+        catalog: catalog.clone(),
+    };
+    let outcome = control.join("unmount-outcome");
+    finish(&service, mount.clone());
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fs::write(&outcome, "no-effect").unwrap();
+        failed(&service, unmount.clone(), "mount is still present");
+        assert!(view.is_dir());
+        assert!(
+            crate::mounts::catalog_mount(&view, &catalog)
+                .unwrap()
+                .is_some()
+        );
+        assert!(policy::mounted_views(&db).unwrap().contains(&view));
+
+        fs::write(&outcome, "lost-status").unwrap();
+        finish(&service, unmount.clone());
+        assert!(
+            crate::mounts::catalog_mount(&view, &catalog)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!policy::mounted_views(&db).unwrap().contains(&view));
+        fs::remove_file(&outcome).unwrap();
+
+        finish(&service, mount);
+        db.0.execute_batch("CREATE TRIGGER catalog_retirement_fault BEFORE DELETE ON entities WHEN OLD.kind='catalog-mount' BEGIN SELECT RAISE(ABORT,'owned catalog retirement fault'); END;").unwrap();
+        failed(&service, unmount, "owned catalog retirement fault");
+        assert!(
+            crate::mounts::catalog_mount(&view, &catalog)
+                .unwrap()
+                .is_none()
+        );
+        assert!(policy::mounted_views(&db).unwrap().contains(&view));
+        service.shutdown().unwrap();
+        db.0.execute_batch("DROP TRIGGER catalog_retirement_fault")
+            .unwrap();
+
+        // Startup must retire the saved view without another native unmount.
+        fs::remove_file(control.join("entered")).unwrap();
+        fs::remove_file(control.join("release")).unwrap();
+        fs::write(control.join("armed"), "unmount").unwrap();
+        service = fixture.start_observed_reads(Arc::new(|| {}));
+        let started = Instant::now();
+        while policy::mounted_views(&db).unwrap().contains(&view) {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "Catalog view remains registered after restart"
+            );
+            assert!(!control.join("entered").exists());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!control.join("entered").exists());
+    }));
+    let _ = fs::remove_file(&outcome);
+    let _ = fs::remove_file(control.join("armed"));
+    fs::write(control.join("release"), b"release").unwrap();
+    service.shutdown().unwrap();
+    if crate::mounts::catalog_mount(&view, &catalog)
+        .unwrap()
+        .is_some()
+    {
+        let cleanup =
+            CommandRequest::new(std::env::var_os("LITTLE_CLIP_CATALOG_REAL_UNMOUNT").unwrap())
+                .arg("-u")
+                .arg(&view)
+                .run()
+                .unwrap();
+        assert!(cleanup.status.success(), "{}", cleanup.stderr_lossy());
+    }
+    result.unwrap();
+}
+
 fn run_case(control: &Path, case: &str) {
     let fixture = TestDrives::new(0);
     let _media = fixture.guest_source();
@@ -217,13 +308,7 @@ fn run_case(control: &Path, case: &str) {
     fs::write(source.join("catalog-source"), b"catalog source").unwrap();
     let mut service = fixture.start_observed_reads(Arc::new(|| {}));
     let local = fixture.pair(&service, "small", "");
-    finish(
-        &service,
-        DriveRequest::Catalog {
-            drive: "part:large".into(),
-        },
-    );
-    let mut catalog = status(&service).catalogs.pop().unwrap();
+    let mut catalog = save_large_catalog(&service);
     let view = service.state.join("mounts").join(&catalog.id);
     let db = Store::existing(&service.state.join("drives.sqlite"), false).unwrap();
     let mut external = None;

@@ -119,7 +119,15 @@ impl Work {
             return Err("Saved catalog mount path differs from its owned startup location; retaining boundary for explicit cleanup".into());
         }
         let message = if owned_target(db, &self.id, path)?.is_some() {
-            remove_mount(path)?;
+            let command = remove_mount(path);
+            // A helper can exit before reporting its effect. Retire the saved
+            // boundary only after observing absence in the mount namespace.
+            if owned_target(db, &self.id, path)?.is_some() {
+                command?;
+                return Err(
+                    "Catalog unmount reported success but its mount is still present".into(),
+                );
+            }
             "Catalog unmounted"
         } else {
             "Catalog is no longer mounted"
