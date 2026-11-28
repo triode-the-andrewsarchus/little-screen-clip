@@ -468,7 +468,7 @@ fn changed_or_unacknowledged_link_stages_stay_pending_and_outside_the_union() {
 }
 
 #[test]
-fn restart_recovers_interrupted_symlink_replacement_without_replicating_staging() {
+fn restart_recovers_interrupted_symlink_installs_and_replacements() {
     const CHILD_INPUT: &str = "LITTLE_CLIP_TEST_INTERRUPTED_SYNC_LINK";
     const EXIT_AT_STAGE: i32 = 73;
     const NEW_LINK: &str = "../new-target";
@@ -487,55 +487,64 @@ fn restart_recovers_interrupted_symlink_replacement_without_replicating_staging(
         std::process::exit(EXIT_AT_STAGE);
     }
 
-    let fixture = Fixture::new();
-    for root in [&fixture.local, &fixture.portable] {
-        symlink("../old-target", root.path.join(target)).unwrap();
-    }
-    fixture.run(false).unwrap();
-    fixture
-        .db
-        .put("pair", &fixture.pair.id, &fixture.pair)
-        .unwrap();
-    fs::remove_file(fixture.local.path.join(target)).unwrap();
-    symlink(NEW_LINK, fixture.local.path.join(target)).unwrap();
+    for previous in [None, Some("../old-target")] {
+        let fixture = Fixture::new();
+        if let Some(previous) = previous {
+            for root in [&fixture.local, &fixture.portable] {
+                symlink(previous, root.path.join(target)).unwrap();
+            }
+        }
+        fixture.run(false).unwrap();
+        fixture
+            .db
+            .put("pair", &fixture.pair.id, &fixture.pair)
+            .unwrap();
+        if previous.is_some() {
+            fs::remove_file(fixture.local.path.join(target)).unwrap();
+        }
+        symlink(NEW_LINK, fixture.local.path.join(target)).unwrap();
 
-    let result = little_clip_core::process::CommandRequest::new(std::env::current_exe().unwrap())
+        let result = little_clip_core::process::CommandRequest::new(
+            std::env::current_exe().unwrap(),
+        )
         .args([
-            "sync::staging::tests::restart_recovers_interrupted_symlink_replacement_without_replicating_staging",
+            "sync::staging::tests::restart_recovers_interrupted_symlink_installs_and_replacements",
             "--exact",
         ])
         .env(CHILD_INPUT, fixture._temp.path())
         .timeout(Duration::from_secs(25))
         .run()
         .unwrap();
-    assert_eq!(
-        result.status.code(),
-        Some(EXIT_AT_STAGE),
-        "{}",
-        result.stderr_lossy()
-    );
-    assert_eq!(
-        fs::read_link(fixture.portable.path.join(target)).unwrap(),
-        Path::new("../old-target")
-    );
+        assert_eq!(
+            result.status.code(),
+            Some(EXIT_AT_STAGE),
+            "{}",
+            result.stderr_lossy()
+        );
+        assert_eq!(
+            fs::read_link(fixture.portable.path.join(target)).ok(),
+            previous.map(PathBuf::from)
+        );
+        assert!(fixture.has_pending());
 
-    fixture.run(false).unwrap();
-    for root in [&fixture.local, &fixture.portable] {
-        assert_eq!(
-            fs::read_link(root.path.join(target)).unwrap(),
-            Path::new(NEW_LINK)
-        );
-        let mut names = fs::read_dir(&root.path)
-            .unwrap()
-            .map(|item| item.unwrap().file_name())
-            .collect::<Vec<_>>();
-        names.sort();
-        assert_eq!(
-            names,
-            ["edit", "transition"],
-            "staging leaked below {}",
-            root.path.display()
-        );
+        fixture.run(false).unwrap();
+        for root in [&fixture.local, &fixture.portable] {
+            assert_eq!(
+                fs::read_link(root.path.join(target)).unwrap(),
+                Path::new(NEW_LINK)
+            );
+            let mut names = fs::read_dir(&root.path)
+                .unwrap()
+                .map(|item| item.unwrap().file_name())
+                .collect::<Vec<_>>();
+            names.sort();
+            assert_eq!(
+                names,
+                ["edit", "transition"],
+                "staging leaked below {}",
+                root.path.display()
+            );
+        }
+        assert!(!fixture.has_pending());
     }
-    assert!(!fixture.has_pending());
 }

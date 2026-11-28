@@ -84,20 +84,13 @@ fn install_link(
 ) -> Result<u64> {
     cancelled(cancel)?;
     let link = entry.link.as_deref().ok_or("Missing source link")?;
-    let (parent, destination) = to.parent(target, true)?;
-    let staged = existing
-        .map(|_| StagedLink::new(&parent, link, staging.as_deref_mut()))
-        .transpose()?;
+    let (parent, _) = to.parent(target, true)?;
+    let staged = StagedLink::new(&parent, link, staging.as_deref_mut())?;
     #[cfg(test)]
-    if let Some(staged) = &staged {
-        crate::root::copy_gate::link_staged(to, target, &staged.path)?;
-    }
+    crate::root::copy_gate::link_staged(to, target, &staged.path)?;
     cancelled(cancel)?;
     prepare_link_install((from, to), &parent, entry, target, existing, staging)?;
-    match staged {
-        Some(staged) => staged.install(&destination, link)?,
-        None => symlink(link, destination)?,
-    }
+    staged.install(to, &parent, target, link, existing.is_some())?;
     std::fs::File::open(anchor(&parent))?
         .sync_all()
         .map(|()| 0)
@@ -129,11 +122,50 @@ impl StagedLink {
         })
     }
 
-    fn install(self, destination: &Path, link: &Path) -> Result<()> {
+    fn install(
+        self,
+        root: &Root,
+        parent: &fs::File,
+        target: &Path,
+        link: &Path,
+        replace: bool,
+    ) -> Result<()> {
         if fs::read_link(&self.path)?.as_os_str() != link.as_os_str() {
-            return Err("Staged symlink changed".into());
+            let path = little_clip_core::path_address::display_path(target);
+            return Err(
+                format!("Staged symbolic link target differs from the source at {path}.").into(),
+            );
         }
-        Ok(fs::rename(&self.path, destination)?)
+        let name = target.file_name().ok_or("Missing symlink filename")?;
+        let destination = anchor(parent).join(name);
+        if replace {
+            fs::rename(&self.path, &destination)?;
+        } else {
+            self.install_new(&destination)?;
+        }
+        let installed = root.pin_child(parent, name)?;
+        if !link_target_matches(&installed, link)? {
+            return Err("Installed symbolic link target changed".into());
+        }
+        Ok(())
+    }
+
+    fn install_new(&self, destination: &Path) -> std::io::Result<()> {
+        use rustix::fs::{AtFlags, CWD, linkat};
+        match little_clip_core::file_source::rename_noreplace(&self.path, destination) {
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+                ) =>
+            {
+                // Some FUSE drivers reject RENAME_NOREPLACE. Link the symlink
+                // inode itself atomically, without dereferencing its target.
+                linkat(CWD, &self.path, CWD, destination, AtFlags::empty())?;
+                fs::remove_file(&self.path)
+            }
+            result => result,
+        }
     }
 }
 
@@ -172,11 +204,14 @@ fn check_link(root: &Root, parent: &std::fs::File, path: &Path, expected: &Entry
         .ok_or("Missing observed symlink target")?;
     if !metadata.file_type().is_symlink()
         || (metadata.dev(), metadata.ino()) != (expected.device, expected.inode)
-        || rustix::fs::readlinkat(&pin, "", Vec::new())?.as_bytes() != target.as_os_str().as_bytes()
+        || !link_target_matches(&pin, target)?
     {
         return Err("Symlink changed".into());
     }
     Ok(())
+}
+fn link_target_matches(pin: &fs::File, target: &Path) -> Result<bool> {
+    Ok(rustix::fs::readlinkat(pin, "", Vec::new())?.as_bytes() == target.as_os_str().as_bytes())
 }
 fn baseline(db: &Store, pair: &str, path: &Path) -> Result<Option<String>> {
     Ok(db
@@ -281,7 +316,7 @@ impl<'a> Reconcile<'a> {
         if entry.kind == "symlink" {
             to.require_symlink_support()?;
         }
-        let mut stage = (track_baseline || entry.kind == "file")
+        let mut stage = (track_baseline || matches!(entry.kind.as_str(), "file" | "symlink"))
             .then(|| staging::Copy::new(self, to, target, entry, track_baseline))
             .transpose()?;
         let bytes = install(

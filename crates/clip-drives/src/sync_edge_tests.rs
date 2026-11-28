@@ -179,6 +179,46 @@ fn symlinks_are_preserved_as_references_without_following_payloads() {
     );
     fixture.run().unwrap();
 }
+
+#[test]
+fn new_link_leaves_a_late_destination_file_intact() {
+    verify_late_link_destination(&Fixture::new());
+}
+
+fn verify_late_link_destination(fixture: &Fixture) {
+    let target = std::path::Path::new("late-reference");
+    std::os::unix::fs::symlink("missing", fixture.b.join(target)).unwrap();
+    let portable = Root::open(&fixture.a).unwrap();
+    let local = Root::open(&fixture.b).unwrap();
+    let db_path = fixture._temp.path().join("state/drives.sqlite");
+    let result = std::thread::scope(|scope| {
+        let mut gate = crate::root::copy_gate::Gate::link_stage(&portable, target);
+        let (portable, local) = (&portable, &local);
+        let (pair, cancel) = (&fixture.pair, &fixture.cancel);
+        let worker = scope.spawn(move || {
+            let db = Store::existing(&db_path, false).unwrap();
+            sync::synchronize(&db, pair, portable, local, cancel, |_, _| {})
+        });
+        let staged = gate.wait().unwrap();
+        assert_eq!(
+            fs::read_link(staged.path).unwrap(),
+            PathBuf::from("missing")
+        );
+        fs::write(fixture.a.join(target), b"late file").unwrap();
+        gate.release();
+        worker.join().unwrap()
+    });
+    let error = result
+        .err()
+        .expect("a late destination must refuse link installation");
+    assert_eq!(crate::raw_errno(error), Some(libc::EEXIST));
+    assert_eq!(fs::read(fixture.a.join(target)).unwrap(), b"late file");
+    assert_eq!(
+        fs::read_link(fixture.b.join(target)).unwrap(),
+        PathBuf::from("missing")
+    );
+}
+
 #[test]
 fn lossless_names_survive_sync_and_baseline_storage() {
     use std::os::unix::ffi::OsStringExt;

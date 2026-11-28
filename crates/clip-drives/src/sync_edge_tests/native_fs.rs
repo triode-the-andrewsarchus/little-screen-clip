@@ -1417,6 +1417,80 @@ fn native_unrepresentable_symlinks_in_conflicts_leave_both_originals() {
 
 #[test]
 #[ignore = "requires the isolated removable-filesystem guest"]
+fn native_ntfs_sync_preserves_exact_new_symlink_targets() {
+    use std::os::unix::{ffi::OsStringExt, fs::symlink};
+    for bytes in [
+        b"missing".as_slice(),
+        b"nested\\name".as_slice(),
+        b"a//./b",
+        b"/missing/absolute",
+        b"../missing-\xff",
+    ] {
+        let (_native, fixture, drive) = fixture();
+        if !matches!(drive.filesystem.as_str(), "ntfs" | "ntfs3" | "fuseblk") {
+            return;
+        }
+        let link = std::ffi::OsString::from_vec(bytes.to_vec());
+        let name = Path::new("reference");
+        symlink(&link, fixture.b.join(name)).unwrap();
+        match fixture.run() {
+            Ok(_) => assert_eq!(
+                fs::read_link(fixture.a.join(name)).unwrap().as_os_str(),
+                link.as_os_str(),
+                "{}",
+                drive.filesystem
+            ),
+            Err(error) => {
+                assert_ne!(
+                    bytes, b"missing",
+                    "simple symbolic links must still copy: {error}"
+                );
+                assert!(
+                    fs::symlink_metadata(fixture.a.join(name)).is_err(),
+                    "a refused target must stay out of the final path"
+                );
+                let baselines: u64 = fixture
+                    .db
+                    .0
+                    .query_row("SELECT count(*) FROM baseline", [], |row| row.get(0))
+                    .unwrap();
+                assert_eq!(baselines, 0);
+                if error
+                    .to_string()
+                    .contains("Staged symbolic link target differs")
+                {
+                    let retry = fixture
+                        .run()
+                        .err()
+                        .expect("the unverified stage must be retained");
+                    assert!(
+                        retry
+                            .to_string()
+                            .contains("Unverified interrupted symlink staging candidate"),
+                        "{retry}"
+                    );
+                    assert!(fs::symlink_metadata(fixture.a.join(name)).is_err());
+                }
+            }
+        }
+        assert_eq!(
+            fs::read_link(fixture.b.join(name)).unwrap().as_os_str(),
+            link.as_os_str()
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires an owned NTFS fixture with a supported Linux driver"]
+fn native_ntfs_new_symlink_refuses_late_destination_file() {
+    let (_native, fixture, drive) = fixture();
+    if matches!(drive.filesystem.as_str(), "ntfs" | "ntfs3" | "fuseblk") {
+        verify_late_link_destination(&fixture);
+    }
+}
+
+#[test]
+#[ignore = "requires the isolated removable-filesystem guest"]
 fn native_ntfs_stream_addresses_cannot_modify_a_base_file() {
     let (_native, fixture, drive) = fixture();
     if matches!(drive.filesystem.as_str(), "ntfs" | "fuseblk")
