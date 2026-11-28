@@ -216,15 +216,14 @@ impl Facts {
     }
 
     fn iq(&mut self, iq: &super::super::iq_view::strip::Preview) {
-        self.add(
-            "Complex samples",
-            iq.power.samples.end - iq.power.samples.start,
-        );
+        self.add("Complex samples", iq.samples.end - iq.samples.start);
         if let Some(rate) = iq.rate {
             self.add("Sample rate", display_value(rate, "Hz"));
         }
         if let Some(center) = iq.center_hz {
             self.add("Center frequency", display_value(center, "Hz"));
+        } else if iq.retuned {
+            self.add("Center frequency", "Changes within recording");
         }
     }
 

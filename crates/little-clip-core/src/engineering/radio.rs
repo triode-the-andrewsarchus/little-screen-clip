@@ -89,6 +89,7 @@ pub struct CompactChannel {
     pub number: u32,
     pub name: String,
     pub receive_hz: u64,
+    pub transmit_hz: Option<u64>,
     pub mode: String,
 }
 
@@ -116,8 +117,8 @@ pub fn preview(path: &Path, cancel: &AtomicBool) -> Result<Summary, String> {
         channels: plan
             .channels
             .into_iter()
-            .take(6)
             .map(|channel| CompactChannel {
+                transmit_hz: channel.transmit_hz(),
                 number: channel.number,
                 name: channel.name,
                 receive_hz: channel.receive_hz,

@@ -456,6 +456,14 @@ struct SmithCamera {
 }
 
 impl Smith {
+    pub fn fit(rect: Rect) -> Self {
+        Self {
+            center: rect.center(),
+            radius: (rect.width().min(rect.height()) * 0.44).max(1.0),
+            zoom: 1.0,
+        }
+    }
+
     pub fn interactive(rect: Rect, hit: &Response) -> Self {
         let id = hit.id.with("smith-camera");
         let ctx = &hit.ctx;
@@ -465,7 +473,8 @@ impl Smith {
                 offset: egui::Vec2::ZERO,
             })
         });
-        let radius = (rect.width().min(rect.height()) * 0.44).max(1.0);
+        let fitted = Self::fit(rect);
+        let radius = fitted.radius;
         if hit.double_clicked_by(PointerButton::Primary) {
             camera.zoom = 1.0;
             camera.offset = egui::Vec2::ZERO;
@@ -490,7 +499,7 @@ impl Smith {
         }
         ctx.data_mut(|data| data.insert_temp(id, camera));
         Self {
-            center: rect.center() + camera.offset * radius,
+            center: fitted.center + camera.offset * radius,
             radius: radius * camera.zoom,
             zoom: camera.zoom,
         }
@@ -533,7 +542,9 @@ impl Smith {
             );
         }
         self.reactance_grid(painter, ink, grid, values);
-        self.resistance_labels(painter, ink);
+        if self.radius >= 48.0 {
+            self.resistance_labels(painter, ink);
+        }
     }
 
     fn reactance_grid(&self, painter: &Painter, ink: Color32, stroke: Stroke, values: &[f64]) {
@@ -550,7 +561,9 @@ impl Smith {
                 })
                 .collect();
             let origin = arc[0];
-            let label = if rect.contains(origin) {
+            let label = if self.radius < 48.0 {
+                None
+            } else if rect.contains(origin) {
                 Some(origin)
             } else if self.zoom > 1.0 {
                 arc.iter()

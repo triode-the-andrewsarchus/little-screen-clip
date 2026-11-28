@@ -2,7 +2,7 @@ use crate::{
     file_manager::{preview_copy, scope_view::plot as axis, signal_view::timeline},
     ui_appearance::WorkbenchColors,
 };
-use egui::{Align2, Color32, FontId, Mesh, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, FontId, Mesh, Painter, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use little_clip_core::engineering::radio::{Channel, frequency_label};
 use std::ops::{Range, RangeInclusive};
 
@@ -39,15 +39,18 @@ impl Default for View {
 
 impl View {
     pub(super) fn rebuild(&mut self, channels: &[Channel], matched: &[usize]) {
-        self.lanes.iter_mut().for_each(Vec::clear);
-        for &index in matched {
+        self.set_ticks(matched.iter().map(|&index| {
             let channel = &channels[index];
-            self.lanes[0].push(Tick {
-                hz: channel.receive_hz,
-                channel: index,
-            });
-            if let Some(hz) = channel.transmit_hz() {
-                self.lanes[1].push(Tick { hz, channel: index });
+            (index, channel.receive_hz, channel.transmit_hz())
+        }));
+    }
+
+    pub(super) fn set_ticks(&mut self, channels: impl Iterator<Item = (usize, u64, Option<u64>)>) {
+        self.lanes.iter_mut().for_each(Vec::clear);
+        for (channel, rx, tx) in channels {
+            self.lanes[0].push(Tick { hz: rx, channel });
+            if let Some(hz) = tx {
+                self.lanes[1].push(Tick { hz, channel });
             }
         }
         for lane in &mut self.lanes {
@@ -94,7 +97,7 @@ impl View {
             return None;
         }
         let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 83.0), Sense::hover());
-        let rect = Rect::from_min_max(outer.min + vec2(33.0, 2.0), outer.max - vec2(9.0, 17.0));
+        let rect = Self::plot_rect(outer);
         let response = ui.interact(
             rect,
             ui.make_persistent_id("radio frequency map"),
@@ -115,38 +118,69 @@ impl View {
         } else {
             None
         };
-        self.paint(ui.painter_at(outer), rect, channels, selected, colors);
-        let Some(pointer) = response.hover_pos() else {
-            return action;
-        };
+        let frequencies =
+            selected.map(|index| (channels[index].receive_hz, channels[index].transmit_hz()));
+        self.paint(ui.painter_at(outer), rect, frequencies, colors);
+        let hovered = self.probe(
+            ui.painter_at(rect),
+            rect,
+            &response,
+            selected,
+            colors,
+            |index| {
+                let channel = &channels[index];
+                format!("{} {}", channel.number, channel.name)
+            },
+        );
+        if response.clicked()
+            && let Some(index) = hovered
+        {
+            if !self.includes(&channels[index]) {
+                self.brush = None;
+            }
+            return Some(Action::Select(index));
+        }
+        action
+    }
+
+    pub(super) fn plot_rect(outer: Rect) -> Rect {
+        Rect::from_min_max(outer.min + vec2(27.0, 2.0), outer.max - vec2(5.0, 15.0))
+    }
+
+    pub(super) fn probe(
+        &self,
+        painter: Painter,
+        rect: Rect,
+        response: &Response,
+        selected: Option<usize>,
+        colors: WorkbenchColors,
+        channel_label: impl FnOnce(usize) -> String,
+    ) -> Option<usize> {
+        let pointer = response.hover_pos()?;
         let lane = usize::from(pointer.y >= rect.center().y);
         let hz = axis::at(rect, &self.span, pointer.x);
-        let painter = ui.painter_at(rect);
         let tick = self.nearest(rect, lane, hz, selected);
-        let clicked = response.clicked();
-        let x = tick.map_or(pointer.x, |tick| {
-            axis::x_at(rect, &self.span, tick.hz as f64)
-        });
-        let y = egui::lerp(rect.y_range(), if lane == 0 { 0.25 } else { 0.75 });
+        let frequency = tick.map_or(hz.round() as u64, |tick| tick.hz);
+        let mut label = format!("{} {}", ["RX", "TX"][lane], frequency_label(frequency));
+        if let Some(tick) = tick {
+            label.push_str(" · ");
+            label.push_str(&channel_label(tick.channel));
+        }
         crate::file_manager::scope_view::hover::paint_trace_readout(
             &painter,
             rect,
-            x,
-            Some(y),
-            Some(Self::readout(channels, tick, lane, hz)),
+            tick.map_or(pointer.x, |tick| {
+                axis::x_at(rect, &self.span, tick.hz as f64)
+            }),
+            Some(axis::lane(rect, lane, 2).center().y),
+            Some(label),
             if lane == 0 {
                 colors.accent
             } else {
                 colors.focus
             },
         );
-        if clicked && let Some(tick) = tick {
-            if !self.includes(&channels[tick.channel]) {
-                self.brush = None;
-            }
-            return Some(Action::Select(tick.channel));
-        }
-        action
+        tick.map(|tick| tick.channel)
     }
 
     fn update_brush(&mut self, brush: Option<RangeInclusive<u64>>) -> Option<Action> {
@@ -181,26 +215,11 @@ impl View {
             .copied()
     }
 
-    fn readout(channels: &[Channel], tick: Option<Tick>, lane: usize, hz: f64) -> String {
-        let label = ["RX", "TX"][lane];
-        let Some(tick) = tick else {
-            return format!("{label} {}", frequency_label(hz.round() as u64));
-        };
-        let channel = &channels[tick.channel];
-        format!(
-            "{label} {} · {} {}",
-            frequency_label(tick.hz),
-            channel.number,
-            channel.name
-        )
-    }
-
-    fn paint(
+    pub(super) fn paint(
         &self,
         painter: Painter,
         rect: Rect,
-        channels: &[Channel],
-        selected: Option<usize>,
+        frequencies: Option<(u64, Option<u64>)>,
         colors: WorkbenchColors,
     ) {
         painter.rect_filled(rect, 3.0, colors.recessed);
@@ -231,8 +250,8 @@ impl View {
             );
             self.paint_lane(&clipped, lane, index, axis::color(index));
         }
-        if let Some(channel) = selected.and_then(|selected| channels.get(selected)) {
-            self.paint_selected(&clipped, rect, channel, colors.focus);
+        if let Some((rx, tx)) = frequencies {
+            self.paint_selected(&clipped, rect, rx, tx, colors.focus);
         }
     }
 
@@ -259,8 +278,15 @@ impl View {
         painter.add(marks);
     }
 
-    fn paint_selected(&self, painter: &Painter, rect: Rect, channel: &Channel, color: Color32) {
-        let [rx, tx] = [Some(channel.receive_hz), channel.transmit_hz()]
+    pub(super) fn paint_selected(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        rx: u64,
+        tx: Option<u64>,
+        color: Color32,
+    ) {
+        let [rx, tx] = [Some(rx), tx]
             .map(|frequency| frequency.map(|hz| axis::x_at(rect, &self.span, hz as f64)));
         let rx_y = axis::lane(rect, 0, 2).center().y;
         let tx_y = axis::lane(rect, 1, 2).center().y;
@@ -277,6 +303,23 @@ impl View {
             if let Some(x) = x.filter(|&x| rect.x_range().contains(x)) {
                 painter.circle_stroke(pos2(x, y), 6.5, Stroke::new(1.35, color));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receive_and_transmit_resolve_to_the_same_source_channel() {
+        let mut map = View::default();
+        map.set_ticks([(0, 146_000_000, None), (15, 432_000_000, Some(439_000_000))].into_iter());
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 65.0));
+        for (lane, hz) in [(0, 432_000_000.0), (1, 439_000_000.0)] {
+            let hit = map.nearest(rect, lane, hz, None).unwrap();
+            assert_eq!(hit.channel, 15);
+            assert_eq!(hit.hz as f64, hz);
         }
     }
 }

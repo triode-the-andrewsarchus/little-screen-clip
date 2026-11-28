@@ -1,5 +1,8 @@
 use egui::{Color32, ColorImage, Pos2, Rect, pos2};
-use little_clip_core::engineering::iq::{Spectrum, Waterfall};
+use little_clip_core::{
+    ImageThumbnail,
+    engineering::iq::{Spectrum, Waterfall},
+};
 use std::ops::Range;
 
 pub(super) struct Image {
@@ -35,12 +38,20 @@ pub(super) struct Point<'a> {
 }
 
 pub(super) fn image_rect(frame: &Waterfall, rect: Rect, view: &Range<u64>) -> Rect {
-    let first = &frame.rows[0].samples;
-    let last = &frame.rows[frame.rows.len() - 1].samples;
+    let time = window_edges(frame);
     let to_y = |offset: f64| {
         let relative = (i128::from(frame.samples.start) - i128::from(view.start)) as f64 + offset;
         rect.top() + (relative / (view.end - view.start).max(1) as f64) as f32 * rect.height()
     };
+    Rect::from_min_max(
+        pos2(rect.left(), to_y(time.start)),
+        pos2(rect.right(), to_y(time.end)),
+    )
+}
+
+pub(super) fn window_edges(frame: &Waterfall) -> Range<f64> {
+    let first = &frame.rows[0].samples;
+    let last = &frame.rows[frame.rows.len() - 1].samples;
     let width = (first.end - first.start) as f64;
     let center = (first.start - frame.samples.start) as f64 + width * 0.5;
     let distance = (last.start - first.start) as f64;
@@ -51,10 +62,33 @@ pub(super) fn image_rect(frame: &Waterfall, rect: Rect, view: &Range<u64>) -> Re
     } else {
         distance / (frame.rows.len() - 1) as f64 * 0.5
     };
-    Rect::from_min_max(
-        pos2(rect.left(), to_y(center - half_row)),
-        pos2(rect.right(), to_y(center + distance + half_row)),
-    )
+    center - half_row..center + distance + half_row
+}
+
+pub(super) fn strip_pixels(data: &Waterfall) -> ImageThumbnail {
+    let limits = contrast(data);
+    let width = data.rows.len();
+    let bins = data.rows[0].bins_dbfs.len();
+    let height = bins.min(64);
+    let mut pixels = Vec::with_capacity(width * height * 4);
+    for strip_row in (0..height).rev() {
+        let first = strip_row * bins / height;
+        let end = (strip_row + 1) * bins / height;
+        for spectrum in &data.rows {
+            // Preserve thin carriers when several FFT bins share a screen row.
+            let peak = spectrum.bins_dbfs[first..end]
+                .iter()
+                .copied()
+                .filter(|value| value.is_finite())
+                .fold(f32::NEG_INFINITY, f32::max);
+            pixels.extend_from_slice(&tone(peak, limits).to_array());
+        }
+    }
+    ImageThumbnail {
+        width: width as u32,
+        height: height as u32,
+        premultiplied_rgba: pixels,
+    }
 }
 
 pub(super) fn point(frame: &Waterfall, rect: Rect, position: Pos2) -> Point<'_> {
@@ -155,6 +189,38 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn strip_keeps_time_left_to_right_and_preserves_high_frequency_peaks() {
+        let row = |sample, bin| {
+            let mut levels = vec![-120.0; 128];
+            levels[bin] = -20.0;
+            Spectrum {
+                samples: sample..sample + 128,
+                sample_rate_hz: Some(250_000.0),
+                center_hz: Some(433_920_000.0),
+                crosses_tuning: false,
+                finite_samples: 128,
+                noise_bandwidth_hz: None,
+                bins_dbfs: levels,
+            }
+        };
+        let data = Waterfall {
+            samples: 0..256,
+            rows: vec![row(0, 127), row(128, 0)],
+            sampled: false,
+        };
+        let strip = strip_pixels(&data);
+        let ink = |x, y| {
+            let offset = (y * strip.width as usize + x) * 4;
+            &strip.premultiplied_rgba[offset..offset + 4]
+        };
+        let limits = contrast(&data);
+        assert_eq!([strip.width, strip.height], [2, 64]);
+        assert_eq!(ink(0, 0), tone(-20.0, limits).to_array());
+        assert_eq!(ink(1, 63), tone(-20.0, limits).to_array());
+        assert_eq!(ink(0, 63), tone(-120.0, limits).to_array());
     }
 
     #[test]

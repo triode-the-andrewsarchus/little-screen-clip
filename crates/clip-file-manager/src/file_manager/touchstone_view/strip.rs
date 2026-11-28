@@ -1,6 +1,6 @@
 use super::{
     capture::{Band, Capture, Trace, trace_points},
-    plot::{self, Projection},
+    plot::{self, Projection, Smith},
 };
 use crate::{
     file_manager::{
@@ -12,7 +12,7 @@ use crate::{
     },
     ui_appearance::WorkbenchColors,
 };
-use egui::{Id, Rect, Sense, Ui, vec2};
+use egui::{Align2, FontId, Id, Painter, Pos2, Rect, Sense, Ui, pos2, vec2};
 use little_clip_core::engineering::{
     touchstone::{Metadata, Parameter, TracePoint},
     waveforms::display_value,
@@ -98,17 +98,28 @@ pub(in crate::file_manager) fn show(
     let Some(preview) = ready.and_then(|ready| ready.data.touchstone.as_ref()) else {
         return (None, false);
     };
+    if rect.width() < 80.0 {
+        return (None, false);
+    }
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2.0, colors.recessed);
-    preview.draw(&painter, rect.shrink2(vec2(1.0, 2.0)), colors, false);
-
     let id = Id::unique(("touchstone-strip", &entry.path, entry.revision));
-    let (response, engaged, selection) = preview_copy::strip_range(ui, rect, id, row_response);
-
-    let hovered = response
+    let mut plots = preview.draw_strip(&painter, rect, colors).into_iter();
+    let Some(magnitude) = plots.next() else {
+        return (None, false);
+    };
+    let (mut response, engaged, selection) =
+        preview_copy::strip_range(ui, magnitude, id, row_response);
+    let mut hovered = response
         .hover_pos()
-        .or_else(|| response.interact_pointer_pos())
-        .map(|pos| plot::hz_at(rect, preview.band, pos.x));
+        .map(|pos| plot::hz_at(magnitude, preview.band, pos.x));
+    for (index, plot_rect) in plots.enumerate() {
+        let hit = ui.interact(plot_rect, id.with(index), Sense::click());
+        if let Some(pos) = hit.hover_pos() {
+            hovered = Some(plot::hz_at(plot_rect, preview.band, pos.x));
+        }
+        *row_response = row_response.union(hit.clone());
+        response = response.union(hit);
+    }
     if !response.dragged() {
         response.on_hover_ui(|ui| preview.tooltip(ui, colors, hovered));
     }
@@ -132,28 +143,120 @@ pub(in crate::file_manager) fn show(
 }
 
 impl Preview {
-    fn draw(&self, painter: &egui::Painter, rect: Rect, colors: WorkbenchColors, expanded: bool) {
-        let projection = if self.metadata.parameter == Parameter::S {
+    fn magnitude(&self) -> Projection {
+        if self.metadata.parameter == Parameter::S {
             Projection::Decibels
         } else {
             Projection::Magnitude
-        };
-        let draw_count = if expanded { self.traces.len() } else { 1 };
-        for (index, (_, points)) in self.traces.iter().take(draw_count).enumerate() {
-            let rect = Rect::from_min_size(
-                rect.min + vec2(0.0, index as f32 * rect.height() / draw_count as f32),
-                vec2(rect.width(), rect.height() / draw_count as f32),
-            );
-            plot::trace(
-                painter,
-                rect.shrink2(vec2(0.0, 2.0)),
-                self.band,
-                points,
-                projection,
-                [colors.accent, colors.warning][index],
-                expanded,
-            );
         }
+    }
+
+    fn draw_strip(&self, painter: &Painter, rect: Rect, colors: WorkbenchColors) -> Vec<Rect> {
+        let (name, values) = &self.traces[0];
+        let mut left = rect.left();
+        let scattering = self.metadata.parameter == Parameter::S;
+        if scattering && rect.width() >= 260.0 {
+            let side = rect.height();
+            let square = Rect::from_min_size(rect.min, vec2(side, side));
+            let smith_plot = square
+                .shrink2(vec2(2.0, 0.0))
+                .with_min_y(square.top() + 14.0);
+            let smith = Smith::fit(smith_plot);
+            let paint = painter.with_clip_rect(square);
+            paint.rect_filled(square, 2.0, colors.recessed);
+            strip_label(
+                &paint,
+                pos2(square.center().x, square.top() + 1.0),
+                "Z/Z₀",
+                Align2::CENTER_TOP,
+                colors,
+            );
+            smith.grid(&paint, colors.text_muted);
+            smith.trace(&paint, values, colors.accent);
+            left = square.right() + 6.0;
+        }
+        let projections = [self.magnitude(), Projection::Phase, Projection::Vswr];
+        let available = rect.right() - left;
+        let count = if available < 175.0 {
+            1
+        } else if scattering && available >= 240.0 {
+            3
+        } else {
+            2
+        };
+        let width = available / count as f32;
+        projections[..count]
+            .iter()
+            .enumerate()
+            .map(|(index, &projection)| {
+                let bounds = Rect::from_min_size(
+                    pos2(left + index as f32 * width, rect.top()),
+                    vec2(width - 4.0, rect.height()),
+                );
+                let paint = painter.with_clip_rect(bounds);
+                paint.rect_filled(bounds, 2.0, colors.recessed);
+                let plot_rect =
+                    Rect::from_min_max(bounds.min + vec2(3.0, 16.0), bounds.max - vec2(3.0, 14.0));
+                let caption = match projection {
+                    Projection::Decibels => format!("{name} magnitude (dB)"),
+                    Projection::Magnitude => format!(
+                        "|{name}|{}",
+                        match (self.metadata.normalized(), self.metadata.parameter) {
+                            (false, Parameter::Z | Parameter::H) => " (Ω)",
+                            (false, Parameter::Y | Parameter::G) => " (S)",
+                            _ => "",
+                        }
+                    ),
+                    Projection::Phase => "Phase (°)".into(),
+                    Projection::Vswr => "VSWR".into(),
+                    Projection::Smith => unreachable!(),
+                };
+                strip_label(
+                    &paint,
+                    bounds.center_top() + vec2(0.0, 1.0),
+                    &caption,
+                    Align2::CENTER_TOP,
+                    colors,
+                );
+                if plot_rect.width() >= 125.0 {
+                    plot::axes(&paint, plot_rect, self.band, colors.text_muted);
+                } else {
+                    strip_label(
+                        &paint,
+                        plot_rect.center_bottom(),
+                        "Frequency (Hz)",
+                        Align2::CENTER_TOP,
+                        colors,
+                    );
+                }
+                let [low, high] = plot::trace(
+                    &paint,
+                    plot_rect,
+                    self.band,
+                    values,
+                    projection,
+                    colors.accent,
+                    false,
+                );
+                let limits = if projection == Projection::Vswr && high < 1.0 {
+                    "Unavailable".into()
+                } else {
+                    format!("{low:.2} … {high:.2}")
+                };
+                strip_label(
+                    &paint,
+                    if plot_rect.width() >= 230.0 {
+                        bounds.right_top() + vec2(-4.0, 1.0)
+                    } else {
+                        plot_rect.right_top()
+                    },
+                    &limits,
+                    Align2::RIGHT_TOP,
+                    colors,
+                );
+                plot_rect
+            })
+            .collect()
     }
 
     fn tooltip(&self, ui: &mut Ui, colors: WorkbenchColors, frequency: Option<f64>) {
@@ -181,10 +284,34 @@ impl Preview {
         let painter = ui.painter_at(outer);
         painter.rect_filled(rect, 2.0, colors.recessed);
         plot::axes(&painter, rect, self.band, colors.text_muted);
-        self.draw(&painter, rect, colors, true);
+        for (index, (_, points)) in self.traces.iter().enumerate() {
+            let lane = crate::file_manager::scope_view::plot::lane(rect, index, self.traces.len());
+            plot::trace(
+                &painter,
+                lane.shrink2(vec2(0.0, 2.0)),
+                self.band,
+                points,
+                self.magnitude(),
+                [colors.accent, colors.warning][index],
+                true,
+            );
+        }
+        if let Some(reference) = super::marker_value(&self.metadata, [0, 0]) {
+            ui.weak(format!("Smith chart normalized to {reference} Ω"));
+        }
         if let Some(hz) = frequency {
             plot::marker(&painter, rect, self.band, hz, "", colors.focus);
         }
-        ui.weak("Drag a band · Double-click to inspect");
+        ui.weak("Drag on magnitude to select a band · Double-click to inspect");
     }
+}
+
+fn strip_label(painter: &Painter, at: Pos2, label: &str, align: Align2, colors: WorkbenchColors) {
+    painter.text(
+        at,
+        align,
+        label,
+        FontId::proportional(10.0),
+        colors.text_secondary,
+    );
 }

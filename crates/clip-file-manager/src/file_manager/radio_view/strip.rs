@@ -1,3 +1,4 @@
+use super::frequency::View;
 use crate::{
     file_manager::{
         DocumentPosition, display_path,
@@ -8,13 +9,16 @@ use crate::{
     ui_appearance::WorkbenchColors,
 };
 use egui::{Id, Rect, Sense, Ui, vec2};
-use little_clip_core::engineering::radio::{self, BANDS, Summary};
+use little_clip_core::engineering::radio::{self, Summary};
 use std::{
     path::Path,
     sync::{Arc, atomic::AtomicBool},
 };
 
-pub(in crate::file_manager) type Preview = Summary;
+pub(in crate::file_manager) struct Preview {
+    plan: Summary,
+    map: View,
+}
 
 pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
     let mut data = Data::new(
@@ -30,7 +34,14 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
             } else {
                 format!("{model} · {} clone records", plan.records)
             };
-            data.radio = Some(Arc::new(plan));
+            let mut map = View::default();
+            map.set_ticks(
+                plan.channels
+                    .iter()
+                    .enumerate()
+                    .map(|(index, channel)| (index, channel.receive_hz, channel.transmit_hz)),
+            );
+            data.radio = Some(Arc::new(Preview { plan, map }));
         }
         Err(error) => data.detail = error,
     }
@@ -50,74 +61,54 @@ pub(in crate::file_manager) fn show(
         ready.data.detail.as_str()
     });
     let rect = information_strip(ui, row, entry, detail, Some(columns), colors);
-    let Some(plan) = ready.and_then(|ready| ready.data.radio.as_ref()) else {
+    let Some(preview) = ready.and_then(|ready| ready.data.radio.as_ref()) else {
         return (None, false);
     };
+    let plan = &preview.plan;
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2.0, colors.recessed);
-    let count = plan.channels.len().min(4);
-    let width = rect.width() / count.max(1) as f32;
-    for (index, channel) in plan.channels.iter().take(count).enumerate() {
-        let bounds = Rect::from_min_size(
-            rect.min + vec2(index as f32 * width, 0.0),
-            vec2(width, rect.height()),
-        );
-        let painter = painter.with_clip_rect(bounds);
-        let label = format!(
-            "{}  {}",
-            channel.name,
-            radio::frequency_label(channel.receive_hz)
-        );
-        painter.text(
-            bounds.left_center() + vec2(6.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::proportional(11.0),
-            ui.visuals().text_color(),
-        );
-    }
-    if count == 0
-        && let Some([start, end]) = plan.address_span
-    {
-        painter.text(
-            rect.left_center() + vec2(6.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            format!("0x{start:X} – 0x{end:X}"),
-            egui::FontId::monospace(11.0),
-            ui.visuals().text_color(),
-        );
-    }
-    let hit = ui.interact(
-        rect,
-        Id::unique(("radio-strip", &entry.path, entry.revision)),
-        Sense::click(),
-    );
-    *response = response.clone().union(hit.clone());
-    let ordinal = hit
-        .hover_pos()
-        .map(|pos| (((pos.x - rect.left()) / width) as usize).min(count.saturating_sub(1)));
-    hit.on_hover_ui(|ui| {
-        ui.strong(plan.model.as_deref().unwrap_or(plan.format.title()));
-        ui.horizontal_wrapped(|ui| {
-            for (name, count) in BANDS
-                .into_iter()
-                .zip(plan.band_counts)
-                .filter(|(_, count)| *count > 0)
-            {
-                ui.label(format!("{name} {count}"));
-            }
-        });
-        if let Some(channel) = ordinal.and_then(|index| plan.channels.get(index)) {
-            ui.label(format!(
-                "{}  {} · {} · {}",
-                channel.number,
-                channel.name,
-                radio::frequency_label(channel.receive_hz),
-                channel.mode
-            ));
+    let ordinal = if plan.channels.is_empty() {
+        painter.rect_filled(rect, 2.0, colors.recessed);
+        if let Some([start, end]) = plan.address_span {
+            painter.text(
+                rect.left_center() + vec2(6.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                format!("0x{start:X} – 0x{end:X}"),
+                egui::FontId::monospace(11.0),
+                colors.text_primary,
+            );
         }
-        ui.weak("Double-click to inspect");
-    });
+        None
+    } else {
+        let plot = View::plot_rect(rect);
+        let hit = ui.interact(
+            plot,
+            Id::unique(("radio-strip", &entry.path, entry.revision)),
+            Sense::click(),
+        );
+        *response = response.union(hit.clone());
+        preview.map.paint(painter.clone(), plot, None, colors);
+        let ordinal = preview.map.probe(
+            painter.with_clip_rect(plot),
+            plot,
+            &hit,
+            None,
+            colors,
+            |index| {
+                let channel = &plan.channels[index];
+                format!("{} {} · {}", channel.number, channel.name, channel.mode)
+            },
+        );
+        let frequencies = ordinal.map(|index| {
+            let channel = &plan.channels[index];
+            (channel.receive_hz, channel.transmit_hz)
+        });
+        if let Some((rx, tx)) = frequencies {
+            preview
+                .map
+                .paint_selected(&painter.with_clip_rect(plot), plot, rx, tx, colors.focus);
+        }
+        ordinal
+    };
     (
         ordinal.map(|ordinal| DocumentPosition::RadioChannel {
             ordinal,
