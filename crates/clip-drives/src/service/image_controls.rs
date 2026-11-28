@@ -83,7 +83,11 @@ impl Intent {
         self.check_version(version)?;
         if matches!(
             self.phase,
-            Phase::StartingLoop | Phase::Mounting | Phase::Retiring
+            Phase::StartingLoop
+                | Phase::LoopOwned
+                | Phase::Mounting
+                | Phase::Ready
+                | Phase::Retiring
         ) && version.loop_object.is_none()
         {
             return Err("Image control outcome is uncertain and has no recorded loop owner; retain exclusions and recover the mapping before retrying".into());

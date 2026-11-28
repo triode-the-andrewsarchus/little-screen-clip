@@ -11,6 +11,7 @@ fn counted_image_authority(fixture: &TestDrives) -> (partition::Authority, Arc<A
         seen.fetch_add(1, Ordering::AcqRel);
         Err("unexpected native admission".into())
     });
+    authority.images.unmount = authority.images.mount.clone();
     (authority, calls)
 }
 
@@ -893,51 +894,91 @@ impl<'a> NativeImageFault<'a> {
 }
 
 #[test]
-fn an_explicit_retry_keeps_an_old_unidentified_origin_for_recovery() {
-    let fixture = TestDrives::new(4096);
-    let image = fixture.saved_image();
-    let mut authority = fixture.image_authority();
-    authority.images.mount = Arc::new(|_, _, phase| {
-        phase(Phase::StartingLoop)?;
-        Err("owned missing loop reply".into())
-    });
-    let service = fixture.start_authority(None, authority);
-    failed(
-        &service,
-        DriveRequest::MountImage {
-            backup: image.id.clone(),
-        },
-        "missing loop reply",
-    );
-    service.shutdown().unwrap();
-    let db = Store::existing(&service.state.join("drives.sqlite"), false).unwrap();
-    let mut intent = db
-        .get::<serde_json::Value>(KIND, &image.id)
-        .unwrap()
-        .unwrap();
-    intent["origin"]["host"] = serde_json::Value::Null;
-    intent["origin"]["boot"] = serde_json::to_value(uuid::Uuid::new_v4()).unwrap();
-    db.put(KIND, &image.id, &intent).unwrap();
-    let (authority, calls) = counted_image_authority(&fixture);
-    let service = fixture.start_authority(None, authority);
-    failed(
-        &service,
-        DriveRequest::UnmountImage {
-            backup: image.id.clone(),
-        },
-        "previous boot",
-    );
-    service.shutdown().unwrap();
-    assert_eq!(calls.load(Ordering::Acquire), 0);
-    assert_eq!(
-        db.get::<serde_json::Value>(KIND, &image.id)
-            .unwrap()
-            .unwrap(),
-        intent
-    );
-    assert!(
-        published_policy(&service)
-            .excluded
-            .contains(&PathBuf::from("/"))
-    );
+fn image_retries_preserve_unidentified_and_legacy_origins_with_missing_loop_owners() {
+    let uncertain = [
+        Phase::StartingLoop,
+        Phase::LoopOwned,
+        Phase::Mounting,
+        Phase::Ready,
+        Phase::Retiring,
+    ];
+    for (origin, phases, diagnostic) in [
+        ("previous", &uncertain[..1], "previous boot"),
+        ("current", &uncertain[..], "outcome is uncertain"),
+        ("legacy", &uncertain[..], "outcome is uncertain"),
+    ] {
+        for phase in phases {
+            let fixture = TestDrives::new(4096);
+            let image = fixture.saved_image();
+            let payload = fs::read(&image.path).unwrap();
+            let mut authority = fixture.image_authority();
+            authority.images.mount = Arc::new(|_, _, phase| {
+                phase(Phase::StartingLoop)?;
+                Err("owned missing loop reply".into())
+            });
+            let service = fixture.start_authority(None, authority);
+            failed(
+                &service,
+                DriveRequest::MountImage {
+                    backup: image.id.clone(),
+                },
+                "missing loop reply",
+            );
+            service.shutdown().unwrap();
+            let db = Store::existing(&service.state.join("drives.sqlite"), false).unwrap();
+            let header = db
+                .get::<serde_json::Value>("backup", &image.id)
+                .unwrap()
+                .unwrap();
+            let mut intent = db
+                .get::<serde_json::Value>(KIND, &image.id)
+                .unwrap()
+                .unwrap();
+            intent["phase"] = serde_json::to_value(phase).unwrap();
+            if origin == "legacy" {
+                intent.as_object_mut().unwrap().remove("origin");
+            } else {
+                intent["origin"]["host"] = serde_json::Value::Null;
+                if origin == "previous" {
+                    intent["origin"]["boot"] = serde_json::to_value(uuid::Uuid::new_v4()).unwrap();
+                } else {
+                    assert_eq!(
+                        intent["origin"]["boot"],
+                        serde_json::to_value(kernel_interface::current_boot_id().unwrap()).unwrap()
+                    );
+                }
+            }
+            db.put(KIND, &image.id, &intent).unwrap();
+            let (authority, calls) = counted_image_authority(&fixture);
+            let service = fixture.start_authority(None, authority);
+            eprintln!("UNCERTAIN_IMAGE_RETRY origin={origin} phase={phase:?}");
+            failed(
+                &service,
+                DriveRequest::UnmountImage {
+                    backup: image.id.clone(),
+                },
+                diagnostic,
+            );
+            service.shutdown().unwrap();
+            assert_eq!(calls.load(Ordering::Acquire), 0);
+            assert_eq!(
+                db.get::<serde_json::Value>(KIND, &image.id)
+                    .unwrap()
+                    .unwrap(),
+                intent
+            );
+            assert_eq!(
+                db.get::<serde_json::Value>("backup", &image.id)
+                    .unwrap()
+                    .unwrap(),
+                header
+            );
+            assert_eq!(fs::read(&image.path).unwrap(), payload);
+            assert!(
+                published_policy(&service)
+                    .excluded
+                    .contains(&PathBuf::from("/"))
+            );
+        }
+    }
 }

@@ -12,7 +12,7 @@ explicit:
 
 - **Coordinator and mutation admission (1.5/1.6/4.1):** finish the remaining root-admission and managed-view/image-lifetime review. Native cold case-fold and bind aliases now reject recursive enrollment before destination creation.
 - **RAM fault/scale acceptance (7.1/7.6):** the live-helper-loss and recovery check now passes; finish the remaining unconfirmed-effect and combined pressure/measurement reports, distinguishing acknowledged content from uncertain effects.
-- **Backup and image recovery (4.3/5.6):** finish the read-only collection desktop flow and review current-boot unidentified/legacy image-control outcomes with retained recovery records.
+- **Backup collection (4.3):** finish the read-only collection desktop flow and its remaining fidelity/consistency acceptance. Current-boot unidentified and legacy image-control outcomes now have explicit refusal/preservation coverage; image-provider requirement 5.6 is complete.
 - **No-index consumers and saved redaction (6.2–6.4):** the consumer inventory is recorded below; finish end-to-end exclusion checks and unresolved offline/remount redaction cases. Device-only rules now have retained, conditional review/removal and explicit publication status. The independently reproduced cold NTFS3 nocase failure needs an explicit disposition.
 - **Catalog providers (6.7/6.8):** finish the remaining uncertainty/precision and provider-transition review against the held-descriptor and no-self-recursion requirements.
 - **Delivery acceptance (7.1–7.7):** finish the remaining private-compositor interruption flows, required scale reports and current workspace tests; recheck lints after the remaining changes. The isolated policy-publication probe failure recorded below remains unexplained despite successful reruns.
@@ -50,7 +50,7 @@ explicit:
 | 5.3 | Complete | Exact authorized-device/image hashes, partition sizes, durable publication and checksummed source manifests pass on real FAT32/exFAT/NTFS GPT partitions. Manifests retain typed partition number/start/byte offset/logical sector size/type/label/flags and immediate containing-table type/identifier; unknown fields remain unknown. Native tests assert actual GPT layout and exact manifest retention. See the partition-layout checkpoint and its guest report. |
 | 5.4 | Complete | Real Btrfs image delta and exact nonzero sectors pass; real non-Btrfs partition images now pass on FAT32/exFAT/NTFS with exact source SHA-256 and retained earlier images. Removal during copying preserves the current image, its manifest and the current reference on FAT32/exFAT/NTFS3. Copying and verification interruption now pass on FAT32/exFAT/NTFS3 with ordinary and Btrfs destinations. All twelve cases preserve the prior image, manifest and current reference, retain the exact failure across service restart, and retry successfully. Btrfs retries use delta collection, write less than one eighth of partition capacity and preserve the prior image checksum. Mounted-view and option preservation is covered by the completed restoration checks under 5.5. |
 | 5.5 | Complete | Optional mounted-state restoration now retains actual cleanup completion after imaging, failure or cancellation, refuses changed device lifetimes and reports separate restoration failures without losing completed backups. Owned authority and real FUSE fixtures pass; Real authorized image success and mounted-state restoration now pass on all three guest source formats. An authorized copy interrupted by USB removal refuses to restore the returned device with a new disk sequence, preserves the prior image and succeeds on a new request. Restoration now requests the observed driver and known NTFS pathname options, then verifies the mounted filesystem subtree, driver and options. Native FAT32, NTFS3 nocase and ntfs-3g default/Windows preservation pass with permitted UDisks options. Kernel exFAT and kernel ntfs helper substitutions retain the completed image and report a separate restoration warning. Btrfs restores by the observed subvolume ID, even when the default points to a different tree. Native PAM approval, dismissal and prompt-time reinsertion preserve the completed image on all three filesystems. Installed-service desktop approval and dismissal pass in dark and light appearances, including user-level restored access and checksum retention of both backup versions. |
-| 5.6 | Partial | Real UDisks loop setup/read-only mount/read/unmount passes for each native partition-image format, with EROFS on writes and ENOMEDIUM from the catalog before/after provider availability. exFAT FUSE image reads can use a verified SHA-256 fingerprint when the mount reports only whole seconds. Unproven revisions return ESTALE. Descriptor-bound cleanup retries recorded partial unmounts, rejects a reused loop and preserves actual detach results on FAT32/exFAT/NTFS with ordinary and Btrfs destinations. Known-host previous-boot cleanup also covers unrecorded setup, ready views and partial unmounts without touching reused loop numbers. Current-boot unidentified outcomes, legacy contexts and concurrent-provider matrices remain. |
+| 5.6 | Complete | Real UDisks loop setup/read-only mount/read/unmount passes for each native partition-image format, with EROFS on writes and ENOMEDIUM from the catalog before/after provider availability. exFAT FUSE image reads can use a verified SHA-256 fingerprint when the mount reports only whole seconds. Unproven revisions return ESTALE. Descriptor-bound cleanup retries recorded partial unmounts, rejects a reused loop and preserves actual detach results on FAT32/exFAT/NTFS with ordinary and Btrfs destinations. Known-host previous-boot cleanup also covers unrecorded setup, ready views and partial unmounts without touching reused loop numbers. Current-boot unidentified and absent legacy origins now refuse retries at every effect-bearing phase when the loop owner is missing, preserving the original journal and indexing hold. Native partial cleanup, including verified legacy attachment adoption and reused-loop refusal, passes on all three source formats with ordinary and Btrfs destinations. Broader catalog provider-transition acceptance stays with 6.8. |
 | 6.1 | Complete | Version-2 paginated SQLite catalogs preserve raw names, numeric sizes/types, original modification/ctime fields, captured Drive and pinned source mount/namespace, explicit known/unknown driver precision, per-directory coverage and typed stage/reason/errno. Host permission/replacement/raw-name tests, indexed multi-page reads, real FUSE details/errors and native FAT32/exFAT/NTFS precision/metadata checks pass. See the typed catalog coverage checkpoint. |
 | 6.2 | Partial | Independent catalog/search rules exist and full backup/sync inclusion is preserved. Read-only lookup loads whole-drive/folder settings independently of status pagination. Live equivalent folder spellings share effective flags, and explicit saves consolidate aliases transactionally. CLI writes require both flags, omitted subtrees work, and successful rule jobs publish exclusions before completion. Metadata observation runs off the coordinator. Explicit dated Jobs/CLI measurements separate required sync bookkeeping from optional catalogs and search. Device selectors bind to persistent IDs before acceptance. Queue-time device reuse, replay, clone refusal, offline editing, 1,100-rule migration rollback and dark/light editor checks pass. Observed bind aliases use descriptor-free coordinates and mount-lifetime checks. Offline normalized/raw-byte edits now survive daemon restarts, partition relocation and reuse of the old device selector. Native offline spelling/remount checks pass on FAT32, exFAT, default NTFS3 and kernel NTFS. Cold NTFS3 nocase lookup fails independently of the service on both installed kernels; that configuration remains open. Device-only rules now stay unbound, pause the affected optional indexing/catalog work and expose one reviewed record independently of pagination. New persistent rule creation refuses unidentified media. Exact-record removal, replacement-first handoff, restart/replay, publication failure and independent backup/sync inclusion are tested. |
 | 6.3 | Partial | Search exclusion routing is reused by Shelf summaries, photo similarity, audio constellation discovery, image sorting, answer columns and worker-backed queries. Policy changes retire answer values and plans, image sort values, and search rows, explanations and preview permissions. A valid observation restarts the accepted query. The worker checks the original policy publication before preliminary and final delivery. Private desktop runs verify literal and semantic result removal and recovery in both appearances. Shared matching covers observed symlink and bind aliases, new mount events, renamed mount targets and retained offline observations. The current native matrix verifies name equivalence, moved mount targets and retained exclusions with the origin unmounted on FAT32, exFAT, NTFS3 (default and case-insensitive), and the newer kernel NTFS driver. The new Globe location scanner now has real cached-header withdrawal and policy-loss/late-delivery checks. Cold NTFS3 nocase remount coverage now exposes an independently reproduced driver failure; the earlier warm-name cases do not prove that mode safe. The background consumer inventory is complete at the checkpoint below; end-to-end alias checks still need verification. |
@@ -9164,3 +9164,57 @@ unconfirmed-effect checks, 7.6 scale/pressure reporting, UI acceptance or any
 other open plan row. No guarantee is made for an unacknowledged write or for
 RAM data surviving reboot/tmpfs loss. The ledger is now **29 Complete / 18
 Partial**; the overall goal remains active.
+
+
+## Unidentified image-control origins and missing loop owners
+
+The current-boot/legacy recovery review found a real gap in `Intent::check_retry`.
+It refused an absent recorded loop owner at StartingLoop, Mounting and Retiring,
+but omitted LoopOwned and Ready. A new explicit retry could therefore reach the
+authority callback and rebind the journal origin at those two phases even though
+its supposed loop mapping was not recorded. The expanded regression fails on
+that exact path before the fix: the current-boot unidentified LoopOwned case
+reaches the counted native-admission callback. Evidence is retained in
+`.fitness/evidence/nov28-uncertain-image-owner-before.log`.
+
+The existing guard now includes LoopOwned and Ready. Refusal occurs before
+native admission, preserves the original phase/origin and retains the indexing
+hold. No new abstraction, journal field, migration or helper protocol is added.
+The existing test was expanded rather than duplicated: it covers the prior-boot
+unidentified case plus all five effect-bearing phases for current-boot
+unidentified and absent legacy origins (**11 cases**). It asserts neither mount
+nor unmount authority is called, the original intent and backup header remain
+identical, image bytes remain identical, and the published root exclusion stays
+active through daemon restart and the refused explicit retry. The common test
+counter now observes both mount and unmount callbacks.
+
+The complete current image-control test group passes **eight enabled tests**
+with three explicit fixture-only ignores. It includes held authority,
+cancellation/actual-exit shutdown, changing input/ownership, policy publication,
+receipt faults and pre-effect recovery. Final-source native partial-cleanup runs
+under `nov28-uncertain-image-owner-native-{0,1}` additionally pass on FAT32,
+exFAT and NTFS3 with ordinary and Btrfs destinations: **six selected test
+invocations / 30 cleanup cases**. Each format covers a verified legacy attachment,
+unmount-record and retired-record faults, a live raw reader, and a reused loop
+number. Both guest reports record success, no timeout and QEMU exit zero.
+Thus the stronger missing-owner guard does not block correctly recorded native
+mapping recovery. These fixtures use only disposable guest partitions and
+private guest authority services.
+
+Root formatting, diff-whitespace checks and all-target strict clip-drives Clippy
+pass without allowances. Architecture comparison against
+`nov28-before-uncertain-image-owner` adds 45 NLOC, no function/file, no new clone
+group or hotspot, and leaves duplication and maximum complexity unchanged. Its
+two flagged test clone pairs already exist in the baseline: all four source
+spans still match exactly, recorded in
+`nov28-uncertain-image-owner-clone-review.json`. Reported Python cycle changes
+only reorder members in unchanged source files.
+
+Row **5.6 is Complete** against the accepted image-provider requirement, combining
+the previously verified explicit read-only UDisks loop/provider lifecycle,
+metadata-only catalog listing and stale/unavailable errors, source/destination
+recursion guards, and the now-verified missing-owner/legacy outcomes. Concurrent
+catalog-provider lifetime and alias acceptance remains under 6.8 rather than an
+undefined extra condition on this row. The ledger is now **30 Complete / 17
+Partial**; the overall goal remains active. No new full-workspace test result is
+claimed by this checkpoint.
