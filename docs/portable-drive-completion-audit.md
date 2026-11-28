@@ -50,9 +50,9 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 7.2 | Partial | Daemon/reconnect/restart fixtures pass. Real filesystem event loss recovers union, conflicts, default restoration and later nested edits with no file-manager process. Same-path remounts with identical drive records and recovery from injected inventory read errors now trigger fresh automatic union on FAT32/exFAT/NTFS3, even without file notifications. Broader interruption state tests remain. |
 | 7.3 | Partial | Commit `6b876b69` supplies a disposable KVM guest. Real FAT32/exFAT/NTFS format/write/unmount/remount probes pass without host mount privileges or attached media; failed-command and timeout probes are rejected. Eight application tests per filesystem now pass: union/conflicts, deletion policy, versioned file backups/manifests/timestamps, catalog exclusion versus full backup/sync inclusion, case/name handling, and applicable NTFS-stream/FAT32-size checks. The filesystem matrix uses whole-volume loop files with filesystem-UUID fallback; partitioned-device image/flush lifecycles also pass on FAT32/exFAT/NTFS. Native RAM writeback additionally covers full and kernel-read-only sources on all three formats. The owned USB fixture also verifies actual mid-write transport removal/replug, native I/O failure, offline RAM/export/restart and staging recovery on all three kernel drivers. The 7.3.6 kernel ntfs driver also passes native writeback, sync, crash recovery, filename and catalog checks. Remaining mount-option and interruption cases remain. |
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Owned USB removal and return during an authorized image copy pass on FAT32/exFAT/NTFS3. Real FUSE checks also cover stalled-provider admission, metadata responsiveness, an independent provider read and completed requests after resumption. Other interruption boundaries and capability-failure matrices remain. |
-| 7.5 | Partial | Current dark/light runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs also cover offline export, catalog redaction and filesystem-UUID identity across restart. The egui drive menu explains known RAM limits and becomes usable when they clear. Private compositor resource and interrupted-recovery flows remain. |
+| 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs also verify offline export, catalog redaction, filesystem-UUID identity across restart and RAM-copy admission at the configured capacity and memory limits. Private compositor interrupted-recovery flows remain. |
 | 7.6 | Partial | Million-file, delta, sparse-active-backup, bounded guest memory and tmpfs byte/inode exhaustion, and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Simultaneous copy requests respect reservations across separate tmpfs filesystems and their bind aliases. Active-worker loss, other concurrent pressure cases and unacknowledged interrupted writes remain. |
-| 7.7 | Partial | Workspace formatting passes. The latest serial workspace run passed 4,058 tests, ignored 211 and reported one playback failure. The same playback binary passed that test when run alone. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification is pending after the remaining feature work. |
+| 7.7 | Partial | Workspace formatting passes. The serial workspace run passed 4,062 tests, ignored 231 and reported two video test failures. Both pass individually with the same test binaries and the video helper configured. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification is pending after the remaining feature work. |
 
 ## Descriptor-bound image cleanup checkpoint
 
@@ -7490,7 +7490,6 @@ normalized architecture reports retain 4,482 clone groups and 145
 dependency cycles. Item 6.7 remains partial for other cross-driver
 precision changes and uncertain revisions.
 
-
 ## Missing files on available catalog providers
 
 The previous real FUSE regression returned `ENOMEDIUM` after deleting a
@@ -7521,3 +7520,25 @@ scoped strict Clippy and the workspace all-targets check passed.
 Normalized architecture reports retain 4,482 clone groups and 145
 dependency cycles. Item 6.7 remains partial for other cross-driver
 precision changes and uncertain revisions.
+
+## RAM-copy admission in the private desktop
+
+Commit `27eabbb5` adds a focused private Weston/Niri scenario. The test
+sets the capacity cutoff to the drive's exact capacity, verifies the
+disabled menu action and its tooltip, and confirms a click queues no
+copy. It repeats those checks with an eligible drive and an unmet
+available-memory requirement. Restoring that requirement and raising the
+cutoff one byte above the drive's capacity allows the UI to create a RAM
+copy. The test verifies the copied bytes and explicitly discards the
+session. Dark and light runs each saved 18 observations in
+`.fitness/evidence/nov28-private-ram-admission/`. The normalized architecture
+reports retain the same 4,482 clone groups and 145 dependency cycles.
+
+The workspace run at `e955216c` passed 4,062 tests across 50 targets,
+including all 320 enabled drive tests. It ignored 231 and failed two video
+tests. The video-format test passed after supplying the bundled Timelens
+helper from the shared checkout with the matching patch. The subtitle
+playback test's invalid-header failure did not recur on isolated retry.
+Logs are in `.fitness/evidence/nov28-workspace-gate-e955216c/`.
+`cargo fmt --check` passed. The optional `--all` format check also visits
+unchanged vendored sources and reports preexisting formatting differences.
