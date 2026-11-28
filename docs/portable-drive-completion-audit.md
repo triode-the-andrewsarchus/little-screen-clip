@@ -52,7 +52,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Owned USB removal and return during an authorized image copy pass on FAT32/exFAT/NTFS3. Real FUSE checks also cover stalled-provider admission, metadata responsiveness, an independent provider read and completed requests after resumption. Other interruption boundaries and capability-failure matrices remain. |
 | 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs also verify offline export, catalog redaction, filesystem-UUID identity across restart and RAM-copy admission at the configured capacity and memory limits. Private compositor interrupted-recovery flows remain. |
 | 7.6 | Partial | Million-file, delta, sparse-active-backup, bounded guest memory and tmpfs byte/inode exhaustion, and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Simultaneous copy requests respect reservations across separate tmpfs filesystems and their bind aliases. Active-worker loss, other concurrent pressure cases and unacknowledged interrupted writes remain. |
-| 7.7 | Partial | Workspace formatting passes. The serial workspace run passed 4,062 tests, ignored 231 and reported two video test failures. Both pass individually with the same test binaries and the video helper configured. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification is pending after the remaining feature work. |
+| 7.7 | Partial | Workspace formatting passes. With the bundled video helper configured, all 4,044 workspace unit and integration tests passed across 36 targets and 231 were ignored. A separate run passed all 20 doctests. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification follows the remaining feature work. |
 
 ## Descriptor-bound image cleanup checkpoint
 
@@ -7542,3 +7542,14 @@ playback test's invalid-header failure did not recur on isolated retry.
 Logs are in `.fitness/evidence/nov28-workspace-gate-e955216c/`.
 `cargo fmt --check` passed. The optional `--all` format check also visits
 unchanged vendored sources and reports preexisting formatting differences.
+
+## Workspace rerun with bundled video helpers
+
+The second serial workspace run used Timelens and video-strip from the
+shared checkout. All 36 unit and integration targets finished with 4,044
+passing tests, 231 ignored and no failures. The command session ended
+during the doctest phase. A separate workspace `--doc` process completed
+all 14 doctest targets with 20 passing tests. Both video tests that failed
+in the initial run passed in this full unit and integration run.
+See `workspace-with-helpers.log` and `workspace-doctests.log` in
+`.fitness/evidence/nov28-workspace-gate-e955216c/`.
