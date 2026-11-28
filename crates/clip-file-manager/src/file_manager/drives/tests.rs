@@ -67,6 +67,58 @@ fn ram_status_distinguishes_observed_changes_full_checks_and_export_history() {
     assert!(ram_description(&session).contains("unknown time"));
 }
 
+#[test]
+fn ram_menu_explains_the_refusal_and_only_queues_after_resources_recover() {
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
+
+    let drive = preview("owned-ram-menu").drive;
+    let mut drives = Drives::default();
+    let reason = "Insufficient tmpfs space. Choose a larger RAM directory.";
+    drives
+        .status
+        .ram_unavailable_by_drive
+        .insert(drive.id.clone(), reason.into());
+    let mut ui = Harness::builder()
+        .with_size([520.0, 260.0])
+        .with_context_setup(|ctx| {
+            ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
+        })
+        .build_ui_state(
+            |ui, drives| {
+                ui.button("Drive menu").context_menu(|ui| {
+                    drives.ram_copy_menu(ui, &drive, &mut None);
+                });
+            },
+            drives,
+        );
+
+    ui.get_by_label("Drive menu").click_secondary();
+    ui.run();
+    let copy = ui.get_by_label("Copy to RAM");
+    assert!(copy.accesskit_node().is_disabled());
+    copy.hover();
+    ui.run();
+    ui.get_by_label(reason);
+    ui.get_by_label("Copy to RAM").click();
+    ui.run();
+    assert!(ui.state().queue.is_empty());
+
+    ui.state_mut().status.ram_unavailable_by_drive.clear();
+    ui.get_by_label("Drive menu").click_secondary();
+    ui.run();
+    let copy = ui.get_by_label("Copy to RAM");
+    assert!(!copy.accesskit_node().is_disabled());
+    copy.click();
+    ui.run();
+    assert_eq!(ui.state().queue.len(), 1);
+    assert!(
+        matches!(&ui.state().queue[0].1, DriveRequest::CopyToRam { drive: id } if id == &drive.id)
+    );
+}
+
 fn policy_request(relative: &str) -> DriveRequest {
     DriveRequest::GetRule {
         drive: "owned".into(),

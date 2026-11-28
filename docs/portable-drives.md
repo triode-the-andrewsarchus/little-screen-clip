@@ -15,6 +15,8 @@ Keep `clip-drive-mount` beside `little-clipd`. Catalog mounts use FUSE and `fuse
 
 **Copy to RAM** is offered for drives with reported capacity below the configured limit, initially 4 GB. At admission, the daemon checks for at least 8 GB available RAM and sufficient bytes/inodes on the selected tmpfs filesystem. The limits use decimal bytes. A small partition on a larger physical drive does not satisfy the default drive-capacity limit.
 
+Hover over a disabled **Copy to RAM** action to see which limit applies and how to proceed. The menu uses the partition size and current reservations to check the minimum space the copy needs. After scanning the source, the daemon checks the expanded file sizes and entry count before allocating the RAM copy.
+
 A completed copy appears as a separate **RAM** entry. Browse and edit that entry to commit locally first; the daemon reconciles those edits back to the connected partition. Ejecting or physically removing the partition leaves the RAM entry accessible. Reconnection compares both copies with the last common state before propagating edits.
 
 Ordinary sync and conflict-file copies journal their unpublished staging names and

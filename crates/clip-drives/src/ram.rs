@@ -15,6 +15,7 @@ use std::{
 const MIB: u64 = 1024 * 1024;
 const PREFIX: &str = "little-clip-ram";
 const HELPER_MEMORY: u64 = 512 * MIB;
+#[derive(Clone, Copy)]
 pub(crate) struct Budget {
     pub bytes: u64,
     pub inodes: u64,
@@ -89,7 +90,7 @@ pub(crate) fn budget(
         .div_ceil(MIB)
         .saturating_mul(MIB);
     if bytes > config.ram_session_max_bytes || inodes <= files.saturating_add(128) {
-        return Err("Expanded files exceed the configured RAM session byte or inode limit".into());
+        return Err("The RAM copy exceeds the configured RAM session byte or inode limit. Increase the session limits or choose a smaller drive.".into());
     }
     Ok(Budget { bytes, inodes })
 }
@@ -108,7 +109,7 @@ pub(crate) fn validate_quotas(config: &DriveConfig, budgets: &[Budget]) -> Resul
             b.bytes > config.ram_session_max_bytes || b.inodes > config.ram_session_max_entries
         })
     {
-        return Err("Aggregate or per-session RAM reservation limit exceeded; save/discard sessions before reducing limits".into());
+        return Err("Aggregate or per-session RAM reservation limit exceeded. Save and discard an unused RAM copy or increase the RAM quotas.".into());
     }
     Ok(())
 }
@@ -127,60 +128,76 @@ impl DestinationSpace {
     }
 }
 
-pub(crate) fn admit(
-    config: &DriveConfig,
-    budget: &Budget,
-    sessions: &[RamSession],
-    destination: &DestinationSpace,
-    available: u64,
-) -> Result<()> {
-    if sessions.len() >= config.ram_max_sessions || sessions.iter().any(|s| s.backing.is_none()) {
-        return Err(
-            "RAM session limit reached; save/discard legacy or unused sessions first".into(),
-        );
-    }
-    let mut budgets = sessions
-        .iter()
-        .filter_map(|s| s.backing.as_ref())
-        .map(|b| Budget {
-            bytes: b.capacity,
-            inodes: b.inodes,
-        })
-        .collect::<Vec<_>>();
-    budgets.push(Budget {
-        bytes: budget.bytes,
-        inodes: budget.inodes,
-    });
-    validate_quotas(config, &budgets)?;
-    let mut memory_reserved = budget.bytes;
-    let mut tmpfs_reserved = budget.bytes;
-    for backing in sessions.iter().filter_map(|s| s.backing.as_ref()) {
-        let (_, image) = open(backing)?;
-        let metadata = image.metadata()?;
-        let growth = backing
-            .capacity
-            .saturating_sub(metadata.blocks().saturating_mul(512));
-        memory_reserved = memory_reserved.saturating_add(growth);
-        // Bind aliases have distinct mounts but consume the same tmpfs blocks.
-        if metadata.dev() == destination.device {
-            tmpfs_reserved = tmpfs_reserved.saturating_add(growth);
+pub(crate) struct Reservations<'a> {
+    config: &'a DriveConfig,
+    existing: Vec<Budget>,
+    memory: u64,
+    tmpfs: u64,
+}
+
+impl<'a> Reservations<'a> {
+    pub(crate) fn observe(
+        config: &'a DriveConfig,
+        sessions: &[RamSession],
+        destination: &DestinationSpace,
+        available: u64,
+    ) -> Result<Self> {
+        if sessions.len() >= config.ram_max_sessions {
+            return Err("RAM session limit reached. Save and discard an unused RAM copy, or raise ram_max_sessions.".into());
         }
+        if available < config.ram_min_available {
+            return Err("Insufficient available RAM. Close unused applications or free memory before copying.".into());
+        }
+        if destination.stats.f_favail < 1024 {
+            return Err("Too few free inodes on the RAM filesystem. Remove unused files or choose another ram_directory.".into());
+        }
+        let mut existing = Vec::with_capacity(sessions.len());
+        let mut memory_reserved =
+            (1024 * MIB).saturating_add(HELPER_MEMORY.saturating_mul((sessions.len() + 1) as u64));
+        let mut tmpfs_reserved = 64 * MIB;
+        for session in sessions {
+            let backing = session.backing.as_ref().ok_or(
+                "A legacy RAM copy has no bounded reservation. Save and discard it before making another copy.",
+            )?;
+            let (_, image) = open(backing)?;
+            let metadata = image.metadata()?;
+            let growth = backing
+                .capacity
+                .saturating_sub(metadata.blocks().saturating_mul(512));
+            existing.push(Budget {
+                bytes: backing.capacity,
+                inodes: backing.inodes,
+            });
+            memory_reserved = memory_reserved.saturating_add(growth);
+            // Bind aliases have distinct mounts but consume the same tmpfs blocks.
+            if metadata.dev() == destination.device {
+                tmpfs_reserved = tmpfs_reserved.saturating_add(growth);
+            }
+        }
+        let stats = &destination.stats;
+        Ok(Self {
+            config,
+            existing,
+            memory: available.saturating_sub(memory_reserved),
+            tmpfs: stats
+                .f_bavail
+                .saturating_mul(stats.f_frsize)
+                .saturating_sub(tmpfs_reserved),
+        })
     }
-    let stats = &destination.stats;
-    let helper_memory = HELPER_MEMORY.saturating_mul(sessions.len().saturating_add(1) as u64);
-    if available < config.ram_min_available
-        || available
-            < memory_reserved
-                .saturating_add(helper_memory)
-                .saturating_add(1024 * MIB)
-        || stats.f_bavail.saturating_mul(stats.f_frsize) < tmpfs_reserved.saturating_add(64 * MIB)
-        || stats.f_favail < 1024
-    {
-        return Err(
-            "Insufficient RAM/tmpfs headroom after reserving existing sessions' growth".into(),
-        );
+
+    pub(crate) fn check(&self, budget: Budget) -> Result<()> {
+        let mut budgets = self.existing.clone();
+        budgets.push(budget);
+        validate_quotas(self.config, &budgets)?;
+        if budget.bytes > self.memory {
+            return Err("Insufficient available RAM after reserving existing copies. Free memory or save and discard an unused RAM copy.".into());
+        }
+        if budget.bytes > self.tmpfs {
+            return Err("Insufficient tmpfs space after reserving existing copies. Free space or choose a larger ram_directory.".into());
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 pub(crate) fn prepare(

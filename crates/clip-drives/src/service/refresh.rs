@@ -1,6 +1,7 @@
 //! One retained status observer; fresh execution admission remains independent.
 use super::*;
 use little_clip_core::kernel_interface::{self, MountIdentity};
+use std::collections::BTreeMap;
 pub(super) const INITIAL_DISCOVERY: &str = "Checking mounted drives";
 use little_clip_core::jobs::task::Task;
 
@@ -49,24 +50,61 @@ impl MountedViews {
 pub(super) struct Observation {
     drives: Result<Vec<Drive>>,
     mounts: Vec<MountedViews>,
-    ram_unavailable: Option<String>,
+    ram_availability: Result<BTreeMap<String, String>>,
 }
-fn observe(inventory: &Inventory, config: &DriveConfig) -> Observation {
+
+fn ram_availability(
+    database: &Path,
+    config: &DriveConfig,
+    drives: &[Drive],
+) -> Result<BTreeMap<String, String>> {
+    let (base, available) = ram_resources(config)?;
+    let db = Store::existing(database, true)?;
+    let destination =
+        crate::ram::DestinationSpace::observe(&base.directory(Path::new(""), false)?)?;
+    let reservations = crate::ram::Reservations::observe(
+        config,
+        &db.list("ram", 0, config.ram_max_sessions)?,
+        &destination,
+        available,
+    )?;
+    // The image budget grows with expanded file sizes and entry count. Use
+    // the lower bound for the menu and repeat admission after the real scan.
+    reservations.check(crate::ram::budget(config, 0, 0, 0)?)?;
+    Ok(drives
+        .iter()
+        .filter(|drive| {
+            drive.mount.is_some()
+                && !drive.ambiguous
+                && (1..config.ram_capacity_limit).contains(&drive.drive_capacity)
+        })
+        .filter_map(|drive| {
+            crate::ram::budget(config, drive.capacity, 0, 0)
+                .and_then(|minimum| reservations.check(minimum))
+                .err()
+                .map(|error| (drive.id.clone(), error.to_string()))
+        })
+        .collect())
+}
+
+fn observe(inventory: &Inventory, config: &DriveConfig, database: &Path) -> Observation {
     let drives = inventory();
     let mounts = drives
         .as_ref()
         .map(|drives| MountedViews::observe_all(drives))
         .unwrap_or_default();
-    let ram_unavailable = ram_reason(config).err().map(|error| error.to_string());
+    let ram_availability =
+        ram_availability(database, config, drives.as_deref().unwrap_or_default());
     Observation {
         drives,
         mounts,
-        ram_unavailable,
+        ram_availability,
     }
 }
 
 pub(super) struct Refresh {
     inventory: Inventory,
+    database: PathBuf,
     jobs: little_clip_core::jobs::BackgroundJobs,
     desired: Option<DriveConfig>,
     pending: Option<(DriveConfig, Task<Result<Observation>>)>,
@@ -75,9 +113,10 @@ pub(super) struct Refresh {
     mounts: Vec<MountedViews>,
 }
 impl Refresh {
-    pub(super) fn new(inventory: Inventory) -> Self {
+    pub(super) fn new(inventory: Inventory, database: PathBuf) -> Self {
         Self {
             inventory,
+            database,
             jobs: little_clip_core::jobs::BackgroundJobs::new_named(1, 1, "drive-status"),
             desired: None,
             pending: None,
@@ -95,8 +134,11 @@ impl Refresh {
             self.again |= fresh || active != config;
         } else {
             let inventory = self.inventory.clone();
+            let database = self.database.clone();
             let worker_config = config.clone();
-            let task = write_task(&self.jobs, move || Ok(observe(&inventory, &worker_config)));
+            let task = write_task(&self.jobs, move || {
+                Ok(observe(&inventory, &worker_config, &database))
+            });
             self.pending = Some((config.clone(), task));
         }
     }
@@ -116,12 +158,15 @@ impl Owner {
         if self.closing.load(Ordering::Acquire) && !fresh {
             return;
         }
-        if self.refresh.desired.as_ref().is_some_and(|old| {
-            old.ram_directory != self.config.ram_directory
-                || old.ram_min_available != self.config.ram_min_available
-        }) && let Ok(mut status) = self.shared.lock()
+        if self
+            .refresh
+            .desired
+            .as_ref()
+            .is_some_and(|old| old != &self.config)
+            && let Ok(mut status) = self.shared.lock()
         {
             status.ram_unavailable = Some("Checking RAM storage availability".into());
+            status.ram_unavailable_by_drive.clear();
         }
         self.refresh.request(&self.config, fresh);
     }
@@ -164,7 +209,12 @@ impl Owner {
                     }
                 }
                 if config == &self.config {
-                    status.ram_unavailable = observed.ram_unavailable;
+                    status.ram_unavailable = observed
+                        .ram_availability
+                        .as_ref()
+                        .err()
+                        .map(ToString::to_string);
+                    status.ram_unavailable_by_drive = observed.ram_availability.unwrap_or_default();
                 }
             }
             Err(error) => {
@@ -172,6 +222,7 @@ impl Owner {
                 status.discovery_error = Some(error.to_string());
                 if config == &self.config {
                     status.ram_unavailable = Some("RAM availability observation failed".into());
+                    status.ram_unavailable_by_drive.clear();
                 }
             }
         }

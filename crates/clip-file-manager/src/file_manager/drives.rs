@@ -479,25 +479,33 @@ impl Drives {
             }
         } else {
             let reason = if drive.ambiguous {
-                Some("Drive identity is ambiguous".to_string())
+                Some("Drive identity is ambiguous. Disconnect any drive with the same ID.")
             } else if drive.mount.is_none() {
-                Some("Mount the partition first".into())
-            } else if drive.drive_capacity == 0
-                || drive.drive_capacity >= self.status.config.ram_capacity_limit
-            {
-                Some("Drive exceeds the configured RAM-copy capacity limit".into())
+                Some("Mount the partition first.")
+            } else if drive.drive_capacity == 0 {
+                Some("Drive capacity is unknown. Reconnect the drive to refresh its capacity.")
+            } else if drive.drive_capacity >= self.status.config.ram_capacity_limit {
+                Some(
+                    "Drive meets or exceeds the RAM-copy capacity limit. Use a smaller drive or raise the limit.",
+                )
             } else {
-                self.status.ram_unavailable.clone()
+                self.status.ram_unavailable.as_deref().or_else(|| {
+                    self.status
+                        .ram_unavailable_by_drive
+                        .get(&drive.id)
+                        .map(String::as_str)
+                })
             };
             let response = ui.add_enabled(reason.is_none(), egui::Button::new("Copy to RAM"));
+            let response = match reason {
+                Some(reason) => response.on_disabled_hover_text(reason),
+                None => response,
+            };
             if response.clicked() {
                 self.send(DriveRequest::CopyToRam {
                     drive: drive.id.clone(),
                 });
                 ui.close();
-            }
-            if let Some(reason) = reason {
-                response.on_hover_text(reason);
             }
         }
     }

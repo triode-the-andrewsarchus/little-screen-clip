@@ -17,10 +17,14 @@ fn reservations_reject_aggregate_and_expanded_content_limits() {
         bytes: 128 * MIB,
         inodes: 4096,
     };
-    assert!(admit(&config, &required, &[], &destination, u64::MAX).is_ok());
+    let admit = |config: &DriveConfig, available| {
+        Reservations::observe(config, &[], &destination, available)
+            .and_then(|reservations| reservations.check(required))
+    };
+    assert!(admit(&config, u64::MAX).is_ok());
     config.ram_total_max_bytes = 127 * MIB;
     assert!(
-        admit(&config, &required, &[], &destination, u64::MAX)
+        admit(&config, u64::MAX)
             .unwrap_err()
             .to_string()
             .contains("Aggregate")
@@ -38,16 +42,7 @@ fn reservations_reject_aggregate_and_expanded_content_limits() {
         .is_err()
     );
     config.ram_session_max_bytes = 6_000_000_000;
-    assert!(
-        admit(
-            &config,
-            &required,
-            &[],
-            &destination,
-            config.ram_min_available - 1
-        )
-        .is_err()
-    );
+    assert!(admit(&config, config.ram_min_available - 1).is_err());
 }
 
 #[test]
@@ -167,13 +162,13 @@ fn native_ram_quotas_atomic_install_and_open_file_restart_preserve_edits() {
             ram_total_max_entries: entries,
             ..config.clone()
         };
-        let error = admit(
+        let error = Reservations::observe(
             &limited,
-            &another,
             std::slice::from_ref(&session),
             &destination,
             u64::MAX,
         )
+        .and_then(|reservations| reservations.check(another))
         .unwrap_err()
         .to_string();
         assert!(error.contains("Aggregate"), "{label}: {error}");

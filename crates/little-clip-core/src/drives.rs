@@ -1,5 +1,6 @@
 //! Portable storage configuration and data-only daemon protocol.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 /// Maximum number of independently admitted catalog captures.
 pub const MAX_CATALOG_WORKERS: usize = 4;
@@ -361,6 +362,9 @@ pub struct DriveStatus {
     #[serde(with = "crate::path_serde::optional")]
     pub backup_directory: Option<PathBuf>,
     pub ram_unavailable: Option<String>,
+    /// Resource refusals known from partition capacity before walking the source.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ram_unavailable_by_drive: BTreeMap<String, String>,
     /// Lost pending-event persistence makes all RAM change counts uncertain.
     #[serde(default)]
     pub ram_pending_error: Option<String>,

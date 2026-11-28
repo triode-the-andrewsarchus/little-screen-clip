@@ -159,21 +159,6 @@ impl Media {
     }
 }
 
-fn wait_status(service: &Service, ready: impl Fn(&DriveStatus) -> bool) -> DriveStatus {
-    let started = Instant::now();
-    loop {
-        let observed = status(service);
-        if ready(&observed) {
-            return observed;
-        }
-        assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "Missing native reconnect state: {observed:?}"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 #[test]
 #[ignore = "requires owned GPT loops and mount namespaces inside the disposable guest"]
 fn native_reconnect_preserves_offline_edits_and_suspends_cloned_partition_ids() {

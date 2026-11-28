@@ -104,6 +104,7 @@ impl Owner {
         match result {
             Ok(helper) => {
                 self.ram_children.insert(job.session.clone(), helper);
+                self.request_refresh(true);
                 if job.drive.part_uuid.is_none() && job.drive.filesystem_uuid.is_none() {
                     self.unidentified_ram
                         .insert(job.session.clone(), job.source);
@@ -209,7 +210,7 @@ impl Preparation<'_> {
         cancelled(cancel)?;
         self.validate_source()?;
         eligible(db, self.config, self.drive)?;
-        ram_reason(self.config)?;
+        ram_resources(self.config)?;
         policy::Storage::capture(db, self.state, self.config.backup_directory.as_deref())?
             .validate_source(self.source)?;
         db.put(
@@ -245,13 +246,13 @@ impl Preparation<'_> {
         let destination =
             crate::ram::DestinationSpace::observe(&base.directory(Path::new(""), false)?)?;
         let budget = crate::ram::budget(self.config, self.drive.capacity, files, bytes)?;
-        crate::ram::admit(
+        crate::ram::Reservations::observe(
             self.config,
-            &budget,
             &db.list("ram", 0, 1000)?,
             &destination,
             available_memory()?,
-        )?;
+        )?
+        .check(budget)?;
         cancelled(cancel)?;
         if let Some(mut operation) = db.get::<DriveOperation>("operation", self.operation)? {
             operation.message = format!(

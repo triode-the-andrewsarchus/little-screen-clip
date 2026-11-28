@@ -630,17 +630,91 @@ fn concurrent_ram_admission_reserves_each_tmpfs_and_its_bind_aliases() {
     let rejected = &results[1 - accepted.unwrap()];
     assert_eq!(rejected.state, "failed");
     assert!(
-        rejected.message.contains("Insufficient RAM/tmpfs headroom"),
+        rejected.message.contains("Insufficient tmpfs space"),
         "{}",
         rejected.message
     );
     let alias_result = alias_result.unwrap();
     assert_eq!(alias_result.state, "failed");
     assert!(
-        alias_result
-            .message
-            .contains("Insufficient RAM/tmpfs headroom"),
+        alias_result.message.contains("Insufficient tmpfs space"),
         "{}",
         alias_result.message
     );
+}
+
+#[test]
+#[ignore = "requires the disposable vm_ram.sh guest with bounded tmpfs mounts"]
+fn status_explains_ram_capacity_session_and_inode_limits_before_copying() {
+    let mut config = config();
+    let fixture = TestDrives::new(0);
+    {
+        let mut drives = fixture.drives.lock().unwrap();
+        let large = drives
+            .iter_mut()
+            .find(|drive| drive.id == "part:large")
+            .unwrap();
+        large.capacity = 420 * MIB;
+        large.drive_capacity = large.capacity;
+    }
+    let service = fixture.start_configured(config.clone(), None, fixture.image_authority());
+    let limited = |status: &DriveStatus, reason: &str| {
+        status.ram_unavailable.is_none()
+            && status
+                .ram_unavailable_by_drive
+                .get("part:large")
+                .is_some_and(|error| error.contains(reason))
+            && !status.ram_unavailable_by_drive.contains_key("part:small")
+    };
+    wait_status(&service, |status| {
+        limited(status, "Insufficient tmpfs space")
+    });
+
+    config.ram_session_max_bytes = 128 * MIB;
+    config.ram_max_sessions = 1;
+    finish(
+        &service,
+        DriveRequest::Configure {
+            config: config.clone(),
+        },
+    );
+    wait_status(&service, |status| {
+        limited(status, "RAM session byte or inode limit")
+    });
+    let request = DriveRequest::CopyToRam {
+        drive: "part:small".into(),
+    };
+    finish(&service, request.clone());
+    let occupied = wait_status(&service, |status| {
+        status
+            .ram_unavailable
+            .as_deref()
+            .is_some_and(|reason| reason.contains("RAM session limit reached"))
+    });
+    assert!(occupied.ram_unavailable_by_drive.is_empty());
+    assert!(occupied.ram[0].browsable());
+    discard_ram(&service, &occupied.ram[0]);
+    wait_status(&service, |status| {
+        limited(status, "RAM session byte or inode limit")
+    });
+
+    let files = tempfile::tempdir_in(&config.ram_directory).unwrap();
+    let fill_error =
+        (0..8192).find_map(|index| File::create_new(files.path().join(index.to_string())).err());
+    assert_eq!(fill_error.unwrap().raw_os_error(), Some(libc::ENOSPC));
+    let inode_limit = "Too few free inodes on the RAM filesystem";
+    wait_status(&service, |status| {
+        status
+            .ram_unavailable
+            .as_deref()
+            .is_some_and(|reason| reason.contains(inode_limit))
+    });
+    failed(&service, request.clone(), inode_limit);
+    drop(files);
+    wait_status(&service, |status| {
+        limited(status, "RAM session byte or inode limit")
+    });
+    finish(&service, request);
+    discard_ram(&service, &status(&service).ram[0]);
+    service.shutdown().unwrap();
 }

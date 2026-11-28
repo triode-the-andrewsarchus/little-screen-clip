@@ -238,7 +238,7 @@ impl Service {
             background: HashMap::new(),
             maintenance: Default::default(),
             publication: publication.with_inventory(inventory.clone()),
-            refresh: refresh::Refresh::new(inventory.clone()),
+            refresh: refresh::Refresh::new(inventory.clone(), root.path.join("drives.sqlite")),
             scheduling: scheduling::Probes::default(),
             configuration: Default::default(),
             preferences: Default::default(),
@@ -886,6 +886,7 @@ impl Owner {
                     .0
                     .execute("DELETE FROM ram_pending WHERE pair=?1", [&session.id])?;
                 self.unidentified_ram.remove(&session.id);
+                self.request_refresh(true);
                 Ok("RAM copy discarded".into())
             }
             DriveRequest::Resolve { conflict } => {
@@ -1085,12 +1086,15 @@ fn available_memory() -> Result<u64> {
         .saturating_mul(1024);
     Ok(available)
 }
-fn ram_reason(config: &DriveConfig) -> Result<()> {
+fn ram_resources(config: &DriveConfig) -> Result<(Root, u64)> {
     let available = available_memory()?;
     if available < config.ram_min_available {
-        return Err("Insufficient available RAM before copying".into());
+        return Err(
+            "Insufficient available RAM. Close unused applications or free memory before copying."
+                .into(),
+        );
     }
-    crate::ram::directory(config)?;
+    let base = crate::ram::directory(config)?;
     crate::ram::helper()?;
     if !Path::new("/dev/fuse").exists() {
         return Err("RAM filesystem requires /dev/fuse".into());
@@ -1100,7 +1104,7 @@ fn ram_reason(config: &DriveConfig) -> Result<()> {
             return Err(format!("RAM filesystem requires the missing tool {program}").into());
         }
     }
-    Ok(())
+    Ok((base, available))
 }
 
 #[cfg(test)]
@@ -1285,6 +1289,20 @@ mod tests {
         match service.request(DriveRequest::Status { offset: 0 }).unwrap() {
             DriveReply::Status(status) => *status,
             _ => panic!("status reply"),
+        }
+    }
+    fn wait_status(service: &Service, ready: impl Fn(&DriveStatus) -> bool) -> DriveStatus {
+        let started = Instant::now();
+        loop {
+            let observed = status(service);
+            if ready(&observed) {
+                return observed;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "Missing expected drive status: {observed:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
     fn wait_operation(
