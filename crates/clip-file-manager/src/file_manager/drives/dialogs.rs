@@ -388,10 +388,12 @@ fn operation_details(ui: &mut Ui, operation: &DriveOperation, requests: &mut Vec
         if let Some(finished) = operation.finished {
             ui.small(format!("Finished {}", recorded_time(finished)));
         }
-        ui.small(format!(
-            "Progress: {} entries · {} bytes",
-            operation.files, operation.bytes
-        ));
+        if operation.backup_staging.is_none() {
+            ui.small(format!(
+                "Progress: {} entries · {} bytes",
+                operation.files, operation.bytes
+            ));
+        }
         if let Some(completed) = &operation.sync_completion {
             ui.small(format!(
                 "Confirmed common writes: {} installed · {} removed · {} bytes (excludes scans and conflict variants)",
@@ -452,6 +454,11 @@ fn backup_operation_details(ui: &mut Ui, operation: &DriveOperation) {
         ));
     }
     if let Some(stage) = &operation.backup_staging {
+        if let Some(entries) = stage.inventory_entries {
+            ui.small(format!("Source inventory · {entries} entries"));
+        } else if operation.finished.is_none() {
+            ui.small(format!("Scanning source · {} entries", operation.files));
+        }
         ui.small(format!(
             "File backup staged at {}",
             display_path(&stage.path)
