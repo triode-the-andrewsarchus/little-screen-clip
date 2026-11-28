@@ -7936,3 +7936,27 @@ guest startup. The screenshots also expose the serialized partition record in
 PolicyKit's default command display. Moving that record to bounded standard
 input remains a presentation improvement before final acceptance. Permission-
 required restoration mounts and the broader acceptance matrix remain open.
+
+## Bounded partition admission on the helper's standard input
+
+The retained unmount request now supplies its partition record and unique mount
+ID on standard input. The helper accepts at most 64 KiB and rejects empty,
+malformed or oversized records before requesting an unmount. Its command line
+contains only the executable and the unmount operation. The installed-service
+light-appearance rerun passes dismissal and approval with this protocol, and
+the captured prompt and D-Bus command display contain no serialized partition
+record. Evidence is in
+`.fitness/evidence/nov28-systemd-drive-authority/stdin-unmount-light/evidence/`.
+
+A real PAM approval passes in the native guest. The native helper regression
+also passes invalid-input refusal, retired mount and disk-sequence checks,
+restart retention and a byte-verified retry. Those logs are under
+`.fitness/evidence/nov28-image-preparation-hotplug/stdin-{password,native}-vfat/`.
+Scoped Clippy, formatting and Python compilation pass. Architecture comparison
+retains 4,482 clone groups, 145 cycles and average/max complexity 3.53/274.
+The desktop scenario's flow complexity is 11 after sharing the authorization
+phase waiter and separating its unmount refusal verification.
+
+The final enabled backend rerun passes all 322 tests, with 181 environment-
+specific cases ignored by the normal runner. The native and installed-service
+checks above separately exercise the changed authority transport.

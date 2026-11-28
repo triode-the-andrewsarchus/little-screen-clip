@@ -57,6 +57,12 @@ def exercise_authorization(build):
         device = Path(os.environ['LITTLE_CLIP_DRIVE_TEST_DEVICE'])
         assert drive['device'] == str(device) and drive['mount'] == str(MOUNT)
         original_mount = mount_id()
+        for invalid in ('', 'x' * (64 * 1024 + 1)):
+            rejected = subprocess.run(
+                [build / 'clip-drive-mount', '--unmount-partition'],
+                input=invalid, capture_output=True, text=True, timeout=10,
+            )
+            assert rejected.returncode != 0 and mount_id() == original_mount
         backup = {'Backup': {'drive': drive['id'], 'kind': 'Image', 'restore_mounted': False}}
         reply = request(env, backup)
         refused = completed(env, reply, expected_state='failed')
@@ -88,14 +94,14 @@ def exercise_authorization(build):
         print('Returned mount and retained failure verified after restart')
 
         stale = subprocess.run(
-            [build / 'clip-drive-mount', '--unmount-partition', json.dumps(drive), original_mount],
-            capture_output=True, text=True, timeout=10,
+            [build / 'clip-drive-mount', '--unmount-partition'],
+            input=json.dumps([drive, int(original_mount)]), capture_output=True, text=True, timeout=10,
         )
         assert stale.returncode != 0 and 'Partition mount changed' in stale.stderr, stale
         assert mount_id() == replacement
         reused_device = subprocess.run(
-            [build / 'clip-drive-mount', '--unmount-partition', json.dumps(drive), replacement],
-            capture_output=True, text=True, timeout=10,
+            [build / 'clip-drive-mount', '--unmount-partition'],
+            input=json.dumps([drive, int(replacement)]), capture_output=True, text=True, timeout=10,
         )
         assert reused_device.returncode != 0 and 'Partition lifetime' in reused_device.stderr, reused_device
         assert mount_id() == replacement

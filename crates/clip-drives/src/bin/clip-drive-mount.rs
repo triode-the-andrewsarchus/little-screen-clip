@@ -3,15 +3,18 @@ fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     if args.first().is_some_and(|arg| arg == "--unmount-partition") {
         let result = (|| -> clip_drives::Result<()> {
-            if args.len() != 3 {
-                return Err("Expected an admitted partition record and mount ID".into());
+            use std::io::Read;
+            if args.len() != 1 {
+                return Err("Expected the admitted partition on standard input".into());
             }
-            let json = args[1].to_str().ok_or("Invalid partition record")?;
-            let drive = serde_json::from_str(json)?;
-            let mount_id = args[2]
-                .to_str()
-                .and_then(|value| value.parse().ok())
-                .ok_or("Invalid admitted mount ID")?;
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .take(64 * 1024 + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() > 64 * 1024 {
+                return Err("Admitted partition record exceeds the size limit".into());
+            }
+            let (drive, mount_id) = serde_json::from_slice(&bytes)?;
             clip_drives::authorized_partition_unmount(&drive, mount_id)
         })();
         if let Err(error) = result {
