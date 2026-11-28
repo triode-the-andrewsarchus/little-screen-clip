@@ -9717,3 +9717,49 @@ The final progress-status wording also passes a fresh native discard run at
 `nov28-retained-discard-final-status/` and strict full-workspace Clippy at
 `nov28-retained-discard-status-workspace-clippy.log`. Formatting and whitespace
 checks pass after that wording change.
+
+## Exited RAM helper retirement remains owned off the coordinator
+
+The coordinator previously removed an exited RAM helper directly from its map.
+Although the server had exited, Mounted's destructor still ran fusermount and
+could wait ten seconds on the coordinator. A new owned-guest fixture gates that
+actual unmount executable. Before the fix, configuration fails its two-second
+bound; the inner probe takes 10.51 seconds and the wrapper 10.54 seconds.
+Evidence is retained at `.fitness/evidence/nov28-ram-retirement-before/`.
+
+Exited helpers now use the existing retained startup/recovery worker and pending
+owner. When that RAM slot is occupied, the already-exited helper stays owned in
+the map; its unavailable view is marked promptly, without repeatedly rewriting
+the same session record. Cleanup cannot be cancelled away, shutdown drains its
+actual completion, and the pending drive identity prevents conflicting RAM work
+from overtaking cleanup. No pool, queue or background thread was added. Successful
+cleanup requests a fresh mount/status observation. Contents and the last media
+flush acknowledgement remain distinct from helper retirement.
+
+The final fixture passes on both installed kernels:
+`nov28-ram-retirement-final-lts/` (1.18 seconds) and
+`nov28-ram-retirement-final-current/` (1.20 seconds). During the held unmount,
+configuration and an independent pair's real sync remain live; the unavailable
+session keeps its earlier flush acknowledgement. A conflicting flush remains
+unfinished and shutdown cancels it while retaining cleanup ownership. After
+release, restart recovers the backing and verifies the acknowledged RAM bytes.
+`nov28-ram-retirement-final-loss/` also passes live-helper-loss recovery, offline
+export and reconnect conflict preservation; `nov28-ram-retirement-final-discard/`
+passes late-cancellation discard ownership. Every report records success, no
+timeout and QEMU exit zero.
+
+The existing held recovery/export/startup fixture also passes at
+`nov28-ram-retirement-recovery-after/`. Its e2fsck gate and the new fusermount gate
+now share a test-only owned executable wrapper and release guard. The three RAM
+helper fixtures share their paused-session/independent-pair setup. The initial
+needless-borrow Clippy diagnostic was corrected; no lint allowance was added.
+All 340 ordinary backend tests pass, with 194 explicit integration fixtures
+ignored. Strict full-workspace all-target Clippy, root formatting and whitespace
+checks pass. Architecture comparison adds 95 NLOC and five functions, without
+new clone groups, increased average/max complexity or dependency-cycle count.
+Raw clone warnings touch unchanged recovery/test fragments; raw cycle warnings
+reorder unchanged Python/vendor members.
+
+This closes the concrete exited-helper blocking path under 1.5. It does not
+claim closure of the other acceptance rows: the ledger remains 35 Complete /
+12 Partial, with final whole-workspace tests still due after feature work.

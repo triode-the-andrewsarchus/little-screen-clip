@@ -118,6 +118,25 @@ impl Recovered {
     }
 }
 impl Owner {
+    pub(super) fn retire_ram_helper(&mut self, id: String, drive: Option<String>) {
+        if self.ram_setup.is_some() || self.ram_access.is_some() || self.ram_recovery.busy() {
+            return;
+        }
+        let Some(helper) = self.ram_children.remove(&id) else {
+            return;
+        };
+        let task = write_task(&self.ram_setup_jobs, move || {
+            // Cleanup is not cancellable: this owner retains the already-exited
+            // child and any unmount descendants through their actual exit.
+            drop(helper);
+            Ok(Outcome {
+                helper: None,
+                result: Ok(None),
+            })
+        });
+        self.ram_recovery.pending = Some(Pending { id, drive, task });
+    }
+
     pub(in crate::service) fn poll_ram_recovery(&mut self) {
         self.finish_ram_recovery();
         if self.closing.load(Ordering::Acquire)
@@ -205,6 +224,8 @@ impl Owner {
                     watch.add(recovered.view);
                 }
                 self.automatic();
+            } else {
+                self.request_refresh(true);
             }
             Ok(())
         });

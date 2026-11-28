@@ -1,12 +1,7 @@
 //! An owned e2fsck wrapper holds real recovery before the RAM server is mounted.
 use super::*;
 
-struct Release(PathBuf);
-impl Drop for Release {
-    fn drop(&mut self) {
-        let _ = fs::write(&self.0, b"release");
-    }
-}
+use crate::test_child::Release;
 
 #[test]
 #[ignore = "internal child of held_ram_recovery_keeps_controls_and_sync_live"]
@@ -310,31 +305,12 @@ fn verify_result(
 #[test]
 #[ignore = "requires tmpfs, /dev/fuse and the packaged RAM filesystem helper"]
 fn held_ram_recovery_keeps_controls_and_sync_live() {
-    let temp = tempfile::tempdir().unwrap();
-    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|path| path.join("e2fsck"))
-        .find(|path| path.is_file())
-        .unwrap();
-    let wrapper = temp.path().join("e2fsck");
-    fs::write(&wrapper, b"#!/bin/sh\nif [ -f \"$LITTLE_CLIP_RAM_ACCESS_FIXTURE/armed\" ]; then\n printf ready > \"$LITTLE_CLIP_RAM_ACCESS_FIXTURE/entered\"\n while [ ! -f \"$LITTLE_CLIP_RAM_ACCESS_FIXTURE/release\" ]; do sleep 0.02; done\nfi\nexec \"$LITTLE_CLIP_RAM_ACCESS_E2FSCK\" \"$@\"\n").unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
-    let mut paths = vec![temp.path().to_path_buf()];
-    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    let mut command = CommandRequest::new(std::env::current_exe().unwrap())
-        .args([
-            "service::tests::ram_access::ram_access_owner_probe",
-            "--exact",
-            "--ignored",
-            "--nocapture",
-        ])
-        .die_with_parent()
-        .build_command();
-    command
-        .env("LITTLE_CLIP_RAM_ACCESS_FIXTURE", temp.path())
-        .env("LITTLE_CLIP_RAM_ACCESS_E2FSCK", real)
-        .env("PATH", std::env::join_paths(paths).unwrap());
-    let mut child = crate::test_child::Owned(command.spawn().unwrap());
-    assert!(child.wait(Duration::from_secs(60)).success());
+    crate::test_child::held_tool_probe(
+        "e2fsck",
+        "service::tests::ram_access::ram_access_owner_probe",
+        "LITTLE_CLIP_RAM_ACCESS_FIXTURE",
+        Duration::from_secs(60),
+    );
 }
 
 fn run_startup_case(control: &Path, outcome: &str) {

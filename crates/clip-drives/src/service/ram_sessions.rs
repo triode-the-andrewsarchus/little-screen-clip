@@ -137,16 +137,23 @@ impl Owner {
             .filter_map(|(id, helper)| helper.exited().then(|| id.clone()))
             .collect::<Vec<_>>();
         for id in exited {
-            self.ram_children.remove(&id);
             self.sync_roots.remove(&id);
+            let mut drive = None;
             if let Ok(Some(mut session)) = self.db.get::<RamSession>("ram", &id) {
-                if let Some(backing) = &mut session.backing {
+                drive = Some(session.drive.clone());
+                if let Some(backing) = &mut session.backing
+                    && backing.mounted
+                {
                     backing.mounted = false;
+                    session.status =
+                        "RAM filesystem stopped; image retained. Synchronize to retry recovery"
+                            .into();
+                    let _ = self.db.put("ram", &id, &session);
                 }
-                session.status =
-                    "RAM filesystem stopped; image retained. Synchronize to retry recovery".into();
-                let _ = self.db.put("ram", &id, &session);
             }
+            // Retain dead helpers here while the single RAM worker is busy.
+            // Dropping one can still wait on its unmount command.
+            self.retire_ram_helper(id, drive);
         }
     }
 }

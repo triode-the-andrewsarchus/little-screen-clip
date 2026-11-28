@@ -32,13 +32,18 @@ fn helper(session: &RamSession) -> std::os::fd::OwnedFd {
     matches.pop().unwrap()
 }
 
-#[test]
-#[ignore = "requires the disposable vm_ram.sh guest; kills only its owned RAM helper through a pidfd"]
-fn live_helper_loss_retains_dirty_ram_and_recovers_without_claiming_a_media_flush() {
+fn paused_ram_with_independent_pair() -> (TestDrives, Service, RamSession, PathBuf) {
     let fixture = TestDrives::new(0);
     let service = fixture.start_configured(config(), None, fixture.image_authority());
     let ram = paused_copy(&service);
     let small = fixture.pair(&service, "small", "");
+    (fixture, service, ram, small)
+}
+
+#[test]
+#[ignore = "requires the disposable vm_ram.sh guest; kills only its owned RAM helper through a pidfd"]
+fn live_helper_loss_retains_dirty_ram_and_recovers_without_claiming_a_media_flush() {
+    let (fixture, service, ram, small) = paused_ram_with_independent_pair();
     failed(
         &service,
         DriveRequest::DiscardRam {
@@ -156,10 +161,7 @@ fn discard_retains_stopped_helper_off_coordinator_and_reports_completed_removal(
             let _ = pidfd_send_signal(&self.0, Signal::CONT);
         }
     }
-    let fixture = TestDrives::new(0);
-    let service = fixture.start_configured(config(), None, fixture.image_authority());
-    let ram = paused_copy(&service);
-    let small = fixture.pair(&service, "small", "");
+    let (fixture, service, ram, small) = paused_ram_with_independent_pair();
     let resume = Resume(helper(&ram));
     pidfd_send_signal(&resume.0, Signal::STOP).unwrap();
     {
@@ -221,4 +223,65 @@ fn discard_retains_stopped_helper_off_coordinator_and_reports_completed_removal(
             .any(|session| session.id == ram.id)
     );
     assert!(!status(&service).pairs.iter().any(|pair| pair.id == ram.id));
+}
+
+#[test]
+#[ignore = "requires the disposable vm_ram.sh guest; gates only owned RAM unmount cleanup"]
+fn dead_helper_retirement_keeps_controls_sync_and_shutdown_owned() {
+    crate::require_disposable_guest();
+    crate::test_child::held_tool_probe(
+        "fusermount3",
+        "service::tests::guest_ram::helper_loss::dead_helper_retirement_probe",
+        "LITTLE_CLIP_RAM_RETIREMENT_FIXTURE",
+        Duration::from_secs(60),
+    );
+}
+
+#[test]
+#[ignore = "internal child of dead_helper_retirement_keeps_controls_sync_and_shutdown_owned"]
+fn dead_helper_retirement_probe() {
+    let (fixture, service, ram, small) = paused_ram_with_independent_pair();
+    let control = PathBuf::from(std::env::var_os("LITTLE_CLIP_RAM_RETIREMENT_FIXTURE").unwrap());
+    fs::write(control.join("armed"), b"arm").unwrap();
+    let release = crate::test_child::Release(control.join("release"));
+    pidfd_send_signal(helper(&ram), Signal::KILL).unwrap();
+    wait_contents(&control.join("entered"), b"ready");
+    assert_configuration_responsive(&service);
+    fs::write(small.join("during-retirement"), b"sync while unmount waits").unwrap();
+    wait_contents(
+        &fixture.temp.path().join("small/during-retirement"),
+        b"sync while unmount waits",
+    );
+    let retained = status(&service)
+        .ram
+        .into_iter()
+        .find(|session| session.id == ram.id)
+        .unwrap();
+    assert!(!retained.browsable());
+    assert_eq!(retained.last_flushed, ram.last_flushed);
+    let conflicting = accept(
+        &service,
+        DriveRequest::FlushRam {
+            session: ram.id.clone(),
+        },
+    );
+    assert_unfinished(&service, &conflicting);
+    let closing = shutdown_while_held(&service);
+    drop(release);
+    finish_held_shutdown(closing);
+    assert_eq!(
+        wait_operation(&service, &conflicting, |op| op.finished.is_some()).state,
+        "cancelled"
+    );
+    assert!(crate::ram::open(ram.backing.as_ref().unwrap()).is_ok());
+    fs::remove_file(control.join("armed")).unwrap();
+    let restarted = fixture.start_configured(config(), None, fixture.image_authority());
+    let recovered = wait_ram(&restarted, &ram.id, RamSession::browsable);
+    assert_eq!(recovered.last_flushed, ram.last_flushed);
+    assert_eq!(
+        fs::read(recovered.path.join("acknowledged")).unwrap(),
+        b"retained RAM edit"
+    );
+    discard_ram(&restarted, &recovered);
+    restarted.shutdown().unwrap();
 }
