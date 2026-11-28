@@ -525,18 +525,18 @@ def review_image_for_authorization(session, label, *, mount_label=None, restore=
     return review
 
 
-def wait_image_authorization(env):
+def wait_image_authorization(env, *, phase="OpeningImage"):
     active = {}
 
     def waiting():
         for item in status(env)['operations']:
-            if item['finished'] is None and (item.get('partition') or {}).get('phase') == 'OpeningImage':
+            if item['finished'] is None and (item.get('partition') or {}).get('phase') == phase:
                 active.update(item)
                 return True
         return False
 
     try:
-        wait_for(waiting, 'image job waiting for authorization')
+        wait_for(waiting, f'image job waiting for {phase} authorization')
     except RuntimeError as error:
         raise RuntimeError(f"{error}. Recent drive operations: {status(env)['operations'][:3]!r}") from error
     assert active['bytes'] == 0 and not status(env)['backups'], active

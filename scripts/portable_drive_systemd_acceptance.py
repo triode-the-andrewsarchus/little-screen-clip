@@ -10,7 +10,7 @@ from file_manager_acceptance import (
     application_arguments, media_fixture_directory, run_application_acceptance, wait_for,
 )
 from portable_drive_acceptance import (
-    authorize_image_with_password, click_word, dismiss_completion_notice,
+    authorize_image_with_password, click_word, completed, dismiss_completion_notice,
     review_image_for_authorization, status, verify_image_refusal, wait_image_authorization,
 )
 
@@ -88,6 +88,15 @@ def prepare(env, children, *, output, root, build_directory):
     assert agent.poll() is None
 
 
+def verify_unmount_refusal(env, job, bucket, drive):
+    result = completed(env, {'Accepted': job['id']}, 'failed')
+    assert 'Partition unmount authorization failed' in result['message'], result
+    assert result['bytes'] == 0 and result['partition']['phase'] == 'Unmounting'
+    current = next(d for d in status(env)['drives'] if d['part_uuid'] == drive['part_uuid'])
+    assert current['mount'] == drive['mount']
+    assert not list(bucket.glob('*.img')) and not (bucket / 'current-image.json').exists()
+
+
 def exercise(session, root):
     env = session.env
     uuid = os.environ['LITTLE_CLIP_DRIVE_TEST_PARTUUID']
@@ -95,21 +104,27 @@ def exercise(session, root):
     drive = next(d for d in status(env)['drives'] if d['part_uuid'] == uuid)
     assert drive['label'] == 'DRIVEAUTH' and drive['mount'], drive
     bucket = root / 'backups' / uuid
+    unmount_auth = os.environ.get('LITTLE_CLIP_DRIVE_TEST_UNMOUNT_AUTH') == '1'
     for option in ('decline', 'approve'):
         label = 'systemd-' + option
         review = review_image_for_authorization(
             session, label, mount_label=drive['label'], restore=option == 'decline',
         )
         click_word(session, review, 'Start')
-        job = wait_image_authorization(env)
+        phase = 'Unmounting' if unmount_auth else 'OpeningImage'
+        job = wait_image_authorization(env, phase=phase)
         prompt = label + '-password'
         try:
-            session.observe(prompt, ['Authentication Required', 'to open', 'for reading', 'Cancel'])
+            session.observe(prompt, ['Authentication Required', 'Cancel'] if unmount_auth else
+                            ['Authentication Required', 'to open', 'for reading', 'Cancel'])
         except RuntimeError as error:
             raise RuntimeError(f"{error}. Recent drive operations: {status(env)['operations'][:3]!r}") from error
         if option == 'decline':
             click_word(session, prompt, 'Cancel')
-            verify_image_refusal(env, job, bucket)
+            if unmount_auth:
+                verify_unmount_refusal(env, job, bucket, drive)
+            else:
+                verify_image_refusal(env, job, bucket)
             dismiss_completion_notice(session, label + '-result', 'Back up partition image')
         else:
             authorize_image_with_password(session, job, bucket, drive['capacity'])

@@ -46,6 +46,19 @@ run_case() {
         return
     fi
     . scripts/drive_tools/vm_authority_prompt.sh
+    if [ "${LITTLE_CLIP_DRIVE_TEST_UNMOUNT_AUTH:-0}" = 1 ]; then
+        cat >/etc/polkit-1/rules.d/00-drive-prompt.rules <<'JS'
+polkit.addRule(function(action, subject) {
+    if (subject.user !== "drivefixture") return;
+    if (action.id === "org.freedesktop.policykit.exec" ||
+        action.id === "org.freedesktop.udisks2.filesystem-unmount-others")
+        return polkit.Result.AUTH_SELF;
+    if (action.id.indexOf("org.freedesktop.udisks2.open-device") === 0 ||
+        action.id.indexOf("org.freedesktop.udisks2.filesystem-mount") === 0)
+        return polkit.Result.YES;
+});
+JS
+    fi
     local build=$1 tessdata=$2 appearance=$3
     systemd-run --no-ask-password --wait --pipe --unit=owned-drive-login --uid=1337 --gid=1337 \
         --working-directory="$PWD" --property=PAMName=drive-fixture \
@@ -54,6 +67,7 @@ run_case() {
         --setenv=TMPDIR="$TMPDIR" --setenv=TESSDATA_PREFIX="$tessdata" \
         --setenv=LITTLE_CLIP_DRIVE_VM=1 --setenv=LITTLE_CLIP_HOST_BOOT_ID="$LITTLE_CLIP_HOST_BOOT_ID" \
         --setenv=LITTLE_CLIP_DRIVE_TEST_PARTUUID="$LITTLE_CLIP_DRIVE_TEST_PARTUUID" \
+        --setenv=LITTLE_CLIP_DRIVE_TEST_UNMOUNT_AUTH="${LITTLE_CLIP_DRIVE_TEST_UNMOUNT_AUTH:-0}" \
         --setenv=LITTLE_CLIP_DRIVE_TEST_PASSWORD_FILE="$LITTLE_CLIP_DRIVE_TEST_PASSWORD_FILE" \
         /usr/bin/python3 -u scripts/portable_drive_systemd_acceptance.py \
         --appearance "$appearance" --output-dir /work/auth/ui --binary "$build/clip-file-manager" \

@@ -7916,3 +7916,23 @@ syntax and diff checks pass. Architecture comparison retains 4,482 clone groups
 and 145 cycles with unchanged average/maximum complexity. The installed
 systemd user-service desktop scenario still needs this helper's real agent
 path, and permission-required restoration mounts remain incomplete.
+
+## Installed-service desktop authorization for administrative unmount
+
+The installed user service now passes real desktop password dismissal and approval
+for the pkexec unmount helper in dark and light appearances. The isolated login
+session has the registered KDE PolicyKit agent, while the actual daemon remains
+in its user manager's app.slice/little-screen-clip.service cgroup. Dismissal
+retains the mounted source and records an unmount-stage failure with zero copied
+bytes and no image. Approval completes image verification and publication.
+Evidence, screenshots, the user-unit proof and D-Bus registration traces are in
+`.fitness/evidence/nov28-systemd-drive-authority/unmount-{dark-2,light}/evidence/`.
+The repeatable entrypoint is `vm_unmount_login.sh` with the same three arguments
+as `vm_image_login.sh`. Both guests completed successfully without a timeout.
+
+The initial boot wrapper attempted /bin/bash before the shared boot script
+created that path. Switching the wrapper to /usr/bin/bash fixed the disposable
+guest startup. The screenshots also expose the serialized partition record in
+PolicyKit's default command display. Moving that record to bounded standard
+input remains a presentation improvement before final acceptance. Permission-
+required restoration mounts and the broader acceptance matrix remain open.
