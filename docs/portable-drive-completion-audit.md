@@ -7643,3 +7643,33 @@ Four isolated invocations passed, and the full serial retry passed all 321
 enabled backend tests. Normalized architecture reports retain the same
 4,482 clone groups and 145 cycles. The per-file cancellation check adds
 one branch to the existing copy routine.
+
+## Image-control checkpoints with a competing registry writer
+
+The earlier serial suite intermittently retained an image-control journal
+after the held worker returned. A focused test reproduced a checkpoint
+failure by holding an unrelated registry write open. SQLite returned
+`SQLITE_BUSY` immediately when the deferred reader tried to upgrade to a
+writer, before the connection's busy handler could wait for the commit.
+
+Commit `47c50c6c` reserves the SQLite writer before reading the ownership
+and identity records used by an image-control update. The short write
+transactions cover admission, origin binding, checkpoints, settlement,
+recovery notices and retirement metadata. Filesystem and native authority
+work remain outside those transactions. The regression proves that both
+checkpoint persistence and journal removal wait for the unrelated writer,
+then revalidate and record the outcome.
+
+Real UDisks2 tests passed on FAT32, exFAT and NTFS3. They cover
+cancellation after loop attachment, completed mount and detach results,
+and retirement retries with simulated missing metadata or a retained
+reader. The first combined run exposed a fixture assumption about the
+original mount address. Commit `cdfe4751` makes the tests resolve the
+current mount by verified partition identity. Both native tests then
+passed together on each filesystem in one disposable guest.
+
+The deterministic test fails with the previous transaction mode and passes
+with the fix. All 322 enabled backend tests, formatting, scoped Clippy and
+the workspace all-targets check passed. Normalized architecture reports
+retain the same 4,482 clone groups and 145 dependency cycles. See
+`.fitness/evidence/nov28-image-control-writer/`.
