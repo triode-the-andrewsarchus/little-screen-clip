@@ -569,13 +569,26 @@ fn collect_image(
     } else {
         false
     };
+    #[cfg(test)]
+    let mut checkpoint =
+        crate::root::copy_gate::progress(parent, Path::new(""), staged.file.as_file())?;
+    #[cfg(test)]
+    let mut copied: u64 = 0;
     let (written, digest) = copy_image(
         input,
         staged.file.as_file_mut(),
         drive.capacity,
         clone,
         cancel,
-        &mut progress,
+        |phase, offset| {
+            progress(phase, offset)?;
+            #[cfg(test)]
+            if phase == PartitionPhase::CopyingImage {
+                checkpoint(offset - copied);
+                copied = offset;
+            }
+            Ok(())
+        },
         &validate_source,
     )?;
     validate_source()?;

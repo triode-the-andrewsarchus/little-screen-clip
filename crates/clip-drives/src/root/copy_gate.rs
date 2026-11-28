@@ -120,7 +120,7 @@ struct Pending {
     path: PathBuf,
     written: u64,
 }
-pub(super) fn progress(root: &Root, target: &Path, file: &File) -> Result<impl FnMut(u64) + use<>> {
+pub(crate) fn progress(root: &Root, target: &Path, file: &File) -> Result<impl FnMut(u64) + use<>> {
     let entry = take(root, target, |point| matches!(point, Point::Write(_)));
     let mut pending = entry
         .map(|entry| -> Result<_> {

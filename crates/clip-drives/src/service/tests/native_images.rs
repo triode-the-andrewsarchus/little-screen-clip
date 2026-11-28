@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 
 mod precision;
+mod usb;
 
 pub(super) fn selected(fixture: &Drive) -> Drive {
     assert_eq!(

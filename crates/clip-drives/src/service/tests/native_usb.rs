@@ -12,6 +12,14 @@ fn device(present: bool) -> PathBuf {
             .map(|entry| entry.unwrap().file_name())
             .filter(|name| name.to_str().is_some_and(|name| name.starts_with("sd")))
             .collect::<Vec<_>>();
+        if present {
+            devices.retain(|name| {
+                !Path::new("/sys/class/block")
+                    .join(name)
+                    .join("partition")
+                    .exists()
+            });
+        }
         if present && devices.len() == 1 {
             let name = devices.pop().unwrap();
             assert_eq!(
@@ -58,8 +66,7 @@ pub(super) fn detach(old_mount: MountIdentity) {
     assert!(unmounted.status.success(), "{}", unmounted.stderr_lossy());
 }
 pub(super) fn mount_returned(filesystem: &str) -> GuestMount {
-    eprintln!("LITTLE_CLIP_USB_REPLUG=1");
-    let returned = device(true);
+    let returned = replug();
     GuestMount::start(
         CommandRequest::new("/usr/bin/mount")
             .arg("--internal-only")
@@ -67,6 +74,11 @@ pub(super) fn mount_returned(filesystem: &str) -> GuestMount {
             .arg(&returned),
         Path::new("/work/media"),
     )
+}
+
+pub(super) fn replug() -> PathBuf {
+    eprintln!("LITTLE_CLIP_USB_REPLUG=1");
+    device(true)
 }
 
 pub(super) fn unplug() {

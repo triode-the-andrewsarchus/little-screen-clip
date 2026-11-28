@@ -456,6 +456,17 @@ It verifies that the partially written file never reaches the local tree,
 that deletion opt-in retains files through the disconnection, and that
 same-timestamp edits become a single persistent conflict with both variants.
 
+For an authorized partition image, put `--partitioned` after the filesystem
+choice and select
+`service::tests::native_images::usb::native_image_usb_replug_preserves_prior_backup`.
+This mode creates a GPT partition on the owned USB fixture and starts the
+private udev, UDisks and PolicyKit services. Run it once each with `vfat`,
+`exfat` and `ntfs3`. It removes the disk during the actual image read and
+waits for the same partition UUID with a new disk sequence before resuming the
+copy. The test checks that the interrupted job leaves the previous publication
+and checksums intact, clears the staged image, declines to restore a mount on
+the new device lifetime, and permits a fresh authorized backup.
+
 This is controlled USB transport removal, not an electrical power-loss test.
 Unknown persisted lengths or modified staging are deliberately retained and
 reported; their safe-refusal cases also have host-side backend tests.
