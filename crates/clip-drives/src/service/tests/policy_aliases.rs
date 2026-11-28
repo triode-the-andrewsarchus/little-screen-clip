@@ -5,6 +5,7 @@ use little_clip_core::{
     drives::{IndexPolicy, index_excluded, index_policy},
     mount_inventory::Watcher,
 };
+use std::os::unix::ffi::OsStringExt;
 
 fn source() -> (PathBuf, tempfile::TempDir) {
     crate::require_disposable_guest();
@@ -62,7 +63,7 @@ fn native_policy_editor_resolves_live_spellings_and_updates_legacy_aliases() {
         .unwrap();
     }
     let service = fixture.start_authority(None, fixture.image_authority());
-    let read = |path: &str| match service
+    let read = |service: &Service, path: &str| match service
         .request(DriveRequest::GetRule {
             drive: drive.clone(),
             relative: path.into(),
@@ -74,7 +75,7 @@ fn native_policy_editor_resolves_live_spellings_and_updates_legacy_aliases() {
     };
     eprintln!("Native policy spelling equivalence: {equivalent}");
     assert_eq!(
-        read("MiXED"),
+        read(&service, "MiXED"),
         equivalent.then(|| ("MiXED".into(), false, false)),
     );
     assert!(status(&service).operations.is_empty());
@@ -92,14 +93,106 @@ fn native_policy_editor_resolves_live_spellings_and_updates_legacy_aliases() {
         .unwrap();
         failed(&service, enable(), "fixture policy write failed");
         db.0.execute_batch("DROP TRIGGER reject_policy").unwrap();
-        assert_eq!(read("MiXED"), Some(("MiXED".into(), false, false)));
+        assert_eq!(
+            read(&service, "MiXED"),
+            Some(("MiXED".into(), false, false))
+        );
         assert_eq!(status(&service).rules.len(), 2);
     }
     finish(&service, enable());
-    assert_eq!(read("MiXED"), Some(("MiXED".into(), true, true)));
-    assert_eq!(read("Mixed"), Some(("Mixed".into(), true, equivalent)));
+    assert_eq!(read(&service, "MiXED"), Some(("MiXED".into(), true, true)));
+    assert_eq!(
+        read(&service, "Mixed"),
+        Some(("Mixed".into(), true, equivalent))
+    );
     assert_eq!(status(&service).rules.len(), if equivalent { 1 } else { 3 });
     service.shutdown().unwrap();
+
+    let mut returned = fixture.drives.lock().unwrap().clone();
+    fixture.drives.lock().unwrap().clear();
+    let service = fixture.start_authority(None, fixture.image_authority());
+    // An absent filesystem cannot establish that differently spelled names
+    // are aliases. Preserve the independent edits until the kernel can resolve
+    // them, rather than guessing a case-folding algorithm offline.
+    for (path, catalog, index) in [("MIXED", false, true), ("MiXED", true, false)] {
+        finish(
+            &service,
+            DriveRequest::Rule {
+                drive: drive.clone(),
+                relative: path.into(),
+                catalog,
+                index,
+            },
+        );
+    }
+    assert_eq!(read(&service, "MiXED"), Some(("MiXED".into(), true, false)));
+    service.shutdown().unwrap();
+
+    let media = Path::new("/work/media");
+    let observed = crate::mounts::at_target(&crate::mounts::inventory().unwrap(), media)
+        .unwrap()
+        .unwrap()
+        .clone();
+    assert_eq!(observed.root, Path::new("/"));
+    let target = tempfile::tempdir_in("/work").unwrap();
+    let mount = || {
+        CommandRequest::new("/usr/bin/mount")
+            .arg("--internal-only")
+            .arg("-t")
+            .arg(&observed.filesystem)
+            .arg("-o")
+            .arg(std::ffi::OsString::from_vec(observed.super_options.clone()))
+            .arg(&observed.source)
+    };
+    let unmounted = CommandRequest::new("/usr/bin/umount")
+        .arg(media)
+        .run()
+        .unwrap();
+    assert!(unmounted.status.success(), "{}", unmounted.stderr_lossy());
+    let relocated = GuestMount::start(mount(), target.path());
+    let folder = target
+        .path()
+        .join(source.path().strip_prefix(media).unwrap());
+    returned[1].mount = Some(folder.clone());
+    *fixture.drives.lock().unwrap() = returned;
+    let service = fixture.start_authority(None, fixture.image_authority());
+    wait_status(&service, |_| {
+        published_policy(&service)
+            .excluded
+            .contains(&folder.join("MiXED"))
+    });
+    let recovered = read(&service, "Mixed");
+    let excluded = published_policy(&service).excluded;
+    // An explicit save can consolidate only the live, verified aliases. On a
+    // case-sensitive volume the three ordinary names retain separate rules.
+    finish(
+        &service,
+        DriveRequest::Rule {
+            drive: drive.clone(),
+            relative: "Mixed".into(),
+            catalog: true,
+            index: true,
+        },
+    );
+    let updated = read(&service, "Mixed");
+    let rules = status(&service).rules.len();
+    service.shutdown().unwrap();
+    drop(relocated);
+    let restored = mount().arg(media).run().unwrap();
+    assert!(
+        restored.status.success(),
+        "{}\n{}",
+        restored.stderr_lossy(),
+        CommandRequest::new("/usr/bin/dmesg")
+            .args(["--color=never", "--level=err,warn"])
+            .run()
+            .unwrap()
+            .stdout_lossy()
+    );
+    assert_eq!(recovered, Some(("Mixed".into(), !equivalent, false)));
+    assert!(excluded.contains(&folder.join("MiXED")));
+    assert_eq!(updated, Some(("Mixed".into(), true, true)));
+    assert_eq!(rules, if equivalent { 1 } else { 3 });
 }
 
 #[test]

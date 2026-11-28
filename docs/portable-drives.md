@@ -782,6 +782,14 @@ returns the completed result. Previously published catalogs remain available.
 
 Folder **Catalog / indexing policy…** settings distinguish metadata catalog admission from search/content indexing. Excluding a subtree stops traversal before enumerating its children. These exclusions do not omit files from a full backup or an enrolled folder synchronization. Sync still needs its own minimal comparison baseline.
 
+Native testing found an unresolved NTFS3 `nocase` issue on the tested 6.18.65
+and 7.3.6 kernels: after a cold remount, looking up alternate folder spellings
+through metadata-only descriptors can make the driver mark the volume dirty
+and refuse its next mount. This also reproduces without the application.
+This mount mode has not passed acceptance. See the standalone control in
+`scripts/drive_tools/VM_TESTING.md`; the service does not force a dirty volume
+to mount or repair it automatically.
+
 Rules are stored locally against the partition's persistent identity. A current
 `/dev/...` selector is resolved when the edit is accepted; it is not the saved
 policy address. Use the persistent drive identity for offline policy edits.

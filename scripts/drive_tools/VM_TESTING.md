@@ -580,3 +580,35 @@ versions live on that Btrfs filesystem.
 - `prune` and `startup` use 10,000-file versions while Configure and an
   independent pair's sync complete during actual cleanup. They exercise explicit
   cancellation/retry and automatic recovery across shutdown/restart respectively.
+
+### Cold NTFS3 case-alias regression control
+
+The policy editor's native test also edits rules while the partition is absent,
+remounts the volume at another directory, and verifies policy publication and
+live alias consolidation after service restart. Its filter remains
+`native_policy_editor_resolves`. It waits for startup policy publication before
+opening a folder directly, so an exact-name lookup cannot hide a cold-cache
+failure.
+
+For a standalone driver control, use the same runner and `vm_filesystems.sh`,
+with these arguments after `--`:
+
+```bash
+/bin/sh "$PWD/scripts/drive_tools/vm_ntfs3_case_lookup.sh"
+```
+
+This script additionally requires guest `/usr/bin/python3`. It skips other
+filesystems, selects `ntfs3 -o nocase` on the owned loop volume, creates one
+mixed-case directory, unmounts/remounts it, and performs only two alternate-name
+`O_PATH` lookups. It then checks another ordinary remount. It runs no daemon or
+application library, never forces a dirty volume, and reports a failure if either
+lookup or the restoration mount fails.
+
+On this host's 6.18.65 and 7.3.6 CachyOS kernels, both cold alternate-name lookups
+return ENOENT and NTFS3 marks the volume dirty, making the next mount fail. A
+control that first stats the exact stored spelling can mask the failure. The
+native policy regression exposes it too; this `nocase` configuration is not a
+passing acceptance case. Default NTFS3 and the separate kernel `ntfs` driver
+are tested independently. Preserve the failure evidence when changing the
+kernel or these tests; priming names, forcing mounts or dropping restoration
+assertions would invalidate the control.
