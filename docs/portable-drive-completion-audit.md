@@ -45,14 +45,14 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 6.5 | Complete | Configurable entry/database-byte/depth/time budgets, explicit larger-run review and saved effective limits pass host/native checks and dark/light acceptance. The million-file fixture respects exclusions and caps. Reloadable catalog_workers defaults to one and admits 1..4 independent captures on the retained bulk pool; live increase/decrease, four simultaneous captures, overlapping-source serialization, queued backup exclusivity and concurrent shutdown/restart pass on host and FAT32/exFAT/NTFS. Journaled cancellation/restart cleanup and sealed publication pass all ten lifecycle cases on each format. See the catalog worker and capture lifecycle checkpoints. |
 | 6.6 | Complete | Indexed 512-entry pages preserve raw names, stable inodes and resumable offsets without directory-wide sorts. Real FUSE verifies correct nested dot/parent inodes, the maximum signed cookie, invalid-row EOVERFLOW without server poisoning, partial-listing EIO, completed-parent ENOENT, typed metadata, signed dates, invalid-date EOVERFLOW and multi-megabyte descriptor-backed reads. Original special-file types/link bytes/device numbers remain inspectable through bounded metadata while inert entries skip content jobs. Twenty-two valid mutation calls return EROFS; descriptor access-mode errors retain Linux EINVAL/EBADF. See the inode, type and timestamp checkpoints. Provider revision policy and the broader provider-lifetime matrix remain separately tracked in 6.7/6.8. |
 | 6.7 | Partial | Provider metadata/digests validate the same retained descriptor. A digest rejects changed bytes at the same size/mtime, and a stale newer backup falls back to an older match. An exFAT FUSE image with a rounded timestamp requires a saved digest or a bounded lookup of a checksummed file-backup manifest for the same captured root and revision. File backups require their captured directory identity, and metadata-only entries additionally require a verified matching-source manifest and retained-file checksum. Capture reuses verified current/historical file-backup and enrolled portable sync hashes without source payload reads. Sync reuse binds full revision, subtree, source birth identity, boot/namespace/unique mount lifetime and row generation. Legacy or mismatched rows require fresh hashing. Named portable observations refresh proven rows, and incoming copies await observation. Native FAT32/exFAT/NTFS decline unsupported promotion and full-scan reuse. Historical candidate enrichment uses independent transactions, bounded decoding, indexed registration order, a shared checksum allowance and early completion. Explicit current pointers keep priority. Other cross-driver precision changes and uncertain revisions remain. Catalog opens now reach verified older backups beyond 128 newer rows. Indexed pages bound registry memory and release their cursor before provider I/O. Malformed rows no longer hide usable copies. Typed FUSE errors now distinguish a missing or retyped file on a verified provider from an unavailable provider, with verified file-backup fallback on native FAT32, exFAT and NTFS3. |
-| 6.8 | Partial | A real separate-process FUSE fixture proves an existing handle returns ESTALE after its provider changes while a new open selects a newer valid backup. Replaced file-backup directories and catalog self-mounts are rejected. Lookup-time mount boundaries also reject a catalog file bind-mounted into a backup without recursively opening its server. Mounted images now require an atomically published local mount observation bound to boot/namespace, original image/loop, root identity and a non-reused kernel mount ID; same-root bind replacement, missing/changed provenance, held-file staleness and restoration pass on FAT32/exFAT/NTFS images. Real stalled-provider tests verify three concurrent opens or reads, retryable saturation, independent reads, and responsive listing and stat. A stopped foreign catalog confirms that substituted root and ancestor symlinks refuse without waiting; native root binds and mounted child/manifest binds also refuse. The worker confirms actual unmount before retiring the view. Native tests cover a lost helper response, success with no unmount, and restart after a failed retirement transaction. Real daemon-owner death before and after native unmount now preserves the original interrupted or completed job result and its replay identity. Late native root and ancestor binds now refuse before entering a stopped foreign catalog, including revalidation of an open file. Ordinary late binds remain eligible. A relocated live catalog retains its registration and no-index boundary even when its former path is occupied. An admitted unmount follows its retained parent through a rename. A real unprivileged replacement at the mountpoint after helper admission now reproduces an unsafe unmount of the replacement; the regression is recorded below and the teardown fix remains open. |
+| 6.8 | Partial | A real separate-process FUSE fixture proves an existing handle returns ESTALE after its provider changes while a new open selects a newer valid backup. Replaced file-backup directories and catalog self-mounts are rejected. Lookup-time mount boundaries also reject a catalog file bind-mounted into a backup without recursively opening its server. Mounted images now require an atomically published local mount observation bound to boot/namespace, original image/loop, root identity and a non-reused kernel mount ID; same-root bind replacement, missing/changed provenance, held-file staleness and restoration pass on FAT32/exFAT/NTFS images. Real stalled-provider tests verify three concurrent opens or reads, retryable saturation, independent reads, and responsive listing and stat. A stopped foreign catalog confirms that substituted root and ancestor symlinks refuse without waiting; native root binds and mounted child/manifest binds also refuse. The worker confirms actual unmount before retiring the view. Native tests cover a lost helper response, success with no unmount, and restart after a failed retirement transaction. Real daemon-owner death before and after native unmount now preserves the original interrupted or completed job result and its replay identity. Late native root and ancestor binds now refuse before entering a stopped foreign catalog, including revalidation of an open file. Ordinary late binds remain eligible. A relocated live catalog retains its registration and no-index boundary even when its former path is occupied. An admitted unmount follows its retained parent through a rename. The reproduced delayed-helper replacement race is fixed by journaled hidden-directory and parent reservations retained through actual native helper exit. Real ordinary-user and root control fixtures, daemon-loss descendants, expired dead-FUSE metadata, explicit legacy/prepared recovery and stopped-target checks pass. The broader provider and alias matrices remain open; see the catalog reservation checkpoint. |
 | 7.1 | Partial | Core guarded/source and drive tests pass; Old unbound operation records are protected, and atomic idempotent admission/restart/lost-owner fixtures pass. Ordinary-sync cancellation, receipt/baseline rollback, offline publication after worker death, and safe retries with intervening edits pass on FAT32, exFAT, and both NTFS kernel drivers. Receipt-schema migration preserves versions 1–7 and existing progress fields. Other mutation types, interrupted-intent reconciliation and migration cases remain. Native regression tests also stop a worker after the second file is quarantined. A reopened registry restores that file and retains the first deletion's receipt in both directions. |
 | 7.2 | Partial | Daemon/reconnect/restart fixtures pass. Real filesystem event loss recovers union, conflicts, default restoration and later nested edits with no file-manager process. Same-path remounts with identical drive records and recovery from injected inventory read errors now trigger fresh automatic union on FAT32/exFAT/NTFS3, even without file notifications. Broader interruption state tests remain. |
 | 7.3 | Partial | Commit `6b876b69` supplies a disposable KVM guest. Real FAT32/exFAT/NTFS format/write/unmount/remount probes pass without host mount privileges or attached media; failed-command and timeout probes are rejected. Eight application tests per filesystem now pass: union/conflicts, deletion policy, versioned file backups/manifests/timestamps, catalog exclusion versus full backup/sync inclusion, case/name handling, and applicable NTFS-stream/FAT32-size checks. The filesystem matrix uses whole-volume loop files with filesystem-UUID fallback; partitioned-device image/flush lifecycles also pass on FAT32/exFAT/NTFS. Native RAM writeback additionally covers full and kernel-read-only sources on all three formats. The owned USB fixture also verifies actual mid-write transport removal/replug, native I/O failure, offline RAM/export/restart and staging recovery on all three kernel drivers. The 7.3.6 kernel ntfs driver also passes native writeback, sync, crash recovery, filename and catalog checks. Remaining mount-option and interruption cases remain. |
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Owned USB removal and return during an authorized image copy pass on FAT32/exFAT/NTFS3. Real FUSE checks also cover stalled-provider admission, metadata responsiveness, an independent provider read and completed requests after resumption. Other interruption boundaries and capability-failure matrices remain. |
 | 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs verify catalog redaction, filesystem-UUID identity across restart, RAM-copy admission limits, offline browsing and writeback after abrupt daemon restart, and live file and partition-image backup progress and cancellation in Jobs followed by a verified retry. The image scenario also covers a remount warning when UDisks chooses a different exFAT driver. Other interrupted UI flows remain. |
 | 7.6 | Partial | Million-file, delta, sparse-active-backup, bounded guest memory and tmpfs byte/inode exhaustion, and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Simultaneous copy requests respect reservations across separate tmpfs filesystems and their bind aliases. Active-worker loss, other concurrent pressure cases and unacknowledged interrupted writes remain. |
-| 7.7 | Partial | Workspace formatting passes. With the bundled video helper configured, all 4,044 workspace unit and integration tests passed across 36 targets and 231 were ignored. A separate run passed all 20 doctests. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification follows the remaining feature work. |
+| 7.7 | Partial | Earlier workspace formatting passed; the current whole-workspace check reports unrelated vendored formatting differences. Changed Rust files pass scoped formatting. With the bundled video helper configured, all 4,044 workspace unit and integration tests passed across 36 targets and 231 were ignored. A separate run passed all 20 doctests. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification follows the remaining feature work. |
 
 ## Descriptor-bound image cleanup checkpoint
 
@@ -8188,3 +8188,80 @@ reordered unrelated cycle observations; the baseline and comparison vectors are
 identical. Workspace-wide `cargo fmt --all --check` currently reports extensive
 formatting differences in vendored dependencies; it is not a passing gate.
 The changed Rust test is checked separately. No vendor formatting was changed.
+
+
+## Catalog target reservations and sole-owner native teardown
+
+The ordinary-user replacement regression now passes against production code.
+A new catalog control journal records the hidden ordinary directory's persistent
+identity, original permissions, a persistent lease-file identity and the ready
+catalog's boot/namespace/non-reused mount lifetime. The hidden directory stays
+mode 000 while the visible read-only FUSE catalog remains readable. During an
+accepted unmount, a separate journaled parent guard removes write permission.
+A second helper cannot mount into the underlying slot, and an ordinary owner
+cannot rename that slot or its guarded parent while the native helper waits.
+An administrative parent rename still follows the retained working directory.
+Original permissions return after actual helper exit and confirmed unmount.
+Permission writes verify their effective mode instead of trusting chmod success
+on a filesystem that might ignore the requested bits.
+
+The native command inherits the existing file lease using core's inherit_handle
+API. It can therefore keep the slot reserved after daemon death. The control
+worker waits for the actual lease owner without blocking configuration or the
+coordinator. Real descendant fixtures survive owner SIGKILL both before and
+after native unmount, keep a new mount request pending, and allow remount only
+after their actual exit. Startup refreshes its mount snapshot after acquiring
+the lease. A replaced lease or underlying directory cannot release an older
+reservation. Host tests cover both identities and inherited-descriptor lifetime.
+
+The longer crash fixture also found a dead-FUSE cache dependency: after two
+seconds, inode getattr is no longer available. Unmount admission now compares
+the saved kernel mount lifetime, boot and namespace without asking the dead
+server for inode attributes. Payload provider identity validation is unchanged.
+The fixture passes after explicitly expiring the root's one-second cache.
+
+The legacy fixture caught a second teardown owner in fuser 0.18: after external
+unmount, library bookkeeping could issue another fusermount invocation. The
+production catalog helper now joins its request threads and exits the dedicated
+process before the remaining BackgroundSession bookkeeping is dropped. The
+daemon remains the sole native teardown owner. No library API or unsafe code was
+added for partial ownership extraction; the helper-only entrypoint documents
+its process-exit contract.
+
+A missing legacy reservation or an unconfirmed Prepared record refuses native
+unmount and retains the catalog boundary. Native tests verify the view remains
+readable, no native teardown command is admitted, and explicit external unmount
+followed by retry clears the boundary and restores recorded permissions. This is
+a conservative migration/recovery outcome, not proof that every interrupted
+mount-setup boundary automatically cleans up. Creating a reservation upgrades
+the local registry to version 8 so older daemons/helpers refuse to ignore it.
+The schema preservation test now includes versions 1 through 8.
+
+Evidence is under
+`.fitness/evidence/nov28-catalog-target-replacement/enforced-{owner,admin,legacy,replacement,stopped}/`.
+All selected runs finish successfully without timeouts. The original failing
+scoped-gate and confirmed-regression evidence remains intact. The earlier
+controls-expired run demonstrates the stale-cache failure; the earlier legacy
+run exposes the redundant library teardown. The first stopped-target run had no
+writable RAM location for its ordinary UID; the guest now supplies a private
+owned tmpfs and the real stopped-FUSE scenario passes.
+
+The initial architecture comparison found four new clone groups and three
+functions above CCN 15. Persistent proof capture and paired parent reservation/
+restoration now have explicit responsibilities, duplicate journal construction
+was removed, and focused test fixtures share setup/helper launch. The refined
+comparison returns to 4,482 clone groups and 145 cycles, with average complexity
+3.53 to 3.54 and maximum unchanged at 274. Work::unmount remains CCN 16 (formerly
+10) for required live/recovered reservation, no-op and retirement states; no
+new duplicate group remains. The raw report still classifies this necessary
+control-flow increase and reordered unrelated cycle observations as regression.
+Items 6.8 and the overall goal remain partial for their other provider/alias and
+completion gates.
+
+All 326 enabled backend tests pass against the final reservation code (184
+explicit fixtures ignored). The five enforced guest reports above were checked
+for success, no timeout and guest exit 0. Scoped Clippy passes with the existing
+chunks-exact lint exception; changed Rust formatting, shell syntax and diff
+checks pass. The helper lifecycle and reservation changes are separate commits.
+Upstream main advanced to 81c8bef6 during these checks; integration follows this
+checkpoint rather than treating the earlier main revision as current.

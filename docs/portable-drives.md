@@ -1153,8 +1153,24 @@ records retain unknown confirmed totals.
 
 Recording a confirmed effect upgrades the local registry to version 6.
 Recording an attempt that relies on a prior baseline upgrades it to
-version 7. Use a matching daemon and catalog mount helper with that
-registry.
+version 7. Reserving a catalog mountpoint upgrades it to version 8. Use a
+matching daemon and catalog mount helper with that registry.
+
+Catalog mountpoint reservations keep the hidden ordinary directory inaccessible
+while its metadata view is mounted. During an accepted unmount, the containing
+directory also loses write permission until the native helper exits. The visible
+catalog remains read-only and readable. A durable identity/permission record and
+an inherited file lock prevent a restarted daemon from reusing the target while
+an old helper still owns it. Original permissions are restored after verified
+unmount and helper exit; changed directory or lock identities retain the record.
+The dedicated FUSE helper exits after joining its request threads and leaves
+native unmounting to the daemon.
+
+An active legacy catalog without a reservation, or one interrupted before its
+reservation was confirmed, retains its mount and no-index boundary. Its job
+asks for an external unmount instead of running an unsafe delayed command. Run
+`fusermount3 -u -- MOUNT_PATH` for that view, then retry **Unmount catalog**.
+Confirmed records restore the original directory permissions during cleanup.
 
 Mounted catalog and partition-image boundaries remain protected independently of
 the paginated status/history display. An indexed metadata lookup combines saved

@@ -71,7 +71,8 @@ impl Store {
         // Version 5 prevents older recovery from retiring a Btrfs receipt in another view.
         // Version 6 requires replaying flushed effects before comparing baselines.
         // Version 7 retires unreliable baselines after attempted staged mutations.
-        if !matches!(version, 1..=7) {
+        // Version 8 preserves catalog target reservations until native helpers exit.
+        if !matches!(version, 1..=8) {
             return Err("Unsupported drive database version".into());
         }
         Ok(Self(db))
@@ -220,7 +221,7 @@ mod tests {
 
     #[test]
     fn receipt_schema_migration_preserves_each_supported_registry_and_legacy_progress() {
-        for version in 1..=7 {
+        for version in 1..=8 {
             let temp = tempfile::tempdir().unwrap();
             let path = temp.path().join("old.sqlite");
             let db = Store::open(&path).unwrap();

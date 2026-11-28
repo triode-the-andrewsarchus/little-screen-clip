@@ -4,7 +4,9 @@ use crate::mounts::{self, Mount};
 use little_clip_core::jobs::task::Task;
 use little_clip_core::{drives::CatalogUnmount, mount_inventory::Snapshot};
 
-pub(super) struct Server(pub std::process::Child);
+pub(super) mod target;
+
+pub(super) struct Server(pub std::process::Child, target::Reservation);
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -96,7 +98,7 @@ impl Work {
         let mounts = prepare_target(&self.state, &self.id, &catalog)?;
         let path = mounts.path.join(&self.id);
         cancelled(&self.cancel)?;
-        self.server = Some(Server::spawn(&self.state, &self.id, &path)?);
+        self.server = Some(Server::spawn(&self.state, &self.id, &path, db)?);
         let ready = self
             .server
             .as_mut()
@@ -109,6 +111,11 @@ impl Work {
                 return Err(error);
             }
         };
+        self.server
+            .as_mut()
+            .expect("owned catalog server")
+            .1
+            .arm(db, &mount)?;
         publish_mount(db, catalog, saved, mount)?;
         Ok(format!("Catalog mounted at {}", path.display()))
     }
@@ -121,21 +128,41 @@ impl Work {
         if matches!(self.action, Action::Recover) && path != expected {
             return Err("Saved catalog mount path differs from its owned startup location; retaining boundary for explicit cleanup".into());
         }
+        let mut recovered = if self.server.is_none() {
+            target::Reservation::recover(&self.state, &self.id, db)?
+        } else {
+            None
+        };
         let snapshot = Snapshot::capture()?;
-        let message = if let Some(observed) = owned_target(db, &snapshot.mounts, &self.id, path)? {
-            self.remove_owned(db, &snapshot, observed)?;
+        let observed = owned_target(db, &snapshot.mounts, &self.id, path)?;
+        self.record_unmount(db, &snapshot, observed)?;
+        let mut reservation = self
+            .server
+            .as_mut()
+            .map(|server| &mut server.1)
+            .or(recovered.as_mut());
+        let message = if let Some(observed) = observed {
+            let reservation = reservation.as_deref_mut().ok_or("Legacy catalog has no retained target reservation; externally unmount this view before retrying")?;
+            reservation.unmount(db, observed)?;
             "Catalog unmounted"
         } else {
             "Catalog is no longer mounted"
         };
+        if let Some(reservation) = reservation {
+            reservation.restore(db)?;
+        }
         // Completion after actual unmount/confirmed absence survives cancellation.
         drop(self.server.take());
         retire_mount(db, &catalog, self.operation.as_deref())?;
         Ok(message.into())
     }
-
-    fn remove_owned(&self, db: &Store, snapshot: &Snapshot, mount: &Mount) -> Result<()> {
-        if let Some(operation) = &self.operation {
+    fn record_unmount(
+        &self,
+        db: &Store,
+        snapshot: &Snapshot,
+        observed: Option<&Mount>,
+    ) -> Result<()> {
+        if let (Some(mount), Some(operation)) = (observed, self.operation.as_ref()) {
             save_unmount(
                 db,
                 operation,
@@ -149,25 +176,10 @@ impl Work {
             )?;
             cancelled(&self.cancel)?;
         }
-        let Some(parent) = pin_unmount_parent(mount)? else {
-            return Ok(());
-        };
-        // Resolve the helper's working directory through the retained parent.
-        // A rename of that directory must not send it to a replacement path.
-        let name = mount
-            .target
-            .file_name()
-            .ok_or("Catalog mount has no name")?;
-        let command = remove_mount(&parent, name);
-        // A helper can exit before reporting its effect. The old mount could
-        // also have moved, so check both its ID and the addressed mountpoint.
-        if !mount_absent(&mounts::inventory()?, mount.id, &mount.target) {
-            command?;
-            return Err("Catalog unmount reported success but its mount is still present or the target changed".into());
-        }
         Ok(())
     }
 }
+
 pub(super) fn executable() -> Result<PathBuf> {
     let helper = std::env::var_os("LITTLE_CLIP_DRIVE_MOUNT_HELPER")
         .map(PathBuf::from)
@@ -184,7 +196,8 @@ pub(super) fn executable() -> Result<PathBuf> {
 }
 
 impl Server {
-    fn spawn(state: &Path, id: &str, path: &Path) -> Result<Self> {
+    fn spawn(state: &Path, id: &str, path: &Path, db: &Store) -> Result<Self> {
+        let reservation = target::Reservation::prepare(state, id, path, db)?;
         let helper = executable()?;
         Ok(Self(
             CommandRequest::new(helper)
@@ -195,6 +208,7 @@ impl Server {
                 .die_with_parent()
                 .build_command()
                 .spawn()?,
+            reservation,
         ))
     }
     fn wait_ready(&mut self, path: &Path, id: &str) -> Result<crate::mounts::Mount> {
@@ -311,8 +325,9 @@ fn save_unmount(db: &Store, id: &str, evidence: CatalogUnmount) -> Result<()> {
     })?
     .ok_or_else(|| "Accepted catalog unmount operation is missing".into())
 }
-fn remove_mount(parent: &File, name: &std::ffi::OsStr) -> Result<()> {
-    let output = CommandRequest::new("fusermount3")
+fn remove_mount(parent: &File, name: &std::ffi::OsStr, lease: &File) -> Result<()> {
+    let (request, _) = CommandRequest::new("fusermount3").inherit_handle(lease)?;
+    let output = request
         .args(["-u", "--"])
         .arg(name)
         .current_dir(crate::root::anchor(parent))
@@ -509,6 +524,10 @@ impl Owner {
             if !self.children.contains_key(&id)
                 && (catalog.mount.is_some()
                     || registered
+                    || self
+                        .db
+                        .get::<serde_json::Value>("catalog-target", &id)?
+                        .is_some()
                     || mounts.iter().any(|mount| mount.target == expected))
             {
                 self.launch_catalog_control(id, Action::Recover, None);
