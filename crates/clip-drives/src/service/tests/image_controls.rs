@@ -142,7 +142,11 @@ fn held_image_controls_keep_policy_controls_sync_and_shutdown_owned() {
                 "{}",
                 completed.message
             );
-            assert!(retained.is_none());
+            assert!(
+                retained.is_none(),
+                "{case}: {}; {retained:?}",
+                completed.message
+            );
         }
         if case == "uncertain" {
             let replayed = fixture.start_authority(None, fixture.image_authority());
@@ -553,7 +557,7 @@ fn legacy_helper_refuses_image_control_registry_before_mounting() {
 #[test]
 #[ignore = "requires the isolated partition/authority guest"]
 fn native_image_checkpoints_keep_sync_live_and_preserve_actual_cancellation_results() {
-    let partition = crate::sync_edge_tests::native_fs::guest_drive();
+    let partition = crate::sync_edge_tests::native_fs::guest_partition();
     for stage in [Phase::LoopOwned, Phase::Ready, Phase::Retiring] {
         native_image_checkpoint(stage, &partition, "");
     }
@@ -562,7 +566,8 @@ fn native_image_checkpoints_keep_sync_live_and_preserve_actual_cancellation_resu
 #[test]
 #[ignore = "requires the isolated partition/authority guest"]
 fn native_partial_image_cleanup_retries_only_its_verified_attachment() {
-    let partition = crate::sync_edge_tests::native_fs::guest_drive();
+    // An earlier UDisks test may have restored this partition at another path.
+    let partition = crate::sync_edge_tests::native_fs::guest_partition();
     for fault in [
         "legacy",
         "unmount-record",
