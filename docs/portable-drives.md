@@ -789,6 +789,11 @@ Unmount checks the live mount table before retiring the saved view and its
 no-index boundary. If the view is still mounted, the daemon keeps the helper
 and the record available for retry. Startup clears a saved registration whose
 mount is already gone without issuing another unmount.
+An explicit unmount records the selected mount in the local Jobs record before
+calling the helper. After a crash, startup can finish the original job when the
+same boot and mount namespace show that the registered view is gone. An
+unresolved removal remains interrupted. Repeating the same request ID returns
+the recovered job.
 Late cancellation does not hide a completed mount or unmount. Shutdown drains
 the active control before retiring its helpers, preserving failed/busy mount
 records for recovery. Initial catalog cleanup visits bounded saved-key pages,
