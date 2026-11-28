@@ -46,7 +46,7 @@ run_case() {
         return
     fi
     . scripts/drive_tools/vm_authority_prompt.sh
-    if [ "${LITTLE_CLIP_DRIVE_TEST_UNMOUNT_AUTH:-0}" = 1 ]; then
+    if [ "${LITTLE_CLIP_DRIVE_TEST_UNMOUNT_AUTH:-0}" != 0 ]; then
         cat >/etc/polkit-1/rules.d/00-drive-prompt.rules <<'JS'
 polkit.addRule(function(action, subject) {
     if (subject.user !== "drivefixture") return;
@@ -58,6 +58,18 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
 });
 JS
+    fi
+    if [ "${LITTLE_CLIP_DRIVE_TEST_UNMOUNT_AUTH:-0}" = mount ]; then
+        cat >/etc/polkit-1/rules.d/00-before-restore.rules <<'JS'
+polkit.addRule(function(action, subject) {
+    if (subject.user !== "drivefixture") return;
+    if (action.id.indexOf("org.freedesktop.udisks2.filesystem-mount") === 0)
+        return polkit.Result.AUTH_SELF;
+    if (action.id === "org.freedesktop.udisks2.filesystem-unmount-others")
+        return polkit.Result.YES;
+});
+JS
+        printf 'Retain mounted access for the requesting user\n' >/work/media/restoration.txt
     fi
     local build=$1 tessdata=$2 appearance=$3
     systemd-run --no-ask-password --wait --pipe --unit=owned-drive-login --uid=1337 --gid=1337 \

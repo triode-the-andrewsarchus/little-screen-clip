@@ -527,3 +527,13 @@ available after dismissal or a changed disk lifetime. Approval checks that
 the requesting unprivileged account can read an ordinary file through the
 restored mount. The exFAT fixture expects the existing explicit warning when
 UDisks selects its FUSE driver instead of the original kernel driver.
+
+The systemd guest entrypoints `vm_unmount_login.sh` and `vm_mount_login.sh`
+accept the same build-directory, tessdata-directory and appearance arguments as
+`vm_image_login.sh`. They install and run the real user unit outside the login
+session, register the KDE desktop agent for that session, and exercise the
+administrative unmount or restoration prompt respectively. The restoration
+scenario approves one backup and dismisses the next restoration request. Both
+images must retain their checksums, and successful restoration must be readable
+by the normal user. Its screenshot checks include a focused OCR region for the
+password dialog title, which full-window segmentation can omit.

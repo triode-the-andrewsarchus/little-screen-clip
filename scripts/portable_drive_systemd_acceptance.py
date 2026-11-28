@@ -2,6 +2,7 @@
 """Exercise image authorization with an installed user unit and a login-session agent."""
 from functools import partial
 from pathlib import Path
+import hashlib
 import os
 import shutil
 
@@ -11,7 +12,7 @@ from file_manager_acceptance import (
 )
 from portable_drive_acceptance import (
     authorize_image_with_password, click_word, completed, dismiss_completion_notice,
-    review_image_for_authorization, status, verify_image_refusal, wait_image_authorization,
+    review_image_for_authorization, status, verify_image_publication, verify_image_refusal, wait_image_authorization,
 )
 
 REPOSITORY = Path(__file__).resolve().parent.parent
@@ -97,6 +98,40 @@ def verify_unmount_refusal(env, job, bucket, drive):
     assert not list(bucket.glob('*.img')) and not (bucket / 'current-image.json').exists()
 
 
+def exercise_restoration(session, bucket, drive):
+    env = session.env
+    session.ocr_regions = getattr(session, 'ocr_regions', []) + [
+        ('strip-title-authorization.png', (320, 305, 960, 333)),
+    ]
+    first = None
+    for option in ('approve', 'decline'):
+        label = 'systemd-mount-' + option
+        review = review_image_for_authorization(session, label, mount_label=drive['label'], restore=True)
+        click_word(session, review, 'Start')
+        job = wait_image_authorization(env, phase='RestoringMount')
+        prompt = label + '-password'
+        session.observe(prompt, ['Authentication Required', 'Cancel'])
+        if option == 'decline':
+            click_word(session, prompt, 'Cancel')
+            result = completed(env, {'Accepted': job['id']}, 'complete_with_warning')
+            assert result['partition']['phase'] == 'MountRestoreFailed', result
+            assert 'Partition mount authorization failed' in result['partition']['restore_error'], result
+        else:
+            authorize_image_with_password(session, job, bucket, drive['capacity'])
+            result = completed(env, {'Accepted': job['id']})
+            assert result['partition']['phase'] == 'MountRestored', result
+            current = next(d for d in status(env)['drives'] if d['id'] == drive['id'])
+            marker = Path(current['mount']) / 'restoration.txt'
+            assert private.run_checked(['cat', str(marker)], env=env).strip() == 'Retain mounted access for the requesting user'
+        digest = verify_image_publication(result, bucket, drive['capacity'])
+        if first is None:
+            first = (Path(result['backup_publication']['path']), digest)
+        with first[0].open('rb') as saved:
+            assert hashlib.file_digest(saved, 'sha256').hexdigest() == first[1]
+        dismiss_completion_notice(session, label + '-result', 'Back up partition image')
+    assert len(list(bucket.glob('*.img'))) == 2
+
+
 def exercise(session, root):
     env = session.env
     uuid = os.environ['LITTLE_CLIP_DRIVE_TEST_PARTUUID']
@@ -104,6 +139,9 @@ def exercise(session, root):
     drive = next(d for d in status(env)['drives'] if d['part_uuid'] == uuid)
     assert drive['label'] == 'DRIVEAUTH' and drive['mount'], drive
     bucket = root / 'backups' / uuid
+    if os.environ.get('LITTLE_CLIP_DRIVE_TEST_UNMOUNT_AUTH') == 'mount':
+        exercise_restoration(session, bucket, drive)
+        return
     unmount_auth = os.environ.get('LITTLE_CLIP_DRIVE_TEST_UNMOUNT_AUTH') == '1'
     for option in ('decline', 'approve'):
         label = 'systemd-' + option

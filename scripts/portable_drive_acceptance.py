@@ -539,7 +539,11 @@ def wait_image_authorization(env, *, phase="OpeningImage"):
         wait_for(waiting, f'image job waiting for {phase} authorization')
     except RuntimeError as error:
         raise RuntimeError(f"{error}. Recent drive operations: {status(env)['operations'][:3]!r}") from error
-    assert active['bytes'] == 0 and not status(env)['backups'], active
+    if phase == 'RestoringMount':
+        assert active['bytes'] == active['partition']['drive']['capacity'], active
+        assert active['partition']['completed_backup'], active
+    else:
+        assert active['bytes'] == 0 and not status(env)['backups'], active
     return active
 
 
