@@ -125,25 +125,6 @@ mod completion;
 mod conflicts;
 pub(crate) mod fingerprints;
 mod staging;
-fn delete(root: &Root, entry: &Entry, cancel: &AtomicBool) -> Result<()> {
-    match entry.kind.as_str() {
-        "file" => root.delete_file(
-            &entry.path,
-            entry
-                .hash
-                .as_deref()
-                .ok_or("Missing deletion fingerprint")?,
-            cancel,
-        ),
-        "symlink" => root.delete_symlink(
-            &entry.path,
-            entry.link.as_deref().ok_or("Missing link")?,
-            (entry.device, entry.inode),
-            cancel,
-        ),
-        _ => Ok(()),
-    }
-}
 #[derive(Default)]
 pub(crate) struct SyncReport {
     pub files: u64,
@@ -256,8 +237,7 @@ impl Reconcile<'_> {
                 && old.as_deref() == hash
                 && entry.kind != "directory"
             {
-                delete(from, entry, self.cancel)?;
-                self.commit(path, None, [(portable_to_local, None)])?;
+                staging::delete(self, from, entry, portable_to_local)?;
             } else {
                 let bytes = self.install(from, to, entry, path, existing)?;
                 self.report.bytes += bytes;

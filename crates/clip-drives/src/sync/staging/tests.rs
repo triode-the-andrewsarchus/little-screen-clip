@@ -271,3 +271,105 @@ fn proof_commit_failure_retains_original_destination_and_can_retry() {
     );
     assert!(!pending(&fixture.db, &fixture.pair).unwrap());
 }
+
+fn quarantine_deletion(fixture: &Fixture, name: &Path) -> (String, PathBuf) {
+    let root = &fixture.local;
+    let entry = scan::observe(root, name, true, u64::MAX, &NEVER_CANCEL)
+        .unwrap()
+        .unwrap();
+    let mut receipt = Pending::new(&fixture.owner(), root, name, &entry).unwrap();
+    receipt.rollback_deletion = true;
+    let id = uuid::Uuid::new_v4().to_string();
+    receipt.persist(&fixture.db, &id).unwrap();
+    let original = root.path.join(name);
+    let quarantined = original.with_file_name(names(&id).unwrap().1);
+    fs::rename(original, &quarantined).unwrap();
+    (id, quarantined)
+}
+
+#[test]
+fn changed_quarantine_or_new_original_stops_sync_without_losing_either_edit() {
+    for changed_quarantine in [false, true] {
+        let fixture = Fixture::new();
+        fixture.run(false).unwrap();
+        let original = fixture.local.path.join("old");
+        fs::write(&original, b"original").unwrap();
+        let (id, quarantined) = quarantine_deletion(&fixture, Path::new("old"));
+        let changed = if changed_quarantine {
+            &quarantined
+        } else {
+            &original
+        };
+        fs::write(changed, b"modified").unwrap();
+
+        let error = fixture.run(true).err().unwrap().to_string();
+        assert!(error.contains(quarantined.to_str().unwrap()), "{error}");
+        assert!(fixture.receipt(&id).is_some());
+        assert_eq!(fs::read(changed).unwrap(), b"modified");
+        if !changed_quarantine {
+            assert_eq!(fs::read(&quarantined).unwrap(), b"original");
+        }
+        assert!(
+            !fixture
+                .portable
+                .path
+                .join(quarantined.file_name().unwrap())
+                .exists()
+        );
+        assert!(!fixture.portable.path.join("old").exists());
+    }
+}
+
+#[test]
+fn recovery_restores_quarantined_link_as_a_link() {
+    let mut fixture = Fixture::new();
+    let original = Path::new("link");
+    let target = Path::new("absent-target");
+    symlink(target, fixture.local.path.join(original)).unwrap();
+    let (id, quarantined) = quarantine_deletion(&fixture, original);
+    fixture.run(true).unwrap();
+    for root in [&fixture.portable, &fixture.local] {
+        assert_eq!(fs::read_link(root.path.join(original)).unwrap(), target);
+        assert!(fs::symlink_metadata(root.path.join(quarantined.file_name().unwrap())).is_err());
+    }
+    assert!(fixture.receipt(&id).is_none());
+
+    fixture.pair.deletions = true;
+    fs::remove_file(fixture.portable.path.join(original)).unwrap();
+    fixture.run(false).unwrap();
+    assert!(fs::symlink_metadata(fixture.local.path.join(original)).is_err());
+    assert!(!pending(&fixture.db, &fixture.pair).unwrap());
+}
+
+#[test]
+fn deletion_receipt_failure_leaves_original_in_place() {
+    let mut fixture = Fixture::new();
+    fixture.run(false).unwrap();
+    fixture.pair.deletions = true;
+    fs::remove_file(fixture.portable.path.join("edit")).unwrap();
+    fixture
+        .db
+        .0
+        .execute_batch(
+            "CREATE TRIGGER refuse_deletion BEFORE INSERT ON entities
+         WHEN NEW.kind='sync-stage' AND json_extract(NEW.json,'$.rollback_deletion')=1
+         BEGIN SELECT RAISE(FAIL,'deletion receipt fault'); END;",
+        )
+        .unwrap();
+    let error = fixture.run(false).err().unwrap().to_string();
+    assert!(error.contains("deletion receipt fault"), "{error}");
+    assert_eq!(
+        fs::read(fixture.local.path.join("edit")).unwrap(),
+        vec![0x6b; 1024 * 1024]
+    );
+    assert!(!pending(&fixture.db, &fixture.pair).unwrap());
+
+    fixture
+        .db
+        .0
+        .execute_batch("DROP TRIGGER refuse_deletion")
+        .unwrap();
+    fixture.run(false).unwrap();
+    assert!(!fixture.local.path.join("edit").exists());
+    assert!(!pending(&fixture.db, &fixture.pair).unwrap());
+}

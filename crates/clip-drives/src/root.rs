@@ -578,14 +578,15 @@ impl Root {
             Ok(())
         })
     }
-    pub fn delete_symlink(
+    pub fn delete_symlink_as(
         &self,
         relative: &Path,
         target: &Path,
         identity: (u64, u64),
         cancel: &AtomicBool,
+        quarantine: &std::ffi::OsStr,
     ) -> Result<()> {
-        self.remove_verified(relative, cancel, None, |path| {
+        self.remove_verified(relative, cancel, Some(quarantine), |path| {
             let metadata = fs::symlink_metadata(path)?;
             if !metadata.file_type().is_symlink()
                 || (metadata.dev(), metadata.ino()) != identity

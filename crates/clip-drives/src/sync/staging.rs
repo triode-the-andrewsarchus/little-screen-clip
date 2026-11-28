@@ -1,9 +1,12 @@
-//! Local ownership receipts keep interrupted unpublished files out of user unions.
+//! Local receipts reconcile interrupted copies and deletions before comparing a pair.
 use super::*;
 use crate::{StorageIdentity, root::CopyStage};
 use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{fs::File, os::unix::fs::FileExt, time::Duration};
+
+mod deletion;
+pub(super) use deletion::delete;
 
 const KIND: &str = "sync-stage";
 #[derive(Serialize, Deserialize)]
@@ -18,6 +21,11 @@ struct Pending {
     size: u64,
     hash: String,
     created: bool,
+    /// A user file was moved aside for a deletion. Return it to its original
+    /// name before comparing either side again. Older readers see created=false
+    /// and refuse to remove an unverified staging candidate.
+    #[serde(default)]
+    rollback_deletion: bool,
 }
 fn names(id: &str) -> Result<(String, String)> {
     let id = uuid::Uuid::parse_str(id).map_err(|_| "Invalid staging receipt identifier")?;
@@ -37,46 +45,10 @@ pub(super) struct Copy<'a> {
 }
 impl<'a> Copy<'a> {
     pub fn new(owner: &Reconcile<'a>, to: &Root, target: &Path, entry: &Entry) -> Result<Self> {
-        let (portable, root) = if to.path.starts_with(&owner.portable.path) {
-            (true, owner.portable)
-        } else if to.path.starts_with(&owner.local.path) {
-            (false, owner.local)
-        } else {
-            return Err("Staging destination is outside the enrolled sync roots".into());
-        };
-        let relative = to
-            .path
-            .strip_prefix(&root.path)
-            .map_err(|_| "Invalid staging root")?
-            .join(target);
-        if !crate::valid_relative(&relative) {
-            return Err("Invalid staging destination".into());
-        }
         Ok(Self {
             db: owner.db,
             id: uuid::Uuid::new_v4().to_string(),
-            pending: Pending {
-                drive: owner.pair.drive.clone(),
-                evidence: owner.pair.evidence.clone(),
-                pair: owner.pair.id.clone(),
-                portable,
-                path: if portable {
-                    owner.pair.relative.join(relative)
-                } else {
-                    relative
-                },
-                local_identity: if portable {
-                    None
-                } else {
-                    Some(root.storage_identity()?)
-                },
-                size: entry.size,
-                hash: entry
-                    .hash
-                    .clone()
-                    .ok_or("Staging source has no content fingerprint")?,
-                created: false,
-            },
+            pending: Pending::new(owner, to, target, entry)?,
             digest: Sha256::new(),
             bytes: 0,
             buffer: vec![0; 256 * 1024],
@@ -101,15 +73,7 @@ impl CopyStage for Copy<'_> {
     fn create(&mut self, parent: &File) -> Result<tempfile::NamedTempFile> {
         // Commit a name before creating it. A crash in the creation/receipt gap
         // leaves an uncertain candidate, never permission to delete a user file.
-        // Checking an existing proof table can start a read snapshot. Reserve
-        // the write first so its version and ownership updates can follow.
-        let transaction = Transaction::new_unchecked(&self.db.0, TransactionBehavior::Immediate)?;
-        self.db.0.execute("CREATE TABLE IF NOT EXISTS sync_stage_proofs (id TEXT NOT NULL,bytes INTEGER NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(id,bytes))", [])?;
-        self.db
-            .0
-            .execute("UPDATE version SET value=max(value,4) WHERE id=1", [])?;
-        self.db.put(KIND, &self.id, &self.pending)?;
-        transaction.commit()?;
+        self.pending.persist(self.db, &self.id)?;
         let (name, _) = names(&self.id)?;
         let file = tempfile::Builder::new()
             .prefix(&name)
@@ -207,7 +171,7 @@ impl Recovery<'_> {
             .db
             .get_bounded(KIND, id, 64 * 1024)?
             .ok_or("Staging receipt disappeared")?;
-        let Some(index) = record.side(self.pair, self.roots)? else {
+        let Some((index, relative)) = record.side(self.pair, self.roots)? else {
             return Ok(());
         };
         let root = [self.roots.0, self.roots.1][index];
@@ -217,7 +181,7 @@ impl Recovery<'_> {
         let scan = self.scans[index]
             .as_ref()
             .ok_or("Missing staging inventory")?;
-        recover_one(self.db, root, scan, id, &record, self.cancel)
+        recover_one(self.db, root, scan, id, &record, relative, self.cancel)
     }
 }
 
@@ -227,6 +191,7 @@ fn recover_one(
     scan: &str,
     id: &str,
     record: &Pending,
+    relative: &Path,
     cancel: &AtomicBool,
 ) -> Result<()> {
     let (stage, quarantine) = names(id)?;
@@ -245,14 +210,21 @@ fn recover_one(
         return retire(db, id);
     };
     let candidate: Entry = serde_json::from_str(json)?;
+    let with_path = |error: crate::Error| {
+        crate::Error::Message(format!(
+            "{error}. Review {}",
+            little_clip_core::path_address::display_path(&root.path.join(&candidate.path))
+        ))
+    };
+    if record.rollback_deletion {
+        record
+            .restore(root, relative, &candidate.path, &quarantine, cancel)
+            .map_err(with_path)?;
+        return retire(db, id);
+    }
     let expected = record
         .verify(db, root, id, &candidate, cancel)
-        .map_err(|error| {
-            crate::Error::Message(format!(
-                "{error}; review {}",
-                little_clip_core::path_address::display_path(&root.path.join(&candidate.path))
-            ))
-        })?;
+        .map_err(with_path)?;
     // Persist the alternate name before the atomic quarantine. A second removal
     // during cleanup can therefore recover either name on the next mount.
     let alternate = if candidate.path.file_name().is_some_and(|name| {
@@ -299,7 +271,56 @@ fn inventory(
     Ok(id)
 }
 impl Pending {
-    fn side(&self, pair: &SyncPair, roots: (&Root, &Root)) -> Result<Option<usize>> {
+    fn new(owner: &Reconcile<'_>, to: &Root, target: &Path, entry: &Entry) -> Result<Self> {
+        let (portable, root) = if to.path.starts_with(&owner.portable.path) {
+            (true, owner.portable)
+        } else if to.path.starts_with(&owner.local.path) {
+            (false, owner.local)
+        } else {
+            return Err("Staging destination is outside the enrolled sync roots".into());
+        };
+        let relative = to
+            .path
+            .strip_prefix(&root.path)
+            .map_err(|_| "Invalid staging root")?
+            .join(target);
+        if !crate::valid_relative(&relative) {
+            return Err("Invalid staging destination".into());
+        }
+        Ok(Self {
+            drive: owner.pair.drive.clone(),
+            evidence: owner.pair.evidence.clone(),
+            pair: owner.pair.id.clone(),
+            portable,
+            path: if portable {
+                owner.pair.relative.join(relative)
+            } else {
+                relative
+            },
+            local_identity: if portable {
+                None
+            } else {
+                Some(root.storage_identity()?)
+            },
+            size: entry.size,
+            hash: signature(entry)?,
+            created: false,
+            rollback_deletion: false,
+        })
+    }
+
+    fn persist(&self, db: &Store, id: &str) -> Result<()> {
+        // Checking an existing proof table can start a read snapshot. Reserve
+        // the write first so its version and ownership updates can follow.
+        let transaction = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
+        db.0.execute("CREATE TABLE IF NOT EXISTS sync_stage_proofs (id TEXT NOT NULL,bytes INTEGER NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(id,bytes))", [])?;
+        db.0.execute("UPDATE version SET value=max(value,4) WHERE id=1", [])?;
+        db.put(KIND, id, self)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn side(&self, pair: &SyncPair, roots: (&Root, &Root)) -> Result<Option<(usize, &Path)>> {
         if self.drive != pair.drive || (!self.portable && self.pair != pair.id) {
             return Ok(None);
         }
@@ -309,12 +330,16 @@ impl Pending {
             );
         }
         if self.portable {
-            return Ok(self.path.starts_with(&pair.relative).then_some(0));
+            return Ok(self
+                .path
+                .strip_prefix(&pair.relative)
+                .ok()
+                .map(|relative| (0, relative)));
         }
         if self.local_identity != Some(roots.1.storage_identity()?) {
             return Err("Interrupted staging local root was replaced; files retained".into());
         }
-        Ok(Some(1))
+        Ok(Some((1, &self.path)))
     }
     fn verify(
         &self,
