@@ -38,7 +38,8 @@ impl Sight {
         if response.dragged_by(egui::PointerButton::Primary) {
             let delta = response.drag_delta() * (2.0 * self.aperture / rect.size().min_elem());
             self.longitude -= delta.x / self.latitude.cos().abs().max(0.18);
-            self.latitude = (self.latitude + delta.y).clamp(-1.5707, 1.5707);
+            let latitude_limit = std::f32::consts::FRAC_PI_2 - 0.0001;
+            self.latitude = (self.latitude + delta.y).clamp(-latitude_limit, latitude_limit);
         }
         let factor = map_camera::scroll_zoom(response);
         let exit = map_camera::past_zoom_limit(
