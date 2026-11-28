@@ -501,10 +501,11 @@ with the source subvolume. Sync for a different subvolume on the partition
 can continue. Recovery checks the staged data when the original view returns.
 This recovery metadata stays in the local registry.
 
-When a sync replaces a symbolic link, the recovery record covers the staged
-link as well. A restart can remove a verified stage and retry the replacement.
-A changed or unacknowledged stage is kept for review. New links are created
-directly at their final names.
+Sync stages both new and replacement symbolic links. It checks the exact
+target bytes before installation and reads them from the installed link before
+committing a baseline. Fresh names use atomic no-overwrite installation. A
+restart can remove a verified stage and retry the copy. Changed, rewritten
+or unacknowledged stages are kept for review.
 
 Native FAT32 and exFAT cannot store symbolic links. Sync retains those links
 on their original side, finishes independent changes, and reports the number
