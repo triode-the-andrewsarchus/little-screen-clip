@@ -8,7 +8,7 @@ pub(super) enum Side {
 }
 
 impl Side {
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Portable => "portable",
             Self::Local => "local",

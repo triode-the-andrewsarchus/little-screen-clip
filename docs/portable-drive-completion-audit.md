@@ -6700,3 +6700,23 @@ fallback, retained originals and ordinary files, and retry of an incomplete
 conflict under its existing names.
 Reports are in `.fitness/evidence/nov28-conflict-unoccupied-variants-commit/`.
 Scoped Clippy passed with the inherited geography lint allowed.
+
+## Directory-conflict inventory cleanup
+
+A failed conflict registration previously left a temporary directory
+inventory in the drive registry. Startup also left an abandoned
+inventory intact. Both controls are reproduced in
+`/tmp/lsc-nov28-conflict-scratch-red.log`.
+
+Directory conflict handling now reuses a private scan for each pair and
+side. Its owner releases the rows on success and on errors after
+scanning begins. The coordinator clears abandoned conflict scans while
+it holds the startup lock, before starting reconciliation workers.
+The cleanup uses the scan index. The restart test confirms a published
+ordinary inventory and its contents remain available after cleanup.
+
+All three conflict regressions passed on native FAT32, exFAT and NTFS3.
+Reports are in `.fitness/evidence/nov28-conflict-scratch-lifetime/`.
+All 305 enabled drive-backend tests passed. Scoped Clippy passed with the
+inherited geography lint allowed, and the daemon, CLI and file manager
+targets type-check.

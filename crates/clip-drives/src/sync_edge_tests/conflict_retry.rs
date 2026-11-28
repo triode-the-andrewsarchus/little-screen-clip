@@ -289,3 +289,102 @@ fn occupied_names(fixture: Fixture) {
         1
     );
 }
+
+#[test]
+fn scratch_inventory_is_released_after_failed_conflict_preservation() {
+    failed_tree_conflict(Fixture::new());
+}
+
+#[test]
+#[ignore = "requires isolated FAT32, exFAT and NTFS guest source mounts"]
+fn native_failed_tree_conflict_releases_its_scratch_inventory() {
+    let (_media, fixture, _) = native_fs::fixture();
+    failed_tree_conflict(fixture);
+}
+
+fn failed_tree_conflict(fixture: Fixture) {
+    fs::create_dir(fixture.a.join("report")).unwrap();
+    fs::write(fixture.a.join("report/child"), b"portable child").unwrap();
+    fs::write(fixture.b.join("report"), b"local file").unwrap();
+    fixture
+        .db
+        .0
+        .execute_batch(
+            "CREATE TRIGGER reject_conflict BEFORE INSERT ON entities
+             WHEN NEW.kind='conflict'
+             BEGIN SELECT RAISE(FAIL,'interrupted before preserving tree'); END;",
+        )
+        .unwrap();
+    for _ in 0..3 {
+        let error = fixture.run().err().unwrap().to_string();
+        assert!(
+            error.contains("interrupted before preserving tree"),
+            "{error}"
+        );
+        assert_eq!(scratch_entries(&fixture.db), 0);
+    }
+
+    fixture
+        .db
+        .0
+        .execute_batch("DROP TRIGGER reject_conflict")
+        .unwrap();
+    assert_eq!(fixture.run().unwrap().conflicts, 1);
+    assert_eq!(scratch_entries(&fixture.db), 0);
+    assert_eq!(
+        fs::read(fixture.a.join("report/child")).unwrap(),
+        b"portable child"
+    );
+    assert_eq!(fs::read(fixture.b.join("report")).unwrap(), b"local file");
+}
+
+#[test]
+fn scratch_inventory_from_a_stopped_worker_is_released_at_service_startup() {
+    let fixture = Fixture::new();
+    fs::write(fixture.a.join("keep"), b"confirmed user file").unwrap();
+    fixture.run().unwrap();
+    fixture
+        .db
+        .0
+        .execute(
+            "INSERT INTO entries SELECT 'conflict-tree:abandoned',path,parent,name,json
+         FROM entries WHERE scan='edge:portable'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(scratch_entries(&fixture.db), 1);
+    let service = Service::start_with_inventory(
+        DriveConfig {
+            ram_min_available: u64::MAX,
+            ..Default::default()
+        },
+        fixture._temp.path().join("state"),
+        std::sync::Arc::new(|| Ok(Vec::new())),
+    )
+    .unwrap();
+    service.shutdown().unwrap();
+    assert_eq!(scratch_entries(&fixture.db), 0);
+    let ordinary: u64 = fixture
+        .db
+        .0
+        .query_row(
+            "SELECT count(*) FROM entries WHERE scan='edge:portable'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ordinary, 1);
+    assert_eq!(
+        fs::read(fixture.b.join("keep")).unwrap(),
+        b"confirmed user file"
+    );
+}
+
+fn scratch_entries(db: &Store) -> u64 {
+    db.0.query_row(
+        "SELECT count(*) FROM entries WHERE scan GLOB 'conflict-tree:*'",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap()
+}

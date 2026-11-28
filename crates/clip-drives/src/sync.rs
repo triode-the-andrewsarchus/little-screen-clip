@@ -194,6 +194,7 @@ fn save_baseline(db: &Store, pair: &str, path: &Path, hash: Option<&str>) -> Res
 mod blocked;
 mod completion;
 mod conflicts;
+pub(crate) use conflicts::clear_interrupted_conflict_scans;
 pub(crate) mod fingerprints;
 mod staging;
 #[cfg(test)]

@@ -29,40 +29,58 @@ fn tree_hash(db: &Store, id: &str) -> Result<String> {
     }
     Ok(format!("{:x}", digest.finalize()))
 }
-fn tree_scan(
-    db: &Store,
-    source: &Root,
-    path: &Path,
-    cancel: &AtomicBool,
-) -> Result<(Root, String, String)> {
-    let held = source.directory(path, false)?;
-    let root = Root::open(&anchor(&held))?;
-    let id = format!("conflict-tree:{}", uuid::Uuid::new_v4());
-    let coverage = scan::scan(db, &root, &id, &Limits::default(), cancel, |_, _| {})?;
-    if !coverage.complete {
-        return Err("Cannot preserve a directory with incomplete coverage".into());
-    }
-    let hash = tree_hash(db, &id)?;
-    Ok((root, id, hash))
+const SCRATCH_PREFIX: &str = "conflict-tree:";
+
+// The coordinator holds the state-directory lock before restarting workers.
+pub(crate) fn clear_interrupted_conflict_scans(db: &Store) -> Result<()> {
+    db.0.execute(
+        "DELETE FROM entries WHERE scan GLOB ?1",
+        [format!("{SCRATCH_PREFIX}*")],
+    )?;
+    Ok(())
 }
-struct PreservedTree {
+
+struct PreservedTree<'a> {
+    db: &'a Store,
     root: Root,
     scan: String,
 }
-fn content_key(
-    db: &Store,
-    root: &Root,
-    entry: &Entry,
-    cancel: &AtomicBool,
-) -> Result<(String, Option<PreservedTree>)> {
-    if entry.kind == "directory" {
-        let (root, scan, hash) = tree_scan(db, root, &entry.path, cancel)?;
-        Ok((hash, Some(PreservedTree { root, scan })))
-    } else {
-        let hash = signature(entry)?;
-        Ok((format!("{:x}", Sha256::digest(hash.as_bytes())), None))
+impl Drop for PreservedTree<'_> {
+    fn drop(&mut self) {
+        // If cleanup fails, the same pair and side reuse this key on retry.
+        let _ = self.db.clear_scan(&self.scan);
     }
 }
+
+fn content_key<'a>(
+    owner: &Reconcile<'a>,
+    side: Side,
+    entry: &Entry,
+) -> Result<(String, Option<PreservedTree<'a>>)> {
+    if entry.kind != "directory" {
+        let hash = signature(entry)?;
+        return Ok((format!("{:x}", Sha256::digest(hash.as_bytes())), None));
+    }
+    let held = side.root(owner).directory(&entry.path, false)?;
+    let tree = PreservedTree {
+        db: owner.db,
+        root: Root::open(&anchor(&held))?,
+        scan: format!("{SCRATCH_PREFIX}{}:{}", owner.pair.id, side.label()),
+    };
+    let coverage = scan::scan(
+        tree.db,
+        &tree.root,
+        &tree.scan,
+        &Limits::default(),
+        owner.cancel,
+        |_, _| {},
+    )?;
+    if !coverage.complete {
+        return Err("Cannot preserve a directory with incomplete coverage".into());
+    }
+    Ok((tree_hash(tree.db, &tree.scan)?, Some(tree)))
+}
+
 impl Reconcile<'_> {
     fn choose_variant(&self, path: &Path, side: &str, key: &str) -> Result<PathBuf> {
         let available = |name: &Path| -> Result<bool> {
@@ -87,7 +105,12 @@ impl Reconcile<'_> {
         }
         Err("Too many occupied conflict names; existing files retained".into())
     }
-    fn preserve(&self, copy: Copy<'_>, entry: &Entry, tree: Option<&PreservedTree>) -> Result<()> {
+    fn preserve(
+        &self,
+        copy: Copy<'_>,
+        entry: &Entry,
+        tree: Option<&PreservedTree<'_>>,
+    ) -> Result<()> {
         let to = copy.target.root(self);
         let name = copy.name;
         let Some(tree) = tree else {
@@ -167,8 +190,8 @@ impl Reconcile<'_> {
         Ok(())
     }
     pub(super) fn preserve_conflict(&mut self, a: &Entry, b: &Entry) -> Result<()> {
-        let (ah, at) = content_key(self.db, self.portable, a, self.cancel)?;
-        let (bh, bt) = content_key(self.db, self.local, b, self.cancel)?;
+        let (ah, at) = content_key(self, Side::Portable, a)?;
+        let (bh, bt) = content_key(self, Side::Local, b)?;
         let mut digest = Sha256::new();
         digest.update(self.pair.id.as_bytes());
         digest.update(a.path.as_os_str().as_bytes());
@@ -197,19 +220,13 @@ impl Reconcile<'_> {
         if !conflict.resolved {
             self.report.conflicts += 1;
         }
-        if let Some(tree) = at {
-            self.db.clear_scan(&tree.scan)?;
-        }
-        if let Some(tree) = bt {
-            self.db.clear_scan(&tree.scan)?;
-        }
         Ok(())
     }
     fn preserve_outputs(
         &self,
         conflict: &mut DriveConflict,
-        (a, at): (&Entry, Option<&PreservedTree>),
-        (b, bt): (&Entry, Option<&PreservedTree>),
+        (a, at): (&Entry, Option<&PreservedTree<'_>>),
+        (b, bt): (&Entry, Option<&PreservedTree<'_>>),
     ) -> Result<()> {
         blocked::reserve_outputs(self.db, conflict)?;
         for target in [Side::Portable, Side::Local] {

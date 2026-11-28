@@ -442,6 +442,7 @@ fn title(request: &DriveRequest) -> &'static str {
 }
 impl Owner {
     fn recover(&mut self) -> Result<()> {
+        sync::clear_interrupted_conflict_scans(&self.db)?;
         ram_pending::recover(&self.db)?;
         let mut offset = 0;
         loop {
