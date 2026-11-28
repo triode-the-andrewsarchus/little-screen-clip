@@ -1,6 +1,6 @@
 //! Retained sources and bounded summaries for saved logic captures.
 
-use super::logic::{Capture, Envelope, Lane};
+use super::logic::{Capture, Envelope, Lane, Trace};
 use crate::file_source::{FileSource, ReadCheck};
 use std::{
     fs::File,
@@ -12,6 +12,7 @@ use std::{
 const PREVIEW_LANES: usize = 8;
 const PREVIEW_COLUMNS: usize = 192;
 const PREVIEW_SAMPLES: u64 = 4096;
+const PREVIEW_EDGES: usize = 256;
 
 const LANE_COLORS: [[u8; 3]; 8] = [
     [182, 191, 202],
@@ -36,6 +37,8 @@ pub struct Overview {
     pub lanes: Vec<Lane>,
     pub span: Range<f64>,
     pub lanes_previewed: Vec<Envelope>,
+    /// Complete sparse traces for file strips, indexed by preview lane.
+    pub preview_edges: Vec<Option<Trace>>,
     pub note: Option<String>,
 }
 
@@ -87,6 +90,19 @@ impl Recording {
     }
 
     pub fn overview(&self, cancel: &AtomicBool) -> Result<Overview, String> {
+        self.overview_with_edges(0, cancel)
+    }
+
+    /// Preserves measured transitions for sparse file-strip lanes.
+    pub fn preview(&self, cancel: &AtomicBool) -> Result<Overview, String> {
+        self.overview_with_edges(PREVIEW_EDGES, cancel)
+    }
+
+    fn overview_with_edges(
+        &self,
+        edge_limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Overview, String> {
         self.checked(cancel, |capture| {
             let span = self.domain();
             let lanes_previewed = (0..capture.lanes().len().min(PREVIEW_LANES))
@@ -101,11 +117,30 @@ impl Recording {
                     capture.summarize(index, time, PREVIEW_COLUMNS, PREVIEW_SAMPLES, cancel)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
+            let preview_edges = lanes_previewed
+                .iter()
+                .enumerate()
+                .map(|(index, envelope)| {
+                    if edge_limit == 0
+                        || envelope.bins.is_empty()
+                        || envelope.sampled()
+                        || envelope.bins.iter().map(|bin| bin.transitions).sum::<u64>()
+                            > edge_limit as u64
+                    {
+                        return None;
+                    }
+                    capture
+                        .read_edges(index, envelope.time.clone(), edge_limit, cancel)
+                        .ok()
+                        .filter(|trace| trace.inspected_until >= envelope.time.end)
+                })
+                .collect();
             Ok(Overview {
                 label: label(self.source.path()),
                 lanes: capture.lanes().to_vec(),
                 span,
                 lanes_previewed,
+                preview_edges,
                 note: capture.note().map(str::to_owned),
             })
         })
@@ -137,6 +172,31 @@ impl Recording {
         self.source.check_file(&self.file)?;
         self.check.validate(cancel)?;
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sparse_strip_preserves_narrow_pulse_at_its_measured_time() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("pulse.vcd");
+        std::fs::write(
+            &path,
+            "$timescale 1 ns $end\n$scope module top $end\n$var wire 1 ! pulse $end\n\
+             $upscope $end\n$enddefinitions $end\n#0\n0!\n#17\n1!\n#18\n0!\n#10000\n",
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let recording = Recording::open(&path, &cancel).unwrap();
+        let preview = recording.preview(&cancel).unwrap();
+        let trace = preview.preview_edges[0].as_ref().unwrap();
+        assert_eq!(trace.edges.len(), 2);
+        for (edge, time) in trace.edges.iter().zip([17e-9, 18e-9]) {
+            assert!((edge.time_seconds - time).abs() < 1e-15);
+        }
     }
 }
 

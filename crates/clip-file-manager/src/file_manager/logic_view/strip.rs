@@ -27,7 +27,7 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
         "Logic capture".into(),
         crate::icons::Icon::Waves,
     );
-    match Recording::open(path, cancel).and_then(|recording| recording.overview(cancel)) {
+    match Recording::open(path, cancel).and_then(|recording| recording.preview(cancel)) {
         Ok(capture) => {
             let samples = if capture.sampled() { " · sampled" } else { "" };
             data.detail = format!(
@@ -91,13 +91,7 @@ pub(in crate::file_manager) fn show(
                     )
                     .on_hover_text(name);
                     let (rect, _) = ui.allocate_exact_size(vec2(280.0, 18.0), Sense::hover());
-                    plot::draw_envelope(
-                        &ui.painter_at(rect),
-                        rect,
-                        &capture.span,
-                        &capture.lanes_previewed[index],
-                        color,
-                    );
+                    plot::draw_preview_lane(&ui.painter_at(rect), rect, capture, index, color);
                     if let Some(time) = hovered {
                         let x = super::timing::x_at(rect, &capture.span, time);
                         ui.painter_at(rect).vline(

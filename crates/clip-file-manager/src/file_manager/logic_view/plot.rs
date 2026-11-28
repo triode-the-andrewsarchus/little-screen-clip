@@ -46,7 +46,7 @@ pub(super) fn draw_overview(
     if labels {
         axis.min.x += 54.0;
     }
-    for (index, envelope) in overview.lanes_previewed.iter().enumerate() {
+    for index in 0..count {
         let row = lane(rect, index, count);
         let color = preview_color(index, dark);
         let mut trace = row.shrink2(egui::vec2(0.0, 1.0));
@@ -66,9 +66,24 @@ pub(super) fn draw_overview(
                     color,
                 );
         }
-        draw_envelope(painter, trace, &overview.span, envelope, color);
+        draw_preview_lane(painter, trace, overview, index, color);
     }
     axis
+}
+
+pub(super) fn draw_preview_lane(
+    painter: &Painter,
+    rect: Rect,
+    overview: &Overview,
+    index: usize,
+    color: Color32,
+) {
+    let envelope = &overview.lanes_previewed[index];
+    if let Some(trace) = &overview.preview_edges[index] {
+        draw_trace(painter, rect, &overview.span, &envelope.time, trace, color);
+    } else {
+        draw_envelope(painter, rect, &overview.span, envelope, color);
+    }
 }
 
 pub(in crate::file_manager) fn draw_envelope(
