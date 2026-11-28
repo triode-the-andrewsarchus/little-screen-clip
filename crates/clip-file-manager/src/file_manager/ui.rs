@@ -1399,8 +1399,19 @@ fn current_selection(
         .map(|location| &location.selection)
 }
 
-fn media_row(ui: &mut Ui, rect: Rect, selected: bool, colors: WorkbenchColors) -> egui::Response {
-    let response = ui.allocate_rect(rect, Sense::click_and_drag());
+fn media_row(
+    ui: &mut Ui,
+    rect: Rect,
+    path: &std::path::Path,
+    selected: bool,
+    colors: WorkbenchColors,
+) -> egui::Response {
+    ui.advance_cursor_after_rect(rect);
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("file_row", path)),
+        Sense::click_and_drag(),
+    );
     row_background(ui, rect, selected, response.hovered(), colors);
     response
 }
@@ -1868,7 +1879,13 @@ fn file_row(
     count: Option<String>,
     colors: WorkbenchColors,
 ) -> egui::Response {
-    let response = ui.allocate_rect(rect, Sense::click_and_drag());
+    // Menus retain this path's identity when notices or preceding previews change.
+    ui.advance_cursor_after_rect(rect);
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("file_row", &entry.path)),
+        Sense::click_and_drag(),
+    );
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::ListItem,
@@ -2841,6 +2858,74 @@ mod tests {
         assert!(screen.contains_rect(popup));
         assert!(popup.bottom() <= anchor.top());
         assert!(popup.width() > 300.0 && popup.height() > 180.0);
+    }
+
+    #[test]
+    fn folder_policy_menu_survives_status_dock_removal() {
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        #[derive(Default)]
+        struct State {
+            notice: bool,
+            row: Option<Id>,
+            policy: Option<PathBuf>,
+            open: Option<PathBuf>,
+        }
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("portable-folder")).unwrap();
+        let directory = super::super::filesystem::read_directory(
+            root.path(),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        let entry = &directory.entries[0];
+        let colors = WorkbenchColors::from_palette(&AppPalette::default());
+        let row = Rect::from_min_size(pos2(20.0, 50.0), vec2(700.0, ROW_HEIGHT));
+        let mut harness = Harness::builder().with_size([800.0, 600.0]).build_ui_state(
+            |ui, state: &mut State| {
+                if state.notice {
+                    egui::Panel::bottom("file_manager_status").show(ui, |ui| {
+                        ui.label("Backup directory configured");
+                    });
+                }
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let response =
+                        file_row(ui, row, entry, false, ListColumns::new(row), None, colors);
+                    state.row = Some(response.id);
+                    let mut actions = ListActions {
+                        drive_roots: vec![root.path().into()],
+                        ..Default::default()
+                    };
+                    actions.row(ui, &response, entry, None, true, 0);
+                    // Retain delivered actions while the harness settles later frames.
+                    state.policy = actions.drive_policy.or(state.policy.take());
+                    state.open = actions.open.or(state.open.take());
+                });
+            },
+            State {
+                notice: true,
+                ..Default::default()
+            },
+        );
+        harness.run();
+        let initial = harness.state().row;
+        harness.get_by_label("portable-folder").click_secondary();
+        harness.run();
+        harness.get_by_label("Catalog / indexing policy…");
+        harness.state_mut().notice = false;
+        harness.run();
+        assert_eq!(
+            initial,
+            harness.state().row,
+            "Notice expiry must retain the row identity"
+        );
+        harness.get_by_label("Catalog / indexing policy…").click();
+        harness.run();
+        assert_eq!(harness.state().policy.as_ref(), Some(&entry.path));
+        assert!(
+            harness.state().open.is_none(),
+            "The click must not open the folder instead"
+        );
     }
 
     #[test]

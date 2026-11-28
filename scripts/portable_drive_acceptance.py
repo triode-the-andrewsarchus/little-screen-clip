@@ -1089,7 +1089,6 @@ def exercise_catalog_redaction(session, root):
     mount = Path(next(item for item in status(env)['catalogs'] if item['id'] == catalog['id'])['mount'])
     held = (mount / 'many/hidden.txt').open('rb')
     try:
-        dismiss_completion_notice(session, 'catalog-setup-notice', 'Drive settings')
         session.address(root / 'portable')
         session.observe('catalog-source', ['many', 'readme.txt'])
         right_click(session, 'catalog-source', 'many')

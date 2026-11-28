@@ -9382,3 +9382,49 @@ a writable temporary directory and the next lacked a passwd entry. The passing
 run uses the existing guest authority bootstrap for account setup and the
 owned writable fixture directory; no host permissions or accounts changed.
 Both direct-root and ordinary-user mount paths now have actual test evidence.
+
+
+## Folder menus survive status-dock expiration
+
+The concrete menu failure recorded above now has a deterministic reproduction.
+The original headless test opens the actual folder policy context menu, removes
+the conditional bottom status panel and fails because `file_row` acquires a
+different automatic widget ID. Its failed log is
+`.fitness/evidence/nov28-notice-menu-before-lib.log`. This explains why the
+following click could activate an ordinary folder preview after the menu had
+disappeared.
+
+Ordinary and media rows now reserve their existing layout rectangle and use a
+persistent, UI-scoped path key for interaction. Both representations use the
+same key, preserving a file's menu identity through preceding preview changes
+as well as dock removal. Layout, row geometry and action dispatch otherwise
+follow the existing mechanisms. The regression now uses egui_kittest rather
+than another private click/shape-text interpreter: it opens the actual menu,
+removes the dock, checks stable identity, clicks Catalog / indexing policy and
+verifies the policy action was delivered without a folder-open action.
+
+All 24 affected UI module tests pass. Strict file-manager all-target Clippy,
+root formatting, Python compilation and diff whitespace checks pass. The first
+strict-lint attempt correctly rejected an unused mutable test closure; the
+final harness removes that closure. The desktop production binary was rebuilt
+and frozen throughout its guest runs.
+
+The catalog-redaction acceptance scenario no longer dismisses the setup notice
+before opening the folder menu. Fresh dark/light root-guest runs under
+`.fitness/evidence/nov28-notice-menu-desktop/` pass with 18 observations each,
+no timeout and QEMU exit zero. They include the originally failing
+menu interaction followed by reader retention, redacted boundaries, pending
+offline-alias errors, explicit whole-root cleanup and source restoration. Both
+runs needed one extra menu-target observation while the sidebar settled;
+that is not an extra acceptance case. Screenshots and reports remain available.
+This closes the specific transient-layout/menu defect under 7.5, without
+claiming the other acceptance rows complete.
+
+Architecture comparison against `nov28-before-notice-menu-retention` adds 80
+NLOC and one test function. Maximum/average complexity, clone-group count and
+dependency-cycle count do not increase. Its modified-file duplicate warnings
+refer to unchanged baseline fragments: the nine-line Dismiss-caption lookup
+and six-line preview-hover fixture already occur in the saved baseline, while
+`ui/list.rs` changes only the existing media-row call argument. The final test
+uses the existing harness and adds no clone group or complexity hotspot.
+The overall ledger remains **33 Complete / 14 Partial**.
