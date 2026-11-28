@@ -64,9 +64,39 @@ pub(super) fn new_operation(id: &str, request: &DriveRequest) -> DriveOperation 
         sync_completion: None,
         ram_export: None,
         backup_publication: None,
+        catalog_unmount: None,
         backup_staging: None,
         partition: None,
     }
+}
+
+pub(super) fn recover_operation(db: &Store, op: &mut DriveOperation) -> Result<()> {
+    if ram_save::recover_operation(op) || catalog_mounts::recover_operation(db, op)? {
+        return Ok(());
+    }
+    let (state, message) = match (&op.partition, &op.backup_publication, &op.backup_staging) {
+        (Some(partition), _, _) => ("interrupted", partition.interruption_message()),
+        (None, Some(backup), _) => (
+            "complete",
+            format!(
+                "Backup completed before restart: {}",
+                little_clip_core::path_address::display_path(&backup.path)
+            ),
+        ),
+        (None, None, Some(_)) => (
+            "interrupted",
+            "Daemon restarted during file backup collection. A new backup uses a separate staging tree.".into(),
+        ),
+        (None, None, None) => (
+            "interrupted",
+            "Daemon restarted; completed writes retained. Reconcile before retrying.".into(),
+        ),
+    };
+    op.state = state.into();
+    op.message =
+        preference::annotate(db, &op.id, Ok(message)).unwrap_or_else(|error| error.to_string());
+    op.finished = Some(now());
+    Ok(())
 }
 
 fn rejected(db: &Store, mut operation: DriveOperation) -> Error {

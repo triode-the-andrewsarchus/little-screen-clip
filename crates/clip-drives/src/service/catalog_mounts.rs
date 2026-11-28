@@ -1,6 +1,8 @@
 //! Catalog controls retain actual filesystem and helper lifetimes off the owner.
 use super::*;
+use crate::mounts::{self, Mount};
 use little_clip_core::jobs::task::Task;
+use little_clip_core::{drives::CatalogUnmount, mount_inventory::Snapshot};
 
 pub(super) struct Server(pub std::process::Child);
 impl Drop for Server {
@@ -118,24 +120,49 @@ impl Work {
         if matches!(self.action, Action::Recover) && path != expected {
             return Err("Saved catalog mount path differs from its owned startup location; retaining boundary for explicit cleanup".into());
         }
-        let message = if owned_target(db, &self.id, path)?.is_some() {
-            let command = remove_mount(path);
-            // A helper can exit before reporting its effect. Retire the saved
-            // boundary only after observing absence in the mount namespace.
-            if owned_target(db, &self.id, path)?.is_some() {
-                command?;
-                return Err(
-                    "Catalog unmount reported success but its mount is still present".into(),
-                );
-            }
+        let snapshot = Snapshot::capture()?;
+        let message = if let Some(observed) = owned_target(db, &snapshot.mounts, &self.id, path)? {
+            self.remove_owned(db, &snapshot, observed)?;
             "Catalog unmounted"
         } else {
             "Catalog is no longer mounted"
         };
         // Completion after actual unmount/confirmed absence survives cancellation.
         drop(self.server.take());
-        retire_mount(db, &catalog)?;
+        retire_mount(db, &catalog, self.operation.as_deref())?;
         Ok(message.into())
+    }
+
+    fn remove_owned(&self, db: &Store, snapshot: &Snapshot, mount: &Mount) -> Result<()> {
+        if let Some(operation) = &self.operation {
+            save_unmount(
+                db,
+                operation,
+                CatalogUnmount::Pending {
+                    catalog: self.id.clone(),
+                    path: mount.target.clone(),
+                    boot: snapshot.boot,
+                    namespace: snapshot.namespace.clone(),
+                    mount_id: mount.id,
+                },
+            )?;
+            cancelled(&self.cancel)?;
+        }
+        let current = mounts::inventory()?;
+        if mount_absent(&current, mount.id, &mount.target) {
+            return Ok(());
+        }
+        if !mounts::at_target(&current, &mount.target)?.is_some_and(|found| found == mount) {
+            return Err("Catalog mount changed before unmount; retry with the current view".into());
+        }
+        let command = remove_mount(&mount.target);
+        // A helper can exit before reporting its effect. The old mount could
+        // also have moved, so check both its ID and the addressed mountpoint.
+        if !mount_absent(&mounts::inventory()?, mount.id, &mount.target) {
+            command?;
+            return Err("Catalog unmount reported success but its mount is still present or the target changed".into());
+        }
+        Ok(())
     }
 }
 impl Server {
@@ -215,25 +242,41 @@ fn publish_mount(
     transaction.commit()?;
     Ok(())
 }
-fn owned_target(db: &Store, id: &str, path: &Path) -> Result<Option<crate::mounts::Mount>> {
-    let observed = crate::mounts::catalog_mount(path, id)?;
-    if let Some(mount) = &observed
-        && db
-            .get::<u64>("catalog-mount", id)?
-            .is_some_and(|recorded| recorded != mount.id)
-    {
-        return Err("Catalog mount identity changed; refusing unmount".into());
-    }
-    if observed.is_none()
-        && crate::mounts::inventory()?
-            .iter()
-            .any(|mount| mount.target == path)
-    {
+fn owned_target<'a>(
+    db: &Store,
+    mounts: &'a [Mount],
+    id: &str,
+    path: &Path,
+) -> Result<Option<&'a Mount>> {
+    let Some(mount) = mounts::at_target(mounts, path)? else {
+        return Ok(None);
+    };
+    if !mounts::matches_source(mount, "little-clip-catalog", id) {
         return Err(
             "Catalog mount ownership changed; refusing to unmount another filesystem".into(),
         );
     }
-    Ok(observed)
+    if db
+        .get::<u64>("catalog-mount", id)?
+        .is_some_and(|recorded| recorded != mount.id)
+    {
+        return Err("Catalog mount identity changed; refusing unmount".into());
+    }
+    Ok(Some(mount))
+}
+
+fn mount_absent(mounts: &[Mount], id: u64, path: &Path) -> bool {
+    mounts
+        .iter()
+        .all(|mount| mount.id != id && mount.target != path)
+}
+
+fn save_unmount(db: &Store, id: &str, evidence: CatalogUnmount) -> Result<()> {
+    db.update_operation(id, |operation| {
+        operation.catalog_unmount = Some(evidence);
+        Ok(())
+    })?
+    .ok_or_else(|| "Accepted catalog unmount operation is missing".into())
 }
 fn remove_mount(path: &Path) -> Result<()> {
     let output = CommandRequest::new("fusermount3")
@@ -249,7 +292,7 @@ fn remove_mount(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn retire_mount(db: &Store, catalog: &Catalog) -> Result<()> {
+fn retire_mount(db: &Store, catalog: &Catalog, operation: Option<&str>) -> Result<()> {
     let transaction = db.0.unchecked_transaction()?;
     let mut current: Catalog = db
         .get("catalog", &catalog.id)?
@@ -260,8 +303,50 @@ fn retire_mount(db: &Store, catalog: &Catalog) -> Result<()> {
     db.remove("catalog-mount", &catalog.id)?;
     current.mount = None;
     db.put("catalog", &catalog.id, &current)?;
+    if let Some(operation) = operation {
+        save_unmount(db, operation, CatalogUnmount::Confirmed)?;
+    }
     transaction.commit()?;
     Ok(())
+}
+
+pub(super) fn recover_operation(db: &Store, operation: &mut DriveOperation) -> Result<bool> {
+    match &operation.catalog_unmount {
+        None => return Ok(false),
+        Some(CatalogUnmount::Confirmed) => {}
+        Some(CatalogUnmount::Pending {
+            catalog,
+            path,
+            boot,
+            namespace,
+            mount_id,
+        }) => {
+            let Ok(snapshot) = Snapshot::capture() else {
+                return Ok(false);
+            };
+            if snapshot.boot != *boot
+                || snapshot.namespace != *namespace
+                || !mount_absent(&snapshot.mounts, *mount_id, path)
+            {
+                return Ok(false);
+            }
+            let Some(saved) = db.get::<Catalog>("catalog", catalog)? else {
+                return Ok(false);
+            };
+            if saved.id != *catalog
+                || saved.mount.as_ref() != Some(path)
+                || db.get::<u64>("catalog-mount", catalog)? != Some(*mount_id)
+            {
+                return Ok(false);
+            }
+            retire_mount(db, &saved, Some(&operation.id))?;
+        }
+    }
+    operation.catalog_unmount = Some(CatalogUnmount::Confirmed);
+    operation.state = "complete".into();
+    operation.message = "Catalog unmounted before restart".into();
+    operation.finished = Some(now());
+    Ok(true)
 }
 fn single_name(id: &str) -> bool {
     let mut parts = Path::new(id).components();

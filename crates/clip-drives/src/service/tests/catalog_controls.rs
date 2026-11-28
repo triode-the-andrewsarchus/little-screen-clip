@@ -148,6 +148,7 @@ fn catalog_control_owner_probe() {
         run_case(&control, case);
     }
     verify_unmount_effects(&control);
+    verify_interrupted_unmount(&control);
 }
 
 #[test]
@@ -171,9 +172,15 @@ fn retained_catalog_mount_commands_keep_controls_and_sync_live() {
         });
     let gate = "if [ \"$(cat \"$LITTLE_CLIP_CATALOG_CONTROL_FIXTURE/armed\" 2>/dev/null)\" = TAG ]; then\n printf ready > \"$LITTLE_CLIP_CATALOG_CONTROL_FIXTURE/entered\"\n while [ ! -f \"$LITTLE_CLIP_CATALOG_CONTROL_FIXTURE/release\" ]; do sleep 0.02; done\nfi\n";
     let unmount_effect = r#"if [ "$1" = -u ]; then
- case "$(cat "$LITTLE_CLIP_CATALOG_CONTROL_FIXTURE/unmount-outcome" 2>/dev/null)" in
+ outcome=$(cat "$LITTLE_CLIP_CATALOG_CONTROL_FIXTURE/unmount-outcome" 2>/dev/null)
+ case "$outcome" in
   no-effect) exit 0 ;;
   lost-status) "$LITTLE_CLIP_CATALOG_REAL_UNMOUNT" "$@" || exit "$?"; exit 37 ;;
+  hold-before|hold-after)
+   if [ "$outcome" = hold-after ]; then "$LITTLE_CLIP_CATALOG_REAL_UNMOUNT" "$@" || exit "$?"; fi
+   printf ready > "$LITTLE_CLIP_CATALOG_CONTROL_FIXTURE/entered"
+   while [ ! -f "$LITTLE_CLIP_CATALOG_CONTROL_FIXTURE/release" ]; do sleep 0.02; done
+   if [ "$outcome" = hold-after ]; then exit 0; fi ;;
  esac
 fi
 "#;
@@ -271,15 +278,7 @@ fn verify_unmount_effects(control: &Path) {
         fs::remove_file(control.join("release")).unwrap();
         fs::write(control.join("armed"), "unmount").unwrap();
         service = fixture.start_observed_reads(Arc::new(|| {}));
-        let started = Instant::now();
-        while policy::mounted_views(&db).unwrap().contains(&view) {
-            assert!(
-                started.elapsed() < Duration::from_secs(5),
-                "Catalog view remains registered after restart"
-            );
-            assert!(!control.join("entered").exists());
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        wait_for_retirement(&db, &view);
         assert!(!control.join("entered").exists());
     }));
     let _ = fs::remove_file(&outcome);
@@ -299,6 +298,141 @@ fn verify_unmount_effects(control: &Path) {
         assert!(cleanup.status.success(), "{}", cleanup.stderr_lossy());
     }
     result.unwrap();
+}
+
+#[test]
+#[ignore = "internal owned process stopped at the native catalog unmount boundary"]
+fn catalog_unmount_crash_probe() {
+    let state = PathBuf::from(std::env::var_os("LITTLE_CLIP_CATALOG_CRASH_STATE").unwrap());
+    let catalog = std::env::var("LITTLE_CLIP_CATALOG_CRASH_ID").unwrap();
+    let request = std::env::var("LITTLE_CLIP_CATALOG_CRASH_REQUEST").unwrap();
+    let service =
+        Service::start_with_inventory(DriveConfig::default(), state, Arc::new(|| Ok(Vec::new())))
+            .unwrap();
+    finish(
+        &service,
+        DriveRequest::MountCatalog {
+            catalog: catalog.clone(),
+        },
+    );
+    assert!(matches!(
+        service.submit(uuid::Uuid::parse_str(&request).unwrap(), DriveRequest::UnmountCatalog { catalog }).unwrap(),
+        DriveReply::Accepted(id) if id == request
+    ));
+    let operation = wait_operation(&service, &request, |op| op.finished.is_some());
+    panic!(
+        "Catalog crash probe reached completion before it was killed: {}",
+        operation.message
+    );
+}
+
+fn verify_interrupted_unmount(control: &Path) {
+    use little_clip_core::drives::CatalogUnmount;
+
+    let fixture = TestDrives::new(0);
+    let _media = fixture.guest_source();
+    let service = fixture.start_observed_reads(Arc::new(|| {}));
+    let catalog = save_large_catalog(&service).id;
+    let state = service.state.clone();
+    service.shutdown().unwrap();
+
+    let view = state.join("mounts").join(&catalog);
+    let db = Store::existing(&state.join("drives.sqlite"), false).unwrap();
+    let outcome = control.join("unmount-outcome");
+    for (gate, removed) in [("hold-before", false), ("hold-after", true)] {
+        let _ = fs::remove_file(control.join("release"));
+        let _ = fs::remove_file(control.join("entered"));
+        fs::write(&outcome, gate).unwrap();
+        let request = uuid::Uuid::new_v4();
+        let id = request.to_string();
+        let child = CommandRequest::new(std::env::current_exe().unwrap())
+            .args([
+                "service::tests::catalog_controls::catalog_unmount_crash_probe",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .die_with_parent()
+            .build_command()
+            .env("LITTLE_CLIP_CATALOG_CRASH_STATE", &state)
+            .env("LITTLE_CLIP_CATALOG_CRASH_ID", &catalog)
+            .env("LITTLE_CLIP_CATALOG_CRASH_REQUEST", &id)
+            .spawn()
+            .unwrap();
+        let mut owner = crate::test_child::Owned(child);
+        wait_contents(&control.join("entered"), b"ready");
+        assert_eq!(
+            crate::mounts::catalog_mount(&view, &catalog)
+                .unwrap()
+                .is_none(),
+            removed
+        );
+        assert!(policy::mounted_views(&db).unwrap().contains(&view));
+        let operation: DriveOperation = db.get("operation", &id).unwrap().unwrap();
+        assert!(
+            operation.finished.is_none()
+                && matches!(
+                    operation.catalog_unmount,
+                    Some(CatalogUnmount::Pending { .. })
+                )
+        );
+        owner.0.kill().unwrap();
+        assert!(!owner.wait(Duration::from_secs(5)).success());
+        assert_eq!(
+            crate::mounts::catalog_mount(&view, &catalog)
+                .unwrap()
+                .is_none(),
+            removed
+        );
+
+        fs::remove_file(&outcome).unwrap();
+        if removed {
+            fs::remove_file(control.join("entered")).unwrap();
+            fs::write(control.join("armed"), "unmount").unwrap();
+        }
+        let service = fixture.start_observed_reads(Arc::new(|| {}));
+        let request = service
+            .submit(
+                request,
+                DriveRequest::UnmountCatalog {
+                    catalog: catalog.clone(),
+                },
+            )
+            .unwrap();
+        assert!(matches!(request, DriveReply::Accepted(replay) if replay == id));
+        let result = wait_operation(&service, &id, |op| op.finished.is_some());
+        assert_eq!(
+            result.state,
+            if removed { "complete" } else { "interrupted" },
+            "{}",
+            result.message
+        );
+        assert_eq!(
+            matches!(result.catalog_unmount, Some(CatalogUnmount::Confirmed)),
+            removed
+        );
+        wait_for_retirement(&db, &view);
+        if removed {
+            assert!(!control.join("entered").exists());
+            fs::remove_file(control.join("armed")).unwrap();
+        }
+        service.shutdown().unwrap();
+    }
+}
+
+fn wait_for_retirement(db: &Store, view: &Path) {
+    let started = Instant::now();
+    while policy::mounted_views(db)
+        .unwrap()
+        .iter()
+        .any(|path| path == view)
+    {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "Catalog view remains registered after restart"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn run_case(control: &Path, case: &str) {

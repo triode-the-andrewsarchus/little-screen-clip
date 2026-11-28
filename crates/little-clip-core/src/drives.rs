@@ -479,9 +479,28 @@ pub struct DriveOperation {
     /// The artifact published by this job, retained independently of its terminal status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_publication: Option<BackupPublication>,
+    /// Catalog removal evidence retained across daemon interruption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_unmount: Option<CatalogUnmount>,
     /// Retained partition effects and the last durable preparation checkpoint.
     #[serde(default)]
     pub partition: Option<PartitionPreparation>,
+}
+
+/// Evidence for removal of one catalog mount, separate from its job status.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum CatalogUnmount {
+    /// A native unmount may have started in this observed namespace.
+    Pending {
+        catalog: String,
+        #[serde(with = "crate::path_serde")]
+        path: PathBuf,
+        boot: uuid::Uuid,
+        namespace: crate::kernel_interface::Namespace,
+        mount_id: u64,
+    },
+    /// The view's absence and its registry retirement were committed together.
+    Confirmed,
 }
 
 /// Recorded effects in a file backup's private staging tree.

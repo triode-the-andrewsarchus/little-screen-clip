@@ -248,6 +248,7 @@ mod tests {
             let operation: crate::DriveOperation = db.get("operation", "old").unwrap().unwrap();
             assert!(operation.sync_completion.is_none() && operation.ram_export.is_none());
             assert!(operation.backup_staging.is_none() && operation.backup_publication.is_none());
+            assert!(operation.catalog_unmount.is_none());
             let saved: (Vec<u8>, String) =
                 db.0.query_row("SELECT path,hash FROM baseline", [], |r| {
                     Ok((r.get(0)?, r.get(1)?))

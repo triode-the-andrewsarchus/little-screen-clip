@@ -455,36 +455,9 @@ impl Owner {
             if operations.is_empty() {
                 break;
             }
-            for mut op in operations {
-                if op.finished.is_none() {
-                    if ram_save::recover_operation(&mut op) {
-                        self.db.put("operation", &op.id, &op)?;
-                        continue;
-                    }
-                    let (state, message) = match (&op.partition, &op.backup_publication, &op.backup_staging) {
-                        (Some(partition), _, _) => ("interrupted", partition.interruption_message()),
-                        (None, Some(backup), _) => (
-                            "complete",
-                            format!(
-                                "Backup completed before restart: {}",
-                                little_clip_core::path_address::display_path(&backup.path)
-                            ),
-                        ),
-                        (None, None, Some(_)) => (
-                            "interrupted",
-                            "Daemon restarted during file backup collection. A new backup uses a separate staging tree.".into(),
-                        ),
-                        (None, None, None) => (
-                            "interrupted",
-                            "Daemon restarted; completed writes retained. Reconcile before retrying.".into(),
-                        ),
-                    };
-                    op.state = state.into();
-                    op.message = preference::annotate(&self.db, &op.id, Ok(message))
-                        .unwrap_or_else(|error| error.to_string());
-                    op.finished = Some(now());
-                    self.db.put("operation", &op.id, &op)?;
-                }
+            for mut op in operations.into_iter().filter(|op| op.finished.is_none()) {
+                admission::recover_operation(&self.db, &mut op)?;
+                self.db.put("operation", &op.id, &op)?;
             }
             offset += 128;
         }
@@ -1884,6 +1857,7 @@ mod tests {
             sync_completion: None,
             ram_export: None,
             backup_publication: None,
+            catalog_unmount: None,
             backup_staging: None,
             partition: Some(PartitionPreparation {
                 file_mode: Default::default(),
@@ -2160,6 +2134,7 @@ mod tests {
                 sync_completion: None,
                 ram_export: None,
                 backup_publication: None,
+                catalog_unmount: None,
                 backup_staging: None,
                 partition: Some(partition.clone()),
             };
