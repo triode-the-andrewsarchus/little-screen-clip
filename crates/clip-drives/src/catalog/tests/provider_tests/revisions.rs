@@ -1,5 +1,6 @@
 //! Catalogs without a saved digest must still validate completed backup bytes.
 use super::*;
+use crate::discovery;
 
 #[test]
 fn metadata_only_original_requires_the_captured_root_and_full_file_revision() {
@@ -10,7 +11,7 @@ fn metadata_only_original_requires_the_captured_root_and_full_file_revision() {
             ProviderIdentity::Original
                 .open(
                     Root::open(&fixture.source.path).unwrap(),
-                    &view,
+                    &view.provider_resolver(),
                     &entry,
                     || None
                 )
@@ -36,7 +37,7 @@ fn metadata_only_original_requires_the_captured_root_and_full_file_revision() {
         let error = ProviderIdentity::Original
             .open(
                 Root::open(&fixture.source.path).unwrap(),
-                &view,
+                &view.provider_resolver(),
                 &entry,
                 || None,
             )
@@ -225,7 +226,7 @@ fn a_saved_catalog_digest_can_authorize_a_provider_without_optional_manifest_enr
     let original = ProviderIdentity::Original
         .open(
             Root::open(&fixture.source.path).unwrap(),
-            &view,
+            &view.provider_resolver(),
             &entry,
             || None,
         )

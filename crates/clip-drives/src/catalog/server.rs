@@ -1,30 +1,91 @@
-//! Typed FUSE protocol boundary around one retained SQLite/read-handle owner.
+//! Typed FUSE protocol boundary with bounded provider I/O.
 use super::*;
 use fuser::{
     Config, Errno, FileHandle, Filesystem, FopenFlags, Generation, LockOwner, OpenFlags, ReplyAttr,
     ReplyData, ReplyDirectory, ReplyEmpty, ReplyEntry, ReplyOpen, ReplyXattr, Request,
 };
+use providers::ProviderResolver;
 use std::sync::{Mutex, MutexGuard};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
-struct Server(Mutex<CatalogFs>);
+const MAX_PROVIDER_IO: usize = 3;
+const MAX_OPEN_FILES: usize = 128;
+
+struct Server {
+    fs: Mutex<CatalogFs>,
+    resolver: ProviderResolver,
+    provider_io: Semaphore,
+}
 impl Server {
+    fn new(fs: CatalogFs) -> Self {
+        Self {
+            resolver: fs.provider_resolver(),
+            fs: Mutex::new(fs),
+            provider_io: Semaphore::new(MAX_PROVIDER_IO),
+        }
+    }
+
     fn lock(&self) -> Result<MutexGuard<'_, CatalogFs>> {
-        self.0
+        self.fs
             .lock()
             .map_err(|_| std::io::Error::from_raw_os_error(libc::EIO).into())
     }
+
+    fn admit_provider_io(&self) -> Result<SemaphorePermit<'_>> {
+        self.provider_io
+            .try_acquire()
+            .map_err(|_| std::io::Error::from_raw_os_error(libc::EAGAIN).into())
+    }
+
+    fn open_entry(&self, ino: u64) -> Result<Entry> {
+        let fs = self.lock()?;
+        require_open_capacity(&fs)?;
+        let entry = fs
+            .row(ino)?
+            .ok_or_else(|| std::io::Error::from_raw_os_error(libc::ENOENT))?;
+        if entry.kind != "file" {
+            return Err(std::io::Error::from_raw_os_error(libc::EOPNOTSUPP).into());
+        }
+        Ok(entry)
+    }
+
+    fn publish_open(&self, open: OpenFile) -> Result<u64> {
+        let mut fs = self.lock()?;
+        require_open_capacity(&fs)?;
+        let handle = fs
+            .next_handle
+            .checked_add(1)
+            .ok_or_else(|| std::io::Error::from_raw_os_error(libc::EOVERFLOW))?;
+        fs.next_handle = handle;
+        fs.opened.insert(handle, Arc::new(open));
+        Ok(handle)
+    }
+}
+
+fn require_open_capacity(fs: &CatalogFs) -> Result<()> {
+    if fs.opened.len() >= MAX_OPEN_FILES {
+        return Err(std::io::Error::from_raw_os_error(libc::EMFILE).into());
+    }
+    Ok(())
 }
 pub(super) fn mount(fs: CatalogFs, path: &Path, id: &str) -> Result<()> {
-    fuser::mount(Server(Mutex::new(fs)), path, &config(id))?;
+    fuser::mount(Server::new(fs), path, &config(id))?;
     Ok(())
 }
 #[cfg(test)]
 pub(super) fn spawn(fs: CatalogFs, path: &Path, id: &str) -> Result<fuser::BackgroundSession> {
-    Ok(fuser::spawn_mount(
-        Server(Mutex::new(fs)),
-        path,
-        &config(id),
-    )?)
+    Ok(fuser::spawn_mount(Server::new(fs), path, &config(id))?)
+}
+#[cfg(test)]
+pub(super) fn spawn_with_original(
+    fs: CatalogFs,
+    path: &Path,
+    id: &str,
+    original: PathBuf,
+) -> Result<fuser::BackgroundSession> {
+    let mut server = Server::new(fs);
+    server.resolver.fixture_original = Some(original);
+    Ok(fuser::spawn_mount(server, path, &config(id))?)
 }
 fn config(id: &str) -> Config {
     let mut config = Config::default();
@@ -37,9 +98,9 @@ fn config(id: &str) -> Config {
         fuser::MountOption::FSName(format!("little-clip-catalog:{id}")),
         fuser::MountOption::CUSTOM("max_read=1048576".into()),
     ];
-    // Keep the existing single-owner admission and memory budget. The mutex
-    // satisfies the library's Sync contract without sharing the SQLite owner.
-    config.n_threads = Some(1);
+    // Open and read keep their permits until provider work returns. Leave a
+    // request thread for metadata even when every provider slot is stalled.
+    config.n_threads = Some(MAX_PROVIDER_IO + 1);
     config
 }
 fn errno(error: crate::Error, fallback: Errno) -> Errno {
@@ -237,24 +298,14 @@ impl Filesystem for Server {
             return;
         }
         let result = (|| -> Result<u64> {
-            let mut fs = self.lock()?;
+            let _permit = self.admit_provider_io()?;
             #[cfg(test)]
-            fs.payload_opens
+            self.lock()?
+                .payload_opens
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if fs.opened.len() >= 128 {
-                return Err(std::io::Error::from_raw_os_error(libc::EMFILE).into());
-            }
-            let entry = fs
-                .row(ino.0)?
-                .ok_or_else(|| std::io::Error::from_raw_os_error(libc::ENOENT))?;
-            if entry.kind != "file" {
-                return Err(std::io::Error::from_raw_os_error(libc::EOPNOTSUPP).into());
-            }
-            let open = fs.resolve(&entry)?;
-            fs.next_handle = fs.next_handle.wrapping_add(1).max(1);
-            let handle = fs.next_handle;
-            fs.opened.insert(handle, open);
-            Ok(handle)
+            let entry = self.open_entry(ino.0)?;
+            let open = self.resolver.resolve(&entry)?;
+            self.publish_open(open)
         })();
         match result {
             Ok(handle) => reply.opened(FileHandle(handle), FopenFlags::FOPEN_DIRECT_IO),
@@ -283,8 +334,13 @@ impl Filesystem for Server {
             if size > 1024 * 1024 {
                 return Err(std::io::Error::from_raw_os_error(libc::EINVAL).into());
             }
-            let fs = self.lock()?;
-            let open = fs.opened.get(&fh.0).ok_or("Unknown file handle")?;
+            let _permit = self.admit_provider_io()?;
+            let open = self
+                .lock()?
+                .opened
+                .get(&fh.0)
+                .cloned()
+                .ok_or("Unknown file handle")?;
             open.root.validate()?;
             open.source.check_file(&open.file)?;
             let mut bytes = vec![0; size as usize];
@@ -308,11 +364,9 @@ impl Filesystem for Server {
         _flush: bool,
         reply: ReplyEmpty,
     ) {
-        match self.lock() {
-            Ok(mut fs) => {
-                fs.opened.remove(&fh.0);
-                reply.ok();
-            }
+        let removed = self.lock().map(|mut fs| fs.opened.remove(&fh.0));
+        match removed {
+            Ok(_open) => reply.ok(),
             Err(error) => reply.error(errno(error, Errno::EIO)),
         }
     }

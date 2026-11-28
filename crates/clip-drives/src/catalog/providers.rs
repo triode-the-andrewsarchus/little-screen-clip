@@ -1,5 +1,6 @@
 //! Bind candidate contents to the captured revision and completed backup owner.
 use super::*;
+use crate::discovery;
 use std::{os::unix::fs::MetadataExt, time::Instant};
 
 pub(super) enum ProviderIdentity {
@@ -20,7 +21,7 @@ impl ProviderIdentity {
     pub(super) fn open(
         &self,
         root: Root,
-        view: &CatalogFs,
+        view: &ProviderResolver,
         entry: &Entry,
         image_entry: impl FnOnce() -> Option<Entry>,
     ) -> Result<Option<OpenFile>> {
@@ -47,7 +48,7 @@ impl ProviderIdentity {
 
     fn image_revision(
         &self,
-        view: &CatalogFs,
+        view: &ProviderResolver,
         file: &File,
         entry: Entry,
         image_entry: impl FnOnce() -> Option<Entry>,
@@ -64,7 +65,132 @@ impl ProviderIdentity {
     }
 }
 
-impl CatalogFs {
+pub(super) struct ProviderResolver {
+    state: PathBuf,
+    catalog: Catalog,
+    #[cfg(test)]
+    pub(super) fixture_original: Option<PathBuf>,
+}
+
+impl ProviderResolver {
+    pub(super) fn new(state: PathBuf, catalog: Catalog) -> Self {
+        Self {
+            state,
+            catalog,
+            #[cfg(test)]
+            fixture_original: None,
+        }
+    }
+
+    fn original_providers(&self) -> Vec<(PathBuf, ProviderIdentity)> {
+        #[cfg(test)]
+        if let Some(path) = &self.fixture_original {
+            return vec![(path.clone(), ProviderIdentity::Original)];
+        }
+        discovery::discover()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|drive| {
+                drive.id == self.catalog.drive
+                    && drive.evidence == self.catalog.evidence
+                    && !drive.ambiguous
+            })
+            .filter_map(|drive| drive.mount.map(|mount| (mount, ProviderIdentity::Original)))
+            .collect()
+    }
+
+    fn provider_candidates(&self) -> Result<Vec<(PathBuf, ProviderIdentity)>> {
+        let state_db = Store::existing(&self.state.join("drives.sqlite"), true)?;
+        let mut providers = self.original_providers();
+        let mut offset = 0;
+        loop {
+            let versions: Vec<Backup> = state_db.list("backup", offset, 128)?;
+            if versions.is_empty() {
+                break;
+            }
+            for version in versions {
+                if version.drive != self.catalog.drive || version.evidence != self.catalog.evidence
+                {
+                    continue;
+                }
+                let provider = match version.kind {
+                    crate::BackupKind::Files => version
+                        .identity
+                        .is_some()
+                        .then(|| (version.path.clone(), ProviderIdentity::Files(version))),
+                    crate::BackupKind::Image => version.mount.clone().and_then(|mount| {
+                        backup::ImageMount::load(&state_db, &version)
+                            .ok()
+                            .flatten()
+                            .map(|observed| (mount, ProviderIdentity::Image(observed)))
+                    }),
+                };
+                providers.extend(provider);
+            }
+            offset += 128;
+            if providers.len() >= 128 {
+                break;
+            }
+        }
+        Ok(providers)
+    }
+    pub(super) fn resolve(&self, entry: &Entry) -> Result<OpenFile> {
+        let providers = self.provider_candidates()?;
+        let catalog_mounts = crate::mounts::inventory()?
+            .into_iter()
+            .filter(|mount| {
+                mount
+                    .source
+                    .as_os_str()
+                    .as_bytes()
+                    .starts_with(b"little-clip-catalog:")
+            })
+            .map(|mount| mount.target)
+            .collect::<Vec<_>>();
+        let managed_mounts = self.state.join("mounts");
+        let recursive = |path: &Path| {
+            path.starts_with(&managed_mounts)
+                || catalog_mounts.iter().any(|mount| path.starts_with(mount))
+        };
+        let admit = |path: &Path| {
+            // Reject our own FUSE paths before opening even their directory metadata.
+            if recursive(path) {
+                return None;
+            }
+            let root = Root::open(path).ok()?;
+            if recursive(&root.path) {
+                return None;
+            }
+            Some(root)
+        };
+        let original_entry = self.original_entry(entry, &providers, admit);
+        let mut image_entry = None;
+        let mut stale = false;
+        for (path, identity) in &providers {
+            let Some(root) = admit(path) else { continue };
+            let expected = if matches!(identity, ProviderIdentity::Original) {
+                original_entry.as_ref().unwrap_or(entry)
+            } else {
+                entry
+            };
+            match identity.open(root, self, expected, || {
+                image_entry
+                    .get_or_insert_with(|| self.image_entry(entry, &providers, admit))
+                    .clone()
+            }) {
+                Ok(Some(open)) => return Ok(open),
+                Ok(None) => {}
+                Err(_) => stale = true,
+            }
+        }
+        Err(if stale {
+            "Catalog entry is stale; refresh its catalog"
+        } else {
+            "File contents unavailable: insert the drive or make a matching backup available"
+        }
+        .into())
+    }
+
     fn exfat_rounding(&self, file: &File, entry: &Entry) -> Result<bool> {
         let filesystem = self
             .catalog
