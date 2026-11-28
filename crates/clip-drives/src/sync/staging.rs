@@ -30,7 +30,6 @@ pub(super) struct Copy<'a> {
     db: &'a Store,
     id: String,
     pending: Pending,
-    file: Option<File>,
     digest: Sha256,
     bytes: u64,
     buffer: Vec<u8>,
@@ -77,7 +76,6 @@ impl<'a> Copy<'a> {
                     .ok_or("Staging source has no content fingerprint")?,
                 created: false,
             },
-            file: None,
             digest: Sha256::new(),
             bytes: 0,
             buffer: vec![0; 256 * 1024],
@@ -114,7 +112,6 @@ impl CopyStage for Copy<'_> {
             .prefix(&name)
             .rand_bytes(0)
             .tempfile_in(anchor(parent))?;
-        self.file = Some(file.as_file().try_clone()?);
         self.pending.created = true;
         let transaction = self.db.0.unchecked_transaction()?;
         self.db.put(KIND, &self.id, &self.pending)?;
@@ -122,7 +119,7 @@ impl CopyStage for Copy<'_> {
         transaction.commit()?;
         Ok(file)
     }
-    fn progress(&mut self, bytes: u64) -> Result<()> {
+    fn progress(&mut self, file: &File, bytes: u64) -> Result<()> {
         let end = self
             .bytes
             .checked_add(bytes)
@@ -130,7 +127,6 @@ impl CopyStage for Copy<'_> {
         if end > self.pending.size {
             return Err("Staging contents exceed the admitted source length".into());
         }
-        let file = self.file.as_ref().ok_or("Staging descriptor is missing")?;
         while self.bytes < end {
             let amount = (end - self.bytes).min(self.buffer.len() as u64) as usize;
             file.read_exact_at(&mut self.buffer[..amount], self.bytes)?;

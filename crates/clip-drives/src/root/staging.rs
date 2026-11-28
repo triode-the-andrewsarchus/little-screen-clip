@@ -22,7 +22,10 @@ pub(super) fn verify_backup(
 }
 
 pub(super) struct Temporary<'a> {
-    pub file: tempfile::NamedTempFile,
+    // Drop the open file before unlinking its name. FUSE can need extra
+    // space to hide an unlinked file while a writer still holds it open.
+    pub file: File,
+    path: tempfile::TempPath,
     journal: Option<&'a mut dyn CopyStage>,
     #[cfg(test)]
     gate: Box<dyn FnMut(u64)>,
@@ -38,10 +41,12 @@ impl<'a> Temporary<'a> {
             Some(stage) => stage.create(parent)?,
             None => tempfile::NamedTempFile::new_in(anchor(parent))?,
         };
+        let (file, path) = file.into_parts();
         #[cfg(test)]
-        let gate = Box::new(copy_gate::progress(_root, _target, file.as_file())?);
+        let gate = Box::new(copy_gate::progress(_root, _target, &file)?);
         Ok(Self {
             file,
+            path,
             journal,
             #[cfg(test)]
             gate,
@@ -55,21 +60,28 @@ impl<'a> Temporary<'a> {
         source_hash: Option<&str>,
     ) -> Result<CopyStats> {
         if let Some(old) = clone_from {
-            rustix::fs::ioctl_ficlone(self.file.as_file(), old).map_err(|error| {
+            rustix::fs::ioctl_ficlone(&self.file, old).map_err(|error| {
                 format!(
                     "Could not share existing Btrfs file data: {error}. Previous backup retained."
                 )
             })?;
         }
+        let proof = self
+            .journal
+            .is_some()
+            .then(|| self.file.try_clone())
+            .transpose()?;
         let stats = copy_checked(
             input,
-            self.file.as_file_mut(),
+            &mut self.file,
             cancel,
             clone_from.is_some(),
             source_hash,
             |bytes| {
-                if let Some(stage) = self.journal.as_deref_mut() {
-                    stage.progress(bytes).map_err(|error| error.to_string())?;
+                if let Some((stage, file)) = self.journal.as_deref_mut().zip(proof.as_ref()) {
+                    stage
+                        .progress(file, bytes)
+                        .map_err(|error| error.to_string())?;
                 }
                 #[cfg(test)]
                 (self.gate)(bytes);
@@ -80,12 +92,16 @@ impl<'a> Temporary<'a> {
     }
 
     pub fn install(self, destination: &Path, replace: bool) -> Result<File> {
+        let temporary = tempfile::NamedTempFile::from_parts(self.file, self.path);
         let installed = if replace {
-            self.file.persist(destination)
+            temporary.persist(destination)
         } else {
-            self.file.persist_noclobber(destination)
+            temporary.persist_noclobber(destination)
         }
-        .map_err(|error| error.error)?;
+        .map_err(|error| {
+            drop(error.file.into_temp_path());
+            error.error
+        })?;
         // FAT can update the file's directory entry during rename. Flush the
         // installed inode before its parent is flushed and a receipt is issued.
         installed.sync_all()?;
@@ -120,7 +136,7 @@ mod tests {
                 .to_string()
                 .contains("Could not share existing Btrfs file data")
         );
-        assert_eq!(staged.file.as_file().metadata().unwrap().len(), 0);
+        assert_eq!(staged.file.metadata().unwrap().len(), 0);
         assert_eq!(fs::read(prior).unwrap(), b"old data");
     }
 }

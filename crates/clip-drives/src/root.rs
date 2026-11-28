@@ -37,7 +37,7 @@ pub(crate) enum CopyMode<'a, 's> {
 /// A caller-owned journal; root traversal and payload admission remain here.
 pub(crate) trait CopyStage {
     fn create(&mut self, parent: &File) -> Result<tempfile::NamedTempFile>;
-    fn progress(&mut self, bytes: u64) -> Result<()>;
+    fn progress(&mut self, file: &File, bytes: u64) -> Result<()>;
 }
 
 pub(crate) struct Root {
@@ -495,16 +495,12 @@ impl Root {
             source.check_file(old)?;
         }
         if backup_hash.is_none() {
+            temporary.file.set_permissions(metadata.permissions())?;
             temporary
                 .file
-                .as_file()
-                .set_permissions(metadata.permissions())?;
-            temporary
-                .file
-                .as_file()
                 .set_times(fs::FileTimes::new().set_modified(metadata.modified()?))?;
         }
-        temporary.file.as_file().sync_all()?;
+        temporary.file.sync_all()?;
         self.validate()?;
         from.validate()?;
         let installed = temporary.install(&destination, old.is_some())?;

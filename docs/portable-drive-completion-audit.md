@@ -23,7 +23,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 3.2 | Complete | Pinned filesystem and effective-user write/search/read-only checks select a usable tmpfs; RAM and backup admission share the directory check. A disposable guest covers /tmp with each native FAT32/exFAT/NTFS mount: all 36 selection cases pass, including XDG/shm fallback, read-only/unavailable candidates, explicit overrides and writable-tmpfs /tmp preference. Positive cases create 0700 private directories/0600 images on verified tmpfs, mount/write/read/discard successfully. Existing quota/restart/unmount tests pass. See the RAM-directory checkpoint. |
 | 3.3 | Complete | Bounded streaming runs on retained workers; initial and explicit-resume jobs use catch-up before successful ready publication. Per-file callback cases deterministically change a same-size/same-mtime source and add an unenumerated path after the first installation, with a one-pass negative control. Cancellation, missing source and changed source preserve accepted files, incomplete/paused state and pending work; verified retry enables browsing. Both cases pass on real FAT32/exFAT/NTFS sources and bounded RAM destinations. Live coordinator cancel/resume and 1 GB independent-session responsiveness pass. See the initial-population checkpoint. |
 | 3.4 | Complete | RAM sidebar shows connection state and bounded observed pending-path counts, with explicit full-check/unknown states. Menus and Jobs show the stable drive ID, RAM path and last confirmed drive sync separately from export history. Native removal/offline restart/reconnect and dark/light UI acceptance pass; acknowledgements preserve newer events and exports cannot advance drive confirmation. Counts remain advisory and never authorize eject/discard. See the RAM pending-status checkpoint. |
-| 3.5 | Partial | Real bounded-media ENOSPC and controlled removal during a confirmed partial FUSE write pass. Failure/cancellation retain the original portable file, complete RAM edit, pending work and previous confirmation. Reconnect preserves both concurrent conflict variants and converges after catch-up. Native FAT32/exFAT/NTFS ENOSPC and kernel-read-only writeback now also preserve the old portable file, dirty RAM, pending state and prior confirmation, and recover after capacity/access returns. Controlled mid-write USB transport removal now passes on all three kernel filesystems, including retained RAM, further same-file offline edits/export, owner restart, actual replug and verified staging cleanup before union. A second USB removal during verified staging cleanup now passes on all three drivers, with evidence that the quarantine name survives and is reconciled on return. Broader interrupted-I/O matrices remain. |
+| 3.5 | Partial | Real bounded-media ENOSPC and controlled removal during a confirmed partial FUSE write pass. Failure/cancellation retain the original portable file, complete RAM edit, pending work and previous confirmation. Reconnect preserves both concurrent conflict variants and converges after catch-up. Full native FAT32/exFAT/NTFS3 and ntfs-3g volumes clean up owned staging, keep the previous confirmation and recover after capacity returns. Kernel-read-only writeback also preserves complete RAM edits and recovers after access returns. Controlled mid-write USB transport removal passes on all three kernel filesystems, including retained RAM, further same-file offline edits/export, owner restart, actual replug and verified staging cleanup before union. A second USB removal during staging cleanup passes on all three drivers, with the quarantine name reconciled on return. Userspace NTFS read-only writeback and broader interrupted-I/O matrices remain. |
 | 3.6 | Partial | Eject includes paused ready RAM mirrors and refuses incomplete population/failed preflush. Native tests also queue eject and unconfirmed discard behind a held write, preserve ownership through cancellation, keep unrelated controls responsive and retain terminal results after reconnect. The same paused-session preflush/queued-discard barrier now passes with native full and read-only FAT32/exFAT/NTFS sources. The native USB matrix also covers cancellation of a writeback, cancellation of queued eject and confirmed discard, and cancellation during eject preflush. The terminal results survive restart and successful retry. Further interrupted mutations and broader discard cases remain. |
 | 3.7 | Partial | Native quota, restart, directory-fsync kill and cancellation fixtures pass. Bounded guest tests prove available-memory admission refusal, underlying-tmpfs exhaustion/recovery, acknowledged external writes retained across abrupt daemon death while held open, 13 namespace/metadata edits without later data writes/fsync, and immutable-flag recovery with correctly refused truncation. The helper propagates eviction/operation errors and flushes successful mutations before acknowledgement. Interrupted unacknowledged operations and broader concurrent pressure matrices remain. |
 | 4.1 | Partial | Lazy selection produces a five-minute review bound to retained partition/destination roots. Cancel/expiry, replaced roots, changed partition facts, one-shot destination after preference changes and failed preference writes are backend-tested. Pending reviews are bounded and released before unmount. Dark/light focused UI runs prove cancellation, file backup publication, and image review; alias and broader failure matrices remain. |
@@ -6235,11 +6235,43 @@ The ordinary RAM copy and writeback passed on ntfs-3g at
 `.fitness/evidence/nov27-ntfs3g-ram-ready-1795826492/`. A separate full
 source test preserved the portable original and RAM edit at ENOSPC but
 found an extra staging entry. The read-only writeback fixture's in-place
-remount is unsupported by fuseblk. Those interrupted-write cases remain
-open. Evidence is in `.fitness/evidence/nov27-ntfs3g-ram-1795826389/`.
+remount is unsupported by fuseblk. The original results are in
+`.fitness/evidence/nov27-ntfs3g-ram-1795826389/`. The next checkpoint covers
+the staging fix. The userspace NTFS read-only writeback gate remains open.
 
 All 292 enabled backend tests passed. The daemon, CLI and file manager
 type-check. Backend Clippy passes with the inherited geography lint
 allowed. The architecture check found the same clone groups, cycle count
 and average/maximum complexity. Its flags match baseline clone fragments
 and reordered cycle members in unchanged scripts.
+
+## Full userspace NTFS writeback and staging lifetime
+
+The disposable ntfs-3g trace recorded ENOSPC first on the staging write and
+again on an unlink issued while the staging descriptor remained open.
+After the open handles retired, the same name could be deleted without
+freeing space elsewhere. The control is in
+`.fitness/evidence/nov27-ntfs3g-ram-stage-trace-1795826574/guest.log`.
+
+The shared drive copy stage closes its open handles before unlinking
+an unpublished name. Receipt readback borrows a copy of the descriptor
+for the streaming call, which closes that handle before temporary path
+cleanup. The same ordering applies to failed atomic
+installation. Staging proofs for detached media and successful durable
+write receipts continue to use the existing local registry.
+
+The full-volume writeback gate passed on ntfs-3g, FAT32, exFAT and NTFS3.
+It verified that both an explicit flush and eject preflush report ENOSPC,
+keep the original portable file and complete RAM edit, and retire staging.
+Flushing and ejecting succeed after space returns. Reports are under
+`.fitness/evidence/nov27-ntfs3g-stage-order-{full,kernel}-1795826698/`.
+An actual USB return after a partial ordinary exFAT write and a second
+removal during NTFS3 RAM staging cleanup both passed. Reports are under
+`.fitness/evidence/nov27-usb-sync-stage-order-{ordinary,ram}-1795826729/`.
+The Btrfs checks for retained versions, shared extents, and corrupted output
+also passed at `.fitness/evidence/nov27-ntfs3g-stage-order-btrfs-1795826751/`.
+
+All 292 enabled backend tests passed. The affected application targets
+type-check and backend Clippy passes with the inherited geography lint allowed.
+The architecture report flags the existing root test clone and reordered
+cycles in unchanged scripts. Clone and cycle totals remain unchanged.

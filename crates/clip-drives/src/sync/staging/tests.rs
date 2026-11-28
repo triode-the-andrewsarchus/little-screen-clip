@@ -71,7 +71,7 @@ impl Fixture {
                 .as_file()
                 .write_all_at(&vec![0x6b; bytes], 0)
                 .unwrap();
-            stage.progress(bytes as u64).unwrap();
+            stage.progress(temporary.as_file(), bytes as u64).unwrap();
         }
         temporary.as_file().sync_all().unwrap();
         let (file, path) = temporary.keep().unwrap();
