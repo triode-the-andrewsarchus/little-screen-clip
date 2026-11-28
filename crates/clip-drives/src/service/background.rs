@@ -327,6 +327,9 @@ impl Owner {
             status.config = self.config.clone();
             status.backup_directory = self.config.backup_directory.clone();
         }
+        // Publish the current barrier before clients can observe completion.
+        // Alias observation stays on the retained policy worker.
+        let _ = self.publish_policy(false);
         if let Err(error) = finish_record(&self.db, id, cancel, result) {
             tracing::error!(operation = id, %error, "Could not persist storage operation completion");
         }
@@ -334,7 +337,6 @@ impl Owner {
             tokens.remove(id);
         }
         self.request_refresh(false);
-        let _ = self.publish_policy(false);
     }
 }
 

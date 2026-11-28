@@ -6848,3 +6848,19 @@ request types after publishing an exclusion, and accepts it again
 after removing the rule.
 The architecture comparison found one fewer clone group, with the
 same dependency-cycle memberships.
+
+
+## Indexing exclusions at operation completion
+
+The workspace suite exposed a race while an image mount was pending
+and an older policy observer was held. A configuration job could
+report completion just before the coordinator restored the current
+indexing exclusions. The prior executable reproduced this outcome in
+`/tmp/lsc-portable-policy-completion-old-retry.log`.
+
+The coordinator now requests publication before storing the terminal
+operation record. Its immediate exclusion write completes before the
+client can observe that record. Alias discovery stays on the
+retained observer. The targeted fixture passed 24 consecutive runs
+with the fix. Results are in
+`/tmp/lsc-portable-policy-completion-reviewed-retry.log`.
