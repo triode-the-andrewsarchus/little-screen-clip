@@ -76,16 +76,26 @@ fn delete_versus_edit_restores_the_edit_and_reports_a_conflict() {
     );
 }
 #[test]
-fn confirmed_directory_deletions_propagate_after_their_unchanged_children() {
-    let mut fixture = Fixture::new();
-    fs::create_dir(fixture.a.join("folder")).unwrap();
-    fs::write(fixture.a.join("folder/x"), b"baseline").unwrap();
-    fixture.run().unwrap();
-    fixture.pair.deletions = true;
-    fs::remove_dir_all(fixture.a.join("folder")).unwrap();
-    fixture.run().unwrap();
-    assert!(!fixture.a.join("folder").exists());
-    assert!(!fixture.b.join("folder").exists());
+fn directory_deletions_propagate_only_after_unchanged_children_are_removed() {
+    for edit in [None, Some(b"offline edit")] {
+        let mut fixture = Fixture::new();
+        fs::create_dir(fixture.a.join("folder")).unwrap();
+        fs::write(fixture.a.join("folder/x"), b"baseline").unwrap();
+        fixture.run().unwrap();
+        fixture.pair.deletions = true;
+        fs::remove_dir_all(fixture.a.join("folder")).unwrap();
+        if let Some(bytes) = edit {
+            fs::write(fixture.b.join("folder/x"), bytes).unwrap();
+        }
+        fixture.run().unwrap();
+        for root in [&fixture.a, &fixture.b] {
+            if let Some(bytes) = edit {
+                assert_eq!(fs::read(root.join("folder/x")).unwrap().as_slice(), bytes);
+            } else {
+                assert!(!root.join("folder").exists());
+            }
+        }
+    }
 }
 #[test]
 fn file_directory_conflicts_preserve_both_complete_variants() {

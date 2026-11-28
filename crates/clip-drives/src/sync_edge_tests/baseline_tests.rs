@@ -88,6 +88,15 @@ impl Case {
         case
     }
 
+    fn ready_for_directory_deletion(portable_to_local: bool) -> Self {
+        let case = Self::ready_for_deletion(portable_to_local);
+        let source = case.sides().0.join("empty");
+        fs::create_dir(&source).unwrap();
+        case.fixture.run().unwrap();
+        fs::remove_dir(source).unwrap();
+        case
+    }
+
     fn assert_conflict_on_b(&self) {
         Self::file(self.sides().0, "b", Some(OLD));
         Self::file(self.sides().1, "b", Some(EDIT));
@@ -133,7 +142,8 @@ impl Case {
             .0
             .execute_batch(
                 "CREATE TRIGGER reject_confirmation BEFORE INSERT ON entities
-             WHEN NEW.kind='confirmed-sync-effect' AND json_extract(NEW.json,'$.path')='b'
+             WHEN NEW.kind='confirmed-sync-effect'
+             AND json_extract(NEW.json,'$.path') IN ('b','empty')
              BEGIN SELECT RAISE(FAIL,'effect confirmation fault'); END;",
             )
             .unwrap();
@@ -182,9 +192,8 @@ impl Case {
             (&self.fixture.b, &self.fixture.a)
         }
     }
-    fn baseline(&self, name: &str, bytes: Option<&[u8]>) {
-        let saved: Option<String> = self
-            .fixture
+    fn saved_baseline(&self, name: &str) -> Option<String> {
+        self.fixture
             .db
             .0
             .query_row(
@@ -193,9 +202,11 @@ impl Case {
                 |row| row.get(0),
             )
             .optional()
-            .unwrap();
+            .unwrap()
+    }
+    fn baseline(&self, name: &str, bytes: Option<&[u8]>) {
         assert_eq!(
-            saved,
+            self.saved_baseline(name),
             bytes.map(|bytes| format!("{:x}", Sha256::digest(bytes))),
             "{name}"
         );
@@ -607,6 +618,74 @@ fn confirmed_file_and_directory_deletions_have_separate_durable_receipts() {
             }
         }
     }
+}
+
+#[test]
+fn a_recreated_empty_directory_survives_interrupted_removal_and_reopen() {
+    for portable_to_local in [false, true] {
+        let mut case = Case::ready_for_directory_deletion(portable_to_local);
+        case.fail_confirmation();
+        let error = case.run_recorded(|_, _| {}).err().unwrap();
+        assert!(
+            error.to_string().contains("effect confirmation fault"),
+            "{error}"
+        );
+        assert!(!case.sides().1.join("empty").exists());
+        assert_eq!(case.saved_baseline("empty").as_deref(), Some("directory"));
+        case.fixture
+            .db
+            .0
+            .execute_batch("DROP TRIGGER reject_confirmation")
+            .unwrap();
+
+        fs::create_dir(case.sides().0.join("empty")).unwrap();
+        case.fixture = case.fixture.reopened();
+        case.fixture.run().unwrap();
+
+        for root in [&case.fixture.a, &case.fixture.b] {
+            assert!(root.join("empty").is_dir());
+        }
+        assert_eq!(case.saved_baseline("empty").as_deref(), Some("directory"));
+        assert!(case.fixture.db.ids("sync-stage", "", 1).unwrap().is_empty());
+        let job: crate::DriveOperation = case
+            .fixture
+            .db
+            .get("operation", "interrupted-sync")
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.sync_completion.unwrap().removed, 0);
+    }
+}
+
+#[test]
+fn a_directory_recreated_during_deletion_preparation_is_retained() {
+    let mut case = Case::ready_for_directory_deletion(true);
+    let recreated = case.sides().0.join("empty");
+    case.fixture
+        .db
+        .0
+        .execute_batch(
+            "CREATE TEMP TABLE directory_boundary(reached INTEGER);
+         CREATE TEMP TRIGGER recreate_directory AFTER INSERT ON main.entities
+         WHEN NEW.kind='sync-stage' AND json_extract(NEW.json,'$.hash')='directory'
+         BEGIN INSERT INTO directory_boundary VALUES(1); END;",
+        )
+        .unwrap();
+    case.fixture
+        .db
+        .0
+        .update_hook(Some(move |_, _: &str, table: &str, _| {
+            if table == "directory_boundary" {
+                fs::create_dir(&recreated).unwrap();
+            }
+        }))
+        .unwrap();
+
+    case.fixture.run().unwrap();
+
+    assert!(case.sides().0.join("empty").is_dir());
+    assert!(case.sides().1.join("empty").is_dir());
+    assert!(case.fixture.db.ids("sync-stage", "", 1).unwrap().is_empty());
 }
 
 #[test]

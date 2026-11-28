@@ -10,12 +10,9 @@ pub(in crate::sync) fn delete(
     portable: bool,
 ) -> Result<()> {
     let mut pending = Pending::new(owner, root, &entry.path, entry)?;
-    pending.rollback_deletion = true;
-    pending.common_mutation = Some(true);
-    let id = uuid::Uuid::new_v4().to_string();
+    let id = pending.arm_deletion(owner.db, true)?;
     let (_, quarantine) = names(&id)?;
     let quarantine = OsStr::new(&quarantine);
-    pending.persist(owner.db, &id)?;
     match entry.kind.as_str() {
         "file" => root.delete_file_as(&entry.path, &pending.hash, owner.cancel, Some(quarantine)),
         "symlink" => root.delete_symlink_as(
@@ -30,7 +27,67 @@ pub(in crate::sync) fn delete(
     owner.commit(&entry.path, None, [(portable, None)], Some(&id), None)
 }
 
+pub(in crate::sync) fn delete_directory(
+    owner: &Reconcile<'_>,
+    entry: &Entry,
+    portable: bool,
+) -> Result<()> {
+    let (root, missing) = if portable {
+        (owner.portable, owner.local)
+    } else {
+        (owner.local, owner.portable)
+    };
+    let path = &entry.path;
+    if missing.metadata(path)?.is_some() || root.metadata(path)?.is_none() {
+        return save_baseline(owner.db, &owner.pair.id, path, None);
+    }
+    let held = root.directory(path, false)?;
+    let identity = MountIdentity::pinned(&held)?;
+    if (identity.device, identity.inode) != (entry.device, entry.inode) {
+        return Err("Directory deletion target changed; retry synchronization".into());
+    }
+    if fs::read_dir(anchor(&held))?.next().transpose()?.is_some() {
+        // A retained child defeats the parent deletion. Leave the observed
+        // directory in place and restore its peer if still absent.
+        missing.ensure_directory(path)?;
+        return save_baseline(owner.db, &owner.pair.id, path, Some("directory"));
+    }
+    remove_observed_empty_directory(owner, (root, missing), entry, portable, &held)
+}
+
+fn remove_observed_empty_directory(
+    owner: &Reconcile<'_>,
+    (root, missing): (&Root, &Root),
+    entry: &Entry,
+    portable: bool,
+    held: &File,
+) -> Result<()> {
+    let path = &entry.path;
+    let id = Pending::new(owner, root, path, entry)?.arm_deletion(owner.db, false)?;
+    if missing.metadata(path)?.is_some() {
+        return retire(owner.db, &id, Some((&owner.pair.id, path)));
+    }
+    let (parent, target) = root.parent(path, false)?;
+    let name = target.file_name().ok_or("Missing directory name")?;
+    let current = root.pin_child(&parent, name)?;
+    if MountIdentity::pinned(&current)? != MountIdentity::pinned(held)? {
+        return Err("Directory deletion target changed; retry synchronization".into());
+    }
+    cancelled(owner.cancel)?;
+    fs::remove_dir(target)?;
+    File::open(anchor(&parent))?.sync_all()?;
+    owner.commit(path, None, [(portable, None)], Some(&id), None)
+}
+
 impl Pending {
+    fn arm_deletion(&mut self, db: &Store, rollback: bool) -> Result<String> {
+        self.rollback_deletion = rollback;
+        self.common_mutation = Some(true);
+        let id = uuid::Uuid::new_v4().to_string();
+        self.persist(db, &id)?;
+        Ok(id)
+    }
+
     pub(super) fn restore(
         &self,
         root: &Root,

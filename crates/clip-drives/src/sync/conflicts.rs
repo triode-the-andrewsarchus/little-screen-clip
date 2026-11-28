@@ -276,7 +276,7 @@ impl Reconcile<'_> {
             resolved: false,
         })
     }
-    pub(super) fn finish_directories(&mut self) -> Result<()> {
+    pub(super) fn finish_directories(&self, (portable, local): (&str, &str)) -> Result<()> {
         let mut statement = self
             .db
             .0
@@ -286,35 +286,15 @@ impl Reconcile<'_> {
             cancelled(self.cancel)?;
             use std::os::unix::ffi::OsStringExt;
             let path = PathBuf::from(std::ffi::OsString::from_vec(row?));
-            let mut retained = false;
-            let mut removed = Vec::new();
-            for (portable, root) in [(true, self.portable), (false, self.local)] {
-                if root.metadata(&path)?.is_some() {
-                    let held = root.directory(&path, false)?;
-                    if fs::read_dir(anchor(&held))?.next().is_none() {
-                        let (parent, target) = root.parent(&path, false)?;
-                        root.validate()?;
-                        fs::remove_dir(target)?;
-                        std::fs::File::open(anchor(&parent))?.sync_all()?;
-                        removed.push(portable);
-                    } else {
-                        retained = true;
-                    }
-                }
-            }
-            if retained {
-                self.portable.ensure_directory(&path)?;
-                self.local.ensure_directory(&path)?;
-                save_baseline(self.db, &self.pair.id, &path, Some("directory"))?;
-            } else {
-                self.commit(
-                    &path,
-                    None,
-                    removed.into_iter().map(|portable| (portable, None)),
-                    None,
-                    None,
-                )?;
-            }
+            let (entry, target_portable) = match (
+                scan::entry(self.db, portable, &path)?,
+                scan::entry(self.db, local, &path)?,
+            ) {
+                (Some(entry), None) => (entry, true),
+                (None, Some(entry)) => (entry, false),
+                _ => return Err("Directory deletion has no unique observed target".into()),
+            };
+            staging::delete_directory(self, &entry, target_portable)?;
         }
         self.db
             .0

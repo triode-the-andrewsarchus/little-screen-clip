@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs::File, os::unix::fs::FileExt, time::Duration};
 
 mod deletion;
-pub(super) use deletion::delete;
+pub(super) use deletion::{delete, delete_directory};
 
 const KIND: &str = "sync-stage";
 // Descriptor-relative paths may be deep and JSON escapes can expand them.
@@ -246,6 +246,11 @@ impl Recovery<'_> {
         else {
             return Ok(());
         };
+        // Directory installs and empty removals journal intent only. They
+        // leave no temporary name to locate, including after a remount.
+        if record.hash == "directory" {
+            return self.retire_record(id, &record, relative, false);
+        }
         let root = [self.roots.0, self.roots.1][index];
         if self.scans[index].is_none() {
             self.scans[index] = Some(inventory(self.db, self.pair, root, index, self.cancel)?);

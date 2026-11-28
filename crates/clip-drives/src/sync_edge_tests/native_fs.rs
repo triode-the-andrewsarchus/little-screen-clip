@@ -1,4 +1,4 @@
-//! Guest-only application checks on actual FAT32, exFAT and NTFS mounts.
+//! Guest-only application checks on owned native partition mounts.
 use super::*;
 use crate::{backup, catalog, scan};
 use little_clip_core::{kernel_interface, process::CommandRequest};
@@ -57,9 +57,10 @@ pub(crate) fn guest_drive() -> Drive {
     let filesystem = &drive.filesystem;
     let device = &drive.device;
     let root = Root::open(source).unwrap();
-    assert!(
-        !root.reliable_revision_cache().unwrap(),
-        "Removable filesystem comparisons must not reuse coarse or uncertain timestamps"
+    assert_eq!(
+        root.reliable_revision_cache().unwrap(),
+        filesystem == "btrfs",
+        "Revision reuse must match the fixture filesystem's timestamp guarantees"
     );
     let identity = little_clip_core::kernel_interface::MountIdentity::pinned(
         &root.directory(Path::new(""), false).unwrap(),

@@ -549,7 +549,7 @@ pub(crate) fn synchronize_with(
             progress(reconcile.report.files, reconcile.report.bytes);
         }
     }
-    reconcile.finish_directories()?;
+    reconcile.finish_directories((&a, &b))?;
     portable.validate()?;
     local.validate()?;
     for id in [&a, &b] {
