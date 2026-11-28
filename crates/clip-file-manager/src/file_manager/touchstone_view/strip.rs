@@ -8,7 +8,7 @@ use crate::{
         filesystem::Entry,
         preview_copy,
         shelf::preview::{Data, Ready},
-        ui::{ListColumns, information_strip},
+        ui::{ListColumns, information_strip, preview_hovered},
     },
     ui_appearance::WorkbenchColors,
 };
@@ -107,26 +107,38 @@ pub(in crate::file_manager) fn show(
     let Some(magnitude) = plots.next() else {
         return (None, false);
     };
-    let (mut response, engaged, selection) =
-        preview_copy::strip_range(ui, magnitude, id, row_response);
-    let mut hovered = response
-        .hover_pos()
-        .map(|pos| plot::hz_at(magnitude, preview.band, pos.x));
+    let (_, engaged, selection) = preview_copy::strip_range(ui, magnitude, id, row_response);
+    let pointer = ui
+        .ctx()
+        .pointer_hover_pos()
+        .filter(|_| ui.rect_contains_pointer(rect));
+    let frequency_at = |plot: Rect| {
+        pointer
+            .filter(|pos| plot.x_range().contains(pos.x))
+            .map(|pos| plot::hz_at(plot, preview.band, pos.x))
+    };
+    let mut hovered = frequency_at(magnitude);
     for (index, plot_rect) in plots.enumerate() {
-        // Egui uses numeric child IDs of the magnitude response for its tooltip.
         let hit = ui.interact(
             plot_rect,
             id.with(("frequency-plot", index)),
             Sense::click(),
         );
-        if let Some(pos) = hit.hover_pos() {
-            hovered = Some(plot::hz_at(plot_rect, preview.band, pos.x));
-        }
-        *row_response = row_response.union(hit.clone());
-        response = response.union(hit);
+        *row_response = row_response.union(hit);
+        hovered = hovered.or_else(|| frequency_at(plot_rect));
     }
-    if !response.dragged() {
-        response.on_hover_ui(|ui| preview.tooltip(ui, colors, hovered));
+    if pointer.is_some()
+        && !engaged
+        && !ui.input(|input| input.pointer.any_down())
+        && preview_hovered(ui, rect)
+    {
+        egui::Tooltip::always_open(
+            ui.ctx().clone(),
+            ui.layer_id(),
+            id.with("sweep-preview"),
+            egui::PopupAnchor::Pointer,
+        )
+        .show(|ui| preview.tooltip(ui, colors, hovered));
     }
     let band = if let Some((start, end)) = selection {
         [start, end].map(|fraction| plot::hz_at_fraction(preview.band, fraction))
@@ -326,7 +338,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frequency_plots_can_open_the_preview_tooltip() {
+    fn entire_preview_strip_shows_the_popout_while_moving_between_plots() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("fixture.s1p");
         std::fs::write(&path, "# MHz S RI R 50\n100 0.1 0.1\n200 0.2 -0.1\n").unwrap();
@@ -342,10 +354,6 @@ mod tests {
         };
         assert!(ready.data.touchstone.is_some(), "{}", ready.data.detail);
         let ctx = egui::Context::default();
-        ctx.all_styles_mut(|style| {
-            style.interaction.tooltip_delay = 0.0;
-            style.interaction.show_tooltips_only_when_still = false;
-        });
         let colors =
             WorkbenchColors::from_palette(&little_clip_core::palette::AppPalette::default());
         let row = Rect::from_min_size(pos2(10.0, 20.0), vec2(980.0, 108.0));
@@ -375,15 +383,30 @@ mod tests {
             )
         };
 
-        frame(0.0, vec![]);
-        for (index, x) in [235.0, 535.0, 835.0].into_iter().enumerate() {
-            let time = 1.0 + index as f64 * 2.0;
-            frame(time, vec![egui::Event::PointerMoved(pos2(x, 88.0))]);
-            frame(time + 0.25, vec![]);
-            let hovered = frame(time + 0.5, vec![]);
-            assert!(hovered.shapes.iter().any(|shape| {
+        let shows_sweep = |output: &egui::FullOutput| {
+            output.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().starts_with("Touchstone "))
-            }), "frequency plot {index} should show the sweep tooltip");
+            })
+        };
+        frame(0.0, vec![]);
+        let hovered = [
+            ("Smith", pos2(46.0, 85.0)),
+            ("magnitude", pos2(235.0, 88.0)),
+            ("panel gap", pos2(385.0, 88.0)),
+            ("phase heading", pos2(535.0, 56.0)),
+            ("VSWR axis", pos2(835.0, 114.0)),
+        ];
+        for (index, (panel, pos)) in hovered.into_iter().enumerate() {
+            let time = 1.0 + index as f64 / 30.0;
+            frame(time, vec![egui::Event::PointerMoved(pos)]);
+            assert!(
+                shows_sweep(&frame(time + 1.0 / 60.0, vec![])),
+                "hovering {panel} should show the sweep pop-out without a pause"
+            );
         }
+        assert!(!shows_sweep(&frame(
+            2.0,
+            vec![egui::Event::PointerMoved(pos2(835.0, 180.0))]
+        )));
     }
 }
