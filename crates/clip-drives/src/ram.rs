@@ -288,12 +288,21 @@ pub(crate) fn prepare(
     }
     // mke2fs creates a root-owned lost+found even with root_owner. Remove it before
     // publication so it never participates in a union back onto embedded media.
-    let (request, fd) = CommandRequest::new("debugfs").inherit_handle(&image)?;
+    remove_empty_lost_and_found(&image, budget.bytes)?;
+    image.sync_all()?;
+    root.validate()?;
+    let _ = directory.keep();
+    Ok(backing)
+}
+
+fn remove_empty_lost_and_found(image: &File, capacity: u64) -> Result<()> {
+    // debugfs rmdir leaves a directory containing recovered files intact.
+    let (request, fd) = CommandRequest::new("debugfs").inherit_handle(image)?;
     let output = request
         .args(["-w", "-R", "rmdir /lost+found"])
         .arg(format!("/proc/self/fd/{fd}"))
         .resource_limit(rustix::process::Resource::As, HELPER_MEMORY)
-        .resource_limit(rustix::process::Resource::Fsize, budget.bytes)
+        .resource_limit(rustix::process::Resource::Fsize, capacity)
         .timeout(Duration::from_secs(30))
         .max_output_bytes(8192)
         .own_process_group()
@@ -302,15 +311,12 @@ pub(crate) fn prepare(
         .map_err(|e| e.to_string())?;
     if !output.status.success() {
         return Err(format!(
-            "RAM filesystem initialization failed: {}",
+            "Could not remove the empty RAM recovery directory: {}",
             output.stderr_lossy()
         )
         .into());
     }
-    image.sync_all()?;
-    root.validate()?;
-    let _ = directory.keep();
-    Ok(backing)
+    Ok(())
 }
 
 pub(crate) fn open(backing: &RamBacking) -> Result<(Root, File)> {
@@ -396,9 +402,11 @@ impl Mounted {
         unmount(&path, id, previous_mount)?;
         if !fresh {
             let (request, fd) = CommandRequest::new("e2fsck").inherit_handle(&image)?;
+            let image_path = format!("/proc/self/fd/{fd}");
             let output = request
                 .arg("-p")
-                .arg(format!("/proc/self/fd/{fd}"))
+                .arg(&image_path)
+                .env("LC_ALL", "C")
                 .resource_limit(rustix::process::Resource::As, HELPER_MEMORY)
                 .resource_limit(rustix::process::Resource::Fsize, backing.capacity)
                 .timeout(Duration::from_secs(120))
@@ -414,6 +422,14 @@ impl Mounted {
                     output.stderr_lossy()
                 )
                 .into());
+            }
+            // A dirty check creates /lost+found even if it recovered no files.
+            // Only clean up a directory this check reported creating. An existing
+            // user directory belongs to the RAM copy, even when empty.
+            let created = format!("{image_path}: /lost+found not found.  CREATED.");
+            if output.stdout_lossy().lines().any(|line| line == created) {
+                remove_empty_lost_and_found(&image, backing.capacity)?;
+                image.sync_all()?;
             }
         }
         let (request, fd) = request.inherit_handle(&image)?;

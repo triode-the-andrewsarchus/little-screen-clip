@@ -54,6 +54,13 @@ permit writeback without the ordinary safety checks. Unpublished allocation path
 remain protected while cleanup waits. Cleanup refuses any backing referenced by
 a published session, including a reference stored under another session key.
 
+After an abrupt stop, the filesystem check can create `lost+found` inside a
+RAM image. Recovery removes that directory when the check just created it
+and it is empty. Existing folders and files recovered by the check remain
+in the image. An open Files window can refresh the same RAM address after
+the daemon remounts it. A pending check after restart leaves the last
+confirmed write to the portable drive unchanged.
+
 Each RAM view uses a fixed-size image on verified tmpfs, served by the separately packaged `fuse2fs` helper. This bounds allocated bytes and inodes even when an external editor writes to it. The image grows sparsely within its reservation. Admission accounts for future growth of all sessions against available system RAM and for sessions on the selected tmpfs against that filesystem's free space. Bind mounts of the same tmpfs share its space and reservations. Default ceilings are 6 GB and two million inodes per session, 16 GB and four million inodes in total, and eight sessions. Small cards reserve less. Expanded contents and formatting overhead must fit as well. Memory admission additionally reserves each native helper’s 512 MiB address-space limit. Reload refuses quota reductions below retained session reservations.
 
 The default RAM location is `/tmp`. If it is not a usable tmpfs, the daemon tries

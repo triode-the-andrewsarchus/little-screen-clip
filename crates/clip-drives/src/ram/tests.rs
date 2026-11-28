@@ -203,6 +203,7 @@ fn native_ram_quotas_atomic_install_and_open_file_restart_preserve_edits() {
     // the server is killed before op_destroy. Rename already flushes upstream.
     fs::rename(view.join("new"), view.join("renamed")).unwrap();
     fs::create_dir(view.join("fsync-created-directory")).unwrap();
+    fs::create_dir(view.join("lost+found")).unwrap();
     File::open(&view).unwrap().sync_all().unwrap();
     let mut mount = mount;
     mount.child.kill().unwrap();
@@ -220,6 +221,7 @@ fn native_ram_quotas_atomic_install_and_open_file_restart_preserve_edits() {
         "Directory fsync failed to publish mkdir in {}",
         backing.directory.display()
     );
+    assert_eq!(fs::read_dir(view.join("lost+found")).unwrap().count(), 0);
     let mut filled = File::create(view.join("fill")).unwrap();
     let chunk = vec![0xa5; MIB as usize];
     let mut written = 0;
