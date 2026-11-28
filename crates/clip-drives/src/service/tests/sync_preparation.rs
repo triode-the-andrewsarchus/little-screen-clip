@@ -573,3 +573,167 @@ fn stalled_fuse_sync_preparation_keeps_controls_another_pair_and_shutdown_live()
         crate::ram::discard(&backing, &source_id).unwrap();
     }
 }
+
+#[test]
+#[ignore = "requires disposable FAT32/exFAT/NTFS source mounts and real bind mounts"]
+fn native_case_alias_roots_reject_recursive_enrollment_after_cold_mount() {
+    use crate::sync_edge_tests::native_fs::{GuestMount, flat_source_mount};
+    let fixture = TestDrives::new(0);
+    let native = fixture.guest_source().unwrap();
+    let drive = fixture.drives.lock().unwrap()[1].clone();
+    let actual = native.path().join("Mixed");
+    let sibling = native.path().join("Sibling");
+    fs::create_dir_all(actual.join("Inner")).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    fs::write(actual.join("Inner/owned"), b"keep source content").unwrap();
+    let media = Path::new("/work/media");
+    let observed = flat_source_mount();
+    let folding_expected = matches!(observed.filesystem.as_str(), "vfat" | "exfat")
+        || observed
+            .super_options
+            .split(|byte| *byte == b',')
+            .any(|option| option == b"nocase");
+    for destination_first in [false, true] {
+        // No retained source pins cross this transition. Cold lookup matters:
+        // querying the stored spelling first can conceal driver alias defects.
+        let unmounted = CommandRequest::new("/usr/bin/umount")
+            .arg(media)
+            .run()
+            .unwrap();
+        assert!(unmounted.status.success(), "{}", unmounted.stderr_lossy());
+        let mounted = GuestMount::mount_request(&observed)
+            .arg(media)
+            .run()
+            .unwrap();
+        assert!(mounted.status.success(), "{}", mounted.stderr_lossy());
+        let alternate = native.path().join("mIXeD");
+        let equivalent = alternate.is_dir();
+        eprintln!(
+            "Cold overlap: {} alias={equivalent} destination_first={destination_first}",
+            observed.filesystem
+        );
+        assert!(
+            !folding_expected || equivalent,
+            "Cold lookup did not honor the filesystem's case-folding mode"
+        );
+        let alias = if equivalent {
+            alternate
+        } else {
+            actual.clone()
+        };
+        let (source, destination) = if destination_first {
+            let destination = Root::open(&alias.join("Inner")).unwrap();
+            (Root::open(&actual).unwrap(), destination)
+        } else {
+            let source = Root::open(&alias).unwrap();
+            (source, Root::open(&actual.join("Inner")).unwrap())
+        };
+        assert!(source.overlap(&destination));
+        let scopes = (source.scope(), destination.scope());
+        drop((source, destination));
+        assert!(scopes.0.overlap(&scopes.1) && scopes.1.overlap(&scopes.0));
+        assert!(
+            scopes
+                .0
+                .overlap(&Root::planned_scope(&alias.join("Future")).unwrap())
+        );
+        assert!(!alias.join("Future").exists());
+        assert!(
+            !scopes.0.overlap(&Root::open(&sibling).unwrap().scope()),
+            "An unrelated same-filesystem folder was serialized as overlapping"
+        );
+
+        let view = tempfile::tempdir_in("/work").unwrap();
+        let _bind = GuestMount::attach(&alias, view.path());
+        let bound = Root::open(&view.path().join("Inner")).unwrap();
+        assert!(scopes.0.overlap(&bound.scope()) && bound.scope().overlap(&scopes.0));
+        drop(bound);
+        let local = if destination_first {
+            alias.join("Inner")
+        } else {
+            view.path().join("Inner")
+        };
+        let service = fixture.start_authority(None, fixture.image_authority());
+        let error = service
+            .request(DriveRequest::PreviewBackup {
+                drive: drive.id.clone(),
+                kind: BackupKind::Files,
+                destination: Some(local.clone()),
+            })
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("Backup destination overlaps"),
+            "{error}"
+        );
+        failed(
+            &service,
+            DriveRequest::Pair {
+                drive: drive.id.clone(),
+                relative: alias.strip_prefix(native.path()).unwrap().into(),
+                local,
+            },
+            "Sync roots overlap",
+        );
+        failed(
+            &service,
+            DriveRequest::Pair {
+                drive: drive.id.clone(),
+                relative: alias.strip_prefix(native.path()).unwrap().into(),
+                local: alias.join("Future"),
+            },
+            "Sync roots overlap",
+        );
+        assert!(
+            !alias.join("Future").exists(),
+            "Refused enrollment created a directory inside its source"
+        );
+        assert!(status(&service).pairs.is_empty());
+        assert_eq!(
+            fs::read(actual.join("Inner/owned")).unwrap(),
+            b"keep source content"
+        );
+        assert_eq!(fs::read_dir(actual.join("Inner")).unwrap().count(), 1);
+        service.shutdown().unwrap();
+    }
+}
+
+#[test]
+fn enrollment_refuses_nested_future_directories_before_creating_them() {
+    let fixture = TestDrives::new(0);
+    let selected = fixture.temp.path().join("large/Selected");
+    fs::create_dir(&selected).unwrap();
+    fs::write(selected.join("owned"), b"keep source content").unwrap();
+    let service = fixture.start_authority(None, fixture.image_authority());
+    for relative in ["Future", "Future/nested"] {
+        failed(
+            &service,
+            DriveRequest::Pair {
+                drive: "part:large".into(),
+                relative: "Selected".into(),
+                local: selected.join(relative),
+            },
+            "Sync roots overlap",
+        );
+        assert!(!selected.join("Future").exists());
+        assert!(status(&service).pairs.is_empty());
+    }
+    let local = fixture.temp.path().join("sibling-local/nested");
+    finish(
+        &service,
+        DriveRequest::Pair {
+            drive: "part:large".into(),
+            relative: "Selected".into(),
+            local: local.clone(),
+        },
+    );
+    assert_eq!(
+        fs::read(local.join("owned")).unwrap(),
+        b"keep source content"
+    );
+    assert_eq!(fs::read_dir(&selected).unwrap().count(), 1);
+    assert_eq!(
+        fs::read(selected.join("owned")).unwrap(),
+        b"keep source content"
+    );
+    service.shutdown().unwrap();
+}

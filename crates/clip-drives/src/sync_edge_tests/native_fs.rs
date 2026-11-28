@@ -4,7 +4,10 @@ use crate::{backup, catalog, scan};
 use little_clip_core::{kernel_interface, process::CommandRequest};
 use std::{
     fs::{File, FileTimes},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::{
+        ffi::OsStringExt,
+        fs::{MetadataExt, PermissionsExt},
+    },
     path::Path,
     time::{Duration, UNIX_EPOCH},
 };
@@ -49,6 +52,20 @@ pub(crate) fn guest_partition() -> Drive {
         evidence: format!("owned-guest:{uuid}"),
         ambiguous: false,
     }
+}
+
+/// Observes the owned whole-volume source before a cold mount transition.
+pub(crate) fn flat_source_mount() -> crate::mounts::Mount {
+    let drive = guest_partition();
+    let mounts = crate::mounts::inventory().unwrap();
+    let observed = crate::mounts::at_target(&mounts, Path::new("/work/media"))
+        .unwrap()
+        .unwrap()
+        .clone();
+    assert_eq!(observed.root, Path::new("/"));
+    assert_eq!(observed.source, drive.device);
+    assert_eq!(observed.filesystem, drive.filesystem);
+    observed
 }
 
 pub(crate) fn guest_drive() -> Drive {
@@ -175,6 +192,16 @@ fn assert_backup_refused(fixture: &Fixture, drive: &Drive, reason: impl std::fmt
     );
 }
 impl GuestMount {
+    pub(crate) fn mount_request(observed: &crate::mounts::Mount) -> CommandRequest {
+        crate::require_disposable_guest();
+        CommandRequest::new("/usr/bin/mount")
+            .arg("--internal-only")
+            .arg("-t")
+            .arg(&observed.filesystem)
+            .arg("-o")
+            .arg(std::ffi::OsString::from_vec(observed.super_options.clone()))
+            .arg(&observed.source)
+    }
     pub(crate) fn read_only_filesystem() -> Self {
         Self::read_only("remount,ro", "remount,rw")
     }

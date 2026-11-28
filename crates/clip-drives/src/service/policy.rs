@@ -28,6 +28,19 @@ pub(super) struct Storage {
     allocations: Vec<PathBuf>,
     views: Vec<PathBuf>,
 }
+
+// The same separation rule applies before creating a planned destination and
+// after retaining the installed directory. Managed-storage checks still use roots.
+pub(super) fn validate_pair_separation(source: &Root, local: &crate::root::Scope) -> Result<()> {
+    if source.scope().overlap(local) {
+        return Err(
+            "Sync roots overlap after a directory or mount change; pause and re-enroll the pair"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 impl Storage {
     pub fn capture(db: &Store, state: &Path, backup_directory: Option<&Path>) -> Result<Self> {
         let snapshot =
@@ -54,9 +67,7 @@ impl Storage {
         })
     }
     pub fn validate(&self, source: &Root, local: &Root, own_ram: Option<&str>) -> Result<()> {
-        if source.overlap(local) {
-            return Err("Sync roots overlap after a directory or mount change; pause and re-enroll the pair".into());
-        }
+        validate_pair_separation(source, &local.scope())?;
         self.validate_roots(source, Some(local), own_ram)
     }
     pub fn validate_source(&self, source: &Root) -> Result<()> {

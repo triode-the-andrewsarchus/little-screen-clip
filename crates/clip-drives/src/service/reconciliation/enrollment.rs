@@ -28,9 +28,11 @@ impl Input {
             .claims
             .last()
             .ok_or("Missing enrollment destination claim")?;
-        if Root::planned_scope(&pair.local)? != *target {
+        let planned = Root::planned_scope(&pair.local)?;
+        if planned != *target {
             return Err("Enrollment destination changed since scheduling admission; retry".into());
         }
+        policy::validate_pair_separation(&portable, &planned)?;
         cancelled(cancel)?;
         let local = Arc::new(Root::create(&pair.local)?);
         storage.validate(&portable, &local, None)?;

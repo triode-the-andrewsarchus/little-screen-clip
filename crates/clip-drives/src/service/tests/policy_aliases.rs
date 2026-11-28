@@ -1,11 +1,10 @@
 //! Real mount aliases are exercised only inside the disposable filesystem guest.
 use super::*;
-use crate::sync_edge_tests::native_fs::GuestMount;
+use crate::sync_edge_tests::native_fs::{GuestMount, flat_source_mount};
 use little_clip_core::{
     drives::{IndexPolicy, index_excluded, index_policy},
     mount_inventory::Watcher,
 };
-use std::os::unix::ffi::OsStringExt;
 
 fn source() -> (PathBuf, tempfile::TempDir) {
     crate::require_disposable_guest();
@@ -129,27 +128,14 @@ fn native_policy_editor_resolves_live_spellings_and_updates_legacy_aliases() {
     service.shutdown().unwrap();
 
     let media = Path::new("/work/media");
-    let observed = crate::mounts::at_target(&crate::mounts::inventory().unwrap(), media)
-        .unwrap()
-        .unwrap()
-        .clone();
-    assert_eq!(observed.root, Path::new("/"));
+    let observed = flat_source_mount();
     let target = tempfile::tempdir_in("/work").unwrap();
-    let mount = || {
-        CommandRequest::new("/usr/bin/mount")
-            .arg("--internal-only")
-            .arg("-t")
-            .arg(&observed.filesystem)
-            .arg("-o")
-            .arg(std::ffi::OsString::from_vec(observed.super_options.clone()))
-            .arg(&observed.source)
-    };
     let unmounted = CommandRequest::new("/usr/bin/umount")
         .arg(media)
         .run()
         .unwrap();
     assert!(unmounted.status.success(), "{}", unmounted.stderr_lossy());
-    let relocated = GuestMount::start(mount(), target.path());
+    let relocated = GuestMount::start(GuestMount::mount_request(&observed), target.path());
     let folder = target
         .path()
         .join(source.path().strip_prefix(media).unwrap());
@@ -178,7 +164,10 @@ fn native_policy_editor_resolves_live_spellings_and_updates_legacy_aliases() {
     let rules = status(&service).rules.len();
     service.shutdown().unwrap();
     drop(relocated);
-    let restored = mount().arg(media).run().unwrap();
+    let restored = GuestMount::mount_request(&observed)
+        .arg(media)
+        .run()
+        .unwrap();
     assert!(
         restored.status.success(),
         "{}\n{}",
