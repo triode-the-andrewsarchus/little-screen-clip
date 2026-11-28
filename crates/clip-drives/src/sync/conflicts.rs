@@ -243,11 +243,11 @@ impl Reconcile<'_> {
         self.db.put("conflict", &conflict.id, conflict)
     }
     pub(super) fn deleted_edit(
-        &mut self,
+        &self,
         path: &Path,
         entry: &Entry,
         from_portable: bool,
-    ) -> Result<()> {
+    ) -> Result<DriveConflict> {
         let mut digest = Sha256::new();
         digest.update(self.pair.id.as_bytes());
         digest.update(path.as_os_str().as_bytes());
@@ -258,9 +258,9 @@ impl Reconcile<'_> {
             b"deleted-portable".as_slice()
         });
         let id = format!("{:x}", digest.finalize());
-        let conflict = DriveConflict {
+        Ok(DriveConflict {
             complete: true,
-            id: id.clone(),
+            id,
             pair: self.pair.id.clone(),
             path: path.into(),
             portable: path.into(),
@@ -274,10 +274,7 @@ impl Reconcile<'_> {
                 }
             ),
             resolved: false,
-        };
-        self.db.put("conflict", &id, &conflict)?;
-        self.report.conflicts += 1;
-        Ok(())
+        })
     }
     pub(super) fn finish_directories(&mut self) -> Result<()> {
         let mut statement = self
@@ -314,6 +311,8 @@ impl Reconcile<'_> {
                     &path,
                     None,
                     removed.into_iter().map(|portable| (portable, None)),
+                    None,
+                    None,
                 )?;
             }
         }

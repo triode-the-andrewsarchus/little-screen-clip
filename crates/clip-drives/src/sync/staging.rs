@@ -60,6 +60,10 @@ impl<'a> Copy<'a> {
     pub fn finish(&self) -> Result<()> {
         retire(self.db, &self.id)
     }
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     fn proof(&self) -> Result<()> {
         self.db.0.execute(
             "INSERT INTO sync_stage_proofs VALUES(?1,?2,?3)",
@@ -120,10 +124,14 @@ impl CopyStage for Copy<'_> {
 }
 fn retire(db: &Store, id: &str) -> Result<()> {
     let transaction = db.0.unchecked_transaction()?;
-    db.0.execute("DELETE FROM sync_stage_proofs WHERE id=?1", [id])?;
-    db.remove(KIND, id)?;
+    retire_in_transaction(db, id)?;
     transaction.commit()?;
     Ok(())
+}
+
+pub(super) fn retire_in_transaction(db: &Store, id: &str) -> Result<()> {
+    db.0.execute("DELETE FROM sync_stage_proofs WHERE id=?1", [id])?;
+    db.remove(KIND, id)
 }
 pub(super) fn portable_filesystem(pair: &SyncPair, portable: &Root) -> Result<Option<String>> {
     if let Some(identity) = &pair.portable_identity {

@@ -26,8 +26,7 @@ pub(in crate::sync) fn delete(
         ),
         _ => Err("Unsupported sync deletion target".into()),
     }?;
-    owner.commit(&entry.path, None, [(portable, None)])?;
-    retire(owner.db, &id)
+    owner.commit(&entry.path, None, [(portable, None)], Some(&id), None)
 }
 
 impl Pending {

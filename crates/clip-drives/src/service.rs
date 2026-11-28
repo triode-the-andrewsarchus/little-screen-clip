@@ -447,7 +447,7 @@ impl Owner {
     }
 
     fn recover(&mut self) -> Result<()> {
-        sync::recover_interrupted_conflicts(&self.db)?;
+        sync::recover_interrupted_sync(&self.db)?;
         ram_pending::recover(&self.db)?;
         let mut offset = 0;
         loop {

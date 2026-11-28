@@ -249,11 +249,11 @@ fn real_fuse_reads_retain_one_provider_and_reject_replaced_payloads() {
     let fixture = fixture();
     let catalog = fixture.capture(&DriveConfig::default()).unwrap();
     let first = fixture.backup().unwrap();
-    // The helper reopens the shared registry after Btrfs sync enables scoped receipts.
+    // The helper reopens a registry upgraded by a confirmed sync effect.
     fixture
         .db
         .0
-        .execute("UPDATE version SET value=5 WHERE id=1", [])
+        .execute("UPDATE version SET value=6 WHERE id=1", [])
         .unwrap();
     // Keep the client separate from the server, as in the actual application.
     // Fork/exec in an in-process FUSE server can flush its own inherited client FD.

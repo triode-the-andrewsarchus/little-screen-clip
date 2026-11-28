@@ -194,11 +194,18 @@ fn save_baseline(db: &Store, pair: &str, path: &Path, hash: Option<&str>) -> Res
 mod blocked;
 mod completion;
 mod conflicts;
-pub(crate) use conflicts::{migrate_conflict_paths, recover_interrupted_conflicts};
+pub(crate) use conflicts::migrate_conflict_paths;
 pub(crate) mod fingerprints;
+mod receipt_journal;
 mod staging;
 #[cfg(test)]
 pub(crate) use staging::interrupt_portable_copy;
+
+pub(crate) fn recover_interrupted_sync(db: &Store) -> Result<()> {
+    completion::recover(db, None)?;
+    conflicts::recover_interrupted_conflicts(db)
+}
+
 #[derive(Default)]
 pub(crate) struct SyncReport {
     pub files: u64,
@@ -341,15 +348,21 @@ impl<'a> Reconcile<'a> {
             {
                 staging::delete(self, from, entry, portable_to_local)?;
             } else {
-                let bytes = self
-                    .install(from, to, entry, path, existing)
-                    .and_then(Installed::finish)?;
-                self.report.bytes += bytes;
+                let conflict = (existing.is_none() && old.is_some() && old.as_deref() != hash)
+                    .then(|| self.deleted_edit(path, entry, portable_to_local))
+                    .transpose()?;
+                let installed = self.install(from, to, entry, path, existing)?;
+                let conflict_count = u64::from(conflict.is_some());
+                self.commit(
+                    path,
+                    hash,
+                    [(!portable_to_local, Some(installed.bytes))],
+                    installed.stage.as_ref().map(staging::Copy::id),
+                    conflict.as_ref(),
+                )?;
+                self.report.bytes += installed.bytes;
                 self.report.files += 1;
-                if existing.is_none() && old.is_some() && old.as_deref() != hash {
-                    self.deleted_edit(path, entry, portable_to_local)?;
-                }
-                self.commit(path, hash, [(!portable_to_local, Some(bytes))])?;
+                self.report.conflicts += conflict_count;
             }
         }
         Ok(())
@@ -383,6 +396,7 @@ pub(crate) fn changed(
     if staging::pending(db, pair, reconcile.portable_filesystem.as_deref())? {
         return synchronize_with(db, pair, (portable, local), cancel, |_, _| {}, options);
     }
+    completion::begin(db, &pair.id, options.operation)?;
     let mut relative = std::collections::BTreeSet::new();
     for path in paths {
         for root in [portable, local] {
@@ -415,7 +429,6 @@ pub(crate) fn changed(
         }
         entries.push((path, a, b));
     }
-    completion::begin(db, &pair.id, options.operation)?;
     blocked::prepare(db, &pair.id)?;
     let cache_updates = fingerprints::existing(db, pair, portable).map(|provenance| {
         (

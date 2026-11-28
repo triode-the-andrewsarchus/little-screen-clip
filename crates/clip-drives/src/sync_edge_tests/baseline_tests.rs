@@ -253,7 +253,7 @@ impl Case {
         );
         Self::file(self.sides().1, "c", self.prior());
         self.baseline("a", Some(NEW));
-        self.receipt();
+        self.receipts(&["a"]);
         for name in ["b", "c"] {
             self.baseline(name, self.prior());
         }
@@ -265,7 +265,7 @@ impl Case {
                 .is_empty()
         );
     }
-    fn receipt(&self) {
+    fn receipts(&self, names: &[&str]) {
         let operation: crate::DriveOperation = self
             .fixture
             .db
@@ -275,9 +275,9 @@ impl Case {
         assert_eq!(
             operation.sync_completion,
             Some(crate::SyncCompletion {
-                installed: 1,
+                installed: names.len() as u64,
                 removed: 0,
-                bytes: NEW.len() as u64,
+                bytes: (names.len() * NEW.len()) as u64,
                 conflict: None,
             })
         );
@@ -285,20 +285,23 @@ impl Case {
             .prepare("SELECT path,target,hash,bytes FROM sync_receipts WHERE operation='interrupted-sync' ORDER BY id").unwrap()
             .query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap()
             .collect::<rusqlite::Result<_>>().unwrap();
-        assert_eq!(
-            receipts,
-            vec![(
-                b"a".to_vec(),
-                if self.portable_to_local {
-                    "local"
-                } else {
-                    "portable"
-                }
-                .into(),
-                format!("{:x}", Sha256::digest(NEW)),
-                NEW.len() as u64
-            )]
-        );
+        let destination = if self.portable_to_local {
+            "local"
+        } else {
+            "portable"
+        };
+        let expected: Vec<_> = names
+            .iter()
+            .map(|name| {
+                (
+                    name.as_bytes().to_vec(),
+                    destination.to_owned(),
+                    format!("{:x}", Sha256::digest(NEW)),
+                    NEW.len() as u64,
+                )
+            })
+            .collect();
+        assert_eq!(receipts, expected);
     }
     fn recover(mut self, fault: Fault) {
         let target = Root::open(self.sides().1).unwrap();
@@ -321,10 +324,15 @@ impl Case {
             fs::write(self.sides().0.join("b"), NEW).unwrap();
         }
         self.fixture = self.fixture.reopened();
-        self.receipt();
+        self.receipts(&["a"]);
         self.baseline("b", self.prior());
         self.fixture.run().unwrap();
-        self.receipt();
+        let recovered: &[_] = if matches!(fault, Fault::Journal | Fault::Receipt) {
+            &["a", "b"]
+        } else {
+            &["a"]
+        };
+        self.receipts(recovered);
         for (file, revision) in installed {
             revision.check_file(&file).unwrap();
         }
@@ -391,6 +399,38 @@ fn interrupted_installs_keep_only_verified_common_baselines_and_recover_after_re
                 case.recover(fault);
             }
         }
+    }
+}
+
+#[test]
+fn edits_after_a_failed_receipt_use_the_last_flushed_baseline() {
+    let case = Case::new(true, true);
+    case.interrupt(Fault::Receipt);
+    case.fixture
+        .db
+        .0
+        .execute_batch("DROP TRIGGER receipt_write_fault")
+        .unwrap();
+    fs::write(case.sides().0.join("b"), OLD).unwrap();
+    fs::write(case.sides().1.join("b"), EDIT).unwrap();
+
+    case.fixture.run().unwrap();
+
+    case.receipts(&["a", "b"]);
+    case.baseline("b", Some(NEW));
+    Case::file(case.sides().0, "b", Some(OLD));
+    Case::file(case.sides().1, "b", Some(EDIT));
+    let conflict = case
+        .fixture
+        .db
+        .list::<DriveConflict>("conflict", 0, 10)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert!(conflict.complete && !conflict.resolved);
+    for root in [&case.fixture.a, &case.fixture.b] {
+        Case::file(root, conflict.portable.to_str().unwrap(), Some(OLD));
+        Case::file(root, conflict.local.to_str().unwrap(), Some(EDIT));
     }
 }
 
@@ -480,8 +520,48 @@ fn installation_receipts_preserve_non_utf8_path_bytes() {
 }
 
 #[test]
-#[ignore = "requires a parent-owned fixture; the parent kills this process after one committed file"]
+fn a_recreated_file_survives_retry_after_a_flushed_deletion() {
+    let mut case = Case::new(true, true);
+    case.fixture.run().unwrap();
+    case.fixture.pair.deletions = true;
+    let db = &case.fixture.db;
+    db.0.execute_batch(
+        "CREATE TRIGGER reject_removal BEFORE INSERT ON sync_receipts
+         WHEN NEW.bytes IS NULL BEGIN SELECT RAISE(FAIL,'removal receipt fault'); END;",
+    )
+    .unwrap();
+    fs::remove_file(case.sides().0.join("b")).unwrap();
+    let error = case.run_recorded(|_, _| {}).err().unwrap();
+    assert!(
+        error.to_string().contains("removal receipt fault"),
+        "{error}"
+    );
+    Case::file(case.sides().1, "b", None);
+    case.baseline("b", Some(NEW));
+
+    db.0.execute_batch("DROP TRIGGER reject_removal").unwrap();
+    fs::write(case.sides().0.join("b"), NEW).unwrap();
+    case.fixture.run().unwrap();
+
+    Case::file(case.sides().0, "b", Some(NEW));
+    Case::file(case.sides().1, "b", Some(NEW));
+    let job: crate::DriveOperation = db.get("operation", "interrupted-sync").unwrap().unwrap();
+    assert_eq!(job.sync_completion.unwrap().removed, 1);
+    let removals: u64 =
+        db.0.query_row(
+            "SELECT count(*) FROM sync_receipts WHERE bytes IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(removals, 1);
+}
+
+#[test]
+#[ignore = "requires a parent-owned fixture; the parent kills this process during receipt publication"]
 fn sync_receipt_crash_probe() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
     let root = PathBuf::from(std::env::var_os("LITTLE_CLIP_SYNC_RECEIPT_FIXTURE").unwrap());
     assert_eq!(
         fs::read(root.join(".owned-sync-receipt")).unwrap(),
@@ -489,34 +569,40 @@ fn sync_receipt_crash_probe() {
     );
     let (a, b): (PathBuf, PathBuf) =
         serde_json::from_slice(&fs::read(root.join("roots.json")).unwrap()).unwrap();
-    let db = Store::existing(&root.join("state/drives.sqlite"), false).unwrap();
+    let mut db = Store::existing(&root.join("state/drives.sqlite"), false).unwrap();
     let pair: SyncPair = db.get("pair", "edge").unwrap().unwrap();
+    let mut prepared_receipts = 0;
+    db.0.authorizer(Some(move |context: AuthContext<'_>| {
+        if matches!(
+            context.action,
+            AuthAction::Insert {
+                table_name: "sync_receipts"
+            }
+        ) {
+            prepared_receipts += 1;
+            if prepared_receipts == 2 {
+                fs::write(root.join("ready"), b"second write queued for receipt").unwrap();
+                loop {
+                    std::thread::park();
+                }
+            }
+        }
+        Authorization::Allow
+    }))
+    .unwrap();
     sync::synchronize_with(
         &db,
         &pair,
         (&Root::open(&a).unwrap(), &Root::open(&b).unwrap()),
         &AtomicBool::new(false),
-        |_, _| {
-            let operation: crate::DriveOperation =
-                db.get("operation", "interrupted-sync").unwrap().unwrap();
-            if operation
-                .sync_completion
-                .as_ref()
-                .is_some_and(|s| s.installed == 1)
-            {
-                fs::write(root.join("ready"), b"one committed receipt").unwrap();
-                loop {
-                    std::thread::park();
-                }
-            }
-        },
+        |_, _| {},
         sync::Options {
             operation: Some("interrupted-sync"),
             ..Default::default()
         },
     )
     .unwrap();
-    panic!("parent must kill the held worker before its next file");
+    panic!("parent must kill the held worker during receipt publication");
 }
 
 #[test]
@@ -550,15 +636,20 @@ fn killed_sync_workers_retain_receipts_through_actual_service_startup() {
             command.env("LITTLE_CLIP_SYNC_RECEIPT_FIXTURE", root);
             let mut worker = crate::test_child::Owned(command.spawn().unwrap());
             let started = Instant::now();
-            while fs::read(root.join("ready")).ok().as_deref() != Some(b"one committed receipt") {
+            while fs::read(root.join("ready")).ok().as_deref()
+                != Some(b"second write queued for receipt")
+            {
                 assert!(
                     worker.0.try_wait().unwrap().is_none(),
-                    "fixture worker exited before its committed receipt"
+                    "fixture worker exited before the held receipt"
                 );
                 assert!(started.elapsed() < Duration::from_secs(10));
                 std::thread::sleep(Duration::from_millis(10));
             }
-            case.receipt();
+            case.receipts(&["a"]);
+            case.baseline("b", case.prior());
+            Case::file(case.sides().1, "b", Some(NEW));
+            Case::file(case.sides().1, "c", case.prior());
             worker.0.kill().unwrap();
             assert!(!worker.0.wait().unwrap().success());
             let service = crate::Service::start_with_inventory(
@@ -586,15 +677,18 @@ fn killed_sync_workers_retain_receipts_through_actual_service_startup() {
             assert_eq!(
                 operation.sync_completion,
                 Some(crate::SyncCompletion {
-                    installed: 1,
+                    installed: 2,
                     removed: 0,
-                    bytes: NEW.len() as u64,
+                    bytes: 2 * NEW.len() as u64,
                     conflict: None,
                 })
             );
-            case.receipt();
+            case.receipts(&["a", "b"]);
+            case.baseline("b", Some(NEW));
             service.shutdown().unwrap();
-            case.recover(Fault::Cancel);
+            case.fixture.run().unwrap();
+            case.receipts(&["a", "b"]);
+            Case::file(case.sides().1, "c", Some(NEW));
         }
     }
 }

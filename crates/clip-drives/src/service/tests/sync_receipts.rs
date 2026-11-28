@@ -99,12 +99,22 @@ fn failed_public_sync_keeps_receipts_and_retry_confirms_only_new_writes() {
         .find(|op| op.id == failed.id)
         .unwrap();
     assert_eq!(original.state, "failed");
-    assert_eq!(original.sync_completion, Some(expected.clone()));
+    assert_eq!(
+        original.sync_completion,
+        Some(crate::SyncCompletion {
+            installed: 2,
+            bytes: 30,
+            ..expected.clone()
+        })
+    );
     let retried = finish(&restarted, DriveRequest::Sync { pair: pair.id });
     assert_eq!(retried.sync_completion, Some(expected));
     revision.check_file(&installed).unwrap();
     assert_eq!(fs::read(local.join("c")).unwrap(), b"receipt payload");
-    for (id, path) in [(&failed.id, b"a"), (&retried.id, b"c")] {
+    for (id, expected) in [
+        (&failed.id, b"ab".as_slice()),
+        (&retried.id, b"c".as_slice()),
+    ] {
         let paths: Vec<Vec<u8>> =
             db.0.prepare("SELECT path FROM sync_receipts WHERE operation=?1 ORDER BY id")
                 .unwrap()
@@ -112,7 +122,10 @@ fn failed_public_sync_keeps_receipts_and_retry_confirms_only_new_writes() {
                 .unwrap()
                 .collect::<rusqlite::Result<_>>()
                 .unwrap();
-        assert_eq!(paths, vec![path.to_vec()]);
+        assert_eq!(
+            paths,
+            expected.iter().map(|byte| vec![*byte]).collect::<Vec<_>>()
+        );
     }
     restarted.shutdown().unwrap();
 }

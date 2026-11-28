@@ -1,5 +1,6 @@
 //! Conflict provenance is separate from ordinary common-baseline effects.
 use super::*;
+use crate::sync::receipt_journal;
 use serde::{Deserialize, Serialize};
 
 const CONFIRMED_KIND: &str = "installed-conflict-copy";
@@ -86,18 +87,7 @@ struct InstalledCopy {
 
 impl InstalledCopy {
     fn publish(&self, db: &Store, id: &str) -> Result<()> {
-        let transaction = db.0.unchecked_transaction()?;
-        // Claim the pending record under the write lock. The receipt and job
-        // summary commit with that claim, so another replay can do no work.
-        if db.0.execute(
-            "DELETE FROM entities WHERE kind=?1 AND id=?2",
-            params![CONFIRMED_KIND, id],
-        )? == 1
-        {
-            self.record(db)?;
-        }
-        transaction.commit()?;
-        Ok(())
+        receipt_journal::publish(db, CONFIRMED_KIND, id, || self.record(db))
     }
 
     fn record(&self, db: &Store) -> Result<()> {
@@ -123,19 +113,10 @@ impl InstalledCopy {
 }
 
 pub(in crate::sync) fn recover(db: &Store, pair: Option<&str>) -> Result<()> {
-    let mut after = String::new();
-    loop {
-        let ids = db.ids(CONFIRMED_KIND, &after, 128)?;
-        let Some(last) = ids.last() else {
-            return Ok(());
-        };
-        for id in &ids {
-            if let Some(copy) = db.get_bounded::<InstalledCopy>(CONFIRMED_KIND, id, 64 * 1024)?
-                && pair.is_none_or(|pair| pair == copy.pair)
-            {
-                copy.publish(db, id)?;
-            }
+    receipt_journal::replay(db, CONFIRMED_KIND, 64 * 1024, |copy: InstalledCopy, id| {
+        if pair.is_none_or(|pair| pair == copy.pair) {
+            copy.publish(db, id)?;
         }
-        after.clone_from(last);
-    }
+        Ok(())
+    })
 }
