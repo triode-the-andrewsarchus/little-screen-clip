@@ -194,7 +194,7 @@ fn save_baseline(db: &Store, pair: &str, path: &Path, hash: Option<&str>) -> Res
 mod blocked;
 mod completion;
 mod conflicts;
-pub(crate) use conflicts::{clear_interrupted_conflict_scans, migrate_conflict_paths};
+pub(crate) use conflicts::{migrate_conflict_paths, recover_interrupted_conflicts};
 pub(crate) mod fingerprints;
 mod staging;
 #[cfg(test)]
@@ -214,6 +214,18 @@ struct Reconcile<'a> {
     report: SyncReport,
     operation: Option<&'a str>,
     portable_filesystem: Option<String>,
+}
+struct Installed<'a> {
+    bytes: u64,
+    stage: Option<staging::Copy<'a>>,
+}
+impl Installed<'_> {
+    fn finish(self) -> Result<u64> {
+        if let Some(stage) = self.stage {
+            stage.finish()?;
+        }
+        Ok(self.bytes)
+    }
 }
 impl<'a> Reconcile<'a> {
     fn new(
@@ -243,24 +255,14 @@ impl<'a> Reconcile<'a> {
         entry: &Entry,
         target: &Path,
         existing: Option<&Entry>,
-    ) -> Result<u64> {
-        let needs_stage = matches!(
+    ) -> Result<Installed<'a>> {
+        let mut stage = matches!(
             (entry.kind.as_str(), existing),
             ("file", _) | ("symlink", Some(_))
-        );
-        if !needs_stage {
-            return install(
-                from,
-                to,
-                entry,
-                target,
-                existing,
-                self.cancel,
-                InstallOptions::default(),
-            );
-        }
-        let mut stage = staging::Copy::new(self, to, target, entry)?;
-        let written = install(
+        )
+        .then(|| staging::Copy::new(self, to, target, entry))
+        .transpose()?;
+        let bytes = install(
             from,
             to,
             entry,
@@ -268,11 +270,12 @@ impl<'a> Reconcile<'a> {
             existing,
             self.cancel,
             InstallOptions {
-                staging: Some(&mut stage),
+                staging: stage
+                    .as_mut()
+                    .map(|stage| stage as &mut dyn crate::root::CopyStage),
             },
         )?;
-        stage.finish()?;
-        Ok(written)
+        Ok(Installed { bytes, stage })
     }
     fn path(&mut self, path: &Path, a: Option<Entry>, b: Option<Entry>) -> Result<()> {
         if blocked::contains(self.db, &self.pair.id, path)? {
@@ -338,7 +341,9 @@ impl<'a> Reconcile<'a> {
             {
                 staging::delete(self, from, entry, portable_to_local)?;
             } else {
-                let bytes = self.install(from, to, entry, path, existing)?;
+                let bytes = self
+                    .install(from, to, entry, path, existing)
+                    .and_then(Installed::finish)?;
                 self.report.bytes += bytes;
                 self.report.files += 1;
                 if existing.is_none() && old.is_some() && old.as_deref() != hash {
@@ -410,7 +415,7 @@ pub(crate) fn changed(
         }
         entries.push((path, a, b));
     }
-    completion::begin(db, options.operation)?;
+    completion::begin(db, &pair.id, options.operation)?;
     blocked::prepare(db, &pair.id)?;
     let cache_updates = fingerprints::existing(db, pair, portable).map(|provenance| {
         (
@@ -499,7 +504,7 @@ pub(crate) fn synchronize_with(
             .into());
         }
     }
-    completion::begin(db, options.operation)?;
+    completion::begin(db, &pair.id, options.operation)?;
     blocked::prepare(db, &pair.id)?;
     db.0.execute("DELETE FROM sync_dirs WHERE pair=?1", [&pair.id])?;
     let mut after = Vec::new();

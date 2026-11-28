@@ -2,7 +2,8 @@
 use super::*;
 use crate::{DriveOperation, SyncCompletion};
 
-pub(super) fn begin(db: &Store, id: Option<&str>) -> Result<()> {
+pub(super) fn begin(db: &Store, pair: &str, id: Option<&str>) -> Result<()> {
+    conflicts::recover_confirmed_copies(db, Some(pair))?;
     if let Some(id) = id {
         let mut operation = operation(db, id)?;
         if operation.sync_completion.is_none() {

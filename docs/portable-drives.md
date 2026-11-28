@@ -1070,9 +1070,10 @@ storage separately from optional catalog files.
 
 Jobs shows **Confirmed conflict copies** separately when sync preserves files or
 links as variants. These receipts retain the conflict, source side, destination
-side and output path. An interrupted sync keeps its confirmed count, and its retry
-verifies copies already in place before installing the missing ones. Incomplete
-variant paths are held out of ordinary union until their conflict copy completes.
+side and output path. Once a flushed copy is recorded in SQLite, recovery can
+credit it to its original job even while the drive is offline. A retry verifies
+the copies already in place and installs the missing ones. Incomplete variant
+paths stay outside ordinary union until their conflict copy completes.
 
 Common write counts exclude scans, already equal files and conflict variants.
 Confirmed totals are lower bounds. A file installed just before a

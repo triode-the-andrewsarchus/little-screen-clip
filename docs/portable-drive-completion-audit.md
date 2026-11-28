@@ -5795,8 +5795,9 @@ open because the architecture service could not initialize both analyzers.
 
 Counts cover committed receipts. A file installed before an interrupted receipt
 can survive and be verified on retry without being recounted under the retry's
-job. Broader recovery after changes to incomplete variants and directory mount
-lifetimes remains open.
+job. The confirmed-install recovery below now covers that gap when the writer
+has saved its flushed-write record. Broader recovery after changes to
+incomplete variants and directory mount lifetimes remains open.
 
 ## Published backup results and restart
 
@@ -6748,3 +6749,29 @@ All 308 enabled backend tests passed. The daemon, CLI and file manager
 targets type-check, and scoped Clippy passed with the inherited geography
 lint allowed. The architecture comparison found identical clone signatures
 and cycle memberships after the test fixtures shared their setup.
+
+
+## Recovering a flushed conflict variant receipt
+
+The fault fixture rejected the first variant receipt after the output
+file and its directory were flushed. The older daemon kept the file
+and lost the original job's confirmed copy count on both a restart and
+a direct retry. The red tests are in
+`/tmp/lsc-nov28-conflict-receipt-recovery-red.log`.
+
+The writer now records the flushed effect before publishing its receipt
+and retiring its copy stage. One SQLite transaction consumes that record,
+adds the per-path receipt, and credits the original operation. Startup
+can replay the record with no mounted drive, and a direct retry replays
+records for that pair. The original job keeps its terminal status and
+the retry counts only its new writes. A stop before the flushed-write
+record reaches SQLite leaves the earlier installation's attribution
+uncertain.
+
+The native FAT32, exFAT and NTFS3 fixtures confirm attribution to the
+original job, identity of the retained file, three new receipts on the
+retry, and exact receipt counts after another startup. Reports are in
+`.fitness/evidence/nov28-confirmed-conflict-copy-recovery/`.
+All 310 enabled backend tests passed. The daemon, CLI and file manager
+targets type-check. Scoped Clippy passed with the inherited geography
+lint allowed.

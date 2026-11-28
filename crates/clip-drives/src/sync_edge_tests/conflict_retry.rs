@@ -519,3 +519,107 @@ fn reopen_registry(state: &std::path::Path) {
 fn recorded_conflicts(db: &Store) -> Vec<DriveConflict> {
     db.list("conflict", 0, 5).unwrap()
 }
+
+#[test]
+fn confirmed_variant_receipts_survive_failed_completion_and_offline_startup() {
+    recover_variant_receipt(Fixture::new(), true);
+}
+
+#[test]
+fn confirmed_variant_receipts_keep_the_original_terminal_job_on_retry() {
+    recover_variant_receipt(Fixture::new(), false);
+}
+
+#[test]
+#[ignore = "requires isolated FAT32, exFAT and NTFS guest source mounts"]
+fn native_confirmed_variant_receipts_survive_a_failed_completion() {
+    let (_media, fixture, _) = native_fs::fixture();
+    recover_variant_receipt(fixture, true);
+}
+
+fn recover_variant_receipt(fixture: Fixture, restart: bool) {
+    let path = "report.txt";
+    fs::write(fixture.a.join(path), b"portable edit").unwrap();
+    fs::write(fixture.b.join(path), b"local edit").unwrap();
+    fixture
+        .db
+        .0
+        .execute_batch(
+            "CREATE TRIGGER reject_conflict_copy BEFORE INSERT ON conflict_copy_receipts
+             BEGIN
+                 SELECT RAISE(FAIL,'variant stage retired before its receipt')
+                 WHERE NOT EXISTS(SELECT 1 FROM entities WHERE kind='sync-stage');
+                 SELECT RAISE(FAIL,'confirmed variant receipt interrupted');
+             END;",
+        )
+        .unwrap();
+    let run = |operation: &str| {
+        sync::synchronize_with(
+            &fixture.db,
+            &fixture.pair,
+            (&Root::open(&fixture.a)?, &Root::open(&fixture.b)?),
+            &fixture.cancel,
+            |_, _| {},
+            sync::Options {
+                operation: Some(operation),
+                ..Default::default()
+            },
+        )
+    };
+    baseline_tests::record_operation(&fixture.db, "first");
+    let error = run("first").err().unwrap().to_string();
+    assert!(
+        error.contains("confirmed variant receipt interrupted"),
+        "{error}"
+    );
+    let conflict = recorded_conflicts(&fixture.db).pop().unwrap();
+    assert!(!conflict.complete);
+    assert_eq!(unpublished_copy_count(&fixture.db), 1);
+    let retained = fixture.a.join(&conflict.portable);
+    let installed = fs::File::open(&retained).unwrap();
+    let identity = little_clip_core::file_source::FileSource::capture_file(&installed).unwrap();
+    assert_eq!(fs::read(&retained).unwrap(), b"portable edit");
+    assert!(!fixture.b.join(&conflict.portable).exists());
+    fixture
+        .db
+        .0
+        .execute_batch("DROP TRIGGER reject_conflict_copy")
+        .unwrap();
+
+    let expected_state = if restart {
+        reopen_registry(&fixture._temp.path().join("state"));
+        assert_completion(&fixture.db, "first", "interrupted", 1, 13);
+        "interrupted"
+    } else {
+        fixture
+            .db
+            .update_operation("first", |operation| {
+                operation.state = "failed".into();
+                operation.finished = Some(1);
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+        "failed"
+    };
+    baseline_tests::record_operation(&fixture.db, "retry");
+    assert_eq!(run("retry").unwrap().conflicts, 1);
+    assert_completion(&fixture.db, "first", expected_state, 1, 13);
+    assert_completion(&fixture.db, "retry", "running", 3, 33);
+    assert_receipts(&fixture.db, &conflict);
+    assert_eq!(unpublished_copy_count(&fixture.db), 0);
+    identity.check_file(&installed).unwrap();
+
+    reopen_registry(&fixture._temp.path().join("state"));
+    assert_completion(&fixture.db, "first", expected_state, 1, 13);
+    assert_receipts(&fixture.db, &conflict);
+}
+
+fn unpublished_copy_count(db: &Store) -> u64 {
+    db.0.query_row(
+        "SELECT count(*) FROM entities WHERE kind='installed-conflict-copy'",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap()
+}

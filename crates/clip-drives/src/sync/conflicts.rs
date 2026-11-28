@@ -2,6 +2,7 @@
 use super::*;
 mod receipts;
 mod registry;
+pub(super) use receipts::recover as recover_confirmed_copies;
 use receipts::{Copy, Side};
 pub(crate) use registry::migrate_conflict_paths;
 pub(super) use registry::resolve_converged;
@@ -35,12 +36,12 @@ fn tree_hash(db: &Store, id: &str) -> Result<String> {
 const SCRATCH_PREFIX: &str = "conflict-tree:";
 
 // The coordinator holds the state-directory lock before restarting workers.
-pub(crate) fn clear_interrupted_conflict_scans(db: &Store) -> Result<()> {
+pub(crate) fn recover_interrupted_conflicts(db: &Store) -> Result<()> {
     db.0.execute(
         "DELETE FROM entries WHERE scan GLOB ?1",
         [format!("{SCRATCH_PREFIX}*")],
     )?;
-    Ok(())
+    recover_confirmed_copies(db, None)
 }
 
 struct PreservedTree<'a> {
@@ -169,8 +170,9 @@ impl Reconcile<'_> {
             }
             return Ok(());
         }
-        let bytes = self.install(from, to, entry, name, None)?;
-        copy.confirm(self, entry, receipt_path, bytes)
+        let installed = self.install(from, to, entry, name, None)?;
+        copy.confirm(self, entry, receipt_path, installed.bytes)?;
+        installed.finish().map(|_| ())
     }
     pub(super) fn preserve_conflict(&mut self, a: &Entry, b: &Entry) -> Result<()> {
         let (ah, at) = content_key(self, Side::Portable, a)?;
