@@ -2,6 +2,7 @@
 use super::*;
 use crate::sync_edge_tests::native_fs;
 use std::{fs::FileTimes, io::Write, os::unix::fs::MetadataExt};
+mod active_copy;
 
 fn inotify_instances() -> usize {
     fs::read_dir("/proc/self/fd")
@@ -116,6 +117,7 @@ fn inotify_owner_probe() {
     assert!(root.starts_with("/work/tmp"));
     let drive: Drive = serde_json::from_slice(&fs::read(root.join("drive.json")).unwrap()).unwrap();
     let selected = drive.id.clone();
+    let portable = drive.mount.clone().unwrap();
     let service = Service::start_with_inventory(
         DriveConfig {
             sync_interval_seconds: 3600,
@@ -134,6 +136,7 @@ fn inotify_owner_probe() {
         },
     );
     fs::write(root.join("ready"), b"ready").unwrap();
+    active_copy::hold_if_requested(&root, &portable);
     let started = Instant::now();
     let mut settled = false;
     while !root.join("stop").exists() {
@@ -164,6 +167,10 @@ fn inotify_owner_probe() {
 #[test]
 #[ignore = "changes inotify limits only inside a disposable guest"]
 fn guest_event_loss_recovers_union_conflicts_and_prompt_nested_edits_without_a_client() {
+    exercise_overflow(None);
+}
+
+fn exercise_overflow(active: Option<&str>) {
     let mut drive = native_fs::guest_drive();
     let _limit = Limit::set("max_queued_events", b"64");
     let media = tempfile::tempdir_in(drive.mount.as_ref().unwrap()).unwrap();
@@ -172,6 +179,9 @@ fn guest_event_loss_recovers_union_conflicts_and_prompt_nested_edits_without_a_c
     fs::write(media.path().join("restore.txt"), b"restore by default").unwrap();
     let temp = tempfile::tempdir().unwrap();
     let local = temp.path().join("local");
+    if let Some(direction) = active {
+        fs::write(temp.path().join("hold-copy"), direction).unwrap();
+    }
     fs::write(
         temp.path().join("drive.json"),
         serde_json::to_vec(&drive).unwrap(),
@@ -189,6 +199,10 @@ fn guest_event_loss_recovers_union_conflicts_and_prompt_nested_edits_without_a_c
     command.env("LITTLE_CLIP_EVENT_LOSS_FIXTURE", temp.path());
     let mut owner = crate::test_child::Owned(command.spawn().unwrap());
     wait_contents(&temp.path().join("ready"), b"ready");
+    active_copy::wait_watched(&mut owner.0, media.path());
+    if active.is_some() {
+        wait_contents(&temp.path().join("copy-held"), b"held");
+    }
     let nested = Path::new("lost-directory/deep/edit.txt");
     // No daemon thread can drain inotify while its owned process is stopped.
     // Alternating names prevent event coalescing; >64 queued mutations force
@@ -218,6 +232,21 @@ fn guest_event_loss_recovers_union_conflicts_and_prompt_nested_edits_without_a_c
         fs::write(media.path().join(nested), b"created after overflow").unwrap();
         fs::write(local.join("local-only.txt"), b"union from local").unwrap();
     });
+    if active.is_some() {
+        // The creation events followed the overflowing noise, so only recovery
+        // can discover this watch while the earlier copy is still unpublished.
+        active_copy::wait_watched(&mut owner.0, &media.path().join(nested.parent().unwrap()));
+        let destination = if active == Some("portable") {
+            local.as_path()
+        } else {
+            media.path()
+        };
+        assert!(!destination.join(active_copy::FILE).exists());
+        fs::write(temp.path().join("release-copy"), b"release").unwrap();
+        let payload = vec![0x5a; active_copy::BYTES];
+        wait_contents(&local.join(active_copy::FILE), &payload);
+        wait_contents(&media.path().join(active_copy::FILE), &payload);
+    }
     wait_contents(&local.join(nested), b"created after overflow");
     wait_contents(&media.path().join("local-only.txt"), b"union from local");
     wait_contents(&media.path().join("restore.txt"), b"restore by default");
@@ -250,16 +279,6 @@ fn guest_event_loss_recovers_union_conflicts_and_prompt_nested_edits_without_a_c
         1
     );
     fs::write(temp.path().join("stop"), b"stop").unwrap();
-    let started = Instant::now();
-    loop {
-        if let Some(status) = owner.0.try_wait().unwrap() {
-            assert!(status.success(), "Owned overflow daemon failed: {status}");
-            break;
-        }
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "Overflow child did not exit"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let result = owner.wait(Duration::from_secs(5));
+    assert!(result.success(), "Owned overflow daemon failed: {result}");
 }
