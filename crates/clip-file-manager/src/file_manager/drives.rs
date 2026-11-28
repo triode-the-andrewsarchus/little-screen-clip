@@ -409,18 +409,29 @@ impl Drives {
             }
         }
         for conflict in status.conflicts.iter().filter(|c| !c.resolved) {
-            if self.seen.insert(format!("conflict:{}", conflict.id)) {
-                self.notice=Some(("Drive sync conflict: both portable and local variants were preserved. Open Drive jobs to review.".into(),true));
+            let (prefix, message) = if conflict.complete {
+                (
+                    "conflict-complete:",
+                    "Drive sync conflict: both portable and local variants were preserved. Open Drive jobs to review.",
+                )
+            } else {
+                (
+                    "conflict:",
+                    "Drive sync conflict: saving both variants is incomplete. Open Drive jobs to review.",
+                )
+            };
+            if self.seen.insert(format!("{prefix}{}", conflict.id)) {
+                self.notice = Some((message.into(), true));
             }
         }
         self.initialized = true;
         if self.seen.len() > 2048 {
             self.seen.retain(|id| {
                 status.operations.iter().any(|o| o.id == *id)
-                    || status
-                        .conflicts
-                        .iter()
-                        .any(|c| format!("conflict:{}", c.id) == *id)
+                    || id
+                        .strip_prefix("conflict:")
+                        .or_else(|| id.strip_prefix("conflict-complete:"))
+                        .is_some_and(|key| status.conflicts.iter().any(|c| c.id == key))
             });
         }
         self.status = status;

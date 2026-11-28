@@ -2,6 +2,56 @@
 use super::*;
 
 #[test]
+fn conflict_notices_distinguish_incomplete_preservation_and_later_completion_once() {
+    let mut conflict = DriveConflict {
+        id: "owned-conflict".into(),
+        pair: "owned-pair".into(),
+        path: "report.txt".into(),
+        portable: "report.portable.txt".into(),
+        local: "report.local.txt".into(),
+        message: "Preserving both sides".into(),
+        complete: false,
+        resolved: false,
+    };
+    let status = |conflict: &DriveConflict| DriveStatus {
+        conflicts: vec![conflict.clone()],
+        ..Default::default()
+    };
+    let mut drives = Drives::default();
+    drives.accept_status(status(&conflict));
+    let (notice, attention) = drives.notice.take().unwrap();
+    assert!(attention);
+    assert!(notice.contains("incomplete"), "{notice}");
+    assert!(!notice.contains("were preserved"), "{notice}");
+    drives.accept_status(status(&conflict));
+    assert!(
+        drives.notice.is_none(),
+        "An unchanged conflict repeated its notice"
+    );
+
+    conflict.complete = true;
+    drives.accept_status(status(&conflict));
+    let (notice, attention) = drives.notice.take().unwrap();
+    assert!(attention, "The conflict still needs a resolution");
+    assert!(notice.contains("were preserved"), "{notice}");
+    assert!(!notice.contains("incomplete"), "{notice}");
+    drives.accept_status(status(&conflict));
+    assert!(drives.notice.is_none());
+
+    // Retiring old notification history must keep both observed states of the
+    // current conflict, or routine polling would advertise completion again.
+    for index in 0..2050 {
+        drives.seen.insert(format!("expired-operation-{index}"));
+    }
+    drives.accept_status(status(&conflict));
+    drives.accept_status(status(&conflict));
+    assert!(drives.notice.is_none());
+    conflict.resolved = true;
+    drives.accept_status(status(&conflict));
+    assert!(drives.notice.is_none());
+}
+
+#[test]
 fn multiline_job_notice_keeps_the_full_report_in_persistent_details() {
     let operation = DriveOperation {
         id: "owned-report".into(),
