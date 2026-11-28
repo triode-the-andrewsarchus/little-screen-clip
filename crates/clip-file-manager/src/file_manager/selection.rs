@@ -108,6 +108,7 @@ impl FileManager {
             return self.similarity_canvas.entries.iter().collect();
         }
         if self.is_photo_globe() {
+            let context = self.search_preview_context();
             return self
                 .directory
                 .as_ref()
@@ -115,8 +116,7 @@ impl FileManager {
                 .flat_map(|directory| {
                     self.photo_globe
                         .locations
-                        .current_photos(directory)
-                        .iter()
+                        .current_photos(directory, &self.visible, &context)
                         .map(|photo| &directory.entries[photo.index])
                 })
                 .collect();

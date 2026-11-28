@@ -2030,6 +2030,49 @@ fn recursive_photo_selection_and_keyboard_use_canvas_entries() {
 }
 
 #[test]
+fn photo_globe_selection_survives_sorting_and_respects_visibility() {
+    let root = tempfile::tempdir().unwrap();
+    let visible_photo = root.path().join("visible.jpg");
+    let hidden_photo = root.path().join(".hidden.jpg");
+    for path in [&visible_photo, &hidden_photo] {
+        std::fs::write(path, b"fixture").unwrap();
+    }
+    let (mut manager, _jobs) = loaded(root.path());
+    manager.set_view(BrowserView::Photos);
+    manager.set_photo_mode(gallery::PhotoMode::Globe);
+    manager.show_hidden = true;
+    manager.rebuild_visible();
+    let context = manager.search_preview_context();
+    let directory = manager.directory.as_ref().unwrap();
+    let locations = &mut manager.photo_globe.locations;
+    assert!(locations.sync(directory, &manager.visible, &context));
+    for &index in &manager.visible {
+        locations.photos.insert(
+            index,
+            gallery::locations::LocatedPhoto {
+                index,
+                coordinates: [0.0, 0.0],
+                orientation: 1,
+            },
+        );
+    }
+    manager.select_all();
+    manager.sort.descending = !manager.sort.descending;
+    manager.rebuild_visible();
+    assert_eq!(
+        manager.selected_paths(),
+        [hidden_photo, visible_photo.clone()]
+    );
+    manager.show_hidden = false;
+    manager.rebuild_visible();
+    assert_eq!(manager.selected_paths(), [visible_photo]);
+    let directory = manager.directory.as_ref().unwrap();
+    let locations = &mut manager.photo_globe.locations;
+    assert!(locations.sync(directory, &manager.visible, &context));
+    assert_eq!(locations.photos.len(), 1);
+}
+
+#[test]
 fn image_viewer_collection_ignores_a_previous_similarity_folder() {
     let root = tempfile::tempdir().unwrap();
     let old = root.path().join("old");

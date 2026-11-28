@@ -2,7 +2,12 @@
 use super::{Directory, jobs};
 use crate::file_manager::search::PreviewContext;
 use little_clip_core::{JobError, jobs::task::Task};
-use std::{collections::VecDeque, path::PathBuf, sync::atomic::Ordering, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet, VecDeque},
+    path::PathBuf,
+    sync::atomic::Ordering,
+    time::Duration,
+};
 
 const BATCH_SIZE: usize = 16;
 const BATCHES_IN_FLIGHT: usize = 4;
@@ -23,7 +28,7 @@ pub(in crate::file_manager) struct Locations {
     scanned: usize,
     scheduled: usize,
     pending: VecDeque<Task<Vec<LocatedPhoto>>>,
-    pub photos: Vec<LocatedPhoto>,
+    pub photos: BTreeMap<usize, LocatedPhoto>,
 }
 
 impl Locations {
@@ -46,16 +51,28 @@ impl Locations {
             .is_some_and(|(path, _)| path == directory)
     }
 
-    pub fn current_photos(&self, directory: &Directory) -> &[LocatedPhoto] {
-        if !self.dirty
-            && self.source.as_ref().is_some_and(|(path, signature)| {
-                *path == directory.path && *signature == directory.signature
-            })
-        {
-            &self.photos
-        } else {
-            &[]
-        }
+    pub fn current_photos(
+        &self,
+        directory: &Directory,
+        visible: &[usize],
+        context: &PreviewContext,
+    ) -> impl Iterator<Item = &LocatedPhoto> {
+        let current = self.matches(directory, context);
+        // Selection reconciles before the map's next frame updates its scan.
+        let visible =
+            (current && self.dirty).then(|| visible.iter().copied().collect::<HashSet<_>>());
+        self.photos.values().filter(move |photo| {
+            current
+                && visible
+                    .as_ref()
+                    .is_none_or(|visible| visible.contains(&photo.index))
+        })
+    }
+
+    fn matches(&self, directory: &Directory, context: &PreviewContext) -> bool {
+        self.source.as_ref().is_some_and(|(path, signature)| {
+            *path == directory.path && *signature == directory.signature
+        }) && self.context.same(context)
     }
 
     // A replaced directory or changed filtered membership retires the old readers.
@@ -67,9 +84,7 @@ impl Locations {
         visible: &[usize],
         context: &PreviewContext,
     ) -> bool {
-        let same_source = self.source.as_ref().is_some_and(|(path, signature)| {
-            *path == directory.path && *signature == directory.signature
-        }) && self.context.same(context);
+        let same_source = self.matches(directory, context);
         if same_source && !self.dirty {
             return false;
         }
@@ -83,10 +98,17 @@ impl Locations {
         if same_source && self.candidates == candidates {
             return false;
         }
+        let mut photos = std::mem::take(&mut self.photos);
+        if same_source {
+            photos.retain(|index, _| candidates.binary_search(index).is_ok());
+        } else {
+            photos.clear();
+        }
         *self = Self {
             source: Some((directory.path.clone(), directory.signature)),
             context: context.clone(),
             candidates,
+            photos,
             ..Self::default()
         };
         true
@@ -101,7 +123,8 @@ impl Locations {
             }
             self.scanned = (self.scanned + BATCH_SIZE).min(self.candidates.len());
             if let Ok(photos) = result {
-                self.photos.extend(photos);
+                self.photos
+                    .extend(photos.into_iter().map(|photo| (photo.index, photo)));
             }
         }
 
@@ -109,6 +132,7 @@ impl Locations {
             let end = (self.scheduled + BATCH_SIZE).min(self.candidates.len());
             let batch: Vec<_> = self.candidates[self.scheduled..end]
                 .iter()
+                .filter(|index| !self.photos.contains_key(index))
                 .map(|&index| {
                     let entry = &directory.entries[index];
                     (index, entry.path.clone(), entry.revision)

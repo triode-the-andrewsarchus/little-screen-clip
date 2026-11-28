@@ -333,9 +333,9 @@ mod tests {
     }
 
     #[test]
-    fn radiacode_tracks_sort_with_map_documents() {
-        for name in ["survey.RCTRK", "route.gpx", "map.geojson"] {
-            assert_eq!(family(&file_entry(name)), Category::Document);
+    fn poi_files_sort_with_map_documents() {
+        for name in ["places.POI", "survey.RCTRK", "route.gpx", "map.geojson"] {
+            assert_eq!(family(&file_entry(name)), Category::Geography);
         }
     }
 

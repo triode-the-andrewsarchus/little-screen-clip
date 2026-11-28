@@ -9,8 +9,15 @@ use std::{
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
 const MAX_VALUE_BYTES: i32 = 64 * 1024;
 
+struct Points {
+    features: Vec<RawFeature>,
+    truncated: bool,
+}
+
 pub(super) fn parse(title: String, bytes: &[u8]) -> Result<Document, String> {
-    prepare(title, points(bytes, MAX_PATHS)?, Vec::new())
+    let points = points(bytes, MAX_PATHS)?;
+    let notes = points.truncated.then(limit_note).into_iter().collect();
+    prepare(title, points.features, notes)
 }
 
 pub(super) fn folder(folder: &Path, cancelled: &AtomicBool) -> Result<Document, String> {
@@ -22,6 +29,7 @@ pub(super) fn folder(folder: &Path, cancelled: &AtomicBool) -> Result<Document, 
     let mut notes = Vec::new();
     let mut skipped = directory.skipped;
     let mut opened = 0;
+    let mut truncated = false;
     for entry in directory.entries.into_iter().filter(|entry| {
         entry.regular_file
             && entry
@@ -32,14 +40,19 @@ pub(super) fn folder(folder: &Path, cancelled: &AtomicBool) -> Result<Document, 
         if cancelled.load(Ordering::Relaxed) {
             return Err("POI folder opening cancelled".into());
         }
-        match read_points(&entry.path, entry.revision, MAX_PATHS - features.len()) {
+        let remaining = MAX_PATHS - features.len();
+        if remaining == 0 {
+            truncated = true;
+            break;
+        }
+        match read_points(&entry.path, entry.revision, remaining) {
             Ok(mut points) => {
-                for point in &mut points {
-                    point
-                        .properties
-                        .push(("Source".into(), clip(&entry.name, 256)));
+                let source = clip(&entry.name, 256);
+                for point in &mut points.features {
+                    point.properties.push(("Source".into(), source.clone()));
                 }
-                features.extend(points);
+                features.extend(points.features);
+                truncated |= points.truncated;
                 opened += 1;
             }
             Err(error) => {
@@ -50,6 +63,9 @@ pub(super) fn folder(folder: &Path, cancelled: &AtomicBool) -> Result<Document, 
             }
         }
     }
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("POI folder opening cancelled".into());
+    }
     if opened == 0 {
         return Err(notes
             .into_iter()
@@ -58,6 +74,9 @@ pub(super) fn folder(folder: &Path, cancelled: &AtomicBool) -> Result<Document, 
     }
     if skipped > 0 {
         notes.insert(0, format!("{skipped} entries could not be included."));
+    }
+    if truncated {
+        notes.insert(0, limit_note());
     }
     let name = directory
         .path
@@ -68,7 +87,11 @@ pub(super) fn folder(folder: &Path, cancelled: &AtomicBool) -> Result<Document, 
     prepare(title, features, notes)
 }
 
-fn read_points(path: &Path, revision: u64, limit: usize) -> Result<Vec<RawFeature>, String> {
+fn limit_note() -> String {
+    format!("The POI overlay is limited to {MAX_PATHS} positions.")
+}
+
+fn read_points(path: &Path, revision: u64, limit: usize) -> Result<Points, String> {
     file_inventory::check_revision(path, revision)?;
     let bytes = file_source::read_file_snapshot(path, super::MAX_BYTES)?;
     let result = points(&bytes, limit)?;
@@ -76,14 +99,14 @@ fn read_points(path: &Path, revision: u64, limit: usize) -> Result<Vec<RawFeatur
     Ok(result)
 }
 
-fn points(bytes: &[u8], limit: usize) -> Result<Vec<RawFeature>, String> {
+fn points(bytes: &[u8], limit: usize) -> Result<Points, String> {
     if !bytes.starts_with(SQLITE_HEADER) {
         return Err("Unsupported POI format. This reader accepts Mapsforge POI databases.".into());
     }
     mapsforge(bytes, limit).map_err(|error| format!("Cannot read Mapsforge POIs: {error}"))?
 }
 
-fn mapsforge(bytes: &[u8], limit: usize) -> rusqlite::Result<Result<Vec<RawFeature>, String>> {
+fn mapsforge(bytes: &[u8], limit: usize) -> rusqlite::Result<Result<Points, String>> {
     let mut connection = sqlite_snapshot::open(bytes, MAX_VALUE_BYTES)?;
     // Initialize the built-in R-tree before installing the SELECT-only
     // authorizer. Trusted schema and view expansion are disabled throughout.
@@ -103,9 +126,10 @@ fn mapsforge(bytes: &[u8], limit: usize) -> rusqlite::Result<Result<Vec<RawFeatu
     let mut points = Vec::new();
     while let Some(row) = rows.next()? {
         if points.len() == limit {
-            return Ok(Err(format!(
-                "The POI overlay exceeds its {MAX_PATHS}-point limit"
-            )));
+            return Ok(Ok(Points {
+                features: points,
+                truncated: true,
+            }));
         }
         let lat: f64 = row.get(0)?;
         let lon: f64 = row.get(1)?;
@@ -120,7 +144,10 @@ fn mapsforge(bytes: &[u8], limit: usize) -> rusqlite::Result<Result<Vec<RawFeatu
     if points.is_empty() {
         return Ok(Err("The POI database contains no locations".into()));
     }
-    Ok(Ok(points))
+    Ok(Ok(Points {
+        features: points,
+        truncated: false,
+    }))
 }
 
 fn feature(lat: f64, lon: f64, data: &str) -> RawFeature {
@@ -196,5 +223,34 @@ mod tests {
         );
         let single = Document::from_path(&tmp.path().join("quay.POI")).unwrap();
         assert_eq!(single.features[0].name, "Quay");
+    }
+
+    #[test]
+    fn large_poi_sources_fill_the_overlay_and_report_truncation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy_index = "CREATE TABLE poi_index (id INTEGER PRIMARY KEY, lat REAL, lon REAL);
+                            INSERT INTO poi_index VALUES (1, 47.6, -122.32);";
+        database(&tmp.path().join("first.poi"), legacy_index, "First");
+        let large = tmp.path().join("large.poi");
+        database(&large, legacy_index, "Large");
+        let db = rusqlite::Connection::open(&large).unwrap();
+        db.execute_batch(&format!(
+            "WITH RECURSIVE ids(id) AS (
+                 VALUES (2) UNION ALL SELECT id + 1 FROM ids WHERE id <= {MAX_PATHS}
+             )
+             INSERT INTO poi_index SELECT id, 47.61, -122.3 FROM ids;
+             INSERT INTO poi_data SELECT id, 'name=Extra' FROM poi_index WHERE id > 1;"
+        ))
+        .unwrap();
+        drop(db);
+
+        let single = Document::from_path(&large).unwrap();
+        assert_eq!(single.points, MAX_PATHS);
+        assert_eq!(single.notes, [limit_note()]);
+        let combined = folder(tmp.path(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(combined.points, MAX_PATHS);
+        assert!(combined.title.ends_with("2 POI files"));
+        assert_eq!(combined.features[0].name, "First");
+        assert_eq!(combined.notes, [limit_note()]);
     }
 }

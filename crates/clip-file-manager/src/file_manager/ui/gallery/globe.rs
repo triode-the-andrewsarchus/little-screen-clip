@@ -88,14 +88,17 @@ impl View {
         }
         self.locations.poll(ctx, directory);
         if !self.centered
-            && let Some(photo) = self.locations.photos.first()
+            && let Some(photo) = self.locations.photos.values().next()
         {
             viewer.center_on_photo(photo.coordinates);
             self.centered = true;
         }
         if !self.bounds_ready && !self.locations.scanning() {
             viewer.set_photo_bounds(geographic_bounds(
-                self.locations.photos.iter().map(|photo| photo.coordinates),
+                self.locations
+                    .photos
+                    .values()
+                    .map(|photo| photo.coordinates),
             ));
             self.bounds_ready = true;
         }
@@ -143,13 +146,9 @@ impl PhotoLayer<'_> {
         let rect = background.rect;
         self.background = Some(background.clone());
         ui.interact(rect, list_id(), Sense::focusable_noninteractive());
-        let stacks = project_stacks(rect, &self.locations.photos, project);
+        let stacks = project_stacks(rect, self.locations.photos.values().copied(), project);
         if let Some(open) = self.expanded
-            && !stacks.iter().any(|stack| {
-                stack.cover.index == open.cover.index
-                    && stack.len() == open.len()
-                    && stack.anchor.distance(open.anchor) < 1.0
-            })
+            && !stacks.iter().any(|stack| stack.same_photos(open))
         {
             self.close_stack();
         }
@@ -262,18 +261,27 @@ impl Stack {
     fn len(&self) -> usize {
         1 + self.others.len()
     }
+
+    fn same_photos(&self, other: &Self) -> bool {
+        self.cover.index == other.cover.index
+            && self
+                .others
+                .iter()
+                .map(|photo| photo.index)
+                .eq(other.others.iter().map(|photo| photo.index))
+    }
 }
 
 // Compare the projected paper footprints, including the layers behind a
 // stack. At maximum zoom a shared capture location still has one hit target.
 fn project_stacks(
     rect: Rect,
-    photos: &[LocatedPhoto],
+    photos: impl IntoIterator<Item = LocatedPhoto>,
     project: impl Fn(f64, f64) -> Option<[f32; 2]>,
 ) -> Vec<Stack> {
     let mut stacks: Vec<Stack> = Vec::new();
     let mut cells = HashMap::new();
-    for &photo in photos {
+    for photo in photos {
         let [lat, lon] = photo.coordinates;
         let Some([x, y]) = project(lat, lon) else {
             continue;
@@ -574,7 +582,7 @@ mod tests {
             photo(2, 0.00003),
             photo(3, 0.001),
         ];
-        let close = project_stacks(VIEWPORT, &photos, |lat, lon| {
+        let close = project_stacks(VIEWPORT, photos, |lat, lon| {
             camera.project(lat, lon, VIEWPORT.width(), VIEWPORT.height())
         });
         assert_eq!(close.iter().map(Stack::len).collect::<Vec<_>>(), [3, 1]);
@@ -588,7 +596,7 @@ mod tests {
         );
 
         camera.zoom = 1.0;
-        let wide = project_stacks(VIEWPORT, &photos, |lat, lon| {
+        let wide = project_stacks(VIEWPORT, photos, |lat, lon| {
             camera.project(lat, lon, VIEWPORT.width(), VIEWPORT.height())
         });
         assert_eq!(wide.len(), 1);
@@ -603,11 +611,23 @@ mod tests {
             ..Default::default()
         };
         let photos = [photo(0, 179.9), photo(1, -179.9), photo(2, 0.0)];
-        let stacks = project_stacks(VIEWPORT, &photos, |lat, lon| {
+        let stacks = project_stacks(VIEWPORT, photos, |lat, lon| {
             camera.project(lat, lon, VIEWPORT.width(), VIEWPORT.height())
         });
         assert_eq!(stacks.len(), 1);
         assert_eq!(stacks[0].len(), 2);
         assert_eq!(stacks[0].others[0].index, 1);
+    }
+
+    #[test]
+    fn stack_identity_follows_membership_when_terrain_repositions_pins() {
+        let photos = [photo(0, 0.0), photo(1, 0.0)];
+        let original = project_stacks(VIEWPORT, photos, |_, _| Some([100.0, 100.0]));
+        let moved = project_stacks(VIEWPORT, photos, |_, _| Some([120.0, 100.0]));
+        let different = project_stacks(VIEWPORT, [photos[0], photo(2, 0.0)], |_, _| {
+            Some([100.0, 100.0])
+        });
+        assert!(moved[0].same_photos(&original[0]));
+        assert!(!different[0].same_photos(&original[0]));
     }
 }
