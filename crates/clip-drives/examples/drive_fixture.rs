@@ -1,4 +1,4 @@
-//! Explicit test-support IPC host; never inspects or mutates real block devices.
+//! Explicit test-support IPC host for directory fixtures and owned guest partitions.
 use clip_drives::{DriveReply, DriveRequest, Service};
 use little_clip_core::ipc::{IpcRequest, IpcResponse};
 use std::{
@@ -102,6 +102,21 @@ fn handle_request(
 
 fn start_fixture() -> Result<(Service, Option<ReleaseBackup>), Box<dyn Error>> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if let [state, flag, bucket] = args.as_slice()
+        && flag == "--hold-image"
+    {
+        let bucket = std::path::Path::new(bucket);
+        let backup_directory = bucket.parent().ok_or("Expected a backup directory")?;
+        let release = clip_drives::hold_fixture_image(bucket)?;
+        let service = Service::start_native_image_fixture(
+            clip_drives::DriveConfig {
+                backup_directory: Some(backup_directory.to_path_buf()),
+                ..Default::default()
+            },
+            PathBuf::from(state),
+        )?;
+        return Ok((service, Some(Box::new(release))));
+    }
     let (filesystem_identity, release_backup): (bool, Option<ReleaseBackup>) = match args.as_slice() {
         [_, _] => (false, None),
         [_, _, flag] if flag == "--filesystem-identity" => (true, None),
@@ -112,7 +127,7 @@ fn start_fixture() -> Result<(Service, Option<ReleaseBackup>), Box<dyn Error>> {
                 target.as_ref(),
             )?)),
         ),
-        _ => return Err("Usage: drive_fixture STATE_DIRECTORY SOURCE_DIRECTORY [--filesystem-identity | --hold-backup BUCKET FILE]".into()),
+        _ => return Err("Usage: drive_fixture STATE_DIRECTORY SOURCE_DIRECTORY [--filesystem-identity | --hold-backup BUCKET FILE] or drive_fixture STATE_DIRECTORY --hold-image BUCKET".into()),
     };
     let state = PathBuf::from(&args[0]);
     let source = PathBuf::from(&args[1]);

@@ -19,7 +19,7 @@ pub use catalog::mount_catalog;
 pub use discovery::discover;
 pub use little_clip_core::drives::*;
 #[cfg(feature = "test-support")]
-pub use root::copy_gate::hold_fixture_backup;
+pub use root::copy_gate::{hold_fixture_backup, hold_fixture_image};
 pub use service::Service;
 
 #[derive(Debug, thiserror::Error)]
@@ -81,7 +81,7 @@ pub(crate) fn raw_errno(error: Error) -> Option<i32> {
         error => panic!("Expected an I/O error, got {error}"),
     }
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn require_disposable_guest() {
     assert_eq!(std::env::var("LITTLE_CLIP_DRIVE_VM").unwrap(), "1");
     assert!(std::path::Path::new("/work/.owned-vm-fixture").is_file());

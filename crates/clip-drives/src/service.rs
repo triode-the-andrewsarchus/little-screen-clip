@@ -174,6 +174,43 @@ impl Service {
             }),
         )
     }
+    /// Starts real UDisks imaging for the declared partition of the disposable VM.
+    ///
+    /// # Errors
+    /// Returns an error for a missing or mismatched guest fixture or service startup failure.
+    ///
+    /// # Panics
+    /// Panics outside the disposable guest.
+    #[cfg(feature = "test-support")]
+    pub fn start_native_image_fixture(config: DriveConfig, state: PathBuf) -> Result<Self> {
+        crate::require_disposable_guest();
+        let device = PathBuf::from(
+            std::env::var("LITTLE_CLIP_DRIVE_TEST_DEVICE").map_err(|error| error.to_string())?,
+        );
+        let part_uuid =
+            std::env::var("LITTLE_CLIP_DRIVE_TEST_PARTUUID").map_err(|error| error.to_string())?;
+        let id = format!("part:{part_uuid}");
+        let original = discovery::select(discovery::discover()?, &id)?;
+        if original.device != device || original.disk_sequence.is_none() {
+            return Err("Native discovery did not find the owned fixture device".into());
+        }
+        Self::start_with_inventory(
+            config,
+            state,
+            Arc::new(move || {
+                let mut drives = discovery::discover()?;
+                drives.retain(|drive| {
+                    drive.id == id
+                        && drive.device == device
+                        && drive.disk_sequence == original.disk_sequence
+                });
+                for drive in &mut drives {
+                    drive.label = "Portable test drive".into();
+                }
+                Ok(drives)
+            }),
+        )
+    }
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn start_with_inventory(
         config: DriveConfig,

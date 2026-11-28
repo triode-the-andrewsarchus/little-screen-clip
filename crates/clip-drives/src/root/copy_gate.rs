@@ -24,14 +24,12 @@ struct Entry {
 }
 
 enum Destination {
-    #[cfg(test)]
     Exact(Scope),
     BackupBucket(Scope),
 }
 impl Destination {
     fn matches(&self, scope: &Scope) -> bool {
         match self {
-            #[cfg(test)]
             Self::Exact(root) => root == scope,
             Self::BackupBucket(bucket) => {
                 scope.namespace == bucket.namespace
@@ -56,7 +54,6 @@ pub(crate) struct Gate {
     resume: Option<mpsc::Sender<()>>,
 }
 impl Gate {
-    #[cfg(test)]
     pub fn arm(root: &Root, target: &Path, after: u64) -> Self {
         Self::write(root, target, after, Destination::Exact(root.scope()))
     }
@@ -140,11 +137,35 @@ pub fn hold_fixture_backup(
     if !valid_relative(target) || target.as_os_str().is_empty() {
         return Err("Expected a relative backup fixture file".into());
     }
-    let mut gate = Gate::backup_stage(&bucket, target, 1);
-    let bucket_path = bucket.path;
-    Ok(move || {
+    Ok(fixture_release(
+        Gate::backup_stage(&bucket, target, 1),
+        bucket.path,
+    ))
+}
+
+/// Holds a partition image after its first copy checkpoint in the owned VM.
+/// The release callback verifies that the image reached the checkpoint.
+///
+/// # Errors
+/// Returns an error if the backup bucket is invalid or the stage was never reached.
+///
+/// # Panics
+/// Panics outside the disposable guest.
+#[cfg(feature = "test-support")]
+pub fn hold_fixture_image(bucket: &Path) -> Result<impl FnOnce() -> Result<()> + Send + use<>> {
+    crate::require_disposable_guest();
+    let bucket = Root::open(bucket)?;
+    Ok(fixture_release(
+        Gate::arm(&bucket, Path::new(""), 1),
+        bucket.path,
+    ))
+}
+
+#[cfg(feature = "test-support")]
+fn fixture_release(mut gate: Gate, bucket: PathBuf) -> impl FnOnce() -> Result<()> + Send {
+    move || {
         let checkpoint = gate.entered.try_recv().map_err(|error| error.to_string())?;
-        if !checkpoint.path.starts_with(&bucket_path)
+        if !checkpoint.path.starts_with(&bucket)
             || checkpoint.written == 0
             || checkpoint.file.metadata()?.len() < checkpoint.written
         {
@@ -152,7 +173,7 @@ pub fn hold_fixture_backup(
         }
         gate.release();
         Ok(())
-    })
+    }
 }
 impl Drop for Gate {
     fn drop(&mut self) {
