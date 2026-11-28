@@ -26,17 +26,17 @@ def mount_id():
 
 
 @contextmanager
-def fixture(build, env, root):
+def fixture(build, env, root, *, user=USER):
     endpoint = Path(env['XDG_RUNTIME_DIR']) / 'little-screen-clip.sock'
     with (root / 'fixture.log').open('a') as log:
         proc = subprocess.Popen(
-            [*USER, build / 'examples/drive_fixture', root / 'state', '--native-image', root / 'backups'],
+            [*user, build / 'examples/drive_fixture', root / 'state', '--native-image', root / 'backups'],
             env=env, start_new_session=True, stdout=log, stderr=subprocess.STDOUT,
         )
         try:
             wait_for(lambda: endpoint.exists() or proc.poll() is not None, 'native image fixture IPC')
             assert proc.poll() is None, (root / 'fixture.log').read_text()
-            yield
+            yield proc
         finally:
             stop_process(proc)
             endpoint.unlink(missing_ok=True)

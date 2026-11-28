@@ -22,7 +22,7 @@ hash=$(printf '%s\n' "$password" | /usr/bin/openssl passwd -6 -stdin)
 chown 1337:1337 /work/auth/password
 unset password hash
 export LITTLE_CLIP_DRIVE_TEST_PASSWORD_FILE=/work/auth/password
-printf 'auth required pam_unix.so\naccount required pam_unix.so\n' >/etc/pam.d/polkit-1
+printf 'auth required pam_unix.so\naccount required pam_unix.so\nsession required pam_permit.so\n' >/etc/pam.d/polkit-1
 cat >/etc/polkit-1/rules.d/00-drive-prompt.rules <<'JS'
 polkit.addRule(function(action, subject) {
     if (subject.user !== "drivefixture") {
@@ -48,10 +48,11 @@ mkdir -p /dev/pts
 if ! /usr/bin/mountpoint -q /dev/pts; then
     /usr/bin/mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
 fi
-# Keep the sidebar label readable when UDisks remounts this fixture.
-test "$LITTLE_CLIP_DRIVE_TEST_FILESYSTEM" = vfat
-/usr/bin/umount /work/media
-/usr/bin/fatlabel "$LITTLE_CLIP_DRIVE_TEST_DEVICE" DRIVEAUTH
-/usr/bin/udevadm trigger --action=change "/sys/class/block/${LITTLE_CLIP_DRIVE_TEST_DEVICE##*/}"
-/usr/bin/udevadm settle --timeout=10
-/usr/bin/mount --internal-only -t vfat "$LITTLE_CLIP_DRIVE_TEST_DEVICE" /work/media
+# Keep the sidebar label readable for the FAT32 desktop fixture.
+if [ "$LITTLE_CLIP_DRIVE_TEST_FILESYSTEM" = vfat ]; then
+    /usr/bin/umount /work/media
+    /usr/bin/fatlabel "$LITTLE_CLIP_DRIVE_TEST_DEVICE" DRIVEAUTH
+    /usr/bin/udevadm trigger --action=change "/sys/class/block/${LITTLE_CLIP_DRIVE_TEST_DEVICE##*/}"
+    /usr/bin/udevadm settle --timeout=10
+    /usr/bin/mount --internal-only -t vfat "$LITTLE_CLIP_DRIVE_TEST_DEVICE" /work/media
+fi

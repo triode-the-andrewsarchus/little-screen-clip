@@ -32,7 +32,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 4.4 | Complete | Review and execution validate access, tooling and the previous version. Native tests cover missing tooling, denied bucket access, invalid bases, destination history and sharing. A real quota limit or full filesystem imposed during a copy fails the job, retains current and permits retry. |
 | 4.5 | Complete | Newly installed files are read back through the retained descriptor. A changed byte in a copied or reflinked output stops publication. Native FAT32, exFAT and NTFS sources retain exact prior bytes and confirm 256 KiB of exclusive Btrfs allocation for a 4 KiB edit after retry. |
 | 4.6 | Partial | Explicit retention now protects open providers with cross-process directory leases and checks mounted catalogs beyond status pagination. Durable withdrawal/quarantine, paused recovery and unprivileged Btrfs fallback now pass targeted and native-image acceptance. Broader interruption and responsiveness matrices remain. |
-| 5.1 | Partial | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Real USB removal and return during copying now pass on FAT32/exFAT/NTFS3. The desktop acceptance verifies password dismissal and approval through the installed systemd user service. Native unplug and reinsert now preserve the returned mount before request preparation, after command preparation, after unmount, and before image-read authorization. Removal while UDisks itself awaits authorization after resolving the selector remains unverified. |
+| 5.1 | Partial | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Real USB removal and return during copying now pass on FAT32/exFAT/NTFS3. The desktop acceptance verifies password dismissal and approval through the installed systemd user service. Native unplug and reinsert now preserve the returned mount before request preparation, after command preparation, after unmount, and before image-read authorization. Removal during the old UDisks password wait reproduced an unwanted unmount. The new post-authorization helper preserves the returned mount through a real PAM prompt. Installed-session coverage of this helper remains pending. |
 | 5.2 | Complete | Real UDisks/PolicyKit tests prove authorized image reads, unprivileged denial and busy-device refusal on FAT32/exFAT/NTFS partitions. The installed systemd user service now also passes desktop approval and dismissal with the KDE PolicyKit agent registered for the logind Wayland session. Dismissal restores the mount without publishing, and approval publishes a verified image. |
 | 5.3 | Complete | Exact authorized-device/image hashes, partition sizes, durable publication and checksummed source manifests pass on real FAT32/exFAT/NTFS GPT partitions. Manifests retain typed partition number/start/byte offset/logical sector size/type/label/flags and immediate containing-table type/identifier; unknown fields remain unknown. Native tests assert actual GPT layout and exact manifest retention. See the partition-layout checkpoint and its guest report. |
 | 5.4 | Partial | Real Btrfs image delta and exact nonzero sectors pass; real non-Btrfs partition images now pass on FAT32/exFAT/NTFS with exact source SHA-256 and retained earlier images. Removal during copying preserves the current image, its manifest and the current reference on FAT32/exFAT/NTFS3. Mount-option, verification-phase and Btrfs interruption matrices remain. |
@@ -7890,3 +7890,29 @@ checks pass. Reusing the helper resolver removes the initially introduced
 clone. Architecture comparison retains 4,482 clone groups and 145 cycles,
 with average/max complexity unchanged at 3.53/274. Its remaining raw findings
 touch existing service clones and reorder cycles in unchanged files.
+
+## Real PAM authorization for the partition-unmount helper
+
+The owned USB guest now registers pkttyagent for its application service
+process and requires a real PAM password for pkexec. The guest-only policy
+permits the subsequent image descriptor so each case isolates administrative
+unmount authorization. It generates a temporary account password inside the
+guest and supplies it through the agent's private terminal.
+
+All nine cases pass on FAT32, exFAT and NTFS3. Approval unmounts the admitted
+partition and publishes an image matching its full SHA-256. Dismissal retains
+the original unique mount ID and reports a terminal failure with zero copied
+bytes. For hotplug, the agent displays its password prompt before the guest
+removes the USB partition and returns it at the same /dev/sda1 name. The disk
+sequence and unique mount ID change. Supplying the password then starts the
+helper, which refuses the retired mount ID, retains zero copied bytes and
+preserves the returned mount. Logs are under
+`.fitness/evidence/nov28-image-preparation-hotplug/password-{vfat,exfat,ntfs3}-{approve,decline,hotplug}/`.
+
+The reusable guest account setup now supplies a PAM session entry for pkexec
+and labels only the FAT32 desktop fixture. The password tests reuse the native
+fixture's owned process lifetime and mount helpers. Python compilation, shell
+syntax and diff checks pass. Architecture comparison retains 4,482 clone groups
+and 145 cycles with unchanged average/maximum complexity. The installed
+systemd user-service desktop scenario still needs this helper's real agent
+path, and permission-required restoration mounts remain incomplete.

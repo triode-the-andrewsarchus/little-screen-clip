@@ -507,3 +507,15 @@ refusal, zero published image bytes, actual USB removal and return, preservation
 of the returned mount across service restart, stale helper-record refusal, and
 a byte-verified image retry through the administrative helper. The final retry
 uses a guest-only PolicyKit approval rule for pkexec. All account and policy changes remain in the guest.
+
+### Real password approval during USB unmount
+
+Use `vm_usb_unmount_password.sh BUILD_DIRECTORY FILESYSTEM OUTCOME` with
+the same owned removable disk and build directory. The outcomes are
+`approve`, `decline` and `hotplug`. The guest creates a temporary account
+with a random password and registers a real process-scoped pkttyagent. It
+requires PAM authentication for the administrative helper. Approval verifies
+the image against the native partition, dismissal preserves the source mount,
+and hotplug removes/reinserts the partition while the password prompt is open.
+Supplying the password after hotplug must preserve the returned mount and
+report a failed job with zero copied bytes. Credentials remain inside the guest.
