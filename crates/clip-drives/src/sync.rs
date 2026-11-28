@@ -125,6 +125,8 @@ mod completion;
 mod conflicts;
 pub(crate) mod fingerprints;
 mod staging;
+#[cfg(test)]
+pub(crate) use staging::interrupt_portable_copy;
 #[derive(Default)]
 pub(crate) struct SyncReport {
     pub files: u64,
@@ -139,8 +141,29 @@ struct Reconcile<'a> {
     cancel: &'a AtomicBool,
     report: SyncReport,
     operation: Option<&'a str>,
+    portable_filesystem: Option<String>,
 }
-impl Reconcile<'_> {
+impl<'a> Reconcile<'a> {
+    fn new(
+        db: &'a Store,
+        pair: &'a SyncPair,
+        roots: (&'a Root, &'a Root),
+        cancel: &'a AtomicBool,
+        operation: Option<&'a str>,
+    ) -> Result<Self> {
+        let (portable, local) = roots;
+        Ok(Self {
+            db,
+            pair,
+            portable,
+            local,
+            cancel,
+            report: SyncReport::default(),
+            operation,
+            portable_filesystem: staging::portable_filesystem(pair, portable)?,
+        })
+    }
+
     fn install(
         &self,
         from: &Root,
@@ -275,7 +298,8 @@ pub(crate) fn changed(
         reuse: false,
         ..options
     };
-    if staging::pending(db, pair)? {
+    let mut reconcile = Reconcile::new(db, pair, (portable, local), cancel, options.operation)?;
+    if staging::pending(db, pair, reconcile.portable_filesystem.as_deref())? {
         return synchronize_with(db, pair, (portable, local), cancel, |_, _| {}, options);
     }
     let mut relative = std::collections::BTreeSet::new();
@@ -321,15 +345,6 @@ pub(crate) fn changed(
                 .collect::<Vec<_>>(),
         )
     });
-    let mut reconcile = Reconcile {
-        db,
-        pair,
-        portable,
-        local,
-        cancel,
-        report: SyncReport::default(),
-        operation: options.operation,
-    };
     for (path, a, b) in entries {
         reconcile.path(&path, a, b)?;
     }
@@ -376,7 +391,14 @@ pub(crate) fn synchronize_with(
     if portable.overlap(local) {
         return Err("Sync roots overlap".into());
     }
-    staging::recover(db, pair, roots, cancel)?;
+    let mut reconcile = Reconcile::new(db, pair, roots, cancel, options.operation)?;
+    staging::recover(
+        db,
+        pair,
+        roots,
+        reconcile.portable_filesystem.as_deref(),
+        cancel,
+    )?;
     let a = format!("{}:portable:next", pair.id);
     let b = format!("{}:local:next", pair.id);
     let provenance = fingerprints::Provenance::capture(pair, portable).ok();
@@ -405,15 +427,6 @@ pub(crate) fn synchronize_with(
     blocked::prepare(db, &pair.id)?;
     db.0.execute("DELETE FROM sync_dirs WHERE pair=?1", [&pair.id])?;
     let mut after = Vec::new();
-    let mut reconcile = Reconcile {
-        db,
-        pair,
-        portable,
-        local,
-        cancel,
-        report: SyncReport::default(),
-        operation: options.operation,
-    };
     loop {
         let paths = {
             let mut statement=db.0.prepare("SELECT path FROM entries WHERE scan IN (?1,?2) AND path>?4 UNION SELECT path FROM baseline WHERE pair=?3 AND path>?4 ORDER BY path LIMIT 128")?;

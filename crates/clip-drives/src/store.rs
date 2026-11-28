@@ -68,7 +68,8 @@ impl Store {
         // gates image-control journals, so older daemons cannot ignore an unknown
         // mount outcome and relax its fail-closed indexing policy.
         // Version 4 gates unpublished sync staging ownership and prefix proofs.
-        if !matches!(version, 1..=4) {
+        // Version 5 prevents older recovery from retiring a Btrfs receipt in another view.
+        if !matches!(version, 1..=5) {
             return Err("Unsupported drive database version".into());
         }
         Ok(Self(db))

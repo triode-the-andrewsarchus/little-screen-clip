@@ -487,6 +487,11 @@ tree returns, including at a new mount path. Older pairs can acquire this
 binding when a previously saved scan proves the source identity. Older pairs
 without that evidence still use their partition identity.
 
+An interrupted copy or deletion on a Btrfs source keeps its recovery record
+with the source subvolume. Sync for a different subvolume on the partition
+can continue. Recovery checks the staged data when the original view returns.
+This recovery metadata stays in the local registry.
+
 NTFS names containing a colon can address an alternate data stream. The daemon
 guards those paths on NTFS3 and on kernel `ntfs` or userspace `ntfs-3g` mounts
 using the Windows stream interface. The default interface on kernel `ntfs`

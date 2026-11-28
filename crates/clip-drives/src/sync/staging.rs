@@ -18,6 +18,9 @@ struct Pending {
     #[serde(with = "little_clip_core::path_serde")]
     path: PathBuf,
     local_identity: Option<StorageIdentity>,
+    // Keep the full unsigned filesystem ID exact in both JSON and SQLite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    portable_filesystem: Option<String>,
     size: u64,
     hash: String,
     created: bool,
@@ -112,10 +115,32 @@ fn retire(db: &Store, id: &str) -> Result<()> {
     transaction.commit()?;
     Ok(())
 }
-pub(super) fn pending(db: &Store, pair: &SyncPair) -> Result<bool> {
+pub(super) fn portable_filesystem(pair: &SyncPair, portable: &Root) -> Result<Option<String>> {
+    if let Some(identity) = &pair.portable_identity {
+        return Ok(Some(identity.filesystem.to_string()));
+    }
+    // Older pairs can still encounter receipts from another pair on this view.
+    portable
+        .is_btrfs()?
+        .then(|| {
+            portable
+                .storage_identity()
+                .map(|id| id.filesystem.to_string())
+        })
+        .transpose()
+}
+
+pub(super) fn pending(db: &Store, pair: &SyncPair, filesystem: Option<&str>) -> Result<bool> {
     Ok(db.0.query_row(
-        "SELECT EXISTS(SELECT 1 FROM entities WHERE kind=?1 AND (NOT json_valid(json) OR json_extract(json,'$.drive')=?2))",
-        params![KIND, pair.drive], |row| row.get(0),
+        "SELECT EXISTS(SELECT 1 FROM entities WHERE kind=?1 AND CASE
+            WHEN NOT json_valid(json) THEN 1
+            WHEN json_extract(json,'$.drive') IS NOT ?2 THEN 0
+            WHEN json_extract(json,'$.portable') = 0 THEN json_extract(json,'$.pair') = ?3
+            WHEN json_type(json,'$.portable_filesystem') IS NOT 'text' THEN 1
+            ELSE json_extract(json,'$.portable_filesystem') = ?4
+        END)",
+        params![KIND, pair.drive, pair.id, filesystem],
+        |row| row.get(0),
     )?)
 }
 
@@ -124,15 +149,17 @@ pub(super) fn recover(
     db: &Store,
     pair: &SyncPair,
     roots: (&Root, &Root),
+    portable_filesystem: Option<&str>,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    if !pending(db, pair)? {
+    if !pending(db, pair, portable_filesystem)? {
         return Ok(());
     }
     let mut recovery = Recovery {
         db,
         pair,
         roots,
+        portable_filesystem,
         cancel,
         scans: [None, None],
     };
@@ -149,6 +176,7 @@ struct Recovery<'a> {
     db: &'a Store,
     pair: &'a SyncPair,
     roots: (&'a Root, &'a Root),
+    portable_filesystem: Option<&'a str>,
     cancel: &'a AtomicBool,
     scans: [Option<String>; 2],
 }
@@ -171,7 +199,9 @@ impl Recovery<'_> {
             .db
             .get_bounded(KIND, id, 64 * 1024)?
             .ok_or("Staging receipt disappeared")?;
-        let Some((index, relative)) = record.side(self.pair, self.roots)? else {
+        let Some((index, relative)) =
+            record.side(self.pair, self.roots.1, self.portable_filesystem)?
+        else {
             return Ok(());
         };
         let root = [self.roots.0, self.roots.1][index];
@@ -181,7 +211,11 @@ impl Recovery<'_> {
         let scan = self.scans[index]
             .as_ref()
             .ok_or("Missing staging inventory")?;
-        recover_one(self.db, root, scan, id, &record, relative, self.cancel)
+        let found = recover_one(self.db, root, scan, id, &record, relative, self.cancel)?;
+        if found || record.missing_stage_is_conclusive(self.pair, self.portable_filesystem) {
+            retire(self.db, id)?;
+        }
+        Ok(())
     }
 }
 
@@ -193,7 +227,7 @@ fn recover_one(
     record: &Pending,
     relative: &Path,
     cancel: &AtomicBool,
-) -> Result<()> {
+) -> Result<bool> {
     let (stage, quarantine) = names(id)?;
     let mut statement = db.0.prepare(
         "SELECT json FROM entries WHERE scan=?1 AND lower(CAST(name AS TEXT)) IN (?2,?3) LIMIT 2",
@@ -207,7 +241,7 @@ fn recover_one(
         return Err("Ambiguous interrupted staging names; files retained".into());
     }
     let Some(json) = candidates.first() else {
-        return retire(db, id);
+        return Ok(false);
     };
     let candidate: Entry = serde_json::from_str(json)?;
     let with_path = |error: crate::Error| {
@@ -220,7 +254,7 @@ fn recover_one(
         record
             .restore(root, relative, &candidate.path, &quarantine, cancel)
             .map_err(with_path)?;
-        return retire(db, id);
+        return Ok(true);
     }
     let expected = record
         .verify(db, root, id, &candidate, cancel)
@@ -241,7 +275,7 @@ fn recover_one(
         cancel,
         Some(std::ffi::OsStr::new(alternate)),
     )?;
-    retire(db, id)
+    Ok(true)
 }
 
 fn inventory(
@@ -302,6 +336,11 @@ impl Pending {
             } else {
                 Some(root.storage_identity()?)
             },
+            portable_filesystem: owner
+                .portable_filesystem
+                .as_ref()
+                .filter(|_| portable)
+                .cloned(),
             size: entry.size,
             hash: signature(entry)?,
             created: false,
@@ -314,14 +353,31 @@ impl Pending {
         // the write first so its version and ownership updates can follow.
         let transaction = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
         db.0.execute("CREATE TABLE IF NOT EXISTS sync_stage_proofs (id TEXT NOT NULL,bytes INTEGER NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(id,bytes))", [])?;
-        db.0.execute("UPDATE version SET value=max(value,4) WHERE id=1", [])?;
+        let version = if self.portable_filesystem.is_some() {
+            5
+        } else {
+            4
+        };
+        db.0.execute(
+            "UPDATE version SET value=max(value,?1) WHERE id=1",
+            [version],
+        )?;
         db.put(KIND, id, self)?;
         transaction.commit()?;
         Ok(())
     }
 
-    fn side(&self, pair: &SyncPair, roots: (&Root, &Root)) -> Result<Option<(usize, &Path)>> {
-        if self.drive != pair.drive || (!self.portable && self.pair != pair.id) {
+    fn side(
+        &self,
+        pair: &SyncPair,
+        local: &Root,
+        portable_filesystem: Option<&str>,
+    ) -> Result<Option<(usize, &Path)>> {
+        if self.drive != pair.drive
+            || (!self.portable && self.pair != pair.id)
+            || (self.portable_filesystem.is_some()
+                && self.portable_filesystem.as_deref() != portable_filesystem)
+        {
             return Ok(None);
         }
         if self.evidence != pair.evidence || !crate::valid_relative(&self.path) {
@@ -336,11 +392,20 @@ impl Pending {
                 .ok()
                 .map(|relative| (0, relative)));
         }
-        if self.local_identity != Some(roots.1.storage_identity()?) {
+        if self.local_identity != Some(local.storage_identity()?) {
             return Err("Interrupted staging local root was replaced; files retained".into());
         }
         Ok(Some((1, &self.path)))
     }
+    fn missing_stage_is_conclusive(&self, pair: &SyncPair, filesystem: Option<&str>) -> bool {
+        // Another pair may recover a verified candidate, but only the original
+        // Btrfs view can establish that a stage is gone.
+        !self.portable
+            || filesystem.is_none()
+            || (self.pair == pair.id
+                && (self.portable_filesystem.is_some() || pair.portable_identity.is_some()))
+    }
+
     fn verify(
         &self,
         db: &Store,
@@ -371,3 +436,5 @@ impl Pending {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::interrupt_portable_copy;

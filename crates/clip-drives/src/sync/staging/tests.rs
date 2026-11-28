@@ -39,48 +39,25 @@ impl Fixture {
         }
     }
     fn owner(&self) -> Reconcile<'_> {
-        Reconcile {
-            db: &self.db,
-            pair: &self.pair,
-            portable: &self.portable,
-            local: &self.local,
-            cancel: &NEVER_CANCEL,
-            report: Default::default(),
-            operation: None,
-        }
+        Reconcile::new(
+            &self.db,
+            &self.pair,
+            (&self.portable, &self.local),
+            &NEVER_CANCEL,
+            None,
+        )
+        .unwrap()
     }
+
     fn interrupted(&self, portable: bool, bytes: usize) -> (String, PathBuf) {
         let to = if portable {
             &self.portable
         } else {
             &self.local
         };
-        let entry = scan::observe(
-            &self.local,
-            Path::new("edit"),
-            true,
-            u64::MAX,
-            &NEVER_CANCEL,
-        )
-        .unwrap()
-        .unwrap();
-        let mut stage = Copy::new(&self.owner(), to, Path::new("nested/edit"), &entry).unwrap();
-        let (parent, _) = to.parent(Path::new("nested/edit"), true).unwrap();
-        let temporary = stage.create(&parent).unwrap();
-        if bytes > 0 {
-            temporary
-                .as_file()
-                .write_all_at(&vec![0x6b; bytes], 0)
-                .unwrap();
-            stage.progress(temporary.as_file(), bytes as u64).unwrap();
-        }
-        temporary.as_file().sync_all().unwrap();
-        let (file, path) = temporary.keep().unwrap();
-        // Resolve the proc descriptor while the parent is still retained.
-        let path = fs::read_link(crate::root::anchor(&file)).unwrap_or(path);
-        drop(file);
-        (stage.id.clone(), path)
+        interrupt_copy(&self.owner(), to, Path::new("edit"), bytes)
     }
+
     fn run(&self, named: bool) -> Result<SyncReport> {
         if named {
             changed(
@@ -109,8 +86,77 @@ impl Fixture {
     fn receipt(&self, id: &str) -> Option<Pending> {
         self.db.get(KIND, id).unwrap()
     }
+
+    fn has_pending(&self) -> bool {
+        let filesystem = portable_filesystem(&self.pair, &self.portable).unwrap();
+        pending(&self.db, &self.pair, filesystem.as_deref()).unwrap()
+    }
 }
+fn interrupt_copy(
+    owner: &Reconcile<'_>,
+    to: &Root,
+    source: &Path,
+    bytes: usize,
+) -> (String, PathBuf) {
+    let entry = scan::observe(owner.local, source, true, u64::MAX, owner.cancel)
+        .unwrap()
+        .unwrap();
+    let target = Path::new("nested/edit");
+    let mut stage = Copy::new(owner, to, target, &entry).unwrap();
+    let (parent, _) = to.parent(target, true).unwrap();
+    let temporary = stage.create(&parent).unwrap();
+    if bytes > 0 {
+        temporary
+            .as_file()
+            .write_all_at(
+                &fs::read(owner.local.path.join(source)).unwrap()[..bytes],
+                0,
+            )
+            .unwrap();
+        stage.progress(temporary.as_file(), bytes as u64).unwrap();
+    }
+    temporary.as_file().sync_all().unwrap();
+    let (file, path) = temporary.keep().unwrap();
+    (
+        stage.id,
+        fs::read_link(crate::root::anchor(&file)).unwrap_or(path),
+    )
+}
+
+pub(crate) fn interrupt_portable_copy(
+    db: &Store,
+    pair: &SyncPair,
+    portable: &Root,
+    local: &Root,
+    source: &Path,
+    bytes: usize,
+) -> (String, PathBuf) {
+    let owner = Reconcile::new(db, pair, (portable, local), &NEVER_CANCEL, None).unwrap();
+    interrupt_copy(&owner, portable, source, bytes)
+}
+
 static NEVER_CANCEL: AtomicBool = AtomicBool::new(false);
+
+#[test]
+fn named_sync_checks_only_receipts_for_its_view_or_local_pair() {
+    let mut fixture = Fixture::new();
+    fixture.pair.portable_identity = Some(StorageIdentity {
+        filesystem: u64::MAX,
+        inode: 256,
+        birth: None,
+    });
+    let (portable, _) = fixture.interrupted(true, 0);
+    let mut other = fixture.pair.clone();
+    other.id = "other".into();
+    let fsid = fixture.pair.portable_identity.as_ref().unwrap().filesystem;
+    assert!(pending(&fixture.db, &other, Some(&fsid.to_string())).unwrap());
+    assert!(!pending(&fixture.db, &other, Some(&(fsid - 1).to_string())).unwrap());
+
+    retire(&fixture.db, &portable).unwrap();
+    fixture.interrupted(false, 0);
+    assert!(!pending(&fixture.db, &other, Some(&fsid.to_string())).unwrap());
+    assert!(fixture.has_pending());
+}
 
 #[test]
 fn empty_partial_and_complete_stages_recover_after_source_edits_and_parent_moves() {
@@ -218,15 +264,17 @@ fn cleanup_quarantine_and_absent_stage_reconcile_with_reopened_registry() {
             fs::rename(&path, &quarantined).unwrap();
         }
         let db = Store::existing(&fixture._temp.path().join("registry.sqlite"), false).unwrap();
+        let filesystem = portable_filesystem(&fixture.pair, &fixture.portable).unwrap();
         assert_eq!(
             db.0.query_row("SELECT value FROM version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            4
+            if filesystem.is_some() { 5 } else { 4 }
         );
         recover(
             &db,
             &fixture.pair,
             (&fixture.portable, &fixture.local),
+            filesystem.as_deref(),
             &NEVER_CANCEL,
         )
         .unwrap();
@@ -270,7 +318,7 @@ fn proof_commit_failure_retains_original_destination_and_can_retry() {
         fs::read(fixture.portable.path.join("edit")).unwrap(),
         vec![0x7c; original.len()]
     );
-    assert!(!pending(&fixture.db, &fixture.pair).unwrap());
+    assert!(!fixture.has_pending());
 }
 
 fn quarantine_deletion(fixture: &Fixture, name: &Path) -> (String, PathBuf) {
@@ -339,7 +387,7 @@ fn recovery_restores_quarantined_link_as_a_link() {
     fs::remove_file(fixture.portable.path.join(original)).unwrap();
     fixture.run(false).unwrap();
     assert!(fs::symlink_metadata(fixture.local.path.join(original)).is_err());
-    assert!(!pending(&fixture.db, &fixture.pair).unwrap());
+    assert!(!fixture.has_pending());
 }
 
 #[test]
@@ -363,7 +411,7 @@ fn deletion_receipt_failure_leaves_original_in_place() {
         fs::read(fixture.local.path.join("edit")).unwrap(),
         vec![0x6b; 1024 * 1024]
     );
-    assert!(!pending(&fixture.db, &fixture.pair).unwrap());
+    assert!(!fixture.has_pending());
 
     fixture
         .db
@@ -372,5 +420,5 @@ fn deletion_receipt_failure_leaves_original_in_place() {
         .unwrap();
     fixture.run(false).unwrap();
     assert!(!fixture.local.path.join("edit").exists());
-    assert!(!pending(&fixture.db, &fixture.pair).unwrap());
+    assert!(!fixture.has_pending());
 }
