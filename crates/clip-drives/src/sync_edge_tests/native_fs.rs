@@ -158,7 +158,7 @@ pub(crate) struct GuestMount {
 }
 enum MountCleanup {
     Unmount,
-    Writable,
+    Writable(&'static str),
 }
 
 fn assert_backup_refused(fixture: &Fixture, drive: &Drive, reason: impl std::fmt::Display) {
@@ -174,9 +174,16 @@ fn assert_backup_refused(fixture: &Fixture, drive: &Drive, reason: impl std::fmt
 }
 impl GuestMount {
     pub(crate) fn read_only_filesystem() -> Self {
+        Self::read_only("remount,ro", "remount,rw")
+    }
+    pub(crate) fn read_only_view() -> Self {
+        Self::read_only("remount,bind,ro", "remount,bind,rw")
+    }
+    fn read_only(options: &str, restore: &'static str) -> Self {
         crate::require_disposable_guest();
-        let mount = Self::capture(Path::new("/work/media"), MountCleanup::Writable);
-        mount.remount("remount,ro");
+        let mut mount = Self::capture(Path::new("/work/media"), None);
+        mount.remount(options);
+        mount.cleanup = Some(MountCleanup::Writable(restore));
         mount
     }
     pub(crate) fn remount(&self, options: &str) {
@@ -194,7 +201,10 @@ impl GuestMount {
         assert!(result.status.success(), "{}", result.stderr_lossy());
     }
     pub(crate) fn writable(&mut self) {
-        self.remount("remount,rw");
+        let Some(MountCleanup::Writable(options)) = self.cleanup.as_ref() else {
+            panic!("Expected an owned read-only transition");
+        };
+        self.remount(options);
         self.cleanup = None;
     }
     pub(crate) fn attach(source: &Path, destination: &Path) -> Self {
@@ -217,14 +227,14 @@ impl GuestMount {
         crate::require_disposable_guest();
         let result = request.arg(destination).run().unwrap();
         assert!(result.status.success(), "{}", result.stderr_lossy());
-        Self::capture(destination, MountCleanup::Unmount)
+        Self::capture(destination, Some(MountCleanup::Unmount))
     }
-    fn capture(destination: &Path, cleanup: MountCleanup) -> Self {
+    fn capture(destination: &Path, cleanup: Option<MountCleanup>) -> Self {
         let file = kernel_interface::pin(destination, false).unwrap();
         Self {
             path: destination.into(),
             identity: kernel_interface::MountIdentity::pinned(&file).unwrap(),
-            cleanup: Some(cleanup),
+            cleanup,
         }
     }
 }
@@ -237,8 +247,8 @@ impl Drop for GuestMount {
         let current = kernel_interface::pin(&self.path, false)
             .and_then(|file| kernel_interface::MountIdentity::pinned(&file));
         if current.ok() == Some(self.identity) {
-            if matches!(cleanup, MountCleanup::Writable) {
-                self.remount("remount,rw");
+            if let MountCleanup::Writable(options) = cleanup {
+                self.remount(options);
                 return;
             }
             let path = std::ffi::CString::new(self.path.as_os_str().as_encoded_bytes()).unwrap();

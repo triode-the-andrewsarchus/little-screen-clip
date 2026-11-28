@@ -47,10 +47,18 @@ fn full_media_retains_ram_edits_and_paused_eject_waits_for_preflush() {
 #[test]
 #[ignore = "requires disposable native-filesystem guest, tmpfs and packaged RAM helper"]
 fn native_read_only_media_retains_ram_and_resumes_after_writable_remount() {
+    use crate::sync_edge_tests::native_fs::GuestMount;
+
     crate::require_disposable_guest();
     assert!(std::env::var_os("LITTLE_CLIP_DRIVE_TEST_SOURCE_DIR").is_some());
     writeback_failure(|source| {
-        let mount = crate::sync_edge_tests::native_fs::GuestMount::read_only_filesystem();
+        let mount =
+            if std::env::var("LITTLE_CLIP_DRIVE_TEST_FILESYSTEM").as_deref() == Ok("fuseblk") {
+                // ntfs-3g supports changing the mount's access mode through VFS.
+                GuestMount::read_only_view()
+            } else {
+                GuestMount::read_only_filesystem()
+            };
         let directory = File::open(&source.path).unwrap();
         assert!(
             rustix::fs::fstatvfs(&directory)
