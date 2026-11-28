@@ -7,12 +7,13 @@ use egui::{Color32, Context, Painter, Rect};
 use little_clip_core::{
     BackgroundJobs,
     engineering::{
-        analysis::{Binding, Dimension, Expression, SignalType, Value},
+        analysis::{Binding, Dimension, Expression, ExpressionError, SignalType, Value},
         scope::Channel,
         waveforms::{Capture, Envelope, Recording, sample_span},
     },
 };
 use std::{
+    borrow::Cow,
     ops::Range,
     sync::{
         Arc, LazyLock,
@@ -32,6 +33,7 @@ static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 
 
 #[derive(Default)]
 pub(super) struct Math {
+    channel_numbers: Vec<String>,
     input: String,
     channel: usize,
     expression: Option<Expression>,
@@ -48,6 +50,17 @@ struct Pending {
 }
 
 impl Math {
+    pub(super) fn numbered_channels(count: usize) -> Self {
+        Self {
+            channel_numbers: (1..=count).map(|number| format!("CH{number}")).collect(),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn channel_number(&self, index: usize) -> Option<&str> {
+        self.channel_numbers.get(index).map(String::as_str)
+    }
+
     pub fn compile(&mut self, input: &str, active: usize, channels: &[Channel]) {
         if self.input == input && self.channel == active {
             return;
@@ -68,10 +81,21 @@ impl Math {
             self.error = Some("This channel's unit is unavailable for arithmetic".into());
             return;
         }
-        let bindings = bindings(channels);
-        match Expression::parse_bound(input, &bindings, active) {
-            Ok(expression) => {
-                self.simple = expression.is_predicate() && monotone_shorthand(input);
+        let parsed = self.resolve_input(input, channels).and_then(|resolved| {
+            let expression = Expression::parse_bound(&resolved, &self.bindings(channels), active)?;
+            let text = resolved.trim_start();
+            let comparison = self
+                .channel_number(active)
+                .filter(|name| {
+                    text.get(..name.len())
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+                })
+                .map_or(text, |name| &text[name.len()..]);
+            Ok((expression, monotone_shorthand(comparison)))
+        });
+        match parsed {
+            Ok((expression, simple)) => {
+                self.simple = expression.is_predicate() && simple;
                 self.expression = Some(expression);
             }
             Err(error) => self.error = Some(error.to_string()),
@@ -228,26 +252,49 @@ impl Math {
         channels: &[Channel],
         names: &[String],
     ) -> Result<String, String> {
-        Expression::bind_input_names(&self.input, &bindings(channels), self.channel, names)
+        let input = self
+            .resolve_input(&self.input, channels)
+            .map_err(|error| error.to_string())?;
+        Expression::bind_input_names(&input, &self.bindings(channels), self.channel, names)
             .map_err(|error| error.to_string())
+    }
+
+    fn resolve_input<'a>(
+        &self,
+        input: &'a str,
+        channels: &[Channel],
+    ) -> Result<Cow<'a, str>, ExpressionError> {
+        if self.channel_numbers.is_empty() {
+            return Ok(Cow::Borrowed(input));
+        }
+        // Existing recipes may refer to the instrument's original names.
+        Expression::resolve_input_names(input, |name| {
+            let index = channels
+                .iter()
+                .position(|channel| channel.name.eq_ignore_ascii_case(name))?;
+            self.channel_number(index)
+        })
+        .map(Cow::Owned)
+    }
+
+    fn bindings<'a>(&'a self, channels: &'a [Channel]) -> Vec<Binding<'a>> {
+        channels
+            .iter()
+            .enumerate()
+            .map(|(index, channel)| {
+                let dimension = Dimension::from_unit(&channel.unit);
+                Binding {
+                    name: dimension
+                        .map_or("", |_| self.channel_number(index).unwrap_or(&channel.name)),
+                    signal_type: SignalType::Analog(dimension.unwrap_or(Dimension::SCALAR)),
+                }
+            })
+            .collect()
     }
 
     fn map_for(&self, rows: &Range<u64>) -> Option<&Map> {
         self.ready.as_ref().filter(|map| map.covers(rows))
     }
-}
-
-fn bindings(channels: &[Channel]) -> Vec<Binding<'_>> {
-    channels
-        .iter()
-        .map(|channel| {
-            let dimension = Dimension::from_unit(&channel.unit);
-            Binding {
-                name: dimension.map_or("", |_| channel.name.as_str()),
-                signal_type: SignalType::Analog(dimension.unwrap_or(Dimension::SCALAR)),
-            }
-        })
-        .collect()
 }
 
 /// Only ordering comparisons against a numeric literal are sound to test at
@@ -381,6 +428,7 @@ struct Scan<'a> {
     capture: &'a Capture,
     active: usize,
     expression: &'a Expression,
+    inputs: Vec<bool>,
     cancel: &'a AtomicBool,
     stride: u64,
     exact_limit: u64,
@@ -393,17 +441,20 @@ impl Scan<'_> {
         expression: &'a Expression,
         cancel: &'a AtomicBool,
     ) -> Scan<'a> {
-        let interval = capture.channels()[active].interval_seconds;
-        let fastest = capture
-            .channels()
+        let channels = capture.channels();
+        let interval = channels[active].interval_seconds;
+        let mut inputs = vec![false; channels.len()];
+        expression.visit_inputs(|index, _| inputs[index] = true);
+        let fastest = channels
             .iter()
-            .filter(|channel| channel.unit == "V")
-            .map(|channel| channel.interval_seconds)
+            .zip(&inputs)
+            .filter_map(|(channel, &used)| used.then_some(channel.interval_seconds))
             .fold(interval, f64::min);
         Scan {
             capture,
             active,
             expression,
+            inputs,
             cancel,
             stride: ((READ_ROWS as f64 * fastest / interval) as u64).clamp(1, READ_ROWS),
             exact_limit: (EXACT_LIMIT as f64 * fastest / interval) as u64,
@@ -445,7 +496,7 @@ impl Scan<'_> {
                 .iter()
                 .enumerate()
                 .map(|(index, channel)| {
-                    if channel.unit != "V" {
+                    if !self.inputs[index] {
                         return Ok(None);
                     }
                     let rows = if index == self.active {
@@ -455,7 +506,8 @@ impl Scan<'_> {
                     };
                     if rows.end.saturating_sub(rows.start) > READ_ROWS + 4 {
                         return Err(
-                            "Voltage channels are too far apart in sample rate for math".into()
+                            "The referenced channels are too far apart in sample rate for math"
+                                .into(),
                         );
                     }
                     reads::read_raw(self.capture, index, rows, self.cancel).map(Some)
@@ -540,6 +592,49 @@ fn match_runs(rows: Range<u64>, step: u64, bins: Vec<bool>) -> Vec<Range<u64>> {
 mod tests {
     use super::*;
     use little_clip_core::engineering::waveforms::Peak;
+
+    #[test]
+    fn numbered_power_inputs_work_for_math_and_predicate_promotion() {
+        let channels =
+            [("Current", "A"), ("Voltage", "V"), ("Power", "W")].map(|(name, unit)| Channel {
+                name: name.into(),
+                unit: unit.into(),
+                sample_count: 4,
+                start_seconds: 0.0,
+                interval_seconds: 1e-3,
+            });
+        let sample = |index| [0.25, 3.0, 0.75].get(index).copied();
+        let mut math = Math::numbered_channels(channels.len());
+        assert_eq!(math.channel_number(0), Some("CH1"));
+
+        math.compile("ch1 > 136mA", 0, &channels);
+        assert!(math.simple);
+        assert_eq!(
+            math.predicate().unwrap().evaluate(sample),
+            Some(Value::Predicate(true))
+        );
+
+        math.compile("CH1 > 136mA && Voltage < 3.5V", 2, &channels);
+        let names = ["s1_c1".into(), "s1_c2".into(), "s1_c3".into()];
+        assert_eq!(
+            math.explicit_predicate(&channels, &names).unwrap(),
+            "s1_c1 > 136mA && s1_c2 < 3.5V"
+        );
+
+        math.compile("CH2 * Current", 2, &channels);
+        let calculated = math.numeric().unwrap();
+        assert_eq!(
+            calculated.signal_type(),
+            SignalType::Analog(Dimension::POWER)
+        );
+        assert_eq!(calculated.evaluate(sample), Some(Value::Numeric(0.75)));
+
+        math.compile("x > 0.5W", 2, &channels);
+        assert_eq!(
+            math.predicate().unwrap().evaluate(sample),
+            Some(Value::Predicate(true))
+        );
+    }
 
     #[test]
     fn broad_literal_highlight_retains_a_threshold_spike_outside_the_central_window() {

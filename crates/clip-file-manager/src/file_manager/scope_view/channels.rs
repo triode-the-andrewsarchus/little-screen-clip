@@ -105,8 +105,8 @@ impl Viewer {
 
     pub(super) fn channel_label(&self, index: usize) -> String {
         let channel = &self.overview.channels[index];
-        if self.recording.power_recording() {
-            return channel.name.clone();
+        if let Some(number) = self.math_state.channel_number(index) {
+            return format!("{number} · {}", channel.name);
         }
         let frequency = self
             .measurements

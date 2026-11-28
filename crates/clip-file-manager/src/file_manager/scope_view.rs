@@ -188,6 +188,11 @@ impl Viewer {
         };
         let recording = Arc::new(recording);
         let digital = digital::Digital::new(&recording);
+        let math_state = if recording.power_recording() {
+            math::Math::numbered_channels(overview.channels.len())
+        } else {
+            math::Math::default()
+        };
         Ok(Self {
             recording,
             overview,
@@ -217,7 +222,7 @@ impl Viewer {
             analysis_key: None,
             analysis_dirty_at: 0.0,
             math: String::new(),
-            math_state: math::Math::default(),
+            math_state,
             filters: filters::Filters::default(),
             spectra: spectrum_input::Spectra::default(),
             spectrum: false,
@@ -505,11 +510,15 @@ impl Viewer {
                 let channel = &self.overview.channels[self.active];
                 if Dimension::from_unit(&channel.unit).is_some() {
                     ui.label("Math");
-                    let hint: String = match channel.unit.as_str() {
-                        "V" if !self.recording.power_recording() => "> 1V or CH1 - CH2".into(),
-                        "FS" => "abs(x) > 0.1 FS".into(),
-                        "" => "abs(x) > 0.1".into(),
-                        unit => format!("x > 1{unit}"),
+                    let hint = if let Some(name) = self.math_state.channel_number(self.active) {
+                        format!("{name} > 1{}", channel.unit)
+                    } else {
+                        match channel.unit.as_str() {
+                            "V" => "> 1V or CH1 - CH2".into(),
+                            "FS" => "abs(x) > 0.1 FS".into(),
+                            "" => "abs(x) > 0.1".into(),
+                            unit => format!("x > 1{unit}"),
+                        }
                     };
                     ui.add(
                         egui::TextEdit::singleline(&mut self.math)
@@ -517,15 +526,13 @@ impl Viewer {
                             .hint_text(hint)
                             .char_limit(256)
                             .desired_width((ui.available_width() - 10.0).clamp(140.0, 320.0)),
+                    )
+                    .on_hover_text(
+                        "Use channel names in expressions. x means the selected channel.",
                     );
                 }
-                let input = if self.recording.power_recording() && channel.unit != "V" {
-                    ""
-                } else {
-                    &self.math
-                };
                 self.math_state
-                    .compile(input, self.active, &self.overview.channels);
+                    .compile(&self.math, self.active, &self.overview.channels);
                 let promote = self.predicate_actions(ui, copies, can_add_equation);
                 if let Some(status) =
                     self.math_state

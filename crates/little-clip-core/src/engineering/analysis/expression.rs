@@ -121,6 +121,19 @@ impl Expression {
         parser::bind_input_names(input, bindings, active, names)
     }
 
+    /// Replaces waveform references with the names supplied by a resolver.
+    ///
+    /// Numeric literals, function names, and sample subscripts are preserved.
+    ///
+    /// # Errors
+    /// Returns the location of a token that cannot be read.
+    pub fn resolve_input_names<'a>(
+        input: &str,
+        replacement: impl Fn(&str) -> Option<&'a str>,
+    ) -> Result<String, ExpressionError> {
+        rewrite_references(input, replacement)
+    }
+
     /// Compiles the numeric subset shared by scalar configuration expressions.
     pub(crate) fn parse_scalar(
         input: &str,
@@ -169,7 +182,8 @@ impl Expression {
         self.evaluate_bound(|index| numeric(channel_sample(index)?))
     }
 
-    pub(crate) fn visit_inputs(&self, mut visit: impl FnMut(usize, u16)) {
+    /// Visits each bound input reference with its index and sample delay.
+    pub fn visit_inputs(&self, mut visit: impl FnMut(usize, u16)) {
         self.root.visit_inputs(&mut visit);
     }
 

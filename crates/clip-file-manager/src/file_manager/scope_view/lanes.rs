@@ -117,7 +117,7 @@ pub(in crate::file_manager) fn trace_header<T: Copy + Send + Sync + 'static>(
     }
     handle.on_hover_text("Drag to move this trace above or below another trace");
     let size = ui.available_width();
-    let label_width = (size * 0.32).clamp(92.0, 148.0);
+    let label_width = (size * 0.32).clamp(92.0, 172.0);
     let label = if active {
         RichText::new(label)
     } else {
