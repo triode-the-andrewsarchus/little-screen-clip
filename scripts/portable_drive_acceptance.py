@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Exercise portable-drive controls and real backend jobs in the private compositor."""
+from contextlib import contextmanager
 from pathlib import Path
 import hashlib
 import json
 import os
 import signal
+import select
+import subprocess
 import socket
 import sqlite3
 import stat
@@ -91,14 +94,22 @@ def click_word(session, shot, word, *, tree=False):
     session.click(position[0] + 8, position[1])
 
 
-def drive_menu(session, label):
+def drive_menu(session, label, *, mount_label=None):
     shot = label + '-ready'
-    session.observe(shot, ['Portable test drive'])
+    expected = ['Portable test drive']
+    alternatives = ()
+    if mount_label:
+        alternatives = (*expected, mount_label)
+        expected = []
+    visible = session.observe(shot, expected, expected_any=alternatives)
     ram = session.word(shot, 'RAM:', tree=True, required=False)
     if ram:
         session.scroll(270, ram[1], 35)
-        session.observe(shot, ['Portable test drive'])
-    right_click(session, shot, 'Portable', tree=True, last=True)
+        visible = session.observe(shot, expected, expected_any=alternatives)
+    target = 'Portable'
+    if mount_label and 'portabletestdrive' not in ''.join(visible.lower().split()):
+        target = mount_label
+    right_click(session, shot, target, tree=True, last=True)
     # Let Files process the secondary click at its original position.
     session.observe(label, ['Back up partition', 'Keep in sync', 'Contents catalog'], preserve_pointer=True)
 
@@ -308,9 +319,9 @@ def exercise_backup_review(session, root):
     assert not status(session.env)['catalogs']
 
 
-def choose_image_backup(session, label):
+def choose_image_backup(session, label, *, mount_label=None):
     menu = label + '-menu'
-    drive_menu(session, menu)
+    drive_menu(session, menu, mount_label=mount_label)
     click_word(session, menu, 'Back', tree=True)
     actions = label + '-actions'
     session.observe(actions, ['As files', 'As partition image'], preserve_pointer=True)
@@ -478,6 +489,108 @@ def exercise_image_progress(session, root):
         assert hashlib.file_digest(saved, 'sha256').hexdigest() == current['sha256']
         assert hashlib.file_digest(original, 'sha256').hexdigest() == current['sha256']
     session.observe('live-image-retried', ['Back up partition image'])
+
+
+def activate_window(session, process):
+    def window():
+        windows = private.parse_json(
+            private.run_checked([str(session.niri), 'msg', '--json', 'windows'], env=session.env),
+            'private compositor windows',
+        )
+        return next((item for item in windows if item['pid'] == process.pid), None)
+
+    wait_for(window, 'private window mapped')
+    private.run_checked(
+        [str(session.niri), 'msg', 'action', 'focus-window', '--id', str(window()['id'])],
+        env=session.env,
+    )
+    wait_for(lambda: (window() or {}).get('is_focused'), 'private window focus')
+
+
+@contextmanager
+def authorization_terminal(session, label, daemon):
+    env = session.env
+    registration = session.output / (label + '.fifo')
+    os.mkfifo(registration, 0o600)
+    fd = os.open(registration, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        terminal = session.children.start(
+            label, ['alacritty', '--title', 'Drive authorization', '--class', 'clip-drive-auth',
+                    '-o', 'font.size=15', '-e', '/bin/sh', '-c',
+                    'exec 3>"$1"; exec pkttyagent --process "$2" --notify-fd 3',
+                    'agent', str(registration), str(daemon.pid)],
+            env=env, cwd=session.output, log_path=session.output / (label + '-terminal.log'),
+        )
+        poll = select.poll()
+        poll.register(fd, select.POLLHUP)
+        wait_for(lambda: poll.poll(0), 'PolicyKit agent registration')
+        activate_window(session, terminal)
+    finally:
+        os.close(fd)
+        registration.unlink(missing_ok=True)
+
+    try:
+        yield terminal
+    finally:
+        private.stop_process(terminal)
+
+
+def exercise_image_authorization(session, root, daemon):
+    env = session.env
+    assert os.geteuid() != 0
+    with (session.output / 'niri.kdl').open('a') as config:
+        config.write('window-rule { match app-id="clip-drive-auth"; open-floating true; }\n')
+    drive, = status(env)['drives']
+    bucket = root / 'backups' / drive['part_uuid']
+
+    for outcome in ('decline', 'approve'):
+        label = 'image-auth-' + outcome
+        mount = status(env)['drives'][0]['mount']
+        mount_label = Path(mount).name if outcome == 'approve' else None
+        choose_image_backup(session, label, mount_label=mount_label)
+        review = label + '-review'
+        session.observe(review, [
+            'Full independent image estimate', 'Mount again after imaging', 'Start backup',
+        ])
+        if outcome == 'decline':
+            click_word(session, review, 'Mount')
+            session.observe(review, ['Mount again after imaging', 'Start backup'])
+
+        with authorization_terminal(session, label, daemon) as terminal:
+            activate_window(session, session.process)
+            click_word(session, review, 'Start')
+
+            def waiting():
+                return next((job for job in status(env)['operations'] if job['finished'] is None
+                             and (job.get('partition') or {}).get('phase') == 'OpeningImage'), None)
+
+            wait_for(waiting, 'retained image job waiting for authorization')
+            job = waiting()
+            assert job['bytes'] == 0 and not status(env)['backups'], job
+            activate_window(session, terminal)
+            session.observe(label + '-password', ['Authentication is required', 'Password'])
+            if outcome == 'decline':
+                session.key('c', 'ctrl')
+                result = completed(env, {'Accepted': job['id']}, 'failed')
+                assert 'org.freedesktop.UDisks2.Error.NotAuthorized' in result['message'], result
+                assert result['partition']['phase'] == 'MountRestored', result
+                assert not list(bucket.glob('*.img')) and not (bucket / 'current-image.json').exists()
+            else:
+                password = Path(env['LITTLE_CLIP_DRIVE_TEST_PASSWORD_FILE']).read_bytes().strip()
+                subprocess.run(['wtype', '-'], input=password, env=env, check=True, timeout=5)
+                session.key('Return')
+                result = completed(env, {'Accepted': job['id']}, timeout_seconds=60)
+                image = Path(result['backup_publication']['path'])
+                current = json.loads((bucket / 'current-image.json').read_text())
+                assert image.parent == bucket and image.stat().st_size == drive['capacity']
+                assert current['id'] == result['backup_publication']['id']
+                with image.open('rb') as saved:
+                    assert hashlib.file_digest(saved, 'sha256').hexdigest() == current['sha256']
+        activate_window(session, session.process)
+        if outcome == 'decline':
+            dismiss_completion_notice(session, label + '-result', 'Back up partition image')
+        else:
+            session.observe(label + '-result', ['Back up partition image'])
 
 
 def exercise_ram_admission(session, root):
@@ -1116,6 +1229,8 @@ def main():
             'Live file-backup progress, cancellation with retained staging, and verified retry'),
         'image-progress-only': (exercise_image_progress,
             'Live partition imaging in the disposable VM, cancellation with remount, and byte-verified retry'),
+        'image-authorization-only': (lambda session, root: exercise_image_authorization(session, root, fixture['process']),
+            'PolicyKit password dismissal and approval from the Files partition-image workflow'),
         'fallback-identity-only': (lambda session, root: exercise_fallback_identity(session, root, fixture['restart']),
             'Filesystem UUID fallback disclosure, explicit pairing, lazy backup, exact backup browsing and persistent restart identity'),
         'catalog-boundary-only': (exercise_catalog_boundary,
@@ -1152,7 +1267,8 @@ def main():
             group.add_argument('--' + name, dest='scenario', action='store_const', const=name)
     args = application_arguments(__doc__, repository / 'target/debug/clip-file-manager', configure=configure)
     indexed = args.scenario == 'indexed-search-policy-only'
-    native_image = args.scenario == 'image-progress-only'
+    authorize_image = args.scenario == 'image-authorization-only'
+    native_image = args.scenario == 'image-progress-only' or authorize_image
     if native_image:
         local_boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         if (os.environ.get('LITTLE_CLIP_DRIVE_VM') != '1'
@@ -1174,13 +1290,19 @@ def main():
             listener.bind(str(root / 'portable/socket'))
         (root / 'portable/root-link').symlink_to('.')
     (root / 'local/local-only.txt').write_text('Union merge keeps this file.\n')
-    fixture_args = []
+    fixture_args = [str(root / 'portable')]
     if args.scenario == 'fallback-identity-only':
-        fixture_args = ['--filesystem-identity']
+        fixture_args.append('--filesystem-identity')
     elif args.scenario == 'backup-progress-only':
         bucket = root / 'backups/portable-test'
         bucket.mkdir()
-        fixture_args = ['--hold-backup', str(bucket), 'z-hold.txt']
+        fixture_args.extend(['--hold-backup', str(bucket), 'z-hold.txt'])
+    elif authorize_image:
+        fixture_args = ['--native-image', str(root / 'backups')]
+    elif native_image:
+        bucket = root / 'backups' / os.environ['LITTLE_CLIP_DRIVE_TEST_PARTUUID']
+        bucket.mkdir()
+        fixture_args = ['--hold-image', str(bucket)]
 
     def prepare(env, children):
         state = output / 'drive-state'
@@ -1189,13 +1311,7 @@ def main():
         env['LITTLE_CLIP_DRIVE_MOUNT_HELPER'] = str(drive_build / 'clip-drive-mount')
         if indexed:
             link_installed_inference(Path(env['XDG_DATA_HOME']) / 'little-screen-clip/search/index.sqlite')
-        arguments = [str(drive_build / 'examples/drive_fixture'), str(state)]
-        if native_image:
-            bucket = root / 'backups' / os.environ['LITTLE_CLIP_DRIVE_TEST_PARTUUID']
-            bucket.mkdir()
-            arguments.extend(['--hold-image', str(bucket)])
-        else:
-            arguments.extend([str(root / 'portable'), *fixture_args])
+        arguments = [str(drive_build / 'examples/drive_fixture'), str(state), *fixture_args]
         fixture['process'] = children.start('drive-fixture', arguments, env=env, cwd=output, log_path=output / 'drive-fixture.log')
         def restart(*, abrupt=False):
             old = fixture['process']

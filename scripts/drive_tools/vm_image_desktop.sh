@@ -12,7 +12,13 @@ if [ "${1:-}" = --run-case ]; then
     appearance=$3
     export HOME=/work FONTCONFIG_PATH=/usr/share/fontconfig OMP_THREAD_LIMIT=1
     filesystem=$LITTLE_CLIP_DRIVE_TEST_FILESYSTEM
-    if [ -n "${4:-}" ] && [ "$4" != "$filesystem" ]; then
+    scenario=--image-progress-only
+    selected=${4:-}
+    if [ "$selected" = authorization ]; then
+        selected=vfat
+        scenario=--image-authorization-only
+    fi
+    if [ -n "$selected" ] && [ "$selected" != "$filesystem" ]; then
         echo "GUEST_IMAGE_DESKTOP_SKIPPED=$filesystem"
         exit 0
     fi
@@ -20,10 +26,18 @@ if [ "${1:-}" = --run-case ]; then
     evidence="/work/image-evidence/$filesystem-$appearance"
     mkdir -p "$evidence"
     result=0
-    echo "GUEST_IMAGE_DESKTOP_START=$filesystem:$appearance"
-    /usr/bin/python3 -u scripts/portable_drive_acceptance.py --image-progress-only \
+    if [ "$scenario" = --image-authorization-only ]; then
+        . scripts/drive_tools/vm_authority_prompt.sh
+        output=/work/auth/ui
+    fi
+    set -- /usr/bin/python3 -u scripts/portable_drive_acceptance.py "$scenario" \
         --appearance "$appearance" --output-dir "$output" \
-        --drive-build-dir "$build" --binary "$build/clip-file-manager" || result=$?
+        --drive-build-dir "$build" --binary "$build/clip-file-manager"
+    if [ "$scenario" = --image-authorization-only ]; then
+        set -- /usr/bin/setpriv --reuid=1337 --regid=1337 --clear-groups "$@"
+    fi
+    echo "GUEST_IMAGE_DESKTOP_START=$filesystem:$appearance:$scenario"
+    "$@" || result=$?
     for log in report.json files.log drive-fixture.log; do
         if [ -f "$output/$log" ]; then
             cp "$output/$log" "$evidence/"
@@ -34,8 +48,11 @@ if [ "${1:-}" = --run-case ]; then
             cp "$output/live-image-$shot.png" "$evidence/"
         fi
     done
-    if [ -f "$output/failure-state.png" ]; then
-        cp "$output/failure-state.png" "$evidence/"
+    for shot in "$output"/image-auth-*.png "$output"/image-auth-*-terminal.log "$output"/failure-state.png; do
+        if [ -f "$shot" ]; then cp "$shot" "$evidence/"; fi
+    done
+    if [ "$scenario" = --image-authorization-only ]; then
+        cp /work/auth-helper.log /work/authority/polkit.log "$evidence/"
     fi
     exit "$result"
 fi
@@ -43,7 +60,7 @@ fi
 # Arguments: debug build directory, English tessdata directory, appearance, optional filesystem.
 test "$#" -eq 3 || test "$#" -eq 4
 case "${4:-}" in
-    ""|vfat|exfat|ntfs3) ;;
+    ""|vfat|exfat|ntfs3|authorization) ;;
     *) exit 2 ;;
 esac
 # The VM runner exposes its caller-owned evidence file as a virtio disk.

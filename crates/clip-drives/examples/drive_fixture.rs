@@ -102,12 +102,17 @@ fn handle_request(
 
 fn start_fixture() -> Result<(Service, Option<ReleaseBackup>), Box<dyn Error>> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    if let [state, flag, bucket] = args.as_slice()
-        && flag == "--hold-image"
+    if let [state, flag, destination] = args.as_slice()
+        && (flag == "--hold-image" || flag == "--native-image")
     {
-        let bucket = std::path::Path::new(bucket);
-        let backup_directory = bucket.parent().ok_or("Expected a backup directory")?;
-        let release = clip_drives::hold_fixture_image(bucket)?;
+        let destination = std::path::Path::new(destination);
+        let (backup_directory, release): (_, Option<ReleaseBackup>) = if flag == "--hold-image" {
+            let backup_directory = destination.parent().ok_or("Expected a backup directory")?;
+            let release = clip_drives::hold_fixture_image(destination)?;
+            (backup_directory, Some(Box::new(release)))
+        } else {
+            (destination, None)
+        };
         let service = Service::start_native_image_fixture(
             clip_drives::DriveConfig {
                 backup_directory: Some(backup_directory.to_path_buf()),
@@ -115,7 +120,7 @@ fn start_fixture() -> Result<(Service, Option<ReleaseBackup>), Box<dyn Error>> {
             },
             PathBuf::from(state),
         )?;
-        return Ok((service, Some(Box::new(release))));
+        return Ok((service, release));
     }
     let (filesystem_identity, release_backup): (bool, Option<ReleaseBackup>) = match args.as_slice() {
         [_, _] => (false, None),
@@ -127,7 +132,7 @@ fn start_fixture() -> Result<(Service, Option<ReleaseBackup>), Box<dyn Error>> {
                 target.as_ref(),
             )?)),
         ),
-        _ => return Err("Usage: drive_fixture STATE_DIRECTORY SOURCE_DIRECTORY [--filesystem-identity | --hold-backup BUCKET FILE] or drive_fixture STATE_DIRECTORY --hold-image BUCKET".into()),
+        _ => return Err("Usage: drive_fixture STATE_DIRECTORY SOURCE_DIRECTORY [--filesystem-identity | --hold-backup BUCKET FILE] or drive_fixture STATE_DIRECTORY [--hold-image BUCKET | --native-image BACKUPS]".into()),
     };
     let state = PathBuf::from(&args[0]);
     let source = PathBuf::from(&args[1]);
