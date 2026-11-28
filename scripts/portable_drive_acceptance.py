@@ -240,7 +240,7 @@ def backup_review(session, backups):
     saved = status(env)['backups'][0]
     assert Path(status(env)['backup_directory']) == backups
 
-    choose_image_backup(session, 'image-review')
+    choose_partition_backup(session, 'image-review')
     session.observe('image-review-cancel', ['Full independent image estimate', 'Mount again after imaging', 'Start backup'])
     assert len(status(env)['backups']) == 1
     cancel_review(session, 'image-review-cancel')
@@ -319,12 +319,16 @@ def exercise_backup_review(session, root):
     assert not status(session.env)['catalogs']
 
 
-def choose_image_backup(session, label, *, mount_label=None):
+def choose_partition_backup(session, label, *, mount_label=None, kind="Image"):
     menu = label + '-menu'
     drive_menu(session, menu, mount_label=mount_label)
     click_word(session, menu, 'Back', tree=True)
     actions = label + '-actions'
     session.observe(actions, ['As files', 'As partition image'], preserve_pointer=True)
+    if kind == 'Files':
+        click_word(session, actions, 'As')
+        return
+    assert kind == 'Image', kind
     x, y = session.word(actions, 'partition', last=True)
     observed = caption(session, actions, (x - 24, y - 13, x + 137, y + 13))
     assert observed == 'aspartitionimage', (actions, observed)
@@ -425,7 +429,7 @@ def exercise_image_progress(session, root):
     capacity = int(env['LITTLE_CLIP_DRIVE_TEST_CAPACITY'])
     assert drive['capacity'] == capacity
 
-    choose_image_backup(session, 'live-image')
+    choose_partition_backup(session, 'live-image')
     review = 'live-image-review'
     session.observe(review, [
         'Full independent image estimate', 'Mount again after imaging', 'Start backup',
@@ -504,17 +508,19 @@ def verify_image_publication(operation, bucket, capacity):
     return current['sha256']
 
 
-def authorize_image_with_password(session, job, bucket, capacity):
+def authorize_with_password(session, job, bucket=None, capacity=None):
     env = session.env
     password = Path(env['LITTLE_CLIP_DRIVE_TEST_PASSWORD_FILE']).read_bytes().strip()
     subprocess.run(['wtype', '-'], input=password, env=env, check=True, timeout=5)
     session.key('Return')
     result = completed(env, {'Accepted': job['id']}, timeout_seconds=60)
-    verify_image_publication(result, bucket, capacity)
+    if bucket is not None:
+        verify_image_publication(result, bucket, capacity)
+    return result
 
 
 def review_image_for_authorization(session, label, *, mount_label=None, restore=False):
-    choose_image_backup(session, label, mount_label=mount_label)
+    choose_partition_backup(session, label, mount_label=mount_label)
     review = label + '-review'
     session.observe(review, [
         'Full independent image estimate', 'Mount again after imaging', 'Start backup',
@@ -566,6 +572,11 @@ def activate_window(session, process):
 @contextmanager
 def authorization_terminal(session, label, daemon):
     env = session.env
+    configuration = session.output / 'niri.kdl'
+    rule = 'window-rule { match app-id="clip-drive-auth"; open-floating true; }\n'
+    if rule not in configuration.read_text():
+        with configuration.open('a') as config:
+            config.write(rule)
     registration = session.output / (label + '.fifo')
     os.mkfifo(registration, 0o600)
     fd = os.open(registration, os.O_RDONLY | os.O_NONBLOCK)
@@ -594,8 +605,6 @@ def authorization_terminal(session, label, daemon):
 def exercise_image_authorization(session, root, daemon):
     env = session.env
     assert os.geteuid() != 0
-    with (session.output / 'niri.kdl').open('a') as config:
-        config.write('window-rule { match app-id="clip-drive-auth"; open-floating true; }\n')
     drive, = status(env)['drives']
     bucket = root / 'backups' / drive['part_uuid']
 
@@ -618,12 +627,62 @@ def exercise_image_authorization(session, root, daemon):
                 session.key('c', 'ctrl')
                 verify_image_refusal(env, job, bucket)
             else:
-                authorize_image_with_password(session, job, bucket, drive['capacity'])
+                authorize_with_password(session, job, bucket, drive['capacity'])
         activate_window(session, session.process)
         if outcome == 'decline':
             dismiss_completion_notice(session, label + '-result', 'Back up partition image')
         else:
             session.observe(label + '-result', ['Back up partition image'])
+
+
+def exercise_read_only_backup(session, root, daemon):
+    env = session.env
+    assert os.geteuid() != 0
+    drive, = status(env)['drives']
+    assert stat.S_ISBLK(Path(drive['device']).stat().st_mode)
+    original = (Path(drive['mount']) / 'read-only-collection.txt').read_bytes()
+    for outcome in ('decline', 'approve'):
+        label = 'read-only-' + outcome
+        mounted = status(env)['drives'][0]
+        choose_partition_backup(session, label, kind='Files', mount_label=Path(mounted['mount']).name)
+        review = label + '-review'
+        session.observe(review, ['Review partition backup', 'Temporarily mount read-only', 'Start backup'])
+        click_word(session, review, 'Temporarily')
+        selected = label + '-selected'
+        session.observe(selected, ['Close open files', 'original access mode is restored', 'Start backup'])
+        with authorization_terminal(session, label, daemon) as terminal:
+            activate_window(session, session.process)
+            click_word(session, selected, 'Start')
+            job = wait_image_authorization(env, phase='Unmounting')
+            assert job['title'] == 'Back up files read-only', job
+            assert job['partition']['file_mode'] == 'ReadOnly', job
+            activate_window(session, terminal)
+            session.observe(label + '-password', ['Password'], expected_any=['Authentication is needed', 'Authentication is required'])
+            if outcome == 'decline':
+                session.key('c', 'ctrl')
+                result = completed(env, {'Accepted': job['id']}, 'failed', timeout_seconds=60)
+                assert not status(env)['backups'] and not result.get('backup_publication'), result
+            else:
+                result = authorize_with_password(session, job)
+                assert result['partition']['collection_mount'], result
+                assert result['partition']['phase'] == 'MountRestored', result
+                assert 'verified read-only filesystem collection' in result['message'], result
+                saved, = status(env)['backups']
+                assert saved['kind'] == 'Files'
+                assert (Path(saved['path']) / 'read-only-collection.txt').read_bytes() == original
+                with Path(saved['manifest']).open('rb') as manifest:
+                    assert hashlib.file_digest(manifest, 'sha256').hexdigest() == saved['manifest_sha256']
+                with sqlite3.connect('file:' + saved['manifest'] + '?mode=ro', uri=True) as manifest:
+                    consistency, = manifest.execute("SELECT json FROM entities WHERE kind='collection' AND id='consistency'").fetchone()
+                    source, = manifest.execute("SELECT json FROM entities WHERE kind='source' AND id='drive'").fetchone()
+                assert json.loads(consistency) == 'Read-only filesystem collection; source mount and superblock checked through publication'
+                assert json.loads(source)['read_only'] is True
+        activate_window(session, session.process)
+        wait_for(lambda: bool(status(env)['drives'][0]['mount']), 'restored source access')
+        restored = status(env)['drives'][0]
+        assert not restored['read_only'], restored
+        assert (Path(restored['mount']) / 'read-only-collection.txt').read_bytes() == original
+        dismiss_completion_notice(session, label + '-result', 'Back up files read-only')
 
 
 def exercise_ram_admission(session, root):
@@ -1262,6 +1321,8 @@ def main():
             'Live file-backup progress, cancellation with retained staging, and verified retry'),
         'image-progress-only': (exercise_image_progress,
             'Live partition imaging in the disposable VM, cancellation with remount, and byte-verified retry'),
+        'read-only-backup-only': (lambda session, root: exercise_read_only_backup(session, root, fixture['process']),
+            'Reviewed read-only file collection with PAM dismissal, approval, manifest proof and restored writable access'),
         'image-authorization-only': (lambda session, root: exercise_image_authorization(session, root, fixture['process']),
             'PolicyKit password dismissal and approval from the Files partition-image workflow'),
         'fallback-identity-only': (lambda session, root: exercise_fallback_identity(session, root, fixture['restart']),
@@ -1300,14 +1361,14 @@ def main():
             group.add_argument('--' + name, dest='scenario', action='store_const', const=name)
     args = application_arguments(__doc__, repository / 'target/debug/clip-file-manager', configure=configure)
     indexed = args.scenario == 'indexed-search-policy-only'
-    authorize_image = args.scenario == 'image-authorization-only'
-    native_image = args.scenario == 'image-progress-only' or authorize_image
-    if native_image:
+    authorize_partition = args.scenario in {'image-authorization-only', 'read-only-backup-only'}
+    native_partition = args.scenario == 'image-progress-only' or authorize_partition
+    if native_partition:
         local_boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         if (os.environ.get('LITTLE_CLIP_DRIVE_VM') != '1'
                 or not Path('/work/.owned-vm-fixture').is_file()
                 or local_boot == os.environ['LITTLE_CLIP_HOST_BOOT_ID']):
-            raise RuntimeError('The image progress scenario requires the disposable drive guest')
+            raise RuntimeError('The native partition scenario requires the disposable drive guest')
     output, root = media_fixture_directory(args)
     for name in ['portable', 'local', 'backups']:
         (root / name).mkdir()
@@ -1330,9 +1391,9 @@ def main():
         bucket = root / 'backups/portable-test'
         bucket.mkdir()
         fixture_args.extend(['--hold-backup', str(bucket), 'z-hold.txt'])
-    elif authorize_image:
+    elif authorize_partition:
         fixture_args = ['--native-image', str(root / 'backups')]
-    elif native_image:
+    elif native_partition:
         bucket = root / 'backups' / os.environ['LITTLE_CLIP_DRIVE_TEST_PARTUUID']
         bucket.mkdir()
         fixture_args = ['--hold-image', str(bucket)]

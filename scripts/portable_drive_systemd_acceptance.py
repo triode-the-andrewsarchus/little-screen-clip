@@ -11,7 +11,7 @@ from file_manager_acceptance import (
     application_arguments, media_fixture_directory, run_application_acceptance, wait_for,
 )
 from portable_drive_acceptance import (
-    authorize_image_with_password, click_word, completed, dismiss_completion_notice,
+    authorize_with_password, click_word, completed, dismiss_completion_notice,
     review_image_for_authorization, status, verify_image_publication, verify_image_refusal, wait_image_authorization,
 )
 
@@ -117,7 +117,7 @@ def exercise_restoration(session, bucket, drive):
             assert result['partition']['phase'] == 'MountRestoreFailed', result
             assert 'Partition mount authorization failed' in result['partition']['restore_error'], result
         else:
-            authorize_image_with_password(session, job, bucket, drive['capacity'])
+            authorize_with_password(session, job, bucket, drive['capacity'])
             result = completed(env, {'Accepted': job['id']})
             assert result['partition']['phase'] == 'MountRestored', result
             current = next(d for d in status(env)['drives'] if d['id'] == drive['id'])
@@ -165,7 +165,7 @@ def exercise(session, root):
                 verify_image_refusal(env, job, bucket)
             dismiss_completion_notice(session, label + '-result', 'Back up partition image')
         else:
-            authorize_image_with_password(session, job, bucket, drive['capacity'])
+            authorize_with_password(session, job, bucket, drive['capacity'])
             session.observe(label + '-result', ['Back up partition image'])
 
 

@@ -18,6 +18,10 @@ if [ "${1:-}" = --run-case ]; then
         selected=vfat
         scenario=--image-authorization-only
     fi
+    if [ "$selected" = read-only ]; then
+        selected=vfat
+        scenario=--read-only-backup-only
+    fi
     if [ -n "$selected" ] && [ "$selected" != "$filesystem" ]; then
         echo "GUEST_IMAGE_DESKTOP_SKIPPED=$filesystem"
         exit 0
@@ -26,14 +30,21 @@ if [ "${1:-}" = --run-case ]; then
     evidence="/work/image-evidence/$filesystem-$appearance"
     mkdir -p "$evidence"
     result=0
-    if [ "$scenario" = --image-authorization-only ]; then
+    if [ "$scenario" = --image-authorization-only ] || [ "$scenario" = --read-only-backup-only ]; then
+        if [ "$scenario" = --read-only-backup-only ]; then
+            export LITTLE_CLIP_DRIVE_TEST_UNMOUNT_AUTH=1
+        fi
         . scripts/drive_tools/vm_authority_prompt.sh
         output=/work/auth/ui
+        if [ "$scenario" = --read-only-backup-only ]; then
+            printf 'verified read-only desktop collection\n' >/work/media/read-only-collection.txt
+
+        fi
     fi
     set -- /usr/bin/python3 -u scripts/portable_drive_acceptance.py "$scenario" \
         --appearance "$appearance" --output-dir "$output" \
         --drive-build-dir "$build" --binary "$build/clip-file-manager"
-    if [ "$scenario" = --image-authorization-only ]; then
+    if [ "$scenario" = --image-authorization-only ] || [ "$scenario" = --read-only-backup-only ]; then
         set -- /usr/bin/setpriv --reuid=1337 --regid=1337 --clear-groups "$@"
     fi
     echo "GUEST_IMAGE_DESKTOP_START=$filesystem:$appearance:$scenario"
@@ -48,10 +59,10 @@ if [ "${1:-}" = --run-case ]; then
             cp "$output/live-image-$shot.png" "$evidence/"
         fi
     done
-    for shot in "$output"/image-auth-*.png "$output"/image-auth-*-terminal.log "$output"/failure-state.png; do
+    for shot in "$output"/read-only-*.png "$output"/read-only-*-terminal.log "$output"/image-auth-*.png "$output"/image-auth-*-terminal.log "$output"/failure-state.png; do
         if [ -f "$shot" ]; then cp "$shot" "$evidence/"; fi
     done
-    if [ "$scenario" = --image-authorization-only ]; then
+    if [ "$scenario" = --image-authorization-only ] || [ "$scenario" = --read-only-backup-only ]; then
         cp /work/auth-helper.log /work/authority/polkit.log "$evidence/"
     fi
     exit "$result"
@@ -60,7 +71,7 @@ fi
 # Arguments: debug build directory, English tessdata directory, appearance, optional filesystem.
 test "$#" -eq 3 || test "$#" -eq 4
 case "${4:-}" in
-    ""|vfat|exfat|ntfs3|authorization) ;;
+    ""|vfat|exfat|ntfs3|authorization|read-only) ;;
     *) exit 2 ;;
 esac
 # The VM runner exposes its caller-owned evidence file as a virtio disk.

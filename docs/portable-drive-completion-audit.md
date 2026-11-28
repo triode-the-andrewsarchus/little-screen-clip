@@ -12,7 +12,7 @@ explicit:
 
 - **Coordinator and mutation admission (1.5/1.6/4.1):** finish the remaining root-admission and managed-view/image-lifetime review. Native cold case-fold and bind aliases now reject recursive enrollment before destination creation.
 - **RAM fault/scale acceptance (7.1/7.6):** the live-helper-loss and recovery check now passes; finish the remaining unconfirmed-effect and combined pressure/measurement reports, distinguishing acknowledged content from uncertain effects.
-- **Backup collection (4.3):** finish the read-only collection desktop flow and its remaining fidelity/consistency acceptance. Current-boot unidentified and legacy image-control outcomes now have explicit refusal/preservation coverage; image-provider requirement 5.6 is complete.
+- **Backup acceptance:** the read-only collection desktop flow now passes with actual PAM dismissal/approval in dark and light appearances. File-backup admission and collection requirements 4.1/4.3 and image-provider requirement 5.6 are complete; cross-cutting mutation/lifetime and final delivery checks remain under their own rows.
 - **No-index consumers and saved redaction (6.2–6.4):** the consumer inventory is recorded below; finish end-to-end exclusion checks and unresolved offline/remount redaction cases. Device-only rules now have retained, conditional review/removal and explicit publication status. The independently reproduced cold NTFS3 nocase failure needs an explicit disposition.
 - **Catalog providers (6.7/6.8):** finish the remaining uncertainty/precision and provider-transition review against the held-descriptor and no-self-recursion requirements.
 - **Delivery acceptance (7.1–7.7):** finish the remaining private-compositor interruption flows, required scale reports and current workspace tests; recheck lints after the remaining changes. The isolated policy-publication probe failure recorded below remains unexplained despite successful reruns.
@@ -39,9 +39,9 @@ explicit:
 | 3.5 | Complete | Real bounded-media ENOSPC and controlled removal during a confirmed partial FUSE write pass. Failure/cancellation retain the original portable file, complete RAM edit, pending work and previous confirmation. Reconnect preserves both concurrent conflict variants and converges after catch-up. Full native FAT32/exFAT/NTFS3 and ntfs-3g volumes clean up owned staging, keep the previous confirmation and recover after capacity returns. Native read-only filesystems and read-only ntfs-3g mounts preserve complete RAM edits and recover after access returns. Controlled mid-write USB transport removal passes on all three kernel filesystems, including retained RAM, further same-file offline edits/export, owner restart, actual replug and verified staging cleanup before union. A second USB removal during staging cleanup passes on all three drivers, with the quarantine name reconciled on return. These checks prove removal retention, incomplete-flush reporting and return-time comparison required by 3.5. The Btrfs RAM fixture keeps edits after restart, refuses to write into an alternate subvolume, and flushes them when the originally enrolled tree returns. |
 | 3.6 | Complete | Eject includes paused ready RAM mirrors and refuses incomplete population/failed preflush. Native tests also queue eject and unconfirmed discard behind a held write, preserve ownership through cancellation, keep unrelated controls responsive and retain terminal results after reconnect. The same paused-session preflush/queued-discard barrier now passes with native full and read-only FAT32/exFAT/NTFS sources. The native USB matrix also covers cancellation of a writeback, cancellation of queued eject and confirmed discard, and cancellation during eject preflush. The terminal results survive restart and successful retry. Explicit unconfirmed-discard refusal preserves dirty RAM before and after eject; accepted confirmed discard removes only its owned session. These checks cover the separate operations and confirmation contract required by 3.6. |
 | 3.7 | Complete | Native quota, restart, directory-fsync kill and cancellation fixtures pass. Bounded guest tests prove available-memory admission refusal, underlying-tmpfs exhaustion/recovery, acknowledged external writes retained across abrupt daemon death while held open, 13 namespace/metadata edits without later data writes/fsync, and immutable-flag recovery with correctly refused truncation. The helper propagates eviction/operation errors and flushes successful mutations before acknowledgement. A live-helper-loss fixture now retains acknowledged edits while an external file remains open, keeps another pair live, recovers and exports offline, rejects writes through the dead old handle and preserves both reconnect conflict variants. Explicit durable save and documented reboot/tmpfs loss preserve the RAM-only design. This closes the recovery and runtime growth-limit behavior required by 3.7; unconfirmed-effect and scale reporting checks remain separately under 7.1/7.6. |
-| 4.1 | Partial | Lazy selection produces a five-minute review bound to retained partition/destination roots. Cancel/expiry, replaced roots, changed partition facts, one-shot destination after preference changes and failed preference writes are backend-tested. Pending reviews are bounded and released before unmount. Dark/light focused UI runs prove cancellation, file backup publication, and image review; alias and broader failure matrices remain. |
+| 4.1 | Complete | Lazy selection produces a five-minute review bound to retained partition/destination roots. Cancel/expiry, replaced roots, changed partition facts, one-shot destination after preference changes and failed preference writes are backend-tested. Pending reviews are bounded and released before unmount. Dark/light focused UI runs prove cancellation, file backup publication, image review and reviewed read-only selection with native PAM approval/dismissal. Native cold alias/root admission tests reject recursive enrollment before destination creation. These cover lazy destination selection, retained output roots and overlap refusal required by 4.1; broader mutation admission remains under 1.6. |
 | 4.2 | Complete | Checksummed SQLite manifests and current-version references survive reference-installation faults. Explicit pruning removes matching manifests and protects current across clock changes. Reviews show measured destination free space and a bounded standalone file-data estimate, with partial inventory disclosure. Full staged inventory rejects FAT32-incompatible sizes before copying. Independent image admission checks full-image space, and Btrfs reviews disclose uncertain allocation when sharing or sparsity is needed. |
-| 4.3 | Partial | Bounded retries, metadata fidelity and hard-link preservation/reuse pass native checks. Read-only source guards now reject writable backing filesystems and policy loss on real FAT32/exFAT/NTFS, retaining current; ordinary live collection is preserved. Selectable reviewed/CLI read-only collection now owns flush/unmount/verified mount/copy/reader retirement/restoration. Real UDisks guest busy refusal, cancellation and late-cancel completion pass on all three source formats. Temporary mounts verify the original filesystem subtree and the known NTFS pathname options. Native kernel exFAT and kernel ntfs round trips through a userspace driver preserve the read-only backup and report a driver substitution on restoration. Temporary Btrfs collection selects the original identified subvolume and preserves its contents even when another subvolume is the default. Desktop password-agent, broader fidelity/mount-option and interruption matrices remain. |
+| 4.3 | Complete | Bounded retries, metadata fidelity and hard-link preservation/reuse pass native checks. Read-only source guards now reject writable backing filesystems and policy loss on real FAT32/exFAT/NTFS, retaining current; ordinary live collection is preserved. Selectable reviewed/CLI read-only collection now owns flush/unmount/verified mount/copy/reader retirement/restoration. Real UDisks guest busy refusal, cancellation and late-cancel completion pass on all three source formats. Temporary mounts verify the original filesystem subtree and the known NTFS pathname options. Native kernel exFAT and kernel ntfs round trips through a userspace driver preserve the read-only backup and report a driver substitution on restoration. Temporary Btrfs collection selects the original identified subvolume and preserves its contents even when another subvolume is the default. The reviewed read-only Files flow now passes real PAM dismissal/approval in both appearances, with exact copied bytes, a verified manifest consistency record and restored writable mount mode. Available metadata and omissions are covered by the existing fidelity manifests and native guards; interruption coverage remains part of the cross-cutting 7.x delivery checks. |
 | 4.4 | Complete | Review and execution validate access, tooling and the previous version. Native tests cover missing tooling, denied bucket access, invalid bases, destination history and sharing. A real quota limit or full filesystem imposed during a copy fails the job, retains current and permits retry. |
 | 4.5 | Complete | Newly installed files are read back through the retained descriptor. A changed byte in a copied or reflinked output stops publication. Native FAT32, exFAT and NTFS sources retain exact prior bytes and confirm 256 KiB of exclusive Btrfs allocation for a 4 KiB edit after retry. |
 | 4.6 | Complete | Explicit retention now protects open providers with cross-process directory leases and checks mounted catalogs beyond status pagination. Durable withdrawal/quarantine, paused recovery and unprivileged Btrfs fallback now pass targeted and native-image acceptance. Fresh unprivileged Btrfs acceptance covers seven abrupt-exit cleanup boundaries with repeated recovery and a still-sealed current version, active publication/control references, an independent FUSE reader with missing catalog status, and 10,000-file explicit/startup cleanup while controls and another pair progress. Allocation savings remain covered by 4.4/4.5. |
@@ -9218,3 +9218,68 @@ catalog-provider lifetime and alias acceptance remains under 6.8 rather than an
 undefined extra condition on this row. The ledger is now **30 Complete / 17
 Partial**; the overall goal remains active. No new full-workspace test result is
 claimed by this checkpoint.
+
+
+## Reviewed read-only file collection through the private desktop
+
+The accepted file-backup review now has end-to-end desktop evidence for its
+read-only option. The new `--read-only-backup-only` scenario reuses the existing
+native partition IPC fixture, backup menu/review, private Niri runner and
+process-scoped terminal PolicyKit agent. It selects **Temporarily mount read-only
+for collection** through the real widget and submits the reviewed request from
+Files. The operation must be titled `Back up files read-only` and record
+`file_mode=ReadOnly`, rather than silently using a live collection.
+
+The first native dark run passed. Final-source verified dark and light runs then
+passed **16 observations each**, including the real PAM challenge, dismissal and
+approval. Dismissal publishes no file backup and retains the readable writable
+source. Approval records the verified collection mount and successful
+restoration, publishes exact payload bytes and a checksum-matching SQLite
+manifest, and confirms both the captured source's read-only flag and the durable
+read-only consistency statement. The restored source file remains readable and the mount reports writable
+access. A separate final-source image-authorization compatibility run passes
+**14 observations**, preserving its dismissal and approved byte-verified image
+behavior after the common helper changes. Every guest report records success,
+no timeout and QEMU exit zero. These UI runs select the owned FAT32 partition;
+the wrapper's explicit exFAT/NTFS skips are not counted as successful UI cases.
+
+Evidence is under `.fitness/evidence/nov28-read-only-desktop/`, including the
+three verified reports, extracted observations and screenshots. Visual review of
+the final light selected-review and dark completion screenshots confirms the
+checkbox, consistency explanation, action and terminal success are readable.
+The initial dark selected-review screenshot was also inspected. Credentials are
+generated and used only inside the guest; only prompt/result screenshots and
+ordinary fixture logs are exported.
+
+Before these runs, the current Files binary, drive helper and fixture were
+rebuilt successfully with the current locked dependencies and test-support
+feature. Python compilation/module imports, all affected shell syntax checks,
+CLI parsing for the main acceptance script and diff-whitespace checks pass. The
+installed-session script's host `--help` attempt correctly stopped at its
+existing guest/UID guard; its module import was checked without bypassing that
+guard. No Rust application source changed in this checkpoint.
+
+Architecture review first found duplicate password/window and guest policy setup.
+The final change shares password entry/completion in the existing authorizer,
+lets the terminal helper own its floating-window rule, and lets the guarded
+`vm_authority_prompt.sh` own the existing unmount/restoration policies for USB,
+installed-session and desktop fixtures. It generalizes the existing backup-menu
+selector rather than introducing another menu implementation. Final comparison
+against `nov28-before-read-only-desktop` adds 59 NLOC and one scenario function,
+with no added clone group, no new function complexity hotspot and unchanged
+maximum complexity. Raw cycle changes reorder unchanged Python members. The
+existing centralized observation/key helpers gain the new scenario's calls
+(scores +13/+2); this is expected reuse for the required interaction, not another
+input/capture mechanism. The unrelated `output` finding's score decreases.
+
+Rows **4.1 and 4.3 are Complete** against the accepted plan: lazy/cancellable
+selection, pinned reviewed output roots and overlap refusal already have direct
+host/native evidence in `backup_review`, bulk preparation and cold-alias tests;
+metadata/hard-link fidelity, bounded live-source retries, native read-only
+admission/restoration and interrupted collection already have their recorded
+backend/native fixtures. This new UI run closes the remaining concrete desktop
+selection/authorization gap. Undefined “broader failure/mount-option matrices”
+are not an additional requirement on those rows. The explicitly unfinished
+cross-cutting mutation, provider, scale/reporting and final delivery gates remain
+open. The ledger is now **32 Complete / 15 Partial**; the overall goal remains
+active, with no new full-workspace test claim at this checkpoint.

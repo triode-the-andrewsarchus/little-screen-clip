@@ -641,3 +641,30 @@ other tested NTFS drivers retain their independent passing results. Do not add
 an application name-priming workaround, force/repair a mount, or silently change
 the user's mount options. Re-run this cold control when evaluating a corrected
 driver before accepting that configuration.
+
+
+### Reviewed read-only file backup in Files
+
+`vm_image_desktop.sh BUILD_DIRECTORY TESSDATA_DIRECTORY APPEARANCE read-only`
+uses the same isolated compositor/evidence-disk runner as the image workflow.
+Build current `clip-file-manager`, `clip-drive-mount` and `examples/drive_fixture`
+with `clip-drives/test-support`. The fourth argument selects the native FAT32
+partition case; exFAT and NTFS3 are explicitly skipped in this UI scenario and
+retain their separate backend/native read-only acceptance.
+
+The scenario opens **Back up partition → As files…**, selects **Temporarily mount
+read-only for collection**, and exercises real PAM dismissal and approval as the
+guest's unprivileged account. Dismissal must publish nothing and preserve the
+source. Approval must publish exact file bytes, a matching manifest checksum,
+read-only captured source facts and the read-only consistency record, then
+restore writable mounted access. Both appearances use the same assertions.
+Reports and `read-only-*` screenshots are copied to the caller-owned evidence
+disk. No password is copied into those artifacts.
+
+The shared `vm_authority_prompt.sh` now owns the existing
+`LITTLE_CLIP_DRIVE_TEST_UNMOUNT_AUTH` policies for these fixtures: `1` requests a
+PAM challenge for administrative unmount; `mount` also uses the existing
+restoration-challenge override. USB-password and installed-session runners reuse
+that owner. With the variable unset/zero, the original image-read authorization
+policy remains in effect. Account, password, PAM and PolicyKit changes remain
+inside the guarded disposable guest.
