@@ -90,9 +90,14 @@ impl Cleanup {
         let Some((kind, id)) = self.next(db)? else {
             return Ok(());
         };
-        let state = Arc::new(Root::open(state)?);
+        let state = state.to_path_buf();
         let cancel = closing.clone();
-        self.task = Some(write_task(pool, move || run(state, kind, id, cancel)));
+        self.task = Some(write_task(pool, move || {
+            crate::cancelled(&cancel)?;
+            let state = Arc::new(Root::open(&state)?);
+            crate::cancelled(&cancel)?;
+            run(state, kind, id, cancel)
+        }));
         Ok(())
     }
 }
@@ -129,6 +134,33 @@ fn run(state: Arc<Root>, kind: String, id: String, cancel: Arc<AtomicBool>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unavailable_maintenance_root_is_reported_by_the_retained_worker() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Store::open(&temp.path().join("registry")).unwrap();
+        db.put("catalog-redaction", "owned", &true).unwrap();
+        let pool = little_clip_core::jobs::BackgroundJobs::new(1, 1);
+        let closing = Arc::new(AtomicBool::new(false));
+        let mut cleanup = Cleanup::default();
+        cleanup
+            .start(&pool, &db, &temp.path().join("missing"), &closing)
+            .unwrap();
+        assert!(cleanup.busy());
+        let started = Instant::now();
+        let result = loop {
+            if let Some(result) = cleanup.task.as_ref().unwrap().poll() {
+                break write_result(result);
+            }
+            assert!(started.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(result.is_err());
+        assert_eq!(
+            db.get::<bool>("catalog-redaction", "owned").unwrap(),
+            Some(true)
+        );
+    }
+
     #[test]
     fn current_boot_attachments_do_not_delay_an_old_record_beyond_status_pagination() {
         let temp = tempfile::tempdir().unwrap();

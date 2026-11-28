@@ -465,3 +465,83 @@ fn stable_pruning_works_without_inventory_and_ambiguous_device_aliases_refuse_ad
     assert!(fixture.current.path.exists());
     service.shutdown().unwrap();
 }
+
+#[test]
+#[ignore = "requires tmpfs, /dev/fuse and the packaged RAM helper; stops only its owned server"]
+fn stopped_maintenance_root_admission_retains_its_worker_without_blocking_the_caller() {
+    let fixture = TestDrives::new(0);
+    let (backing, id, mut native, view) = fixture.native_source("partition");
+    let state = view.join("maintenance-state");
+    fs::create_dir(&state).unwrap();
+    let registry = fixture.temp.path().join("maintenance-registry");
+    let db = Store::open(&registry).unwrap();
+    db.put("catalog-redaction", "owned-root-probe", &true)
+        .unwrap();
+    let pool = Arc::new(little_clip_core::jobs::BackgroundJobs::new_named(
+        2,
+        2,
+        "maint-root-test",
+    ));
+    let closing = Arc::new(AtomicBool::new(false));
+    let (ready, returned) = mpsc::channel();
+    let worker_pool = pool.clone();
+    let worker_closing = closing.clone();
+    let mut joining = None;
+    let mut cleanup = None;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        native.with_suspended(|| {
+            joining = Some(std::thread::spawn(move || {
+                let db = Store::existing(&registry, false).unwrap();
+                let mut cleanup = crate::service::maintenance::Cleanup::default();
+                cleanup.poll(&worker_pool, &db, &state, &worker_closing, true);
+                let _ = ready.send(cleanup);
+            }));
+            cleanup = Some(
+                returned
+                    .recv_timeout(Duration::from_secs(2))
+                    .expect("Maintenance root admission blocked its caller"),
+            );
+            let (_, wait) = wait_fuse_request(|| worker_threads("maint-root-test"));
+            eprintln!("MAINTENANCE_ROOT_FUSE_BLOCKED={wait}");
+            let cleanup = cleanup.as_mut().unwrap();
+            assert!(cleanup.busy());
+            closing.store(true, Ordering::Release);
+            // Cancellation cannot retire an actual filesystem request or admit
+            // a second maintenance item into the same retained owner.
+            cleanup.poll(&pool, &db, &view, &closing, false);
+            assert!(cleanup.busy());
+            let independent = write_task(&pool, || Ok("independent worker completed"));
+            let started = Instant::now();
+            loop {
+                if let Some(result) = independent.poll() {
+                    assert_eq!(
+                        write_result(result).unwrap(),
+                        "independent worker completed"
+                    );
+                    break;
+                }
+                assert!(started.elapsed() < Duration::from_secs(2));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(cleanup.busy());
+        });
+    }));
+    if let Some(joining) = joining {
+        joining.join().unwrap();
+    }
+    if let Some(mut cleanup) = cleanup {
+        let started = Instant::now();
+        while cleanup.busy() {
+            cleanup.poll(&pool, &db, &view, &closing, false);
+            assert!(started.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert_eq!(
+        db.get::<bool>("catalog-redaction", "owned-root-probe")
+            .unwrap(),
+        Some(true)
+    );
+    drop(pool);
+    finish_native_fixture(backing, id, native, result);
+}
