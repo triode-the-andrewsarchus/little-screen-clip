@@ -710,6 +710,10 @@ entry lookup are shared with catalog fingerprint enrichment.
 Provider directories and manifest parents use their recorded ordinary paths.
 Resolution refuses catalog bind mounts and symlink substitutions before opening
 directory metadata, then retains the admitted directory descriptor.
+Each mount crossing checks the mount ID of a retained `O_PATH` descriptor
+against the live mount table before descending. The same check applies to a
+provider already held open, so a catalog newly bound over a backup parent
+returns a stale-file error while ordinary eligible mounts remain usable.
 A stale candidate can fall back to another matching backup, while an already open
 file keeps its chosen provider and reports stale data if that provider changes.
 Catalog listing and stat use the saved metadata while provider opens and reads
