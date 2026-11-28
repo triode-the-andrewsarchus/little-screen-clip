@@ -261,7 +261,7 @@ impl Root {
             .into_iter()
             .find(|mount| mount.id == self.identity.mount)
             .ok_or("Cannot establish filesystem name semantics; data retained")?;
-        if stream && self.ntfs_stream_paths(&mount.filesystem)? {
+        if stream && self.ntfs_stream_paths(&mount)? {
             return Err(format!(
                 "NTFS alternate-stream syntax is not an ordinary path: {}. Rename this item before synchronizing",
                 little_clip_core::path_address::display_path(relative)
@@ -275,7 +275,21 @@ impl Root {
         }
         Ok(())
     }
-    fn ntfs_stream_paths(&self, filesystem: &str) -> Result<bool> {
+    fn ntfs_stream_paths(&self, mount: &crate::mounts::Mount) -> Result<bool> {
+        let filesystem = mount.filesystem.as_str();
+        if filesystem == "ntfs" {
+            // The kernel driver exposes the path interface in the mounted
+            // superblock options. Versions predating it use literal colons.
+            let mode = mount
+                .super_options
+                .split(|byte| *byte == b',')
+                .find_map(|option| option.strip_prefix(b"streams_interface="));
+            return match mode {
+                Some(b"windows") => Ok(true),
+                None | Some(b"none") => Ok(false),
+                Some(_) => Err("Cannot identify the NTFS stream pathname interface".into()),
+            };
+        }
         if matches!(filesystem, "ntfs3" | "ntfs3_64") {
             return Ok(true);
         }
@@ -522,7 +536,8 @@ impl Root {
         cancelled(cancel)?;
         let name = deletion_name(quarantine_name)?;
         let quarantine = anchor(&parent).join(&name);
-        little_clip_core::file_source::rename_noreplace(&path, &quarantine)?;
+        little_clip_core::file_source::rename_noreplace(&path, &quarantine)
+            .map_err(deletion_rename_error)?;
         let result: Result<()> = (|| {
             #[cfg(test)]
             copy_gate::quarantined(self, relative, &parent, &quarantine)?;
@@ -601,6 +616,15 @@ impl Root {
         Ok(self
             .metadata(relative)?
             .is_some_and(|m| m.dev() == dev && m.ino() == ino))
+    }
+}
+
+fn deletion_rename_error(error: std::io::Error) -> crate::Error {
+    match error.raw_os_error() {
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => format!(
+            "The filesystem refused the atomic no-overwrite rename required for safe deletion: {error}"
+        ).into(),
+        _ => error.into(),
     }
 }
 
@@ -743,6 +767,28 @@ mod tests {
         Root::open(temp.path()).unwrap().validate().unwrap();
     }
     #[test]
+    fn kernel_ntfs_colons_follow_superblock_stream_mode() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = Root::open(temp.path()).unwrap();
+        let mut mount = crate::mounts::inventory()
+            .unwrap()
+            .into_iter()
+            .find(|mount| mount.id == root.identity.mount)
+            .unwrap();
+        mount.filesystem = "ntfs".into();
+        for (options, stream_address) in [
+            (b"rw,case_sensitive".as_slice(), false),
+            (b"rw,streams_interface=none,nocase", false),
+            (b"rw,streams_interface=windows,iocharset=utf8", true),
+        ] {
+            mount.super_options = options.to_vec();
+            assert_eq!(root.ntfs_stream_paths(&mount).unwrap(), stream_address);
+        }
+        mount.super_options = b"rw,streams_interface=unknown".to_vec();
+        assert!(root.ntfs_stream_paths(&mount).is_err());
+    }
+
+    #[test]
     fn ordinary_unix_colon_names_remain_data_paths() {
         let temp = tempfile::tempdir().unwrap();
         let root = Root::open(temp.path()).unwrap();
@@ -779,6 +825,7 @@ mod tests {
             filesystem: "ext4".into(),
             read_only: false,
             super_read_only: false,
+            super_options: Vec::new(),
         };
         assert_eq!(
             mount.project(Path::new("/alias/nested")),

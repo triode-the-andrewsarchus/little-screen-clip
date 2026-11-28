@@ -12,24 +12,25 @@ if [ "${1:-}" = --partitioned ]; then
     shift
 fi
 filesystems='vfat exfat ntfs3'
-ntfs3g_profile=
-if [ "${1:-}" = --ntfs-3g ]; then
-    ntfs3g_profile=$2
-    case $ntfs3g_profile in
-        default) ntfs3g_options=rw ;;
-        windows) ntfs3g_options=windows_names,streams_interface=windows ;;
+ntfs_profile=
+if [ "${1:-}" = --ntfs-3g ] || [ "${1:-}" = --kernel-ntfs ]; then
+    case "$1:$2" in
+        --ntfs-3g:default) filesystems=fuseblk; ntfs_options=rw ;;
+        --ntfs-3g:windows) filesystems=fuseblk; ntfs_options=windows_names,streams_interface=windows ;;
+        --kernel-ntfs:default) filesystems=ntfs; ntfs_options=rw ;;
+        --kernel-ntfs:windows) filesystems=ntfs; ntfs_options=streams_interface=windows ;;
         *) exit 2 ;;
     esac
-    filesystems=fuseblk
+    ntfs_profile=$2
     shift 2
 fi
 
 mount_media() {
-    if [ "$filesystem" = fuseblk ]; then
-        /usr/bin/ntfs-3g -o "$ntfs3g_options" "$media" /work/media
-    else
-        mount -t "$filesystem" "$media" /work/media
-    fi
+    case "$filesystem" in
+        fuseblk) /usr/bin/ntfs-3g -o "$ntfs_options" "$media" /work/media ;;
+        ntfs) /usr/bin/mount --internal-only -t ntfs -o "$ntfs_options" "$media" /work/media ;;
+        *) /usr/bin/mount --internal-only -t "$filesystem" "$media" /work/media ;;
+    esac
 }
 
 overall=0
@@ -50,7 +51,7 @@ for filesystem in $filesystems; do
     case $filesystem in
         vfat) /usr/bin/mkfs.fat -F 32 "$media" ;;
         exfat) /usr/bin/mkfs.exfat "$media" ;;
-        ntfs3|fuseblk)
+        ntfs|ntfs3|fuseblk)
             formatter=$(command -v mkntfs)
             LD_LIBRARY_PATH=/opt/drive-tools/lib "$formatter" --force --quick "$media"
             ;;
@@ -75,7 +76,7 @@ for filesystem in $filesystems; do
         if LITTLE_CLIP_DRIVE_TEST_SOURCE_DIR=/work/media \
            LITTLE_CLIP_DRIVE_TEST_DEVICE="$media" \
            LITTLE_CLIP_DRIVE_TEST_FILESYSTEM="$filesystem" \
-           LITTLE_CLIP_DRIVE_TEST_NTFS3G_PROFILE="$ntfs3g_profile" \
+           LITTLE_CLIP_DRIVE_TEST_NTFS_PROFILE="$ntfs_profile" \
            LITTLE_CLIP_DRIVE_TEST_CAPACITY="$capacity" \
            LITTLE_CLIP_DRIVE_TEST_UUID="$filesystem_uuid" \
            LITTLE_CLIP_DRIVE_TEST_PARTUUID="$part_uuid" \

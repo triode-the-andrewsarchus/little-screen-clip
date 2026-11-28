@@ -454,7 +454,9 @@ same original on both sides to resolve the conflict. Acknowledging it keeps
 its variants. Directory and type conflicts preserve complete variants.
 A deletion concurrent with an edit restores the edit and reports the conflict.
 
-Deletion propagation starts disabled: a missing file is restored from the other side. Enable deletions explicitly after the initial merge when you want confirmed removals to propagate. Missing media, read failures, excluded coverage, and incomplete scans never count as deletions.
+Deletion propagation starts disabled: a missing file is restored from the other side. Enable deletions explicitly after the initial merge when you want confirmed removals to propagate. Missing media, read failures, excluded coverage, and incomplete scans never count as deletions. If a mounted driver refuses the atomic no-overwrite
+move used to stage a deletion, Jobs reports the reason and the file stays in
+place. This applies to the tested ntfs-3g mounts.
 
 Close/write/rename notifications reconcile changed files promptly, with periodic inventories to recover missed events. Unchanged file fingerprints are reused only on known precise filesystems with validated live roots and complete watch coverage. Reconnection and daemon restart force fresh comparisons. Four bounded reconciliation slots keep full scans and initial RAM population off the coordinator. Work on the same partition or overlapping destination waits for its current writer to finish; independent pairs can reconcile concurrently. A separate bounded bulk worker keeps large file backups from blocking another partition’s RAM writeback. Change batches coalesce while their pair is busy. A separate four-slot watch pool keeps directory reads and registration off the event drain. Each enrolled tree uses at most one watch slot, so independent roots can still register while it is stalled. Registration changes request fresh comparisons; incomplete coverage retains the periodic fallback.
 
@@ -473,11 +475,11 @@ automatically when discovery can read the mounted drive again.
 The daemon validates partition identity and additional device evidence before writing. Ambiguous cloned UUIDs suspend automatic synchronization. Local-folder replacement also requires re-enrollment rather than silently directing writes into a different directory.
 
 NTFS names containing a colon can address an alternate data stream. The daemon
-refuses those paths on NTFS3 and when the `ntfs-3g` Windows stream interface is
-active. With the default `ntfs-3g` interface it preserves literal colon names
-after checking the pinned volume's driver metadata. If a block-backed FUSE
-mount leaves the colon semantics uncertain, the job reports the ambiguity and
-retains the files. [NTFS-3G manual](https://github.com/tuxera/ntfs-3g/wiki/Manual#alternate-data-streams-ads)
+guards those paths on NTFS3 and on kernel `ntfs` or userspace `ntfs-3g` mounts
+using the Windows stream interface. The default interface on kernel `ntfs`
+and userspace `ntfs-3g` accepts literal colon filenames. When the daemon cannot
+establish the pathname behavior, Jobs reports the ambiguity and preserves the
+files. [Linux NTFS driver documentation](https://docs.kernel.org/next/filesystems/ntfs.html), [NTFS-3G manual](https://github.com/tuxera/ntfs-3g/wiki/Manual#alternate-data-streams-ads)
 
 Native FAT32, exFAT and NTFS acceptance now verifies the same pair after a safe
 eject and a change to both its device and mount paths. Offline edits merge using
@@ -529,11 +531,13 @@ ancestor coverage; it preserves the original capture date.
 
 Captured timestamp seconds/nanoseconds are preserved exactly. Precision is a
 separate source-driver fact, never a content-matching rule: FAT modification time
-has two-second storage resolution, exFAT ten milliseconds, and kernel NTFS3 one
-hundred nanoseconds. These follow the kernel's
+has two-second storage resolution, exFAT ten milliseconds, and kernel NTFS and
+NTFS3 one hundred nanoseconds. These follow the kernel's
 [FAT timestamp conversion](https://raw.githubusercontent.com/torvalds/linux/v6.12/fs/fat/misc.c),
 [exFAT timestamp conversion](https://raw.githubusercontent.com/torvalds/linux/v6.12/fs/exfat/misc.c)
-and [NTFS3 timestamp conversion](https://raw.githubusercontent.com/torvalds/linux/v6.12/fs/ntfs3/ntfs_fs.h).
+[NTFS3 timestamp conversion](https://raw.githubusercontent.com/torvalds/linux/v6.12/fs/ntfs3/ntfs_fs.h),
+and [kernel NTFS superblock setup](https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/fs/ntfs/super.c).
+
 Other drivers, including FUSE adapters, remain explicitly unknown. A nanosecond
 field or a filesystem label never proves finer resolution. Catalog details show
 the source mount type independently of the drive label. Existing provider

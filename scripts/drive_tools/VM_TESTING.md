@@ -52,6 +52,18 @@ format failures abort an unsafe fixture setup. Application tests must opt into t
 inputs and preserve their ordinary fixture ownership checks. The bootstrap/remount probe alone does not verify backup, sync,
 catalog, device authorization or filesystem-name handling in the application.
 
+The runner's `--kernel-ntfs` option loads the separate Linux kernel `ntfs`
+driver. With an installed kernel that provides it, pass `--kernel-ntfs default`
+after the runner's `--` to make `vm_filesystems.sh` test only that driver.
+The script disables external mount helpers and checks the real filesystem in
+the application fixtures. The default matrix still uses `ntfs3` for NTFS.
+For a kernel that implements `streams_interface=windows`, pass
+`--kernel-ntfs windows` and select
+`sync_edge_tests::native_fs::native_ntfs_stream_addresses_cannot_modify_a_base_file`.
+The test checks that sync leaves an existing named stream intact. The
+installed CachyOS 7.3.6 kernel rejects that mount option. The default
+profile accepts a literal colon filename on that kernel.
+
 The output directory must be new. It retains the initramfs, exact QEMU command,
 console log and JSON result. A zero QEMU exit alone is insufficient: the guest must
 publish exactly one successful completion marker. Failed commands and deadlines

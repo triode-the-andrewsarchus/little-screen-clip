@@ -389,6 +389,7 @@ mod mounted_tests {
             root: "/".into(),
             read_only: false,
             super_read_only: false,
+            super_options: Vec::new(),
         };
         assert_eq!(
             managed_mounts(std::slice::from_ref(&mount), |id| records

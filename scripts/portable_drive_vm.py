@@ -64,6 +64,8 @@ def make_initrd(output, args, repo):
     (root / 'etc/mtab').symlink_to('/proc/mounts')
     shutil.copyfile(args.guest_script, root / 'guest-test')
     selected_modules = MODULES + (('btrfs',) if args.btrfs else ())
+    if args.kernel_ntfs:
+        selected_modules += ('ntfs',)
     if args.removable_disk:
         selected_modules += ('xhci_pci', 'usb_storage', 'sd_mod')
     modules = copy_modules(root, args.kernel_release or args.kernel.parent.name, selected_modules)
@@ -205,6 +207,7 @@ def main():
     parser.add_argument('--firmware', type=Path)
     parser.add_argument('--tools', type=Path, help='Additional read-only usr tree for guest formatters')
     parser.add_argument('--btrfs', action='store_true', help='Include Btrfs for owned guest backup destinations')
+    parser.add_argument('--kernel-ntfs', action='store_true', help='Load the kernel ntfs driver for guest fixtures')
     parser.add_argument('--state-disk', type=Path, help='Owned regular fixture disk retained across guest boots')
     parser.add_argument('--removable-disk', type=Path, help='Owned regular fixture exposed only as emulated USB storage; enables explicit guest unplug/replug markers')
     parser.add_argument('--guest-script', type=Path, required=True)

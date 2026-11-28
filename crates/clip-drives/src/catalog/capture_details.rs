@@ -40,7 +40,7 @@ pub(super) fn source(
     let mtime_resolution_ns = match filesystem.as_deref() {
         Some("vfat" | "msdos") => Some(2_000_000_000),
         Some("exfat") => Some(10_000_000),
-        Some("ntfs3" | "ntfs3_64") => Some(100),
+        Some("ntfs" | "ntfs3" | "ntfs3_64") => Some(100),
         _ => None,
     };
     Ok(CatalogCaptureDetails {

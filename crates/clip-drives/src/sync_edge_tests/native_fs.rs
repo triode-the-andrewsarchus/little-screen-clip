@@ -534,6 +534,30 @@ fn native_deletion_policy_preserves_edits_and_requires_opt_in() {
 
 #[test]
 #[ignore = "requires the isolated removable-filesystem guest"]
+fn native_delete_on_drive_requires_atomic_quarantine() {
+    let (_native, mut fixture, drive) = fixture();
+    fs::write(fixture.a.join("delete.txt"), b"original content").unwrap();
+    fixture.run().unwrap();
+    fixture.pair.deletions = true;
+    fs::remove_file(fixture.b.join("delete.txt")).unwrap();
+    let source = fixture.a.join("delete.txt");
+
+    if let Err(error) = fixture.run() {
+        assert_eq!(drive.filesystem, "fuseblk", "{error}");
+        assert!(
+            error.to_string().contains("atomic no-overwrite rename"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&source).unwrap(), b"original content");
+        assert_eq!(fs::read_dir(&fixture.a).unwrap().count(), 1);
+    } else {
+        assert!(!source.exists());
+    }
+    assert!(!fixture.b.join("delete.txt").exists());
+}
+
+#[test]
+#[ignore = "requires the isolated removable-filesystem guest"]
 fn native_file_backups_keep_versions_and_observed_timestamps() {
     let (_native, fixture, drive) = fixture();
     let relative = Path::new("nested/Unicode Ω name.txt");
@@ -1075,7 +1099,7 @@ fn native_catalog_exclusion_keeps_backup_and_sync_inclusion() {
         match drive.filesystem.as_str() {
             "vfat" => Some(2_000_000_000),
             "exfat" => Some(10_000_000),
-            "ntfs3" => Some(100),
+            "ntfs" | "ntfs3" => Some(100),
             "fuseblk" => None,
             other => panic!("unexpected native source {other}"),
         }
@@ -1278,8 +1302,8 @@ fn native_unsupported_names_preserve_literal_names_or_report_failure() {
 #[ignore = "requires the isolated removable-filesystem guest"]
 fn native_ntfs_stream_addresses_cannot_modify_a_base_file() {
     let (_native, fixture, drive) = fixture();
-    if drive.filesystem == "fuseblk"
-        && std::env::var("LITTLE_CLIP_DRIVE_TEST_NTFS3G_PROFILE").as_deref() == Ok("default")
+    if matches!(drive.filesystem.as_str(), "ntfs" | "fuseblk")
+        && std::env::var("LITTLE_CLIP_DRIVE_TEST_NTFS_PROFILE").as_deref() == Ok("default")
     {
         let literal = Path::new("ordinary:colon.txt");
         fs::write(fixture.b.join(literal), b"literal file bytes").unwrap();
@@ -1299,10 +1323,14 @@ fn native_ntfs_stream_addresses_cannot_modify_a_base_file() {
         );
         return;
     }
-    if !matches!(drive.filesystem.as_str(), "ntfs3" | "fuseblk") {
+    if !matches!(drive.filesystem.as_str(), "ntfs" | "ntfs3" | "fuseblk") {
         return;
     }
     fs::write(fixture.a.join("base.txt"), b"base original").unwrap();
+    let native_stream = fixture.a.join("base.txt:stream");
+    if drive.filesystem == "ntfs" {
+        fs::write(&native_stream, b"existing stream").unwrap();
+    }
     let root = Root::open(&fixture.a).unwrap();
     let error = root.metadata(Path::new("base.txt:stream")).unwrap_err();
     assert!(error.to_string().contains("NTFS alternate-stream"));
@@ -1325,6 +1353,9 @@ fn native_ntfs_stream_addresses_cannot_modify_a_base_file() {
         fs::read(fixture.a.join("base.txt")).unwrap(),
         b"base original"
     );
+    if drive.filesystem == "ntfs" {
+        assert_eq!(fs::read(native_stream).unwrap(), b"existing stream");
+    }
 }
 
 #[test]

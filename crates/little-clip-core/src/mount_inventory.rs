@@ -24,6 +24,9 @@ pub struct Mount {
     /// Whether the backing filesystem advertises a read-only superblock.
     /// A read-only bind mount alone does not establish this property.
     pub super_read_only: bool,
+    /// Lossless superblock options from the live mount table.
+    #[serde(skip)]
+    pub super_options: Vec<u8>,
 }
 /// Reads a bounded mount inventory for the current process namespace.
 ///
@@ -260,6 +263,7 @@ fn parse(bytes: &[u8]) -> io::Result<Vec<Mount>> {
             super_read_only: fields[separator + 3]
                 .split(|b| *b == b',')
                 .any(|v| v == b"ro"),
+            super_options: fields[separator + 3].to_vec(),
         });
     }
     Ok(result)
@@ -291,6 +295,26 @@ mod tests {
         assert!(!mounts[0].super_read_only);
         assert!(mounts[1].read_only);
         assert!(mounts[1].super_read_only);
+    }
+    #[test]
+    fn filesystem_options_stay_live_and_preserve_raw_bytes() {
+        let mounts = parse(
+            b"11 1 8:1 / /mnt rw - ntfs /dev/fixture rw,streams_interface=windows,unknown=\xff\n",
+        )
+        .unwrap();
+        let mount = &mounts[0];
+        assert_eq!(
+            mount.super_options,
+            b"rw,streams_interface=windows,unknown=\xff"
+        );
+        let saved = serde_json::to_value(mount).unwrap();
+        assert!(saved.get("super_options").is_none());
+        assert!(
+            serde_json::from_value::<Mount>(saved)
+                .unwrap()
+                .super_options
+                .is_empty()
+        );
     }
     #[test]
     fn octal_and_non_unicode_mount_names_remain_lossless() {
