@@ -20,7 +20,7 @@ pub use discovery::discover;
 pub use little_clip_core::drives::*;
 #[cfg(feature = "test-support")]
 pub use root::copy_gate::{hold_fixture_backup, hold_fixture_image};
-pub use service::{Service, authorized_partition_unmount};
+pub use service::{Service, authorized_partition_mount, authorized_partition_unmount};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

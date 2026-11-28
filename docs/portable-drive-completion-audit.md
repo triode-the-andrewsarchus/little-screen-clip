@@ -7960,3 +7960,46 @@ phase waiter and separating its unmount refusal verification.
 The final enabled backend rerun passes all 322 tests, with 181 environment-
 specific cases ignored by the normal runner. The native and installed-service
 checks above separately exercise the changed authority transport.
+
+## Administrative authorization for mounted-state restoration
+
+Permission-required mount requests now use the packaged administrative helper
+after the password prompt. The helper parses its bounded admission record and
+revalidates the partition before requesting a noninteractive UDisks Mount. It
+reuses the existing D-Bus connection/proxy/device lookup and retains the accepted
+filesystem driver, Btrfs subvolume ID, pathname options and read-only preference.
+The transient mounted-view record uses core's lossless Unix path codec.
+A regression test round-trips a non-UTF-8 Btrfs subvolume path and its options.
+
+The initial native test exposed that mounting as root made the restored
+filesystem inaccessible through root's media directory. The helper now asks
+UDisks to mount as the account identified by pkexec's PKEXEC_UID. It resolves
+that UID through the existing system account utility and uses UDisks' as-user
+option. The actual authority call remains noninteractive after the fresh
+partition check.
+[UDisks 2.12 caller and effective-user handling](https://github.com/storaged-project/udisks/blob/udisks-2.12.0/src/udiskslinuxfilesystem.c#L1301)
+
+All nine real PAM restoration cases pass on FAT32, exFAT and NTFS3. Approval
+restores ordinary-file access for the requesting account on FAT32 and NTFS3.
+The exFAT fixture likewise verifies user access and retains the existing
+explicit warning when UDisks substitutes fuseblk for kernel exfat. Dismissal
+retains the completed image and records MountRestoreFailed. Removing/reinserting
+the partition during the password prompt preserves the returned mount, retains
+the completed image and reports failed restoration. Every case verifies the
+published image checksum and current reference. Logs are under
+`.fitness/evidence/nov28-image-preparation-hotplug/mount-final-{vfat,exfat,ntfs3}-{approve,decline,hotplug}/`.
+
+The private non-systemd authority fixture also needs the conventional /var/run
+link to /run because pkexec clears its custom bus-address environment. Its
+initial missing-link failure is recorded in mount-password-vfat-approve-2.
+The subsequent fixtures use the actual default system-bus address. Installed-
+service desktop acceptance of the restoration prompt remains pending.
+
+All 323 enabled backend tests pass, including the new lossless mounted-view
+round trip. Final scoped Clippy, formatting, Python compilation and shell syntax
+checks pass. The final serialized-helper build also passes real PAM restoration
+approval with user-level file access. Architecture comparison retains 4,482
+clone groups and 145 cycles. The initially reported CCN=16 mount entrypoint now
+uses a focused account resolver and measures 13. All password-fixture functions
+measure at or below 15. Remaining raw duplication/cycle findings refer to
+existing blocks in files whose exports changed and reordered unrelated cycles.

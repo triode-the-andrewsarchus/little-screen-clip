@@ -1,7 +1,10 @@
 //! Owned FUSE helper; never runs filesystem operations in the clipboard daemon.
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    if args.first().is_some_and(|arg| arg == "--unmount-partition") {
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--unmount-partition" || arg == "--mount-partition")
+    {
         let result = (|| -> clip_drives::Result<()> {
             use std::io::Read;
             if args.len() != 1 {
@@ -14,11 +17,15 @@ fn main() {
             if bytes.len() > 64 * 1024 {
                 return Err("Admitted partition record exceeds the size limit".into());
             }
-            let (drive, mount_id) = serde_json::from_slice(&bytes)?;
-            clip_drives::authorized_partition_unmount(&drive, mount_id)
+            if args[0] == "--mount-partition" {
+                clip_drives::authorized_partition_mount(&bytes)
+            } else {
+                let (drive, mount_id) = serde_json::from_slice(&bytes)?;
+                clip_drives::authorized_partition_unmount(&drive, mount_id)
+            }
         })();
         if let Err(error) = result {
-            eprintln!("Partition unmount failed: {error}");
+            eprintln!("Partition action failed: {error}");
             std::process::exit(1);
         }
         return;

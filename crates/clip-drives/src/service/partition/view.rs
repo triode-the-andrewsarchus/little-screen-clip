@@ -2,14 +2,15 @@
 use super::*;
 use little_clip_core::kernel_interface::MountIdentity;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::service) struct MountView {
     device: u64,
     filesystem: String,
+    #[serde(with = "little_clip_core::path_serde")]
     root: PathBuf,
     subvolume: Option<u64>,
     request_driver: String,
-    options: Vec<&'static str>,
+    options: Vec<String>,
 }
 
 impl MountView {
@@ -39,7 +40,10 @@ impl MountView {
         let mount = discovery::device_mounts(&inventory, device)
             .find(|mount| mount.id == identity.mount && mount.target == root.path)
             .ok_or("Current mounted view cannot be tied to the selected partition")?;
-        let options = pathname_options(drive, mount, &root)?;
+        let options = pathname_options(drive, mount, &root)?
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         let subvolume = btrfs_subvolume(mount)?;
         let request_driver = if mount.filesystem.starts_with("fuse") {
             drive.filesystem.clone()
@@ -62,11 +66,7 @@ impl MountView {
     }
 
     pub(super) fn mount_options(&self) -> Vec<String> {
-        let mut options: Vec<_> = self
-            .options
-            .iter()
-            .map(|option| (*option).to_owned())
-            .collect();
+        let mut options = self.options.clone();
         if let Some(id) = self.subvolume {
             options.push(format!("subvolid={id}"));
         }
@@ -136,4 +136,29 @@ fn btrfs_subvolume(mount: &crate::mounts::Mount) -> Result<Option<u64>> {
         .filter(|id| *id != 0)
         .ok_or("Cannot identify the mounted Btrfs subvolume for restoration")?;
     Ok(Some(id))
+}
+
+#[cfg(test)]
+mod authorization_tests {
+    use super::*;
+    use std::os::unix::ffi::OsStringExt;
+
+    #[test]
+    fn administrative_mount_view_preserves_raw_subvolume_paths_and_options() {
+        let view = MountView {
+            device: 12,
+            filesystem: "btrfs".into(),
+            root: PathBuf::from(std::ffi::OsString::from_vec(b"/subvol-\xff".to_vec())),
+            subvolume: Some(289),
+            request_driver: "btrfs".into(),
+            options: vec!["windows_names".into()],
+        };
+        let encoded = serde_json::to_vec(&view).unwrap();
+        let decoded: MountView = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded.root, view.root);
+        assert_eq!(decoded.request_driver(), view.request_driver());
+        assert_eq!(decoded.mount_options(), view.mount_options());
+        assert_eq!(decoded.device, view.device);
+        assert_eq!(decoded.filesystem, view.filesystem);
+    }
 }

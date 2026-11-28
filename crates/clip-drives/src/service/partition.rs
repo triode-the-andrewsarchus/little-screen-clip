@@ -665,12 +665,16 @@ pub(super) fn unmount(drive: &Drive) -> Result<()> {
     let mount_id = little_clip_core::kernel_interface::unique_mount_id(
         &little_clip_core::kernel_interface::pin(mount, true)?,
     )?;
+    authorize_filesystem("unmount", serde_json::to_vec(&(drive, mount_id))?)
+}
+
+fn authorize_filesystem(verb: &str, admission: Vec<u8>) -> Result<()> {
     let helper = super::catalog_mounts::executable()?;
     let output = CommandRequest::new("pkexec")
         .arg("--disable-internal-agent")
         .arg(helper)
-        .arg("--unmount-partition")
-        .stdin_bytes(serde_json::to_vec(&(drive, mount_id))?)
+        .arg(format!("--{verb}-partition"))
+        .stdin_bytes(admission)
         .timeout(Duration::MAX)
         .max_output_bytes(64 * 1024)
         .own_process_group()
@@ -679,7 +683,7 @@ pub(super) fn unmount(drive: &Drive) -> Result<()> {
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
         return Err(format!(
-            "Partition unmount authorization failed; local and RAM edits retained: {}",
+            "Partition {verb} authorization failed; local and RAM edits retained: {}",
             output.stderr_lossy()
         )
         .into());
@@ -713,8 +717,71 @@ pub fn authorized_partition_unmount(drive: &Drive, expected_mount_id: u64) -> Re
     filesystem_action(drive, "unmount", None)
 }
 fn mount(drive: &Drive, view: Option<&MountView>) -> Result<()> {
-    filesystem_action(drive, "mount", view)
+    let result = filesystem_action(drive, "mount", view);
+    if !matches!(&result, Err(Error::Message(message)) if message.starts_with("UDisks requires permission"))
+    {
+        return result;
+    }
+    authorize_filesystem("mount", serde_json::to_vec(&(drive, view))?)
 }
+
+/// Revalidate and mount a partition after administrative authorization.
+///
+/// # Errors
+/// Returns an error for an invalid admission, missing privilege, changed partition or failed mount.
+pub fn authorized_partition_mount(admission: &[u8]) -> Result<()> {
+    // SAFETY: geteuid has no arguments or memory preconditions.
+    if unsafe { libc::geteuid() } != 0 {
+        return Err("Partition authority requires administrative authorization".into());
+    }
+    let (drive, view): (Drive, Option<MountView>) = serde_json::from_slice(admission)?;
+    let source = crate::device::Source::capture(&drive)?;
+    source.validate()?;
+    let account = mounting_account()?;
+    backup::run_udisks(async |connection| {
+        let path = backup::udisks_path(&connection, &drive).await?;
+        let proxy =
+            backup::udisks_proxy(&connection, &path, "org.freedesktop.UDisks2.Filesystem").await?;
+        let mut options = std::collections::HashMap::new();
+        options.insert("auth.no_user_interaction", zbus::Variant::from(true));
+        options.insert("as-user", zbus::Variant::from(account.as_str()));
+        let mut mount_options = view
+            .as_ref()
+            .map_or_else(Vec::new, MountView::mount_options);
+        if drive.read_only {
+            mount_options.push("ro".into());
+        }
+        let mount_options = mount_options.join(",");
+        options.insert("options", zbus::Variant::from(mount_options.as_str()));
+        if let Some(view) = &view {
+            options.insert("fstype", zbus::Variant::from(view.request_driver()));
+        }
+        source.validate()?;
+        filesystem_target(&drive, true)?;
+        let _: String = proxy
+            .call("Mount", &(options,))
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    })
+}
+fn mounting_account() -> Result<String> {
+    let caller: u32 = std::env::var("PKEXEC_UID")
+        .map_err(|_| "Missing administrative authorization caller")?
+        .parse()
+        .map_err(|_| "Invalid administrative authorization caller")?;
+    let account = CommandRequest::new("/usr/bin/id")
+        .args(["-un", "--"])
+        .arg(caller.to_string())
+        .max_output_bytes(4096)
+        .run()
+        .map_err(|error| error.to_string())?;
+    if !account.status.success() {
+        return Err("Cannot identify the mounting user".into());
+    }
+    Ok(account.stdout_lossy().trim().to_owned())
+}
+
 fn filesystem_target(drive: &Drive, mounting: bool) -> Result<PathBuf> {
     // Choose the authority selector first. If its link disappears after
     // this point, UDisks must fail its lookup using the same selector.
@@ -768,7 +835,8 @@ pub(super) fn filesystem_request(
     let device = filesystem_target(drive, verb == "mount")?;
     // UDisks resolves the selector before checking authorization. While a
     // prompt is open it can keep an old object whose device name has already
-    // been reused. Leave interactive authorization to the verified image read.
+    // been reused. Administrative authorization runs before the helper performs
+    // this fresh noninteractive filesystem request.
     let mut request = CommandRequest::new("udisksctl")
         .args([verb, "--no-user-interaction", "--block-device"])
         .arg(device);

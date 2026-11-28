@@ -422,7 +422,7 @@ pub(crate) fn time(seconds: i64, nanos: i64) -> Option<std::time::SystemTime> {
             .checked_add(Duration::from_nanos(nanos as u64))
     }
 }
-fn run_udisks<T>(request: impl AsyncFnOnce(zbus::Connection) -> Result<T>) -> Result<T> {
+pub(crate) fn run_udisks<T>(request: impl AsyncFnOnce(zbus::Connection) -> Result<T>) -> Result<T> {
     // The retained drive worker owns the request through its real reply and
     // cleanup. A deadline here could lose an already-created loop mapping.
     tokio::runtime::Builder::new_current_thread()
@@ -435,7 +435,7 @@ async fn system_connection() -> Result<zbus::Connection> {
         .await
         .map_err(|error| error.to_string().into())
 }
-async fn udisks_proxy<'a>(
+pub(crate) async fn udisks_proxy<'a>(
     connection: &zbus::Connection,
     path: &'a str,
     interface: &'a str,
@@ -444,7 +444,7 @@ async fn udisks_proxy<'a>(
         .await
         .map_err(|error| error.to_string().into())
 }
-async fn udisks_path(connection: &zbus::Connection, drive: &Drive) -> Result<String> {
+pub(crate) async fn udisks_path(connection: &zbus::Connection, drive: &Drive) -> Result<String> {
     let manager = udisks_proxy(
         connection,
         "/org/freedesktop/UDisks2/Manager",

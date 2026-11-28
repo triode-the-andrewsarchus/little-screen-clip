@@ -43,7 +43,7 @@ mod image_controls;
 mod lifetime;
 mod maintenance;
 mod partition;
-pub use partition::authorized_partition_unmount;
+pub use partition::{authorized_partition_mount, authorized_partition_unmount};
 mod policy;
 mod preference;
 mod preflight;

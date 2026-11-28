@@ -519,3 +519,11 @@ the image against the native partition, dismissal preserves the source mount,
 and hotplug removes/reinserts the partition while the password prompt is open.
 Supplying the password after hotplug must preserve the returned mount and
 report a failed job with zero copied bytes. Credentials remain inside the guest.
+
+The password fixture also accepts `mount-approve`, `mount-decline` and
+`mount-hotplug`. These allow the initial unmount and image read, then require
+PAM authorization to restore the mounted state. The completed image remains
+available after dismissal or a changed disk lifetime. Approval checks that
+the requesting unprivileged account can read an ordinary file through the
+restored mount. The exFAT fixture expects the existing explicit warning when
+UDisks selects its FUSE driver instead of the original kernel driver.

@@ -21,4 +21,16 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
 });
 JS
+case "$2" in
+    mount-*)
+        sed -i 's/if (action.id === "org.freedesktop.udisks2.filesystem-unmount-others")/if (action.id.indexOf("org.freedesktop.udisks2.filesystem-mount") === 0)/' /etc/polkit-1/rules.d/00-drive-prompt.rules
+        cat >/etc/polkit-1/rules.d/00-before-mount.rules <<'JS'
+polkit.addRule(function(action, subject) {
+    if (subject.user === "drivefixture" &&
+        action.id === "org.freedesktop.udisks2.filesystem-unmount-others")
+        return polkit.Result.YES;
+});
+JS
+        ;;
+esac
 /usr/bin/python3 -u scripts/drive_tools/usb_unmount_password.py "$@"

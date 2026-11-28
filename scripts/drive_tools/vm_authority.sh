@@ -4,6 +4,8 @@ set -eu
 test "${LITTLE_CLIP_DRIVE_VM:-}" = 1
 test -f /work/.owned-vm-fixture
 test "$(cat /proc/sys/kernel/random/boot_id)" != "$LITTLE_CLIP_HOST_BOOT_ID"
+mkdir -p /var
+if [ ! -e /var/run ]; then ln -s /run /var/run; fi
 mkdir -p /etc/polkit-1/rules.d /run/udev /run/udisks2 /run/dbus /work/authority
 if [ "${LITTLE_CLIP_DRIVE_TEST_SYSTEMD:-}" = 1 ]; then
     test "$(cat /proc/1/comm)" = systemd
