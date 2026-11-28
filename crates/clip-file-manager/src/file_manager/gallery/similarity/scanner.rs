@@ -267,4 +267,39 @@ mod tests {
         let deep = scan(temp.path(), false, 10, 3, &AtomicBool::new(false));
         assert_eq!(deep.len(), 1);
     }
+#[test]
+    fn drive_no_index_policy_prunes_photo_subtrees_before_discovery() {
+        use crate::file_manager::tests::{with_drive_policy, write_drive_policy};
+        with_drive_policy(|root| {
+            let excluded = root.join("excluded");
+            std::fs::create_dir(&excluded).unwrap();
+            std::fs::write(excluded.join("hidden.jpg"), b"fixture").unwrap();
+            std::fs::write(root.join("visible.jpg"), b"fixture").unwrap();
+            for (target, alias) in [
+                (excluded.clone(), root.join("directory-alias")),
+                (excluded.join("hidden.jpg"), root.join("file-alias.jpg")),
+            ] {
+                if let Err(error) = std::os::unix::fs::symlink(target, &alias) {
+                    assert!(
+                        std::env::var_os("LITTLE_CLIP_POLICY_DAEMON_TEST").is_some()
+                            && matches!(error.raw_os_error(), Some(libc::EPERM | libc::EOPNOTSUPP)),
+                        "Unexpected alias creation failure: {error}"
+                    );
+                    eprintln!("NATIVE_CONSUMER_SYMLINK_UNAVAILABLE={alias:?}: {error}");
+                }
+            }
+            write_drive_policy(vec![excluded.clone()]);
+            let photos = scan_recursive_photos(root, true, 10, 5, &AtomicBool::new(false));
+            assert_eq!(photos.len(), 1);
+            assert_eq!(photos[0].name, "visible.jpg");
+            assert!(
+                scan_recursive_photos(&excluded, true, 10, 5, &AtomicBool::new(false)).is_empty()
+            );
+            write_drive_policy(vec![]);
+            assert_eq!(
+                scan_recursive_photos(root, true, 10, 5, &AtomicBool::new(false)).len(),
+                2
+            );
+        });
+    }
 }

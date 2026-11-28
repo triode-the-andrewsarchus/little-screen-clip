@@ -9588,3 +9588,30 @@ fixture/decoder fragments. A repeated diagnostic assertion was removed.
 
 Items 6.2/6.3 remain Partial: other consumers and remount transitions still need
 their own end-to-end evidence. The ledger remains 35 Complete / 12 Partial.
+
+## Native photo discovery and feature-cache consumers
+
+The same actual-daemon policy matrix now includes recursive photo discovery and
+persistent photo-feature admission. Feature SQLite files live in local guest
+storage. The scanner fixture attempts its interior symlinks and explicitly
+reports only EPERM/EOPNOTSUPP in the owned native mode; other errors and ordinary
+host failures still fail the test. Outer symlink aliases remain exercised on all
+three filesystems, independent of whether the source can store symlinks.
+
+The terminal report at
+`.fitness/evidence/nov28-native-published-photo-consumers/report.json` records
+success, no timeout and QEMU exit zero. **55** cases pass across five consumers:
+20 FAT32, 20 exFAT and 15 default NTFS3. Five unsupported NTFS3 case aliases are
+reported separately. Photo cases verify excluded subtree omission, independent
+visible discovery, re-enabled discovery, cached-feature rejection before
+inference initialization, policy change during initialization, and rejection of
+already-computed features before persistence. The scanner's unsupported interior
+symlinks are disclosed rather than counted as supported native link behavior.
+
+All four host drive-no-index tests pass without ignores. Root formatting,
+whitespace/shell checks and strict file-manager all-target Clippy pass.
+Architecture comparison against nov28-before-native-photo-consumers adds 12
+NLOC, no functions or clone groups, with unchanged average/max complexity and
+cycle count. Raw cycle warnings reorder the same unchanged Python/vendor
+members; those sources are absent from this diff. Items 6.2/6.3 remain Partial
+for the remaining search/extraction/result consumers and remount coverage.
