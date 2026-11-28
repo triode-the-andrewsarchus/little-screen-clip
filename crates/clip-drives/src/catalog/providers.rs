@@ -167,36 +167,7 @@ impl ProviderResolver {
     }
 
     fn open_root(&self, path: &Path) -> Result<Root> {
-        use little_clip_core::catalog_metadata::CATALOG_FS_SUBTYPE;
-        let managed_mounts = self.state.join("mounts");
-        let subtype = format!("fuse.{CATALOG_FS_SUBTYPE}");
-        let catalog_mounts = crate::mounts::inventory()?
-            .into_iter()
-            .filter(|mount| {
-                mount.filesystem == subtype
-                    || mount
-                        .source
-                        .as_os_str()
-                        .as_bytes()
-                        .starts_with(b"little-clip-catalog:")
-            })
-            .map(|mount| mount.target)
-            .collect::<Vec<_>>();
-        let recursive = |path: &Path| {
-            path.starts_with(&managed_mounts)
-                || catalog_mounts.iter().any(|mount| path.starts_with(mount))
-        };
-        // Discovery and publication record actual directories. A substituted
-        // symlink must not trigger directory metadata I/O in a catalog server.
-        if recursive(path) {
-            return Err("Catalog mounts cannot provide catalog contents".into());
-        }
-        let pin = crate::root::pin_recorded_directory(path)?;
-        let anchor = crate::root::anchor(&pin);
-        if recursive(&std::fs::read_link(&anchor)?) {
-            return Err("Catalog mounts cannot provide catalog contents".into());
-        }
-        Root::open(&anchor)
+        Root::open_catalog_provider(&self.state, path)
     }
 
     fn exfat_rounding(&self, file: &File, entry: &Entry) -> Result<bool> {

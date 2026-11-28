@@ -1,7 +1,7 @@
 //! Shared Linux kernel-interface routing, before ordinary content readers run.
 mod identity;
 mod lifetime;
-pub use identity::{MountIdentity, Namespace};
+pub use identity::{MountIdentity, Namespace, path_descriptor_mount_id};
 pub use lifetime::{MountLifetime, current_boot_id, unique_mount_id};
 
 use serde::{Deserialize, Serialize};
@@ -9,21 +9,27 @@ use std::{
     fs::File,
     io::{self, Read},
     os::{
-        fd::AsRawFd,
+        fd::{AsRawFd, BorrowedFd},
         unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
     },
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// Fixed, non-consuming metadata interfaces used by namespace observations.
-pub(crate) enum ProcMetadata {
+pub(crate) enum ProcMetadata<'a> {
     Mounts,
     Boot,
+    PathDescriptor(BorrowedFd<'a>),
 }
-pub(crate) fn proc_metadata(source: ProcMetadata) -> io::Result<File> {
+pub(crate) fn proc_metadata(source: ProcMetadata<'_>) -> io::Result<File> {
+    let descriptor;
     let path = match source {
         ProcMetadata::Mounts => Path::new("/proc/self/mountinfo"),
         ProcMetadata::Boot => Path::new("/proc/sys/kernel/random/boot_id"),
+        ProcMetadata::PathDescriptor(fd) => {
+            descriptor = PathBuf::from(format!("/proc/self/fdinfo/{}", fd.as_raw_fd()));
+            &descriptor
+        }
     };
     // O_PATH validates a replaced leaf before any filesystem/device open callback.
     let pin = pin(path, false)?;

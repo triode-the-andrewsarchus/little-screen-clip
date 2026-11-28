@@ -4,6 +4,7 @@ use std::time::SystemTime;
 mod inodes;
 mod isolation;
 mod metadata;
+mod paths;
 mod retention;
 mod revisions;
 mod types;

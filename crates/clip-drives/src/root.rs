@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
+pub(crate) mod catalog_paths;
 #[cfg(test)]
 pub(crate) mod copy_gate;
 mod staging;
@@ -49,6 +50,7 @@ pub(crate) struct Root {
     namespace: Namespace,
     physical: Option<PathBuf>,
     read_only_required: bool,
+    catalog_state: Option<PathBuf>,
 }
 /// Scheduling evidence only: this never authorizes content access or keeps a mount busy.
 #[derive(Clone, PartialEq, Eq)]
@@ -97,6 +99,12 @@ impl Root {
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_with_read_only(path, false)
     }
+    pub fn open_catalog_provider(state: &Path, path: &Path) -> Result<Self> {
+        let provider = catalog_paths::ProviderRoots::observe(state)?.pin(path)?;
+        let mut root = Self::open(&anchor(&provider))?;
+        root.catalog_state = Some(state.to_owned());
+        Ok(root)
+    }
     pub fn open_with_read_only(path: &Path, read_only_required: bool) -> Result<Self> {
         let file = kernel_interface::pin_content_directory(path)?;
         let path = fs::read_link(anchor(&file))?;
@@ -118,6 +126,7 @@ impl Root {
             namespace,
             physical,
             read_only_required,
+            catalog_state: None,
         };
         if read_only_required {
             root.validate()?;
@@ -168,10 +177,18 @@ impl Root {
         )?)
     }
     pub fn validate(&self) -> Result<()> {
-        if Namespace::current() != self.namespace
-            || fs::read_link(anchor(&self.file))? != self.path
-            || MountIdentity::directory(&self.path)? != self.identity
+        if Namespace::current() != self.namespace || fs::read_link(anchor(&self.file))? != self.path
         {
+            return Err("Directory or mount was replaced or removed".into());
+        }
+        let current = match &self.catalog_state {
+            Some(state) => {
+                let provider = catalog_paths::ProviderRoots::observe(state)?.pin(&self.path)?;
+                MountIdentity::pinned(&provider)?
+            }
+            None => MountIdentity::directory(&self.path)?,
+        };
+        if current != self.identity {
             return Err("Directory or mount was replaced or removed".into());
         }
         if self.read_only_required {
