@@ -11,6 +11,20 @@ fn save_large_catalog(service: &Service) -> Catalog {
     status(service).catalogs.pop().unwrap()
 }
 
+fn mounted_catalog_fixture() -> (TestDrives, Service, String, PathBuf) {
+    let fixture = TestDrives::new(0);
+    let service = fixture.start_observed_reads(Arc::new(|| {}));
+    let catalog = save_large_catalog(&service).id;
+    finish(
+        &service,
+        DriveRequest::MountCatalog {
+            catalog: catalog.clone(),
+        },
+    );
+    let view = service.state.join("mounts").join(&catalog);
+    (fixture, service, catalog, view)
+}
+
 #[test]
 fn startup_catalog_cleanup_visits_saved_headers_beyond_status_pagination() {
     let fixture = TestDrives::new(0);
@@ -61,6 +75,58 @@ fn startup_catalog_cleanup_visits_saved_headers_beyond_status_pagination() {
             .is_none()
     );
     service.shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "requires a disposable guest and the current FUSE catalog helper"]
+fn native_catalog_relocation_retains_registration_until_restored() {
+    use crate::sync_edge_tests::native_fs::GuestMount;
+    crate::require_disposable_guest();
+    let (fixture, service, catalog, view) = mounted_catalog_fixture();
+    let parent = view.parent().unwrap();
+    let moved_parent = fixture.temp.path().join("relocated-catalogs");
+    let moved = moved_parent.join(&catalog);
+    let original = crate::mounts::catalog_mount(&view, &catalog)
+        .unwrap()
+        .unwrap();
+    let db = Store::existing(&service.state.join("drives.sqlite"), false).unwrap();
+    let unmount = DriveRequest::UnmountCatalog {
+        catalog: catalog.clone(),
+    };
+
+    // Moving the containing directory leaves the same kernel mount attached.
+    fs::rename(parent, &moved_parent).unwrap();
+    fs::create_dir_all(&view).unwrap();
+    let tested = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        failed(&service, unmount.clone(), "Catalog mount moved");
+        assert!(fs::metadata(moved.join("large-sparse")).unwrap().is_file());
+
+        let ordinary = fixture.temp.path().join("small");
+        let _replacement = GuestMount::attach(&ordinary, &view);
+        let replacement = kernel_interface::MountIdentity::directory(&view).unwrap();
+        failed(&service, unmount.clone(), "Catalog mount moved");
+        assert_eq!(
+            kernel_interface::MountIdentity::directory(&view).unwrap(),
+            replacement
+        );
+        assert_eq!(fs::read(view.join("edit")).unwrap(), b"initial");
+        assert_eq!(
+            crate::mounts::catalog_mount(&moved, &catalog)
+                .unwrap()
+                .unwrap()
+                .id,
+            original.id
+        );
+        assert!(policy::mounted_views(&db).unwrap().contains(&view));
+        let relocated_root = Root::open(&moved).unwrap();
+        assert!(policy::validate_view_target(&db, &relocated_root).is_err());
+    }));
+    fs::remove_dir_all(parent).unwrap();
+    fs::rename(&moved_parent, parent).unwrap();
+    finish(&service, unmount);
+    assert_catalog_retired(&db, &view, &catalog);
+    service.shutdown().unwrap();
+    tested.unwrap();
 }
 
 #[test]
@@ -149,6 +215,7 @@ fn catalog_control_owner_probe() {
     }
     verify_unmount_effects(&control);
     verify_interrupted_unmount(&control);
+    verify_in_flight_parent_rename(&control);
 }
 
 #[test]
@@ -252,12 +319,7 @@ fn verify_unmount_effects(control: &Path) {
 
         fs::write(&outcome, "lost-status").unwrap();
         finish(&service, unmount.clone());
-        assert!(
-            crate::mounts::catalog_mount(&view, &catalog)
-                .unwrap()
-                .is_none()
-        );
-        assert!(!policy::mounted_views(&db).unwrap().contains(&view));
+        assert_catalog_retired(&db, &view, &catalog);
         fs::remove_file(&outcome).unwrap();
 
         finish(&service, mount);
@@ -433,6 +495,64 @@ fn wait_for_retirement(db: &Store, view: &Path) {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn assert_catalog_retired(db: &Store, view: &Path, catalog: &str) {
+    assert!(
+        crate::mounts::catalog_mount(view, catalog)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        policy::mounted_views(db)
+            .unwrap()
+            .iter()
+            .all(|path| path != view)
+    );
+}
+
+fn verify_in_flight_parent_rename(control: &Path) {
+    let (fixture, service, catalog, view) = mounted_catalog_fixture();
+    let parent = view.parent().unwrap();
+    let moved = fixture.temp.path().join("in-flight-catalogs");
+    let db = Store::existing(&service.state.join("drives.sqlite"), false).unwrap();
+    let _ = fs::remove_file(control.join("entered"));
+    let _ = fs::remove_file(control.join("release"));
+    fs::write(control.join("armed"), "unmount").unwrap();
+    let operation = accept(
+        &service,
+        DriveRequest::UnmountCatalog {
+            catalog: catalog.clone(),
+        },
+    );
+    let tested = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        wait_contents(&control.join("entered"), b"ready");
+        assert_unfinished(&service, &operation);
+        fs::rename(parent, &moved).unwrap();
+        fs::create_dir_all(&view).unwrap();
+        fs::write(view.join("replacement-directory"), b"retained").unwrap();
+        fs::write(control.join("release"), b"release").unwrap();
+        let result = wait_operation(&service, &operation, |job| job.finished.is_some());
+        assert_eq!(result.state, "complete", "{}", result.message);
+        assert!(
+            crate::mounts::catalog_mount(&moved.join(&catalog), &catalog)
+                .unwrap()
+                .is_none()
+        );
+        assert!(policy::mounted_views(&db).unwrap().is_empty());
+        assert_eq!(
+            fs::read(view.join("replacement-directory")).unwrap(),
+            b"retained"
+        );
+    }));
+    fs::remove_file(control.join("armed")).unwrap();
+    fs::write(control.join("release"), b"release").unwrap();
+    if moved.exists() {
+        fs::remove_dir_all(parent).unwrap();
+        fs::rename(&moved, parent).unwrap();
+    }
+    service.shutdown().unwrap();
+    tested.unwrap();
 }
 
 fn run_case(control: &Path, case: &str) {

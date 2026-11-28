@@ -80,9 +80,10 @@ impl Work {
                 _ => self.unmount(&db, catalog),
             }
         })();
-        if matches!(self.action, Action::Stop) {
-            // Shutdown retains failed/busy mount metadata, then closes its server.
-            // Killing/reaping is part of this retained task, never owner polling.
+        if matches!(self.action, Action::Stop | Action::Recover) {
+            // Shutdown closes its server. A recovery can receive a server
+            // already reaped by the owner, which must not trigger another job.
+            // Keep cleanup on this worker even when its mount record survives.
             drop(self.server.take());
         }
         Outcome {
@@ -148,14 +149,16 @@ impl Work {
             )?;
             cancelled(&self.cancel)?;
         }
-        let current = mounts::inventory()?;
-        if mount_absent(&current, mount.id, &mount.target) {
+        let Some(parent) = pin_unmount_parent(mount)? else {
             return Ok(());
-        }
-        if !mounts::at_target(&current, &mount.target)?.is_some_and(|found| found == mount) {
-            return Err("Catalog mount changed before unmount; retry with the current view".into());
-        }
-        let command = remove_mount(&mount.target);
+        };
+        // Resolve the helper's working directory through the retained parent.
+        // A rename of that directory must not send it to a replacement path.
+        let name = mount
+            .target
+            .file_name()
+            .ok_or("Catalog mount has no name")?;
+        let command = remove_mount(&parent, name);
         // A helper can exit before reporting its effect. The old mount could
         // also have moved, so check both its ID and the addressed mountpoint.
         if !mount_absent(&mounts::inventory()?, mount.id, &mount.target) {
@@ -248,6 +251,18 @@ fn owned_target<'a>(
     id: &str,
     path: &Path,
 ) -> Result<Option<&'a Mount>> {
+    let recorded: Option<u64> = db.get("catalog-mount", id)?;
+    if let Some(moved) = mounts.iter().find(|mount| {
+        Some(mount.id) == recorded
+            && mount.target != path
+            && mounts::matches_source(mount, "little-clip-catalog", id)
+    }) {
+        let location = little_clip_core::path_address::display_path(&moved.target);
+        return Err(format!(
+            "Catalog mount moved to {location}. Restore its saved location to unmount it."
+        )
+        .into());
+    }
     let Some(mount) = mounts::at_target(mounts, path)? else {
         return Ok(None);
     };
@@ -256,10 +271,7 @@ fn owned_target<'a>(
             "Catalog mount ownership changed; refusing to unmount another filesystem".into(),
         );
     }
-    if db
-        .get::<u64>("catalog-mount", id)?
-        .is_some_and(|recorded| recorded != mount.id)
-    {
+    if recorded.is_some_and(|recorded| recorded != mount.id) {
         return Err("Catalog mount identity changed; refusing unmount".into());
     }
     Ok(Some(mount))
@@ -271,6 +283,22 @@ fn mount_absent(mounts: &[Mount], id: u64, path: &Path) -> bool {
         .all(|mount| mount.id != id && mount.target != path)
 }
 
+fn pin_unmount_parent(mount: &Mount) -> Result<Option<File>> {
+    let parent_path = mount.target.parent().ok_or("Catalog mount has no parent")?;
+    let parent = crate::root::pin_recorded_directory(parent_path);
+    let current = mounts::inventory()?;
+    if mount_absent(&current, mount.id, &mount.target) {
+        return Ok(None);
+    }
+    let parent = parent?;
+    if fs::read_link(crate::root::anchor(&parent))? != parent_path
+        || mounts::at_target(&current, &mount.target)? != Some(mount)
+    {
+        return Err("Catalog mount changed before unmount; retry with the current view".into());
+    }
+    Ok(Some(parent))
+}
+
 fn save_unmount(db: &Store, id: &str, evidence: CatalogUnmount) -> Result<()> {
     db.update_operation(id, |operation| {
         operation.catalog_unmount = Some(evidence);
@@ -278,10 +306,11 @@ fn save_unmount(db: &Store, id: &str, evidence: CatalogUnmount) -> Result<()> {
     })?
     .ok_or_else(|| "Accepted catalog unmount operation is missing".into())
 }
-fn remove_mount(path: &Path) -> Result<()> {
+fn remove_mount(parent: &File, name: &std::ffi::OsStr) -> Result<()> {
     let output = CommandRequest::new("fusermount3")
-        .arg("-u")
-        .arg(path)
+        .args(["-u", "--"])
+        .arg(name)
+        .current_dir(crate::root::anchor(parent))
         .timeout(Duration::from_secs(10))
         .own_process_group()
         .die_with_parent()
