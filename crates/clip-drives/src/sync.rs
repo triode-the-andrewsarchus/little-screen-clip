@@ -267,6 +267,7 @@ struct Reconcile<'a> {
     unsupported_links: Option<SkippedPaths>,
     oversized_files: Option<SkippedPaths>,
     name_collisions: Option<SkippedPaths>,
+    unsupported_names: Option<SkippedPaths>,
     portable_file_limit: u64,
     local_file_limit: u64,
     retained_links: staging::RetainedLinks,
@@ -276,15 +277,19 @@ struct Reconcile<'a> {
 struct SkippedPaths {
     count: u64,
     first: PathBuf,
+    detail: Option<String>,
 }
 impl SkippedPaths {
     fn describe(&self, reason: &str) -> String {
-        let first = little_clip_core::path_address::display_path(&self.first);
         let noun = if self.count == 1 { "path" } else { "paths" };
-        format!(
-            "{} {noun} {reason}. First affected path {first}.",
-            self.count
-        )
+        let count = self.count;
+        match &self.detail {
+            Some(detail) => format!("{count} {noun} {reason}. {detail}"),
+            None => {
+                let first = little_clip_core::path_address::display_path(&self.first);
+                format!("{count} {noun} {reason}. First affected path {first}.")
+            }
+        }
     }
 }
 struct Installed<'a> {
@@ -318,6 +323,7 @@ impl<'a> Reconcile<'a> {
             unsupported_links: None,
             oversized_files: None,
             name_collisions: None,
+            unsupported_names: None,
             portable_file_limit: portable.max_file_bytes()?.unwrap_or(u64::MAX),
             local_file_limit: local.max_file_bytes()?.unwrap_or(u64::MAX),
             retained_links: staging::RetainedLinks::default(),
@@ -358,10 +364,14 @@ impl<'a> Reconcile<'a> {
     }
 
     fn reconcile_path(&mut self, path: &Path, a: Option<Entry>, b: Option<Entry>) -> Result<()> {
-        let issue = match self.path(path, a, b) {
-            Err(crate::Error::UnsupportedSymlink) => &mut self.unsupported_links,
-            Err(crate::Error::UnsupportedFileSize) => &mut self.oversized_files,
-            Err(crate::Error::SyncNameCollision) => &mut self.name_collisions,
+        let (issue, detail) = match self.path(path, a, b) {
+            Err(crate::Error::UnsupportedSymlink) => (&mut self.unsupported_links, None),
+            Err(crate::Error::UnsupportedFileSize) => (&mut self.oversized_files, None),
+            Err(crate::Error::SyncNameCollision) => (&mut self.name_collisions, None),
+            Err(crate::Error::UnsupportedName(detail)) => {
+                blocked::descendants(self.db, &self.pair.id, path)?;
+                (&mut self.unsupported_names, Some(detail))
+            }
             Err(crate::Error::RetainedSyncLink) => return Ok(()),
             result => return result,
         };
@@ -369,6 +379,7 @@ impl<'a> Reconcile<'a> {
             .get_or_insert_with(|| SkippedPaths {
                 count: 0,
                 first: path.to_owned(),
+                detail,
             })
             .count += 1;
         Ok(())
@@ -377,6 +388,8 @@ impl<'a> Reconcile<'a> {
     fn result(self) -> Result<SyncReport> {
         let notes = [
             self.retained_links.message(),
+            self.unsupported_names
+                .map(|paths| paths.describe("with unsupported names")),
             self.name_collisions
                 .map(|paths| paths.describe("with occupied or equivalent names")),
             self.unsupported_links

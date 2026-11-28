@@ -41,10 +41,14 @@ pub(super) fn named_paths(
             }
         }
     }
-    if paths.contains(Path::new("")) || requires_full_scan(roots, &paths, cancel)? {
+    if paths.contains(Path::new("")) {
         return Ok(None);
     }
-    Ok(Some(paths))
+    match requires_full_scan(roots, &paths, cancel) {
+        Ok(false) => Ok(Some(paths)),
+        Ok(true) | Err(crate::Error::UnsupportedName(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Named observations lack a complete inventory. Verify the byte spellings of

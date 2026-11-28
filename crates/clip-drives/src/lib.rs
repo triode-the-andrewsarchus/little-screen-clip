@@ -28,6 +28,8 @@ pub enum Error {
     UnsupportedFileSize,
     #[error("The destination already has an occupied or equivalent name")]
     SyncNameCollision,
+    #[error("{0}")]
+    UnsupportedName(String),
     #[error("Unverified interrupted symbolic link staging candidate")]
     RetainedSyncLink,
     #[error("{0}")]

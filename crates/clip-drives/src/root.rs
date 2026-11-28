@@ -283,35 +283,34 @@ impl Root {
         Err("No ordinary destination ancestor is available".into())
     }
     fn ordinary_names(&self, relative: &Path) -> Result<()> {
-        let stream = relative.as_os_str().as_encoded_bytes().contains(&b':');
+        let bytes = relative.as_os_str().as_encoded_bytes();
         let trailing = relative.components().any(|part| {
             matches!(
                 part.as_os_str().as_encoded_bytes().last(),
                 Some(b'.' | b' ')
             )
         });
-        if !stream && !trailing {
+        if !trailing && !bytes.iter().copied().any(reserved_fat_byte) {
             return Ok(());
         }
         self.validate()?;
+        let fat = self.native_fat_family()?;
+        if !fat && !bytes.contains(&b':') {
+            return Ok(());
+        }
         let mount = crate::mounts::inventory()?
             .into_iter()
             .find(|mount| mount.id == self.identity.mount)
             .ok_or("Cannot establish filesystem name semantics; data retained")?;
-        if stream && self.ntfs_stream_paths(&mount)? {
-            return Err(format!(
-                "NTFS alternate-stream syntax is not an ordinary path: {}. Rename this item before synchronizing",
-                little_clip_core::path_address::display_path(relative)
-            ).into());
+        if fat {
+            return check_fat_name(relative, trailing, &mount.super_options);
         }
-        if trailing && matches!(mount.filesystem.as_str(), "vfat" | "msdos" | "exfat") {
-            return Err(format!(
-                "This filesystem normalizes trailing dots or spaces in path \"{}\". Rename this item before synchronizing",
-                little_clip_core::path_address::display_path(relative)
-            ).into());
+        if self.ntfs_stream_paths(&mount)? {
+            return Err(unsupported_name("NTFS alternate-stream syntax", relative));
         }
         Ok(())
     }
+
     pub(crate) fn ntfs_stream_paths(&self, mount: &crate::mounts::Mount) -> Result<bool> {
         let filesystem = mount.filesystem.as_str();
         if filesystem == "ntfs" {
@@ -493,11 +492,14 @@ impl Root {
         let filesystem = rustix::fs::fstatfs(&self.file)?.f_type as u32;
         Ok((filesystem == 0x4d44).then_some(u32::MAX as u64))
     }
-    pub(crate) fn require_symlink_support(&self) -> Result<()> {
+    fn native_fat_family(&self) -> Result<bool> {
         const MSDOS_MAGIC: u32 = libc::MSDOS_SUPER_MAGIC as u32;
         const EXFAT_MAGIC: u32 = 0x2011bab0;
         let filesystem = rustix::fs::fstatfs(&self.file)?.f_type as u32;
-        if matches!(filesystem, MSDOS_MAGIC | EXFAT_MAGIC) {
+        Ok(matches!(filesystem, MSDOS_MAGIC | EXFAT_MAGIC))
+    }
+    pub(crate) fn require_symlink_support(&self) -> Result<()> {
+        if self.native_fat_family()? {
             return Err(crate::Error::UnsupportedSymlink);
         }
         Ok(())
@@ -662,6 +664,56 @@ impl Root {
     }
 }
 
+fn reserved_fat_byte(byte: u8) -> bool {
+    byte < 0x20 || b"\"*:<>?\\|".contains(&byte)
+}
+
+fn check_fat_name(relative: &Path, trailing: bool, options: &[u8]) -> Result<()> {
+    if trailing {
+        return Err(unsupported_name(
+            "FAT and exFAT normalize trailing dots or spaces",
+            relative,
+        ));
+    }
+    let has = |value| {
+        options
+            .split(|&byte| byte == b',')
+            .any(|option| option == value)
+    };
+    let independent = has(b"utf8".as_slice())
+        || has(b"iocharset=utf8")
+        || has(b"iocharset=ascii")
+        || has(b"iocharset=iso8859-1");
+    let unicode_escape = has(b"uni_xlate");
+    for component in relative.components() {
+        let ascii = component
+            .as_os_str()
+            .as_encoded_bytes()
+            .iter()
+            .copied()
+            .take_while(|byte| independent || byte.is_ascii());
+        // Legacy codepages can consume an ASCII-range byte as part of a
+        // multibyte character. VFAT uni_xlate can consume a colon escape.
+        if ascii
+            .filter(|&byte| !(unicode_escape && byte == b':'))
+            .any(reserved_fat_byte)
+        {
+            return Err(unsupported_name(
+                "FAT and exFAT reject the characters in this name",
+                relative,
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn unsupported_name(reason: &str, relative: &Path) -> crate::Error {
+    let name = little_clip_core::path_address::display_path(relative);
+    crate::Error::UnsupportedName(format!(
+        "{reason} at {name}. Rename this item before synchronizing."
+    ))
+}
+
 fn deletion_rename_error(error: std::io::Error) -> crate::Error {
     match error.raw_os_error() {
         Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => format!(
@@ -809,6 +861,19 @@ mod tests {
         );
         Root::open(temp.path()).unwrap().validate().unwrap();
     }
+    #[test]
+    fn fat_name_checks_respect_the_live_character_encoding() {
+        use std::os::unix::ffi::OsStrExt;
+        let legacy = Path::new(std::ffi::OsStr::from_bytes(b"name-\x83\\.txt"));
+        assert!(check_fat_name(legacy, false, b"rw,iocharset=cp932").is_ok());
+        assert!(check_fat_name(legacy, false, b"rw,iocharset=utf8").is_err());
+        let escaped = Path::new("name-:3001.txt");
+        assert!(check_fat_name(escaped, false, b"rw,iocharset=ascii,uni_xlate").is_ok());
+        assert!(check_fat_name(escaped, false, b"rw,iocharset=ascii").is_err());
+        assert!(check_fat_name(Path::new("a/b*"), false, b"rw,iocharset=cp932").is_err());
+        assert!(check_fat_name(Path::new("a/b"), false, b"rw,iocharset=cp932").is_ok());
+    }
+
     #[test]
     fn kernel_ntfs_colons_follow_superblock_stream_mode() {
         let temp = tempfile::tempdir().unwrap();

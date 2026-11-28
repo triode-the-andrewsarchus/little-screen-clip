@@ -24,6 +24,17 @@ if [ "${1:-}" = --ntfs-3g ] || [ "${1:-}" = --kernel-ntfs ]; then
     ntfs_profile=$2
     shift 2
 fi
+vfat_options=rw
+if [ "${1:-}" = --vfat-name-profile ]; then
+    case "${2:-}" in
+        cp932) vfat_options=iocharset=cp932,utf8=0 ;;
+        uni_xlate) vfat_options=iocharset=iso8859-1,uni_xlate ;;
+        *) exit 2 ;;
+    esac
+    filesystems=vfat
+    export LITTLE_CLIP_DRIVE_TEST_VFAT_NAME_PROFILE=$2
+    shift 2
+fi
 if [ "${1:-}" = --btrfs-source ]; then
     filesystems=btrfs
     shift
@@ -31,6 +42,7 @@ fi
 
 mount_media() {
     case "$filesystem" in
+        vfat) /usr/bin/mount --internal-only -t vfat -o "$vfat_options" "$media" /work/media ;;
         btrfs) /usr/bin/mount --internal-only -t btrfs -o "subvolid=$source_subvolume" "$media" /work/media ;;
         fuseblk) /usr/bin/ntfs-3g -o "$ntfs_options" "$media" /work/media ;;
         ntfs) /usr/bin/mount --internal-only -t ntfs -o "$ntfs_options" "$media" /work/media ;;

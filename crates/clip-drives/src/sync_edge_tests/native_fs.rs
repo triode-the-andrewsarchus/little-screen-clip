@@ -1423,6 +1423,125 @@ fn native_unsupported_names_preserve_literal_names_or_report_failure() {
 }
 
 #[test]
+#[ignore = "requires a disposable VFAT character-encoding profile"]
+fn native_vfat_name_encoding_preserves_literal_valid_spellings() {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(profile) = std::env::var("LITTLE_CLIP_DRIVE_TEST_VFAT_NAME_PROFILE") else {
+        return;
+    };
+    let (_native, fixture, drive) = fixture();
+    assert_eq!(drive.filesystem, "vfat");
+    let name = match profile.as_str() {
+        "cp932" => std::ffi::OsStr::from_bytes(b"name-\x83\\.txt"),
+        "uni_xlate" => std::ffi::OsStr::new("name-:3001.txt"),
+        _ => panic!("unknown VFAT profile"),
+    };
+    let local = fixture.b.join(name);
+    fs::write(&local, b"literal filename").unwrap();
+    fs::set_permissions(&local, portable_permissions(&fixture)).unwrap();
+    fixture.run().unwrap();
+    let listed: Vec<_> = fs::read_dir(&fixture.a)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(listed, [name]);
+    assert_eq!(fs::read(fixture.a.join(name)).unwrap(), b"literal filename");
+}
+
+fn sync_with_independent_additions(
+    fixture: &Fixture,
+    named: bool,
+    changed: impl IntoIterator<Item = PathBuf>,
+) -> Result<sync::SyncReport> {
+    let additions = [
+        (
+            &fixture.a,
+            &fixture.b,
+            "y-portable",
+            b"portable bytes".as_slice(),
+        ),
+        (&fixture.b, &fixture.a, "z-local", b"local bytes".as_slice()),
+    ];
+    for (from, _, name, bytes) in additions {
+        fs::write(from.join(name), bytes).unwrap();
+    }
+    let outcome = if named {
+        let paths = changed
+            .into_iter()
+            .chain(additions.iter().map(|(from, _, name, _)| from.join(name)))
+            .collect();
+        sync::changed(
+            &fixture.db,
+            &fixture.pair,
+            &Root::open(&fixture.a).unwrap(),
+            &Root::open(&fixture.b).unwrap(),
+            &paths,
+            &fixture.cancel,
+            sync::Options::default(),
+        )
+    } else {
+        fixture.run()
+    };
+    for (_, to, name, bytes) in additions {
+        assert_eq!(
+            fs::read(to.join(name)).ok().as_deref(),
+            Some(bytes),
+            "named={named}: {:?}",
+            outcome.as_ref().err()
+        );
+    }
+    outcome
+}
+
+#[test]
+#[ignore = "requires a disposable native FAT32 or exFAT source"]
+fn native_unrepresentable_names_leave_both_directions_live() {
+    for named in [false, true] {
+        let (_native, fixture, drive) = fixture();
+        if !matches!(drive.filesystem.as_str(), "vfat" | "exfat") {
+            return;
+        }
+        let refused = ["a-question?", "b-control\u{1}", "c-trailing.", "d-folder*"];
+        for name in &refused[..3] {
+            fs::write(fixture.b.join(name), b"local original").unwrap();
+        }
+        fs::create_dir(fixture.b.join(refused[3])).unwrap();
+        let child = fixture.b.join(refused[3]).join("child");
+        fs::write(&child, b"local child").unwrap();
+        let paths = refused[..3]
+            .iter()
+            .map(|name| fixture.b.join(name))
+            .chain([child.clone()]);
+        let error = sync_with_independent_additions(&fixture, named, paths)
+            .err()
+            .expect("the refused names must be reported");
+        assert!(
+            error.to_string().contains("4 paths with unsupported names"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("a-question?"), "{error}");
+        assert!(error.to_string().contains("FAT"), "{error}");
+        assert_eq!(fs::read_dir(&fixture.a).unwrap().count(), 2);
+        assert_eq!(fs::read(child).unwrap(), b"local child");
+        for name in &refused[..3] {
+            assert_eq!(fs::read(fixture.b.join(name)).unwrap(), b"local original");
+        }
+        for (index, name) in refused.into_iter().enumerate() {
+            fs::rename(
+                fixture.b.join(name),
+                fixture.b.join(format!("fixed-{index}")),
+            )
+            .unwrap();
+        }
+        fixture.run().unwrap();
+        assert_eq!(
+            fs::read(fixture.a.join("fixed-3/child")).unwrap(),
+            b"local child"
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires an owned native FAT32 or exFAT source"]
 fn native_unrepresentable_symlinks_allow_independent_sync_writes() {
     use std::os::unix::{ffi::OsStringExt, fs::symlink};
@@ -1438,40 +1557,10 @@ fn native_unrepresentable_symlinks_allow_independent_sync_writes() {
         for link in ["a-reference", "b-reference"] {
             symlink(&target, fixture.b.join(link)).unwrap();
         }
-        let portable = fixture.a.join("y-portable");
-        let local = fixture.b.join("z-local");
-        fs::write(&portable, b"portable bytes").unwrap();
-        fs::write(&local, b"local bytes").unwrap();
-        let outcome = if named {
-            let paths = [
-                fixture.b.join("a-reference"),
-                fixture.b.join("b-reference"),
-                portable,
-                local,
-            ]
-            .into_iter()
-            .collect();
-            sync::changed(
-                &fixture.db,
-                &fixture.pair,
-                &Root::open(&fixture.a).unwrap(),
-                &Root::open(&fixture.b).unwrap(),
-                &paths,
-                &fixture.cancel,
-                sync::Options::default(),
-            )
-        } else {
-            fixture.run()
-        };
-        let error = outcome
+        let paths = ["a-reference", "b-reference"].map(|name| fixture.b.join(name));
+        let error = sync_with_independent_additions(&fixture, named, paths)
             .err()
             .expect("the unrepresentable links must be reported");
-        assert_eq!(
-            fs::read(fixture.b.join("y-portable")).ok().as_deref(),
-            Some(b"portable bytes".as_slice()),
-            "named={named}: {error}"
-        );
-        assert_eq!(fs::read(fixture.a.join("z-local")).unwrap(), b"local bytes");
         assert!(
             error
                 .to_string()
@@ -1678,13 +1767,18 @@ fn native_ntfs_stream_addresses_cannot_modify_a_base_file() {
     assert!(!fixture.a.join("folder").exists());
     let local = fixture.b.join("base.txt:stream");
     fs::write(&local, b"local file with colon").unwrap();
+    fs::write(fixture.b.join("z-ordinary"), b"ordinary addition").unwrap();
     let error = fixture
         .run()
         .err()
         .expect("NTFS stream address was admitted");
     assert!(error.to_string().contains("NTFS alternate-stream"));
     assert_eq!(fs::read(local).unwrap(), b"local file with colon");
-    assert_eq!(fs::read_dir(&fixture.a).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&fixture.a).unwrap().count(), 2);
+    assert_eq!(
+        fs::read(fixture.a.join("z-ordinary")).unwrap(),
+        b"ordinary addition"
+    );
     assert_eq!(
         fs::read(fixture.a.join("base.txt")).unwrap(),
         b"base original"

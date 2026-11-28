@@ -64,6 +64,8 @@ def make_initrd(output, args, repo):
     (root / 'etc/mtab').symlink_to('/proc/mounts')
     shutil.copyfile(args.guest_script, root / 'guest-test')
     selected_modules = MODULES + (('btrfs',) if args.btrfs else ())
+    if ('--vfat-name-profile', 'cp932') in zip(args.guest_args, args.guest_args[1:]):
+        selected_modules += ('nls_cp932',)
     if args.kernel_ntfs:
         selected_modules += ('ntfs',)
     if args.removable_disk:
