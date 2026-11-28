@@ -102,7 +102,7 @@ fn interrupt_copy(
         .unwrap()
         .unwrap();
     let target = Path::new("nested/edit");
-    let mut stage = Copy::new(owner, to, target, &entry).unwrap();
+    let mut stage = Copy::new(owner, to, target, &entry, false).unwrap();
     let (parent, _) = to.parent(target, true).unwrap();
     let temporary = stage.create(&parent).unwrap();
     if bytes > 0 {
@@ -152,7 +152,7 @@ fn named_sync_checks_only_receipts_for_its_view_or_local_pair() {
     assert!(pending(&fixture.db, &other, Some(&fsid.to_string())).unwrap());
     assert!(!pending(&fixture.db, &other, Some(&(fsid - 1).to_string())).unwrap());
 
-    retire(&fixture.db, &portable).unwrap();
+    retire(&fixture.db, &portable, None).unwrap();
     fixture.interrupted(false, 0);
     assert!(!pending(&fixture.db, &other, Some(&fsid.to_string())).unwrap());
     assert!(fixture.has_pending());
@@ -437,7 +437,7 @@ fn changed_or_unacknowledged_link_stages_stay_pending_and_outside_the_union() {
             .unwrap();
         let (parent, _) = fixture.portable.parent(link, false).unwrap();
         let owner = fixture.owner();
-        let mut stage = Copy::new(&owner, &fixture.portable, link, &entry).unwrap();
+        let mut stage = Copy::new(&owner, &fixture.portable, link, &entry, false).unwrap();
         let staged = stage.create_link(&parent, new).unwrap();
         let kept = if acknowledged {
             fs::remove_file(&staged).unwrap();

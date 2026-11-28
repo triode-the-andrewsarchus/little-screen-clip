@@ -91,6 +91,14 @@ impl<'a> Temporary<'a> {
         Ok(stats)
     }
 
+    pub fn prepare_install(&mut self) -> Result<()> {
+        self.file.sync_all()?;
+        if let Some(journal) = &mut self.journal {
+            journal.prepare_install()?;
+        }
+        Ok(())
+    }
+
     pub fn install(self, destination: &Path, replace: bool) -> Result<File> {
         let temporary = tempfile::NamedTempFile::from_parts(self.file, self.path);
         let installed = if replace {

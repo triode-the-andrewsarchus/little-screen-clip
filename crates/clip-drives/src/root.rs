@@ -39,6 +39,7 @@ pub(crate) trait CopyStage {
     fn create(&mut self, parent: &File) -> Result<tempfile::NamedTempFile>;
     fn create_link(&mut self, parent: &File, link: &Path) -> Result<PathBuf>;
     fn progress(&mut self, file: &File, bytes: u64) -> Result<()>;
+    fn prepare_install(&mut self) -> Result<()>;
 }
 
 pub(crate) struct Root {
@@ -507,6 +508,13 @@ impl Root {
         let mut temporary = Temporary::new(self, target, &parent, staging)?;
         let clone_from = old.as_ref().filter(|_| require_reflink);
         let stats = temporary.stream(&mut input, cancel, clone_from, source_hash)?;
+        if backup_hash.is_none() {
+            temporary.file.set_permissions(metadata.permissions())?;
+            temporary
+                .file
+                .set_times(fs::FileTimes::new().set_modified(metadata.modified()?))?;
+        }
+        temporary.prepare_install()?;
         if let Some(expected) = expected
             && self.digest(target, u64::MAX, cancel)? != expected
         {
@@ -516,13 +524,6 @@ impl Root {
         if let (Some(old), Some(source)) = (&old, &old_source) {
             source.check_file(old)?;
         }
-        if backup_hash.is_none() {
-            temporary.file.set_permissions(metadata.permissions())?;
-            temporary
-                .file
-                .set_times(fs::FileTimes::new().set_modified(metadata.modified()?))?;
-        }
-        temporary.file.sync_all()?;
         self.validate()?;
         from.validate()?;
         let installed = temporary.install(&destination, old.is_some())?;

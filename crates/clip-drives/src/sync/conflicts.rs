@@ -170,7 +170,7 @@ impl Reconcile<'_> {
             }
             return Ok(());
         }
-        let installed = self.install(from, to, entry, name, None)?;
+        let installed = self.install(from, to, entry, name, None, false)?;
         copy.confirm(self, entry, receipt_path, installed.bytes)?;
         installed.finish().map(|_| ())
     }

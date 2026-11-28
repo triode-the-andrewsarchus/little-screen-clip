@@ -77,6 +77,68 @@ struct Case {
     existing: bool,
 }
 impl Case {
+    fn ready_for_deletion(portable_to_local: bool) -> Self {
+        let mut case = Self::new(portable_to_local, true);
+        case.fixture.run().unwrap();
+        case.fixture.pair.deletions = true;
+        case.fixture
+            .db
+            .put("pair", &case.fixture.pair.id, &case.fixture.pair)
+            .unwrap();
+        case
+    }
+
+    fn assert_conflict_on_b(&self) {
+        Self::file(self.sides().0, "b", Some(OLD));
+        Self::file(self.sides().1, "b", Some(EDIT));
+        let conflict = self
+            .fixture
+            .db
+            .list::<DriveConflict>("conflict", 0, 10)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert!(conflict.complete && !conflict.resolved);
+        let (portable, local) = if self.portable_to_local {
+            (OLD, EDIT)
+        } else {
+            (EDIT, OLD)
+        };
+        for root in [&self.fixture.a, &self.fixture.b] {
+            Self::file(root, conflict.portable.to_str().unwrap(), Some(portable));
+            Self::file(root, conflict.local.to_str().unwrap(), Some(local));
+        }
+    }
+
+    fn assert_recreated_file(&self, removed: u64) {
+        for root in [&self.fixture.a, &self.fixture.b] {
+            Self::file(root, "b", Some(NEW));
+        }
+        let db = &self.fixture.db;
+        let job: crate::DriveOperation = db.get("operation", "interrupted-sync").unwrap().unwrap();
+        assert_eq!(job.sync_completion.unwrap().removed, removed);
+        let receipts: u64 =
+            db.0.query_row(
+                "SELECT count(*) FROM sync_receipts WHERE bytes IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(receipts, removed);
+    }
+
+    fn fail_confirmation(&self) {
+        self.fixture
+            .db
+            .0
+            .execute_batch(
+                "CREATE TRIGGER reject_confirmation BEFORE INSERT ON entities
+             WHEN NEW.kind='confirmed-sync-effect' AND json_extract(NEW.json,'$.path')='b'
+             BEGIN SELECT RAISE(FAIL,'effect confirmation fault'); END;",
+            )
+            .unwrap();
+    }
+
     fn new(portable_to_local: bool, existing: bool) -> Self {
         let (media, mut fixture) =
             if std::env::var_os("LITTLE_CLIP_DRIVE_TEST_SOURCE_DIR").is_some() {
@@ -418,19 +480,69 @@ fn edits_after_a_failed_receipt_use_the_last_flushed_baseline() {
 
     case.receipts(&["a", "b"]);
     case.baseline("b", Some(NEW));
-    Case::file(case.sides().0, "b", Some(OLD));
-    Case::file(case.sides().1, "b", Some(EDIT));
-    let conflict = case
-        .fixture
-        .db
-        .list::<DriveConflict>("conflict", 0, 10)
-        .unwrap()
-        .pop()
-        .unwrap();
-    assert!(conflict.complete && !conflict.resolved);
-    for root in [&case.fixture.a, &case.fixture.b] {
-        Case::file(root, conflict.portable.to_str().unwrap(), Some(OLD));
-        Case::file(root, conflict.local.to_str().unwrap(), Some(EDIT));
+    case.assert_conflict_on_b();
+}
+
+#[test]
+fn both_edits_survive_an_install_interrupted_before_confirmation() {
+    for (portable_to_local, legacy) in [(false, false), (true, false), (true, true)] {
+        let mut case = Case::new(portable_to_local, true);
+        kill_sync_worker(&case, true);
+        if legacy {
+            assert_eq!(
+                case.fixture
+                    .db
+                    .0
+                    .execute(
+                        "UPDATE entities SET json=json_remove(json,'$.common_mutation')
+                     WHERE kind='sync-stage'",
+                        [],
+                    )
+                    .unwrap(),
+                1
+            );
+            case.fixture
+                .db
+                .0
+                .execute("UPDATE version SET value=6 WHERE id=1", [])
+                .unwrap();
+        }
+
+        fs::write(case.sides().0.join("b"), OLD).unwrap();
+        fs::write(case.sides().1.join("b"), EDIT).unwrap();
+        case.fixture = case.fixture.reopened();
+        case.fixture.run().unwrap();
+
+        case.receipts(&["a"]);
+        case.baseline("b", None);
+        case.assert_conflict_on_b();
+    }
+}
+
+#[test]
+fn identical_recreation_survives_a_deletion_interrupted_before_confirmation() {
+    for portable_to_local in [false, true] {
+        let mut case = Case::ready_for_deletion(portable_to_local);
+        case.fail_confirmation();
+        fs::remove_file(case.sides().0.join("b")).unwrap();
+        let error = case.run_recorded(|_, _| {}).err().unwrap();
+        assert!(
+            error.to_string().contains("effect confirmation fault"),
+            "{error}"
+        );
+        case.baseline("b", Some(NEW));
+        Case::file(case.sides().1, "b", None);
+        case.fixture
+            .db
+            .0
+            .execute_batch("DROP TRIGGER reject_confirmation")
+            .unwrap();
+
+        fs::write(case.sides().0.join("b"), NEW).unwrap();
+        case.fixture = case.fixture.reopened();
+        case.fixture.run().unwrap();
+
+        case.assert_recreated_file(0);
     }
 }
 
@@ -521,9 +633,7 @@ fn installation_receipts_preserve_non_utf8_path_bytes() {
 
 #[test]
 fn a_recreated_file_survives_retry_after_a_flushed_deletion() {
-    let mut case = Case::new(true, true);
-    case.fixture.run().unwrap();
-    case.fixture.pair.deletions = true;
+    let case = Case::ready_for_deletion(true);
     let db = &case.fixture.db;
     db.0.execute_batch(
         "CREATE TRIGGER reject_removal BEFORE INSERT ON sync_receipts
@@ -543,51 +653,42 @@ fn a_recreated_file_survives_retry_after_a_flushed_deletion() {
     fs::write(case.sides().0.join("b"), NEW).unwrap();
     case.fixture.run().unwrap();
 
-    Case::file(case.sides().0, "b", Some(NEW));
-    Case::file(case.sides().1, "b", Some(NEW));
-    let job: crate::DriveOperation = db.get("operation", "interrupted-sync").unwrap().unwrap();
-    assert_eq!(job.sync_completion.unwrap().removed, 1);
-    let removals: u64 =
-        db.0.query_row(
-            "SELECT count(*) FROM sync_receipts WHERE bytes IS NULL",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(removals, 1);
+    case.assert_recreated_file(1);
 }
 
 #[test]
-#[ignore = "requires a parent-owned fixture; the parent kills this process during receipt publication"]
+#[ignore = "requires a parent-owned fixture; the parent kills this process during confirmation or receipt publication"]
 fn sync_receipt_crash_probe() {
-    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-
     let root = PathBuf::from(std::env::var_os("LITTLE_CLIP_SYNC_RECEIPT_FIXTURE").unwrap());
-    assert_eq!(
-        fs::read(root.join(".owned-sync-receipt")).unwrap(),
-        b"owned receipt fixture"
-    );
+    let trigger = match fs::read(root.join(".owned-sync-receipt"))
+        .unwrap()
+        .as_slice()
+    {
+        b"confirm" => {
+            "CREATE TEMP TRIGGER hold_confirmation AFTER INSERT ON main.entities
+            WHEN NEW.kind='confirmed-sync-effect' AND json_extract(NEW.json,'$.path')='b'
+            BEGIN INSERT INTO crash_boundary VALUES(1); END;"
+        }
+        b"publish" => {
+            "CREATE TEMP TRIGGER hold_receipt AFTER INSERT ON main.sync_receipts
+            WHEN NEW.path=x'62' BEGIN INSERT INTO crash_boundary VALUES(1); END;"
+        }
+        _ => panic!("Missing parent-owned crash boundary"),
+    };
     let (a, b): (PathBuf, PathBuf) =
         serde_json::from_slice(&fs::read(root.join("roots.json")).unwrap()).unwrap();
     let mut db = Store::existing(&root.join("state/drives.sqlite"), false).unwrap();
     let pair: SyncPair = db.get("pair", "edge").unwrap().unwrap();
-    let mut prepared_receipts = 0;
-    db.0.authorizer(Some(move |context: AuthContext<'_>| {
-        if matches!(
-            context.action,
-            AuthAction::Insert {
-                table_name: "sync_receipts"
-            }
-        ) {
-            prepared_receipts += 1;
-            if prepared_receipts == 2 {
-                fs::write(root.join("ready"), b"second write queued for receipt").unwrap();
-                loop {
-                    std::thread::park();
-                }
+    db.0.execute_batch("CREATE TEMP TABLE crash_boundary(reached INTEGER);")
+        .unwrap();
+    db.0.execute_batch(trigger).unwrap();
+    db.0.update_hook(Some(move |_, _: &str, table: &str, _| {
+        if table == "crash_boundary" {
+            fs::write(root.join("ready"), b"second write flushed").unwrap();
+            loop {
+                std::thread::park();
             }
         }
-        Authorization::Allow
     }))
     .unwrap();
     sync::synchronize_with(
@@ -602,62 +703,68 @@ fn sync_receipt_crash_probe() {
         },
     )
     .unwrap();
-    panic!("parent must kill the held worker during receipt publication");
+    panic!("parent must kill the held worker during confirmation or publication");
+}
+
+fn kill_sync_worker(case: &Case, before_confirmation: bool) {
+    use little_clip_core::process::CommandRequest;
+    use std::time::{Duration, Instant};
+
+    let root = case.fixture._temp.path();
+    record_operation(&case.fixture.db, "interrupted-sync");
+    let boundary: &[u8] = if before_confirmation {
+        b"confirm"
+    } else {
+        b"publish"
+    };
+    fs::write(root.join(".owned-sync-receipt"), boundary).unwrap();
+    fs::write(
+        root.join("roots.json"),
+        serde_json::to_vec(&(&case.fixture.a, &case.fixture.b)).unwrap(),
+    )
+    .unwrap();
+    let mut command = CommandRequest::new(std::env::current_exe().unwrap())
+        .args([
+            "sync_edge_tests::baseline_tests::sync_receipt_crash_probe",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .own_process_group()
+        .die_with_parent()
+        .build_command();
+    command.env("LITTLE_CLIP_SYNC_RECEIPT_FIXTURE", root);
+    let mut worker = crate::test_child::Owned(command.spawn().unwrap());
+    let started = Instant::now();
+    while fs::read(root.join("ready")).ok().as_deref() != Some(b"second write flushed") {
+        assert!(
+            worker.0.try_wait().unwrap().is_none(),
+            "fixture worker exited before the held write"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    case.receipts(&["a"]);
+    case.baseline("b", case.prior());
+    Case::file(case.sides().1, "b", Some(NEW));
+    Case::file(case.sides().1, "c", case.prior());
+    worker.0.kill().unwrap();
+    assert!(!worker.0.wait().unwrap().success());
 }
 
 #[test]
 fn killed_sync_workers_retain_receipts_through_actual_service_startup() {
-    use little_clip_core::process::CommandRequest;
-    use std::{
-        sync::Arc,
-        time::{Duration, Instant},
-    };
+    use std::sync::Arc;
     for portable_to_local in [false, true] {
         for existing in [false, true] {
             let case = Case::new(portable_to_local, existing);
-            let root = case.fixture._temp.path();
-            record_operation(&case.fixture.db, "interrupted-sync");
-            fs::write(root.join(".owned-sync-receipt"), b"owned receipt fixture").unwrap();
-            fs::write(
-                root.join("roots.json"),
-                serde_json::to_vec(&(&case.fixture.a, &case.fixture.b)).unwrap(),
-            )
-            .unwrap();
-            let mut command = CommandRequest::new(std::env::current_exe().unwrap())
-                .args([
-                    "sync_edge_tests::baseline_tests::sync_receipt_crash_probe",
-                    "--exact",
-                    "--ignored",
-                    "--nocapture",
-                ])
-                .own_process_group()
-                .die_with_parent()
-                .build_command();
-            command.env("LITTLE_CLIP_SYNC_RECEIPT_FIXTURE", root);
-            let mut worker = crate::test_child::Owned(command.spawn().unwrap());
-            let started = Instant::now();
-            while fs::read(root.join("ready")).ok().as_deref()
-                != Some(b"second write queued for receipt")
-            {
-                assert!(
-                    worker.0.try_wait().unwrap().is_none(),
-                    "fixture worker exited before the held receipt"
-                );
-                assert!(started.elapsed() < Duration::from_secs(10));
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            case.receipts(&["a"]);
-            case.baseline("b", case.prior());
-            Case::file(case.sides().1, "b", Some(NEW));
-            Case::file(case.sides().1, "c", case.prior());
-            worker.0.kill().unwrap();
-            assert!(!worker.0.wait().unwrap().success());
+            kill_sync_worker(&case, false);
             let service = crate::Service::start_with_inventory(
                 crate::DriveConfig {
                     ram_min_available: u64::MAX,
                     ..Default::default()
                 },
-                root.join("state"),
+                case.fixture._temp.path().join("state"),
                 Arc::new(|| Ok(Vec::new())),
             )
             .unwrap();
@@ -696,13 +803,7 @@ fn killed_sync_workers_retain_receipts_through_actual_service_startup() {
 #[test]
 fn a_failed_deletion_baseline_commit_cannot_resurrect_removed_files_after_reopen() {
     for portable_to_local in [false, true] {
-        let mut case = Case::new(portable_to_local, true);
-        case.fixture.run().unwrap();
-        case.fixture.pair.deletions = true;
-        case.fixture
-            .db
-            .put("pair", &case.fixture.pair.id, &case.fixture.pair)
-            .unwrap();
+        let mut case = Case::ready_for_deletion(portable_to_local);
         fs::remove_file(case.sides().0.join("b")).unwrap();
         case.fixture
             .db

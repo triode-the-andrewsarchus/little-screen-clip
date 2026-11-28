@@ -9,6 +9,8 @@ mod deletion;
 pub(super) use deletion::delete;
 
 const KIND: &str = "sync-stage";
+// Descriptor-relative paths may be deep and JSON escapes can expand them.
+const MAX_STAGE_BYTES: u64 = 512 * 1024;
 #[derive(Serialize, Deserialize)]
 struct Pending {
     drive: String,
@@ -29,6 +31,9 @@ struct Pending {
     /// and refuse to remove an unverified staging candidate.
     #[serde(default)]
     rollback_deletion: bool,
+    /// An ordinary write may have superseded this pair's common baseline.
+    #[serde(default)]
+    common_mutation: Option<bool>,
 }
 fn names(id: &str) -> Result<(String, String)> {
     let id = uuid::Uuid::parse_str(id).map_err(|_| "Invalid staging receipt identifier")?;
@@ -42,23 +47,31 @@ pub(super) struct Copy<'a> {
     db: &'a Store,
     id: String,
     pending: Pending,
+    track_baseline: bool,
     digest: Sha256,
     bytes: u64,
     buffer: Vec<u8>,
 }
 impl<'a> Copy<'a> {
-    pub fn new(owner: &Reconcile<'a>, to: &Root, target: &Path, entry: &Entry) -> Result<Self> {
+    pub fn new(
+        owner: &Reconcile<'a>,
+        to: &Root,
+        target: &Path,
+        entry: &Entry,
+        track_baseline: bool,
+    ) -> Result<Self> {
         Ok(Self {
             db: owner.db,
             id: uuid::Uuid::new_v4().to_string(),
             pending: Pending::new(owner, to, target, entry)?,
+            track_baseline,
             digest: Sha256::new(),
             bytes: 0,
             buffer: Vec::new(),
         })
     }
     pub fn finish(&self) -> Result<()> {
-        retire(self.db, &self.id)
+        retire(self.db, &self.id, None)
     }
     pub fn id(&self) -> &str {
         &self.id
@@ -121,9 +134,20 @@ impl CopyStage for Copy<'_> {
         // hashes are stored locally; RAM-first payload bytes remain in RAM.
         self.proof()
     }
+
+    fn prepare_install(&mut self) -> Result<()> {
+        if self.track_baseline {
+            self.pending.common_mutation = Some(true);
+            self.pending.persist(self.db, &self.id)?;
+        }
+        Ok(())
+    }
 }
-fn retire(db: &Store, id: &str) -> Result<()> {
+fn retire(db: &Store, id: &str, forget_baseline: Option<(&str, &Path)>) -> Result<()> {
     let transaction = db.0.unchecked_transaction()?;
+    if let Some((pair, path)) = forget_baseline {
+        save_baseline(db, pair, path, None)?;
+    }
     retire_in_transaction(db, id)?;
     transaction.commit()?;
     Ok(())
@@ -215,7 +239,7 @@ impl Recovery<'_> {
     fn record(&mut self, id: &str) -> Result<()> {
         let record: Pending = self
             .db
-            .get_bounded(KIND, id, 64 * 1024)?
+            .get_bounded(KIND, id, MAX_STAGE_BYTES)?
             .ok_or("Staging receipt disappeared")?;
         let Some((index, relative)) =
             record.side(self.pair, self.roots.1, self.portable_filesystem)?
@@ -230,10 +254,34 @@ impl Recovery<'_> {
             .as_ref()
             .ok_or("Missing staging inventory")?;
         let found = recover_one(self.db, root, scan, id, &record, relative, self.cancel)?;
-        if found || record.missing_stage_is_conclusive(self.pair, self.portable_filesystem) {
-            retire(self.db, id)?;
+        self.retire_record(id, &record, relative, found)
+    }
+
+    fn retire_record(
+        &self,
+        id: &str,
+        record: &Pending,
+        relative: &Path,
+        found: bool,
+    ) -> Result<()> {
+        if !found && !record.missing_stage_is_conclusive(self.pair, self.portable_filesystem) {
+            return Ok(());
         }
-        Ok(())
+        // Older journals cannot distinguish a missing stage that was installed
+        // from one that was dropped before the rename.
+        let uncertain = record
+            .common_mutation
+            .unwrap_or(!found && (record.created || record.rollback_deletion));
+        if uncertain && record.pair != self.pair.id {
+            // Another covering view can clean the artifact, but the original
+            // pair owns the comparison path and must retire its old baseline.
+            return Ok(());
+        }
+        // A verified rollback keeps its comparison point. Otherwise let
+        // ordinary union preserve the surviving entries without the old one.
+        let forget_baseline = (uncertain && !(found && record.rollback_deletion))
+            .then_some((record.pair.as_str(), relative));
+        retire(self.db, id, forget_baseline)
     }
 }
 
@@ -364,6 +412,7 @@ impl Pending {
             hash: signature(entry)?,
             created: false,
             rollback_deletion: false,
+            common_mutation: Some(false),
         })
     }
 
@@ -372,7 +421,9 @@ impl Pending {
         // the write first so its version and ownership updates can follow.
         let transaction = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
         db.0.execute("CREATE TABLE IF NOT EXISTS sync_stage_proofs (id TEXT NOT NULL,bytes INTEGER NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(id,bytes))", [])?;
-        let version = if self.portable_filesystem.is_some() {
+        let version = if self.common_mutation == Some(true) {
+            7
+        } else if self.portable_filesystem.is_some() {
             5
         } else {
             4

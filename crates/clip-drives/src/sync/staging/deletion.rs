@@ -11,6 +11,7 @@ pub(in crate::sync) fn delete(
 ) -> Result<()> {
     let mut pending = Pending::new(owner, root, &entry.path, entry)?;
     pending.rollback_deletion = true;
+    pending.common_mutation = Some(true);
     let id = uuid::Uuid::new_v4().to_string();
     let (_, quarantine) = names(&id)?;
     let quarantine = OsStr::new(&quarantine);

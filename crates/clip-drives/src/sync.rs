@@ -50,6 +50,9 @@ pub(crate) fn install(
 ) -> Result<u64> {
     match entry.kind.as_str() {
         "directory" => {
+            if let Some(staging) = options.staging {
+                staging.prepare_install()?;
+            }
             to.ensure_directory(target)?;
             Ok(0)
         }
@@ -77,22 +80,20 @@ fn install_link(
     target: &Path,
     existing: Option<&Entry>,
     cancel: &AtomicBool,
-    staging: Option<&mut dyn crate::root::CopyStage>,
+    mut staging: Option<&mut dyn crate::root::CopyStage>,
 ) -> Result<u64> {
     cancelled(cancel)?;
     let link = entry.link.as_deref().ok_or("Missing source link")?;
     let (parent, destination) = to.parent(target, true)?;
     let staged = existing
-        .map(|_| StagedLink::new(&parent, link, staging))
+        .map(|_| StagedLink::new(&parent, link, staging.as_deref_mut()))
         .transpose()?;
     #[cfg(test)]
     if let Some(staged) = &staged {
         crate::root::copy_gate::link_staged(to, target, &staged.path)?;
     }
     cancelled(cancel)?;
-    let (source, _) = from.parent(&entry.path, false)?;
-    check_link(from, &source, &entry.path, entry)?;
-    check_link_destination(to, &parent, target, existing)?;
+    prepare_link_install((from, to), &parent, entry, target, existing, staging)?;
     match staged {
         Some(staged) => staged.install(&destination, link)?,
         None => symlink(link, destination)?,
@@ -108,10 +109,10 @@ struct StagedLink {
     _temporary: Option<tempfile::TempDir>,
 }
 impl StagedLink {
-    fn new(
+    fn new<'journal>(
         parent: &std::fs::File,
         link: &Path,
-        journal: Option<&mut dyn crate::root::CopyStage>,
+        journal: Option<&mut (dyn crate::root::CopyStage + 'journal)>,
     ) -> Result<Self> {
         if let Some(stage) = journal {
             return Ok(Self {
@@ -136,19 +137,26 @@ impl StagedLink {
     }
 }
 
-fn check_link_destination(
-    root: &Root,
+fn prepare_link_install(
+    (from, to): (&Root, &Root),
     parent: &std::fs::File,
+    entry: &Entry,
     target: &Path,
     existing: Option<&Entry>,
+    staging: Option<&mut dyn crate::root::CopyStage>,
 ) -> Result<()> {
     use little_clip_core::kernel_interface::MountIdentity;
-    let (current, _) = root.parent(target, false)?;
+    let (source, _) = from.parent(&entry.path, false)?;
+    if let Some(journal) = staging {
+        journal.prepare_install()?;
+    }
+    check_link(from, &source, &entry.path, entry)?;
+    let (current, _) = to.parent(target, false)?;
     if MountIdentity::pinned(&current)? != MountIdentity::pinned(parent)? {
         return Err("Symlink destination parent changed".into());
     }
     if let Some(previous) = existing {
-        check_link(root, &current, target, previous)?;
+        check_link(to, &current, target, previous)?;
     }
     Ok(())
 }
@@ -262,13 +270,11 @@ impl<'a> Reconcile<'a> {
         entry: &Entry,
         target: &Path,
         existing: Option<&Entry>,
+        track_baseline: bool,
     ) -> Result<Installed<'a>> {
-        let mut stage = matches!(
-            (entry.kind.as_str(), existing),
-            ("file", _) | ("symlink", Some(_))
-        )
-        .then(|| staging::Copy::new(self, to, target, entry))
-        .transpose()?;
+        let mut stage = (track_baseline || entry.kind == "file")
+            .then(|| staging::Copy::new(self, to, target, entry, track_baseline))
+            .transpose()?;
         let bytes = install(
             from,
             to,
@@ -351,7 +357,7 @@ impl<'a> Reconcile<'a> {
                 let conflict = (existing.is_none() && old.is_some() && old.as_deref() != hash)
                     .then(|| self.deleted_edit(path, entry, portable_to_local))
                     .transpose()?;
-                let installed = self.install(from, to, entry, path, existing)?;
+                let installed = self.install(from, to, entry, path, existing, old.is_some())?;
                 let conflict_count = u64::from(conflict.is_some());
                 self.commit(
                     path,
