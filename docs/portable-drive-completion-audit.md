@@ -15,7 +15,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 2.1 | Complete | Guarded partition/subtree enrollment and persistent pair identities are tested. A secondary Btrfs mount can resume automatic sync for the enrolled directory while the advertised mount stays in place. New bidirectional initial/replacement cases interrupt after the first durable file with cancellation, source disappearance, same-size/mtime source changes, destination changes or baseline-publication faults. Reopened registries retain only verified common baselines, preserve installed identities and recover without needless copies. Failed deletion-baseline commits cannot resurrect removed files. All 22 scenarios pass on host storage and real FAT32/exFAT/NTFS sources. See the common-baseline recovery checkpoint. Real Btrfs folder enrollment rejects an alternate subvolume after daemon restart and resumes automatic sync when the selected tree returns. Existing fingerprint evidence can identify older pairs for migration. |
 | 2.2 | Complete | Native FAT32/exFAT/NTFS3 union and concurrent same-timestamp edits preserve both conflict variants. FAT32/exFAT case-fold collisions explicitly fail with both local originals retained. Real overflow recovers both-sided union and same-size/mtime conflicts through the live daemon without a GUI or periodic scan. Clean eject and changed device/mount-path reconnection preserve both offline edits. During actual USB removal with an ordinary sync write in flight, the completed installation and pending local edits survive. The daemon resumes union and conflict preservation automatically after restart and replug on each native filesystem. |
 | 2.3 | Partial | Watch overflow clears the root observation epoch; coarse/unknown filesystems never reuse full-scan fingerprints. Full-scan fingerprint reuse additionally requires complete watch registration, while named paths retain fresh bounded comparisons. Native lost-event same-size/mtime conflicts and watcher-unavailable recovery pass. Execution now also enforces per-root cache capabilities, and directory-change fallbacks use fresh scans instead of inheriting named-path coverage. Poisoned-cache controls verify both branches and native coarse-source refusal. Further reconnect matrices remain. |
-| 2.4 | Partial | Ordinary sync uses `.portable` and `.local` before the extension when those names are free. Native FAT32/exFAT/NTFS tests cover occupied preferred and hash-suffixed names, including an existing file with identical bytes. Sync preserves the ordinary files, selects an available variant name, and keeps one conflict across repeated reconciliation. Interrupted conflict outputs stay out of both named-event sync and the current full-scan union. Native retry verifies one conflict record, preserved originals and no duplicate ordinary copies. Broader provenance and interrupted conflict cases remain. |
+| 2.4 | Partial | Ordinary sync uses `.portable` and `.local` before the extension when those names are free. Native FAT32/exFAT/NTFS tests cover occupied preferred and hash-suffixed names, including an existing file with identical bytes. Sync preserves the ordinary files, selects an available variant name, and keeps one conflict across repeated reconciliation. Interrupted conflict outputs stay out of both named-event sync and the current full-scan union. Native retry verifies one conflict record, preserved originals and no duplicate ordinary copies. Conflict records and active path links now register atomically. Matching originals retire the active link so repeated concurrent edits can create another conflict. Broader provenance and interrupted conflict cases remain. |
 | 2.5 | Partial | Native tests cover default restoration, delete-versus-edit and explicit deletion. A killed worker's recorded quarantine is restored before comparing against the current deletion preference on FAT32, exFAT and NTFS3. Incomplete coverage, journal-write failure, and changed or occupied quarantine recovery preserve user data. Bidirectional deletions and interrupted recovery also pass on the newer kernel ntfs driver. The ntfs-3g mount rejects the atomic no-overwrite rename for a drive-side deletion and now reports why. Combined event-loss and cancellation matrices remain. |
 | 2.6 | Partial | Native file/directory name tables verify exact directory entries and bytes, or explicit refusal with originals retained. NTFS3 alternate-stream paths and FAT32/exFAT trailing dots/spaces are refused before installation. Real ntfs-3g tests verify literal colon names with the default profile and explicit refusal when Windows stream syntax is active. Native FAT32 oversized-file refusal passes. The newer kernel ntfs driver preserves literal colon names by default. Its documented Windows stream mode is guarded using the live superblock options, with parser coverage and a native fixture ready for a kernel that exposes the option. Link/metadata omissions and other mount options remain. |
 | 2.7 | Partial | Changed-file reconciliation, overflow invalidation and independent-drive scheduling tests pass. Coalesced path batches are shared and capped at 4096 paths/1 MiB; registration is incremental with 8192-watch/16 MiB/depth-256 budgets. Real repeated kernel overflow on FAT32/exFAT/NTFS rebuilds missed nested-directory watches; the live daemon recovers union/conflicts and later nested edits with a one-hour scan interval. Real watch-quota and instance-exhaustion recovery now retry at the periodic boundary, avoiding a continuous full-scan loop. Configured traversal-budget/permission failures and active-worker event-loss matrices remain. See the watcher retry and overflow checkpoints. |
@@ -6720,3 +6720,31 @@ Reports are in `.fitness/evidence/nov28-conflict-scratch-lifetime/`.
 All 305 enabled drive-backend tests passed. Scoped Clippy passed with the
 inherited geography lint allowed, and the daemon, CLI and file manager
 targets type-check.
+
+
+## Active conflict links across restarts and repeated edits
+
+The fault fixture stopped the old path-index insert after variant
+installation. The saved conflict could be stranded without that link
+if the originals agreed before a retry. A second fixture acknowledged a
+conflict, reconciled matching originals, and repeated the earlier concurrent
+edits. The old daemon suppressed the second notice. A legacy-link repair
+fixture uses a filename with raw Unix bytes. The red controls are in
+`/tmp/lsc-nov28-conflict-lifecycle-red.log`.
+
+A transaction registers each conflict and its path link before writing
+variants. An acknowledgement dismisses the notice for that occurrence.
+Verified matching originals close complete occurrences and remove their
+active links. Later concurrent edits can therefore create new records
+and choose fresh variant names. Existing conflict histories and receipts
+remain available. A one-time startup migration restores missing links
+for legacy variant records using their original path bytes. Deletion
+versus edit remains a separate acknowledgement.
+
+Native FAT32, exFAT and NTFS3 tests cover faulted registration and
+recurrence after reopening the registry. Reports are in
+`.fitness/evidence/nov28-conflict-path-lifecycle-commit/`.
+All 308 enabled backend tests passed. The daemon, CLI and file manager
+targets type-check, and scoped Clippy passed with the inherited geography
+lint allowed. The architecture comparison found identical clone signatures
+and cycle memberships after the test fixtures shared their setup.

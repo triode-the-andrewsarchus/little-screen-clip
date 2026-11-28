@@ -63,11 +63,7 @@ fn retry(fixture: Fixture, original: &str) {
             .to_string()
             .contains("interrupted conflict preservation")
     );
-    let incomplete = db
-        .list::<DriveConflict>("conflict", 0, 5)
-        .unwrap()
-        .pop()
-        .unwrap();
+    let incomplete = recorded_conflicts(&db).pop().unwrap();
     assert!(!incomplete.complete);
     let first = a.join(&incomplete.portable);
     let held = fs::File::open(&first).unwrap();
@@ -80,16 +76,7 @@ fn retry(fixture: Fixture, original: &str) {
     drop(db);
 
     let state = _temp.path().join("state");
-    let service = Service::start_with_inventory(
-        DriveConfig {
-            ram_min_available: u64::MAX,
-            ..Default::default()
-        },
-        state.clone(),
-        std::sync::Arc::new(|| Ok(Vec::new())),
-    )
-    .unwrap();
-    service.shutdown().unwrap();
+    reopen_registry(&state);
     let reopened = Store::existing(&state.join("drives.sqlite"), false).unwrap();
     assert_completion(
         &reopened,
@@ -130,7 +117,7 @@ fn retry(fixture: Fixture, original: &str) {
         "Conflict writes must not enter ordinary union"
     );
     revision.check_file(&held).unwrap();
-    let conflicts = reopened.list::<DriveConflict>("conflict", 0, 5).unwrap();
+    let conflicts = recorded_conflicts(&reopened);
     assert_eq!(conflicts.len(), 1);
     assert!(conflicts[0].complete);
     assert_eq!(conflicts[0].id, incomplete.id);
@@ -262,7 +249,7 @@ fn occupied_names(fixture: Fixture) {
     fs::write(fixture.b.join(&second), portable).unwrap();
 
     fixture.run().unwrap();
-    let conflicts = fixture.db.list::<DriveConflict>("conflict", 0, 5).unwrap();
+    let conflicts = recorded_conflicts(&fixture.db);
     assert_eq!(conflicts.len(), 1);
     let conflict = &conflicts[0];
     assert!(conflict.complete);
@@ -280,14 +267,7 @@ fn occupied_names(fixture: Fixture) {
         assert_eq!(fs::read(root.join(&conflict.local)).unwrap(), local);
     }
     assert_eq!(fixture.run().unwrap().conflicts, 1);
-    assert_eq!(
-        fixture
-            .db
-            .list::<DriveConflict>("conflict", 0, 5)
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(recorded_conflicts(&fixture.db).len(), 1);
 }
 
 #[test]
@@ -353,16 +333,7 @@ fn scratch_inventory_from_a_stopped_worker_is_released_at_service_startup() {
         )
         .unwrap();
     assert_eq!(scratch_entries(&fixture.db), 1);
-    let service = Service::start_with_inventory(
-        DriveConfig {
-            ram_min_available: u64::MAX,
-            ..Default::default()
-        },
-        fixture._temp.path().join("state"),
-        std::sync::Arc::new(|| Ok(Vec::new())),
-    )
-    .unwrap();
-    service.shutdown().unwrap();
+    reopen_registry(&fixture._temp.path().join("state"));
     assert_eq!(scratch_entries(&fixture.db), 0);
     let ordinary: u64 = fixture
         .db
@@ -387,4 +358,164 @@ fn scratch_entries(db: &Store) -> u64 {
         |row| row.get(0),
     )
     .unwrap()
+}
+
+#[test]
+fn conflict_lifecycle_rejects_an_unindexed_conflict_before_writing_variants() {
+    reject_path_registration(Fixture::new());
+}
+
+fn reject_path_registration(fixture: Fixture) {
+    fs::write(fixture.a.join("report.txt"), b"portable edit").unwrap();
+    fs::write(fixture.b.join("report.txt"), b"local edit").unwrap();
+    fixture
+        .db
+        .0
+        .execute_batch(
+            "CREATE TRIGGER reject_path BEFORE INSERT ON conflict_paths
+         BEGIN SELECT RAISE(FAIL,'conflict path registration interrupted'); END;",
+        )
+        .unwrap();
+    let message = fixture.run().err().unwrap().to_string();
+    assert!(
+        message.contains("conflict path registration interrupted"),
+        "{message}"
+    );
+    assert!(recorded_conflicts(&fixture.db).is_empty());
+    for (root, original) in [
+        (&fixture.a, b"portable edit".as_slice()),
+        (&fixture.b, b"local edit"),
+    ] {
+        assert_eq!(fs::read(root.join("report.txt")).unwrap(), original);
+        assert!(!root.join("report.portable.txt").exists());
+        assert!(!root.join("report.local.txt").exists());
+    }
+
+    fixture
+        .db
+        .0
+        .execute_batch("DROP TRIGGER reject_path")
+        .unwrap();
+    assert_eq!(fixture.run().unwrap().conflicts, 1);
+    let conflict = recorded_conflicts(&fixture.db).pop().unwrap();
+    assert!(conflict.complete);
+}
+
+#[test]
+fn conflict_lifecycle_reopens_identical_edits_only_after_the_originals_agree() {
+    recurring_conflict(Fixture::new());
+}
+
+fn recurring_conflict(fixture: Fixture) {
+    reopen_registry(&fixture._temp.path().join("state"));
+    let path = "report.txt";
+    let common = b"common before both edits";
+    let portable = b"portable edit";
+    let local = b"local edit";
+    fs::write(fixture.a.join(path), common).unwrap();
+    fixture.run().unwrap();
+    let edit_both = || {
+        fs::write(fixture.a.join(path), portable).unwrap();
+        fs::write(fixture.b.join(path), local).unwrap();
+    };
+    edit_both();
+    assert_eq!(fixture.run().unwrap().conflicts, 1);
+    let mut first = recorded_conflicts(&fixture.db).pop().unwrap();
+    first.resolved = true;
+    fixture.db.put("conflict", &first.id, &first).unwrap();
+    assert_eq!(fixture.run().unwrap().conflicts, 0);
+    assert_eq!(recorded_conflicts(&fixture.db).len(), 1);
+
+    for root in [&fixture.a, &fixture.b] {
+        fs::write(root.join(path), common).unwrap();
+    }
+    fixture.run().unwrap();
+    reopen_registry(&fixture._temp.path().join("state"));
+    edit_both();
+    assert_eq!(fixture.run().unwrap().conflicts, 1);
+    assert_eq!(fixture.run().unwrap().conflicts, 1);
+    let both = recorded_conflicts(&fixture.db);
+    assert_eq!(both.len(), 2);
+    let new = both
+        .iter()
+        .find(|conflict| conflict.id != first.id)
+        .unwrap();
+    assert!(new.complete && !new.resolved);
+    assert_ne!(first.portable, new.portable);
+    assert_ne!(first.local, new.local);
+    for root in [&fixture.a, &fixture.b] {
+        for record in [&first, new] {
+            assert_eq!(fs::read(root.join(&record.portable)).unwrap(), portable);
+            assert_eq!(fs::read(root.join(&record.local)).unwrap(), local);
+        }
+    }
+}
+
+#[test]
+fn conflict_lifecycle_repairs_a_legacy_path_link_with_raw_bytes_on_restart() {
+    use std::os::unix::ffi::OsStringExt;
+    let fixture = Fixture::new();
+    let raw = std::ffi::OsString::from_vec(b"report-\xff.txt".to_vec());
+    fs::write(fixture.a.join(&raw), b"portable").unwrap();
+    fs::write(fixture.b.join(&raw), b"local").unwrap();
+    fixture.run().unwrap();
+    let conflict = recorded_conflicts(&fixture.db).pop().unwrap();
+    assert!(conflict.complete && !conflict.resolved);
+    fixture
+        .db
+        .0
+        .execute("DELETE FROM conflict_paths WHERE id=?1", [&conflict.id])
+        .unwrap();
+
+    let mut historical = conflict.clone();
+    historical.id = conflict.id.split(':').next().unwrap().to_owned();
+    fixture.db.remove("conflict", &conflict.id).unwrap();
+    fixture
+        .db
+        .put("conflict", &historical.id, &historical)
+        .unwrap();
+    fixture
+        .db
+        .0
+        .execute(
+            "UPDATE conflict_copy_receipts SET conflict=?1 WHERE conflict=?2",
+            [&historical.id, &conflict.id],
+        )
+        .unwrap();
+    reopen_registry(&fixture._temp.path().join("state"));
+    assert_eq!(fixture.run().unwrap().conflicts, 1);
+    assert_eq!(recorded_conflicts(&fixture.db).len(), 1);
+    for root in [&fixture.a, &fixture.b] {
+        fs::write(root.join(&raw), b"same choice").unwrap();
+    }
+    fixture.run().unwrap();
+    let recovered: DriveConflict = fixture.db.get("conflict", &historical.id).unwrap().unwrap();
+    assert_eq!(recovered.path.as_os_str(), raw);
+    assert!(recovered.resolved);
+}
+
+#[test]
+#[ignore = "requires isolated FAT32, exFAT and NTFS guest source mounts"]
+fn native_conflict_lifecycle_recovers_its_index_and_repeated_edits() {
+    for exercise in [reject_path_registration, recurring_conflict] {
+        let (_media, fixture, _) = native_fs::fixture();
+        exercise(fixture);
+    }
+}
+
+fn reopen_registry(state: &std::path::Path) {
+    let service = Service::start_with_inventory(
+        DriveConfig {
+            ram_min_available: u64::MAX,
+            ..Default::default()
+        },
+        state.to_owned(),
+        std::sync::Arc::new(|| Ok(Vec::new())),
+    )
+    .unwrap();
+    service.shutdown().unwrap();
+}
+
+fn recorded_conflicts(db: &Store) -> Vec<DriveConflict> {
+    db.list("conflict", 0, 5).unwrap()
 }

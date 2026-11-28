@@ -281,8 +281,7 @@ impl Service {
                 "drive-ram-setup",
             ),
         };
-        rules::migrate(&owner.db)?;
-        catalog::redaction::migrate(&owner.db)?;
+        owner.migrate()?;
         owner.recover()?;
         owner.request_refresh(true);
         owner.publish_policy(false)?;
@@ -441,6 +440,12 @@ fn title(request: &DriveRequest) -> &'static str {
     }
 }
 impl Owner {
+    fn migrate(&self) -> Result<()> {
+        rules::migrate(&self.db)?;
+        catalog::redaction::migrate(&self.db)?;
+        sync::migrate_conflict_paths(&self.db)
+    }
+
     fn recover(&mut self) -> Result<()> {
         sync::clear_interrupted_conflict_scans(&self.db)?;
         ram_pending::recover(&self.db)?;

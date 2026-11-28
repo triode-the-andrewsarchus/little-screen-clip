@@ -458,7 +458,10 @@ An occupied preferred name gets a content suffix. Sync checks both sides
 for an unused name and adds a number if the suffixed name is occupied.
 Previously recorded conflicts keep their variant names. Choose the
 same original on both sides to resolve the conflict. Acknowledging it keeps
-its variants. Directory and type conflicts preserve complete variants.
+its variants and dismisses the current notice. After the originals agree,
+a later set of concurrent edits can start a fresh conflict, including edits
+that restore the same conflicting contents. Directory and type conflicts
+preserve complete variants.
 A deletion concurrent with an edit restores the edit and reports the conflict.
 
 Deletion propagation starts disabled: a missing file is restored from the other side. Enable deletions explicitly after the initial merge when you want confirmed removals to propagate. Missing media, read failures, excluded coverage, and incomplete scans never count as deletions. If a mounted driver refuses the atomic no-overwrite

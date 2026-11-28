@@ -194,7 +194,7 @@ fn save_baseline(db: &Store, pair: &str, path: &Path, hash: Option<&str>) -> Res
 mod blocked;
 mod completion;
 mod conflicts;
-pub(crate) use conflicts::clear_interrupted_conflict_scans;
+pub(crate) use conflicts::{clear_interrupted_conflict_scans, migrate_conflict_paths};
 pub(crate) mod fingerprints;
 mod staging;
 #[cfg(test)]
@@ -288,7 +288,7 @@ impl<'a> Reconcile<'a> {
             if old != ah {
                 save_baseline(self.db, &self.pair.id, path, ah.as_deref())?;
             }
-            self.resolve_converged(path)?;
+            conflicts::resolve_converged(self.db, &self.pair.id, path)?;
             return Ok(());
         }
         let direction = match (&a, &b) {

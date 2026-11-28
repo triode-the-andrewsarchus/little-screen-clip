@@ -1,7 +1,10 @@
 //! Complete, resumable preservation of conflicting files and directory trees.
 use super::*;
 mod receipts;
+mod registry;
 use receipts::{Copy, Side};
+pub(crate) use registry::migrate_conflict_paths;
+pub(super) use registry::resolve_converged;
 
 fn variant(path: &Path, side: &str, hash: Option<&str>) -> PathBuf {
     let mut name = path.file_stem().unwrap_or_default().to_os_string();
@@ -169,26 +172,6 @@ impl Reconcile<'_> {
         let bytes = self.install(from, to, entry, name, None)?;
         copy.confirm(self, entry, receipt_path, bytes)
     }
-    pub(super) fn resolve_converged(&self, path: &Path) -> Result<()> {
-        let mut statement = self
-            .db
-            .0
-            .prepare("SELECT id FROM conflict_paths WHERE pair=?1 AND path=?2")?;
-        let ids = statement.query_map(params![self.pair.id, path.as_os_str().as_bytes()], |r| {
-            r.get::<_, String>(0)
-        })?;
-        for id in ids {
-            let id = id?;
-            if let Some(mut conflict) = self.db.get::<DriveConflict>("conflict", &id)?
-                && conflict.complete
-                && !conflict.resolved
-            {
-                conflict.resolved = true;
-                self.db.put("conflict", &id, &conflict)?;
-            }
-        }
-        Ok(())
-    }
     pub(super) fn preserve_conflict(&mut self, a: &Entry, b: &Entry) -> Result<()> {
         let (ah, at) = content_key(self, Side::Portable, a)?;
         let (bh, bt) = content_key(self, Side::Local, b)?;
@@ -197,26 +180,33 @@ impl Reconcile<'_> {
         digest.update(a.path.as_os_str().as_bytes());
         digest.update(ah.as_bytes());
         digest.update(bh.as_bytes());
-        let id = format!("{:x}", digest.finalize());
+        let fingerprint = format!("{:x}", digest.finalize());
         if a.kind == "directory" || b.kind == "directory" {
             blocked::descendants(self.db, &self.pair.id, &a.path)?;
         }
-        let mut conflict = if let Some(conflict) = self.db.get::<DriveConflict>("conflict", &id)? {
+        let mut conflict = if let Some(conflict) =
+            registry::active(self.db, &self.pair.id, &a.path, &fingerprint)?
+        {
             conflict
         } else {
             let portable = self.choose_variant(&a.path, "portable", &ah)?;
             let local = self.choose_variant(&b.path, "local", &bh)?;
-            let record=DriveConflict{complete:false,id:id.clone(),pair:self.pair.id.clone(),path:a.path.clone(),portable,local,message:"Preserving both sides; originals remain unchanged until both variants are complete".into(),resolved:false};
-            self.db.put("conflict", &id, &record)?;
+            let record = DriveConflict {
+                complete: false,
+                id: format!("{fingerprint}:{}", uuid::Uuid::new_v4()),
+                pair: self.pair.id.clone(),
+                path: a.path.clone(),
+                portable,
+                local,
+                message: "Preserving both sides; originals remain unchanged until both variants are complete".into(),
+                resolved: false,
+            };
+            registry::register(self.db, &record)?;
             record
         };
         if !conflict.complete {
             self.preserve_outputs(&mut conflict, (a, at.as_ref()), (b, bt.as_ref()))?;
         }
-        self.db.0.execute(
-            "INSERT OR IGNORE INTO conflict_paths VALUES(?1,?2,?3)",
-            params![self.pair.id, a.path.as_os_str().as_bytes(), id],
-        )?;
         if !conflict.resolved {
             self.report.conflicts += 1;
         }
