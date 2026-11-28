@@ -4,6 +4,8 @@ use crate::sync_edge_tests::native_fs;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
+mod precision;
+
 pub(super) fn selected(fixture: &Drive) -> Drive {
     assert_eq!(
         std::env::var("LITTLE_CLIP_DRIVE_TEST_AUTHORITY").unwrap(),

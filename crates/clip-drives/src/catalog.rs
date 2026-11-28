@@ -104,14 +104,17 @@ struct OpenFile {
     _provider_lease: Option<File>,
 }
 impl OpenFile {
-    fn validated(root: Root, file: File, entry: &Entry) -> Result<Self> {
+    fn validated(root: Root, file: File, entry: &Entry, rounded_image: bool) -> Result<Self> {
         use std::os::unix::fs::MetadataExt;
 
         let source = FileSource::capture_file(&file)?;
         let metadata = file.metadata()?;
+        // An exFAT FUSE image can lose fractional precision. Only a matching
+        // content fingerprint can authorize the rounded observation.
         if metadata.len() != entry.size
             || metadata.mtime() != entry.modified
-            || metadata.mtime_nsec() != entry.nanos
+            || (metadata.mtime_nsec() != entry.nanos
+                && !(rounded_image && metadata.mtime_nsec() == 0 && entry.hash.is_some()))
         {
             return Err("Catalog provider revision is stale".into());
         }
@@ -328,18 +331,18 @@ impl CatalogFs {
             _ => Err(std::io::Error::from_raw_os_error(libc::EIO).into()),
         }
     }
-    fn resolve(&self, entry: &Entry) -> Result<OpenFile> {
+    fn provider_candidates(&self) -> Result<Vec<(PathBuf, ProviderIdentity)>> {
         let state_db = Store::existing(&self.state.join("drives.sqlite"), true)?;
-        let mut providers = Vec::new();
-        for drive in discovery::discover().unwrap_or_default() {
-            if drive.id == self.catalog.drive
-                && drive.evidence == self.catalog.evidence
-                && !drive.ambiguous
-                && let Some(mount) = drive.mount
-            {
-                providers.push((mount, ProviderIdentity::Original));
-            }
-        }
+        let mut providers = discovery::discover()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|drive| {
+                drive.id == self.catalog.drive
+                    && drive.evidence == self.catalog.evidence
+                    && !drive.ambiguous
+            })
+            .filter_map(|drive| drive.mount.map(|mount| (mount, ProviderIdentity::Original)))
+            .collect::<Vec<_>>();
         let mut offset = 0;
         loop {
             let versions: Vec<Backup> = state_db.list("backup", offset, 128)?;
@@ -347,26 +350,33 @@ impl CatalogFs {
                 break;
             }
             for version in versions {
-                if version.drive == self.catalog.drive && version.evidence == self.catalog.evidence
+                if version.drive != self.catalog.drive || version.evidence != self.catalog.evidence
                 {
-                    if version.kind == crate::BackupKind::Files {
-                        if version.identity.is_some() {
-                            providers
-                                .push((version.path.clone(), ProviderIdentity::Files(version)));
-                        }
-                    } else if let Some(mount) = version.mount.clone()
-                        && let Some(observed) =
-                            backup::ImageMount::load(&state_db, &version).ok().flatten()
-                    {
-                        providers.push((mount, ProviderIdentity::Image(observed)));
-                    }
+                    continue;
                 }
+                let provider = match version.kind {
+                    crate::BackupKind::Files => version
+                        .identity
+                        .is_some()
+                        .then(|| (version.path.clone(), ProviderIdentity::Files(version))),
+                    crate::BackupKind::Image => version.mount.clone().and_then(|mount| {
+                        backup::ImageMount::load(&state_db, &version)
+                            .ok()
+                            .flatten()
+                            .map(|observed| (mount, ProviderIdentity::Image(observed)))
+                    }),
+                };
+                providers.extend(provider);
             }
             offset += 128;
             if providers.len() >= 128 {
                 break;
             }
         }
+        Ok(providers)
+    }
+    fn resolve(&self, entry: &Entry) -> Result<OpenFile> {
+        let providers = self.provider_candidates()?;
         let catalog_mounts = crate::mounts::inventory()?
             .into_iter()
             .filter(|mount| {
@@ -395,15 +405,20 @@ impl CatalogFs {
             Some(root)
         };
         let original_entry = self.original_entry(entry, &providers, admit);
+        let mut image_entry = None;
         let mut stale = false;
-        for (path, identity) in providers {
-            let Some(root) = admit(&path) else { continue };
+        for (path, identity) in &providers {
+            let Some(root) = admit(path) else { continue };
             let expected = if matches!(identity, ProviderIdentity::Original) {
                 original_entry.as_ref().unwrap_or(entry)
             } else {
                 entry
             };
-            match identity.open(root, self, expected) {
+            match identity.open(root, self, expected, || {
+                image_entry
+                    .get_or_insert_with(|| self.image_entry(entry, &providers, admit))
+                    .clone()
+            }) {
                 Ok(Some(open)) => return Ok(open),
                 Ok(None) => {}
                 Err(_) => stale = true,

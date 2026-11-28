@@ -8,7 +8,12 @@ fn metadata_only_original_requires_the_captured_root_and_full_file_revision() {
         let (mut view, mut entry) = fixture.captured_file(Path::new("file.txt"));
         assert!(
             ProviderIdentity::Original
-                .open(Root::open(&fixture.source.path).unwrap(), &view, &entry)
+                .open(
+                    Root::open(&fixture.source.path).unwrap(),
+                    &view,
+                    &entry,
+                    || None
+                )
                 .unwrap()
                 .is_some()
         );
@@ -29,7 +34,12 @@ fn metadata_only_original_requires_the_captured_root_and_full_file_revision() {
             _ => unreachable!(),
         }
         let error = ProviderIdentity::Original
-            .open(Root::open(&fixture.source.path).unwrap(), &view, &entry)
+            .open(
+                Root::open(&fixture.source.path).unwrap(),
+                &view,
+                &entry,
+                || None,
+            )
             .err()
             .expect(fault);
         assert!(error.to_string().contains("stale"), "{fault}: {error}");
@@ -213,7 +223,12 @@ fn a_saved_catalog_digest_can_authorize_a_provider_without_optional_manifest_enr
     fixture.db.put("backup", &version.id, &version).unwrap();
     view.catalog.details = None;
     let original = ProviderIdentity::Original
-        .open(Root::open(&fixture.source.path).unwrap(), &view, &entry)
+        .open(
+            Root::open(&fixture.source.path).unwrap(),
+            &view,
+            &entry,
+            || None,
+        )
         .unwrap()
         .unwrap();
     assert_eq!(original.root.path, fixture.source.path);

@@ -93,9 +93,14 @@ fn provider_validation_hashes_the_retained_file_instead_of_a_replacement_name() 
         *entry.hash.as_ref().unwrap(),
         "a second path lookup would incorrectly accept this provider"
     );
-    let error = OpenFile::validated(Root::open(&fixture.source.path).unwrap(), retained, &entry)
-        .err()
-        .unwrap();
+    let error = OpenFile::validated(
+        Root::open(&fixture.source.path).unwrap(),
+        retained,
+        &entry,
+        false,
+    )
+    .err()
+    .unwrap();
     assert!(error.to_string().contains("contents are stale"), "{error}");
 }
 
@@ -107,9 +112,14 @@ fn matching_digest_does_not_override_changed_provider_timestamps() {
     let file = fixture.source.input(relative).unwrap();
     file.set_times(FileTimes::new().set_modified(SystemTime::UNIX_EPOCH))
         .unwrap();
-    let error = OpenFile::validated(Root::open(&fixture.source.path).unwrap(), file, &entry)
-        .err()
-        .unwrap();
+    let error = OpenFile::validated(
+        Root::open(&fixture.source.path).unwrap(),
+        file,
+        &entry,
+        false,
+    )
+    .err()
+    .unwrap();
     assert!(error.to_string().contains("revision is stale"), "{error}");
 }
 

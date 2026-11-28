@@ -1,5 +1,6 @@
 //! Bind candidate contents to the captured revision and completed backup owner.
 use super::*;
+use std::{os::unix::fs::MetadataExt, time::Instant};
 
 pub(super) enum ProviderIdentity {
     Original,
@@ -21,6 +22,7 @@ impl ProviderIdentity {
         root: Root,
         view: &CatalogFs,
         entry: &Entry,
+        image_entry: impl FnOnce() -> Option<Entry>,
     ) -> Result<Option<OpenFile>> {
         let lease = match self {
             Self::Files(_) => Some(backup::provider_lease(&root, false)?),
@@ -34,16 +36,98 @@ impl ProviderIdentity {
         let Ok(file) = root.input(&entry.path) else {
             return Ok(None);
         };
-        let mut open = OpenFile::validated(root, file, &expected)?;
+        let (expected, rounded_image) = self.image_revision(view, &file, expected, image_entry)?;
+        let mut open = OpenFile::validated(root, file, &expected, rounded_image)?;
         if matches!(self, Self::Original) && entry.hash.is_none() {
             view.validate_original(&open, entry)?;
         }
         open._provider_lease = lease;
         Ok(Some(open))
     }
+
+    fn image_revision(
+        &self,
+        view: &CatalogFs,
+        file: &File,
+        entry: Entry,
+        image_entry: impl FnOnce() -> Option<Entry>,
+    ) -> Result<(Entry, bool)> {
+        if !matches!(self, Self::Image(_)) || !view.exfat_rounding(file, &entry)? {
+            return Ok((entry, false));
+        }
+        let proven = if entry.hash.is_none() {
+            image_entry()
+        } else {
+            None
+        };
+        Ok((proven.unwrap_or(entry), true))
+    }
 }
 
 impl CatalogFs {
+    fn exfat_rounding(&self, file: &File, entry: &Entry) -> Result<bool> {
+        let filesystem = self
+            .catalog
+            .details
+            .as_ref()
+            .and_then(|value| value.filesystem.as_deref());
+        if filesystem != Some("exfat") || entry.nanos <= 0 {
+            return Ok(false);
+        }
+        let observed = file.metadata()?;
+        Ok(observed.len() == entry.size
+            && observed.mtime() == entry.modified
+            && observed.mtime_nsec() == 0
+            && rustix::fs::fstatfs(file)?.f_type as u32 == 0x65735546)
+    }
+
+    pub(super) fn image_entry(
+        &self,
+        entry: &Entry,
+        providers: &[(PathBuf, ProviderIdentity)],
+        admit: impl Fn(&Path) -> Option<Root>,
+    ) -> Option<Entry> {
+        let limits = self
+            .catalog
+            .limits
+            .unwrap_or_else(|| crate::CatalogLimits::from(&DriveConfig::default()));
+        let mut bytes = limits.bytes;
+        let timeout = Duration::from_secs(limits.timeout_seconds);
+        let start = Instant::now();
+        for (_, owner) in providers {
+            let remaining = timeout.saturating_sub(start.elapsed());
+            if remaining.is_zero() || bytes == 0 {
+                break;
+            }
+            if let ProviderIdentity::Files(version) = owner
+                && let Some(proven) =
+                    self.image_manifest_entry(version, entry, &admit, &mut bytes, remaining)
+            {
+                return Some(proven);
+            }
+        }
+        None
+    }
+
+    fn image_manifest_entry(
+        &self,
+        version: &Backup,
+        entry: &Entry,
+        admit: &impl Fn(&Path) -> Option<Root>,
+        bytes: &mut u64,
+        timeout: Duration,
+    ) -> Option<Entry> {
+        let manifest = backup::completed_manifest(version)?;
+        let parent = admit(manifest.parent()?)?;
+        let pin = parent.directory(Path::new(""), false).ok()?;
+        let path = crate::root::anchor(&pin).join(manifest.file_name()?);
+        let proven = self
+            .manifest_entry(version, entry, &path, bytes, timeout)
+            .ok()?;
+        parent.validate().ok()?;
+        Some(proven)
+    }
+
     pub(super) fn original_entry(
         &self,
         entry: &Entry,
@@ -95,28 +179,25 @@ impl CatalogFs {
     fn backup_entry(&self, version: &Backup, entry: &Entry) -> Result<Entry> {
         let path = backup::completed_manifest(version).ok_or("Backup manifest is unavailable")?;
         let mut bytes = u64::MAX;
+        self.manifest_entry(version, entry, path, &mut bytes, Duration::MAX)
+    }
+
+    fn manifest_entry(
+        &self,
+        version: &Backup,
+        entry: &Entry,
+        path: &Path,
+        bytes: &mut u64,
+        timeout: Duration,
+    ) -> Result<Entry> {
         backup::read_manifest(
             version,
             path,
             &AtomicBool::new(false),
-            &mut bytes,
-            Duration::MAX,
+            bytes,
+            timeout,
             |manifest| {
-                let source: Entry = manifest
-                    .get_bounded("source", "root", 64 * 1024)?
-                    .ok_or("Backup source identity is unknown")?;
-                let details = self
-                    .catalog
-                    .details
-                    .as_ref()
-                    .ok_or("Catalog source identity is unknown")?;
-                if source.kind != "directory"
-                    || !source.path.as_os_str().is_empty()
-                    || source.device != details.source_mount.device
-                    || source.inode != details.source_mount.inode
-                {
-                    return Err("Backup belongs to a different captured root".into());
-                }
+                self.verify_manifest_source(manifest)?;
                 let saved = scan::entry(manifest, &format!("backup:{}", version.id), &entry.path)?
                     .ok_or("Backup does not contain the captured entry")?;
                 if saved.path != entry.path || !saved.same_revision(entry) {
@@ -133,5 +214,24 @@ impl CatalogFs {
                 Ok(expected)
             },
         )
+    }
+
+    fn verify_manifest_source(&self, manifest: &Store) -> Result<()> {
+        let source: Entry = manifest
+            .get_bounded("source", "root", 64 * 1024)?
+            .ok_or("Backup source identity is unknown")?;
+        let details = self
+            .catalog
+            .details
+            .as_ref()
+            .ok_or("Catalog source identity is unknown")?;
+        if source.kind != "directory"
+            || !source.path.as_os_str().is_empty()
+            || source.device != details.source_mount.device
+            || source.inode != details.source_mount.inode
+        {
+            return Err("Backup belongs to a different captured root".into());
+        }
+        Ok(())
     }
 }

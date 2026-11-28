@@ -563,7 +563,20 @@ semantics. Updated helpers also read version-1 catalogs, whose missing precision
 and directory details remain unknown. Ordinary drive state and backup manifests
 retain version 1. Keep the helper and applications from the same build together.
 
-Listing and stat operations work offline. Opening a regular file requires a matching mounted original or available backup provider; unavailable contents return a media error. Changed provider revisions return a stale-entry error. A metadata catalog is a dated observation, not a frozen copy of payload bytes. Some exFAT FUSE drivers drop fractional modification times: catalog entries captured through a more precise driver currently return a stale-entry error in that case. The read-only image can still be browsed directly. Cross-driver catalog compatibility remains unfinished. Symlink targets outside the captured tree remain metadata-only.
+Listing and stat operations work offline. Opening a regular file requires a
+matching mounted original or available backup provider. Unavailable contents
+return a media error, and changed revisions return a stale-entry error.
+Symlink targets outside the captured tree remain metadata-only.
+
+Some exFAT FUSE image mounts report modification times in whole seconds.
+If the file size and whole-second timestamp match, catalog reads can use a
+saved SHA-256 fingerprint or one from a checksummed file-backup manifest for
+the same captured source directory and file revision. This also works when
+the matching file backup's manifest is available on its own. Manifest lookup
+uses the catalog's saved byte and time limits. The retained image file must
+match the fingerprint. A precision mismatch without a usable fingerprint
+still returns a stale-entry error. The read-only image remains available for
+direct browsing.
 
 For mounted originals without a saved fingerprint, validation compares the
 captured root and the file's complete observable revision, including inode and
