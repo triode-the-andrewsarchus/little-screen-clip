@@ -526,6 +526,19 @@ with the source subvolume. Sync for a different subvolume on the partition
 can continue. Recovery checks the staged data when the original view returns.
 This recovery metadata stays in the local registry.
 
+Folder sync compares regular-file contents and symbolic-link targets. Newly
+copied or replaced regular files request the source permissions and modification
+time. A failed metadata call leaves that copy incomplete; the destination may
+still expose fixed permissions or round timestamps. Changes only to permissions,
+ownership, ACLs, extended attributes or directory metadata do not trigger sync.
+Those fields are not mirrored by the content reconciliation policy.
+
+Use Files backups to retain the source metadata and per-field fidelity report
+in a checksummed manifest. Its captured ownership, modes, dates and raw extended
+attributes remain available even when FAT32, exFAT or another destination cannot
+represent them. Folder-sync baselines track common content and link signatures;
+they are operational change records rather than an archive of metadata versions.
+
 Sync stages both new and replacement symbolic links. It checks the exact
 target bytes before installation and reads them from the installed link before
 committing a baseline. Fresh names use atomic no-overwrite installation. A
