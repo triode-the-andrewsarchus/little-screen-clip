@@ -465,7 +465,7 @@ impl Viewer {
         );
         self.scroll_offset = output.scroll_offset;
         if let Some(sort) = output.sort {
-            self.order.sort = Some(sort);
+            self.order.sort = (sort != table::CAPTURE_ORDER).then_some(sort);
             self.reorder_packets();
         }
         if let Some((ordinal, extend)) = output.clicked {

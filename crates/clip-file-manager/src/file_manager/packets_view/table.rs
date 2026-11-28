@@ -7,6 +7,11 @@ use egui::{Color32, Rect, Ui, vec2};
 use little_clip_core::engineering::packets::{Endpoint, PacketRow, Protocol};
 use std::cmp::Ordering;
 
+pub(super) const CAPTURE_ORDER: Sort = Sort {
+    column: 0,
+    descending: false,
+};
+
 const COLUMNS: Columns<6> = Columns {
     id: "packet rows",
     headings: ["No.", "Time", "Protocol", "Source", "Destination", "Bytes"],
@@ -24,9 +29,11 @@ pub(super) fn show<'a>(
     colorize: bool,
     row: impl Fn(u64) -> Option<&'a PacketRow>,
 ) -> Response {
+    let (page, mut options) = view;
+    options.sort.get_or_insert(CAPTURE_ORDER);
     COLUMNS.show_with_options(
         ui,
-        view,
+        (page, options),
         colors,
         row,
         |packet| packet.header.row,
@@ -153,6 +160,52 @@ mod tests {
     use little_clip_core::engineering::packets::{
         InterfaceId, PacketHeader, Resolution, Timestamp,
     };
+
+    #[test]
+    fn packet_header_marks_capture_order_before_the_first_sort() {
+        let ctx = egui::Context::default();
+        let colors =
+            WorkbenchColors::from_palette(&little_clip_core::palette::AppPalette::default());
+        for sortable_columns in [0, COLUMNS.headings.len()] {
+            let frame = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
+                ctx.root_ui(|ui| {
+                    let page = Page {
+                        offset: 0,
+                        count: 0,
+                        selected: None,
+                        selection: None,
+                        scroll_to: None,
+                        generation: 0,
+                        height: 140.0,
+                    };
+                    let options = TableOptions {
+                        sortable_columns,
+                        ..Default::default()
+                    };
+                    assert!(
+                        show(ui, (page, options), None, colors, false, |_| None)
+                            .sort
+                            .is_none()
+                    );
+                });
+            });
+            let header_ink = |label| {
+                frame.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.galley.job.sections[0].format.color)
+                    }
+                    _ => None,
+                })
+            };
+            assert_eq!(header_ink("No."), Some(colors.accent));
+            let inactive = if sortable_columns == 0 {
+                colors.text_secondary
+            } else {
+                colors.text_primary
+            };
+            assert_eq!(header_ink("Time"), Some(inactive));
+        }
+    }
 
     #[test]
     fn packet_order_uses_numeric_keys_and_source_ties_across_pages() {

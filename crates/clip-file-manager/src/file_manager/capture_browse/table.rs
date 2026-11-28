@@ -130,8 +130,8 @@ impl<const N: usize> Columns<N> {
         let heading = ui
             .allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover())
             .0;
-        let sort = if options.sortable_columns > 0 {
-            self.sort_headers(ui, heading, options.sort, options.sortable_columns)
+        let sort = if options.sortable_columns > 0 || options.sort.is_some() {
+            self.sort_headers(ui, heading, options.sort, options.sortable_columns, colors)
         } else {
             self.cells(ui, heading, self.headings, colors.text_muted);
             None
@@ -197,6 +197,7 @@ impl<const N: usize> Columns<N> {
         rect: Rect,
         active: Option<Sort>,
         sortable_columns: usize,
+        colors: WorkbenchColors,
     ) -> Option<Sort> {
         let mut left = rect.left();
         let mut next = None;
@@ -205,35 +206,31 @@ impl<const N: usize> Columns<N> {
             let right = left + fraction * rect.width();
             let cell = Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom()));
             left = right;
-            if column >= sortable_columns {
-                ui.put(
-                    cell,
-                    egui::Label::new(egui::RichText::new(label).monospace().weak()),
-                );
-                continue;
-            }
-            let active = active.filter(|sort| sort.column == column);
-            let name = active.map_or_else(
-                || label.to_owned(),
-                |sort| {
-                    let arrow = if sort.descending { "↓" } else { "↑" };
-                    format!("{label} {arrow}")
-                },
+            let sortable = column < sortable_columns;
+            let direction = active
+                .filter(|sort| sort.column == column)
+                .map(|sort| sort.descending);
+            let response = super::super::ui::sort_heading(
+                ui,
+                cell,
+                ui.make_persistent_id((self.id, "sort header", column)),
+                label,
+                direction,
+                sortable,
+                colors,
             );
-            let response = ui.put(
-                cell.shrink2(vec2(1.0, 0.0)),
-                egui::Button::new(name)
-                    .small()
-                    .truncate()
-                    .selected(active.is_some()),
-            );
-            if response.on_hover_text(format!("Sort by {label}")).clicked() {
+            if sortable && response.on_hover_text(format!("Sort by {label}")).clicked() {
                 next = Some(Sort {
                     column,
-                    descending: active.is_some_and(|sort| !sort.descending),
+                    descending: direction == Some(false),
                 });
             }
         }
+        ui.painter().hline(
+            rect.x_range(),
+            rect.bottom(),
+            egui::Stroke::new(1.0, colors.border),
+        );
         next
     }
 

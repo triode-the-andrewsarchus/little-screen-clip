@@ -1469,6 +1469,7 @@ impl ListColumns {
                 ui.make_persistent_id(("files_sort", column)),
                 label,
                 active,
+                true,
                 colors,
             )
             .on_hover_text(format!("Sort by {label}; click again to reverse"));
@@ -1487,37 +1488,62 @@ pub(super) fn sort_heading(
     id: Id,
     label: &str,
     active: Option<bool>,
+    sortable: bool,
     colors: WorkbenchColors,
 ) -> egui::Response {
-    let response = ui
-        // Own the gesture so a pinned header click cannot start dragging the
-        // surrounding scroll area when the pointer moved during that frame.
-        .interact(cell, id, Sense::click_and_drag())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
-    if response.hovered() {
-        ui.painter().rect_filled(cell, 2.0, colors.recessed);
+    let sense = if sortable {
+        // Keep a header click from dragging the surrounding scroll area.
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let mut response = ui.interact(cell, id, sense);
+    if sortable {
+        response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label)
+        });
+        if response.hovered() {
+            ui.painter().rect_filled(cell, 0.0, colors.recessed);
+        }
     }
     let color = if active.is_some() {
         colors.accent
+    } else if sortable {
+        colors.text_primary
     } else {
         colors.text_secondary
     };
-    paint_text(ui, cell, 5.0, cell.width() - 23.0, label, color);
+    let icon_space = if active.is_some() || sortable {
+        22.0
+    } else {
+        5.0
+    };
+    let text = paint_text(ui, cell, 5.0, cell.width() - icon_space, label, color);
+    let painter = ui.painter().with_clip_rect(cell.intersect(ui.clip_rect()));
+    let center = pos2(
+        (text.right() + 11.0).min(cell.right() - 10.0),
+        cell.center().y,
+    );
     if let Some(descending) = active {
-        let arrow =
-            Rect::from_center_size(pos2(cell.right() - 9.0, cell.center().y), vec2(14.0, 14.0));
-        (if descending {
+        let icon = if descending {
             Icon::ArrowDown
         } else {
             Icon::ArrowUp
-        })
-        .paint(
-            &ui.painter().with_clip_rect(cell.intersect(ui.clip_rect())),
-            arrow,
+        };
+        icon.paint(
+            &painter,
+            Rect::from_center_size(center, vec2(13.0, 13.0)),
             color,
         );
+    } else if sortable {
+        for (icon, y) in [(Icon::ArrowUp, -4.0), (Icon::ArrowDown, 4.0)] {
+            icon.paint(
+                &painter,
+                Rect::from_center_size(center + vec2(0.0, y), vec2(8.0, 8.0)),
+                colors.text_muted,
+            );
+        }
     }
     response
 }
@@ -1598,7 +1624,14 @@ pub(super) fn media_header(
     }
 }
 
-pub(super) fn paint_text(ui: &Ui, rect: Rect, x: f32, width: f32, text: &str, color: Color32) {
+pub(super) fn paint_text(
+    ui: &Ui,
+    rect: Rect,
+    x: f32,
+    width: f32,
+    text: &str,
+    color: Color32,
+) -> Rect {
     let clip = Rect::from_min_max(
         rect.min + vec2(x, 0.0),
         pos2(rect.min.x + x + width.max(0.0), rect.max.y),
@@ -1611,7 +1644,8 @@ pub(super) fn paint_text(ui: &Ui, rect: Rect, x: f32, width: f32, text: &str, co
             text,
             FontId::proportional(14.0),
             color,
-        );
+        )
+        .intersect(clip)
 }
 
 fn file_row(
@@ -2289,6 +2323,7 @@ mod tests {
                             Id::unique("bounded_header"),
                             "Megapixels",
                             Some(false),
+                            true,
                             colors,
                         );
                         assert_eq!(response.rect, cell);
