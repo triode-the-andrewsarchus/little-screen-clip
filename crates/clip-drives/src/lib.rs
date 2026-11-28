@@ -26,6 +26,8 @@ pub enum Error {
     UnsupportedSymlink,
     #[error("FAT32 cannot store a file larger than 4 GiB minus one byte (4294967295 bytes)")]
     UnsupportedFileSize,
+    #[error("The destination already has an occupied or equivalent name")]
+    SyncNameCollision,
     #[error("Unverified interrupted symbolic link staging candidate")]
     RetainedSyncLink,
     #[error("{0}")]

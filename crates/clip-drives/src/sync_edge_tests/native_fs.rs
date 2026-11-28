@@ -1218,7 +1218,17 @@ fn native_case_collisions_preserve_both_local_originals() {
         fs::write(fixture.b.join(name), bytes).unwrap();
         fs::set_permissions(fixture.b.join(name), portable_permissions(&fixture)).unwrap();
     }
+    fs::write(fixture.a.join("y-portable"), b"native addition").unwrap();
+    fs::write(fixture.b.join("z-local"), b"local addition").unwrap();
     let outcome = fixture.run();
+    assert_eq!(
+        fs::read(fixture.b.join("y-portable")).unwrap(),
+        b"native addition"
+    );
+    assert_eq!(
+        fs::read(fixture.a.join("z-local")).unwrap(),
+        b"local addition"
+    );
     assert_eq!(fs::read(fixture.b.join("Case.txt")).unwrap(), b"upper");
     assert_eq!(fs::read(fixture.b.join("case.txt")).unwrap(), b"lower");
     if folds_case {
@@ -1234,6 +1244,118 @@ fn native_case_collisions_preserve_both_local_originals() {
         assert_eq!(fs::read(fixture.a.join("case.txt")).unwrap(), b"lower");
     }
     eprintln!("Native filesystem folds ASCII case: {folds_case}");
+}
+
+#[test]
+#[ignore = "requires a disposable native filesystem"]
+fn native_case_alias_directories_are_never_merged() {
+    let (_native, fixture, _) = fixture();
+    fs::create_dir(fixture.a.join("Case")).unwrap();
+    if !fixture.a.join("case").is_dir() {
+        return;
+    }
+    fs::write(fixture.a.join("Case/portable.txt"), b"native original").unwrap();
+    fs::create_dir(fixture.b.join("case")).unwrap();
+    fs::write(fixture.b.join("case/local.txt"), b"local original").unwrap();
+    fs::write(fixture.b.join("z-independent"), b"later file").unwrap();
+    let error = fixture.run().err().expect("directory names collide");
+    assert!(error.to_string().contains("equivalent name"), "{error}");
+    assert!(!fixture.a.join("Case/local.txt").exists());
+    assert!(!fixture.b.join("case/portable.txt").exists());
+    assert_eq!(
+        fs::read(fixture.b.join("Case/portable.txt")).unwrap(),
+        b"native original"
+    );
+    assert_eq!(
+        fs::read(fixture.b.join("case/local.txt")).unwrap(),
+        b"local original"
+    );
+    assert_eq!(
+        fs::read(fixture.a.join("z-independent")).unwrap(),
+        b"later file"
+    );
+}
+
+#[test]
+#[ignore = "requires a disposable native filesystem"]
+fn native_case_alias_named_events_never_fabricate_a_conflict() {
+    let (_native, fixture, _) = fixture();
+    fs::write(fixture.a.join("Case.txt"), b"established").unwrap();
+    if !fixture.a.join("case.txt").is_file() {
+        return;
+    }
+    fixture.run().unwrap();
+    let alias = fixture.b.join("case.txt");
+    let independent = fixture.b.join("z-independent");
+    fs::write(&alias, b"different name").unwrap();
+    fs::write(&independent, b"later file").unwrap();
+    let error = sync::changed(
+        &fixture.db,
+        &fixture.pair,
+        &Root::open(&fixture.a).unwrap(),
+        &Root::open(&fixture.b).unwrap(),
+        &[alias.clone(), independent].into_iter().collect(),
+        &fixture.cancel,
+        sync::Options::default(),
+    )
+    .err()
+    .expect("a named event cannot compare two different stored names");
+    assert!(error.to_string().contains("equivalent name"), "{error}");
+    assert_eq!(fs::read(&alias).unwrap(), b"different name");
+    assert_eq!(
+        fs::read(fixture.a.join("Case.txt")).unwrap(),
+        b"established"
+    );
+    assert_eq!(
+        fs::read(fixture.a.join("z-independent")).unwrap(),
+        b"later file"
+    );
+    assert_eq!(fs::read_dir(&fixture.a).unwrap().count(), 2);
+    assert!(
+        fixture
+            .db
+            .list::<DriveConflict>("conflict", 0, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+#[ignore = "requires a disposable folding native filesystem"]
+fn native_case_alias_cannot_complete_a_merged_conflict_variant() {
+    let (_native, fixture, _) = fixture();
+    let on_drive = fixture.a.join("a-collision");
+    fs::write(&on_drive, b"portable original").unwrap();
+    if !fixture.a.join("A-COLLISION").is_file() {
+        return;
+    }
+    for (folder, file) in [("Case", "upper"), ("case", "lower")] {
+        let parent = fixture.b.join("a-collision").join(folder);
+        fs::create_dir_all(&parent).unwrap();
+        fs::write(parent.join(file), file.as_bytes()).unwrap();
+    }
+    for name in ["y-independent", "z-independent"] {
+        fs::write(fixture.b.join(name), name.as_bytes()).unwrap();
+        let error = fixture
+            .run()
+            .err()
+            .expect("case variants cannot share a directory");
+        assert!(error.to_string().contains("equivalent name"), "{error}");
+        assert_eq!(fs::read(fixture.a.join(name)).unwrap(), name.as_bytes());
+        assert_eq!(fs::read(&on_drive).unwrap(), b"portable original");
+        assert_eq!(
+            fs::read(fixture.b.join("a-collision/Case/upper")).unwrap(),
+            b"upper"
+        );
+        assert_eq!(
+            fs::read(fixture.b.join("a-collision/case/lower")).unwrap(),
+            b"lower"
+        );
+        let saved = fixture.db.list::<DriveConflict>("conflict", 0, 10).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert!(!saved[0].complete);
+        assert!(!fixture.a.join(&saved[0].local).join("Case/lower").exists());
+    }
 }
 
 fn tricky_names() -> [String; 12] {

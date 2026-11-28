@@ -59,6 +59,34 @@ impl Drop for PreservedTree<'_> {
     }
 }
 
+impl<'a> PreservedTree<'a> {
+    fn capture(
+        owner: &Reconcile<'a>,
+        root: Root,
+        label: &str,
+        limits: &Limits,
+    ) -> Result<(Self, u64)> {
+        let tree = Self {
+            db: owner.db,
+            root,
+            scan: format!("{SCRATCH_PREFIX}{}:{label}", owner.pair.id),
+            has_links: false,
+        };
+        let coverage = scan::scan(
+            tree.db,
+            &tree.root,
+            &tree.scan,
+            limits,
+            owner.cancel,
+            |_, _| {},
+        )?;
+        if !coverage.complete {
+            return Err("Cannot preserve a directory with incomplete coverage".into());
+        }
+        Ok((tree, coverage.largest_file_bytes))
+    }
+}
+
 fn content_key<'a>(
     owner: &Reconcile<'a>,
     side: Side,
@@ -69,29 +97,14 @@ fn content_key<'a>(
         return Ok((format!("{:x}", Sha256::digest(hash.as_bytes())), None));
     }
     let held = side.root(owner).directory(&entry.path, false)?;
-    let mut tree = PreservedTree {
-        db: owner.db,
-        root: Root::open(&anchor(&held))?,
-        scan: format!("{SCRATCH_PREFIX}{}:{}", owner.pair.id, side.label()),
-        has_links: false,
-    };
     let max_hash_file_bytes = owner.portable_file_limit.min(owner.local_file_limit);
     let limits = Limits {
         max_hash_file_bytes,
         ..Default::default()
     };
-    let coverage = scan::scan(
-        tree.db,
-        &tree.root,
-        &tree.scan,
-        &limits,
-        owner.cancel,
-        |_, _| {},
-    )?;
-    if !coverage.complete {
-        return Err("Cannot preserve a directory with incomplete coverage".into());
-    }
-    if coverage.largest_file_bytes > max_hash_file_bytes {
+    let (mut tree, largest_file_bytes) =
+        PreservedTree::capture(owner, Root::open(&anchor(&held))?, side.label(), &limits)?;
+    if largest_file_bytes > max_hash_file_bytes {
         return Err(crate::Error::UnsupportedFileSize);
     }
     let (key, has_links) = tree_hash(tree.db, &tree.scan)?;
@@ -132,18 +145,26 @@ impl Reconcile<'_> {
         let to = copy.target.root(self);
         let name = copy.name;
         let Some(tree) = tree else {
-            return self.preserve_entry(&copy, copy.origin.root(self), to, entry, name, name);
+            return self.preserve_entry(&copy, copy.origin.root(self), to, entry, name, None);
         };
         let target = self.variant_directory(to, &copy)?;
+        // A literal target already present when the pass began can be reused.
+        // A different spelling introduced by an earlier source path can never
+        // count as a completed entry. One inventory covers the entire variant.
+        let limits = Limits {
+            hashes: false,
+            ..Default::default()
+        };
+        let (snapshot, _) = PreservedTree::capture(self, target, "output", &limits)?;
         for child in scan::Cursor::new(self.db, &tree.scan) {
             let child = child?;
             self.preserve_entry(
                 &copy,
                 &tree.root,
-                &target,
+                &snapshot.root,
                 &child,
                 &child.path,
-                &name.join(&child.path),
+                Some(&snapshot.scan),
             )?;
         }
         Ok(())
@@ -156,6 +177,9 @@ impl Reconcile<'_> {
             .get::<crate::StorageIdentity>("conflict-owner", &owner)?;
         if recorded.is_none() && to.metadata(copy.name)?.is_none() {
             to.ensure_directory(copy.name)?;
+        }
+        if !names::is_listed(to, copy.name, self.cancel)? {
+            return Err(crate::Error::SyncNameCollision);
         }
         let target = to.subtree(copy.name)?;
         let identity = target.storage_identity()?;
@@ -176,16 +200,30 @@ impl Reconcile<'_> {
         to: &Root,
         entry: &Entry,
         name: &Path,
-        receipt_path: &Path,
+        inventory: Option<&str>,
     ) -> Result<()> {
-        if let Some(existing) = scan::observe(to, name, true, u64::MAX, self.cancel)? {
+        if to.metadata(name)?.is_some() {
+            let exact = match inventory {
+                Some(scan) => scan::entry(self.db, scan, name)?.is_some(),
+                None => names::is_listed(to, name, self.cancel)?,
+            };
+            if !exact {
+                return Err(crate::Error::SyncNameCollision);
+            }
+            let existing = scan::observe(to, name, true, u64::MAX, self.cancel)?
+                .ok_or("A preserved variant disappeared; both originals retained")?;
             if signature(&existing)? != signature(entry)? {
                 return Err("A preserved variant was edited; both originals retained".into());
             }
             return Ok(());
         }
         let installed = self.install(from, to, entry, name, None, false)?;
-        copy.confirm(self, entry, receipt_path, installed.bytes)?;
+        let receipt_path = if inventory.is_some() {
+            copy.name.join(name)
+        } else {
+            name.to_path_buf()
+        };
+        copy.confirm(self, entry, &receipt_path, installed.bytes)?;
         installed.finish().map(|_| ())
     }
     pub(super) fn preserve_conflict(&mut self, a: &Entry, b: &Entry) -> Result<()> {

@@ -240,6 +240,7 @@ mod completion;
 mod conflicts;
 pub(crate) use conflicts::migrate_conflict_paths;
 pub(crate) mod fingerprints;
+mod names;
 mod receipt_journal;
 mod staging;
 #[cfg(test)]
@@ -265,6 +266,7 @@ struct Reconcile<'a> {
     report: SyncReport,
     unsupported_links: Option<SkippedPaths>,
     oversized_files: Option<SkippedPaths>,
+    name_collisions: Option<SkippedPaths>,
     portable_file_limit: u64,
     local_file_limit: u64,
     retained_links: staging::RetainedLinks,
@@ -315,6 +317,7 @@ impl<'a> Reconcile<'a> {
             report: SyncReport::default(),
             unsupported_links: None,
             oversized_files: None,
+            name_collisions: None,
             portable_file_limit: portable.max_file_bytes()?.unwrap_or(u64::MAX),
             local_file_limit: local.max_file_bytes()?.unwrap_or(u64::MAX),
             retained_links: staging::RetainedLinks::default(),
@@ -358,6 +361,7 @@ impl<'a> Reconcile<'a> {
         let issue = match self.path(path, a, b) {
             Err(crate::Error::UnsupportedSymlink) => &mut self.unsupported_links,
             Err(crate::Error::UnsupportedFileSize) => &mut self.oversized_files,
+            Err(crate::Error::SyncNameCollision) => &mut self.name_collisions,
             Err(crate::Error::RetainedSyncLink) => return Ok(()),
             result => return result,
         };
@@ -373,6 +377,8 @@ impl<'a> Reconcile<'a> {
     fn result(self) -> Result<SyncReport> {
         let notes = [
             self.retained_links.message(),
+            self.name_collisions
+                .map(|paths| paths.describe("with occupied or equivalent names")),
             self.unsupported_links
                 .map(|paths| paths.describe("with unsupported symbolic links")),
             self.oversized_files.map(|paths| {
@@ -409,7 +415,7 @@ impl<'a> Reconcile<'a> {
             blocked::descendants(self.db, &self.pair.id, path)?;
             return Err(crate::Error::UnsupportedFileSize);
         }
-        Ok(())
+        names::check_missing(self, path, portable.is_some(), local.is_some())
     }
 
     fn path(&mut self, path: &Path, a: Option<Entry>, b: Option<Entry>) -> Result<()> {
@@ -523,21 +529,13 @@ pub(crate) fn changed(
         return synchronize_with(db, pair, (portable, local), cancel, |_, _| {}, options);
     }
     completion::begin(db, &pair.id, options.operation)?;
-    let mut relative = std::collections::BTreeSet::new();
-    for path in paths {
-        for root in [portable, local] {
-            if let Ok(path) = path.strip_prefix(&root.path) {
-                relative.insert(path.to_owned());
-            }
-        }
-    }
+    let Some(relative) = names::named_paths((portable, local), paths, cancel)? else {
+        return synchronize_with(db, pair, (portable, local), cancel, |_, _| {}, options);
+    };
     let mut entries = Vec::new();
     let max_bytes = comparison_limits(pair, local)?.hash_bytes;
     let mut remaining = max_bytes.saturating_mul(2);
     for path in relative {
-        if path.as_os_str().is_empty() {
-            return synchronize_with(db, pair, (portable, local), cancel, |_, _| {}, options);
-        }
         let mut observe = |root: &Root, max_file_bytes| -> Result<Option<Entry>> {
             let entry = scan::observe_with_hash_limit(
                 root,
