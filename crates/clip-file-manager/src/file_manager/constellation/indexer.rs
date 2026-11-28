@@ -429,7 +429,8 @@ mod tests {
             write_drive_policy(vec![]);
             let cancelled = AtomicBool::new(false);
             let (sender, _) = mpsc::channel();
-            let db = ConstellationDb::open_path(root.join("index.sqlite")).unwrap();
+            let cache = tempfile::tempdir().unwrap();
+            let db = ConstellationDb::open_path(cache.path().join("index.sqlite")).unwrap();
             let (samples, _, _) = index_snapshot(&db, root, &cancelled, &sender).unwrap();
             assert_eq!(samples.len(), 1);
             assert_eq!(samples[0].file_path, hidden);
@@ -477,8 +478,16 @@ mod tests {
                 .unwrap()
                 .is_none()
             );
+            // An existing regular file cannot be scanned as a directory. While
+            // excluded it is skipped before that error; allowing it restores
+            // the directory-type error even with the daemon's managed roots.
+            assert!(
+                discover_audio_paths(&hidden, &cancelled, &sender, false)
+                    .unwrap()
+                    .is_empty()
+            );
             write_drive_policy(vec![]);
-            assert!(discover_audio_paths(&missing, &cancelled, &sender, false).is_err());
+            assert!(discover_audio_paths(&hidden, &cancelled, &sender, false).is_err());
             assert_eq!(
                 discover_audio_paths(root, &cancelled, &sender, false)
                     .unwrap()

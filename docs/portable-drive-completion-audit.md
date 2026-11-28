@@ -9543,3 +9543,48 @@ files, rather than treating creation of the conflict record as completion.
 Together with the 56-observation light run, this closes item 7.5. These desktop
 fixtures use owned directories and real FUSE; native filesystem and UDisks
 acceptance remain separate evidence. The ledger is **35 Complete / 12 Partial**.
+
+## Native daemon policy through three background consumers
+
+The file-manager policy fixture can now submit actual typed Rule requests to
+an owned drive-service process and wait for the retained operation to finish.
+It does not write the publisher's registry itself. The mode requires the
+owned-guest marker, a different boot ID and local /work state/socket/source
+paths. Initial readiness checks both publication existence and admission of the
+fixture root: an initial fail-closed publication is not usable readiness.
+Canonicalized temporary subdirectories are translated against the advertised
+source as well as the selected alias. Caches stay on local guest storage.
+
+`.fitness/evidence/nov28-native-published-consumers-admitted/report.json`
+records success, no timeout and QEMU exit zero. All **33** consumer/alias cases
+pass: 12 on FAT32, 12 on exFAT and nine on default NTFS3. Each includes actual
+index=false and index=true transitions through the daemon. Literal, symlink,
+bind and supported case aliases cover Shelf folder-summary suppression with
+explicit reads retained, cached image-sort hash admission and pending-result
+retirement, and audio discovery/persistent-observation/cache rejection and
+re-enabling. Default NTFS3's three unavailable case aliases are explicit skips,
+not passes. This uses native filesystems with an injected owned-directory drive
+inventory, not UDisks discovery.
+
+The earlier audio failure expected an error for an absent path after clearing
+the specific rule. Real managed-root policy conservatively excludes unknown
+candidate metadata, unlike the old empty-policy unit fixture. The probe now
+uses an existing regular file: exclusion skips access, and allowing it restores
+the expected directory-type error. Existing missing-path rejection remains
+covered. Image-sort fixture files now live below the selected native root;
+previously that test ignored it. The diagnostic rerun passed every image-sort
+alias; the earlier transient initial-admission failure remains retained, and
+readiness now checks actual admission rather than merely a decoded publication.
+
+All 26 host policy-filtered tests pass, with no failures or ignores. Scoped
+all-target strict Clippy, root formatting, shell syntax and whitespace checks
+pass. Architecture comparison against nov28-before-native-policy-consumers
+adds 146 NLOC and six functions, with unchanged average/max CCN, duplication
+percentage and cycle count. One new seven-line clone is the explicit owned-VM
+boot/marker guard also used privately in clip-drives; retaining this check
+avoids a new application dependency on the drive runtime or an unrelated core
+API solely for this test. Other reported modified-file clones are unchanged
+fixture/decoder fragments. A repeated diagnostic assertion was removed.
+
+Items 6.2/6.3 remain Partial: other consumers and remount transitions still need
+their own end-to-end evidence. The ledger remains 35 Complete / 12 Partial.

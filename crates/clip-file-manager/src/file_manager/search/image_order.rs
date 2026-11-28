@@ -344,8 +344,10 @@ mod tests {
         assert_eq!(parse("0000000000000000"), None);
     }
 
-    fn fixture() -> (tempfile::TempDir, Directory) {
-        let folder = tempfile::tempdir().unwrap();
+    fn fixture(parent: Option<&std::path::Path>) -> (tempfile::TempDir, Directory) {
+        let folder = parent
+            .map_or_else(tempfile::tempdir, tempfile::tempdir_in)
+            .unwrap();
         for name in [
             "reference.png",
             "near.png",
@@ -363,7 +365,7 @@ mod tests {
     }
     #[test]
     fn distance_orders_xor_bits_and_keeps_missing_last_in_both_directions() {
-        let (_folder, directory) = fixture();
+        let (_folder, directory) = fixture(None);
         let reference = directory
             .entries
             .iter()
@@ -424,7 +426,7 @@ mod tests {
     }
     #[test]
     fn raw_hash_order_is_unsigned_and_an_invalid_reference_keeps_the_prior_request() {
-        let (_folder, directory) = fixture();
+        let (_folder, directory) = fixture(None);
         let mut order = ImageOrder::default();
         order
             .begin(
@@ -456,8 +458,8 @@ mod tests {
     #[test]
     fn no_index_policy_hides_cached_hashes_and_retires_pending_results() {
         use crate::file_manager::tests::{with_drive_policy, write_drive_policy};
-        with_drive_policy(|_| {
-            let (_folder, directory) = fixture();
+        with_drive_policy(|root| {
+            let (_folder, directory) = fixture(Some(root));
             let entry = &directory.entries[0];
             let key = ImageOrder::key(entry);
             let cancel = AtomicBool::new(false);
@@ -465,7 +467,14 @@ mod tests {
                 active: true,
                 ..Default::default()
             };
-            assert_eq!(analyze(entry.clone(), Some(9), false, &cancel), Ok(Some(9)));
+            assert_eq!(
+                analyze(entry.clone(), Some(9), false, &cancel),
+                Ok(Some(9)),
+                "entry={:?} excluded_again={} policy={:?}",
+                entry.path,
+                index_excluded(&entry.path),
+                little_clip_core::drives::index_policy()
+            );
             order.values.insert(key.clone(), Ok(Some(9)));
             assert_eq!(order.value(entry), Some(9));
 
@@ -560,7 +569,7 @@ mod tests {
 
     #[test]
     fn refreshing_a_replaced_reference_invalidates_instead_of_switching_reference() {
-        let (_folder, mut directory) = fixture();
+        let (_folder, mut directory) = fixture(None);
         let reference = directory.entries[0].clone();
         let mut order = ImageOrder::default();
         order
