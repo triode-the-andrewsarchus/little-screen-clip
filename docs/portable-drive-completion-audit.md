@@ -52,7 +52,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Owned USB removal and return during an authorized image copy pass on FAT32/exFAT/NTFS3. Provider concurrency, other interruption boundaries and capability-failure matrices remain. |
 | 7.5 | Partial | Current dark/light runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs also cover offline export, catalog redaction and filesystem-UUID identity across restart. The egui drive menu explains known RAM limits and becomes usable when they clear. Private compositor resource and interrupted-recovery flows remain. |
 | 7.6 | Partial | Million-file, delta, sparse-active-backup, bounded guest memory and tmpfs byte/inode exhaustion, and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Simultaneous copy requests respect reservations across separate tmpfs filesystems and their bind aliases. Active-worker loss, other concurrent pressure cases and unacknowledged interrupted writes remain. |
-| 7.7 | Partial | Prior worktree passed workspace tests, format, clippy and documented architecture review; rerun affected and final gates after remaining changes. |
+| 7.7 | Partial | The rebased branch passes workspace formatting and all 4,051 enabled workspace tests with the packaged helpers and two test threads. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification is pending after the remaining feature work. |
 
 ## Descriptor-bound image cleanup checkpoint
 
@@ -6864,3 +6864,26 @@ client can observe that record. Alias discovery stays on the
 retained observer. The targeted fixture passed 24 consecutive runs
 with the fix. Results are in
 `/tmp/lsc-portable-policy-completion-reviewed-retry.log`.
+
+
+## Rebased workspace validation
+
+The clean workspace test run passed 4,051 tests across 50 test runs,
+with 211 explicitly ignored cases. It used the locked workspace
+dependencies, the packaged media and drive helpers, and two test
+threads. The GoAT relocation check also passed with its bundled
+companion in the isolated profile. See
+`/tmp/lsc-portable-workspace-reviewed-tests.log`. The final image
+sorting fixture rerun passed all six tests, and `cargo fmt --check`
+passed.
+
+Strict workspace Clippy reports two existing fixed-size chunking lints
+in core. Allowing that lint exposes existing studio lints in SVG
+comparison and PDF view controls. The targeted file-manager check
+reports existing diagnostics in geography, list and viewer code.
+Strict Clippy passes for all targets of `clip-drives` and `clip-search`
+with `--no-deps`. Logs are
+`/tmp/lsc-portable-workspace-strict-clippy.log`,
+`/tmp/lsc-portable-workspace-clippy-with-core-allowance.log`,
+`/tmp/lsc-portable-relevant-clippy-no-deps.log`, and
+`/tmp/lsc-portable-backend-clippy-no-deps.log`.
