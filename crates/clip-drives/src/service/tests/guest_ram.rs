@@ -4,6 +4,7 @@ use std::{io::Write, os::unix::fs::MetadataExt};
 
 const MIB: u64 = 1024 * 1024;
 mod configuration;
+mod helper_loss;
 
 fn config() -> DriveConfig {
     crate::require_disposable_guest();

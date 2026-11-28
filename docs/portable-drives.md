@@ -103,6 +103,14 @@ After resolving the source error, **Synchronize** resumes and verifies it before
 enabling browsing. Later edits continue through ordinary watch/catch-up processing;
 the copy is not an atomic frozen snapshot of a continuously changing drive.
 
+If the RAM filesystem helper stops unexpectedly, the daemon retains the backing
+image and withdraws browsing until recovery. Use **Save RAM copy elsewhere** to
+recover and export it even while the portable drive is absent. Previously open
+file handles belong to the stopped view and can report an error; reopen the
+recovered path before editing. A successful export does not mean portable-media
+writeback completed. When the drive returns, normal conflict comparison still
+runs before writeback.
+
 Unsynchronized contents remain temporary: rebooting or losing tmpfs loses RAM-only data. Tmpfs can use swap. Legacy directory sessions remain recoverable, but must be saved/discarded before admitting another bounded session.
 
 ## Backups
