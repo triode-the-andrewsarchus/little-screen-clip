@@ -732,6 +732,45 @@ mod tests {
     }
 
     #[test]
+    fn returning_from_a_short_folder_restores_list_offset_on_the_first_frame() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Engineering");
+        let rf = path.join("RF measurements");
+        let packets = path.join("Packet captures");
+        std::fs::create_dir_all(&rf).unwrap();
+        std::fs::create_dir_all(&packets).unwrap();
+        for index in 0..40 {
+            std::fs::create_dir(path.join(format!("folder-{index:02}"))).unwrap();
+        }
+        for child in [&rf, &packets] {
+            for index in 0..5 {
+                std::fs::create_dir(child.join(format!("child-{index}"))).unwrap();
+            }
+        }
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let read = |path: &std::path::Path| filesystem::read_directory(path, &cancel).unwrap();
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        manager.commit(read(&path), Navigation::New);
+        manager.location_mut().unwrap().scroll = 420.0;
+        let parent = list_frame(&mut manager, &ctx, vec![]);
+        let before = heading_position(&parent, "folder-05");
+        for child in [&rf, &packets] {
+            manager.commit(read(child), Navigation::New);
+            list_frame(&mut manager, &ctx, vec![]);
+            manager.commit(read(&path), Navigation::History(0));
+            for _ in 0..3 {
+                let restored = list_frame(&mut manager, &ctx, vec![]);
+                assert_eq!(heading_position(&restored, "folder-05"), before);
+                assert_eq!(manager.location().unwrap().scroll, 420.0);
+            }
+        }
+    }
+
+    #[test]
     fn brush_family_shows_and_sorts_library_counts() {
         use std::io::Write;
         use std::time::{Duration, Instant};

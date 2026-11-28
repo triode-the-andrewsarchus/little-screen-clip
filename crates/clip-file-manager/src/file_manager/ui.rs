@@ -892,14 +892,12 @@ impl FileManager {
     }
 
     fn list_scroll(&mut self, ui: &Ui, row_height: f32) -> egui::ScrollArea {
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt("file_manager_listing")
+        let salt = "file_manager_listing";
+        let scroll = egui::ScrollArea::vertical()
+            .id_salt(salt)
             .auto_shrink([false, false]);
-        if self.restore_scroll {
-            scroll = scroll
-                .vertical_scroll_offset(self.location().map_or(0.0, |location| location.scroll));
-            self.restore_scroll = false;
-        }
+        let current = self.location().map_or(0.0, |location| location.scroll);
+        let mut target = std::mem::take(&mut self.restore_scroll).then_some(current);
         if self.reveal_selection {
             if let Some(index) = self.visible.iter().position(|i| {
                 self.location()
@@ -914,7 +912,7 @@ impl FileManager {
                             || (entry.directory && selected.starts_with(&entry.path))
                     })
             }) {
-                scroll = scroll.vertical_scroll_offset({
+                let offset = {
                     let base = self
                         .list_offsets
                         .get(index)
@@ -954,14 +952,22 @@ impl FileManager {
                     // change inside it must not evict and reload visible strips.
                     // Oversized rows align their top instead of oscillating.
                     let lower = (bottom.min(top + height) - height - pinned).max(0.0);
-                    self.location()
-                        .map_or(0.0, |location| location.scroll)
-                        .clamp(lower, (top - pinned).max(lower))
-                });
+                    current.clamp(lower, (top - pinned).max(lower))
+                };
+                if offset != current {
+                    target = Some(offset);
+                }
             }
             self.reveal_selection = false;
         }
-        scroll
+        let Some(target) = target else { return scroll };
+        // The browser restores a measured offset. Retire velocity and animation
+        // from the previous contents before egui paints the new viewport.
+        // ScrollArea hashes its salt before resolving the ID inside the Ui.
+        let id = ui.make_persistent_id(egui::IdSalt::new(salt));
+        egui::scroll_area::State::default().store(ui.ctx(), id);
+        let height = self.list_offsets.last().copied().unwrap_or_default();
+        scroll.vertical_scroll_offset(target.clamp(0.0, (height - ui.available_height()).max(0.0)))
     }
 
     pub(super) fn list_anchor(&self) -> Option<(PathBuf, f32)> {
@@ -988,27 +994,44 @@ impl FileManager {
         };
         let offset = self.list_offsets[row]
             + within.min((self.list_offsets[row + 1] - self.list_offsets[row]).max(0.0));
-        if let Some(location) = self.location_mut() {
+        if let Some(location) = self.location_mut()
+            && location.scroll != offset
+        {
             location.scroll = offset;
+            self.restore_scroll = true;
         }
-        self.restore_scroll = true;
     }
     fn tree_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors) {
         ui.heading("Folders");
         ui.separator();
         let rows = self.tree.rows(self.show_hidden);
+        let salt = "file_manager_tree";
         let mut scroll = egui::ScrollArea::both()
             .min_scrolled_height(0.0)
-            .id_salt("file_manager_tree")
+            .id_salt(salt)
             .auto_shrink([false, false]);
         if self.tree.reveal
             && let Some(index) = rows
                 .iter()
                 .position(|row| Some(&row.path) == self.tree.selected.as_ref())
         {
-            scroll = scroll
-                .vertical_scroll_offset(index as f32 * (ROW_HEIGHT + ui.spacing().item_spacing.y));
             self.tree.reveal = false;
+            let id = ui.make_persistent_id(egui::IdSalt::new(salt));
+            let state = egui::scroll_area::State::load(ui.ctx(), id).unwrap_or_default();
+            let current = state.clamped_offset();
+            let spacing = ui.spacing().item_spacing.y;
+            let stride = ROW_HEIGHT + spacing;
+            let height = ui.available_height();
+            let top = index as f32 * stride;
+            let max = (rows.len() as f32 * stride - spacing - height).max(0.0);
+            let target = current
+                .y
+                .clamp((top + ROW_HEIGHT - height).max(0.0).min(top), top)
+                .min(max);
+            if target != state.unclamped_offset().y {
+                egui::scroll_area::State::default().store(ui.ctx(), id);
+                scroll = scroll.scroll_offset(vec2(current.x, target));
+            }
         }
         let mut action = None;
         let focus = ui.interact(ui.available_rect_before_wrap(), tree_id(), Sense::click());
@@ -2203,6 +2226,51 @@ pub(super) fn information_strip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_tree_reveal_does_not_scroll_an_already_visible_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let engineering = root.path().join("Engineering");
+        let child = engineering.join("RF measurements");
+        std::fs::create_dir_all(&child).unwrap();
+        let mut browser = FileManager::new(root.path().to_owned());
+        browser.tree = super::super::tree::FolderTree::new(root.path().to_owned());
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        browser
+            .tree
+            .branches
+            .entry(engineering.clone())
+            .or_default()
+            .directory =
+            Some(super::super::filesystem::read_directory(&engineering, &cancel).unwrap());
+        let colors = WorkbenchColors::from_palette(&AppPalette::default());
+        let ctx = egui::Context::default();
+        let mut draw = |path: &std::path::Path| {
+            browser.tree.reveal(path);
+            clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 400.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| browser.tree_ui(ui, colors))
+                    });
+                },
+            )
+            .shapes
+            .into_iter()
+            .find_map(|shape| match shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Engineering" => Some(text.pos.y),
+                _ => None,
+            })
+            .expect("Engineering stays visible")
+        };
+        let before = draw(&engineering);
+        assert_eq!(draw(&child), before);
+        assert_eq!(draw(&engineering), before);
+    }
 
     #[test]
     fn long_sort_labels_keep_fixed_bounds_in_narrow_cells() {
