@@ -69,8 +69,27 @@ fn require_open_capacity(fs: &CatalogFs) -> Result<()> {
     Ok(())
 }
 pub(super) fn mount(fs: CatalogFs, path: &Path, id: &str) -> Result<()> {
-    fuser::mount(Server::new(fs), path, &config(id))?;
-    Ok(())
+    let session = fuser::spawn_mount(Server::new(fs), path, &config(id))?;
+    let result = session
+        .guard
+        .join()
+        .unwrap_or_else(|_| Err(std::io::Error::other("Catalog request thread panicked")));
+    let status = match result {
+        Ok(()) => 0,
+        Err(error) => {
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "Catalog request loop failed: {error}"
+            );
+            1
+        }
+    };
+    // Only the disposable helper calls this entrypoint. Its daemon owns native
+    // teardown. Exit before BackgroundSession's remaining mount bookkeeping is
+    // dropped: fuser's pathname-based fallback could unmount a replacement.
+    // Joining above has already retired every request thread and catalog lease.
+    std::process::exit(status)
 }
 #[cfg(test)]
 pub(super) fn spawn(fs: CatalogFs, path: &Path, id: &str) -> Result<fuser::BackgroundSession> {

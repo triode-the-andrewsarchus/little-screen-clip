@@ -398,7 +398,10 @@ fn file_type(kind: &str) -> FileType {
         _ => FileType::RegularFile,
     }
 }
-/// Mounts an existing immutable catalog until it is unmounted by its owner.
+/// Runs an immutable catalog in its disposable helper until its owner unmounts it.
+///
+/// Call only from the catalog helper process. Once the request loop finishes,
+/// this exits the process without issuing a second pathname-based unmount.
 ///
 /// # Errors
 /// Returns missing-catalog, database, admission or FUSE mount failures.
