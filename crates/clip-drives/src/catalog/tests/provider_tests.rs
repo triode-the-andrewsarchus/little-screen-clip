@@ -169,6 +169,57 @@ fn replaced_backup_directory_cannot_supply_metadata_identical_contents() {
 }
 
 #[test]
+#[ignore = "requires /dev/fuse, fusermount3 and LITTLE_CLIP_DRIVE_MOUNT_HELPER"]
+fn real_fuse_provider_symlinks_are_refused_without_waiting_on_another_catalog() {
+    use little_clip_core::process::CommandRequest;
+    use std::io::Read;
+    use std::os::unix::fs::symlink;
+    use std::process::Stdio;
+
+    let fixture = fixture();
+    let catalog = fixture.capture(&DriveConfig::default()).unwrap();
+    let version = fixture.backup().unwrap();
+    let foreign_catalog = fixture.capture(&DriveConfig::default()).unwrap();
+    let server = CatalogProcess::start(&fixture, &catalog);
+    let mut foreign = CatalogProcess::start(&fixture, &foreign_catalog);
+    let path = server.mount.join("file.txt");
+    assert_eq!(fs::read(&path).unwrap(), b"catalog payload");
+
+    for replaced in [&version.path, version.path.parent().unwrap()] {
+        let retained = replaced.with_extension("retained");
+        fs::rename(replaced, &retained).unwrap();
+        symlink(&foreign.mount, replaced).unwrap();
+        // Keep the client owner outside the suspension so the foreign server
+        // resumes before a failed assertion's cleanup reaps the blocked client.
+        let mut client = None;
+        crate::test_child::suspended(&mut foreign.child, || {
+            let child = CommandRequest::new("cat")
+                .arg(&path)
+                .die_with_parent()
+                .build_command()
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let client = client.insert(crate::test_child::Owned(child));
+            assert!(!client.wait(Duration::from_secs(3)).success());
+            let mut error = String::new();
+            client
+                .0
+                .stderr
+                .take()
+                .unwrap()
+                .read_to_string(&mut error)
+                .unwrap();
+            assert!(error.contains("No medium found"), "{error}");
+            assert_eq!(fs::metadata(&path).unwrap().len(), 15);
+        });
+        fs::remove_file(replaced).unwrap();
+        fs::rename(retained, replaced).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"catalog payload");
+    }
+}
+
+#[test]
 #[ignore = "requires the disposable guest, /dev/fuse and the selected current mount helper"]
 fn guest_nested_catalog_mounts_are_rejected_before_payload_open() {
     use crate::sync_edge_tests::native_fs::GuestMount;
@@ -216,6 +267,19 @@ fn guest_nested_catalog_mounts_are_rejected_before_payload_open() {
     // The same file bound into a real backup would make the single-threaded
     // server recursively open itself without the lookup-time mount boundary.
     let version = fixture.backup().unwrap();
+    let alias = GuestMount::attach(&server.mount, &version.path);
+    let view = filesystem(&fixture.state.path, catalog);
+    let (_, entry) = view.lookup_path(Path::new("file.txt")).unwrap().unwrap();
+    let error = view
+        .resolve(&entry)
+        .err()
+        .expect("Catalog is not a provider root");
+    assert!(
+        error.to_string().contains("contents unavailable"),
+        "{error}"
+    );
+    drop(alias);
+    drop(view);
     let copied = version.path.join("file.txt");
     let manifest = version.manifest.as_ref().unwrap();
     let retained_manifest = fs::read(manifest).unwrap();

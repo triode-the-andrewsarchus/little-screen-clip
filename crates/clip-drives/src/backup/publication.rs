@@ -182,13 +182,24 @@ pub(crate) fn read_manifest<T>(
     timeout: Duration,
     read: impl FnOnce(&Store) -> Result<T>,
 ) -> Result<T> {
+    read_manifest_with_parent(backup, path, cancel, bytes, timeout, Root::open, read)
+}
+
+pub(crate) fn read_manifest_with_parent<T>(
+    backup: &Backup,
+    path: &Path,
+    cancel: &AtomicBool,
+    bytes: &mut u64,
+    timeout: Duration,
+    open_parent: impl FnOnce(&Path) -> Result<Root>,
+    read: impl FnOnce(&Store) -> Result<T>,
+) -> Result<T> {
     cancelled(cancel)?;
     if timeout.is_zero() {
         return Err("Backup manifest read timed out before admission".into());
     }
-    // A manifest may be used by a single-threaded catalog server. Refuse leaf
-    // mount crossings before opening a foreign FUSE inode, including our own.
-    let parent = Root::open(path.parent().ok_or("Missing manifest parent")?)?;
+    // Refuse leaf mount crossings before opening a foreign FUSE inode.
+    let parent = open_parent(path.parent().ok_or("Missing manifest parent")?)?;
     let file = parent.input(Path::new(path.file_name().ok_or("Missing manifest name")?))?;
     let (source, manifest) = verified_manifest(backup, &file, cancel, bytes, timeout)?;
     let result = read(&manifest)?;

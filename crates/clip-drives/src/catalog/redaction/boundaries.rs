@@ -28,16 +28,9 @@ pub(crate) fn record_source(db: &Store, root: &Root) -> Result<()> {
 
 impl Source {
     fn open(&self) -> Result<Root> {
-        use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
         // Do not let a replaced ancestor redirect this observation through a
         // symlink. The retained pin is checked before generic Root construction.
-        let pin = File::from(openat2(
-            CWD,
-            &self.path,
-            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::NO_SYMLINKS,
-        )?);
+        let pin = crate::root::pin_recorded_directory(&self.path)?;
         self.lifetime.validate(&pin)?;
         let root = Root::open(&crate::root::anchor(&pin))?;
         if root.path != self.path {

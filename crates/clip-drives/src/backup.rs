@@ -61,7 +61,9 @@ pub(crate) fn recover_record(
         _ => Err("Unknown backup maintenance record".into()),
     }
 }
-pub(crate) use publication::{completed_manifest, current as current_version, read_manifest};
+pub(crate) use publication::{
+    completed_manifest, current as current_version, read_manifest, read_manifest_with_parent,
+};
 pub(crate) use retention::{provider_lease, prune};
 
 pub(crate) use crate::DriveBackup as Backup;

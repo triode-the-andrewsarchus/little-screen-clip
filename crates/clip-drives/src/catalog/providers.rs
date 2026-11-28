@@ -136,38 +136,13 @@ impl ProviderResolver {
     }
     pub(super) fn resolve(&self, entry: &Entry) -> Result<OpenFile> {
         let providers = self.provider_candidates()?;
-        let catalog_mounts = crate::mounts::inventory()?
-            .into_iter()
-            .filter(|mount| {
-                mount
-                    .source
-                    .as_os_str()
-                    .as_bytes()
-                    .starts_with(b"little-clip-catalog:")
-            })
-            .map(|mount| mount.target)
-            .collect::<Vec<_>>();
-        let managed_mounts = self.state.join("mounts");
-        let recursive = |path: &Path| {
-            path.starts_with(&managed_mounts)
-                || catalog_mounts.iter().any(|mount| path.starts_with(mount))
-        };
-        let admit = |path: &Path| {
-            // Reject our own FUSE paths before opening even their directory metadata.
-            if recursive(path) {
-                return None;
-            }
-            let root = Root::open(path).ok()?;
-            if recursive(&root.path) {
-                return None;
-            }
-            Some(root)
-        };
-        let original_entry = self.original_entry(entry, &providers, admit);
+        let original_entry = self.original_entry(entry, &providers);
         let mut image_entry = None;
         let mut stale = false;
         for (path, identity) in &providers {
-            let Some(root) = admit(path) else { continue };
+            let Ok(root) = self.open_root(path) else {
+                continue;
+            };
             let expected = if matches!(identity, ProviderIdentity::Original) {
                 original_entry.as_ref().unwrap_or(entry)
             } else {
@@ -175,7 +150,7 @@ impl ProviderResolver {
             };
             match identity.open(root, self, expected, || {
                 image_entry
-                    .get_or_insert_with(|| self.image_entry(entry, &providers, admit))
+                    .get_or_insert_with(|| self.image_entry(entry, &providers))
                     .clone()
             }) {
                 Ok(Some(open)) => return Ok(open),
@@ -189,6 +164,39 @@ impl ProviderResolver {
             "File contents unavailable: insert the drive or make a matching backup available"
         }
         .into())
+    }
+
+    fn open_root(&self, path: &Path) -> Result<Root> {
+        use little_clip_core::catalog_metadata::CATALOG_FS_SUBTYPE;
+        let managed_mounts = self.state.join("mounts");
+        let subtype = format!("fuse.{CATALOG_FS_SUBTYPE}");
+        let catalog_mounts = crate::mounts::inventory()?
+            .into_iter()
+            .filter(|mount| {
+                mount.filesystem == subtype
+                    || mount
+                        .source
+                        .as_os_str()
+                        .as_bytes()
+                        .starts_with(b"little-clip-catalog:")
+            })
+            .map(|mount| mount.target)
+            .collect::<Vec<_>>();
+        let recursive = |path: &Path| {
+            path.starts_with(&managed_mounts)
+                || catalog_mounts.iter().any(|mount| path.starts_with(mount))
+        };
+        // Discovery and publication record actual directories. A substituted
+        // symlink must not trigger directory metadata I/O in a catalog server.
+        if recursive(path) {
+            return Err("Catalog mounts cannot provide catalog contents".into());
+        }
+        let pin = crate::root::pin_recorded_directory(path)?;
+        let anchor = crate::root::anchor(&pin);
+        if recursive(&std::fs::read_link(&anchor)?) {
+            return Err("Catalog mounts cannot provide catalog contents".into());
+        }
+        Root::open(&anchor)
     }
 
     fn exfat_rounding(&self, file: &File, entry: &Entry) -> Result<bool> {
@@ -211,7 +219,6 @@ impl ProviderResolver {
         &self,
         entry: &Entry,
         providers: &[(PathBuf, ProviderIdentity)],
-        admit: impl Fn(&Path) -> Option<Root>,
     ) -> Option<Entry> {
         let limits = self
             .catalog
@@ -226,8 +233,7 @@ impl ProviderResolver {
                 break;
             }
             if let ProviderIdentity::Files(version) = owner
-                && let Some(proven) =
-                    self.image_manifest_entry(version, entry, &admit, &mut bytes, remaining)
+                && let Ok(proven) = self.manifest_entry(version, entry, &mut bytes, remaining)
             {
                 return Some(proven);
             }
@@ -235,30 +241,10 @@ impl ProviderResolver {
         None
     }
 
-    fn image_manifest_entry(
-        &self,
-        version: &Backup,
-        entry: &Entry,
-        admit: &impl Fn(&Path) -> Option<Root>,
-        bytes: &mut u64,
-        timeout: Duration,
-    ) -> Option<Entry> {
-        let manifest = backup::completed_manifest(version)?;
-        let parent = admit(manifest.parent()?)?;
-        let pin = parent.directory(Path::new(""), false).ok()?;
-        let path = crate::root::anchor(&pin).join(manifest.file_name()?);
-        let proven = self
-            .manifest_entry(version, entry, &path, bytes, timeout)
-            .ok()?;
-        parent.validate().ok()?;
-        Some(proven)
-    }
-
     pub(super) fn original_entry(
         &self,
         entry: &Entry,
         providers: &[(PathBuf, ProviderIdentity)],
-        admit: impl Fn(&Path) -> Option<Root>,
     ) -> Option<Entry> {
         if entry.hash.is_some()
             || !providers
@@ -271,7 +257,7 @@ impl ProviderResolver {
         // file providers. Coarse source metadata can hide a same-size rewrite.
         providers.iter().find_map(|(path, owner)| match owner {
             ProviderIdentity::Files(version) => {
-                let root = admit(path)?;
+                let root = self.open_root(path).ok()?;
                 let expected = self.backup_entry(version, entry).ok()?;
                 root.validate().ok()?;
                 Some(expected)
@@ -303,25 +289,26 @@ impl ProviderResolver {
     }
 
     fn backup_entry(&self, version: &Backup, entry: &Entry) -> Result<Entry> {
-        let path = backup::completed_manifest(version).ok_or("Backup manifest is unavailable")?;
         let mut bytes = u64::MAX;
-        self.manifest_entry(version, entry, path, &mut bytes, Duration::MAX)
+        self.manifest_entry(version, entry, &mut bytes, Duration::MAX)
     }
 
     fn manifest_entry(
         &self,
         version: &Backup,
         entry: &Entry,
-        path: &Path,
         bytes: &mut u64,
         timeout: Duration,
     ) -> Result<Entry> {
-        backup::read_manifest(
+        let manifest =
+            backup::completed_manifest(version).ok_or("Backup manifest is unavailable")?;
+        backup::read_manifest_with_parent(
             version,
-            path,
+            manifest,
             &AtomicBool::new(false),
             bytes,
             timeout,
+            |path| self.open_root(path),
             |manifest| {
                 self.verify_manifest_source(manifest)?;
                 let saved = scan::entry(manifest, &format!("backup:{}", version.id), &entry.path)?

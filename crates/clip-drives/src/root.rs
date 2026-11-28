@@ -82,6 +82,17 @@ impl Scope {
 pub(crate) fn anchor(file: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
+/// Pin a recorded ordinary directory spelling without following substitutions.
+pub(crate) fn pin_recorded_directory(path: &Path) -> std::io::Result<File> {
+    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+    Ok(File::from(openat2(
+        CWD,
+        path,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?))
+}
 impl Root {
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_with_read_only(path, false)
