@@ -27,7 +27,7 @@ pub(super) struct Temporary<'a> {
     pub file: File,
     path: tempfile::TempPath,
     journal: Option<&'a mut dyn CopyStage>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     gate: Box<dyn FnMut(u64)>,
 }
 impl<'a> Temporary<'a> {
@@ -42,13 +42,13 @@ impl<'a> Temporary<'a> {
             None => tempfile::NamedTempFile::new_in(anchor(parent))?,
         };
         let (file, path) = file.into_parts();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let gate = Box::new(copy_gate::progress(_root, _target, &file)?);
         Ok(Self {
             file,
             path,
             journal,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             gate,
         })
     }
@@ -83,7 +83,7 @@ impl<'a> Temporary<'a> {
                         .progress(file, bytes)
                         .map_err(|error| error.to_string())?;
                 }
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 (self.gate)(bytes);
                 Ok(())
             },

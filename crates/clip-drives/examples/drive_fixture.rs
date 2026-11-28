@@ -1,15 +1,22 @@
 //! Explicit test-support IPC host; never inspects or mutates real block devices.
+use clip_drives::{DriveReply, DriveRequest, Service};
 use little_clip_core::ipc::{IpcRequest, IpcResponse};
 use std::{
+    error::Error,
     io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
+    sync::{Arc, Mutex},
     time::Duration,
 };
+
+type ReleaseBackup = Box<dyn FnOnce() -> clip_drives::Result<()> + Send>;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let service = start_fixture()?;
+    let (service, release_backup) = start_fixture()?;
+    let release_backup = Arc::new(Mutex::new(release_backup));
     let socket = little_clip_core::ipc::socket_path();
     let listener = tokio::net::UnixListener::bind(&socket)?;
     let jobs = little_clip_core::BackgroundJobs::new(4, 16);
@@ -25,6 +32,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let stream = stream.into_std()?;
         stream.set_nonblocking(false)?;
         let service = service.clone();
+        let release_backup = release_backup.clone();
         jobs.submit(Duration::MAX, move || {
             let result = (|| -> Result<(), Box<dyn std::error::Error>> {
                 stream.set_read_timeout(Some(Duration::from_secs(3)))?;
@@ -36,14 +44,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if bytes.len() > 1024 * 1024 {
                     return Err("Request too large".into());
                 }
-                let result = match serde_json::from_slice::<IpcRequest>(&bytes) {
-                    Ok(IpcRequest::Drives(request)) => service.request(request),
-                    Ok(IpcRequest::SubmitDrive {
-                        request_id,
-                        request,
-                    }) => service.submit(request_id, request),
-                    _ => Err("Owned drive fixture serves only drive requests".into()),
-                };
+                let result = serde_json::from_slice(&bytes)
+                    .map_err(clip_drives::Error::from)
+                    .and_then(|request| handle_request(&service, request, &release_backup));
                 let reply = match result {
                     Ok(reply) => IpcResponse::Drives(reply),
                     Err(error) => IpcResponse::Error {
@@ -60,23 +63,60 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     drop(listener);
+    drop(
+        release_backup
+            .lock()
+            .map_err(|_| "Backup fixture gate unavailable")?
+            .take(),
+    );
     tokio::task::spawn_blocking(move || service.shutdown()).await??;
     Ok(())
 }
 
-fn start_fixture() -> Result<clip_drives::Service, Box<dyn std::error::Error>> {
-    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let filesystem_identity = args
-        .get(2)
-        .is_some_and(|value| value == "--filesystem-identity");
-    if args.len() != 2 && !(args.len() == 3 && filesystem_identity) {
-        return Err(
-            "Usage: drive_fixture STATE_DIRECTORY SOURCE_DIRECTORY [--filesystem-identity]".into(),
-        );
+fn handle_request(
+    service: &Service,
+    request: IpcRequest,
+    release_backup: &Mutex<Option<ReleaseBackup>>,
+) -> clip_drives::Result<DriveReply> {
+    match request {
+        IpcRequest::Drives(request @ DriveRequest::Cancel { .. }) => {
+            let reply = service.request(request)?;
+            let release = release_backup
+                .lock()
+                .map_err(|_| "Backup fixture gate unavailable")?
+                .take();
+            if let Some(release) = release {
+                release()?;
+                eprintln!("Backup fixture released its held write after cancellation");
+            }
+            Ok(reply)
+        }
+        IpcRequest::Drives(request) => service.request(request),
+        IpcRequest::SubmitDrive {
+            request_id,
+            request,
+        } => service.submit(request_id, request),
+        _ => Err("Owned drive fixture serves only drive requests".into()),
     }
+}
+
+fn start_fixture() -> Result<(Service, Option<ReleaseBackup>), Box<dyn Error>> {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let (filesystem_identity, release_backup): (bool, Option<ReleaseBackup>) = match args.as_slice() {
+        [_, _] => (false, None),
+        [_, _, flag] if flag == "--filesystem-identity" => (true, None),
+        [_, _, flag, bucket, target] if flag == "--hold-backup" => (
+            false,
+            Some(Box::new(clip_drives::hold_fixture_backup(
+                bucket.as_ref(),
+                target.as_ref(),
+            )?)),
+        ),
+        _ => return Err("Usage: drive_fixture STATE_DIRECTORY SOURCE_DIRECTORY [--filesystem-identity | --hold-backup BUCKET FILE]".into()),
+    };
     let state = PathBuf::from(&args[0]);
     let source = PathBuf::from(&args[1]);
-    Ok(clip_drives::Service::start_fixture_with_part_uuid(
+    let service = Service::start_fixture_with_part_uuid(
         clip_drives::DriveConfig {
             sync_interval_seconds: 1,
             ram_min_available: 0,
@@ -85,5 +125,6 @@ fn start_fixture() -> Result<clip_drives::Service, Box<dyn std::error::Error>> {
         state,
         source,
         (!filesystem_identity).then(|| "portable-test".into()),
-    )?)
+    )?;
+    Ok((service, release_backup))
 }

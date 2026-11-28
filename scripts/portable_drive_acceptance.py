@@ -312,6 +312,87 @@ def exercise_backup_review(session, root):
     assert not status(session.env)['catalogs']
 
 
+def exercise_backup_progress(session, root):
+    env = session.env
+    session.observe('initial', ['Portable test drive', 'portable', 'local'])
+    initial = status(env)
+    config = initial['config'] | {'backup_directory': str(root / 'backups')}
+    completed(env, request(env, {'Configure': {'config': config}}))
+    dismiss_completion_notice(session, 'backup-configured', 'Drive configuration reloaded')
+    backup_request = {'Backup': {
+        'drive': initial['drives'][0]['id'], 'kind': 'Files', 'restore_mounted': False,
+    }}
+    completed(env, request(env, backup_request))
+    dismiss_completion_notice(session, 'previous-backup', 'Back up files')
+    previous, = status(env)['backups']
+    previous_path = Path(previous['path'])
+    current = previous_path.parent / 'current-files.json'
+    original = (previous_path / 'readme.txt').read_bytes()
+    previous_jobs = {job['id'] for job in status(env)['operations']}
+    portable = root / 'portable'
+    updated = b'changed before cancelling the second backup\n'
+    (portable / 'readme.txt').write_bytes(updated)
+    (portable / 'z-hold.txt').write_bytes(b'staged file awaiting cancellation\n')
+    confirmed_bytes = len(updated) + (portable / 'many/hidden.txt').stat().st_size
+
+    drive_menu(session, 'held-backup-menu')
+    click_word(session, 'held-backup-menu', 'Back', tree=True)
+    session.observe('held-backup-actions', ['As files', 'As partition image'], preserve_pointer=True)
+    click_word(session, 'held-backup-actions', 'As')
+    session.observe('held-backup-review', ['Review partition backup', 'Start backup'])
+    click_word(session, 'held-backup-review', 'Start')
+    active = {}
+
+    def confirm_progress():
+        for job in status(env)['operations']:
+            stage = job.get('backup_staging') or {}
+            if (job['id'] not in previous_jobs and job['title'] == 'Back up files'
+                    and job['finished'] is None and stage.get('confirmed_files_and_links') == 2):
+                active.update(job)
+                return True
+        return False
+
+    wait_for(confirm_progress, 'two confirmed writes before the held backup file')
+    stage = active['backup_staging']
+    assert stage['inventory_complete'] and stage['bytes_written'] == confirmed_bytes, active
+    assert json.loads(current.read_text())['id'] == previous['id']
+    assert (Path(stage['path']) / 'readme.txt').read_bytes() == updated
+
+    jobs = 'held-backup-jobs-ready'
+    session.observe(jobs, ['Mounts'])
+    x, y = session.word(jobs, 'Mounts', tree=True)
+    label = caption(session, jobs, (x + 90, y - 8, x + 138, y + 9))
+    assert label == 'jobs', (jobs, label)
+    session.click(x + 113, y)
+    confirmed = ['2 files and links confirmed', f'{confirmed_bytes} bytes written']
+    session.observe('held-backup-progress', [
+        'Back up files', 'Source inventory', f"{stage['inventory_entries']} entries",
+        'File backup staged at', *confirmed, 'Cancel remaining work',
+    ])
+    click_word(session, 'held-backup-progress', 'Cancel')
+    result = completed(env, {'Accepted': active['id']}, 'cancelled')
+    wait_for(lambda: 'released its held write after cancellation'
+             in (session.output / 'drive-fixture.log').read_text(), 'cancellation released the held write')
+    assert result['backup_staging'] == stage, result
+    assert not result.get('backup_publication'), result
+    assert [item['id'] for item in status(env)['backups']] == [previous['id']]
+    assert json.loads(current.read_text())['id'] == previous['id']
+    assert (previous_path / 'readme.txt').read_bytes() == original
+    assert (Path(stage['path']) / 'readme.txt').read_bytes() == updated
+    assert not (Path(stage['path']) / 'z-hold.txt').exists(), 'cancelled file installed in staging'
+    session.observe('held-backup-cancelled', ['Back up files', 'cancelled', 'Finished', *confirmed])
+    session.key('Escape')
+
+    retry = completed(env, request(env, backup_request))
+    version = retry['backup_publication']
+    assert version['id'] != previous['id']
+    assert json.loads(current.read_text())['id'] == version['id']
+    assert (Path(version['path']) / 'readme.txt').read_bytes() == updated
+    assert (Path(version['path']) / 'z-hold.txt').read_bytes() == (portable / 'z-hold.txt').read_bytes()
+    assert (previous_path / 'readme.txt').read_bytes() == original
+    session.observe('held-backup-retried', ['Back up files'])
+
+
 def exercise_ram_admission(session, root):
     env = session.env
     session.observe('initial', ['Portable test drive', 'portable', 'local'])
@@ -944,6 +1025,8 @@ def main():
     scenarios = {
         'backup-review-only': (exercise_backup_review,
             'Backup review: lazy selection, cancellation, file backup publication and image review'),
+        'backup-progress-only': (exercise_backup_progress,
+            'Live file-backup progress, cancellation with retained staging, and verified retry'),
         'fallback-identity-only': (lambda session, root: exercise_fallback_identity(session, root, fixture['restart']),
             'Filesystem UUID fallback disclosure, explicit pairing, lazy backup, exact backup browsing and persistent restart identity'),
         'catalog-boundary-only': (exercise_catalog_boundary,
@@ -995,6 +1078,14 @@ def main():
             listener.bind(str(root / 'portable/socket'))
         (root / 'portable/root-link').symlink_to('.')
     (root / 'local/local-only.txt').write_text('Union merge keeps this file.\n')
+    fixture_args = []
+    if args.scenario == 'fallback-identity-only':
+        fixture_args = ['--filesystem-identity']
+    elif args.scenario == 'backup-progress-only':
+        bucket = root / 'backups/portable-test'
+        bucket.mkdir()
+        fixture_args = ['--hold-backup', str(bucket), 'z-hold.txt']
+
     def prepare(env, children):
         state = output / 'drive-state'
         env['LITTLE_CLIP_DRIVE_STATE_DIR'] = str(state)
@@ -1002,9 +1093,7 @@ def main():
         env['LITTLE_CLIP_DRIVE_MOUNT_HELPER'] = str(drive_build / 'clip-drive-mount')
         if indexed:
             link_installed_inference(Path(env['XDG_DATA_HOME']) / 'little-screen-clip/search/index.sqlite')
-        arguments = [str(drive_build / 'examples/drive_fixture'), str(state), str(root / 'portable')]
-        if args.scenario == 'fallback-identity-only':
-            arguments.append('--filesystem-identity')
+        arguments = [str(drive_build / 'examples/drive_fixture'), str(state), str(root / 'portable'), *fixture_args]
         fixture['process'] = children.start('drive-fixture', arguments, env=env, cwd=output, log_path=output / 'drive-fixture.log')
         def restart(*, abrupt=False):
             old = fixture['process']

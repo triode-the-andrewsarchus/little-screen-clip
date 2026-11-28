@@ -12,7 +12,7 @@ use std::{
     sync::atomic::AtomicBool,
 };
 pub(crate) mod catalog_paths;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod copy_gate;
 mod staging;
 use staging::Temporary;

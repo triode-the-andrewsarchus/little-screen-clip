@@ -1,4 +1,4 @@
-//! One-shot test interleavings at actual streamed staging writes; absent in binaries.
+//! One-shot interleavings for unit tests and the explicit desktop fixture.
 use super::*;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -8,7 +8,9 @@ static GATES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 #[derive(Clone, Copy)]
 enum Point {
     Write(u64),
+    #[cfg(test)]
     Quarantine,
+    #[cfg(test)]
     LinkStage,
 }
 
@@ -22,12 +24,14 @@ struct Entry {
 }
 
 enum Destination {
+    #[cfg(test)]
     Exact(Scope),
     BackupBucket(Scope),
 }
 impl Destination {
     fn matches(&self, scope: &Scope) -> bool {
         match self {
+            #[cfg(test)]
             Self::Exact(root) => root == scope,
             Self::BackupBucket(bucket) => {
                 scope.namespace == bucket.namespace
@@ -52,6 +56,7 @@ pub(crate) struct Gate {
     resume: Option<mpsc::Sender<()>>,
 }
 impl Gate {
+    #[cfg(test)]
     pub fn arm(root: &Root, target: &Path, after: u64) -> Self {
         Self::write(root, target, after, Destination::Exact(root.scope()))
     }
@@ -67,6 +72,7 @@ impl Gate {
         assert!(after > 0);
         Self::register(root, target, Point::Write(after), destination)
     }
+    #[cfg(test)]
     pub fn link_stage(root: &Root, target: &Path) -> Self {
         Self::register(
             root,
@@ -75,6 +81,7 @@ impl Gate {
             Destination::Exact(root.scope()),
         )
     }
+    #[cfg(test)]
     pub fn quarantine(root: &Root, target: &Path) -> Self {
         Self::register(
             root,
@@ -106,12 +113,46 @@ impl Gate {
             resume: Some(resume),
         }
     }
+    #[cfg(test)]
     pub fn wait(&self) -> std::result::Result<Checkpoint, mpsc::RecvTimeoutError> {
         self.entered.recv_timeout(Duration::from_secs(15))
     }
     pub fn release(&mut self) {
         self.resume.take();
     }
+}
+
+/// Holds one write to an owned file-backup stage until the fixture releases it.
+///
+/// The release callback checks that the staged write reached the checkpoint.
+/// Dropping the callback releases any held writer during fixture shutdown.
+///
+/// # Errors
+/// Returns an error for an invalid root or relative file, or if release was
+/// requested before the expected staged write was observed.
+#[cfg(feature = "test-support")]
+pub fn hold_fixture_backup(
+    bucket: &Path,
+    target: &Path,
+) -> Result<impl FnOnce() -> Result<()> + Send + use<>> {
+    let bucket = Root::open(bucket)?;
+    bucket.validate()?;
+    if !valid_relative(target) || target.as_os_str().is_empty() {
+        return Err("Expected a relative backup fixture file".into());
+    }
+    let mut gate = Gate::backup_stage(&bucket, target, 1);
+    let bucket_path = bucket.path;
+    Ok(move || {
+        let checkpoint = gate.entered.try_recv().map_err(|error| error.to_string())?;
+        if !checkpoint.path.starts_with(&bucket_path)
+            || checkpoint.written == 0
+            || checkpoint.file.metadata()?.len() < checkpoint.written
+        {
+            return Err("Backup fixture did not hold a staged payload write".into());
+        }
+        gate.release();
+        Ok(())
+    })
 }
 impl Drop for Gate {
     fn drop(&mut self) {
@@ -133,9 +174,12 @@ pub(crate) fn progress(root: &Root, target: &Path, file: &File) -> Result<impl F
     let entry = take(root, target, |point| matches!(point, Point::Write(_)));
     let mut pending = entry
         .map(|entry| -> Result<_> {
+            #[cfg(test)]
             let Point::Write(after) = entry.point else {
                 return Err("Unexpected copy gate boundary".into());
             };
+            #[cfg(not(test))]
+            let Point::Write(after) = entry.point;
             Ok(Pending {
                 entry,
                 after,
@@ -182,6 +226,7 @@ fn pause(entry: Entry, file: File, path: PathBuf, written: u64) {
     let _ = entry.resume.recv_timeout(Duration::from_secs(20));
 }
 /// Flush the renamed file and its filesystem before requesting USB removal.
+#[cfg(test)]
 pub(super) fn quarantined(root: &Root, target: &Path, parent: &File, path: &Path) -> Result<()> {
     let Some(entry) = take(root, target, |point| matches!(point, Point::Quarantine)) else {
         return Ok(());
@@ -196,6 +241,7 @@ pub(super) fn quarantined(root: &Root, target: &Path, parent: &File, path: &Path
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn link_staged(root: &Root, target: &Path, path: &Path) -> Result<()> {
     let Some(entry) = take(root, target, |point| matches!(point, Point::LinkStage)) else {
         return Ok(());

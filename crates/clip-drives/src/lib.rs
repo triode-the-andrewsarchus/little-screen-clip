@@ -18,6 +18,8 @@ mod watch;
 pub use catalog::mount_catalog;
 pub use discovery::discover;
 pub use little_clip_core::drives::*;
+#[cfg(feature = "test-support")]
+pub use root::copy_gate::hold_fixture_backup;
 pub use service::Service;
 
 #[derive(Debug, thiserror::Error)]
