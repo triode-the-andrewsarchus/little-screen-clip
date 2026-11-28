@@ -311,6 +311,60 @@ def exercise_backup_review(session, root):
     assert not status(session.env)['catalogs']
 
 
+def exercise_ram_admission(session, root):
+    env = session.env
+    session.observe('initial', ['Portable test drive', 'portable', 'local'])
+    initial = status(env)
+    config = initial['config']
+    capacity = initial['drives'][0]['drive_capacity']
+    assert 0 < capacity < config['ram_capacity_limit']
+
+    def reconfigure(label, **values):
+        completed(env, request(env, {'Configure': {'config': config | values}}))
+        # The configuration notice changes the height of the Mounts area.
+        notice = label + '-settings'
+        session.observe(notice, ['Drive configuration reloaded', 'Dismiss'])
+        click_word(session, notice, 'Dismiss')
+
+    def check_disabled(label, reason):
+        drive_menu(session, label + '-menu')
+        action = label + '-action'
+        session.observe(action, ['Copy to RAM'], preserve_pointer=True)
+        x, y = session.word(action, 'RAM', tree=True)
+        with session.hover(x + 5, y):
+            session.observe(label + '-reason', [reason], preserve_pointer=True)
+        session.click(x + 5, y)
+        session.observe(label + '-disabled', ['Copy to RAM'], preserve_pointer=True)
+        current = status(env)
+        assert not current['ram'], current['ram']
+        assert not any(op['title'] == 'Copy to RAM' for op in current['operations'])
+        session.click(1050, 210)
+
+    reconfigure('ram-capacity-boundary', ram_capacity_limit=capacity)
+    check_disabled('ram-capacity-boundary', 'exceeds the RAM-copy capacity limit')
+
+    reconfigure('ram-memory-limit', ram_capacity_limit=capacity + 1, ram_min_available=1 << 50)
+    wait_for(lambda: 'Insufficient available RAM' in (status(env)['ram_unavailable'] or ''),
+             'applied low-memory admission')
+    check_disabled('ram-memory-limit', 'Insufficient available RAM')
+
+    reconfigure('ram-reenabled', ram_capacity_limit=capacity + 1)
+    wait_for(lambda: status(env)['ram_unavailable'] is None, 'restored RAM admission')
+    try:
+        drive_menu(session, 'ram-reenabled')
+        session.observe('ram-reenabled-action', ['Copy to RAM'])
+        click_word(session, 'ram-reenabled-action', 'RAM', tree=True)
+        wait_for(lambda: any(item['ready'] for item in status(env)['ram']), 'eligible RAM copy')
+        ram = status(env)['ram'][0]
+        assert (Path(ram['path']) / 'readme.txt').read_bytes() == (
+            root / 'portable/readme.txt'
+        ).read_bytes()
+        session.observe('ram-capacity-copy-complete', ['Copy to RAM'])
+    finally:
+        for ram in status(env)['ram']:
+            completed(env, request(env, {'DiscardRam': {'session': ram['id'], 'confirmed': True}}))
+
+
 def exercise_ram_pending(session, root):
     env = session.env
     portable = root / 'portable'
@@ -883,6 +937,8 @@ def main():
             'Catalog reader retention, redaction dates, offline alias errors and explicit whole-drive cleanup'),
         'policy-editor-only': (exercise_policy_editor,
             'Whole-drive and folder policy lookup beyond status pagination without resetting saved flags'),
+        'ram-admission-only': (exercise_ram_admission,
+            'Disabled RAM-copy explanations at the capacity and memory limits, followed by a successful eligible copy'),
         'ram-pending-only': (exercise_ram_pending,
             'RAM pending changes and confirmed drive sync across removal, export and reconnect'),
         'catalog-limits-only': (exercise_catalog_limits,
@@ -896,6 +952,8 @@ def main():
     }
 
     def configure(parser):
+        parser.add_argument('--drive-build-dir', type=Path, default=repository / 'target/debug',
+                            help='Build directory containing clip-drive-mount and examples/drive_fixture')
         group = parser.add_mutually_exclusive_group()
         for name in scenarios:
             group.add_argument('--' + name, dest='scenario', action='store_const', const=name)
@@ -919,10 +977,11 @@ def main():
     def prepare(env, children):
         state = output / 'drive-state'
         env['LITTLE_CLIP_DRIVE_STATE_DIR'] = str(state)
-        env['LITTLE_CLIP_DRIVE_MOUNT_HELPER'] = str(repository / 'target/debug/clip-drive-mount')
+        drive_build = args.drive_build_dir.resolve()
+        env['LITTLE_CLIP_DRIVE_MOUNT_HELPER'] = str(drive_build / 'clip-drive-mount')
         if indexed:
             link_installed_inference(Path(env['XDG_DATA_HOME']) / 'little-screen-clip/search/index.sqlite')
-        arguments = [str(repository / 'target/debug/examples/drive_fixture'), str(state), str(root / 'portable')]
+        arguments = [str(drive_build / 'examples/drive_fixture'), str(state), str(root / 'portable')]
         if args.scenario == 'fallback-identity-only':
             arguments.append('--filesystem-identity')
         fixture['process'] = children.start('drive-fixture', arguments, env=env, cwd=output, log_path=output / 'drive-fixture.log')

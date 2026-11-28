@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Exercise inline text strips on the private Weston/Niri desktop only."""
-from contextlib import contextmanager
 from itertools import groupby
 from pathlib import Path
 import subprocess
@@ -50,20 +49,9 @@ def first_strip(path):
         return min(x for x, _ in points), max(x for x, _ in points), band[len(band) // 2][0]
 
 
-@contextmanager
-def hover(session, x, y):
-    process = subprocess.Popen([str(session.pointer), "move", "1280", "800", str(x), str(y)],
-                               env=session.env, stdout=subprocess.DEVNULL)
-    try:
-        yield
-    finally:
-        process.terminate()
-        process.wait(timeout=3)
-
-
 def hover_observation(session, name, x, y, expected, forbidden=(), rendered=None):
     path = session.output / f"{name}.png"
-    with hover(session, x, y):
+    with session.hover(x, y):
         text = None
         def ready():
             nonlocal text
