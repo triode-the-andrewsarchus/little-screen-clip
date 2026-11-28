@@ -707,6 +707,9 @@ whole hierarchy into memory or hash source payloads during catalog capture.
 Manifest names use guarded parent-relative opens, rejecting leaf bind mounts
 before opening a foreign FUSE file. The file-backup manifest location and bounded
 entry lookup are shared with catalog fingerprint enrichment.
+Provider directories and manifest parents use their recorded ordinary paths.
+Resolution refuses catalog bind mounts and symlink substitutions before opening
+directory metadata, then retains the admitted directory descriptor.
 A stale candidate can fall back to another matching backup, while an already open
 file keeps its chosen provider and reports stale data if that provider changes.
 Catalog listing and stat use the saved metadata while provider opens and reads
