@@ -177,12 +177,15 @@ registry can confirm the completed backup on restart. Partition jobs can show a
 published image or file backup alongside an interrupted remount. A prepared
 backup that completes during recovery adds its publication to the original job.
 
-During a file backup, Jobs shows the staging path and the number of confirmed
-files and links. Those counts survive a restart even when the destination is
-offline. A failed or interrupted collection can leave an incomplete staging
-tree at that path. The previous completed version remains current, and a retry
-creates a separate tree. The recorded counts describe completed work at
-collection time. Check that the destination is mounted before using the path.
+During a file backup, Jobs shows the source inventory count, staging path and
+confirmed files, links and bytes written. Those counts survive a restart even
+when the destination is offline. **Cancel remaining work** retains the confirmed
+files. If cancellation arrives while the current file is still being streamed,
+the collector stops before installing that file. A failed or interrupted
+collection can leave an incomplete staging tree. The previous completed version
+remains current, and a retry creates a separate tree. The recorded counts
+describe completed work at collection time. Check that the destination is
+mounted before using the path.
 
 File backups copy ordinary files, hierarchy, available modes and timestamps. A writable source is collected with per-file fingerprints and revision checks rather than an atomic source-filesystem snapshot. Changed files get up to three collection attempts; a file that keeps changing stops publication and leaves the previous backup current. The manifest records the installed revisions, collection times and retried paths, including raw Unix names. Files can represent different moments, and paths added after enumeration may require another backup. A partition image captures the entire selected partition, including unused sectors. Imaging flushes enrolled changes and unmounts the partition before requesting exclusive read access. A busy partition or declined authentication leaves an actionable failed job.
 

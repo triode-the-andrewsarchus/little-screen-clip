@@ -50,7 +50,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 7.2 | Partial | Daemon/reconnect/restart fixtures pass. Real filesystem event loss recovers union, conflicts, default restoration and later nested edits with no file-manager process. Same-path remounts with identical drive records and recovery from injected inventory read errors now trigger fresh automatic union on FAT32/exFAT/NTFS3, even without file notifications. Broader interruption state tests remain. |
 | 7.3 | Partial | Commit `6b876b69` supplies a disposable KVM guest. Real FAT32/exFAT/NTFS format/write/unmount/remount probes pass without host mount privileges or attached media; failed-command and timeout probes are rejected. Eight application tests per filesystem now pass: union/conflicts, deletion policy, versioned file backups/manifests/timestamps, catalog exclusion versus full backup/sync inclusion, case/name handling, and applicable NTFS-stream/FAT32-size checks. The filesystem matrix uses whole-volume loop files with filesystem-UUID fallback; partitioned-device image/flush lifecycles also pass on FAT32/exFAT/NTFS. Native RAM writeback additionally covers full and kernel-read-only sources on all three formats. The owned USB fixture also verifies actual mid-write transport removal/replug, native I/O failure, offline RAM/export/restart and staging recovery on all three kernel drivers. The 7.3.6 kernel ntfs driver also passes native writeback, sync, crash recovery, filename and catalog checks. Remaining mount-option and interruption cases remain. |
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Owned USB removal and return during an authorized image copy pass on FAT32/exFAT/NTFS3. Real FUSE checks also cover stalled-provider admission, metadata responsiveness, an independent provider read and completed requests after resumption. Other interruption boundaries and capability-failure matrices remain. |
-| 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs also verify catalog redaction, filesystem-UUID identity across restart, RAM-copy admission limits, and offline browsing, export and writeback after abrupt daemon restart. Live job progress and other interrupted UI flows remain. |
+| 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs verify catalog redaction, filesystem-UUID identity across restart, RAM-copy admission limits, offline browsing and writeback after abrupt daemon restart, and live file-backup progress and cancellation in Jobs followed by a verified retry. Live image-job progress and other interrupted UI flows remain. |
 | 7.6 | Partial | Million-file, delta, sparse-active-backup, bounded guest memory and tmpfs byte/inode exhaustion, and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Simultaneous copy requests respect reservations across separate tmpfs filesystems and their bind aliases. Active-worker loss, other concurrent pressure cases and unacknowledged interrupted writes remain. |
 | 7.7 | Partial | Workspace formatting passes. With the bundled video helper configured, all 4,044 workspace unit and integration tests passed across 36 targets and 231 were ignored. A separate run passed all 20 doctests. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification follows the remaining feature work. |
 
@@ -7610,3 +7610,36 @@ all-targets check and scoped Clippy passed with the existing geography
 lint allowance. Normalized architecture comparison retained all 4,482
 clone groups and 145 dependency cycles. Evidence is in
 `.fitness/evidence/nov28-ordinary-ram-repair/`.
+
+## Live file-backup progress, cancellation and retry
+
+The private fixture registered a real small active file backup through the
+review dialog, held the last file during its final write chunk and left the
+ordinary Files client connected to the drive service. The old build observed
+the cancellation and retained the previous completed version. It still
+installed the unverified last file inside the incomplete staging tree before
+cancellation stopped verification. The old Jobs row also displayed scan
+bytes alongside the confirmed bytes under a generic progress label.
+
+Commit `267917c8` checks cancellation after the payload stream returns and
+before preparing or installing the file. The focused backend regression
+holds that final chunk and checks that the last file is absent from staging
+and the prior backup remains unchanged. Commit `9e45e620` shows the source
+inventory separately from the confirmed file and byte counts in Jobs.
+
+The desktop acceptance in `a4dccb8a` confirms four inventoried entries and
+two confirmed files totaling 100 bytes in the running job. It clicks
+**Cancel remaining work**, verifies the retained receipts and prior current
+version, then checks that a new job publishes the updated files without
+changing the earlier backup. Dark and light runs each captured 13
+observations. Reports, screenshots and the pre-fix operation are under
+`.fitness/evidence/nov28-backup-progress/`.
+
+The native file-version and timestamp test passed with FAT32, exFAT and
+NTFS3 sources in the disposable guest. All 16 drive-related Files tests,
+workspace all-target compilation, formatting and scoped Clippy passed.
+The first serial backend run failed an image-control shutdown assertion.
+Four isolated invocations passed, and the full serial retry passed all 321
+enabled backend tests. Normalized architecture reports retain the same
+4,482 clone groups and 145 cycles. The per-file cancellation check adds
+one branch to the existing copy routine.
