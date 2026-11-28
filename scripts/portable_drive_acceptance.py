@@ -479,16 +479,68 @@ def exercise_image_progress(session, root):
     retry = completed(env, request(env, {'Backup': {
         'drive': drive['id'], 'kind': 'Image', 'restore_mounted': False,
     }}), timeout_seconds=60)
-    version = retry['backup_publication']
-    image = Path(version['path'])
-    assert image.parent == bucket and image.stat().st_size == capacity
-    current = json.loads(pointer.read_text())
-    assert current['id'] == version['id'] and current['path'] == str(image)
+    digest = verify_image_publication(retry, bucket, capacity)
     wait_for(lambda: status(env)['drives'][0]['mount'] is None, 'unmounted partition after retry')
-    with image.open('rb') as saved, source.open('rb') as original:
-        assert hashlib.file_digest(saved, 'sha256').hexdigest() == current['sha256']
-        assert hashlib.file_digest(original, 'sha256').hexdigest() == current['sha256']
+    with source.open('rb') as original:
+        assert hashlib.file_digest(original, 'sha256').hexdigest() == digest
     session.observe('live-image-retried', ['Back up partition image'])
+
+
+def verify_image_refusal(env, job, bucket):
+    result = completed(env, {'Accepted': job['id']}, 'failed')
+    assert 'org.freedesktop.UDisks2.Error.NotAuthorized' in result['message'], result
+    assert result['partition']['phase'] == 'MountRestored', result
+    assert not list(bucket.glob('*.img')) and not (bucket / 'current-image.json').exists()
+
+
+def verify_image_publication(operation, bucket, capacity):
+    version = operation['backup_publication']
+    image = Path(version['path'])
+    current = json.loads((bucket / 'current-image.json').read_text())
+    assert image.parent == bucket and image.stat().st_size == capacity
+    assert current['id'] == version['id'] and current['path'] == str(image)
+    with image.open('rb') as saved:
+        assert hashlib.file_digest(saved, 'sha256').hexdigest() == current['sha256']
+    return current['sha256']
+
+
+def authorize_image_with_password(session, job, bucket, capacity):
+    env = session.env
+    password = Path(env['LITTLE_CLIP_DRIVE_TEST_PASSWORD_FILE']).read_bytes().strip()
+    subprocess.run(['wtype', '-'], input=password, env=env, check=True, timeout=5)
+    session.key('Return')
+    result = completed(env, {'Accepted': job['id']}, timeout_seconds=60)
+    verify_image_publication(result, bucket, capacity)
+
+
+def review_image_for_authorization(session, label, *, mount_label=None, restore=False):
+    choose_image_backup(session, label, mount_label=mount_label)
+    review = label + '-review'
+    session.observe(review, [
+        'Full independent image estimate', 'Mount again after imaging', 'Start backup',
+    ])
+    if restore:
+        click_word(session, review, 'Mount')
+        session.observe(review, ['Mount again after imaging', 'Start backup'])
+    return review
+
+
+def wait_image_authorization(env):
+    active = {}
+
+    def waiting():
+        for item in status(env)['operations']:
+            if item['finished'] is None and (item.get('partition') or {}).get('phase') == 'OpeningImage':
+                active.update(item)
+                return True
+        return False
+
+    try:
+        wait_for(waiting, 'image job waiting for authorization')
+    except RuntimeError as error:
+        raise RuntimeError(f"{error}. Recent drive operations: {status(env)['operations'][:3]!r}") from error
+    assert active['bytes'] == 0 and not status(env)['backups'], active
+    return active
 
 
 def activate_window(session, process):
@@ -547,45 +599,22 @@ def exercise_image_authorization(session, root, daemon):
         label = 'image-auth-' + outcome
         mount = status(env)['drives'][0]['mount']
         mount_label = Path(mount).name if outcome == 'approve' else None
-        choose_image_backup(session, label, mount_label=mount_label)
-        review = label + '-review'
-        session.observe(review, [
-            'Full independent image estimate', 'Mount again after imaging', 'Start backup',
-        ])
-        if outcome == 'decline':
-            click_word(session, review, 'Mount')
-            session.observe(review, ['Mount again after imaging', 'Start backup'])
+        review = review_image_for_authorization(
+            session, label, mount_label=mount_label, restore=outcome == 'decline',
+        )
 
         with authorization_terminal(session, label, daemon) as terminal:
             activate_window(session, session.process)
             click_word(session, review, 'Start')
 
-            def waiting():
-                return next((job for job in status(env)['operations'] if job['finished'] is None
-                             and (job.get('partition') or {}).get('phase') == 'OpeningImage'), None)
-
-            wait_for(waiting, 'retained image job waiting for authorization')
-            job = waiting()
-            assert job['bytes'] == 0 and not status(env)['backups'], job
+            job = wait_image_authorization(env)
             activate_window(session, terminal)
             session.observe(label + '-password', ['Authentication is required', 'Password'])
             if outcome == 'decline':
                 session.key('c', 'ctrl')
-                result = completed(env, {'Accepted': job['id']}, 'failed')
-                assert 'org.freedesktop.UDisks2.Error.NotAuthorized' in result['message'], result
-                assert result['partition']['phase'] == 'MountRestored', result
-                assert not list(bucket.glob('*.img')) and not (bucket / 'current-image.json').exists()
+                verify_image_refusal(env, job, bucket)
             else:
-                password = Path(env['LITTLE_CLIP_DRIVE_TEST_PASSWORD_FILE']).read_bytes().strip()
-                subprocess.run(['wtype', '-'], input=password, env=env, check=True, timeout=5)
-                session.key('Return')
-                result = completed(env, {'Accepted': job['id']}, timeout_seconds=60)
-                image = Path(result['backup_publication']['path'])
-                current = json.loads((bucket / 'current-image.json').read_text())
-                assert image.parent == bucket and image.stat().st_size == drive['capacity']
-                assert current['id'] == result['backup_publication']['id']
-                with image.open('rb') as saved:
-                    assert hashlib.file_digest(saved, 'sha256').hexdigest() == current['sha256']
+                authorize_image_with_password(session, job, bucket, drive['capacity'])
         activate_window(session, session.process)
         if outcome == 'decline':
             dismiss_completion_notice(session, label + '-result', 'Back up partition image')

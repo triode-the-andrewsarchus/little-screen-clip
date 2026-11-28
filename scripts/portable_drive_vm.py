@@ -91,7 +91,7 @@ def make_initrd(output, args, repo):
         'export LITTLE_CLIP_DRIVE_STATE_DIR=/work/state LITTLE_CLIP_DRIVE_VM=1',
         'export LITTLE_CLIP_HOST_BOOT_ID=' + shlex.quote(host_boot),
         'touch /work/.owned-vm-fixture', 'cd ' + shlex.quote(str(repo)),
-        '/bin/sh /guest-test ' + shlex.join(args.guest_args),
+        args.guest_launcher + ' /guest-test ' + shlex.join(args.guest_args),
     ])
     (root / 'init').write_text('\n'.join(init) + '\n')
     (root / 'init').chmod(0o755)
@@ -209,6 +209,9 @@ def main():
     parser.add_argument('--firmware', type=Path)
     parser.add_argument('--tools', type=Path, help='Additional read-only usr tree for guest formatters')
     parser.add_argument('--btrfs', action='store_true', help='Include Btrfs for owned guest backup destinations')
+    parser.add_argument('--systemd', dest='guest_launcher', action='store_const',
+                        const='exec /usr/bin/bash', default='/bin/sh',
+                        help='Let the guest script run as init and start systemd')
     parser.add_argument('--kernel-ntfs', action='store_true', help='Load the kernel ntfs driver for guest fixtures')
     parser.add_argument('--state-disk', type=Path, help='Owned regular fixture disk retained across guest boots')
     parser.add_argument('--removable-disk', type=Path, help='Owned regular fixture exposed only as emulated USB storage; enables explicit guest unplug/replug markers')

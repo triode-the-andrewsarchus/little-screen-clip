@@ -5,8 +5,12 @@ test "${LITTLE_CLIP_DRIVE_VM:-}" = 1
 test -f /work/.owned-vm-fixture
 test "$(cat /proc/sys/kernel/random/boot_id)" != "$LITTLE_CLIP_HOST_BOOT_ID"
 mkdir -p /etc/pam.d /run/polkit /work/auth/tmp
-echo 'drivefixture:x:1337:1337:Owned Drive Fixture:/work/auth:/bin/sh' >>/etc/passwd
-echo 'drivefixture:x:1337:' >>/etc/group
+if /usr/bin/getent passwd drivefixture >/dev/null; then
+    test "$(id -u drivefixture):$(id -g drivefixture)" = 1337:1337
+else
+    echo 'drivefixture:x:1337:1337:Owned Drive Fixture:/work/auth:/bin/sh' >>/etc/passwd
+    echo 'drivefixture:x:1337:' >>/etc/group
+fi
 chmod 0700 /work/auth
 chown 1337:1337 /work/auth /work/auth/tmp
 export TMPDIR=/work/auth/tmp
@@ -41,7 +45,9 @@ for attempt in $(seq 1 40); do
 done
 chmod 0666 /run/polkit/agent-helper.socket
 mkdir -p /dev/pts
-/usr/bin/mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
+if ! /usr/bin/mountpoint -q /dev/pts; then
+    /usr/bin/mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
+fi
 # Keep the sidebar label readable when UDisks remounts this fixture.
 test "$LITTLE_CLIP_DRIVE_TEST_FILESYSTEM" = vfat
 /usr/bin/umount /work/media

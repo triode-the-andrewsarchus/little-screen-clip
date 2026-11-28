@@ -5,10 +5,14 @@ test "${LITTLE_CLIP_DRIVE_VM:-}" = 1
 test -f /work/.owned-vm-fixture
 test "$(cat /proc/sys/kernel/random/boot_id)" != "$LITTLE_CLIP_HOST_BOOT_ID"
 mkdir -p /etc/polkit-1/rules.d /run/udev /run/udisks2 /run/dbus /work/authority
-printf 'root:x:0:0:root:/:/bin/sh\nnobody:x:65534:65534:Fixture denial:/:/bin/sh\npolkitd:x:102:102:PolicyKit:/:/bin/sh\n' > /etc/passwd
-printf 'root:x:0:\nnobody:x:65534:\npolkitd:x:102:\n' > /etc/group
-/usr/bin/dbus-uuidgen --ensure=/etc/machine-id
-cat > /work/authority/system.conf <<'XML'
+if [ "${LITTLE_CLIP_DRIVE_TEST_SYSTEMD:-}" = 1 ]; then
+    test "$(cat /proc/1/comm)" = systemd
+    test -S /run/dbus/system_bus_socket
+else
+    printf 'root:x:0:0:root:/:/bin/sh\nnobody:x:65534:65534:Fixture denial:/:/bin/sh\npolkitd:x:102:102:PolicyKit:/:/bin/sh\n' > /etc/passwd
+    printf 'root:x:0:\nnobody:x:65534:\npolkitd:x:102:\n' > /etc/group
+    /usr/bin/dbus-uuidgen --ensure=/etc/machine-id
+    cat > /work/authority/system.conf <<'XML'
 <busconfig>
   <type>system</type>
   <user>root</user>
@@ -22,6 +26,7 @@ cat > /work/authority/system.conf <<'XML'
   </policy>
 </busconfig>
 XML
+fi
 cat > /etc/polkit-1/rules.d/00-owned-drive-fixture.rules <<'JS'
 polkit.addRule(function(action, subject) {
     if (action.id.indexOf("org.freedesktop.udisks2.") === 0) {
@@ -30,8 +35,12 @@ polkit.addRule(function(action, subject) {
 });
 JS
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
-/usr/bin/dbus-daemon --config-file=/work/authority/system.conf --fork --print-pid > /work/authority/dbus.pid
-/usr/lib/systemd/systemd-udevd --daemon > /work/authority/udev.log 2>&1
+if [ "${LITTLE_CLIP_DRIVE_TEST_SYSTEMD:-}" = 1 ]; then
+    /usr/bin/systemctl start systemd-udevd.service
+else
+    /usr/bin/dbus-daemon --config-file=/work/authority/system.conf --fork --print-pid > /work/authority/dbus.pid
+    /usr/lib/systemd/systemd-udevd --daemon > /work/authority/udev.log 2>&1
+fi
 /usr/bin/udevadm trigger --action=add --subsystem-match=block
 /usr/bin/udevadm settle --timeout=10
 /usr/lib/polkit-1/polkitd --no-debug > /work/authority/polkit.log 2>&1 &
