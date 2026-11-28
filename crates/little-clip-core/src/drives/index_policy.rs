@@ -211,7 +211,10 @@ impl IndexContext {
                 return Err(invalid("Exclusion mount changed during observation"));
             }
             self.scopes.push(Scope {
-                mount: mount.clone(),
+                mount: Mount {
+                    super_options: Vec::new(),
+                    ..mount.clone()
+                },
                 lifetime: origin,
                 excluded: vec![Exclusion {
                     owner: owner.into(),
