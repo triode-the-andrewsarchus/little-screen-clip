@@ -8373,3 +8373,51 @@ tests pass with this explicit cache precondition. Rustdoc for the inspector was
 also generated and checked. Final file-manager Clippy still reports the same
 14 diagnostics in the same 11 unchanged files. No full-application lint success
 or broader alias-matrix completion is claimed.
+
+## File-manager strict lint gate after the dependency rebase
+
+The file manager now passes its no-dependency, all-target Clippy invocation with
+`-D warnings`, without the earlier command-line chunks-exact exception. This is
+a package-scoped result, not a workspace-wide Clippy claim. The five additional
+constant-width slice warnings exposed by removing that exception use
+`as_chunks::<N>().0.iter()`. The existing exact-size validation remains, and
+unconsumed trailing bytes are treated the same as with chunks_exact.
+
+Three Geography paint helpers no longer accept redundant inputs: city labels
+and the scale badge use their existing painter's font layout, and elevation
+profile painting derives the selected feature, selection and preferences from
+the owning Viewer. The single-use map_badge_text adapter is removed. The tile
+preparation and solar-body paint functions retain explicit domain inputs with
+two documented, function-scoped argument-count expectations rather than new
+single-use argument structures. Nested conditions, boolean priority and a
+needless reference are simplified without changing their order of evaluation.
+Timeline tests follow the production items, and the context-menu fixture sets
+its initial state in its initializer.
+
+ViewerSession retains the boxes already supplied by the loader for Geography
+and Text. Its System Inspector is boxed as well. Compiler diagnostics before
+these changes reported the largest inline payloads as Geography at least 4,544
+bytes, Text at least 2,688 bytes and System at least 2,160 bytes. Removing these
+outliers resolves the large-enum lint without changing session lifecycle or
+viewer dispatch. No unsafe implementation or GPU resource representation is
+changed; the existing texture-cache field only receives a private type alias.
+
+Evidence is under `.fitness/evidence/nov28-files-lint/`. Strict Clippy passes;
+66 Geography tests pass with nine existing ignored fixtures, all 38 viewer
+tests pass, and the selected two-file comparison context-menu test passes.
+Changed Rust formatting and git diff checks pass. These checks do not replace
+the remaining drive recovery, alias, pressure and UI acceptance matrices.
+
+Architecture comparison against nov28-before-files-lint-cleanup reports seven
+fewer lines and one fewer function, unchanged total complexity 145,814, maximum
+274, 4,480 clone groups and 145 cycles. The rounded average changes from 3.53
+to 3.54 after deleting a simple helper. Its raw REGRESSION classification flags
+clones in touched files and reordered unrelated Python cycles. Examination of
+all sixteen baseline clone groups touching modified files finds fourteen with
+entirely unchanged source spans. Only the two pre-existing Loaded/ViewerSession
+enum declaration groups intersect the payload-boxing changes. These are
+parallel data declarations, not duplicated algorithms introduced by this
+cleanup. baseline-clone-checks.json records the source-span checks. No metric-
+only restructuring was added to suppress these reports. The measured benefit
+is deletion of the redundant helper and reduced inline session storage; broader
+architecture acceptance remains open with the goal.
