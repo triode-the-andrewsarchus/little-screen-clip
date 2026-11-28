@@ -785,6 +785,10 @@ retirement run on one retained catalog-control worker. Requests serialize with
 other catalog controls and metadata maintenance; independent sync remains usable.
 A ready helper remains owned if publishing its mount record fails, and explicit
 unmount can retire it even when that failed transaction saved no mount path.
+Unmount checks the live mount table before retiring the saved view and its
+no-index boundary. If the view is still mounted, the daemon keeps the helper
+and the record available for retry. Startup clears a saved registration whose
+mount is already gone without issuing another unmount.
 Late cancellation does not hide a completed mount or unmount. Shutdown drains
 the active control before retiring its helpers, preserving failed/busy mount
 records for recovery. Initial catalog cleanup visits bounded saved-key pages,
