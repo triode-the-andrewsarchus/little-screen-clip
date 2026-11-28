@@ -776,6 +776,52 @@ mod tests {
         );
     }
     #[test]
+    #[ignore = "requires an owned FAT32 source inside the disposable native-filesystem guest"]
+    fn native_short_name_future_destination_overlaps_its_retired_parent_scope() {
+        use crate::sync_edge_tests::native_fs::guest_partition;
+        let drive = guest_partition();
+        if drive.filesystem != "vfat" {
+            eprintln!(
+                "FAT short-name scope scenario is not applicable to {}",
+                drive.filesystem
+            );
+            return;
+        }
+        let temp = tempfile::tempdir_in(drive.mount.unwrap()).unwrap();
+        let actual = temp.path().join("LongFolderName");
+        fs::create_dir(&actual).unwrap();
+        fs::write(actual.join("owned"), b"keep original").unwrap();
+        let parent = {
+            let root = Root::open(&actual).unwrap();
+            root.scope()
+        };
+        // Discover the kernel's alias by identity; no candidate spelling is
+        // trusted merely because it resembles a generated DOS short name.
+        let alias = (1..=9)
+            .map(|index| temp.path().join(format!("LONGFO~{index}")))
+            .find(|candidate| {
+                fs::metadata(candidate).is_ok_and(|metadata| {
+                    metadata.dev() == parent.identity.device
+                        && metadata.ino() == parent.identity.inode
+                })
+            })
+            .expect("Owned VFAT fixture did not expose a verified short-name alias");
+        let planned = Root::planned_scope(&alias.join("Future/nested")).unwrap();
+        eprintln!(
+            "Short-name scope: actual={:?} planned={:?} actual_physical={:?} planned_physical={:?}",
+            parent.path, planned.path, parent.physical, planned.physical
+        );
+        assert!(parent.object && !planned.object);
+        assert_eq!(parent.identity.device, planned.identity.device);
+        assert_eq!(parent.identity.inode, planned.identity.inode);
+        assert!(parent.overlap(&planned) && planned.overlap(&parent));
+        assert!(!actual.join("Future").exists());
+        assert_eq!(fs::read(actual.join("owned")).unwrap(), b"keep original");
+        let unrelated = Root::create(&temp.path().join("Unrelated")).unwrap();
+        assert!(!parent.overlap(&unrelated.scope()));
+    }
+
+    #[test]
     fn future_destination_scopes_resolve_existing_aliases_and_reject_files() {
         let temp = tempfile::tempdir().unwrap();
         let actual = temp.path().join("actual");

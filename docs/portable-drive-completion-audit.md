@@ -8706,3 +8706,24 @@ would not simplify it. The initially duplicated mount-observation fixture was
 consolidated. Reported clone spans in `native_fs.rs` match unchanged pre-existing
 bodies (`clone-source-checks.json`). The wider admission and provider matrices
 remain open; the audit count remains 25 complete and 22 partial.
+
+
+## Native FAT short-name scheduling checkpoint
+
+A separate guest-only root test discovers a VFAT short-name alias by matching the
+kernel-reported directory device/inode, after releasing the original root pin.
+A missing multi-component destination through that alias remains symmetric
+with the retained original scheduling scope. Planning creates no directories,
+the original marker remains intact, and a different same-filesystem directory
+remains disjoint. On the tested kernel, the resolved alias retains the long-name
+coordinates, so this investigation does not justify changing the overlap rule.
+
+`.fitness/evidence/nov28-short-alias-default/report.json` records success, no
+timeout and QEMU exit zero. Only its FAT32 invocation exercises short names;
+exFAT and NTFS3 explicitly report the scenario as inapplicable. The backend's
+strict all-target Clippy passes. Against
+`nov28-before-short-alias-scope`, the test adds 43 NLOC, one function and five
+aggregate CCN, with unchanged maximum/average complexity, 4,480 clone groups
+and 145 cycles. The reported six-line root/sync clone is the unchanged existing
+atomic-copy test setup; the two Python cycle reports merely reverse existing
+member order. No production behavior or requirement status changes here.
