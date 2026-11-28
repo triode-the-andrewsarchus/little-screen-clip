@@ -571,7 +571,15 @@ fn collect_image(
     let mut checkpoint =
         crate::root::copy_gate::progress(parent, Path::new(""), staged.file.as_file())?;
     #[cfg(any(test, feature = "test-support"))]
-    let mut copied: u64 = 0;
+    let mut verification = crate::root::copy_gate::progress(
+        parent,
+        Path::new("image-verification"),
+        staged.file.as_file(),
+    )?;
+    #[cfg(any(test, feature = "test-support"))]
+    let mut copied = 0_u64;
+    #[cfg(any(test, feature = "test-support"))]
+    let mut verified = 0_u64;
     let (written, digest) = copy_image(
         input,
         staged.file.as_file_mut(),
@@ -581,9 +589,18 @@ fn collect_image(
         |phase, offset| {
             progress(phase, offset)?;
             #[cfg(any(test, feature = "test-support"))]
-            if phase == PartitionPhase::CopyingImage {
-                checkpoint(offset - copied);
-                copied = offset;
+            {
+                match phase {
+                    PartitionPhase::CopyingImage => {
+                        checkpoint(offset - copied);
+                        copied = offset;
+                    }
+                    PartitionPhase::VerifyingImage => {
+                        verification(offset - verified);
+                        verified = offset;
+                    }
+                    _ => {}
+                }
             }
             Ok(())
         },

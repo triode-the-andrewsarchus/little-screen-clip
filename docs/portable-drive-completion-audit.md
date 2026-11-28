@@ -35,7 +35,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 5.1 | Complete | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Real USB removal and return during copying now pass on FAT32/exFAT/NTFS3. The desktop acceptance verifies password dismissal and approval through the installed systemd user service. Native unplug and reinsert now preserve the returned mount before request preparation, after command preparation, after unmount, and before image-read authorization. Removal during the old UDisks password wait reproduced an unwanted unmount. The new post-authorization helper preserves the returned mount through a real PAM prompt. Installed-session desktop dismissal and approval now pass for the guarded helper in dark and light appearances. |
 | 5.2 | Complete | Real UDisks/PolicyKit tests prove authorized image reads, unprivileged denial and busy-device refusal on FAT32/exFAT/NTFS partitions. The installed systemd user service now also passes desktop approval and dismissal with the KDE PolicyKit agent registered for the logind Wayland session. Dismissal restores the mount without publishing, and approval publishes a verified image. |
 | 5.3 | Complete | Exact authorized-device/image hashes, partition sizes, durable publication and checksummed source manifests pass on real FAT32/exFAT/NTFS GPT partitions. Manifests retain typed partition number/start/byte offset/logical sector size/type/label/flags and immediate containing-table type/identifier; unknown fields remain unknown. Native tests assert actual GPT layout and exact manifest retention. See the partition-layout checkpoint and its guest report. |
-| 5.4 | Partial | Real Btrfs image delta and exact nonzero sectors pass; real non-Btrfs partition images now pass on FAT32/exFAT/NTFS with exact source SHA-256 and retained earlier images. Removal during copying preserves the current image, its manifest and the current reference on FAT32/exFAT/NTFS3. Mount-option, verification-phase and Btrfs interruption matrices remain. |
+| 5.4 | Complete | Real Btrfs image delta and exact nonzero sectors pass; real non-Btrfs partition images now pass on FAT32/exFAT/NTFS with exact source SHA-256 and retained earlier images. Removal during copying preserves the current image, its manifest and the current reference on FAT32/exFAT/NTFS3. Copying and verification interruption now pass on FAT32/exFAT/NTFS3 with ordinary and Btrfs destinations. All twelve cases preserve the prior image, manifest and current reference, retain the exact failure across service restart, and retry successfully. Btrfs retries use delta collection, write less than one eighth of partition capacity and preserve the prior image checksum. Mounted-view and option preservation is covered by the completed restoration checks under 5.5. |
 | 5.5 | Complete | Optional mounted-state restoration now retains actual cleanup completion after imaging, failure or cancellation, refuses changed device lifetimes and reports separate restoration failures without losing completed backups. Owned authority and real FUSE fixtures pass; Real authorized image success and mounted-state restoration now pass on all three guest source formats. An authorized copy interrupted by USB removal refuses to restore the returned device with a new disk sequence, preserves the prior image and succeeds on a new request. Restoration now requests the observed driver and known NTFS pathname options, then verifies the mounted filesystem subtree, driver and options. Native FAT32, NTFS3 nocase and ntfs-3g default/Windows preservation pass with permitted UDisks options. Kernel exFAT and kernel ntfs helper substitutions retain the completed image and report a separate restoration warning. Btrfs restores by the observed subvolume ID, even when the default points to a different tree. Native PAM approval, dismissal and prompt-time reinsertion preserve the completed image on all three filesystems. Installed-service desktop approval and dismissal pass in dark and light appearances, including user-level restored access and checksum retention of both backup versions. |
 | 5.6 | Partial | Real UDisks loop setup/read-only mount/read/unmount passes for each native partition-image format, with EROFS on writes and ENOMEDIUM from the catalog before/after provider availability. exFAT FUSE image reads can use a verified SHA-256 fingerprint when the mount reports only whole seconds. Unproven revisions return ESTALE. Descriptor-bound cleanup retries recorded partial unmounts, rejects a reused loop and preserves actual detach results on FAT32/exFAT/NTFS with ordinary and Btrfs destinations. Known-host previous-boot cleanup also covers unrecorded setup, ready views and partial unmounts without touching reused loop numbers. Current-boot unidentified outcomes, legacy contexts and concurrent-provider matrices remain. |
 | 6.1 | Complete | Version-2 paginated SQLite catalogs preserve raw names, numeric sizes/types, original modification/ctime fields, captured Drive and pinned source mount/namespace, explicit known/unknown driver precision, per-directory coverage and typed stage/reason/errno. Host permission/replacement/raw-name tests, indexed multi-page reads, real FUSE details/errors and native FAT32/exFAT/NTFS precision/metadata checks pass. See the typed catalog coverage checkpoint. |
@@ -8040,3 +8040,53 @@ retains 4,482 clone groups, 145 cycles and average/max complexity 3.53/274.
 The new restoration scenario measures CCN 6 and its dispatcher measures 12.
 Raw regression findings touch existing exported blocks and reorder unrelated
 cycle observations without increasing clone or cycle counts.
+
+
+## USB interruption during image verification and Btrfs deltas
+
+The existing one-shot image checkpoint can now pause either copying or
+verification after 1 MiB. The verification checkpoint confirms that the staged
+image already matches the entire partition before physical USB removal. These
+hooks compile only for tests and the explicit test-support feature.
+
+The native fixture reuses the previous-image interruption checks for both
+phases and both destination types. A private Btrfs destination uses the same
+loop-backed setup as the other image guests. The interrupted operation must
+retain the old image, manifest, current-reference bytes and backup registration,
+clean its staging record/file, and refuse restoration of a returned disk lifetime.
+A service restart must retain the exact failure. A fresh request then publishes
+a new image, preserving the previous image's checksum. On Btrfs, that retry
+must use the delta path and write less than one eighth of partition capacity.
+
+The initial verification probe encountered a deliberately held checkpoint
+before the throttled status had published a positive verified-byte count. The
+test now checks the actual checkpoint position and full staged/source equality,
+while allowing the current verification progress notification to still be zero.
+A separate matrix run was refused during asynchronous preparation after an
+external remount. The fixture now waits for the daemon's published inventory to
+observe that mount before requesting the next backup, using the existing status
+waiter. The initial probe failure, admission refusal and subsequent evidence
+are retained in the ignored evidence folder.
+
+
+The final matrix passes all twelve cases: FAT32/exFAT/NTFS3 sources, ordinary
+or Btrfs destinations, and copying or verification interruption. Logs and
+runner reports are under
+`.fitness/evidence/nov28-image-verification/observed-{vfat,exfat,ntfs3}-{ordinary,btrfs}-{copy,verify}/`.
+The corresponding repro wrapper is
+`.fitness/evidence/nov28-image-verification/run-case.sh`, and the committed
+guest entrypoint and exact test names are documented in VM_TESTING.md.
+
+All 323 enabled backend tests pass, with 182 native/environment cases ignored
+by the normal runner. Final scoped Clippy, formatting, diff and shell syntax
+checks pass. Architecture comparison retains 4,482 clone groups and 145 cycles,
+with average/max complexity 3.53/274. The image collector's measured CCN increases
+from 17 to 18 for the test-only phase checkpoint dispatch. That dispatch selects
+the actual copying or verification checkpoint and is required for the new
+interleaving. The shared native fixture measures CCN 6, and the Btrfs guest setup
+is reused by both image runners. Raw clone findings touch an existing block in
+the modified backup file and reordered cycles in unrelated files.
+
+Plan item 5.4 now meets its image-delta and interrupted-version preservation
+requirements. The remaining partial rows, including backup retention and
+concurrent catalog-provider recovery, continue to define unfinished work.

@@ -537,3 +537,26 @@ scenario approves one backup and dismisses the next restoration request. Both
 images must retain their checksums, and successful restoration must be readable
 by the normal user. Its screenshot checks include a focused OCR region for the
 password dialog title, which full-window segmentation can omit.
+
+### USB removal during image verification and Btrfs delta collection
+
+The USB guest accepts `--btrfs-destination` after `--partitioned` to place
+backups on its private loop-backed Btrfs subvolume. It shares the same
+Btrfs destination setup as `vm_images.sh` and sets
+LITTLE_CLIP_DRIVE_TEST_BACKUP_DIR for the native image test.
+
+Run `service::tests::native_images::usb::native_image_usb_replug_preserves_prior_backup`
+for the copying boundary or
+`service::tests::native_images::usb::native_image_usb_replug_during_verification_preserves_prior_backup`
+for the verification boundary. Both require the partitioned authority guest,
+the runner's owned removable disk and explicit `--ignored --nocapture --exact`.
+The gate pauses after at least 1 MiB of the selected pass, while normal jobs
+retain their progress and actual worker ownership. The verifier also checks
+that the staged image already matches the entire source before removal.
+
+Each case retains a prior image and manifest, physically removes and reinserts
+the USB partition, verifies failed-stage cleanup and an unchanged current
+reference, then restarts the service and compares the persisted failure. Retry
+must publish a new version while preserving the previous image's checksum.
+On Btrfs, retry must report delta collection and write less than one eighth of
+the partition capacity. The removable source still uses FAT32, exFAT or NTFS3.

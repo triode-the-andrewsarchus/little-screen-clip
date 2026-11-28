@@ -14,6 +14,11 @@ if [ "${1:-}" = --partitioned ]; then
     partitioned=1
     shift
 fi
+btrfs_destination=0
+if [ "${1:-}" = --btrfs-destination ]; then
+    btrfs_destination=1
+    shift
+fi
 test "$#" -gt 0
 for attempt in $(/usr/bin/seq 1 200); do
     if [ -b /dev/sda ]; then break; fi
@@ -30,6 +35,9 @@ if [ "$partitioned" = 1 ]; then
     /usr/bin/udevadm settle --timeout=10
     test -b "$media"
     export LITTLE_CLIP_DRIVE_TEST_AUTHORITY=1
+fi
+if [ "$btrfs_destination" = 1 ]; then
+    . scripts/drive_tools/vm_btrfs_destination.sh
 fi
 case $filesystem in
     vfat) /usr/bin/mkfs.fat -F 32 "$media" ;;

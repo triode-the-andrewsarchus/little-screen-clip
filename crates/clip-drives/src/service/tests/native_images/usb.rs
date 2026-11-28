@@ -213,13 +213,26 @@ fn interrupt_image_preparation(boundary: Boundary) {
 #[test]
 #[ignore = "requires the isolated partition/authority guest and USB transport"]
 fn native_image_usb_replug_preserves_prior_backup() {
+    interrupt_image_collection(PartitionPhase::CopyingImage);
+}
+
+#[test]
+#[ignore = "requires the isolated partition/authority guest and USB transport"]
+fn native_image_usb_replug_during_verification_preserves_prior_backup() {
+    interrupt_image_collection(PartitionPhase::VerifyingImage);
+}
+
+fn interrupt_image_collection(phase: PartitionPhase) {
     let original = selected(&native_fs::guest_drive());
     fs::write(
         original.mount.as_ref().unwrap().join("image-original.txt"),
         b"original USB content",
     )
     .unwrap();
-    let temp = tempfile::tempdir().unwrap();
+    let temp = match std::env::var_os("LITTLE_CLIP_DRIVE_TEST_BACKUP_DIR") {
+        Some(directory) => tempfile::tempdir_in(directory).unwrap(),
+        None => tempfile::tempdir().unwrap(),
+    };
     let state = temp.path().join("state");
     let service = start_image_service(temp.path());
     let request = |restore_mounted| DriveRequest::Backup {
@@ -231,6 +244,7 @@ fn native_image_usb_replug_preserves_prior_backup() {
     (partition::Authority::default().mount)(&original, None).unwrap();
     let first = status(&service).backups.pop().unwrap();
     assert_eq!(first.id, publication.id);
+    assert!(!first.incremental);
     let bucket = first.path.parent().unwrap();
     let pointer = bucket.join("current-image.json");
     let before = fs::read(&pointer).unwrap();
@@ -239,13 +253,24 @@ fn native_image_usb_replug_preserves_prior_backup() {
         first.id
     );
 
-    let mounted = selected(&original).mount.unwrap();
+    let mounted_drive = selected(&original);
+    wait_status(&service, |status| status.drives.contains(&mounted_drive));
+    let mounted = mounted_drive.mount.unwrap();
     fs::write(
         mounted.join("changed-after-baseline.txt"),
         b"new USB content that belongs in the next authorized image",
     )
     .unwrap();
-    let mut gate = Gate::arm(&Root::open(bucket).unwrap(), Path::new(""), 1024 * 1024);
+    let gate_key = if phase == PartitionPhase::VerifyingImage {
+        "image-verification"
+    } else {
+        ""
+    };
+    let mut gate = Gate::arm(
+        &Root::open(bucket).unwrap(),
+        Path::new(gate_key),
+        1024 * 1024,
+    );
     let operation = accept(&service, request(true));
     let held = native_usb::checkpoint(&gate, &service, &operation);
     let mut boot_sector = [0_u8; 512];
@@ -254,15 +279,20 @@ fn native_image_usb_replug_preserves_prior_backup() {
     assert!(held.path.starts_with(bucket));
     assert!(held.written >= 1024 * 1024 && held.written < original.capacity);
     let running = wait_operation(&service, &operation, |_| true);
-    assert_eq!(
-        running.partition.as_ref().unwrap().phase,
-        PartitionPhase::CopyingImage
-    );
+    assert_eq!(running.partition.as_ref().unwrap().phase, phase);
     assert!(running.backup_publication.is_none());
-    assert!((1..=held.written).contains(&running.bytes), "{running:?}");
+    assert!(running.bytes <= held.written, "{running:?}");
+    if phase == PartitionPhase::CopyingImage {
+        assert!(running.bytes > 0, "{running:?}");
+    } else {
+        assert_eq!(
+            digest(held.file.try_clone().unwrap()),
+            digest(File::open(&original.device).unwrap())
+        );
+    }
     assert!(selected(&original).mount.is_none());
     eprintln!(
-        "USB partition image held after {} input bytes",
+        "USB partition image held at {phase:?} after {} input bytes",
         held.written
     );
 
@@ -299,7 +329,17 @@ fn native_image_usb_replug_preserves_prior_backup() {
         first.manifest_sha256.as_ref().unwrap().as_str()
     );
 
+    service.shutdown().unwrap();
+    let service = start_image_service(temp.path());
+    let recovered = wait_operation(&service, &operation, |op| op.finished.is_some());
+    assert_eq!(
+        serde_json::to_value(recovered).unwrap(),
+        serde_json::to_value(&failed).unwrap()
+    );
+
     (partition::Authority::default().mount)(&returned, None).unwrap();
+    let mounted_drive = selected(&returned);
+    wait_status(&service, |status| status.drives.contains(&mounted_drive));
     let retry = finish(&service, request(true));
     assert_eq!(
         retry.partition.as_ref().unwrap().phase,
@@ -308,7 +348,18 @@ fn native_image_usb_replug_preserves_prior_backup() {
     let current: DriveBackup = serde_json::from_slice(&fs::read(pointer).unwrap()).unwrap();
     assert_eq!(current.id, retry.backup_publication.unwrap().id);
     assert_ne!(current.id, first.id);
+    assert_eq!(
+        current.incremental,
+        Root::open(bucket).unwrap().is_btrfs().unwrap()
+    );
     assert_ne!(current.sha256, first.sha256);
+    assert_eq!(
+        digest(File::open(&first.path).unwrap()),
+        first.sha256.as_ref().unwrap().as_str()
+    );
+    if current.incremental {
+        assert!(current.bytes_written < original.capacity / 8);
+    }
     assert!(first.path.exists());
     let retained = wait_operation(&service, &operation, |op| op.finished.is_some());
     assert_eq!(
