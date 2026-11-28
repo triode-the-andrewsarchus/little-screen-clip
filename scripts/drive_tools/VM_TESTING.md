@@ -434,6 +434,16 @@ The last case requires two completed unplug/replug sequences and verifies that
 the flushed quarantine file survives the second return. The retry must remove
 both recorded temporary names from the two sync trees.
 
+For an ordinary folder pair, select
+`service::tests::native_reconnect::usb::ordinary_sync_retains_partial_completion_and_reconciles_after_usb_return`
+with the same guest script and an owned USB artifact. This uses the real
+udev-backed drive inventory. It requires one durable installation before an
+interrupted replacement, checks the persisted result across daemon restart,
+and waits for automatic sync when the native mount becomes writable again.
+It verifies that the partially written file never reaches the local tree,
+that deletion opt-in retains files through the disconnection, and that
+same-timestamp edits become a single persistent conflict with both variants.
+
 This is controlled USB transport removal, not an electrical power-loss test.
 Unknown persisted lengths or modified staging are deliberately retained and
 reported; their safe-refusal cases also have host-side backend tests.

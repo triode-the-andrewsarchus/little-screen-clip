@@ -1,4 +1,6 @@
 //! Actual device/mount relocation and cloned identities without a GUI process.
+mod usb;
+
 use super::*;
 use crate::sync_edge_tests::native_fs::{self, GuestMount};
 use std::fs::FileTimes;

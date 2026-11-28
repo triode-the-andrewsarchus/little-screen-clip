@@ -1125,6 +1125,7 @@ mod tests {
     mod native_images;
     mod native_read_only;
     mod native_reconnect;
+    mod native_usb;
     mod partition_preparation;
     mod policy_aliases;
     mod policy_coverage;

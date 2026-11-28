@@ -32,6 +32,13 @@ export LITTLE_CLIP_DRIVE_TEST_DEVICE=/dev/sda
 export LITTLE_CLIP_DRIVE_TEST_FILESYSTEM=$filesystem
 export LITTLE_CLIP_DRIVE_TEST_CAPACITY=$(/usr/bin/blockdev --getsize64 /dev/sda)
 export LITTLE_CLIP_DRIVE_TEST_UUID=$(/usr/bin/blkid -p -s UUID -o value /dev/sda)
+# Production discovery reads udev properties through lsblk. Populate the
+# guest's private database and keep its listener live through replug.
+mkdir -p /run/udev
+/usr/lib/systemd/systemd-udevd --daemon > /work/usb-udev.log 2>&1
+/usr/bin/udevadm trigger --action=change /sys/class/block/sda
+/usr/bin/udevadm settle --timeout=10
+test "$(/usr/bin/lsblk -dnro UUID /dev/sda)" = "$LITTLE_CLIP_DRIVE_TEST_UUID"
 if "$@"; then result=0; else result=$?; fi
 if /usr/bin/findmnt -rn -M /work/media; then /usr/bin/umount --lazy /work/media; fi
 echo "USB_WRITEBACK_RESULT=$result"
