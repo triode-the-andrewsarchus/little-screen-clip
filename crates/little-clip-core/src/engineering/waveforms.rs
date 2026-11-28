@@ -18,8 +18,10 @@ const PREVIEW_BINS: u64 = 192;
 // At most 128 KiB of per-sample peaks across all channels of a short preview.
 const PREVIEW_EXACT_SAMPLES: u64 = 16 * 1024;
 const PREVIEW_WINDOW: u64 = 48;
+const STRIP_BINS: u64 = 4096;
+const STRIP_PEAK_BUDGET: u64 = 24 * 1024;
 const INDEX_BINS: u64 = 16384;
-const POWER_REFINEMENT_SAMPLES: u64 = 16 * 1024 * 1024;
+const REFINEMENT_SAMPLES: u64 = 16 * 1024 * 1024;
 const MAX_EXPORT_ROWS: u64 = 1_000_000;
 
 fn sequence_bins(bins: u64, segments: u64) -> u64 {
@@ -372,8 +374,7 @@ impl Capture {
                 let count = range.end - range.start;
                 let desired = count.div_ceil(bins).max(1);
                 let coarse = capture.envelope(index, range.clone(), bins as usize, cancel)?;
-                let affordable =
-                    count <= POWER_REFINEMENT_SAMPLES / self.channels().len().max(1) as u64;
+                let affordable = count <= REFINEMENT_SAMPLES / self.channels().len().max(1) as u64;
                 if refine && affordable && (!coarse.exact || coarse.step > desired * 2) {
                     summarize(self, index, range, desired, true, cancel)
                 } else {
@@ -483,17 +484,22 @@ impl Recording {
         } else {
             PREVIEW_BINS
         };
-        self.overview_lanes(count, bins, cancel)
+        self.overview_lanes(count, bins, false, cancel)
     }
 
     /// The first available trigger segment defines the strip's sample domain.
     pub fn preview(&self, cancel: &AtomicBool) -> Result<Overview, String> {
-        if !self.triggered_segments() {
-            return self.overview(cancel);
-        }
-        let mut overview = self.overview_lanes(1, PREVIEW_BINS, cancel)?;
         let count = self.channels().len();
-        overview.model = format!("{} · {count} segments", overview.model);
+        let segmented = self.triggered_segments();
+        let mut overview = self.overview_lanes(
+            if segmented { 1 } else { count },
+            PREVIEW_BINS,
+            true,
+            cancel,
+        )?;
+        if segmented {
+            overview.model = format!("{} · {count} segments", overview.model);
+        }
         Ok(overview)
     }
 
@@ -501,16 +507,30 @@ impl Recording {
         &self,
         count: usize,
         bins: u64,
+        strip: bool,
         cancel: &AtomicBool,
     ) -> Result<Overview, String> {
         self.checked(cancel, |capture| {
             let channels = &capture.channels()[..count];
-            let exact_samples = matches!(capture, Capture::Scope(_))
-                && channels
-                    .iter()
-                    .map(|channel| channel.sample_count)
-                    .fold(0, u64::saturating_add)
-                    <= PREVIEW_EXACT_SAMPLES;
+            let samples = channels
+                .iter()
+                .map(|channel| channel.sample_count)
+                .fold(0, u64::saturating_add);
+            let exact_samples =
+                matches!(capture, Capture::Scope(_)) && samples <= PREVIEW_EXACT_SAMPLES;
+            // Keep the initial workbench overview cheap. File strips have no
+            // later index pass, so use native power summaries or a bounded scan.
+            let refine = strip
+                && match capture {
+                    Capture::Power(_) => true,
+                    Capture::Scope(_) => samples <= REFINEMENT_SAMPLES,
+                    Capture::Audio(_) => false,
+                };
+            let bins = if refine {
+                STRIP_BINS.min((STRIP_PEAK_BUDGET / count.max(1) as u64).max(1))
+            } else {
+                bins
+            };
             let envelopes = channels
                 .iter()
                 .enumerate()
@@ -520,7 +540,7 @@ impl Recording {
                     } else {
                         bins
                     };
-                    capture.envelope(index, 0..channel.sample_count, bins, false, cancel)
+                    capture.envelope(index, 0..channel.sample_count, bins, refine, cancel)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Overview {
@@ -738,9 +758,9 @@ mod tests {
             }
             std::fs::write(&path, csv).unwrap();
             let recording = Recording::open(&path, ReadCheck::default(), &cancel).unwrap();
-            for overview in [
-                recording.overview(&cancel).unwrap(),
-                recording.preview(&cancel).unwrap(),
+            for (overview, bins) in [
+                (recording.overview(&cancel).unwrap(), PREVIEW_BINS),
+                (recording.preview(&cancel).unwrap(), STRIP_BINS),
             ] {
                 let envelope = &overview.envelopes[0];
                 if count == 8_000 {
@@ -750,7 +770,11 @@ mod tests {
                     assert_eq!(envelope.peaks[4001], Peak { min: 5.0, max: 5.0 });
                     assert_eq!(envelope.peaks[4002].max, 0.0);
                 } else {
-                    assert!(envelope.peaks.len() <= PREVIEW_BINS as usize);
+                    assert!(envelope.peaks.len() <= bins as usize);
+                    if bins == STRIP_BINS {
+                        assert!(envelope.exact);
+                        assert_eq!(envelope.peaks[4001 / envelope.step as usize].max, 5.0);
+                    }
                 }
                 assert_eq!(envelope.extrema().max, 5.0);
             }

@@ -142,7 +142,7 @@ pub(in crate::file_manager) fn draw_envelope(
     }
     let width = (rect.width() * painter.ctx().pixels_per_point())
         .ceil()
-        .clamp(1.0, 2048.0) as usize;
+        .clamp(1.0, 4096.0) as usize;
     if envelope.step > count.div_ceil(width as u64) {
         draw_native_bins(
             painter, rect, span, channel, envelope, samples, bounds, stroke,
@@ -208,6 +208,8 @@ fn draw_native_bins(
         .div_ceil(envelope.step);
     let mut mesh = egui::Mesh::default();
     let ink = color.gamma_multiply(if envelope.exact { 0.48 } else { 0.28 });
+    // A subpixel plateau can disappear entirely when painted as a mesh.
+    let pixel = painter.ctx().pixels_per_point().recip();
     for index in first..end.min(envelope.peaks.len() as u64) {
         let peak = envelope.peaks[index as usize];
         if !peak.valid() {
@@ -220,7 +222,7 @@ fn draw_native_bins(
         let left = x_at(rect, span, channel.time_at(start)).max(rect.left());
         let right = x_at(rect, span, channel.time_at(end)).min(rect.right());
         let top = y_at(rect, bounds, peak.max);
-        let bottom = y_at(rect, bounds, peak.min).max(top + 0.8);
+        let bottom = y_at(rect, bounds, peak.min).max(top + pixel);
         if left < right {
             mesh.add_colored_rect(
                 Rect::from_min_max(pos2(left, top), pos2(right, bottom)),
