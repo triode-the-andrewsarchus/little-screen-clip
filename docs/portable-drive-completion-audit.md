@@ -40,7 +40,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 5.6 | Partial | Real UDisks loop setup/read-only mount/read/unmount passes for each native partition-image format, with EROFS on writes and ENOMEDIUM from the catalog before/after provider availability. exFAT FUSE image reads can use a verified SHA-256 fingerprint when the mount reports only whole seconds. Unproven revisions return ESTALE. Descriptor-bound cleanup retries recorded partial unmounts, rejects a reused loop and preserves actual detach results on FAT32/exFAT/NTFS with ordinary and Btrfs destinations. Known-host previous-boot cleanup also covers unrecorded setup, ready views and partial unmounts without touching reused loop numbers. Current-boot unidentified outcomes, legacy contexts and concurrent-provider matrices remain. |
 | 6.1 | Complete | Version-2 paginated SQLite catalogs preserve raw names, numeric sizes/types, original modification/ctime fields, captured Drive and pinned source mount/namespace, explicit known/unknown driver precision, per-directory coverage and typed stage/reason/errno. Host permission/replacement/raw-name tests, indexed multi-page reads, real FUSE details/errors and native FAT32/exFAT/NTFS precision/metadata checks pass. See the typed catalog coverage checkpoint. |
 | 6.2 | Partial | Independent catalog/search rules exist and full backup/sync inclusion is preserved. Read-only lookup loads whole-drive/folder settings independently of status pagination. Live equivalent folder spellings share effective flags, and explicit saves consolidate aliases transactionally. CLI writes require both flags, omitted subtrees work, and successful rule jobs publish exclusions before completion. Metadata observation runs off the coordinator. Explicit dated Jobs/CLI measurements separate required sync bookkeeping from optional catalogs and search. Device selectors bind to persistent IDs before acceptance. Queue-time device reuse, replay, clone refusal, offline editing, 1,100-rule migration rollback and dark/light editor checks pass. Observed bind aliases use descriptor-free coordinates and mount-lifetime checks. Offline or relocated spelling aliases and legacy device-only policy review remain. |
-| 6.3 | Partial | Search exclusion routing is reused by Shelf reference summaries, recursive photo discovery/features, audio constellation discovery/cache reads, image sorting, and answer columns. Image ordering rejects excluded preview hashes and fresh analysis on workers. A direct reader test verifies both hash refusals under a published rule. Answer columns stop scheduling under known exclusions and retire results, plans and their sort order when the policy changes. The worker applies live policy before and after answering. Shared policy matching covers observed symlink/directory/file bind aliases, new mount events, renamed mount targets and retained offline observations. Real FAT32/exFAT/NTFS gates pass. Broader search results and explanations, case-fold/relocation aliases and the remaining consumer inventory still need verification. |
+| 6.3 | Partial | Search exclusion routing is reused by Shelf summaries, photo similarity, audio constellation discovery, image sorting, answer columns and worker-backed queries. Policy changes retire answer values and plans, image sort values, and search rows, explanations and preview permissions. A valid observation restarts the accepted query. The worker checks the original policy publication before preliminary and final delivery. Private desktop runs verify literal and semantic result removal and recovery in both appearances. Shared matching covers observed symlink and bind aliases, new mount events, renamed mount targets and retained offline observations. Real FAT32/exFAT/NTFS gates pass. Case-fold and relocation aliases and the remaining consumer inventory still need verification. |
 | 6.4 | Partial | Future scans honor subtree rules. Saved descendant records now have durable cleanup intents, mounted-reader retention, compaction, restart recovery and separate capture/redaction dates. Real FUSE and dark/light Files acceptance cover pending cleanup, busy readers and reopened Not catalogued boundaries. New captures bind optional live name resolution to their original non-reused mount lifetime; native case aliases, case-only renames and bind-replacement refusal pass. Unresolvable aliases now retain their intent with an error. Arbitrary offline/legacy/remount aliases and concurrent-provider matrices remain with 6.3/6.8. |
 | 6.5 | Complete | Configurable entry/database-byte/depth/time budgets, explicit larger-run review and saved effective limits pass host/native checks and dark/light acceptance. The million-file fixture respects exclusions and caps. Reloadable catalog_workers defaults to one and admits 1..4 independent captures on the retained bulk pool; live increase/decrease, four simultaneous captures, overlapping-source serialization, queued backup exclusivity and concurrent shutdown/restart pass on host and FAT32/exFAT/NTFS. Journaled cancellation/restart cleanup and sealed publication pass all ten lifecycle cases on each format. See the catalog worker and capture lifecycle checkpoints. |
 | 6.6 | Complete | Indexed 512-entry pages preserve raw names, stable inodes and resumable offsets without directory-wide sorts. Real FUSE verifies correct nested dot/parent inodes, the maximum signed cookie, invalid-row EOVERFLOW without server poisoning, partial-listing EIO, completed-parent ENOENT, typed metadata, signed dates, invalid-date EOVERFLOW and multi-megabyte descriptor-backed reads. Original special-file types/link bytes/device numbers remain inspectable through bounded metadata while inert entries skip content jobs. Twenty-two valid mutation calls return EROFS; descriptor access-mode errors retain Linux EINVAL/EBADF. See the inode, type and timestamp checkpoints. Provider revision policy and the broader provider-lifetime matrix remain separately tracked in 6.7/6.8. |
@@ -52,7 +52,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Owned USB removal and return during an authorized image copy pass on FAT32/exFAT/NTFS3. Provider concurrency, other interruption boundaries and capability-failure matrices remain. |
 | 7.5 | Partial | Current dark/light runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs also cover offline export, catalog redaction and filesystem-UUID identity across restart. The egui drive menu explains known RAM limits and becomes usable when they clear. Private compositor resource and interrupted-recovery flows remain. |
 | 7.6 | Partial | Million-file, delta, sparse-active-backup, bounded guest memory and tmpfs byte/inode exhaustion, and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Simultaneous copy requests respect reservations across separate tmpfs filesystems and their bind aliases. Active-worker loss, other concurrent pressure cases and unacknowledged interrupted writes remain. |
-| 7.7 | Partial | The rebased branch passes workspace formatting and all 4,051 enabled workspace tests with the packaged helpers and two test threads. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification is pending after the remaining feature work. |
+| 7.7 | Partial | The rebased branch passes workspace formatting and all 4,053 enabled workspace tests with the packaged helpers and two test threads. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification is pending after the remaining feature work. |
 
 ## Descriptor-bound image cleanup checkpoint
 
@@ -6911,3 +6911,37 @@ tests respectively. Workspace formatting and the all-target build
 check passed. Strict Clippy passed for `clip-search` with
 `--no-deps`. The architecture comparison found two fewer clone groups
 and unchanged dependency-cycle memberships.
+
+
+## Drive policy changes during worker-backed search
+
+The file manager retires the outstanding query, empties the guarded
+result view, and releases its explanations and preview context. It
+keeps the accepted query, unfinished draft, and the folder to return
+to when search closes. An unavailable observation leaves search
+waiting. The next valid observation submits the accepted query.
+The Index button uses the observed literal policy for its disabled
+explanation. Live alias checks stay on the worker.
+
+The worker compares the registry's metadata fingerprint and cached
+policy before delivering preliminary or final results. An equivalent
+publication can reuse the same in-memory policy while invalidating
+work based on the earlier file. The tests cover that replacement,
+late result retirement, and resumption with the original query.
+
+The private Weston/Niri fixture applies and removes an actual drive
+rule while the same query stays open. Dark and light runs pass for
+both literal search and semantic search over an index built from the
+fixture files. The result count changes from two to one and back to
+two. The excluded row and excerpt disappear, and the source files
+keep their original contents. The runner modes are `--search-policy-only`
+and `--indexed-search-policy-only`. The latter uses an installed
+embedding runtime and model. Reports and screenshots are in
+`/tmp/lsc-srch-ok.wcxR7F/` and `/tmp/lsc-emb-ok.1NvrZW/`.
+
+The updated workspace test run passed 4,053 tests and explicitly
+ignored 211. See `/tmp/lsc-portable-search-policy-workspace.log`.
+Scoped core/search Clippy passed with the inherited chunk-conversion
+lint allowed. The architecture report flagged existing clones touching
+edited files and reordered existing cycle members. Comparing clone and
+cycle identities found all 4,483 clones and 145 cycles unchanged.

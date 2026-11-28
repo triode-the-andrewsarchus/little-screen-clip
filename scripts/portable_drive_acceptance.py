@@ -14,6 +14,8 @@ from file_manager_acceptance import (
     run_application_acceptance, wait_for,
 )
 from file_manager_search_controls_acceptance import type_text
+from file_manager_search_acceptance import submit
+from file_manager_reuse_acceptance import inventory, link_installed_inference
 import ui_acceptance_capture as private
 
 
@@ -825,42 +827,103 @@ def exercise_catalog_limits(session, root):
     session.observe('catalog-limits-completed', ['Catalog:', 'Portable test drive'])
 
 
+def exercise_search_policy(session, root, indexed=False):
+    """An active search drops an excluded result and resumes when the rule clears."""
+    env = session.env
+    source = root / 'portable'
+    paths = {
+        source / 'anchor.txt': 'Violet lighthouse guides the anchored ships.\n',
+        source / 'many/beacon.txt': 'Violet lighthouse illuminates the hidden beacon.\n',
+    }
+    for path, content in paths.items():
+        path.write_text(content)
+    session.address(source)
+    session.observe('search-policy-source', ['anchor.txt', 'many'])
+    if indexed:
+        session.click(993, 118)  # Index in the fixed private desktop toolbar.
+        session.key('Escape')
+        index = Path(env['XDG_DATA_HOME']) / 'little-screen-clip/search/index.sqlite'
+        _, indexed_paths, vectors = inventory(index)
+        assert set(indexed_paths) == {str(path) for path in paths} and vectors >= 2
+    operator = 'emb' if indexed else 'content'
+    evidence = ['Semantic candidates', 'Keyword match'] if indexed else ['Content match']
+    submit(session, f':{operator}:"violet lighthouse";scope:recursive')
+    session.observe('search-policy-before', ['anchor.txt', 'beacon.txt', '2 matching entries', *evidence])
+
+    def set_indexing(enabled):
+        completed(env, request(env, {'Rule': {
+            'drive': 'part:portable-test', 'relative': 'many',
+            'catalog': True, 'index': enabled,
+        }}))
+
+    set_indexing(False)
+    observed = session.observe('search-policy-excluded', ['anchor.txt', '1 matching entries', *evidence])
+    assert 'beacon.txt' not in ''.join(observed.lower().split()), observed
+    assert 'hidden beacon' not in observed.lower(), observed
+    set_indexing(True)
+    session.observe('search-policy-restored', ['anchor.txt', 'beacon.txt', '2 matching entries', *evidence])
+    assert all(path.read_text() == content for path, content in paths.items())
+
+
 def main():
     repository = Path(__file__).resolve().parent.parent
+    fixture = {}
+    scenarios = {
+        'backup-review-only': (exercise_backup_review,
+            'Backup review: lazy selection, cancellation, file backup publication and image review'),
+        'fallback-identity-only': (lambda session, root: exercise_fallback_identity(session, root, fixture['restart']),
+            'Filesystem UUID fallback disclosure, explicit pairing, lazy backup, exact backup browsing and persistent restart identity'),
+        'catalog-boundary-only': (exercise_catalog_boundary,
+            'Offline catalog exclusion labels, empty folders and navigation errors'),
+        'catalog-coverage-only': (exercise_catalog_coverage,
+            'Offline partial catalog labels, typed directory coverage and incomplete-folder navigation errors'),
+        'catalog-types-only': (exercise_catalog_types,
+            'Offline special-file metadata labels, inert FIFO/socket entries and internal symlinks'),
+        'catalog-redaction-only': (exercise_catalog_redaction,
+            'Catalog reader retention, redaction dates, offline alias errors and explicit whole-drive cleanup'),
+        'policy-editor-only': (exercise_policy_editor,
+            'Whole-drive and folder policy lookup beyond status pagination without resetting saved flags'),
+        'ram-pending-only': (exercise_ram_pending,
+            'RAM pending changes and confirmed drive sync across removal, export and reconnect'),
+        'catalog-limits-only': (exercise_catalog_limits,
+            'Per-run catalog review, cancellation, configured-limit reset and explicit larger capture without changing defaults'),
+        'storage-only': (exercise_storage,
+            'Explicit Jobs measurement separates sync baselines from optional catalogs without enabling indexing'),
+        'search-policy-only': (exercise_search_policy,
+            'Active search refresh after adding and removing a drive indexing exclusion'),
+        'indexed-search-policy-only': (lambda session, root: exercise_search_policy(session, root, indexed=True),
+            'Active semantic search refresh after adding and removing a drive indexing exclusion'),
+    }
+
     def configure(parser):
-        scenarios = parser.add_mutually_exclusive_group()
-        scenarios.add_argument('--backup-review-only', action='store_true')
-        scenarios.add_argument('--fallback-identity-only', action='store_true')
-        scenarios.add_argument('--catalog-boundary-only', action='store_true')
-        scenarios.add_argument('--catalog-coverage-only', action='store_true')
-        scenarios.add_argument('--catalog-types-only', action='store_true')
-        scenarios.add_argument('--catalog-redaction-only', action='store_true')
-        scenarios.add_argument('--policy-editor-only', action='store_true')
-        scenarios.add_argument('--ram-pending-only', action='store_true')
-        scenarios.add_argument('--catalog-limits-only', action='store_true')
-        scenarios.add_argument('--storage-only', action='store_true')
+        group = parser.add_mutually_exclusive_group()
+        for name in scenarios:
+            group.add_argument('--' + name, dest='scenario', action='store_const', const=name)
     args = application_arguments(__doc__, repository / 'target/debug/clip-file-manager', configure=configure)
+    indexed = args.scenario == 'indexed-search-policy-only'
     output, root = media_fixture_directory(args)
     for name in ['portable', 'local', 'backups']:
         (root / name).mkdir()
-    (root / 'portable/readme.txt').write_text('original portable contents\n')
     (root / 'portable/many').mkdir()
-    (root / 'portable/many/hidden.txt').write_text('Back up and sync this; exclude catalog/index traversal.\n')
-    if args.catalog_boundary_only:
+    if not indexed:
+        (root / 'portable/readme.txt').write_text('original portable contents\n')
+        (root / 'portable/many/hidden.txt').write_text('Back up and sync this; exclude catalog/index traversal.\n')
+    if args.scenario == 'catalog-boundary-only':
         (root / 'portable/empty').mkdir()
-    if args.catalog_types_only:
+    if args.scenario == 'catalog-types-only':
         os.mkfifo(root / 'portable/pipe.ts')
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(str(root / 'portable/socket'))
         (root / 'portable/root-link').symlink_to('.')
     (root / 'local/local-only.txt').write_text('Union merge keeps this file.\n')
-    fixture = {}
     def prepare(env, children):
         state = output / 'drive-state'
         env['LITTLE_CLIP_DRIVE_STATE_DIR'] = str(state)
         env['LITTLE_CLIP_DRIVE_MOUNT_HELPER'] = str(repository / 'target/debug/clip-drive-mount')
+        if indexed:
+            link_installed_inference(Path(env['XDG_DATA_HOME']) / 'little-screen-clip/search/index.sqlite')
         arguments = [str(repository / 'target/debug/examples/drive_fixture'), str(state), str(root / 'portable')]
-        if args.fallback_identity_only:
+        if args.scenario == 'fallback-identity-only':
             arguments.append('--filesystem-identity')
         fixture['process'] = children.start('drive-fixture', arguments, env=env, cwd=output, log_path=output / 'drive-fixture.log')
         def restart():
@@ -873,31 +936,10 @@ def main():
             wait_for(endpoint.exists, 'restarted owned drive fixture IPC')
         fixture['restart'] = restart
         wait_for(lambda: (Path(env['XDG_RUNTIME_DIR']) / 'little-screen-clip.sock').exists(), 'owned drive fixture IPC')
-        if args.policy_editor_only:
+        if args.scenario == 'policy-editor-only':
             seed_old_policy_rules(env)
-    if args.fallback_identity_only:
-        scenario = lambda session, root: exercise_fallback_identity(session, root, fixture['restart'])
-        scope = 'Filesystem UUID fallback disclosure, explicit pairing, lazy backup, exact backup browsing and persistent restart identity'
-    elif args.storage_only:
-        scenario, scope = exercise_storage, 'Explicit Jobs measurement separates sync baselines from optional catalogs without enabling indexing'
-    elif args.catalog_limits_only:
-        scenario, scope = exercise_catalog_limits, 'Per-run catalog review, cancellation, configured-limit reset and explicit larger capture without changing defaults'
-    elif args.ram_pending_only:
-        scenario, scope = exercise_ram_pending, 'RAM pending changes and confirmed drive sync across removal, export and reconnect'
-    elif args.policy_editor_only:
-        scenario, scope = exercise_policy_editor, 'Whole-drive and folder policy lookup beyond status pagination without resetting saved flags'
-    elif args.catalog_redaction_only:
-        scenario, scope = exercise_catalog_redaction, 'Catalog reader retention, redaction dates, offline alias errors and explicit whole-drive cleanup'
-    elif args.catalog_coverage_only:
-        scenario, scope = exercise_catalog_coverage, 'Offline partial catalog labels, typed directory coverage and incomplete-folder navigation errors'
-    elif args.catalog_types_only:
-        scenario, scope = exercise_catalog_types, 'Offline special-file metadata labels, inert FIFO/socket entries and internal symlinks'
-    elif args.catalog_boundary_only:
-        scenario, scope = exercise_catalog_boundary, 'Offline catalog exclusion labels, empty folders and navigation errors'
-    elif args.backup_review_only:
-        scenario, scope = exercise_backup_review, 'Backup review: lazy selection, cancellation, file backup publication and image review'
-    else:
-        scenario, scope = exercise, 'Drive context menus, RAM writeback, union enrollment, lazy backups, subtree exclusions, offline FUSE and preserved conflicts'
+    scenario, scope = scenarios.get(args.scenario, (exercise,
+        'Drive context menus, RAM writeback, union enrollment, lazy backups, subtree exclusions, offline FUSE and preserved conflicts'))
     return run_application_acceptance(args, output, root, scenario, scope, prepare_environment=prepare)
 
 

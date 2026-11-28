@@ -988,6 +988,13 @@ queue. The worker checks live aliases before reading, before inference, and befo
 delivering an answer.
 Accepted saves, sends, and collected items remain available.
 
+An observed drive policy change also clears worker-backed search results,
+their explanations and pending previews. Files reruns the accepted query when
+the policy is readable, while keeping any unfinished draft in the search box.
+Local filename filtering and ordinary browsing remain available. The search
+worker checks the policy publication before returning preliminary or final
+results.
+
 Catalogs, RAM mirrors, and backup destinations do not automatically enroll in content search. The default catalog budget is 250,000 entries, 256 MiB, depth 64, and ten minutes. The database byte limit is enforced independently of the entry limit (minimum 128 KiB). A budget limit or read failure is disclosed as partial coverage; excluded directories are not represented as known-empty folders. Explicit metadata redaction preserves the catalog's capture date and discloses the later change.
 
 Admitted backup destinations remain registered locally even when they are used only
