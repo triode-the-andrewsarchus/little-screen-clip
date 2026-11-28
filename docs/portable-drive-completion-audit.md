@@ -31,7 +31,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 4.3 | Partial | Bounded retries, metadata fidelity and hard-link preservation/reuse pass native checks. Read-only source guards now reject writable backing filesystems and policy loss on real FAT32/exFAT/NTFS, retaining current; ordinary live collection is preserved. Selectable reviewed/CLI read-only collection now owns flush/unmount/verified mount/copy/reader retirement/restoration. Real UDisks guest busy refusal, cancellation and late-cancel completion pass on all three source formats. Temporary mounts verify the original filesystem subtree and the known NTFS pathname options. Native kernel exFAT and kernel ntfs round trips through a userspace driver preserve the read-only backup and report a driver substitution on restoration. Temporary Btrfs collection selects the original identified subvolume and preserves its contents even when another subvolume is the default. Desktop password-agent, broader fidelity/mount-option and interruption matrices remain. |
 | 4.4 | Complete | Review and execution validate access, tooling and the previous version. Native tests cover missing tooling, denied bucket access, invalid bases, destination history and sharing. A real quota limit or full filesystem imposed during a copy fails the job, retains current and permits retry. |
 | 4.5 | Complete | Newly installed files are read back through the retained descriptor. A changed byte in a copied or reflinked output stops publication. Native FAT32, exFAT and NTFS sources retain exact prior bytes and confirm 256 KiB of exclusive Btrfs allocation for a 4 KiB edit after retry. |
-| 4.6 | Partial | Explicit retention now protects open providers with cross-process directory leases and checks mounted catalogs beyond status pagination. Durable withdrawal/quarantine, paused recovery and unprivileged Btrfs fallback now pass targeted and native-image acceptance. Broader interruption and responsiveness matrices remain. |
+| 4.6 | Complete | Explicit retention now protects open providers with cross-process directory leases and checks mounted catalogs beyond status pagination. Durable withdrawal/quarantine, paused recovery and unprivileged Btrfs fallback now pass targeted and native-image acceptance. Fresh unprivileged Btrfs acceptance covers seven abrupt-exit cleanup boundaries with repeated recovery and a still-sealed current version, active publication/control references, an independent FUSE reader with missing catalog status, and 10,000-file explicit/startup cleanup while controls and another pair progress. Allocation savings remain covered by 4.4/4.5. |
 | 5.1 | Complete | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Real USB removal and return during copying now pass on FAT32/exFAT/NTFS3. The desktop acceptance verifies password dismissal and approval through the installed systemd user service. Native unplug and reinsert now preserve the returned mount before request preparation, after command preparation, after unmount, and before image-read authorization. Removal during the old UDisks password wait reproduced an unwanted unmount. The new post-authorization helper preserves the returned mount through a real PAM prompt. Installed-session desktop dismissal and approval now pass for the guarded helper in dark and light appearances. |
 | 5.2 | Complete | Real UDisks/PolicyKit tests prove authorized image reads, unprivileged denial and busy-device refusal on FAT32/exFAT/NTFS partitions. The installed systemd user service now also passes desktop approval and dismissal with the KDE PolicyKit agent registered for the logind Wayland session. Dismissal restores the mount without publishing, and approval publishes a verified image. |
 | 5.3 | Complete | Exact authorized-device/image hashes, partition sizes, durable publication and checksummed source manifests pass on real FAT32/exFAT/NTFS GPT partitions. Manifests retain typed partition number/start/byte offset/logical sector size/type/label/flags and immediate containing-table type/identifier; unknown fields remain unknown. Native tests assert actual GPT layout and exact manifest retention. See the partition-layout checkpoint and its guest report. |
@@ -8090,3 +8090,52 @@ the modified backup file and reordered cycles in unrelated files.
 Plan item 5.4 now meets its image-delta and interrupted-version preservation
 requirements. The remaining partial rows, including backup retention and
 concurrent catalog-provider recovery, continue to define unfinished work.
+
+
+## Unprivileged Btrfs retention recovery and live readers
+
+The seven retirement crash boundaries now run against actual Btrfs versions as
+an ordinary UID in a disposable guest. The new boundary stops after the retired
+snapshot's read-only flag is cleared but before its first payload deletion.
+Partial/payload-gone/manifest-gone probes follow the same unsealing step as the
+production VFS fallback. Recovery reopens the store twice, completes cleanup,
+and keeps the current version's bytes and EROFS write control intact after every
+boundary. The original ordinary-only probe failed on its attempted modification
+of the still-sealed snapshot; that failure is retained as original-recovery.
+
+The native Btrfs runs also pass actual owner-level deletion fallback, a real
+separate-process FUSE reader whose catalog status record is removed, and active
+publication/image-control references. The active-reference test also checks
+that a staged payload remains intact while old completed versions are pruned.
+The missing-status reader stays readable and pruning is refused until its handle
+and helper close. These checks exercise backup storage on Btrfs independently
+of the source drive's filesystem.
+
+Both 10,000-file maintenance scenarios pass on Btrfs as the ordinary UID.
+Configure and an independent sync pair complete while cleanup remains active.
+Explicit pruning cancels and retries. Automatic startup cleanup survives a
+shutdown/restart and finishes without converting shutdown cancellation into a
+user pause. Source inventory is offline during those tests. The two cases take
+22.99 and 22.42 seconds in their guest test processes.
+
+Evidence is under
+`.fitness/evidence/nov28-btrfs-retirement/final-{recovery,fallback,readers,active,prune,startup}/`
+and confirmed-recovery. The committed vm_retention_btrfs.sh entrypoint accepts a
+build directory, the Cargo-reported test executable and a documented scenario.
+All 323 enabled backend tests pass. After expanding the active-reference case,
+all eight enabled retention-specific tests pass, and the active/recovery Btrfs
+reruns pass again. Scoped Clippy, formatting, diff and shell syntax checks pass.
+
+Plan item 4.6 is complete against its stated behavior. Allocation savings and
+immutable old versions have the native evidence recorded under 4.4/4.5.
+Retention now has direct evidence for unreferenced-version cleanup, active-stage
+and provider protection, interruption recovery and coordinator responsiveness.
+Other partial rows, including catalog provider replacement and index aliases,
+remain unfinished.
+
+Architecture comparison retains 4,482 clone groups, 145 cycles and average/max
+complexity 3.53/274. No production mechanism changed in this checkpoint. The raw
+comparison flags reordered cycle observations in unrelated files. The expanded
+recovery test measures CCN 4, its abrupt-exit probe 8, and the active-reference
+test 2. All seven saved guest reports above were checked for success, no timeout
+and exactly one passing selected test.

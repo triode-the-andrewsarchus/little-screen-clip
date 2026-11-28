@@ -16,9 +16,16 @@ fn versions() -> (FileFixture, Backup, Backup) {
 }
 
 #[test]
-fn an_uncertain_image_control_protects_its_referenced_version_without_a_loop_record() {
-    for kind in [crate::backup::IMAGE_CONTROL_KIND, "image-loop"] {
+fn in_flight_publication_or_image_control_protects_its_referenced_version() {
+    for kind in [
+        "backup-publication",
+        crate::backup::IMAGE_CONTROL_KIND,
+        "image-loop",
+    ] {
         let (fixture, old, current) = versions();
+        let staging = old.path.parent().unwrap().join(".incomplete-active");
+        fs::create_dir(&staging).unwrap();
+        fs::write(staging.join("payload"), b"accepted staging bytes").unwrap();
         // Malformed/uncertain ownership cannot be treated as absence. This guard is
         // conservative even if the journal references the wrong artifact kind.
         fixture.db.put(kind, &old.id, &1_u64).unwrap();
@@ -35,6 +42,10 @@ fn an_uncertain_image_control_protects_its_referenced_version_without_a_loop_rec
         prune(&fixture.db, &fixture.drive.id, 1, &fixture.cancel).unwrap();
         assert!(!old.path.exists());
         assert!(current.path.exists());
+        assert_eq!(
+            fs::read(staging.join("payload")).unwrap(),
+            b"accepted staging bytes"
+        );
     }
 }
 
@@ -133,6 +144,7 @@ fn retirement_reopens_after_each_durable_filesystem_boundary() {
         "withdrawn",
         "renamed",
         "quarantined",
+        "unsealed",
         "partial",
         "artifact-gone",
         "manifest-gone",
@@ -162,6 +174,15 @@ fn retirement_reopens_after_each_durable_filesystem_boundary() {
             b"current",
             "{boundary}"
         );
+        if current.incremental {
+            assert_eq!(
+                fs::write(current.path.join("file"), b"must stay sealed")
+                    .unwrap_err()
+                    .raw_os_error(),
+                Some(libc::EROFS),
+                "{boundary}"
+            );
+        }
     }
 }
 
@@ -393,6 +414,7 @@ fn retirement_crash_probe() {
             "withdrawn",
             "renamed",
             "quarantined",
+            "unsealed",
             "partial",
             "artifact-gone",
             "manifest-gone"
@@ -419,6 +441,12 @@ fn retirement_crash_probe() {
     if boundary == "renamed" {
         intent.quarantined = false;
         db.put(KIND, &backup.id, &intent).unwrap();
+    }
+    if ["unsealed", "partial", "artifact-gone", "manifest-gone"].contains(&boundary.as_str()) {
+        let retired = Root::open(&target).unwrap();
+        if retired.is_btrfs().unwrap() {
+            subvolume_read_only(&retired, false).unwrap();
+        }
     }
     if ["partial", "artifact-gone", "manifest-gone"].contains(&boundary.as_str()) {
         fs::remove_file(target.join("nested/leaf")).unwrap();

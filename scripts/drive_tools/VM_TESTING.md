@@ -560,3 +560,23 @@ reference, then restarts the service and compares the persisted failure. Retry
 must publish a new version while preserving the previous image's checksum.
 On Btrfs, retry must report delta collection and write less than one eighth of
 the partition capacity. The removable source still uses FAT32, exFAT or NTFS3.
+
+### Unprivileged Btrfs retirement recovery
+
+Use `vm_retention_btrfs.sh BUILD_DIRECTORY TEST_BINARY SCENARIO` as the guest
+entrypoint. It mounts a private loop-backed Btrfs destination and runs the
+selected check as UID 65534. Both temporary test data and completed backup
+versions live on that Btrfs filesystem.
+
+- `recovery` checks abrupt exit after withdrawal, lost rename acknowledgement,
+  quarantine, read-only flag clearing, partial deletion, payload removal and
+  manifest removal. Recovery runs twice and the current version stays sealed.
+- `fallback` prunes two older sealed subvolumes using the existing owner-level
+  fallback and preserves the current version and outside symlink target.
+- `readers` keeps an actual FUSE provider readable after removing its catalog
+  status record. Pruning must remain busy until the reader and helper close.
+- `active` protects versions referenced by publication/image-control journals
+  and retains a staged payload through pruning.
+- `prune` and `startup` use 10,000-file versions while Configure and an
+  independent pair's sync complete during actual cleanup. They exercise explicit
+  cancellation/retry and automatic recovery across shutdown/restart respectively.
