@@ -229,16 +229,7 @@ mod tests {
             last_success: None,
             status: "prepared".into(),
         };
-        let intent = Intent {
-            queued: Instant::now(),
-            pair: pair.id.clone(),
-            operation: None,
-            cancel: Arc::new(AtomicBool::new(false)),
-            paths: None,
-            initialize: false,
-            save: None,
-            writeback: None,
-        };
+        let intent = Intent::automatic(pair.id.clone(), None);
         let plan = Plan {
             pair,
             portable,

@@ -1,6 +1,7 @@
 //! Bounded reconciliation tasks retain their roots until real write completion.
 use super::*;
 use little_clip_core::jobs::task::Task;
+use rusqlite::{Transaction, TransactionBehavior};
 use std::collections::HashSet;
 mod enrollment;
 #[cfg(test)]
@@ -30,6 +31,20 @@ pub(super) struct Intent {
     pub save: Option<Arc<super::ram_save::Save>>,
     pub writeback: Option<super::ram_pending::Checkpoint>,
 }
+impl Intent {
+    pub(super) fn automatic(pair: String, paths: Option<Arc<HashSet<PathBuf>>>) -> Self {
+        Self {
+            queued: Instant::now(),
+            pair,
+            operation: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+            paths,
+            initialize: false,
+            save: None,
+            writeback: None,
+        }
+    }
+}
 pub(super) struct Pending {
     pub drive: String,
     pub intent: Intent,
@@ -39,7 +54,9 @@ pub(super) struct Pending {
 }
 /// Persists completed reconciliation effects for both normal jobs and pre-unmount flushes.
 pub(super) fn persist_result(db: &Store, intent: &Intent, result: &Result<String>) -> Result<()> {
-    let transaction = db.0.unchecked_transaction()?;
+    // Reserve the write before reading the pair. Another worker can advance
+    // the WAL between a deferred transaction's read and status update.
+    let transaction = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
     if let Some(mut pair) = db.get::<SyncPair>("pair", &intent.pair)? {
         match result {
             Ok(message) => {

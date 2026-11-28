@@ -6333,3 +6333,39 @@ observed SQLite lock in the concurrent partition-preparation test.
 The isolated retry passed. Architecture flags list reordered cycle
 members in unchanged scripts, with no new clone groups or complexity
 hotspots.
+
+## SQLite writer reservation during reconciliation
+
+A regression test forces another connection to write after the completion
+transaction reads the pair. With deferred admission, publishing the
+completion failed with `SQLITE_BUSY_SNAPSHOT` (517). The control is in
+`/tmp/lsc-nov27-sync-writer-red.log`.
+
+Debugger runs of the separate concurrent eject test located two more
+read-to-write upgrades. Initial enrollment could fail while updating
+the sync-stage journal version after a conditional table creation.
+A background sync could fail when updating fingerprint rows after reading
+the saved generation. The stacks are in
+`/tmp/lsc-nov27-sync-writer-enrollment-gdb.log`.
+
+All three paths now reserve the SQLite writer before reading within
+their transaction. Fingerprint publication still compares the recorded
+generation under that reservation. Source mount inspection happens before
+the writer is reserved, and file staging starts after its reservation
+transaction commits. Operation and receipt formats are unchanged.
+
+The concurrent eject test passed 15 consecutive runs under the same
+debugger breakpoints without a SQLite error. The deterministic completion
+test also passed. Exact replay is recorded in
+`/tmp/lsc-nov27-sync-writer-complete-gdb.log`. Native same-path remount
+and inventory recovery passed on FAT32, exFAT and NTFS3. The exFAT USB
+cancellation test also preserved the completed preflush receipt and later
+reconciled successfully. The final guest reports are in
+`.fitness/evidence/nov27-mount-refresh-commit-exact-1795828165/`
+and `.fitness/evidence/nov27-usb-sync-completion-writer-exact-1795828165/`.
+
+All 293 enabled backend tests passed on the committed sources. Application
+targets type-check and scoped Clippy passes with the inherited geography
+lint allowed. The architecture report flags pre-existing service-file
+clones and reordered script cycles. Clone, cycle and average complexity
+totals are unchanged.

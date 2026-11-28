@@ -1,6 +1,7 @@
 //! Bind reusable portable scan rows to the observed enrollment and source lifetime.
 use super::*;
 use crate::{StorageIdentity, mounts::Lifetime};
+use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const KIND: &str = "sync-fingerprints";
@@ -126,11 +127,14 @@ pub(super) fn refresh(
     provenance: &Provenance,
     entries: Vec<(PathBuf, Option<Entry>)>,
 ) -> Result<()> {
+    // Inspect the source before reserving the database writer. The published
+    // generation still must match inside the write transaction.
+    if !Provenance::capture(pair, root).is_ok_and(|current| provenance.same_source(&current)) {
+        return Ok(());
+    }
     let id = format!("{}:portable", pair.id);
-    let transaction = db.0.unchecked_transaction()?;
-    if Provenance::load(db, &id).ok().flatten().as_ref() != Some(provenance)
-        || !Provenance::capture(pair, root).is_ok_and(|current| provenance.same_source(&current))
-    {
+    let transaction = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
+    if Provenance::load(db, &id).ok().flatten().as_ref() != Some(provenance) {
         return Ok(());
     }
     for (path, entry) in entries {

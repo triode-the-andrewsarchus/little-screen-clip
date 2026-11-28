@@ -946,16 +946,7 @@ impl Owner {
             } else {
                 shared_paths.clone()
             };
-            self.queue_sync(reconciliation::Intent {
-                queued: Instant::now(),
-                pair: pair.id,
-                operation: None,
-                cancel: Arc::new(AtomicBool::new(false)),
-                paths: selected_paths,
-                initialize: false,
-                save: None,
-                writeback: None,
-            });
+            self.queue_sync(reconciliation::Intent::automatic(pair.id, selected_paths));
         }
     }
     fn publish_policy(&mut self, fresh: bool) -> Result<()> {

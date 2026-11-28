@@ -1,6 +1,7 @@
 //! Local ownership receipts keep interrupted unpublished files out of user unions.
 use super::*;
 use crate::{StorageIdentity, root::CopyStage};
+use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{fs::File, os::unix::fs::FileExt, time::Duration};
 
@@ -100,7 +101,9 @@ impl CopyStage for Copy<'_> {
     fn create(&mut self, parent: &File) -> Result<tempfile::NamedTempFile> {
         // Commit a name before creating it. A crash in the creation/receipt gap
         // leaves an uncertain candidate, never permission to delete a user file.
-        let transaction = self.db.0.unchecked_transaction()?;
+        // Checking an existing proof table can start a read snapshot. Reserve
+        // the write first so its version and ownership updates can follow.
+        let transaction = Transaction::new_unchecked(&self.db.0, TransactionBehavior::Immediate)?;
         self.db.0.execute("CREATE TABLE IF NOT EXISTS sync_stage_proofs (id TEXT NOT NULL,bytes INTEGER NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(id,bytes))", [])?;
         self.db
             .0
