@@ -249,7 +249,7 @@ impl<'a> Fields<'a> {
     }
 }
 
-fn indexed_row(name: &str) -> Option<(u32, bool)> {
+pub(super) fn indexed_row(name: &str) -> Option<(u32, bool)> {
     let (kind, address) = name.split_once(' ')?;
     let page = match kind {
         "Page" => true,

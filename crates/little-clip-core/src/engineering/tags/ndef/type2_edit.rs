@@ -26,23 +26,25 @@ pub fn update_type2_image(
         .ok_or(Error::Truncated)?;
     let encoded = encode(records)?;
     let changed = replace_tlv(&original, &encoded)?;
+    let pages = original.chunks_exact(4).zip(changed.chunks_exact(4));
+    let mut pages_left = pages.clone().filter(|(old, new)| old != new).count();
     let mut output = String::with_capacity(source.len());
     let source =
         std::str::from_utf8(&source).map_err(|_| Error::Invalid("NFC document encoding"))?;
     for line in source.split_inclusive('\n') {
         let Some(page) = line
             .split_once(':')
-            .and_then(|(key, _)| key.trim().strip_prefix("Page "))
-            .and_then(|number| number.parse::<usize>().ok())
-            .and_then(|n| n.checked_sub(4))
+            .and_then(|(key, _)| flipper::indexed_row(key.trim()))
+            .and_then(|(address, is_page)| is_page.then_some(address))
+            .and_then(|address| address.checked_sub(4))
         else {
             output.push_str(line);
             continue;
         };
-        let start = page * 4;
-        if let Some(bytes) = changed.get(start..start + 4)
-            && original[start..start + 4] != *bytes
+        if let Some((old, bytes)) = pages.clone().nth(page as usize)
+            && old != bytes
         {
+            pages_left -= 1;
             write!(output, "Page {}:", page + 4).expect("writing a String cannot fail");
             for byte in bytes {
                 write!(output, " {byte:02X}").expect("writing a String cannot fail");
@@ -55,6 +57,11 @@ pub fn update_type2_image(
         } else {
             output.push_str(line);
         }
+    }
+    if pages_left != 0 {
+        return Err(Error::Unsupported(
+            "NDEF update requires captured Type 2 page rows",
+        ));
     }
     Ok(output.into_bytes())
 }
@@ -167,5 +174,26 @@ mod tests {
             .unwrap()
             .replace("E1 10 06 00", "E1 10 06 0F");
         assert!(update_type2_image(locked.as_bytes(), &[], &cancel).is_err());
+    }
+
+    #[test]
+    fn type2_copy_preserves_unknown_fields_with_oversized_page_numbers() {
+        let mut original = String::from_utf8(fixture()).unwrap();
+        let field = format!("Page {}: unrelated metadata\r\n", usize::MAX);
+        original.push_str(&field);
+        let record = RecordData::uri("https://example.org").unwrap();
+        let cancel = AtomicBool::new(false);
+        let copy = update_type2_image(original.as_bytes(), &[record], &cancel).unwrap();
+        assert!(std::str::from_utf8(&copy).unwrap().ends_with(&field));
+    }
+
+    #[test]
+    fn type2_copy_requires_page_records_for_every_changed_row() {
+        let input = String::from_utf8(fixture())
+            .unwrap()
+            .replace("Page 4:", "Block 4:");
+        let record = RecordData::uri("https://example.org").unwrap();
+        let cancel = AtomicBool::new(false);
+        assert!(update_type2_image(input.as_bytes(), &[record], &cancel).is_err());
     }
 }
