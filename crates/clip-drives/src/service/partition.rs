@@ -656,10 +656,60 @@ pub(super) fn unmount(drive: &Drive) -> Result<()> {
 fn mount(drive: &Drive, view: Option<&MountView>) -> Result<()> {
     filesystem_action(drive, "mount", view)
 }
+fn filesystem_target(drive: &Drive, mounting: bool) -> Result<PathBuf> {
+    // Choose the authority selector first. If its link disappears after
+    // this point, UDisks must fail its lookup using the same selector.
+    let target = disk_sequence_target(drive)?.unwrap_or_else(|| drive.device.clone());
+
+    // Admission and the actual authority call can be separated by a wait.
+    // A newly attached partition may already use the same /dev name.
+    let selector = drive.device.to_str().ok_or("Invalid UDisks device name")?;
+    let current = discovery::select(discovery::discover()?, selector)?;
+    let expected_mount = if mounting { None } else { drive.mount.as_ref() };
+    if !same_partition(&current, drive) || current.mount.as_ref() != expected_mount {
+        return Err("Partition lifetime or mount changed before the UDisks request".into());
+    }
+
+    Ok(target)
+}
+
+fn disk_sequence_target(drive: &Drive) -> Result<Option<PathBuf>> {
+    let Some(sequence) = drive.disk_sequence.filter(|&value| value != 0) else {
+        return Ok(None);
+    };
+    let name = match drive.partition_layout.as_deref() {
+        Some(PartitionLayout {
+            number: Some(partition),
+            ..
+        }) => format!("{sequence}-part{partition}"),
+        Some(_) => return Ok(None),
+        None => sequence.to_string(),
+    };
+    let link = Path::new("/dev/disk/by-diskseq").join(name);
+    match fs::canonicalize(&link) {
+        // udisksctl matches this literal udev symlink against the block
+        // object's links. Passing the canonical node would lose the lifetime.
+        Ok(device) if device == fs::canonicalize(&drive.device)? => Ok(Some(link)),
+        Ok(_) => Err("Disk-sequence link does not name the accepted partition".into()),
+        // Some udev versions/devices do not publish a disk-sequence link.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn filesystem_action(drive: &Drive, verb: &str, view: Option<&MountView>) -> Result<()> {
+    run_filesystem_request(filesystem_request(drive, verb, view)?, verb)
+}
+
+pub(super) fn filesystem_request(
+    drive: &Drive,
+    verb: &str,
+    view: Option<&MountView>,
+) -> Result<CommandRequest> {
+    let device = filesystem_target(drive, verb == "mount")?;
     let mut request = CommandRequest::new("udisksctl")
         .args([verb, "--block-device"])
-        .arg(&drive.device);
+        .arg(device);
     if verb == "mount" {
         if let Some(view) = view {
             request = request.args(["--filesystem-type", view.request_driver()]);
@@ -672,14 +722,16 @@ fn filesystem_action(drive: &Drive, verb: &str, view: Option<&MountView>) -> Res
             request = request.arg("--options").arg(options.join(","));
         }
     }
-    let output = request
-        // Keep the accepted authority request until its actual reply/child exit.
+    // Keep the accepted authority request until its actual reply/child exit.
+    Ok(request
         .timeout(Duration::MAX)
         .max_output_bytes(64 * 1024)
         .own_process_group()
-        .die_with_parent()
-        .run()
-        .map_err(|error| error.to_string())?;
+        .die_with_parent())
+}
+
+pub(super) fn run_filesystem_request(request: CommandRequest, verb: &str) -> Result<()> {
+    let output = request.run().map_err(|error| error.to_string())?;
     if !output.status.success() {
         return Err(format!(
             "Could not {verb} partition; local and RAM edits retained: {}",

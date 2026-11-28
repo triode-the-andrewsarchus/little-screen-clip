@@ -1,7 +1,9 @@
-//! Remove an authorized source during an actual partition image read.
+//! Remove an owned USB partition while preparing or collecting a native image.
 use super::*;
 use crate::root::copy_gate::Gate;
 use crate::service::tests::native_usb;
+use crate::sync_edge_tests::native_fs::GuestMount;
+use little_clip_core::kernel_interface::{self, MountIdentity};
 use std::os::unix::fs::FileExt;
 
 fn returned_partition(original: &Drive, returned_disk: &Path) -> Drive {
@@ -28,6 +30,183 @@ fn returned_partition(original: &Drive, returned_disk: &Path) -> Drive {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn assert_no_staged_image(state: &Path) {
+    let db = Store::existing(&state.join("drives.sqlite"), true).unwrap();
+    assert!(
+        db.ids(backup::IMAGE_STAGING_KIND, "", 2)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Boundary {
+    UnmountRequest,
+    UnmountDispatch,
+    UnmountReply,
+    ImageRead,
+}
+
+#[test]
+#[ignore = "requires the isolated partition/authority guest and USB transport"]
+fn native_image_usb_replug_before_unmount_keeps_returned_mount() {
+    interrupt_image_preparation(Boundary::UnmountRequest);
+}
+
+#[test]
+#[ignore = "requires the isolated partition/authority guest and USB transport"]
+fn native_image_usb_replug_before_udisks_lookup_keeps_returned_mount() {
+    interrupt_image_preparation(Boundary::UnmountDispatch);
+}
+
+#[test]
+#[ignore = "requires the isolated partition/authority guest and USB transport"]
+fn native_image_usb_replug_after_unmount_keeps_returned_mount() {
+    interrupt_image_preparation(Boundary::UnmountReply);
+}
+
+#[test]
+#[ignore = "requires the isolated partition/authority guest and USB transport"]
+fn native_image_usb_replug_before_image_read_keeps_returned_mount() {
+    interrupt_image_preparation(Boundary::ImageRead);
+}
+
+fn interrupt_image_preparation(boundary: Boundary) {
+    let original = selected(&native_fs::guest_drive());
+    let target = original.mount.as_deref().unwrap();
+    let mount_id = || kernel_interface::unique_mount_id(&kernel_interface::pin(target, true)?);
+    let old_id = mount_id().unwrap();
+    let old_mount = MountIdentity::directory(target).unwrap();
+    let filesystem = mounted_record(&original).filesystem;
+    let temp = tempfile::tempdir().unwrap();
+    let destination = temp.path().join("backups");
+    let state = temp.path().join("state");
+    let (entered, release, gate) = worker_gate();
+    let mut authority = partition::Authority::default();
+    if boundary == Boundary::ImageRead {
+        let open = authority.open_image.clone();
+        authority.open_image = Arc::new(move |drive, source| {
+            gate();
+            open(drive, source)
+        });
+    } else {
+        let unmount = authority.unmount.clone();
+        authority.unmount = Arc::new(move |drive| match boundary {
+            Boundary::UnmountRequest => {
+                gate();
+                unmount(drive)
+            }
+            Boundary::UnmountDispatch => {
+                let command = partition::filesystem_request(drive, "unmount", None)?;
+                assert!(
+                    command
+                        .build_command()
+                        .get_args()
+                        .any(|arg| { Path::new(arg).starts_with("/dev/disk/by-diskseq") }),
+                    "Fixture must advertise a disk-sequence link"
+                );
+                gate();
+                partition::run_filesystem_request(command, "unmount")
+            }
+            Boundary::UnmountReply => {
+                unmount(drive)?;
+                gate();
+                Ok(())
+            }
+            Boundary::ImageRead => unreachable!(),
+        });
+        authority.open_image =
+            Arc::new(|_, _| panic!("Unmount interruption admitted an image read"));
+    }
+    let service = Service::start_with_authority(
+        DriveConfig {
+            backup_directory: Some(destination.clone()),
+            ..Default::default()
+        },
+        state.clone(),
+        Arc::new(discovery::discover),
+        None,
+        Arc::new(authority),
+        publication::Publication::default(),
+    )
+    .unwrap();
+    let request = |restore_mounted| DriveRequest::Backup {
+        drive: original.id.clone(),
+        kind: BackupKind::Image,
+        restore_mounted,
+    };
+    let operation = accept(&service, request(true));
+    entered.recv_timeout(Duration::from_secs(12)).unwrap();
+    let held = wait_operation(&service, &operation, |_| true);
+    let phase = if boundary == Boundary::ImageRead {
+        PartitionPhase::OpeningImage
+    } else {
+        PartitionPhase::Unmounting
+    };
+    assert_eq!(held.partition.unwrap().phase, phase);
+    assert_eq!(held.bytes, 0);
+    assert_eq!(
+        selected(&original).mount.is_some(),
+        matches!(
+            boundary,
+            Boundary::UnmountRequest | Boundary::UnmountDispatch
+        )
+    );
+
+    eprintln!("Native USB image preparation paused at {boundary:?}");
+    native_usb::unplug();
+    if mount_id().ok() == Some(old_id) {
+        native_usb::detach(old_mount);
+    }
+    let returned = returned_partition(&original, &native_usb::replug());
+    let returned_mount = GuestMount::start(
+        CommandRequest::new("/usr/bin/mount")
+            .args(["--internal-only", "-t", &filesystem])
+            .arg(&returned.device),
+        target,
+    );
+    let replacement = mount_id().unwrap();
+    assert_ne!(replacement, old_id);
+    assert_eq!(selected(&returned).mount.as_deref(), Some(target));
+    eprintln!(
+        "USB image preparation held at {boundary:?}; returned on {} (original {})",
+        returned.device.display(),
+        original.device.display()
+    );
+    assert_unfinished(&service, &operation);
+    release.send(()).unwrap();
+
+    let failed = wait_operation(&service, &operation, |op| op.finished.is_some());
+    eprintln!(
+        "USB image preparation settled at {boundary:?}: {}",
+        failed.message
+    );
+    assert_eq!(failed.state, "failed", "{failed:?}");
+    assert!(failed.backup_publication.is_none());
+    assert_eq!(failed.bytes, 0);
+    assert!(status(&service).backups.is_empty());
+    assert_no_staged_image(&state);
+    assert_eq!(mount_id().unwrap(), replacement);
+    assert_eq!(selected(&returned).mount.as_deref(), Some(target));
+
+    service.shutdown().unwrap();
+    drop(returned_mount);
+    let service = start_image_service(temp.path());
+    let replayed = wait_operation(&service, &operation, |op| op.finished.is_some());
+    assert_eq!(replayed.message, failed.message);
+    let retry = finish(&service, request(false));
+    let published = retry.backup_publication.unwrap();
+    assert_eq!(
+        fs::metadata(&published.path).unwrap().len(),
+        returned.capacity
+    );
+    assert_eq!(
+        digest(File::open(&published.path).unwrap()),
+        digest(File::open(&returned.device).unwrap())
+    );
+    service.shutdown().unwrap();
 }
 
 #[test]
@@ -104,12 +283,7 @@ fn native_image_usb_replug_preserves_prior_backup() {
         failed.message
     );
 
-    let db = Store::existing(&state.join("drives.sqlite"), true).unwrap();
-    assert!(
-        db.ids(backup::IMAGE_STAGING_KIND, "", 2)
-            .unwrap()
-            .is_empty()
-    );
+    assert_no_staged_image(&state);
     assert!(!held.path.exists());
     assert_eq!(fs::read(&pointer).unwrap(), before);
     let backups = status(&service).backups;
