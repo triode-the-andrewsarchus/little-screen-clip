@@ -125,3 +125,109 @@ pub(super) fn write(excluded: Vec<PathBuf>) {
         eprintln!("NATIVE_CONSUMER_POLICY {relative:?} index={index}");
     }
 }
+
+#[test]
+#[ignore = "requires an owned native guest and the desktop reader executable"]
+fn daemon_policy_guards_search_inventory_and_extraction() {
+    use clip_search::reader::{Reply, Request};
+    use little_clip_core::process::CommandRequest;
+    use std::sync::atomic::AtomicBool;
+
+    let root = fixture_root();
+    ready();
+    let program = PathBuf::from(std::env::var_os("LITTLE_CLIP_POLICY_READER").unwrap());
+    assert_eq!(program.file_name().unwrap(), "clip-file-manager");
+    let read = |request: Request| -> Result<Reply, String> {
+        let output = CommandRequest::new(&program)
+            .arg("--internal-file-search-reader")
+            .stdin_bytes(serde_json::to_vec(&request).unwrap())
+            .die_with_parent()
+            .own_process_group()
+            .timeout(Duration::from_secs(10))
+            .max_output_bytes(1024 * 1024)
+            .run()
+            .unwrap();
+        assert!(output.status.success(), "{}", output.stderr_lossy());
+        assert!(!output.stdout_truncated);
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let Reply::Root(origin) = read(Request::Probe(root.clone())).unwrap() else {
+        panic!("Expected an admitted search root");
+    };
+    // Reader clients use the admitted root spelling returned by the probe.
+    let root = origin.path.clone();
+    let excluded = root.join("excluded");
+    std::fs::create_dir(&excluded).unwrap();
+    let path = excluded.join("needle.txt");
+    let content = "---\ndate: 2026-11-28\n---\nportable-policy-marker\n";
+    std::fs::write(&path, content).unwrap();
+    std::fs::write(root.join("visible.txt"), "independent content").unwrap();
+    let entry = super::super::filesystem::read_directory(&excluded, &AtomicBool::new(false))
+        .unwrap()
+        .entries
+        .remove(0);
+    let listing = |path: &Path| Request::List {
+        output: None,
+        root: origin.clone(),
+        path: path.into(),
+        hidden: true,
+        exclusions: Vec::new(),
+    };
+    let content_requests = [
+        Request::Header {
+            root: origin.clone(),
+            entry: entry.clone(),
+        },
+        Request::Extract {
+            root: origin.clone(),
+            entry: entry.clone(),
+            cursor: 0,
+            text_only: true,
+        },
+        Request::Verify {
+            root: origin.clone(),
+            entry: entry.clone(),
+        },
+        Request::Fingerprint {
+            root: origin.clone(),
+            entry,
+        },
+    ];
+    for enabled in [true, false, true] {
+        write(if enabled {
+            vec![]
+        } else {
+            vec![excluded.clone()]
+        });
+        let Reply::Directory(inventory) = read(listing(&root)).unwrap() else {
+            panic!("Expected a bounded filename inventory");
+        };
+        let names: BTreeSet<_> = inventory
+            .directory
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert!(names.contains("visible.txt"));
+        assert_eq!(names.contains("excluded"), enabled);
+        assert_eq!(read(listing(&excluded)).is_ok(), enabled);
+        assert_eq!(read(Request::Probe(excluded.clone())).is_ok(), enabled);
+        for request in &content_requests {
+            let result = read(request.clone());
+            assert_eq!(result.is_ok(), enabled);
+            match result {
+                Ok(Reply::Header(text)) => assert_eq!(text, content),
+                Ok(Reply::Prepared(prepared)) => {
+                    assert!(prepared.text.contains("portable-policy-marker"));
+                }
+                Ok(Reply::Fingerprint(digest)) => assert!(digest.is_some()),
+                _ => {}
+            }
+        }
+        // Optional search exclusions must not become a general read prohibition.
+        assert_eq!(
+            crate::file_source::read_file_bytes(&path, 1024, false, false).unwrap(),
+            content.as_bytes()
+        );
+    }
+}

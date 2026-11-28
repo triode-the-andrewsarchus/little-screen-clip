@@ -28,7 +28,8 @@ for consumer in \
     file_manager::search::image_order::tests::no_index_policy_hides_cached_hashes_and_retires_pending_results \
     file_manager::constellation::indexer::tests::drive_no_index_policy_prunes_audio_discovery_and_cached_observations \
     file_manager::gallery::similarity::scanner::tests::drive_no_index_policy_prunes_photo_subtrees_before_discovery \
-    file_manager::gallery::similarity::index::tests::drive_no_index_policy_rejects_cache_hits_and_changes_during_initialization; do
+    file_manager::gallery::similarity::index::tests::drive_no_index_policy_rejects_cache_hits_and_changes_during_initialization \
+    file_manager::tests::native_policy::daemon_policy_guards_search_inventory_and_extraction; do
 for mode in literal symlink bind case; do
     state=$(/usr/bin/mktemp -d /work/consumer-policy.XXXXXX)
     source=/work/media/consumer-policy-$mode-$$
@@ -55,6 +56,7 @@ for mode in literal symlink bind case; do
     export LITTLE_CLIP_DRIVE_STATE_DIR=$state/data
     export LITTLE_CLIP_INDEX_POLICY_TEST=$view
     export LITTLE_CLIP_POLICY_DAEMON_TEST=1
+    export LITTLE_CLIP_POLICY_READER=$build/clip-file-manager
     "$build/examples/drive_fixture" "$state/data" "$source" >"$state/daemon.log" 2>&1 &
     fixture_pid=$!
     ready=0
@@ -65,7 +67,7 @@ for mode in literal symlink bind case; do
     test "$ready" = 1
     echo "NATIVE_CONSUMER_START=$LITTLE_CLIP_DRIVE_TEST_FILESYSTEM:$mode:$consumer"
     result=0
-    "$test_binary" --exact "$consumer" --nocapture --test-threads=1 >"$state/consumer.log" 2>&1 || result=$?
+    "$test_binary" --exact "$consumer" --include-ignored --nocapture --test-threads=1 >"$state/consumer.log" 2>&1 || result=$?
     cleanup
     cat "$state/consumer.log" "$state/daemon.log"
     test "$result" = 0

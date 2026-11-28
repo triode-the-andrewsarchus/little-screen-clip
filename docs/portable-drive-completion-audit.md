@@ -9615,3 +9615,46 @@ NLOC, no functions or clone groups, with unchanged average/max complexity and
 cycle count. Raw cycle warnings reorder the same unchanged Python/vendor
 members; those sources are absent from this diff. Items 6.2/6.3 remain Partial
 for the remaining search/extraction/result consumers and remount coverage.
+
+## Native search reader inventory and extraction
+
+The owned native matrix now dispatches the ordinary desktop executable's real
+`--internal-file-search-reader` entrypoint, using the existing typed protocol and
+bounded CommandRequest. No test calls the disposable helper entrypoint in the
+test process. The probe is ignored outside explicit owned-guest selection and
+checks the VM/state/socket guards before any work.
+
+The terminal report at
+`.fitness/evidence/nov28-native-published-search-consumers/report.json` records
+success, no timeout and QEMU exit zero. **66** cases pass: 24 FAT32, 24 exFAT and
+18 default NTFS3, with six unavailable NTFS3 case aliases reported separately.
+The new reader probe accounts for 11 cases. It captures the admitted root
+spelling, then checks filename inventory, subtree enrollment, header reads,
+text extraction, observed-file verification and fingerprints before exclusion,
+during exclusion and after enabling. The independent visible sibling remains
+listed, excluded directories disappear before traversal, and retained source
+requests cannot read the excluded payload. Positive phases verify actual header
+bytes, extracted marker text and a present digest. Ordinary explicit byte reads
+continue to work during exclusion.
+
+Host policy selection passes 26 tests, with this one explicitly owned-guest
+probe ignored on the host and executed successfully in each native case. Strict
+file-manager all-target Clippy, root formatting, shell syntax and whitespace
+checks pass. Architecture comparison against nov28-before-native-search-consumers
+adds 102 NLOC and one test function; clone groups, average/max complexity and
+cycle count are unchanged. Its duplicate guard already exists in that baseline,
+and raw cycle findings reorder unchanged vendor/Python members.
+
+This directly covers the common guarded inventory and payload boundaries used
+by filename fallback, on-demand content search, extraction columns and
+result-bound previews. The existing consumer inventory traces those callers and
+their cache/result-retirement tests separately; this run is not an end-to-end
+search/coordinator or Globe UI run. Items 6.2/6.3 retain their remaining consumer
+composition/remount checks.
+
+The next concrete coordinator issue under 1.5 is confirmed by source inspection:
+`Owner::execute(DiscardRam)` calls `discard_ram` synchronously. Legacy sessions
+scan the tree there, and image-backed sessions drop Mounted there; its destructor
+can wait five seconds for the owned child, then run unmount. This work must move
+to retained worker ownership, including helper retirement and recorded results.
+Status reads are independently served, but other coordinator work can be delayed.
