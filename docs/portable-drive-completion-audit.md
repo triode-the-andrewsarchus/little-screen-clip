@@ -6684,3 +6684,19 @@ manager targets type-check.
 All 624 enabled core tests passed with the packaged media worker. Scoped
 Clippy passed with the inherited geography lint allowed. Architecture
 reports contain the same clone signatures and dependency-cycle memberships.
+
+## Occupied conflict fallback names
+
+The conflict fixture occupied the preferred name and two numbered candidates.
+The suffixed candidates contained the same bytes as the portable edit. The
+previous daemon treated the first file as its conflict output. The red fixture
+is in `/tmp/lsc-nov28-occupied-conflict-red.log`.
+
+The allocator now checks name availability on both roots for every new
+conflict. Existing conflict records still drive retries. Name allocation
+uses metadata and skips the content reads previously used to compare
+occupied candidates. The native FAT32, exFAT and NTFS3 runs verify numbered
+fallback, retained originals and ordinary files, and retry of an incomplete
+conflict under its existing names.
+Reports are in `.fitness/evidence/nov28-conflict-unoccupied-variants-commit/`.
+Scoped Clippy passed with the inherited geography lint allowed.

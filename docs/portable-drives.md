@@ -454,8 +454,9 @@ Use **Keep in sync → Pair with a folder…**. Initial synchronization gives bo
 
 Concurrent edits to `report.txt` preserve `report.portable.txt` and
 `report.local.txt` on both sides and create a persistent conflict record.
-An occupied preferred name gets a content suffix to protect the existing
-file. Previously recorded conflicts keep their variant names. Choose the
+An occupied preferred name gets a content suffix. Sync checks both sides
+for an unused name and adds a number if the suffixed name is occupied.
+Previously recorded conflicts keep their variant names. Choose the
 same original on both sides to resolve the conflict. Acknowledging it keeps
 its variants. Directory and type conflicts preserve complete variants.
 A deletion concurrent with an edit restores the edit and reports the conflict.

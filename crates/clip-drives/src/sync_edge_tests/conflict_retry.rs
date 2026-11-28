@@ -230,3 +230,62 @@ fn assert_receipts(db: &Store, conflict: &DriveConflict) {
     });
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn conflict_fallback_names_leave_equal_existing_files_independent() {
+    occupied_names(Fixture::new());
+}
+
+#[test]
+#[ignore = "requires isolated FAT32, exFAT and NTFS guest source mounts"]
+fn native_conflict_fallback_names_leave_equal_existing_files_independent() {
+    let (_media, fixture, _) = native_fs::fixture();
+    occupied_names(fixture);
+}
+
+fn occupied_names(fixture: Fixture) {
+    use sha2::{Digest, Sha256};
+    let original = "report.txt";
+    let portable = b"portable edit";
+    let local = b"local edit";
+    fs::write(fixture.a.join(original), portable).unwrap();
+    fs::write(fixture.b.join(original), local).unwrap();
+
+    let hash = format!("{:x}", Sha256::digest(portable));
+    let key = format!("{:x}", Sha256::digest(hash));
+    let suffix = &key[..12];
+    let preferred = "report.portable.txt";
+    let first = format!("report.portable-{suffix}.txt");
+    let second = format!("report.portable-1-{suffix}.txt");
+    fs::write(fixture.a.join(preferred), b"ordinary file").unwrap();
+    fs::write(fixture.a.join(&first), portable).unwrap();
+    fs::write(fixture.b.join(&second), portable).unwrap();
+
+    fixture.run().unwrap();
+    let conflicts = fixture.db.list::<DriveConflict>("conflict", 0, 5).unwrap();
+    assert_eq!(conflicts.len(), 1);
+    let conflict = &conflicts[0];
+    assert!(conflict.complete);
+    assert_eq!(
+        conflict.portable,
+        std::path::Path::new(&format!("report.portable-2-{suffix}.txt"))
+    );
+    for (root, original_content) in [(&fixture.a, portable.as_slice()), (&fixture.b, local)] {
+        assert_eq!(fs::read(root.join(original)).unwrap(), original_content);
+        assert_eq!(fs::read(root.join(preferred)).unwrap(), b"ordinary file");
+        for name in [&first, &second] {
+            assert_eq!(fs::read(root.join(name)).unwrap(), portable);
+        }
+        assert_eq!(fs::read(root.join(&conflict.portable)).unwrap(), portable);
+        assert_eq!(fs::read(root.join(&conflict.local)).unwrap(), local);
+    }
+    assert_eq!(fixture.run().unwrap().conflicts, 1);
+    assert_eq!(
+        fixture
+            .db
+            .list::<DriveConflict>("conflict", 0, 5)
+            .unwrap()
+            .len(),
+        1
+    );
+}

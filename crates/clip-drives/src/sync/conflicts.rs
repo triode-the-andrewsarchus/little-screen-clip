@@ -48,7 +48,6 @@ fn tree_scan(
 struct PreservedTree {
     root: Root,
     scan: String,
-    hash: String,
 }
 fn content_key(
     db: &Store,
@@ -58,58 +57,21 @@ fn content_key(
 ) -> Result<(String, Option<PreservedTree>)> {
     if entry.kind == "directory" {
         let (root, scan, hash) = tree_scan(db, root, &entry.path, cancel)?;
-        Ok((hash.clone(), Some(PreservedTree { root, scan, hash })))
+        Ok((hash, Some(PreservedTree { root, scan })))
     } else {
         let hash = signature(entry)?;
         Ok((format!("{:x}", Sha256::digest(hash.as_bytes())), None))
     }
 }
-fn matches_variant(
-    db: &Store,
-    root: &Root,
-    name: &Path,
-    entry: &Entry,
-    tree: Option<&PreservedTree>,
-    cancel: &AtomicBool,
-) -> Result<bool> {
-    let Some(metadata) = root.metadata(name)? else {
-        return Ok(true);
-    };
-    match entry.kind.as_str() {
-        "file" => Ok(metadata.is_file()
-            && metadata.len() == entry.size
-            && root.digest(name, entry.size, cancel)? == signature(entry)?),
-        "symlink" => {
-            if !metadata.file_type().is_symlink() {
-                return Ok(false);
-            }
-            let (_p, path) = root.parent(name, false)?;
-            Ok(Some(fs::read_link(path)?) == entry.link)
-        }
-        "directory" => {
-            if !metadata.is_dir() {
-                return Ok(false);
-            }
-            let (_, scan, hash) = tree_scan(db, root, name, cancel)?;
-            db.clear_scan(&scan)?;
-            Ok(tree.is_some_and(|tree| tree.hash == hash))
-        }
-        _ => Ok(false),
-    }
-}
 impl Reconcile<'_> {
-    fn choose_variant(
-        &self,
-        entry: &Entry,
-        side: &str,
-        key: &str,
-        tree: Option<&PreservedTree>,
-    ) -> Result<PathBuf> {
-        let preferred = variant(&entry.path, side, None);
-        if !blocked::contains(self.db, &self.pair.id, &preferred)?
-            && self.portable.metadata(&preferred)?.is_none()
-            && self.local.metadata(&preferred)?.is_none()
-        {
+    fn choose_variant(&self, path: &Path, side: &str, key: &str) -> Result<PathBuf> {
+        let available = |name: &Path| -> Result<bool> {
+            Ok(!blocked::contains(self.db, &self.pair.id, name)?
+                && self.portable.metadata(name)?.is_none()
+                && self.local.metadata(name)?.is_none())
+        };
+        let preferred = variant(path, side, None);
+        if available(&preferred)? {
             return Ok(preferred);
         }
         for attempt in 0..64 {
@@ -118,13 +80,8 @@ impl Reconcile<'_> {
             } else {
                 format!("{side}-{attempt}")
             };
-            let name = variant(&entry.path, &side, Some(key));
-            if blocked::contains(self.db, &self.pair.id, &name)? {
-                continue;
-            }
-            if matches_variant(self.db, self.portable, &name, entry, tree, self.cancel)?
-                && matches_variant(self.db, self.local, &name, entry, tree, self.cancel)?
-            {
+            let name = variant(path, &side, Some(key));
+            if available(&name)? {
                 return Ok(name);
             }
         }
@@ -224,8 +181,8 @@ impl Reconcile<'_> {
         let mut conflict = if let Some(conflict) = self.db.get::<DriveConflict>("conflict", &id)? {
             conflict
         } else {
-            let portable = self.choose_variant(a, "portable", &ah, at.as_ref())?;
-            let local = self.choose_variant(b, "local", &bh, bt.as_ref())?;
+            let portable = self.choose_variant(&a.path, "portable", &ah)?;
+            let local = self.choose_variant(&b.path, "local", &bh)?;
             let record=DriveConflict{complete:false,id:id.clone(),pair:self.pair.id.clone(),path:a.path.clone(),portable,local,message:"Preserving both sides; originals remain unchanged until both variants are complete".into(),resolved:false};
             self.db.put("conflict", &id, &record)?;
             record
