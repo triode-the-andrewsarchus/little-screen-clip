@@ -625,13 +625,18 @@ fn native_image_checkpoint(stage: Phase, partition: &Drive, fault: &str) {
         Default::default(),
     )
     .unwrap();
-    finish(
+    let backup_job = completed(
         &service,
         DriveRequest::Backup {
             drive: original.id,
             kind: BackupKind::Image,
             restore_mounted: true,
         },
+    );
+    assert!(
+        backup_job.backup_publication.is_some(),
+        "{}",
+        backup_job.message
     );
     let image = status(&service).backups.pop().unwrap();
     let expected = native_images::digest(File::open(&image.path).unwrap());

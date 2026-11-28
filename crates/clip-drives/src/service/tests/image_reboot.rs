@@ -77,7 +77,12 @@ fn prepare(directory: &Path) {
         kind: BackupKind::Image,
         restore_mounted: true,
     };
-    finish(&service, request.clone());
+    let backup_job = completed(&service, request.clone());
+    assert!(
+        backup_job.backup_publication.is_some(),
+        "{}",
+        backup_job.message
+    );
     let uncertain = status(&service).backups.pop().unwrap();
     failed(
         &service,

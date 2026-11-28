@@ -71,7 +71,7 @@ impl BackupContext {
         let mut desired = self.original.clone();
         desired.mount = None;
         desired.read_only = true;
-        (authority.mount)(&desired)?;
+        (authority.mount)(&desired, self.original_view.as_deref())?;
         self.source.validate()?;
         let actual = self.observed(inventory)?;
         let root = self.confirm_read_only_mount(db, id, &actual)?;
@@ -101,6 +101,9 @@ impl BackupContext {
         if !actual.read_only {
             return Err("Inventory did not confirm read-only access".into());
         }
+        // The authority can use another driver for the temporary mount.
+        // The source must still expose the same subtree and name options.
+        self.confirm_view(actual, false)?;
         phase(db, id, PartitionPhase::ReadOnlyMounted)?;
         Ok(root)
     }
@@ -115,6 +118,7 @@ impl BackupContext {
         if let Some(mounted) = &self.read_only_mount {
             mounted.validate(&before)?;
             if before.read_only == self.original.read_only {
+                self.confirm_view(&before, true)?;
                 return Ok(before);
             }
             // Accepted cleanup retains its authority reply even after cancellation.
@@ -128,6 +132,7 @@ impl BackupContext {
             )?;
         } else if before.mount.is_some() {
             if before.read_only == self.original.read_only {
+                self.confirm_view(&before, true)?;
                 return Ok(before);
             }
             return Err("An unconfirmed mount remains; inspect it before restoring access".into());

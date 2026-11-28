@@ -229,13 +229,15 @@ authentication may be required. A read-only bind view over writable storage
 cannot satisfy this mode; ordinary live collection remains available through
 such a view.
 
-After collection or cancellation, the daemon retires its source readers before
+The temporary mount must expose the same filesystem subtree and the observed
+NTFS pathname options. It can use another driver approved by UDisks. After
+collection or cancellation, the daemon retires its source readers before
 restoring the original access mode. An originally read-only partition remains
 read-only. A restoration failure preserves the completed backup and reports the
 failure separately. After a daemon interruption, Jobs retains the last recorded
-phase and observed collection mount for inspection; restart never replays mount
-authority automatically. The mode requires an initially mounted partition and
-does not preserve arbitrary mount-option overrides.
+phase and observed collection mount for inspection. Restart leaves uncertain
+mount outcomes for manual review. The mode requires an initially mounted
+partition.
 
 The CLI equivalents are `clipctl drives backup DRIVE --read-only` and
 `clipctl drives start-backup TOKEN --read-only` for a file-review token.
@@ -295,9 +297,12 @@ initial population before a mounted partition can be ejected or imaged.
 It restores a previously mounted partition only when this job confirmed its unmount,
 including after cancellation or an imaging failure. Restoration remains owned work
 until the mount request returns, and checks the original device lifetime before
-requesting or accepting a restored mount. A changed or replaced partition is refused;
-an originally read-only mount is requested read-only again. A completed backup is
-retained if restoration fails, with a separate warning and recovery details in Jobs.
+requesting or accepting a restored mount. It requests the original driver and
+observed NTFS pathname options through UDisks and checks the resulting
+filesystem subtree, driver, pathname options and read-only state. If an
+installed mount helper selects another driver or UDisks rejects an option,
+Jobs shows the restoration warning alongside the completed backup.
+[UDisks mount authority](https://storaged.org/udisks/docs/gdbus-org.freedesktop.UDisks2.Filesystem.html)
 The CLI equivalent is `clipctl drives backup DRIVE --image --restore-mounted`.
 
 File and image backups validate their selected destination against managed storage before preparation, including when it came from startup configuration. Prepared jobs retain their selected destination and its index exclusion while running; changing preferences does not retarget a prepared image job. Reviewed requests also retain their selection while queued. Direct `backup` requests resolve configuration when preparation begins.

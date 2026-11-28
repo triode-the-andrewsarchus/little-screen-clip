@@ -4,11 +4,14 @@ use crate::root::Scope;
 use little_clip_core::jobs::task::Task;
 pub(super) mod preparation;
 mod read_only;
+mod view;
+use view::MountView;
 
 pub(super) type FilesystemAction = Arc<dyn Fn(&Drive) -> Result<()> + Send + Sync>;
+type MountAction = Arc<dyn Fn(&Drive, Option<&MountView>) -> Result<()> + Send + Sync>;
 pub(super) struct Authority {
     pub unmount: FilesystemAction,
-    pub mount: FilesystemAction,
+    pub mount: MountAction,
     pub open_image: backup::ImageOpener,
     pub images: backup::ImageAuthority,
 }
@@ -16,7 +19,7 @@ impl Default for Authority {
     fn default() -> Self {
         Self {
             unmount: Arc::new(unmount),
-            mount: Arc::new(|drive| filesystem_action(drive, true)),
+            mount: Arc::new(mount),
             open_image: Arc::new(backup::open_image),
             images: Default::default(),
         }
@@ -32,6 +35,7 @@ pub(super) struct BackupContext {
     pub unmounted_by_job: bool,
     pub file_mode: FileBackupMode,
     pub read_only_mount: Option<read_only::OwnedMount>,
+    pub(super) original_view: Option<Arc<MountView>>,
 }
 impl BackupContext {
     pub fn finish(
@@ -108,7 +112,7 @@ impl BackupContext {
         self.source.validate()?;
         let before = self.observed(inventory)?;
         if before.mount.is_none()
-            && let Err(error) = (authority.mount)(&self.original)
+            && let Err(error) = (authority.mount)(&self.original, self.original_view.as_deref())
         {
             return Err(format!(
                 "Remount request failed: {error}; {}",
@@ -124,7 +128,14 @@ impl BackupContext {
                     .into(),
             );
         }
+        self.confirm_view(&after, true)?;
         Ok(after)
+    }
+    fn confirm_view(&self, drive: &Drive, require_driver: bool) -> Result<()> {
+        match &self.original_view {
+            Some(view) => view.confirm(drive, require_driver),
+            None => Ok(()),
+        }
     }
     fn observed(&self, inventory: &Inventory) -> Result<Drive> {
         let mut drives = inventory()?
@@ -172,16 +183,20 @@ pub(super) struct Pending {
 enum Stage {
     Retiring(Scope),
     Flush(Task<Result<()>>),
-    Unmount(Task<Result<Drive>>),
+    Unmount(Task<Result<Unmounted>>),
     Restore(Task<Result<String>>),
     ReadOnly(Task<Result<Box<read_only::Prepared>>>, Box<BackupContext>),
 }
 enum Completion {
     Retired,
     Flush(Result<()>),
-    Unmount(Result<Drive>),
+    Unmount(Result<Unmounted>),
     Restored(Result<String>),
     ReadOnly(Result<Box<read_only::Prepared>>, Box<BackupContext>),
+}
+struct Unmounted {
+    drive: Drive,
+    original_view: Option<Arc<MountView>>,
 }
 pub(super) struct Admission {
     drive: Drive,
@@ -400,27 +415,39 @@ impl Owner {
         let state = self.state.clone();
         let operation = job.envelope.id.clone();
         let source = job.source.clone();
+        let preserve_view = restores_mount(&job.envelope.request);
         job.stage = Stage::Unmount(write_task(&self.partition_jobs, move || {
             let db = Store::existing(&state.join("drives.sqlite"), false)?;
             phase(&db, &operation, PartitionPhase::Unmounting)?;
-            unmount_checked(
+            let original_view = MountView::capture(&drive, source.as_deref(), preserve_view)?;
+            let drive = unmount_checked(
                 &drive,
                 &selector,
                 &inventory,
                 &unmount,
                 &cancel,
                 source.as_deref(),
-            )
+            )?;
+            Ok(Unmounted {
+                drive,
+                original_view,
+            })
         }));
         self.partition = Some(job);
     }
 
-    fn partition_ready(&mut self, job: Pending, result: Result<Option<Drive>>) {
+    fn partition_ready(&mut self, job: Pending, result: Result<Option<Unmounted>>) {
         let backup = job.is_backup();
         let unmounted_by_job =
             result.as_ref().is_ok_and(|drive| drive.is_some()) && job.snapshot.mount.is_some();
-        let drive = match result {
-            Ok(drive) => drive.unwrap_or_else(|| job.snapshot.clone()),
+        let Unmounted {
+            drive,
+            original_view,
+        } = match result {
+            Ok(unmounted) => unmounted.unwrap_or_else(|| Unmounted {
+                drive: job.snapshot.clone(),
+                original_view: None,
+            }),
             Err(error) => {
                 self.finish_operation(&job.envelope.id, &job.cancel, Err(error));
                 self.automatic();
@@ -441,6 +468,7 @@ impl Owner {
                 unmounted_by_job,
                 file_mode: file_mode(&job.envelope.request),
                 read_only_mount: None,
+                original_view,
             };
             let stopped = checkpoint.map_err(|error| format!("Partition is confirmed unmounted; checkpoint failed: {error}; no backup copy was started").into())
                 .and_then(|()| {
@@ -617,15 +645,26 @@ fn unmount_checked(
     Ok(observed)
 }
 pub(super) fn unmount(drive: &Drive) -> Result<()> {
-    filesystem_action(drive, false)
+    filesystem_action(drive, "unmount", None)
 }
-fn filesystem_action(drive: &Drive, mounting: bool) -> Result<()> {
-    let verb = if mounting { "mount" } else { "unmount" };
+fn mount(drive: &Drive, view: Option<&MountView>) -> Result<()> {
+    filesystem_action(drive, "mount", view)
+}
+fn filesystem_action(drive: &Drive, verb: &str, view: Option<&MountView>) -> Result<()> {
     let mut request = CommandRequest::new("udisksctl")
         .args([verb, "--block-device"])
         .arg(&drive.device);
-    if mounting && drive.read_only {
-        request = request.args(["--options", "ro"]);
+    if verb == "mount" {
+        if let Some(view) = view {
+            request = request.args(["--filesystem-type", view.request_driver()]);
+        }
+        let mut options = view.map_or_else(Vec::new, MountView::mount_options);
+        if drive.read_only {
+            options.push("ro");
+        }
+        if !options.is_empty() {
+            request = request.arg("--options").arg(options.join(","));
+        }
     }
     let output = request
         // Keep the accepted authority request until its actual reply/child exit.

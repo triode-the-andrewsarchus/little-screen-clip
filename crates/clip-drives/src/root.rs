@@ -275,7 +275,7 @@ impl Root {
         }
         Ok(())
     }
-    fn ntfs_stream_paths(&self, mount: &crate::mounts::Mount) -> Result<bool> {
+    pub(crate) fn ntfs_stream_paths(&self, mount: &crate::mounts::Mount) -> Result<bool> {
         let filesystem = mount.filesystem.as_str();
         if filesystem == "ntfs" {
             // The kernel driver exposes the path interface in the mounted

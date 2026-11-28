@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 
 mod precision;
+mod restore_view;
 mod usb;
 
 pub(super) fn selected(fixture: &Drive) -> Drive {
@@ -22,6 +23,27 @@ pub(super) fn selected(fixture: &Drive) -> Drive {
     assert_eq!(actual.disk_sequence, fixture.disk_sequence);
     assert_eq!(actual.filesystem_uuid, fixture.filesystem_uuid);
     actual
+}
+
+fn start_image_service(directory: &Path) -> Service {
+    Service::start_with_inventory(
+        DriveConfig {
+            backup_directory: Some(directory.join("backups")),
+            ..Default::default()
+        },
+        directory.join("state"),
+        Arc::new(discovery::discover),
+    )
+    .unwrap()
+}
+
+pub(super) fn mounted_record(drive: &Drive) -> crate::mounts::Mount {
+    let target = drive.mount.as_ref().unwrap();
+    crate::mounts::inventory()
+        .unwrap()
+        .into_iter()
+        .find(|mount| &mount.target == target)
+        .unwrap()
 }
 
 pub(super) fn loop_device(object: &str) -> PathBuf {
@@ -136,7 +158,7 @@ fn native_external_write_flush_survives_unmount_without_imaging() {
     eprintln!("Direct kernel flush/unmount/remount control: {bytes:?}");
     assert_eq!(bytes, b"external application payload");
     drop(kernel);
-    (partition::Authority::default().mount)(&original).unwrap();
+    (partition::Authority::default().mount)(&original, None).unwrap();
     let restored = selected(&original);
     let path = restored
         .mount
@@ -207,15 +229,7 @@ fn native_image_backup_checks_authority_busy_source_and_read_only_mount() {
         fs::read(&source_path).unwrap(),
         b"first authorized partition backup"
     );
-    let service = Service::start_with_inventory(
-        DriveConfig {
-            backup_directory: Some(temp.path().join("backups")),
-            ..Default::default()
-        },
-        temp.path().join("state"),
-        Arc::new(discovery::discover),
-    )
-    .unwrap();
+    let service = start_image_service(temp.path());
     finish(
         &service,
         DriveRequest::Catalog {
@@ -548,7 +562,7 @@ fn native_image_backup_checks_authority_busy_source_and_read_only_mount() {
         },
     );
     let authority = partition::Authority::default();
-    (authority.mount)(&original).unwrap();
+    (authority.mount)(&original, None).unwrap();
     let mounted_source = selected(&original).mount.unwrap();
     fs::write(mounted_source.join("image-source.txt"), b"second version").unwrap();
     finish(

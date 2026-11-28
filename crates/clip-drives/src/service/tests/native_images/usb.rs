@@ -41,21 +41,14 @@ fn native_image_usb_replug_preserves_prior_backup() {
     .unwrap();
     let temp = tempfile::tempdir().unwrap();
     let state = temp.path().join("state");
-    let service = Service::start_with_inventory(
-        DriveConfig {
-            backup_directory: Some(temp.path().join("backups")),
-            ..Default::default()
-        },
-        state.clone(),
-        Arc::new(discovery::discover),
-    )
-    .unwrap();
-    let request = || DriveRequest::Backup {
+    let service = start_image_service(temp.path());
+    let request = |restore_mounted| DriveRequest::Backup {
         drive: original.id.clone(),
         kind: BackupKind::Image,
-        restore_mounted: true,
+        restore_mounted,
     };
-    let publication = finish(&service, request()).backup_publication.unwrap();
+    let publication = finish(&service, request(false)).backup_publication.unwrap();
+    (partition::Authority::default().mount)(&original, None).unwrap();
     let first = status(&service).backups.pop().unwrap();
     assert_eq!(first.id, publication.id);
     let bucket = first.path.parent().unwrap();
@@ -73,7 +66,7 @@ fn native_image_usb_replug_preserves_prior_backup() {
     )
     .unwrap();
     let mut gate = Gate::arm(&Root::open(bucket).unwrap(), Path::new(""), 1024 * 1024);
-    let operation = accept(&service, request());
+    let operation = accept(&service, request(true));
     let held = native_usb::checkpoint(&gate, &service, &operation);
     let mut boot_sector = [0_u8; 512];
     held.file.read_exact_at(&mut boot_sector, 0).unwrap();
@@ -130,8 +123,8 @@ fn native_image_usb_replug_preserves_prior_backup() {
         first.manifest_sha256.as_ref().unwrap().as_str()
     );
 
-    (partition::Authority::default().mount)(&returned).unwrap();
-    let retry = finish(&service, request());
+    (partition::Authority::default().mount)(&returned, None).unwrap();
+    let retry = finish(&service, request(true));
     assert_eq!(
         retry.partition.as_ref().unwrap().phase,
         PartitionPhase::MountRestored

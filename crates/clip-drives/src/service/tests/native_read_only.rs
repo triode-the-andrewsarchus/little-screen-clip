@@ -6,8 +6,8 @@ fn held_mount(read_only: bool) -> (partition::Authority, mpsc::Receiver<()>, mps
     let (entered, release, gate) = worker_gate();
     let mut authority = partition::Authority::default();
     let mount = authority.mount.clone();
-    authority.mount = Arc::new(move |drive| {
-        mount(drive)?;
+    authority.mount = Arc::new(move |drive, view| {
+        mount(drive, view)?;
         if drive.read_only == read_only {
             gate();
         }
@@ -26,6 +26,7 @@ fn config(temp: &Path) -> DriveConfig {
 #[ignore = "requires the isolated partition/authority guest"]
 fn native_read_only_backup_restores_access_and_retains_completed_copy_after_late_cancel() {
     let original = native_images::selected(&native_fs::guest_partition());
+    let before = native_images::mounted_record(&original);
     let temp = tempfile::tempdir().unwrap();
     let name = format!("readonly-{}.txt", uuid::Uuid::new_v4());
     let payload = b"read-only collection payload";
@@ -70,9 +71,16 @@ fn native_read_only_backup_restores_access_and_retains_completed_copy_after_late
     assert_unfinished(&service, &id);
     let first = status(&service).backups.pop().unwrap();
     assert_eq!(fs::read(first.path.join(&name)).unwrap(), payload);
-    assert!(!native_images::selected(&original).read_only);
+    let restored = native_images::selected(&original);
+    assert!(!restored.read_only);
+    let after = native_images::mounted_record(&restored);
     let operation = cancel_and_finish_released(&service, &id, cleanup_release);
-    assert_eq!(operation.state, "complete", "{}", operation.message);
+    let expected_state = if before.filesystem == after.filesystem {
+        "complete"
+    } else {
+        "complete_with_warning"
+    };
+    assert_eq!(operation.state, expected_state, "{}", operation.message);
     assert!(
         operation
             .message
@@ -80,13 +88,13 @@ fn native_read_only_backup_restores_access_and_retains_completed_copy_after_late
     );
     let preparation = operation.partition.unwrap();
     assert_eq!(preparation.file_mode, FileBackupMode::ReadOnly);
-    assert_eq!(preparation.phase, PartitionPhase::MountRestored);
+
     assert!(preparation.collection_mount.is_some());
     assert_eq!(
         preparation.completed_backup.as_deref(),
         Some(first.id.as_str())
     );
-    assert!(preparation.restore_error.is_none());
+    assert_restoration(&preparation, &before, &after);
     let manifest = Store::existing(first.manifest.as_ref().unwrap(), true).unwrap();
     assert_eq!(
         native_images::digest(File::open(first.manifest.as_ref().unwrap()).unwrap()),
@@ -109,7 +117,7 @@ fn native_read_only_backup_restores_access_and_retains_completed_copy_after_late
     partition::unmount(&mounted).unwrap();
     let mut desired = mounted;
     desired.read_only = true;
-    (partition::Authority::default().mount)(&desired).unwrap();
+    (partition::Authority::default().mount)(&desired, None).unwrap();
     assert!(native_images::selected(&original).read_only);
     finish(&service, read_only::request(&original.id));
     assert!(native_images::selected(&original).read_only);
@@ -119,7 +127,7 @@ fn native_read_only_backup_restores_access_and_retains_completed_copy_after_late
     partition::unmount(&mounted).unwrap();
     let mut desired = mounted;
     desired.read_only = false;
-    (partition::Authority::default().mount)(&desired).unwrap();
+    (partition::Authority::default().mount)(&desired, None).unwrap();
     let restored = native_images::selected(&original);
     assert!(!restored.read_only);
     assert_eq!(
@@ -132,6 +140,7 @@ fn native_read_only_backup_restores_access_and_retains_completed_copy_after_late
 #[ignore = "requires the isolated partition/authority guest"]
 fn native_cancel_after_read_only_mount_restores_access_and_keeps_other_pair_responsive() {
     let original = native_images::selected(&native_fs::guest_partition());
+    let before = native_images::mounted_record(&original);
     let temp = tempfile::tempdir().unwrap();
     let independent = temp.path().join("independent");
     fs::create_dir(&independent).unwrap();
@@ -172,11 +181,33 @@ fn native_cancel_after_read_only_mount_restores_access_and_keeps_other_pair_resp
     );
     let operation = cancel_and_finish_released(&service, &id, cleanup_release);
     assert_eq!(operation.state, "cancelled", "{}", operation.message);
-    assert_eq!(
-        operation.partition.unwrap().phase,
-        PartitionPhase::MountRestored
-    );
+    let restored = native_images::selected(&original);
+    assert!(!restored.read_only);
+    let after = native_images::mounted_record(&restored);
+    assert_restoration(&operation.partition.unwrap(), &before, &after);
     assert!(status(&service).backups.is_empty());
-    assert!(!native_images::selected(&original).read_only);
     service.shutdown().unwrap();
+}
+
+fn assert_restoration(
+    preparation: &PartitionPreparation,
+    before: &crate::mounts::Mount,
+    after: &crate::mounts::Mount,
+) {
+    assert_eq!(before.root, after.root);
+    if before.filesystem == after.filesystem {
+        assert_eq!(preparation.phase, PartitionPhase::MountRestored);
+        assert!(preparation.restore_error.is_none());
+    } else {
+        assert_eq!(preparation.phase, PartitionPhase::MountRestoreFailed);
+        let reason = preparation.restore_error.as_ref().unwrap();
+        assert!(
+            reason.contains(&format!("Expected {} ", before.filesystem)),
+            "{reason}"
+        );
+        assert!(
+            reason.contains(&format!("Found {} ", after.filesystem)),
+            "{reason}"
+        );
+    }
 }

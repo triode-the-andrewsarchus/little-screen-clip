@@ -48,6 +48,9 @@ impl Source {
         source.validate()?;
         Ok(source)
     }
+    pub(crate) fn block_number(&self) -> Option<u64> {
+        self.block.then_some(self.rdev)
+    }
     fn same_node(&self, metadata: &std::fs::Metadata) -> bool {
         if self.block {
             // UDisks/udev update block-node timestamps during unmount. The held

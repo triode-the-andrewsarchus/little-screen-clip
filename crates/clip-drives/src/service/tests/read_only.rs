@@ -72,7 +72,7 @@ fn an_inventory_read_only_claim_cannot_replace_the_filesystem_guard_and_restores
     let mut authority = fixture.image_authority();
     let drives = fixture.drives.clone();
     let path = original.mount.clone();
-    authority.mount = Arc::new(move |desired| {
+    authority.mount = Arc::new(move |desired, _| {
         let mut drives = drives.lock().unwrap();
         let actual = drives
             .iter_mut()
@@ -98,11 +98,11 @@ fn declined_read_only_mount_restores_the_original_access_without_copying() {
     let original = fixture.drives.lock().unwrap()[1].clone();
     let mut authority = fixture.image_authority();
     let mount = authority.mount.clone();
-    authority.mount = Arc::new(move |drive| {
+    authority.mount = Arc::new(move |drive, view| {
         if drive.read_only {
             Err("read-only authority declined".into())
         } else {
-            mount(drive)
+            mount(drive, view)
         }
     });
     let service = fixture.start_authority(None, authority);
@@ -121,9 +121,9 @@ fn cancellation_during_accepted_unmount_restores_access_without_starting_read_on
     let original = fixture.drives.lock().unwrap()[1].clone();
     let (mut authority, entered, release) = fixture.held_unmount_authority();
     let mount = authority.mount.clone();
-    authority.mount = Arc::new(move |drive| {
+    authority.mount = Arc::new(move |drive, view| {
         assert!(!drive.read_only);
-        mount(drive)
+        mount(drive, view)
     });
     let service = fixture.start_authority(None, authority);
     let cleanup_release = release;
@@ -175,7 +175,7 @@ fn interrupted_read_only_journals_disclose_observed_mounts_without_replaying_aut
     drop(db);
     let mut authority = fixture.image_authority();
     authority.unmount = Arc::new(|_| panic!("restart replayed an unmount"));
-    authority.mount = Arc::new(|_| panic!("restart replayed a mount"));
+    authority.mount = Arc::new(|_, _| panic!("restart replayed a mount"));
     let restarted = fixture.start_authority(None, authority);
     for operation in status(&restarted).operations {
         assert_eq!(operation.state, "interrupted");
@@ -210,6 +210,7 @@ fn live_compensation_keeps_the_completed_result_when_its_journal_is_unavailable(
         unmounted_by_job: true,
         file_mode: FileBackupMode::ReadOnly,
         read_only_mount: None,
+        original_view: None,
     };
     let drives = fixture.drives.clone();
     let inventory: Inventory = Arc::new(move || Ok(drives.lock().unwrap().clone()));

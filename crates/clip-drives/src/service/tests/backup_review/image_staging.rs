@@ -153,7 +153,7 @@ fn image_staging_recovery_retires_owned_scratch_and_preserves_the_previous_image
         }
         let mut authority = fixture.image_authority();
         authority.unmount = Arc::new(|_| panic!("replayed unmount at startup"));
-        authority.mount = Arc::new(|_| panic!("replayed mount at startup"));
+        authority.mount = Arc::new(|_, _| panic!("replayed mount at startup"));
         let service = fixture.start_authority(None, authority);
         let interrupted = wait_operation(&service, OPERATION, |op| op.finished.is_some());
         assert_eq!(interrupted.state, "interrupted");

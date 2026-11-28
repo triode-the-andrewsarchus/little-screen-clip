@@ -12,15 +12,7 @@ fn native_image_rounding_requires_a_matching_content_fingerprint() {
     let drive = selected(&native_fs::guest_drive());
     let source = drive.mount.as_ref().unwrap();
     let state = tempfile::tempdir().unwrap();
-    let service = Service::start_with_inventory(
-        DriveConfig {
-            backup_directory: Some(state.path().join("backups")),
-            ..Default::default()
-        },
-        state.path().join("state"),
-        Arc::new(discovery::discover),
-    )
-    .unwrap();
+    let service = start_image_service(state.path());
     let save = |kind| {
         finish(
             &service,

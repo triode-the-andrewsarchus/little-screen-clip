@@ -1576,9 +1576,10 @@ mod tests {
                     Ok(())
                 })
             };
+            let mount = action(true);
             partition::Authority {
                 unmount: action(false),
-                mount: action(true),
+                mount: Arc::new(move |drive, _| mount(drive)),
                 open_image: Arc::new(|_, _| Err("owned image authorization declined".into())),
                 images: backup::ImageAuthority {
                     mount: image.clone(),
@@ -1874,6 +1875,7 @@ mod tests {
         let context = partition::BackupContext {
             file_mode: Default::default(),
             read_only_mount: None,
+            original_view: None,
             source: Arc::new(crate::device::Source::capture(&original).unwrap()),
             original,
             claims: Vec::new(),
@@ -1883,7 +1885,7 @@ mod tests {
         let drives = fixture.drives.clone();
         let inventory: Inventory = Arc::new(move || Ok(drives.lock().unwrap().clone()));
         let mut authority = fixture.image_authority();
-        authority.mount = Arc::new(|_| Err("owned remount refused".into()));
+        authority.mount = Arc::new(|_, _| Err("owned remount refused".into()));
         let result = context.finish(
             Ok(&db),
             id,
@@ -1946,10 +1948,10 @@ mod tests {
         let (entered, release, gate) = worker_gate();
         let mut authority = fixture.image_authority();
         let mount = authority.mount.clone();
-        authority.mount = Arc::new(move |drive| {
+        authority.mount = Arc::new(move |drive, view| {
             assert!(drive.read_only);
             gate();
-            mount(drive)
+            mount(drive, view)
         });
         let service = fixture.start_authority(None, authority);
         let local = fixture.pair(&service, "small", "");
@@ -2027,7 +2029,7 @@ mod tests {
                 }
                 Err("owned image open failed".into())
             });
-            authority.mount = Arc::new(move |_| {
+            authority.mount = Arc::new(move |_, _| {
                 assert!(replacement.is_none(), "replacement reached mount authority");
                 Err("owned mount authorization declined".into())
             });
@@ -2068,7 +2070,7 @@ mod tests {
                 }
                 Err("owned image open failed".into())
             });
-            authority.mount = Arc::new(|_| panic!("unnecessary mount request"));
+            authority.mount = Arc::new(|_, _| panic!("unnecessary mount request"));
             let service = fixture.start_authority(None, authority);
             let operation = completed(&service, image_request(restore_mounted));
             assert_eq!(operation.state, "failed");
@@ -2387,10 +2389,10 @@ mod tests {
         let mount_backing = backing.clone();
         let mount_id = source_id.clone();
         let mounted = authority.mount.clone();
-        authority.mount = Arc::new(move |drive| {
+        authority.mount = Arc::new(move |drive, view| {
             let server = crate::ram::Mounted::start(&mount_backing, &mount_id, false, None)?;
             *servers_for_mount.lock().unwrap() = Some(server);
-            mounted(drive)
+            mounted(drive, view)
         });
         let restarted = fixture.start_authority(None, authority);
         let pair = status(&restarted)
