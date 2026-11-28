@@ -19,7 +19,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 2.5 | Partial | Native tests cover default restoration, delete-versus-edit and explicit deletion. A killed worker's recorded quarantine is restored before comparing against the current deletion preference on FAT32, exFAT and NTFS3. Incomplete coverage, journal-write failure, and changed or occupied quarantine recovery preserve user data. Bidirectional deletions and interrupted recovery also pass on the newer kernel ntfs driver. The ntfs-3g mount rejects the atomic no-overwrite rename for a drive-side deletion and now reports why. Combined event-loss and cancellation matrices remain. |
 | 2.6 | Partial | Native file/directory name tables verify exact directory entries and bytes, or explicit refusal with originals retained. NTFS3 alternate-stream paths and FAT32/exFAT trailing dots/spaces are refused before installation. Real ntfs-3g tests verify literal colon names with the default profile and explicit refusal when Windows stream syntax is active. Native FAT32 oversized-file refusal passes. The newer kernel ntfs driver preserves literal colon names by default. Its documented Windows stream mode is guarded using the live superblock options, with parser coverage and a native fixture ready for a kernel that exposes the option. Link/metadata omissions and other mount options remain. |
 | 2.7 | Partial | Changed-file reconciliation, overflow invalidation and independent-drive scheduling tests pass. Coalesced path batches are shared and capped at 4096 paths/1 MiB; registration is incremental with 8192-watch/16 MiB/depth-256 budgets. Real repeated kernel overflow on FAT32/exFAT/NTFS rebuilds missed nested-directory watches; the live daemon recovers union/conflicts and later nested edits with a one-hour scan interval. Real watch-quota and instance-exhaustion recovery now retry at the periodic boundary, avoiding a continuous full-scan loop. Configured traversal-budget/permission failures and active-worker event-loss matrices remain. See the watcher retry and overflow checkpoints. |
-| 3.1 | Partial | Capacity, MemAvailable and expanded contents are checked before admission; configurable per-session/aggregate byte, inode and session reservations now exist. Native quota and aggregate refusal tests pass; full pressure matrix remains. |
+| 3.1 | Partial | Capacity, MemAvailable and expanded contents are checked before admission. Per-session and aggregate byte, inode and session reservations are configurable. Native quota and aggregate refusal tests pass, including consecutive admissions on independent tmpfs filesystems and a bind alias of a full reservation pool. Disabled menu reasons for known resource limits and further pressure cases remain. |
 | 3.2 | Complete | Pinned filesystem and effective-user write/search/read-only checks select a usable tmpfs; RAM and backup admission share the directory check. A disposable guest covers /tmp with each native FAT32/exFAT/NTFS mount: all 36 selection cases pass, including XDG/shm fallback, read-only/unavailable candidates, explicit overrides and writable-tmpfs /tmp preference. Positive cases create 0700 private directories/0600 images on verified tmpfs, mount/write/read/discard successfully. Existing quota/restart/unmount tests pass. See the RAM-directory checkpoint. |
 | 3.3 | Complete | Bounded streaming runs on retained workers; initial and explicit-resume jobs use catch-up before successful ready publication. Per-file callback cases deterministically change a same-size/same-mtime source and add an unenumerated path after the first installation, with a one-pass negative control. Cancellation, missing source and changed source preserve accepted files, incomplete/paused state and pending work; verified retry enables browsing. Both cases pass on real FAT32/exFAT/NTFS sources and bounded RAM destinations. Live coordinator cancel/resume and 1 GB independent-session responsiveness pass. See the initial-population checkpoint. |
 | 3.4 | Complete | RAM sidebar shows connection state and bounded observed pending-path counts, with explicit full-check/unknown states. Menus and Jobs show the stable drive ID, RAM path and last confirmed drive sync separately from export history. Native removal/offline restart/reconnect and dark/light UI acceptance pass; acknowledgements preserve newer events and exports cannot advance drive confirmation. Counts remain advisory and never authorize eject/discard. See the RAM pending-status checkpoint. |
@@ -51,7 +51,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 7.3 | Partial | Commit `6b876b69` supplies a disposable KVM guest. Real FAT32/exFAT/NTFS format/write/unmount/remount probes pass without host mount privileges or attached media; failed-command and timeout probes are rejected. Eight application tests per filesystem now pass: union/conflicts, deletion policy, versioned file backups/manifests/timestamps, catalog exclusion versus full backup/sync inclusion, case/name handling, and applicable NTFS-stream/FAT32-size checks. The filesystem matrix uses whole-volume loop files with filesystem-UUID fallback; partitioned-device image/flush lifecycles also pass on FAT32/exFAT/NTFS. Native RAM writeback additionally covers full and kernel-read-only sources on all three formats. The owned USB fixture also verifies actual mid-write transport removal/replug, native I/O failure, offline RAM/export/restart and staging recovery on all three kernel drivers. The 7.3.6 kernel ntfs driver also passes native writeback, sync, crash recovery, filename and catalog checks. Remaining mount-option and interruption cases remain. |
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Owned USB removal and return during an authorized image copy pass on FAT32/exFAT/NTFS3. Provider concurrency, other interruption boundaries and capability-failure matrices remain. |
 | 7.5 | Partial | Current dark/light runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs also cover offline export, catalog redaction and filesystem-UUID identity across restart. Resource and interrupted-recovery UI flows remain. |
-| 7.6 | Partial | Million-file, delta, sparse-active-backup, RAM byte/inode limits, bounded guest available-memory pressure, underlying-tmpfs exhaustion and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Active-worker loss, concurrent pressure/admission and unacknowledged interrupted writes remain. |
+| 7.6 | Partial | Million-file, delta, sparse-active-backup, RAM byte/inode limits, bounded guest available-memory pressure, underlying-tmpfs exhaustion and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Simultaneous copy requests respect reservations across separate tmpfs filesystems and their bind aliases. Active-worker loss, other concurrent pressure cases and unacknowledged interrupted writes remain. |
 | 7.7 | Partial | Prior worktree passed workspace tests, format, clippy and documented architecture review; rerun affected and final gates after remaining changes. |
 
 ## Descriptor-bound image cleanup checkpoint
@@ -6775,3 +6775,27 @@ retry, and exact receipt counts after another startup. Reports are in
 All 310 enabled backend tests passed. The daemon, CLI and file manager
 targets type-check. Scoped Clippy passed with the inherited geography
 lint allowed.
+
+
+## RAM growth reservations across tmpfs filesystems
+
+The old admission check rejected both copy requests on a fresh 256 MiB
+tmpfs when a dirty RAM copy was already retained on a separate mount.
+The failing fixture is in
+`.fitness/evidence/nov28-cross-tmpfs-ram-red/guest.log`.
+
+With the fix, the two queued requests yield one ready copy and one
+space refusal. A third attempt through a bind mount of that tmpfs is
+also refused. The original dirty RAM copy remains readable. The
+system still reserves growth for every existing session when checking
+available memory.
+
+This fixture and the separate system-memory-pressure, tmpfs-exhaustion,
+and native quota/restart checks passed in disposable 4 GiB guests. Reports are in the
+`.fitness/evidence/nov28-cross-tmpfs-ram-*` directories.
+All 310 enabled backend tests passed. Backend formatting and scoped
+Clippy passed with the inherited geography lint allowed, and the
+daemon, CLI and file-manager targets type-check. Repository formatting
+still reports existing differences in the file-manager toolbar.
+The architecture reports have the same clone signatures and
+dependency-cycle memberships after normalizing their order.

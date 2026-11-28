@@ -530,3 +530,117 @@ fn crash_case(edit: impl FnOnce(&Path) -> Option<File>, verify: impl Fn(&Path), 
     discard_ram(&service, &ram);
     service.shutdown().unwrap();
 }
+
+#[test]
+#[ignore = "requires the disposable vm_ram.sh guest and packaged RAM helper"]
+fn concurrent_ram_admission_reserves_each_tmpfs_and_its_bind_aliases() {
+    use crate::sync_edge_tests::native_fs::GuestMount;
+    let mut config = config();
+    let fixture = TestDrives::new(0);
+    let third = fixture.temp.path().join("third");
+    fs::create_dir(&third).unwrap();
+    fs::write(third.join("edit"), b"third portable source").unwrap();
+    fixture
+        .drives
+        .lock()
+        .unwrap()
+        .push(fixture_drive(&third, "third"));
+    let service = fixture.start_configured(config.clone(), None, fixture.image_authority());
+    let original = paused_copy(&service);
+
+    let holder = tempfile::tempdir_in("/work").unwrap();
+    let separate = holder.path().join("separate");
+    let alias = holder.path().join("alias");
+    fs::create_dir(&separate).unwrap();
+    fs::create_dir(&alias).unwrap();
+    let mount = GuestMount::start(
+        CommandRequest::new("/usr/bin/mount").args([
+            "--internal-only",
+            "-t",
+            "tmpfs",
+            "-o",
+            "size=256m,nr_inodes=4096",
+            "owned-ram-admission",
+        ]),
+        &separate,
+    );
+    let bind = GuestMount::attach(&separate, &alias);
+    assert_ne!(
+        fs::metadata(&config.ram_directory).unwrap().dev(),
+        fs::metadata(&separate).unwrap().dev()
+    );
+    assert_eq!(
+        fs::metadata(&separate).unwrap().dev(),
+        fs::metadata(&alias).unwrap().dev()
+    );
+    config.ram_directory = separate.clone();
+    finish(
+        &service,
+        DriveRequest::Configure {
+            config: config.clone(),
+        },
+    );
+
+    let requests = ["part:small", "part:third"].map(|drive| DriveRequest::CopyToRam {
+        drive: drive.into(),
+    });
+    let ids = requests
+        .each_ref()
+        .map(|request| accept(&service, request.clone()));
+    let results =
+        ids.map(|id| wait_operation(&service, &id, |operation| operation.finished.is_some()));
+    let accepted = results
+        .iter()
+        .position(|operation| operation.state == "complete");
+    let alias_result = accepted.map(|index| {
+        config.ram_directory = alias;
+        finish(&service, DriveRequest::Configure { config });
+        completed(&service, requests[1 - index].clone())
+    });
+
+    let observed = status(&service);
+    let backed_here = observed.ram.iter().any(|ram| {
+        ram.backing
+            .as_ref()
+            .unwrap()
+            .directory
+            .starts_with(&separate)
+            && ram.browsable()
+    });
+    let retained = fs::read(original.path.join("acknowledged")).unwrap();
+    for ram in &observed.ram {
+        discard_ram(&service, ram);
+    }
+    service.shutdown().unwrap();
+    drop(bind);
+    drop(mount);
+
+    assert_eq!(retained, b"retained RAM edit");
+    assert_eq!(
+        results
+            .iter()
+            .filter(|operation| operation.state == "complete")
+            .count(),
+        1,
+        "{:?}",
+        results
+    );
+    assert_eq!(observed.ram.len(), 2);
+    assert!(backed_here);
+    let rejected = &results[1 - accepted.unwrap()];
+    assert_eq!(rejected.state, "failed");
+    assert!(
+        rejected.message.contains("Insufficient RAM/tmpfs headroom"),
+        "{}",
+        rejected.message
+    );
+    let alias_result = alias_result.unwrap();
+    assert_eq!(alias_result.state, "failed");
+    assert!(
+        alias_result
+            .message
+            .contains("Insufficient RAM/tmpfs headroom"),
+        "{}",
+        alias_result.message
+    );
+}

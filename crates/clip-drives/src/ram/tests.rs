@@ -9,18 +9,18 @@ fn reservations_reject_aggregate_and_expanded_content_limits() {
     assert!(budget(&config, 2_000_000, 10, u64::MAX).is_err());
     assert!(budget(&config, 2_000_000, u64::MAX, 1).is_err());
     let temp = tempfile::tempdir().unwrap();
-    let mut stats = rustix::fs::fstatvfs(File::open(temp.path()).unwrap()).unwrap();
-    stats.f_bavail = 1_000_000_000;
-    stats.f_frsize = 4096;
-    stats.f_favail = 100_000;
+    let mut destination = DestinationSpace::observe(&File::open(temp.path()).unwrap()).unwrap();
+    destination.stats.f_bavail = 1_000_000_000;
+    destination.stats.f_frsize = 4096;
+    destination.stats.f_favail = 100_000;
     let required = Budget {
         bytes: 128 * MIB,
         inodes: 4096,
     };
-    assert!(admit(&config, &required, &[], &stats, u64::MAX).is_ok());
+    assert!(admit(&config, &required, &[], &destination, u64::MAX).is_ok());
     config.ram_total_max_bytes = 127 * MIB;
     assert!(
-        admit(&config, &required, &[], &stats, u64::MAX)
+        admit(&config, &required, &[], &destination, u64::MAX)
             .unwrap_err()
             .to_string()
             .contains("Aggregate")
@@ -43,7 +43,7 @@ fn reservations_reject_aggregate_and_expanded_content_limits() {
             &config,
             &required,
             &[],
-            &stats,
+            &destination,
             config.ram_min_available - 1
         )
         .is_err()
@@ -152,39 +152,32 @@ fn native_ram_quotas_atomic_install_and_open_file_restart_preserve_edits() {
         last_flushed: None,
         pending: None,
     };
-    let stats = rustix::fs::fstatvfs(base.directory(Path::new(""), false).unwrap()).unwrap();
-    let mut limited = config.clone();
-    limited.ram_total_max_bytes = 256 * MIB - 1;
+    let destination =
+        DestinationSpace::observe(&base.directory(Path::new(""), false).unwrap()).unwrap();
     let another = Budget {
         bytes: 128 * MIB,
         inodes: 4096,
     };
-    assert!(
-        admit(
+    for (label, bytes, entries) in [
+        ("bytes", 256 * MIB - 1, config.ram_total_max_entries),
+        ("inodes", config.ram_total_max_bytes, 8191),
+    ] {
+        let limited = DriveConfig {
+            ram_total_max_bytes: bytes,
+            ram_total_max_entries: entries,
+            ..config.clone()
+        };
+        let error = admit(
             &limited,
             &another,
             std::slice::from_ref(&session),
-            &stats,
-            u64::MAX
+            &destination,
+            u64::MAX,
         )
         .unwrap_err()
-        .to_string()
-        .contains("Aggregate")
-    );
-    limited.ram_total_max_bytes = config.ram_total_max_bytes;
-    limited.ram_total_max_entries = 8191;
-    assert!(
-        admit(
-            &limited,
-            &another,
-            std::slice::from_ref(&session),
-            &stats,
-            u64::MAX
-        )
-        .unwrap_err()
-        .to_string()
-        .contains("Aggregate")
-    );
+        .to_string();
+        assert!(error.contains("Aggregate"), "{label}: {error}");
+    }
 
     fs::write(view.join("old"), b"old destination").unwrap();
     fs::write(backing.directory.join("unexpected"), b"retain this").unwrap();

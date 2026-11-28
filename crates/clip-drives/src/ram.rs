@@ -113,11 +113,25 @@ pub(crate) fn validate_quotas(config: &DriveConfig, budgets: &[Budget]) -> Resul
     Ok(())
 }
 
+pub(crate) struct DestinationSpace {
+    device: u64,
+    stats: rustix::fs::StatVfs,
+}
+
+impl DestinationSpace {
+    pub(crate) fn observe(directory: &File) -> Result<Self> {
+        Ok(Self {
+            device: directory.metadata()?.dev(),
+            stats: rustix::fs::fstatvfs(directory)?,
+        })
+    }
+}
+
 pub(crate) fn admit(
     config: &DriveConfig,
     budget: &Budget,
     sessions: &[RamSession],
-    stats: &rustix::fs::StatVfs,
+    destination: &DestinationSpace,
     available: u64,
 ) -> Result<()> {
     if sessions.len() >= config.ram_max_sessions || sessions.iter().any(|s| s.backing.is_none()) {
@@ -138,22 +152,28 @@ pub(crate) fn admit(
         inodes: budget.inodes,
     });
     validate_quotas(config, &budgets)?;
-    let mut reserved = budget.bytes;
+    let mut memory_reserved = budget.bytes;
+    let mut tmpfs_reserved = budget.bytes;
     for backing in sessions.iter().filter_map(|s| s.backing.as_ref()) {
         let (_, image) = open(backing)?;
-        reserved = reserved.saturating_add(
-            backing
-                .capacity
-                .saturating_sub(image.metadata()?.blocks().saturating_mul(512)),
-        );
+        let metadata = image.metadata()?;
+        let growth = backing
+            .capacity
+            .saturating_sub(metadata.blocks().saturating_mul(512));
+        memory_reserved = memory_reserved.saturating_add(growth);
+        // Bind aliases have distinct mounts but consume the same tmpfs blocks.
+        if metadata.dev() == destination.device {
+            tmpfs_reserved = tmpfs_reserved.saturating_add(growth);
+        }
     }
+    let stats = &destination.stats;
     let helper_memory = HELPER_MEMORY.saturating_mul(sessions.len().saturating_add(1) as u64);
     if available < config.ram_min_available
         || available
-            < reserved
+            < memory_reserved
                 .saturating_add(helper_memory)
                 .saturating_add(1024 * MIB)
-        || stats.f_bavail.saturating_mul(stats.f_frsize) < reserved.saturating_add(64 * MIB)
+        || stats.f_bavail.saturating_mul(stats.f_frsize) < tmpfs_reserved.saturating_add(64 * MIB)
         || stats.f_favail < 1024
     {
         return Err(

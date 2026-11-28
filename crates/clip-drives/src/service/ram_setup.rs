@@ -242,13 +242,14 @@ impl Preparation<'_> {
         cancel: &AtomicBool,
     ) -> Result<RamBacking> {
         let base = crate::ram::directory(self.config)?;
-        let stats = rustix::fs::fstatvfs(base.directory(Path::new(""), false)?)?;
+        let destination =
+            crate::ram::DestinationSpace::observe(&base.directory(Path::new(""), false)?)?;
         let budget = crate::ram::budget(self.config, self.drive.capacity, files, bytes)?;
         crate::ram::admit(
             self.config,
             &budget,
             &db.list("ram", 0, 1000)?,
-            &stats,
+            &destination,
             available_memory()?,
         )?;
         cancelled(cancel)?;
