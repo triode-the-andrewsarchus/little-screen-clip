@@ -13,7 +13,7 @@ explicit:
 - **Coordinator and mutation admission (1.5/1.6/4.1):** finish the remaining root-admission and managed-view/image-lifetime review. Native cold case-fold and bind aliases now reject recursive enrollment before destination creation.
 - **RAM recovery (3.5–3.7/7.6):** finish active-helper-loss/unconfirmed-write and concurrent-pressure checks, distinguishing acknowledged content from uncertain effects.
 - **Backup and image recovery (4.3/5.6):** finish the read-only collection desktop flow and review current-boot unidentified/legacy image-control outcomes with retained recovery records.
-- **No-index consumers and saved redaction (6.2–6.4):** finish the consumer inventory and end-to-end exclusion checks, legacy device-only policy review, and unresolved offline/remount redaction cases. The independently reproduced cold NTFS3 nocase failure needs an explicit disposition.
+- **No-index consumers and saved redaction (6.2–6.4):** finish the consumer inventory and end-to-end exclusion checks, and unresolved offline/remount redaction cases. Device-only rules now have retained, conditional review/removal and explicit publication status. The independently reproduced cold NTFS3 nocase failure needs an explicit disposition.
 - **Catalog providers (6.7/6.8):** finish the remaining uncertainty/precision and provider-transition review against the held-descriptor and no-self-recursion requirements.
 - **Delivery acceptance (7.1–7.7):** finish the remaining private-compositor interruption flows, required scale reports and current workspace tests; recheck lints after the remaining changes. The isolated policy-publication probe failure recorded below remains unexplained despite successful reruns.
 
@@ -52,7 +52,7 @@ explicit:
 | 5.5 | Complete | Optional mounted-state restoration now retains actual cleanup completion after imaging, failure or cancellation, refuses changed device lifetimes and reports separate restoration failures without losing completed backups. Owned authority and real FUSE fixtures pass; Real authorized image success and mounted-state restoration now pass on all three guest source formats. An authorized copy interrupted by USB removal refuses to restore the returned device with a new disk sequence, preserves the prior image and succeeds on a new request. Restoration now requests the observed driver and known NTFS pathname options, then verifies the mounted filesystem subtree, driver and options. Native FAT32, NTFS3 nocase and ntfs-3g default/Windows preservation pass with permitted UDisks options. Kernel exFAT and kernel ntfs helper substitutions retain the completed image and report a separate restoration warning. Btrfs restores by the observed subvolume ID, even when the default points to a different tree. Native PAM approval, dismissal and prompt-time reinsertion preserve the completed image on all three filesystems. Installed-service desktop approval and dismissal pass in dark and light appearances, including user-level restored access and checksum retention of both backup versions. |
 | 5.6 | Partial | Real UDisks loop setup/read-only mount/read/unmount passes for each native partition-image format, with EROFS on writes and ENOMEDIUM from the catalog before/after provider availability. exFAT FUSE image reads can use a verified SHA-256 fingerprint when the mount reports only whole seconds. Unproven revisions return ESTALE. Descriptor-bound cleanup retries recorded partial unmounts, rejects a reused loop and preserves actual detach results on FAT32/exFAT/NTFS with ordinary and Btrfs destinations. Known-host previous-boot cleanup also covers unrecorded setup, ready views and partial unmounts without touching reused loop numbers. Current-boot unidentified outcomes, legacy contexts and concurrent-provider matrices remain. |
 | 6.1 | Complete | Version-2 paginated SQLite catalogs preserve raw names, numeric sizes/types, original modification/ctime fields, captured Drive and pinned source mount/namespace, explicit known/unknown driver precision, per-directory coverage and typed stage/reason/errno. Host permission/replacement/raw-name tests, indexed multi-page reads, real FUSE details/errors and native FAT32/exFAT/NTFS precision/metadata checks pass. See the typed catalog coverage checkpoint. |
-| 6.2 | Partial | Independent catalog/search rules exist and full backup/sync inclusion is preserved. Read-only lookup loads whole-drive/folder settings independently of status pagination. Live equivalent folder spellings share effective flags, and explicit saves consolidate aliases transactionally. CLI writes require both flags, omitted subtrees work, and successful rule jobs publish exclusions before completion. Metadata observation runs off the coordinator. Explicit dated Jobs/CLI measurements separate required sync bookkeeping from optional catalogs and search. Device selectors bind to persistent IDs before acceptance. Queue-time device reuse, replay, clone refusal, offline editing, 1,100-rule migration rollback and dark/light editor checks pass. Observed bind aliases use descriptor-free coordinates and mount-lifetime checks. Offline normalized/raw-byte edits now survive daemon restarts, partition relocation and reuse of the old device selector. Native offline spelling/remount checks pass on FAT32, exFAT, default NTFS3 and kernel NTFS. Cold NTFS3 nocase lookup fails independently of the service on both installed kernels; that configuration and legacy device-only policy review remain open. |
+| 6.2 | Partial | Independent catalog/search rules exist and full backup/sync inclusion is preserved. Read-only lookup loads whole-drive/folder settings independently of status pagination. Live equivalent folder spellings share effective flags, and explicit saves consolidate aliases transactionally. CLI writes require both flags, omitted subtrees work, and successful rule jobs publish exclusions before completion. Metadata observation runs off the coordinator. Explicit dated Jobs/CLI measurements separate required sync bookkeeping from optional catalogs and search. Device selectors bind to persistent IDs before acceptance. Queue-time device reuse, replay, clone refusal, offline editing, 1,100-rule migration rollback and dark/light editor checks pass. Observed bind aliases use descriptor-free coordinates and mount-lifetime checks. Offline normalized/raw-byte edits now survive daemon restarts, partition relocation and reuse of the old device selector. Native offline spelling/remount checks pass on FAT32, exFAT, default NTFS3 and kernel NTFS. Cold NTFS3 nocase lookup fails independently of the service on both installed kernels; that configuration remains open. Device-only rules now stay unbound, pause the affected optional indexing/catalog work and expose one reviewed record independently of pagination. New persistent rule creation refuses unidentified media. Exact-record removal, replacement-first handoff, restart/replay, publication failure and independent backup/sync inclusion are tested. |
 | 6.3 | Partial | Search exclusion routing is reused by Shelf summaries, photo similarity, audio constellation discovery, image sorting, answer columns and worker-backed queries. Policy changes retire answer values and plans, image sort values, and search rows, explanations and preview permissions. A valid observation restarts the accepted query. The worker checks the original policy publication before preliminary and final delivery. Private desktop runs verify literal and semantic result removal and recovery in both appearances. Shared matching covers observed symlink and bind aliases, new mount events, renamed mount targets and retained offline observations. The current native matrix verifies name equivalence, moved mount targets and retained exclusions with the origin unmounted on FAT32, exFAT, NTFS3 (default and case-insensitive), and the newer kernel NTFS driver. The new Globe location scanner now has real cached-header withdrawal and policy-loss/late-delivery checks. Cold NTFS3 nocase remount coverage now exposes an independently reproduced driver failure; the earlier warm-name cases do not prove that mode safe. The remaining background consumer inventory and end-to-end alias checks still need verification. |
 | 6.4 | Partial | Future scans honor subtree rules. Saved descendant records now have durable cleanup intents, mounted-reader retention, compaction, restart recovery and separate capture/redaction dates. Real FUSE and dark/light Files acceptance cover pending cleanup, busy readers and reopened Not catalogued boundaries. New captures bind optional live name resolution to their original non-reused mount lifetime; native case aliases, case-only renames and bind-replacement refusal pass. Unresolvable aliases now retain their intent with an error. Arbitrary offline/legacy/remount aliases and concurrent-provider matrices remain with 6.3/6.8. |
 | 6.5 | Complete | Configurable entry/database-byte/depth/time budgets, explicit larger-run review and saved effective limits pass host/native checks and dark/light acceptance. The million-file fixture respects exclusions and caps. Reloadable catalog_workers defaults to one and admits 1..4 independent captures on the retained bulk pool; live increase/decrease, four simultaneous captures, overlapping-source serialization, queued backup exclusivity and concurrent shutdown/restart pass on host and FAT32/exFAT/NTFS. Journaled cancellation/restart cleanup and sealed publication pass all ten lifecycle cases on each format. See the catalog worker and capture lifecycle checkpoints. |
@@ -8854,3 +8854,79 @@ the prior real queue-loss/quota/instance recovery, traversal limits/permission
 checks, named-event routing and reconnect comparisons. Broader interruption,
 RAM, provider, desktop and workspace acceptance rows retain their scope. The
 ledger is now 26 complete and 21 partial.
+
+
+## Device-only policy ownership and review checkpoint
+
+The new regression reproduces acceptance of a persistent no-index rule for media
+without either UUID (`nov28-legacy-rule-before.log`). Policy reads/admission now
+share rule-owner binding with a UUID check for observed media, and reject known
+device-only owner addresses, including offline saves. Execution repeats the
+owner check so an older bound request cannot install a new device-only rule.
+Normal device selectors still bind to the partition/filesystem identity.
+
+Legacy exclusions remain in SQLite. They do not attach to a replacement volume
+merely because its device node is reused. An index exclusion without persistent
+ownership publishes the existing global exclusion until reviewed. A catalog
+metadata exclusion prevents new captures whose coverage cannot be established;
+catalog-only rules keep content indexing's separate permission. Explicit full
+backups and enrolled synchronization continue and preserve the included bytes.
+The raw rule representation, backup/catalog formats and source media remain
+unchanged. No UUID or marker is written to a removable filesystem.
+
+`DriveStatus` adds backward-compatible optional `index_policy_error` and
+`policy_review` fields. The review returns one unresolved record even when its
+row is outside ordinary status pagination. It updates from current local inputs
+before delayed policy observation, so a failed publication cannot leave the UI
+offering a deleted record. The latest publication error remains visible until a
+successful publication clears it. The old isolated client-probe failure is not
+assigned an inferred cause: its future failure diagnostic now also prints the
+daemon's publication error after shutdown.
+
+Drive Jobs announces an unresolved exclusion once, shows its scope and offers
+**Remove obsolete rule**. The request carries the exact reviewed `DriveRule`;
+removal compares it under a retained SQLite transaction and refuses changes.
+It uses the existing idempotent operation and policy-publication machinery.
+A confirmed removal remains reported if another rule prevents refresh. Other
+failed publication results identify the rule update that was already saved,
+including immediate publication-file installation failure.
+
+The UI tells the person to set a replacement exclusion on the intended drive
+before removing an obsolete one. The handoff test verifies the global hold stays
+in place during that save, then the correctly bound subtree remains excluded
+and a real catalog keeps its boundary without its descendant. Original source
+bytes remain intact. The control has the reviewed record's UI identity: a status
+refresh between pointer press and release cannot redirect removal. Long raw-byte
+addresses are bounded visually and available in full on hover.
+
+Final host verification passes 339 backend tests with 188 opt-in tests ignored;
+the six new cases cover unidentified admission, paginated legacy review,
+restart/replay, stale-record refusal, replacement-first handoff, publication-file
+failure/recovery and explicit backup/sync inclusion. Core drive tests pass 16
+with one opt-in case ignored. All 19 drive UI tests pass; the two new UI cases
+include the refresh interleaving and a 255-byte non-UTF-8 address at narrow/wide
+widths in both appearances. The frozen
+backend executable's SHA-256 is unchanged across the native/host runs and the
+independent frontend compilation.
+
+The native default and kernel-NTFS reports under
+`.fitness/evidence/nov28-legacy-rule-native-{default,kernel-ntfs}/` each record
+success, no timeout and QEMU exit zero. Two tests run on every source profile:
+cold policy editing/relocation with filesystem-UUID fallback, and catalog
+exclusion without omitting full backup/sync data. All eight invocations pass on
+FAT32, exFAT, default NTFS3 and kernel NTFS. These results do not cover the known
+NTFS3 nocase failure. Workspace all-target Clippy with `-D warnings`, final
+frontend Clippy, root formatting and generated core API documentation pass.
+The rendered documentation contains both new status fields, the conditional
+removal request and the owner-review predicate.
+
+Architecture comparison with `nov28-before-legacy-rule-identities` adds 621
+NLOC, one test file, 16 functions and 68 aggregate CCN. Average/max complexity,
+duplication, 4,480 clone groups and 145 cycles remain unchanged, with no new
+hotspot. An initially duplicated pagination fixture now shares its seeding
+mechanism. Policy mutation and effect messages now live together in `rules`,
+with one coordinator publication step. All 13 baseline clone spans touching
+modified sources map to unchanged bodies (`nov28-legacy-rule-clone-source-checks.json`);
+the raw compare also reorders a cycle in unchanged Python code. This checkpoint
+closes the device-only-policy gap without closing the other item 6.2/6.3/6.4
+acceptance work. The ledger remains 26 complete and 21 partial.

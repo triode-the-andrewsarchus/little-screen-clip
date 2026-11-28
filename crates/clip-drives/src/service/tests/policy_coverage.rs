@@ -1,3 +1,4 @@
+mod legacy;
 use super::*;
 use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
@@ -11,6 +12,20 @@ fn policy_fixture() -> (TestDrives, Drive, Store) {
     fixture.drives.lock().unwrap()[0].device = "/dev/portable-policy-fixture".into();
     let drive = fixture.drives.lock().unwrap()[0].clone();
     (fixture, drive, db)
+}
+
+fn seed_allowed_rules(db: &Store, drive: &str, count: usize) {
+    for index in 0..count {
+        let relative = PathBuf::from(format!("folder-{index}"));
+        let rule = DriveRule {
+            id: rule_id(drive, &relative),
+            drive: drive.into(),
+            relative,
+            catalog: true,
+            index: true,
+        };
+        db.put("rule", &rule.id, &rule).unwrap();
+    }
 }
 
 fn policy_observer_once(
@@ -99,9 +114,10 @@ fn published_policy_includes_rules_beyond_one_database_page() {
         .unwrap();
     assert!(
         result.status.success(),
-        "{}{}",
+        "{}{}; daemon policy error after shutdown: {:?}",
         result.stdout_lossy(),
-        result.stderr_lossy()
+        result.stderr_lossy(),
+        status(&service).index_policy_error
     );
     assert_eq!(
         result
@@ -139,16 +155,7 @@ fn exact_rule_reads_preserve_raw_addresses_and_do_not_create_operations() {
     for rule in &original {
         db.put("rule", &rule.id, rule).unwrap();
     }
-    for index in 0..1025 {
-        let rule = DriveRule {
-            id: format!("other-{index}"),
-            drive: "other-drive".into(),
-            relative: format!("folder-{index}").into(),
-            catalog: true,
-            index: true,
-        };
-        db.put("rule", &rule.id, &rule).unwrap();
-    }
+    seed_allowed_rules(&db, "other-drive", 1025);
     transaction.commit().unwrap();
     let service = fixture.start_authority(None, fixture.image_authority());
     assert!(

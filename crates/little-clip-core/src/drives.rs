@@ -287,6 +287,10 @@ pub enum DriveRequest {
         catalog: bool,
         index: bool,
     },
+    /// Removes only the exact saved rule reviewed by the caller.
+    RemoveRule {
+        rule: DriveRule,
+    },
     FlushRam {
         session: String,
     },
@@ -370,6 +374,12 @@ pub struct DriveStatus {
     pub ram_pending_error: Option<String>,
     pub next_offset: Option<usize>,
     pub discovery_error: Option<String>,
+    /// Latest failed policy publication; cleared after successful publication.
+    #[serde(default)]
+    pub index_policy_error: Option<String>,
+    /// One unresolved device-only exclusion, independent of status pagination.
+    #[serde(default)]
+    pub policy_review: Option<DriveRule>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -723,6 +733,14 @@ pub struct DriveRule {
     pub relative: PathBuf,
     pub catalog: bool,
     pub index: bool,
+}
+
+impl DriveRule {
+    /// Returns whether an exclusion has only a reusable device-node owner.
+    pub fn needs_identity_review(&self) -> bool {
+        (!self.catalog || !self.index)
+            && (self.drive.starts_with("device:") || self.drive.starts_with("/dev/"))
+    }
 }
 
 /// Returns whether an ordinary relative subtree address is safe to join to a pin.

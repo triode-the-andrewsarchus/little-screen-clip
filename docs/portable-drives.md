@@ -982,10 +982,27 @@ Catalog status shows the retained error. Its unmount suggestion appears only
 while that catalog has a mounted view; the settings notice does not imply that
 unmounting alone resolves every cleanup failure.
 
-Legacy development records naming only a device node have no persistent identity
-evidence. They remain retained without being attached to a potentially reused
-node. Inspect their flags in paginated status and explicitly save the reviewed
-policy using the persistent ID; automatic rebinding would be unsafe.
+New catalog/indexing rules require a partition or filesystem UUID, including
+when the request names a current `/dev/...` node. Saving a device-only owner is
+refused before acceptance. No UUID or marker is written to the media.
+
+Legacy exclusions naming only a device node remain stored for review instead
+of following a reused node. An unresolved content-index exclusion pauses optional
+indexing; an unresolved catalog-metadata exclusion holds new catalog captures.
+Catalog-only exclusions retain their separate content-index permission. Full
+backups, enrolled sync and explicit file access keep their independent rules.
+
+**Drive jobs** shows the unresolved rule even when it is older than the current
+status page. To retain its exclusion, set the replacement policy on the intended
+drive first, then choose **Remove obsolete rule**. A publication failure reports
+when a policy was nevertheless saved; inspect its stored flags before removing
+the old rule. Removal checks the exact reviewed record and refuses a changed
+one. Removing a rule does not restore metadata already redacted from historical
+catalogs. Multiple unresolved rules are reviewed one at a time.
+
+Status exposes the latest publication error and one unresolved rule through
+`index_policy_error` and `policy_review`. A confirmed removal remains reported
+when another rule or a publication failure still prevents an indexing refresh.
 
 Catalog collection and published indexing policy load every saved rule through
 bounded SQLite pages from one retained snapshot. The page size does not limit the

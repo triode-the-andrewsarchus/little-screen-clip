@@ -343,6 +343,7 @@ fn policy_dialog(
 }
 fn details(ui: &mut Ui, status: &DriveStatus, requests: &mut Vec<DriveRequest>) {
     egui::ScrollArea::vertical().max_height(450.0).show(ui, |ui| {
+        policy_recovery(ui, status, requests);
         if ui.button("Measure local metadata").clicked() {
             requests.push(DriveRequest::MeasureStorage);
         }
@@ -382,6 +383,31 @@ fn details(ui: &mut Ui, status: &DriveStatus, requests: &mut Vec<DriveRequest>) 
         if status.next_offset.is_some() { ui.small("Showing recent jobs and snapshots. Older records remain available through clipctl drives status."); }
     });
 }
+fn policy_recovery(ui: &mut Ui, status: &DriveStatus, requests: &mut Vec<DriveRequest>) {
+    if let Some(error) = &status.index_policy_error {
+        ui.label(egui::RichText::new(error).color(ui.visuals().warn_fg_color));
+    }
+    let Some(rule) = &status.policy_review else {
+        return;
+    };
+    ui.push_id(&rule.id, |ui| {
+        ui.group(|ui| {
+            ui.label("Saved exclusion needs a drive identity");
+            let path = if rule.relative.as_os_str().is_empty() {
+                "Whole drive".to_owned()
+            } else {
+                display_path(&rule.relative)
+            };
+            let address = format!("{} · {path}", rule.drive);
+            ui.add(egui::Label::new(address.as_str()).truncate()).on_hover_text(address);
+            ui.label("This device address may now belong to another drive. To keep the exclusion, set it on the intended drive first. Removing this rule may allow indexing or new catalogs. Previously redacted catalog metadata will not be restored.");
+            if ui.button("Remove obsolete rule").clicked() {
+                requests.push(DriveRequest::RemoveRule { rule: rule.clone() });
+            }
+        });
+    });
+}
+
 fn operation_details(ui: &mut Ui, operation: &DriveOperation, requests: &mut Vec<DriveRequest>) {
     ui.group(|ui| {
         ui.label(format!("{} · {}", operation.title, operation.state));

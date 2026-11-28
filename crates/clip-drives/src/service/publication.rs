@@ -12,6 +12,14 @@ pub(super) struct Input {
     pub metadata_error: Option<String>,
 }
 impl Input {
+    pub(super) fn review_rule(&self) -> Option<DriveRule> {
+        let rules = &self.rules;
+        rules
+            .iter()
+            .find(|rule| rule.needs_identity_review() && !rule.index)
+            .or_else(|| rules.iter().find(|rule| rule.needs_identity_review()))
+            .cloned()
+    }
     fn metadata_ready(&self) -> Result<()> {
         if let Some(error) = &self.metadata_error {
             return Err(format!("Managed-view metadata is uncertain: {error}").into());
@@ -170,6 +178,7 @@ pub(super) struct Waiter {
     pub id: String,
     pub cancel: Arc<AtomicBool>,
     pub message: String,
+    removed: bool,
 }
 
 impl Owner {
@@ -179,6 +188,7 @@ impl Owner {
             return;
         }
         // A rule edits local state and must not pin or wait on its source.
+        let removed = matches!(envelope.request, DriveRequest::RemoveRule { .. });
         let result = self.execute_recorded(
             &envelope.id,
             envelope.request,
@@ -199,6 +209,7 @@ impl Owner {
                     id: envelope.id,
                     cancel: envelope.cancel,
                     message,
+                    removed,
                 });
             }
             result => self.finish_operation(&envelope.id, &envelope.cancel, result),
@@ -211,6 +222,9 @@ impl Owner {
         if let Err(error) = &result {
             tracing::warn!(%error, "Drive index policy remains excluded");
         }
+        if let Ok(mut shared) = self.shared.lock() {
+            shared.index_policy_error = result.as_ref().err().map(ToString::to_string);
+        }
         let mut waiting = std::mem::take(&mut self.policy_waiting);
         while let Some(waiter) = waiting.pop_front() {
             if waiter.epoch > epoch {
@@ -219,7 +233,15 @@ impl Owner {
             }
             let outcome = match &result {
                 Ok(()) => Ok(waiter.message),
-                Err(error) => Err(error.to_string().into()),
+                Err(error) if waiter.removed => Ok(format!(
+                    "{}\nIndexing policy was not refreshed: {error}",
+                    waiter.message
+                )),
+                Err(error) => Err(format!(
+                    "{}\nIndexing policy was not refreshed: {error}",
+                    waiter.message
+                )
+                .into()),
             };
             self.finish_operation(&waiter.id, &waiter.cancel, outcome);
         }
@@ -228,6 +250,13 @@ impl Owner {
 
 pub(super) fn observe(input: Input, previous: Option<IndexPolicy>) -> Result<IndexPolicy> {
     input.metadata_ready()?;
+    if let Some(rule) = input
+        .rules
+        .iter()
+        .find(|rule| rule.needs_identity_review() && !rule.index)
+    {
+        return Err(format!("Saved exclusion for {} has only a device-path identity; review the obsolete rule in Drive Jobs", rule.drive).into());
+    }
     let routed = little_clip_core::mount_inventory::Snapshot::capture()?;
     if input.mount_signature.as_deref() != Some(routed.signature.as_str()) {
         return Err("Mount inventory changed while establishing drive policy sources".into());

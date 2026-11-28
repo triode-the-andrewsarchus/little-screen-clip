@@ -135,7 +135,11 @@ fn bind(
         } else {
             inventory()?
         };
-    let drive = discovery::persistent_id(drives.clone(), selector)?;
+    let drive = if matches!(request, DriveRequest::Rule { .. }) {
+        rules::owner(&drives, selector)?
+    } else {
+        discovery::persistent_id(drives.clone(), selector)?
+    };
     if let DriveRequest::Rule {
         relative: path,
         catalog,

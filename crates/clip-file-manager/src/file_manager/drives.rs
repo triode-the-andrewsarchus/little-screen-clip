@@ -424,10 +424,25 @@ impl Drives {
                 self.notice = Some((message.into(), true));
             }
         }
+        if let Some(rule) = &status.policy_review
+            && self.seen.insert(format!("policy-review:{}", rule.id))
+        {
+            self.notice = Some((
+                "A saved drive exclusion needs review. Open Drive jobs to choose what to keep."
+                    .into(),
+                true,
+            ));
+        }
         self.initialized = true;
         if self.seen.len() > 2048 {
             self.seen.retain(|id| {
                 status.operations.iter().any(|o| o.id == *id)
+                    || id.strip_prefix("policy-review:").is_some_and(|key| {
+                        status
+                            .policy_review
+                            .as_ref()
+                            .is_some_and(|rule| rule.id == key)
+                    })
                     || id
                         .strip_prefix("conflict:")
                         .or_else(|| id.strip_prefix("conflict-complete:"))

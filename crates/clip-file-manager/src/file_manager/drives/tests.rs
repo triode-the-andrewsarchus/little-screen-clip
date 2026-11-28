@@ -709,3 +709,114 @@ fn an_initial_empty_policy_keeps_existing_views_but_an_unreadable_policy_retires
     unavailable.accept_policy(None);
     assert!(unavailable.policy_changed);
 }
+
+#[test]
+fn legacy_policy_review_notifies_once_and_submits_the_reviewed_record_in_both_themes() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use std::os::unix::ffi::OsStringExt;
+    let rule = DriveRule {
+        id: "owned-legacy-policy".into(),
+        drive: "device:/dev/previous-card".into(),
+        relative: std::ffi::OsString::from_vec(vec![0xff; 255]).into(),
+        catalog: false,
+        index: false,
+    };
+    let status = DriveStatus {
+        policy_review: Some(rule.clone()),
+        index_policy_error: Some("Saved drive exclusion needs review".into()),
+        ..Default::default()
+    };
+    let mut drives = Drives::default();
+    drives.accept_status(status.clone());
+    assert!(drives.notice.take().unwrap().0.contains("needs review"));
+    for number in 0..2050 {
+        drives.seen.insert(format!("expired-{number}"));
+    }
+    drives.accept_status(status.clone());
+    drives.accept_status(status.clone());
+    assert!(drives.notice.is_none());
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for width in [420.0, 700.0] {
+            let mut drives = Drives {
+                status: status.clone(),
+                ..Default::default()
+            };
+            drives.open_details();
+            let mut harness = Harness::builder()
+                .with_size([width, 620.0])
+                .with_theme(theme)
+                .build_ui_state(
+                    |ui, drives| {
+                        drives.windows(ui.ctx(), std::path::Path::new("/owned-fixture"));
+                    },
+                    drives,
+                );
+            harness.run();
+            harness.get_by_label("Saved exclusion needs a drive identity");
+            harness.get_by_label_contains("device:/dev/previous-card");
+            let action = harness.get_by_label("Remove obsolete rule");
+            assert!(action.rect().max.x <= width + 1.0);
+            action.click();
+            harness.run();
+            let requests = &harness.state().queue;
+            assert_eq!(requests.len(), 1);
+            assert!(
+                matches!(&requests[0].1, DriveRequest::RemoveRule { rule: submitted } if submitted == &rule)
+            );
+            harness.state_mut().status.policy_review = None;
+            harness.state_mut().status.index_policy_error = None;
+            harness.run();
+            harness.get_by_label("Measure local metadata");
+            assert!(harness.query_by_label("Remove obsolete rule").is_none());
+        }
+    }
+}
+
+#[test]
+fn a_policy_review_refresh_cannot_redirect_an_in_progress_removal_click() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let original = DriveRule {
+        id: "owned-policy-a".into(),
+        drive: "device:/dev/previous".into(),
+        relative: "folder-a".into(),
+        catalog: false,
+        index: false,
+    };
+    let mut replacement = original.clone();
+    replacement.id = "owned-policy-b".into();
+    replacement.relative = "folder-b".into();
+    let mut drives = Drives {
+        status: DriveStatus {
+            policy_review: Some(original),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    drives.open_details();
+    let mut harness = Harness::builder().with_size([640.0, 620.0]).build_ui_state(
+        |ui, drives| {
+            drives.windows(ui.ctx(), std::path::Path::new("/owned-fixture"));
+        },
+        drives,
+    );
+    harness.run();
+    let point = harness.get_by_label("Remove obsolete rule").rect().center();
+    harness.hover_at(point);
+    harness.run();
+    harness.drag_at(point);
+    harness.step();
+    harness.state_mut().status.policy_review = Some(replacement.clone());
+    harness.step();
+    harness.get_by_label_contains("folder-b");
+    harness.drop_at(point);
+    harness.run();
+    assert!(
+        harness.state().queue.is_empty(),
+        "A click started on the old rule removed its replacement"
+    );
+    harness.get_by_label("Remove obsolete rule").click();
+    harness.run();
+    assert!(
+        matches!(&harness.state().queue[0].1, DriveRequest::RemoveRule { rule } if rule == &replacement)
+    );
+}

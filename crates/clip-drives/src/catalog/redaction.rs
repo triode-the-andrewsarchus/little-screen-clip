@@ -200,6 +200,9 @@ pub(super) fn visit_exclusions(
     mut visit: impl FnMut(PathBuf) -> Result<()>,
 ) -> Result<()> {
     db.visit::<DriveRule>("rule", |rule| {
+        if rule.needs_identity_review() && !rule.catalog {
+            return Err("Saved catalog exclusion has only a device-path identity; review the obsolete rule in Drive Jobs before capturing another catalog".into());
+        }
         if rule.drive == drive && !rule.catalog {
             visit(rule.relative)
         } else {

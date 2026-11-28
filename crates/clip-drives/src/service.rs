@@ -474,6 +474,7 @@ fn title(request: &DriveRequest) -> &'static str {
     match request {
         DriveRequest::Eject { .. } => "Eject drive",
         DriveRequest::MeasureStorage => "Measure local metadata",
+        DriveRequest::RemoveRule { .. } => "Remove saved policy",
         DriveRequest::CopyToRam { .. } => "Copy to RAM",
         DriveRequest::Backup {
             kind: BackupKind::Files,
@@ -668,7 +669,10 @@ impl Owner {
             );
             return;
         }
-        if matches!(envelope.request, DriveRequest::Rule { .. }) {
+        if matches!(
+            envelope.request,
+            DriveRequest::Rule { .. } | DriveRequest::RemoveRule { .. }
+        ) {
             self.rule_operation(envelope);
             return;
         }
@@ -865,27 +869,12 @@ impl Owner {
             DriveRequest::MountCatalog { .. } | DriveRequest::UnmountCatalog { .. } => {
                 Err("Catalog mounts require retained control admission".into())
             }
-            DriveRequest::Rule {
-                drive,
-                relative,
-                catalog,
-                index,
-            } => {
-                let id = rule_id(&drive, &relative);
-                let rule = DriveRule {
-                    id,
-                    drive,
-                    relative,
-                    catalog,
-                    index,
-                };
-                rules::save(&self.db, rule, aliases)?;
-                self.publish_policy(true)?;
-                Ok(if catalog {
-                    "Catalog and indexing policy updated; saved catalogs retain their capture date"
-                } else {
-                    "Catalog exclusion saved; catalog status shows metadata cleanup progress and errors. Existing views retain their snapshot until unmounted"
-                }.into())
+            update @ (DriveRequest::Rule { .. } | DriveRequest::RemoveRule { .. }) => {
+                let message = rules::apply(&self.db, update, aliases)?;
+                self.publish_policy(true).map_err(|error| -> crate::Error {
+                    format!("{message}\nIndexing policy was not refreshed: {error}").into()
+                })?;
+                Ok(message)
             }
             DriveRequest::SaveRam { .. } => {
                 Err("RAM saves require retained worker admission".into())
@@ -988,8 +977,16 @@ impl Owner {
                 mount_signature: None,
                 metadata_error: Some(error.to_string()),
             });
-        self.publication.request(&self.state, input, fresh)?;
-        Ok(())
+        if let Ok(mut shared) = self.shared.lock() {
+            shared.policy_review = input.review_rule();
+        }
+        let requested = self.publication.request(&self.state, input, fresh);
+        if let Err(error) = &requested
+            && let Ok(mut shared) = self.shared.lock()
+        {
+            shared.index_policy_error = Some(error.to_string());
+        }
+        requested.map(|_| ())
     }
     fn policy_input(&self) -> Result<publication::Input> {
         let transaction = self.db.0.unchecked_transaction()?;

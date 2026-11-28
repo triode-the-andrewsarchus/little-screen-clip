@@ -12,13 +12,26 @@ pub(super) fn relative(path: &Path) -> Result<PathBuf> {
     Ok(path.components().collect())
 }
 
+pub(super) fn owner(drives: &[Drive], selector: &str) -> Result<String> {
+    let id = discovery::persistent_id(drives.to_vec(), selector)?;
+    if id.starts_with("device:")
+        || id.starts_with("/dev/")
+        || drives.iter().any(|drive| {
+            drive.id == id && drive.part_uuid.is_none() && drive.filesystem_uuid.is_none()
+        })
+    {
+        return Err("Catalog and indexing policy requires a persistent media identity (partition or filesystem UUID)".into());
+    }
+    Ok(id)
+}
+
 pub(super) fn read(
     db: &Store,
     drives: Vec<Drive>,
     selector: &str,
     path: &Path,
 ) -> Result<Option<DriveRule>> {
-    let drive = discovery::persistent_id(drives.clone(), selector)?;
+    let drive = owner(&drives, selector)?;
     let relative = relative(path)?;
     if let Some(aliases) = Aliases::observe(db, &drives, &drive, &relative)? {
         return Ok(aliases.effective(drive, relative));
@@ -39,12 +52,65 @@ pub(super) fn get(db: &Store, drive: &str, path: &Path) -> Result<Option<DriveRu
     Ok(rule)
 }
 
+pub(super) fn apply(db: &Store, request: DriveRequest, aliases: Option<Aliases>) -> Result<String> {
+    match request {
+        DriveRequest::Rule {
+            drive,
+            relative,
+            catalog,
+            index,
+        } => {
+            let id = rule_id(&drive, &relative);
+            save(
+                db,
+                DriveRule {
+                    id,
+                    drive,
+                    relative,
+                    catalog,
+                    index,
+                },
+                aliases,
+            )?;
+            Ok(if catalog {
+                "Catalog and indexing policy updated; saved catalogs retain their capture date"
+            } else {
+                "Catalog exclusion saved; catalog status shows metadata cleanup progress and errors. Existing views retain their snapshot until unmounted"
+            }.into())
+        }
+        DriveRequest::RemoveRule { rule } => {
+            remove(db, &rule)?;
+            Ok("Saved policy removed; other saved exclusions still apply. Previously redacted metadata is not restored".into())
+        }
+        _ => Err("Request is not a policy update".into()),
+    }
+}
+
 pub(super) fn save(db: &Store, rule: DriveRule, aliases: Option<Aliases>) -> Result<()> {
+    owner(&[], &rule.drive)?;
     if let Some(aliases) = aliases {
         return aliases.write(db, rule);
     }
     get(db, &rule.drive, &rule.relative)?;
     catalog::redaction::set_rule(db, &rule)
+}
+
+pub(super) fn remove(db: &Store, expected: &DriveRule) -> Result<()> {
+    let transaction = db
+        .0
+        .is_autocommit()
+        .then(|| {
+            rusqlite::Transaction::new_unchecked(&db.0, rusqlite::TransactionBehavior::Immediate)
+        })
+        .transpose()?;
+    if get(db, &expected.drive, &expected.relative)?.as_ref() != Some(expected) {
+        return Err("Saved policy changed; review it again before removal".into());
+    }
+    db.remove("rule", &expected.id)?;
+    if let Some(transaction) = transaction {
+        transaction.commit()?;
+    }
+    Ok(())
 }
 
 pub(super) fn migrate(db: &Store) -> Result<()> {
