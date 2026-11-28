@@ -118,8 +118,10 @@ impl Service {
     }
     /// Starts an owned fixture with an explicit partition-UUID availability.
     ///
-    /// A missing partition UUID uses the fixture's filesystem UUID. This is
-    /// available only with `test-support` and never discovers block devices.
+    /// A missing partition UUID uses the fixture's filesystem UUID. A missing
+    /// source directory under an existing ordinary parent represents detached
+    /// media. This is available only with `test-support` and never discovers
+    /// block devices.
     ///
     /// # Errors
     /// Returns fixture-root validation or coordinator startup failures.
@@ -130,7 +132,18 @@ impl Service {
         source: PathBuf,
         part_uuid: Option<String>,
     ) -> Result<Self> {
-        let source = Root::open(&source)?.path;
+        let source = match Root::open(&source) {
+            Ok(root) => root.path,
+            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                let source = std::path::absolute(source)?;
+                let (parent, name) = source
+                    .parent()
+                    .zip(source.file_name())
+                    .ok_or("Fixture source must name a directory")?;
+                Root::open(parent)?.path.join(name)
+            }
+            Err(error) => return Err(error),
+        };
         Self::start_with_inventory(
             config,
             state,

@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import os
+import signal
 import socket
 import sqlite3
 import csv
@@ -365,7 +366,7 @@ def exercise_ram_admission(session, root):
             completed(env, request(env, {'DiscardRam': {'session': ram['id'], 'confirmed': True}}))
 
 
-def exercise_ram_pending(session, root):
+def exercise_ram_pending(session, root, *, restart=None):
     env = session.env
     portable = root / 'portable'
     ram = None
@@ -394,6 +395,24 @@ def exercise_ram_pending(session, root):
         before = status(env)['ram'][0]
         session.observe('portable-detached', ['Cannot open'])
         browse_offline_ram(session, ram_path)
+        if restart is not None:
+            restart(abrupt=True)
+            try:
+                wait_for(lambda: any(item['id'] == ram['id'] and item['ready']
+                                     and item['backing']['mounted']
+                                     and os.path.isfile(ram_path / 'readme.txt')
+                                     for item in status(env)['ram']), 'recovered offline RAM mount')
+            except RuntimeError as error:
+                raise RuntimeError(f'{error}: {status(env)["ram"]}') from error
+            recovered = status(env)['ram'][0]
+            assert not recovered['connected'] and recovered['path'] == str(ram_path), recovered
+            assert recovered['last_flushed'] == before['last_flushed'], recovered
+            assert recovered['pending']['full_check_required'], recovered
+            assert (ram_path / 'readme.txt').read_text() == 'offline RAM edit\n'
+            assert not (ram_path / 'lost+found').exists()
+            session.key('F5')
+            session.observe('ram-recovered-in-files', ['readme.txt', '(offline)', 'full check'])
+            assert_address(session, 'ram-recovered-in-files', ram_path)
         session.address(root)
         session.observe('ram-offline', ['offline', 'pending'])
         right_click(session, 'ram-offline', 'RAM:', tree=True)
@@ -941,6 +960,8 @@ def main():
             'Disabled RAM-copy explanations at the capacity and memory limits, followed by a successful eligible copy'),
         'ram-pending-only': (exercise_ram_pending,
             'RAM pending changes and confirmed drive sync across removal, export and reconnect'),
+        'ram-recovery-only': (lambda session, root: exercise_ram_pending(session, root, restart=fixture['restart']),
+            'Offline RAM browsing, pending edits and confirmed writeback after abrupt daemon restart'),
         'catalog-limits-only': (exercise_catalog_limits,
             'Per-run catalog review, cancellation, configured-limit reset and explicit larger capture without changing defaults'),
         'storage-only': (exercise_storage,
@@ -985,12 +1006,16 @@ def main():
         if args.scenario == 'fallback-identity-only':
             arguments.append('--filesystem-identity')
         fixture['process'] = children.start('drive-fixture', arguments, env=env, cwd=output, log_path=output / 'drive-fixture.log')
-        def restart():
+        def restart(*, abrupt=False):
             old = fixture['process']
-            old.terminate()
-            assert old.wait(timeout=20) == 0
+            if abrupt:
+                old.kill()
+                assert old.wait(timeout=20) == -signal.SIGKILL
+            else:
+                old.terminate()
+                assert old.wait(timeout=20) == 0
             endpoint = Path(env['XDG_RUNTIME_DIR']) / 'little-screen-clip.sock'
-            endpoint.unlink()
+            endpoint.unlink(missing_ok=True)
             fixture['process'] = children.start('drive-fixture', arguments, env=env, cwd=output, log_path=output / 'drive-fixture-restarted.log')
             wait_for(endpoint.exists, 'restarted owned drive fixture IPC')
         fixture['restart'] = restart
