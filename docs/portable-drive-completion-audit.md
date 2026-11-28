@@ -50,7 +50,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 7.2 | Partial | Daemon/reconnect/restart fixtures pass. Real filesystem event loss recovers union, conflicts, default restoration and later nested edits with no file-manager process. Same-path remounts with identical drive records and recovery from injected inventory read errors now trigger fresh automatic union on FAT32/exFAT/NTFS3, even without file notifications. Broader interruption state tests remain. |
 | 7.3 | Partial | Commit `6b876b69` supplies a disposable KVM guest. Real FAT32/exFAT/NTFS format/write/unmount/remount probes pass without host mount privileges or attached media; failed-command and timeout probes are rejected. Eight application tests per filesystem now pass: union/conflicts, deletion policy, versioned file backups/manifests/timestamps, catalog exclusion versus full backup/sync inclusion, case/name handling, and applicable NTFS-stream/FAT32-size checks. The filesystem matrix uses whole-volume loop files with filesystem-UUID fallback; partitioned-device image/flush lifecycles also pass on FAT32/exFAT/NTFS. Native RAM writeback additionally covers full and kernel-read-only sources on all three formats. The owned USB fixture also verifies actual mid-write transport removal/replug, native I/O failure, offline RAM/export/restart and staging recovery on all three kernel drivers. The 7.3.6 kernel ntfs driver also passes native writeback, sync, crash recovery, filename and catalog checks. Remaining mount-option and interruption cases remain. |
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Owned USB removal and return during an authorized image copy pass on FAT32/exFAT/NTFS3. Real FUSE checks also cover stalled-provider admission, metadata responsiveness, an independent provider read and completed requests after resumption. Other interruption boundaries and capability-failure matrices remain. |
-| 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs also verify offline export, catalog redaction, filesystem-UUID identity across restart and RAM-copy admission at the configured capacity and memory limits. Private compositor interrupted-recovery flows remain. |
+| 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs also verify catalog redaction, filesystem-UUID identity across restart, RAM-copy admission limits, and offline browsing, export and writeback after abrupt daemon restart. Live job progress and other interrupted UI flows remain. |
 | 7.6 | Partial | Million-file, delta, sparse-active-backup, bounded guest memory and tmpfs byte/inode exhaustion, and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Simultaneous copy requests respect reservations across separate tmpfs filesystems and their bind aliases. Active-worker loss, other concurrent pressure cases and unacknowledged interrupted writes remain. |
 | 7.7 | Partial | Workspace formatting passes. With the bundled video helper configured, all 4,044 workspace unit and integration tests passed across 36 targets and 231 were ignored. A separate run passed all 20 doctests. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification follows the remaining feature work. |
 
@@ -7553,3 +7553,33 @@ all 14 doctest targets with 20 passing tests. Both video tests that failed
 in the initial run passed in this full unit and integration run.
 See `workspace-with-helpers.log` and `workspace-doctests.log` in
 `.fitness/evidence/nov28-workspace-gate-e955216c/`.
+
+## Abrupt daemon restart with Files open to offline RAM
+
+The private desktop fixture kept Files open while killing the drive-service
+process. The edited RAM file was readable after the replacement service
+remounted it. In both appearances, ext4 repair also created a root-owned
+`lost+found` directory that made the RAM inventory partial and blocked
+export. The failing reports and screenshots are saved in
+`.fitness/evidence/nov28-ram-recovery-fsck/before-fix-{dark,light}/`.
+
+Commit `d5ffb276` recognizes creation of `lost+found` by the successful check
+of the pinned image and reuses the bounded empty-directory cleanup before
+remounting. `debugfs rmdir` preserves a nonempty recovery directory. A native
+FUSE test also verifies an existing empty user directory survives a dirty
+restart. A separate disposable-image probe confirms that e2fsck can still
+refuse repair when a preexisting ordinary file occupies `lost+found`. The
+probe retains that file.
+
+Commit `9563150b` lets the owned test fixture restart with its source absent.
+Both private desktop runs then refreshed the same offline RAM address,
+read the exact edited bytes, and verified no repair directory appeared.
+Each run exported the edit while preserving the previous drive-sync
+confirmation. Returning the source confirmed writeback and cleared the
+pending full check. The final reports contain 21 observations per appearance
+in `.fitness/evidence/nov28-ram-recovery-fsck/`.
+
+All 320 enabled backend tests, the explicit native FUSE test, formatting,
+scoped Clippy and the workspace all-targets check passed. Scoped Clippy used
+the existing geography lint allowance. Normalized architecture reports
+retain the same 4,482 clone groups and 145 dependency cycles.
