@@ -457,6 +457,9 @@ fn watch_bytes(path: &std::path::Path, relative: &std::path::Path) -> usize {
 pub(crate) mod overflow_tests;
 
 #[cfg(test)]
+mod traversal_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;

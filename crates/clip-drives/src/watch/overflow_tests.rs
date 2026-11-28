@@ -7,7 +7,8 @@ use std::{
 };
 
 pub(crate) fn settle(watch: &mut Watch) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // A real traversal-limit fixture can register up to 8,192 directories.
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let changes = watch.changes(false);
         if !watch.registration_pending() && !changes.full && changes.paths.is_empty() {

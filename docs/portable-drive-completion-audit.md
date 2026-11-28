@@ -11,7 +11,7 @@ rows are these observed gaps, with their implementation or test scope kept
 explicit:
 
 - **Coordinator and mutation admission (1.5/1.6/4.1):** finish the remaining root-admission review, and test source/destination overlap through native case-fold aliases and managed-view changes.
-- **Watcher recovery (2.7):** verify configured traversal-budget and permission failures, and event loss while a worker is active.
+- **Watcher recovery (2.7):** finish event-loss checks while a reconciliation worker is active. Actual registration depth/entry/path-byte limits and permission-denial retry now have focused recovery evidence.
 - **RAM recovery (3.5–3.7/7.6):** finish active-helper-loss/unconfirmed-write and concurrent-pressure checks, distinguishing acknowledged content from uncertain effects.
 - **Backup and image recovery (4.3/5.6):** finish the read-only collection desktop flow and review current-boot unidentified/legacy image-control outcomes with retained recovery records.
 - **No-index consumers and saved redaction (6.2–6.4):** finish the consumer inventory and end-to-end exclusion checks, legacy device-only policy review, and unresolved offline/remount redaction cases. The independently reproduced cold NTFS3 nocase failure needs an explicit disposition.
@@ -32,7 +32,7 @@ explicit:
 | 2.4 | Complete | Ordinary sync uses `.portable` and `.local` before the extension when those names are free. Native FAT32/exFAT/NTFS tests cover occupied preferred and hash-suffixed names, including an existing file with identical bytes. Sync preserves the ordinary files, selects an available variant name, and keeps one conflict across repeated reconciliation. Interrupted conflict outputs stay out of both named-event sync and the current full-scan union. Native retry verifies one conflict record, preserved originals and no duplicate ordinary copies. Conflict records and active path links now register atomically. Matching originals retire the active link so repeated concurrent edits can create another conflict. Current interrupted-conflict/provenance checks pass on FAT32, exFAT and NTFS3. File-manager notices now distinguish incomplete preservation from confirmed completion, including a later once-only completion notice. Case collisions inside a variant tree now keep the conflict incomplete and preserve both originals and any already verified output. |
 | 2.5 | Complete | Native tests cover default restoration, delete-versus-edit and explicit deletion. A killed worker's recorded quarantine is restored before comparing against the current deletion preference on FAT32, exFAT and NTFS3. Incomplete coverage, journal-write failure, and changed or occupied quarantine recovery preserve user data. Bidirectional deletions and interrupted recovery also pass on the newer kernel ntfs driver. The ntfs-3g mount rejects the atomic no-overwrite rename for a drive-side deletion and now reports why. Quarantine crash recovery passes on native sources, with incomplete-coverage and cancellation checks in the host suite; watcher recovery remains separately tracked under 2.7. |
 | 2.6 | Partial | Native file/directory name tables verify exact directory entries and bytes, or explicit refusal with originals retained. NTFS3 alternate-stream paths and FAT32/exFAT trailing dots/spaces are refused before installation. Real ntfs-3g tests verify literal colon names with the default profile and explicit refusal when Windows stream syntax is active. Native FAT32 refuses oversized sync paths before payload opens, preserves both originals, and continues unrelated writes in either direction. Full and named passes, RAM hash budgets and directory conflicts are covered. The newer kernel ntfs driver preserves literal colon names by default. Its documented Windows stream mode is guarded using the live superblock options, with parser coverage and a native fixture ready for a kernel that exposes the option. Native FAT32/exFAT passes report unrepresentable symlinks while committing independent copies. Leaf and directory conflicts preserve both originals, and completed receipts survive restart. New and replacement symlinks now require exact target bytes before publication and a verified installed link before a baseline commit. Native NTFS variants cover exact targets and occupied destinations. A refused rewrite and its retries preserve the original target and continue independent copies. Unverified staging links remain out of the union and are held for review. Broader metadata omissions and other mount options remain. Native FAT32 and exFAT verify case collisions in full and named sync, preserve the distinct directory paths and continue unrelated copies. The tested NTFS and Btrfs profiles still copy distinct spellings. Reserved FAT32 and exFAT names and guarded NTFS stream addresses now leave the rest of sync live. Native tests retain source files and subtrees, resume after rename, and preserve literal VFAT CP932 and Unicode escape spellings. |
-| 2.7 | Partial | Changed-file reconciliation, overflow invalidation and independent-drive scheduling tests pass. Coalesced path batches are shared and capped at 4096 paths/1 MiB; registration is incremental with 8192-watch/16 MiB/depth-256 budgets. Real repeated kernel overflow on FAT32/exFAT/NTFS rebuilds missed nested-directory watches; the live daemon recovers union/conflicts and later nested edits with a one-hour scan interval. Real watch-quota and instance-exhaustion recovery now retry at the periodic boundary, avoiding a continuous full-scan loop. Configured traversal-budget/permission failures and active-worker event-loss matrices remain. See the watcher retry and overflow checkpoints. |
+| 2.7 | Partial | Changed-file reconciliation, overflow invalidation and independent-drive scheduling tests pass. Coalesced path batches are shared and capped at 4096 paths/1 MiB; registration is incremental with 8192-watch/16 MiB/depth-256 budgets. Real repeated kernel overflow on FAT32/exFAT/NTFS rebuilds missed nested-directory watches; the live daemon recovers union/conflicts and later nested edits with a one-hour scan interval. Real watch-quota and instance-exhaustion recovery now retry at the periodic boundary, avoiding a continuous full-scan loop. Actual depth-256, 8,192-entry and 16 MiB path-accounting limits now retain partial coverage, leave an independent root responsive and recover nested notifications on periodic retry. A real permission-denied directory also recovers after access returns, without continuous full comparisons or premature complete-coverage claims. Active-worker event-loss matrices remain. See the watcher retry and overflow checkpoints. |
 | 3.1 | Complete | Parent-drive capacity, MemAvailable and expanded contents are checked before admission. Per-session and aggregate byte, inode and session reservations are configurable. Native tests cover the strict capacity boundary, separate tmpfs filesystems, shared bind aliases, session slots and actual inode exhaustion. The menu explains known capacity and resource limits, with the same reservation checks applied again after scanning. An egui menu test verifies the disabled tooltip, refusal to queue and successful queuing after the limit clears. |
 | 3.2 | Complete | Pinned filesystem and effective-user write/search/read-only checks select a usable tmpfs; RAM and backup admission share the directory check. A disposable guest covers /tmp with each native FAT32/exFAT/NTFS mount: all 36 selection cases pass, including XDG/shm fallback, read-only/unavailable candidates, explicit overrides and writable-tmpfs /tmp preference. Positive cases create 0700 private directories/0600 images on verified tmpfs, mount/write/read/discard successfully. Existing quota/restart/unmount tests pass. See the RAM-directory checkpoint. |
 | 3.3 | Complete | Bounded streaming runs on retained workers; initial and explicit-resume jobs use catch-up before successful ready publication. Per-file callback cases deterministically change a same-size/same-mtime source and add an unenumerated path after the first installation, with a one-pass negative control. Cancellation, missing source and changed source preserve accepted files, incomplete/paused state and pending work; verified retry enables browsing. Both cases pass on real FAT32/exFAT/NTFS sources and bounded RAM destinations. Live coordinator cancel/resume and 1 GB independent-session responsiveness pass. See the initial-population checkpoint. |
@@ -8727,3 +8727,37 @@ aggregate CCN, with unchanged maximum/average complexity, 4,480 clone groups
 and 145 cycles. The reported six-line root/sync clone is the unchanged existing
 atomic-copy test setup; the two Python cycle reports merely reverse existing
 member order. No production behavior or requirement status changes here.
+
+
+## Watch traversal-limit and permission recovery checkpoint
+
+Four focused tests exercise actual directory trees at the watch registration
+limits: depth 256, 8,192 entries and 16 MiB accounted path storage, plus an
+unreadable directory under an unprivileged user. The bounded trees retain
+incomplete coverage, keep another root's notifications live and do not request
+continuous full comparisons. Removing the excess subtree and retrying at the
+periodic boundary restores complete coverage and later nested notifications.
+Permission restoration similarly requires the recovery boundary before nested
+events become available. The coverage predicate that gates fingerprint reuse
+stays false throughout the incomplete observations.
+
+The initial entry-limit test incorrectly expected coverage to stay incomplete
+after removing thousands of watched directories without draining events.
+`nov28-watch-entry-overflow-confirmation.log` confirms a real `IN_Q_OVERFLOW`
+during the later drain; the resulting rebuild correctly recovered coverage.
+The final test drains owned removals in batches, keeping limit retry separate
+from overflow recovery. No production logic changed. The shared test settle
+watchdog is now 30 seconds to accommodate real 8,192-directory registration;
+its termination conditions are unchanged.
+
+`.fitness/evidence/nov28-watch-traversal-final-tests.log` records all four tests
+passing, including the explicitly selected unprivileged permission case.
+The wider watcher suite passes 8 tests with 4 opt-in tests ignored. Strict
+backend all-target Clippy and root formatting pass; the permission case also
+passes again after spelling its zero permission mode in octal for Clippy.
+Against `nov28-before-watch-traversal-failures`, this adds 132 NLOC, five test
+functions and 12 aggregate CCN, with no new hotspot or clone group. Average/max
+complexity, duplication, 4,480 clone groups and 145 cycles are unchanged. The raw
+cycle diagnostics reorder members in unchanged Python sources. Event loss
+while reconciliation is active remains a separate acceptance target; item 2.7
+remains partial.
