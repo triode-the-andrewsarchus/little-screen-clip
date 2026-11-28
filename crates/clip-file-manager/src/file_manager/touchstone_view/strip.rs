@@ -113,7 +113,12 @@ pub(in crate::file_manager) fn show(
         .hover_pos()
         .map(|pos| plot::hz_at(magnitude, preview.band, pos.x));
     for (index, plot_rect) in plots.enumerate() {
-        let hit = ui.interact(plot_rect, id.with(index), Sense::click());
+        // Egui uses numeric child IDs of the magnitude response for its tooltip.
+        let hit = ui.interact(
+            plot_rect,
+            id.with(("frequency-plot", index)),
+            Sense::click(),
+        );
         if let Some(pos) = hit.hover_pos() {
             hovered = Some(plot::hz_at(plot_rect, preview.band, pos.x));
         }
@@ -314,4 +319,71 @@ fn strip_label(painter: &Painter, at: Pos2, label: &str, align: Align2, colors: 
         FontId::proportional(10.0),
         colors.text_secondary,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frequency_plots_can_open_the_preview_tooltip() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("fixture.s1p");
+        std::fs::write(&path, "# MHz S RI R 50\n100 0.1 0.1\n200 0.2 -0.1\n").unwrap();
+        let cancel = AtomicBool::new(false);
+        let directory =
+            crate::file_manager::filesystem::read_directory(folder.path(), &cancel).unwrap();
+        let entry = &directory.entries[0];
+        let ready = Ready {
+            data: load(&path, &cancel),
+            texture: None,
+            spectrum_texture: None,
+            hash_textures: [None, None],
+        };
+        assert!(ready.data.touchstone.is_some(), "{}", ready.data.detail);
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+        });
+        let colors =
+            WorkbenchColors::from_palette(&little_clip_core::palette::AppPalette::default());
+        let row = Rect::from_min_size(pos2(10.0, 20.0), vec2(980.0, 108.0));
+        let frame = |time, events| {
+            clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 500.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        let mut response = ui.interact(row, Id::unique("file row"), Sense::click());
+                        show(
+                            ui,
+                            row,
+                            entry,
+                            ListColumns::new(row),
+                            colors,
+                            Some(&ready),
+                            &mut response,
+                        );
+                    });
+                },
+            )
+        };
+
+        frame(0.0, vec![]);
+        for (index, x) in [235.0, 535.0, 835.0].into_iter().enumerate() {
+            let time = 1.0 + index as f64 * 2.0;
+            frame(time, vec![egui::Event::PointerMoved(pos2(x, 88.0))]);
+            frame(time + 0.25, vec![]);
+            let hovered = frame(time + 0.5, vec![]);
+            assert!(hovered.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().starts_with("Touchstone "))
+            }), "frequency plot {index} should show the sweep tooltip");
+        }
+    }
 }
