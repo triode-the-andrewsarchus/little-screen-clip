@@ -592,6 +592,12 @@ pub(super) fn phase(db: &Store, id: &str, phase: PartitionPhase) -> Result<()> {
             .as_mut()
             .ok_or("Missing partition preparation journal")?;
         partition.phase = phase;
+        if matches!(
+            phase,
+            PartitionPhase::CopyingImage | PartitionPhase::VerifyingImage
+        ) {
+            operation.bytes = 0;
+        }
         if phase == PartitionPhase::Unmounted {
             partition.unmounted_by_job = partition.drive.mount.is_some();
         }

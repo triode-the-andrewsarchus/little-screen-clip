@@ -75,10 +75,11 @@ fn native_image_usb_replug_preserves_prior_backup() {
     assert!(held.written >= 1024 * 1024 && held.written < original.capacity);
     let running = wait_operation(&service, &operation, |_| true);
     assert_eq!(
-        running.partition.unwrap().phase,
+        running.partition.as_ref().unwrap().phase,
         PartitionPhase::CopyingImage
     );
     assert!(running.backup_publication.is_none());
+    assert!((1..=held.written).contains(&running.bytes), "{running:?}");
     assert!(selected(&original).mount.is_none());
     eprintln!(
         "USB partition image held after {} input bytes",

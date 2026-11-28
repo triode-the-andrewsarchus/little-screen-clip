@@ -145,7 +145,11 @@ impl Worker {
                     partition::phase(job.db, &self.id, phase)?;
                     previous = Some(phase);
                 }
-                progress(0, bytes);
+                // A phase checkpoint records zero. Reserve the first
+                // throttled update for bytes actually processed.
+                if bytes != 0 {
+                    progress(0, bytes);
+                }
                 Ok(())
             },
         )

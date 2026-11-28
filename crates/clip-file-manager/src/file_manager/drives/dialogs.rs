@@ -388,7 +388,21 @@ fn operation_details(ui: &mut Ui, operation: &DriveOperation, requests: &mut Vec
         if let Some(finished) = operation.finished {
             ui.small(format!("Finished {}", recorded_time(finished)));
         }
-        if operation.backup_staging.is_none() {
+        let image_progress = operation
+            .partition
+            .as_ref()
+            .filter(|_| operation.finished.is_none())
+            .and_then(|partition| {
+                let verb = match partition.phase {
+                    PartitionPhase::CopyingImage => "Copied",
+                    PartitionPhase::VerifyingImage => "Verified",
+                    _ => return None,
+                };
+                Some((verb, partition.drive.capacity))
+            });
+        if let Some((verb, capacity)) = image_progress {
+            ui.small(format!("{verb} {} of {capacity} partition bytes", operation.bytes));
+        } else if operation.backup_staging.is_none() {
             ui.small(format!(
                 "Progress: {} entries · {} bytes",
                 operation.files, operation.bytes
@@ -416,26 +430,7 @@ fn operation_details(ui: &mut Ui, operation: &DriveOperation, requests: &mut Vec
         backup_operation_details(ui, operation);
         ui.label(&operation.message);
         if let Some(partition) = &operation.partition {
-            ui.small(format!(
-                "Partition: {} · {} bytes",
-                partition.drive.label, partition.drive.capacity
-            ));
-            if let Some(destination) = &partition.destination {
-                ui.small(format!("Backup destination: {}", display_path(destination)));
-            }
-            if partition.restore_mounted {
-                ui.small(if partition.file_mode == FileBackupMode::ReadOnly {
-                    "Restore original mount and access mode"
-                } else {
-                    "Restore mounted state requested"
-                });
-            }
-            if let Some(path) = &partition.collection_mount {
-                ui.small(format!("Collection mount: {}", display_path(path)));
-            }
-            if let Some(error) = &partition.restore_error {
-                ui.label(format!("Remount: {error}"));
-            }
+            partition_operation_details(ui, partition);
         }
         if operation.finished.is_none() && ui.button("Cancel remaining work").clicked() {
             requests.push(DriveRequest::Cancel {
@@ -443,6 +438,29 @@ fn operation_details(ui: &mut Ui, operation: &DriveOperation, requests: &mut Vec
             });
         }
     });
+}
+
+fn partition_operation_details(ui: &mut Ui, partition: &PartitionPreparation) {
+    ui.small(format!(
+        "Partition: {} · {} bytes",
+        partition.drive.label, partition.drive.capacity
+    ));
+    if let Some(destination) = &partition.destination {
+        ui.small(format!("Backup destination: {}", display_path(destination)));
+    }
+    if partition.restore_mounted {
+        ui.small(if partition.file_mode == FileBackupMode::ReadOnly {
+            "Restore original mount and access mode"
+        } else {
+            "Restore mounted state requested"
+        });
+    }
+    if let Some(path) = &partition.collection_mount {
+        ui.small(format!("Collection mount: {}", display_path(path)));
+    }
+    if let Some(error) = &partition.restore_error {
+        ui.label(format!("Remount: {error}"));
+    }
 }
 
 fn backup_operation_details(ui: &mut Ui, operation: &DriveOperation) {
