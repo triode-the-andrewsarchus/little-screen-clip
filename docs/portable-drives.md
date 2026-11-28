@@ -1089,13 +1089,15 @@ the copies already in place and installs the missing ones. Incomplete variant
 paths stay outside ordinary union until their conflict copy completes.
 
 Common write counts exclude scans, already equal files and conflict variants.
-Confirmed totals are lower bounds. A file installed just before a
-journal failure can remain on disk without a confirmed receipt. After interruption,
-the original job retains its confirmed totals; a new synchronization compares
-both sides again before writing. It can recognize that unconfirmed file as already
-equal without replacing it or attributing its earlier installation to the new job.
-Older operation records retain unknown confirmed totals rather than treating their
-old progress counters as completed writes.
+After flushing a write to disk, sync records the effect before updating the
+baseline and job totals. If that update fails, the next startup or retry
+recovers the recorded effect and credits it to the original job. Recovery uses
+the local registry, so it can run while the drive is offline. Sync compares new
+edits against the recovered baseline. A write interrupted before its effect
+was recorded can still be present on disk. Confirmed totals count only
+recorded effects. Older operation records retain unknown confirmed totals.
+Recording an effect upgrades the local registry to version 6. Use a matching
+daemon and catalog mount helper with that registry.
 
 Mounted catalog and partition-image boundaries remain protected independently of
 the paginated status/history display. An indexed metadata lookup combines saved
