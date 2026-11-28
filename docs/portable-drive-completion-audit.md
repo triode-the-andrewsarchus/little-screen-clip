@@ -13,7 +13,7 @@ explicit:
 - **Coordinator and mutation admission (1.5/1.6/4.1):** finish the remaining root-admission and managed-view/image-lifetime review. Native cold case-fold and bind aliases now reject recursive enrollment before destination creation.
 - **RAM fault/scale acceptance (7.1/7.6):** the live-helper-loss and recovery check now passes; finish the remaining unconfirmed-effect and combined pressure/measurement reports, distinguishing acknowledged content from uncertain effects.
 - **Backup acceptance:** the read-only collection desktop flow now passes with actual PAM dismissal/approval in dark and light appearances. File-backup admission and collection requirements 4.1/4.3 and image-provider requirement 5.6 are complete; cross-cutting mutation/lifetime and final delivery checks remain under their own rows.
-- **No-index consumers and saved redaction (6.2–6.4):** the consumer inventory is recorded below; finish end-to-end exclusion checks and unresolved offline/remount redaction cases. Device-only rules now have retained, conditional review/removal and explicit publication status. The independently reproduced cold NTFS3 nocase failure needs an explicit disposition.
+- **No-index consumers (6.2/6.3):** finish end-to-end exclusion checks through filesystem aliases. Offline/remount redaction (6.4) now passes native and dark/light desktop acceptance. Device-only rules have retained, conditional review/removal and explicit publication status. The independently reproduced cold NTFS3 nocase failure needs an explicit disposition.
 - **Catalog providers (6.7/6.8):** finish the remaining uncertainty/precision and provider-transition review against the held-descriptor and no-self-recursion requirements.
 - **Delivery acceptance (7.1–7.7):** finish the remaining private-compositor interruption flows, required scale reports and current workspace tests; recheck lints after the remaining changes. The isolated policy-publication probe failure recorded below remains unexplained despite successful reruns.
 
@@ -54,7 +54,7 @@ explicit:
 | 6.1 | Complete | Version-2 paginated SQLite catalogs preserve raw names, numeric sizes/types, original modification/ctime fields, captured Drive and pinned source mount/namespace, explicit known/unknown driver precision, per-directory coverage and typed stage/reason/errno. Host permission/replacement/raw-name tests, indexed multi-page reads, real FUSE details/errors and native FAT32/exFAT/NTFS precision/metadata checks pass. See the typed catalog coverage checkpoint. |
 | 6.2 | Partial | Independent catalog/search rules exist and full backup/sync inclusion is preserved. Read-only lookup loads whole-drive/folder settings independently of status pagination. Live equivalent folder spellings share effective flags, and explicit saves consolidate aliases transactionally. CLI writes require both flags, omitted subtrees work, and successful rule jobs publish exclusions before completion. Metadata observation runs off the coordinator. Explicit dated Jobs/CLI measurements separate required sync bookkeeping from optional catalogs and search. Device selectors bind to persistent IDs before acceptance. Queue-time device reuse, replay, clone refusal, offline editing, 1,100-rule migration rollback and dark/light editor checks pass. Observed bind aliases use descriptor-free coordinates and mount-lifetime checks. Offline normalized/raw-byte edits now survive daemon restarts, partition relocation and reuse of the old device selector. Native offline spelling/remount checks pass on FAT32, exFAT, default NTFS3 and kernel NTFS. Cold NTFS3 nocase lookup fails independently of the service on both installed kernels; that configuration remains open. Device-only rules now stay unbound, pause the affected optional indexing/catalog work and expose one reviewed record independently of pagination. New persistent rule creation refuses unidentified media. Exact-record removal, replacement-first handoff, restart/replay, publication failure and independent backup/sync inclusion are tested. |
 | 6.3 | Partial | Search exclusion routing is reused by Shelf summaries, photo similarity, audio constellation discovery, image sorting, answer columns and worker-backed queries. Policy changes retire answer values and plans, image sort values, and search rows, explanations and preview permissions. A valid observation restarts the accepted query. The worker checks the original policy publication before preliminary and final delivery. Private desktop runs verify literal and semantic result removal and recovery in both appearances. Shared matching covers observed symlink and bind aliases, new mount events, renamed mount targets and retained offline observations. The current native matrix verifies name equivalence, moved mount targets and retained exclusions with the origin unmounted on FAT32, exFAT, NTFS3 (default and case-insensitive), and the newer kernel NTFS driver. The new Globe location scanner now has real cached-header withdrawal and policy-loss/late-delivery checks. Cold NTFS3 nocase remount coverage now exposes an independently reproduced driver failure; the earlier warm-name cases do not prove that mode safe. The background consumer inventory is complete at the checkpoint below; end-to-end alias checks still need verification. |
-| 6.4 | Partial | Future scans honor subtree rules. Saved descendant records now have durable cleanup intents, mounted-reader retention, compaction, restart recovery and separate capture/redaction dates. Real FUSE and dark/light Files acceptance cover pending cleanup, busy readers and reopened Not catalogued boundaries. New captures bind optional live name resolution to their original non-reused mount lifetime; native case aliases, case-only renames and bind-replacement refusal pass. Unresolvable aliases now retain their intent with an error. Arbitrary offline/legacy/remount aliases and concurrent-provider matrices remain with 6.3/6.8. |
+| 6.4 | Complete | Future scans honor subtree rules; durable cleanup intents wait for mounted readers, compact descendants and retain separate capture/redaction dates. Native FAT32/exFAT/NTFS3/kernel NTFS remount tests prove stale and legacy aliases remain pending despite source relocation/path reuse, exact saved names can be removed offline, and explicit whole-root cleanup clears remaining intents without source writes. Fresh root-guest desktop runs pass in dark/light with Not catalogued boundaries, pending-reader/error disclosure and explicit cleanup. The direct-FUSE subtype regression is fixed. See the offline redaction checkpoint. |
 | 6.5 | Complete | Configurable entry/database-byte/depth/time budgets, explicit larger-run review and saved effective limits pass host/native checks and dark/light acceptance. The million-file fixture respects exclusions and caps. Reloadable catalog_workers defaults to one and admits 1..4 independent captures on the retained bulk pool; live increase/decrease, four simultaneous captures, overlapping-source serialization, queued backup exclusivity and concurrent shutdown/restart pass on host and FAT32/exFAT/NTFS. Journaled cancellation/restart cleanup and sealed publication pass all ten lifecycle cases on each format. See the catalog worker and capture lifecycle checkpoints. |
 | 6.6 | Complete | Indexed 512-entry pages preserve raw names, stable inodes and resumable offsets without directory-wide sorts. Real FUSE verifies correct nested dot/parent inodes, the maximum signed cookie, invalid-row EOVERFLOW without server poisoning, partial-listing EIO, completed-parent ENOENT, typed metadata, signed dates, invalid-date EOVERFLOW and multi-megabyte descriptor-backed reads. Original special-file types/link bytes/device numbers remain inspectable through bounded metadata while inert entries skip content jobs. Twenty-two valid mutation calls return EROFS; descriptor access-mode errors retain Linux EINVAL/EBADF. See the inode, type and timestamp checkpoints. Provider revision policy and the broader provider-lifetime matrix remain separately tracked in 6.7/6.8. |
 | 6.7 | Partial | Provider metadata/digests validate the same retained descriptor. A digest rejects changed bytes at the same size/mtime, and a stale newer backup falls back to an older match. An exFAT FUSE image with a rounded timestamp requires a saved digest or a bounded lookup of a checksummed file-backup manifest for the same captured root and revision. File backups require their captured directory identity, and metadata-only entries additionally require a verified matching-source manifest and retained-file checksum. Capture reuses verified current/historical file-backup and enrolled portable sync hashes without source payload reads. Sync reuse binds full revision, subtree, source birth identity, boot/namespace/unique mount lifetime and row generation. Legacy or mismatched rows require fresh hashing. Named portable observations refresh proven rows, and incoming copies await observation. Native FAT32/exFAT/NTFS decline unsupported promotion and full-scan reuse. Historical candidate enrichment uses independent transactions, bounded decoding, indexed registration order, a shared checksum allowance and early completion. Explicit current pointers keep priority. Other cross-driver precision changes and uncertain revisions remain. Catalog opens now reach verified older backups beyond 128 newer rows. Indexed pages bound registry memory and release their cursor before provider I/O. Malformed rows no longer hide usable copies. Typed FUSE errors now distinguish a missing or retyped file on a verified provider from an unavailable provider, with verified file-backup fallback on native FAT32, exFAT and NTFS3. |
@@ -9323,3 +9323,62 @@ The application changes introduce no clone group or excessive-CCN function.
 The new redaction test's two unmount checkpoints now independently verify
 absence from inventory and restoration of the original destination mount
 identity. The broader completion ledger remains open.
+
+
+## Offline redaction after real remounts and reused source paths
+
+The new ignored native fixture captures both current and legacy metadata,
+actually unmounts the owned source, installs an unrelated tree at its former
+address, and remounts the filesystem elsewhere. Both uncertain alias intents
+remain pending with an explicit error; the newer filesystem lifetime cannot
+supply captured name-resolution authority. Exact saved-name cleanup succeeds
+with the source unmounted. The test verifies the excluded boundary and removed
+descendants, retires the returning view again, and verifies explicit whole-root
+cleanup clears the remaining metadata and uncertain intents. Capture dates and
+both the real source payload and the unrelated path occupant are preserved.
+It restores the guest mount even when an assertion fails.
+
+Final-source native reports `nov28-redaction-remount-final-lts/` and
+`nov28-redaction-remount-final-ntfs-loaded/` pass on FAT32, exFAT, default NTFS3
+and the separate kernel NTFS driver. The first NTFS retry omitted the runner's
+module-loading option and failed before the test with unknown filesystem;
+that attempt is retained and is not counted as acceptance.
+
+Fresh desktop reports under
+`.fitness/evidence/nov28-catalog-subtype-ui-notice/` pass in dark and light,
+with 19 and 20 actual observations respectively. Both show Not catalogued in
+the row and its preview explanation, defer cleanup while a real file reader
+holds the snapshot, remove descendant rows after release, retain capture dates,
+disclose the unavailable-source alias error and clear it through explicit
+whole-root exclusion. The screenshots were inspected. Source and file-backup
+payload equality is checked by the scenario, not inferred from OCR. The guarded
+VM desktop wrapper now selects this existing scenario and exports its catalog
+screenshots, reports and logs for review.
+
+The harness explicitly dismisses the completed setup notice before opening the
+folder menu. Earlier reruns caught the menu disappearing when the notice dock
+expired; a subsequent click could activate the underlying folder preview. Those
+failed artifacts remain under `nov28-catalog-subtype-ui-final/` and
+`nov28-catalog-subtype-ui-hover/`. This separate transient-layout/menu issue
+remains a concrete item under 7.5; it is not claimed fixed by subtype handling
+or by notice dismissal.
+
+The final architecture comparison adds one NLOC to the preceding checkpoint
+(+12,887 total against the same baseline), with the same imported-fuser clone
+and complexity findings and no new application clone/hotspot. Backend tests,
+formatting, strict scoped Clippy, shell syntax and Python compilation pass as
+recorded above. No new workspace-wide result is claimed.
+
+Row **6.4 is Complete** against its explicit accepted requirements. Consumer
+alias coverage and provider-transition checks belong to 6.3/6.8 and remain open;
+they are not additional redaction requirements. The ledger is now **33 Complete
+/ 14 Partial**. The goal remains active.
+
+
+The same final-source real-FUSE inventory test also passes as guest UID 65534
+through fusermount3, under `nov28-unprivileged-catalog-subtype-account/`.
+The initial bare-account attempts did not reach catalog assertions: one lacked
+a writable temporary directory and the next lacked a passwd entry. The passing
+run uses the existing guest authority bootstrap for account setup and the
+owned writable fixture directory; no host permissions or accounts changed.
+Both direct-root and ordinary-user mount paths now have actual test evidence.

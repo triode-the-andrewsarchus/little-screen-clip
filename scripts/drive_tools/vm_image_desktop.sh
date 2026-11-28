@@ -22,6 +22,10 @@ if [ "${1:-}" = --run-case ]; then
         selected=vfat
         scenario=--read-only-backup-only
     fi
+    if [ "$selected" = catalog-redaction ]; then
+        selected=vfat
+        scenario=--catalog-redaction-only
+    fi
     if [ -n "$selected" ] && [ "$selected" != "$filesystem" ]; then
         echo "GUEST_IMAGE_DESKTOP_SKIPPED=$filesystem"
         exit 0
@@ -59,7 +63,7 @@ if [ "${1:-}" = --run-case ]; then
             cp "$output/live-image-$shot.png" "$evidence/"
         fi
     done
-    for shot in "$output"/read-only-*.png "$output"/read-only-*-terminal.log "$output"/image-auth-*.png "$output"/image-auth-*-terminal.log "$output"/failure-state.png; do
+    for shot in "$output"/catalog-*.png "$output"/read-only-*.png "$output"/read-only-*-terminal.log "$output"/image-auth-*.png "$output"/image-auth-*-terminal.log "$output"/failure-state.png; do
         if [ -f "$shot" ]; then cp "$shot" "$evidence/"; fi
     done
     if [ "$scenario" = --image-authorization-only ] || [ "$scenario" = --read-only-backup-only ]; then
@@ -71,7 +75,7 @@ fi
 # Arguments: debug build directory, English tessdata directory, appearance, optional filesystem.
 test "$#" -eq 3 || test "$#" -eq 4
 case "${4:-}" in
-    ""|vfat|exfat|ntfs3|authorization|read-only) ;;
+    ""|vfat|exfat|ntfs3|authorization|read-only|catalog-redaction) ;;
     *) exit 2 ;;
 esac
 # The VM runner exposes its caller-owned evidence file as a virtio disk.

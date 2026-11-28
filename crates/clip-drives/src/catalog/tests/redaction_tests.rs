@@ -1,5 +1,6 @@
 use super::*;
 use crate::catalog::redaction::{self, Intent};
+mod remount;
 use std::{
     os::unix::{ffi::OsStringExt, fs::MetadataExt},
     sync::Arc,
