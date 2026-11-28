@@ -1095,12 +1095,15 @@ recovers the recorded effect and credits it to the original job. Recovery uses
 the local registry, so it can run while the drive is offline. Sync compares new
 edits against the recovered baseline.
 
-An unconfirmed install or file deletion can leave the last common version
+An unconfirmed install or removal can leave the last common version
 uncertain. Sync records its attempt before applying a change that relies
 on a previous baseline. When it cannot prove the outcome on retry, it
 sets aside that baseline and merges the current files. Different versions
 are preserved as conflict copies, and a surviving file is copied to the
 other side. A verified deletion quarantine is restored before comparison.
+For an empty-directory removal, sync checks that the peer remains absent
+and that the target is the observed directory before removing it. A
+recreated directory or an edited child is retained.
 These uncertain writes stay outside confirmed job totals. Older operation
 records retain unknown confirmed totals.
 
