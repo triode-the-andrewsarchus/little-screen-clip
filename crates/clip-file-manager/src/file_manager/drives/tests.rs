@@ -498,17 +498,25 @@ fn drive_index_policy_snapshots_track_replacement_failure_and_removal() {
         std::fs::write(root.join("allowed"), b"ordinary policy fixture").unwrap();
         write_drive_policy(vec![excluded.clone()]);
         let policy = index_policy().unwrap();
+        let revision = IndexPolicyRevision::observe().unwrap();
+        assert!(revision.is_current());
         assert!(!Arc::ptr_eq(&absent, &policy));
         assert!(Arc::ptr_eq(&policy, &index_policy().unwrap()));
+        // The worker did not read the intermediate policy. An equivalent
+        // final publication still invalidates work on the old file revision.
+        write_drive_policy(vec![]);
         write_drive_policy(vec![excluded.clone(), excluded.clone()]);
         assert!(
             Arc::ptr_eq(&policy, &index_policy().unwrap()),
             "Equivalent republished rules must not reset a live view"
         );
+        assert!(!revision.is_current());
         assert!(index_excluded(&excluded.join("file")));
         assert!(!index_excluded(&root.join("allowed")));
         let mut drives = Drives::default();
         drives.accept_policy(Some(policy.clone()));
+        assert!(drives.index_exclusion(&excluded.join("file")).is_some());
+        assert!(drives.index_exclusion(&root.join("allowed")).is_none());
         assert!(std::mem::take(&mut drives.policy_changed));
         drives.accept_policy(Some(policy));
         assert!(!drives.policy_changed);
@@ -517,6 +525,10 @@ fn drive_index_policy_snapshots_track_replacement_failure_and_removal() {
         assert!(index_policy().is_none());
         assert!(index_excluded(&root.join("allowed")));
         drives.accept_policy(index_policy());
+        assert_eq!(
+            drives.index_exclusion(&root.join("allowed")),
+            Some("Drive indexing policy is unavailable")
+        );
         assert!(std::mem::take(&mut drives.policy_changed));
         drives.accept_policy(index_policy());
         assert!(!drives.policy_changed);

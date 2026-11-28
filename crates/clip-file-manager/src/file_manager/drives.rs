@@ -296,10 +296,19 @@ impl Drives {
         let initial_empty = !self.policy_observed
             && policy
                 .as_ref()
-                .is_some_and(|policy| policy.excluded.is_empty());
+                .is_some_and(|policy| policy.excluded.is_empty() && policy.context.is_none());
         self.policy_changed |= !initial_empty && (!self.policy_observed || !unchanged);
         self.policy_observed = true;
         self.policy = policy;
+    }
+    pub(super) fn index_exclusion(&self, path: &std::path::Path) -> Option<&'static str> {
+        match self.policy.as_deref() {
+            Some(policy) if clip_search::policy::matches_exclusion(path, &policy.excluded) => {
+                Some("Drive policy excludes this folder from indexing")
+            }
+            None if self.policy_observed => Some("Drive indexing policy is unavailable"),
+            _ => None,
+        }
     }
     fn accept_reply(
         &mut self,
@@ -766,7 +775,10 @@ impl FileManager {
             self.search
                 .answers
                 .observe_index_policy(self.drives.policy.as_deref());
-            if self.search.images.invalidate_index_policy() || self.search.answers.count() != 0 {
+            let images_changed = self.search.images.invalidate_index_policy();
+            if !self.refresh_search_policy(self.drives.policy.is_some())
+                && (images_changed || self.search.answers.count() != 0)
+            {
                 self.rebuild_visible();
             }
         }

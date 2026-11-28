@@ -460,30 +460,63 @@ static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(|| {
     })
 });
 static EMPTY: LazyLock<Arc<IndexPolicy>> = LazyLock::new(|| Arc::new(IndexPolicy::default()));
-fn current() -> Option<(Arc<IndexPolicy>, Option<Arc<Snapshot>>)> {
+
+/// A verified policy and the publication from which it was read.
+pub struct IndexPolicyRevision {
+    policy: Arc<IndexPolicy>,
+    publication: Option<crate::file_inventory::Identity>,
+}
+
+impl IndexPolicyRevision {
+    /// Capture the current revision on a background worker.
+    pub fn observe() -> Option<Self> {
+        current().map(|(revision, _)| revision)
+    }
+
+    /// Check the revision again before delivering background work.
+    pub fn is_current(&self) -> bool {
+        Self::observe().is_some_and(|current| {
+            // Equal policies can be reused in memory after a replacement. The
+            // file fingerprint also detects changes across another process.
+            current.publication == self.publication && Arc::ptr_eq(&current.policy, &self.policy)
+        })
+    }
+}
+
+fn current() -> Option<(IndexPolicyRevision, Option<Arc<Snapshot>>)> {
     let registry = super::state_directory().join("index-policy.json");
     let metadata = match std::fs::symlink_metadata(&registry) {
         Ok(metadata) if metadata.is_file() => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Some((EMPTY.clone(), None));
+            return Some((
+                IndexPolicyRevision {
+                    policy: EMPTY.clone(),
+                    publication: None,
+                },
+                None,
+            ));
         }
         _ => return None,
     };
-    let tag = (registry.clone(), crate::file_inventory::identity(&metadata));
+    let publication = crate::file_inventory::identity(&metadata);
+    let tag = (registry, publication);
     let mut cache = CACHE.lock().ok()?;
     if cache.tag.as_ref() != Some(&tag) {
         cache.load(tag);
     }
-    let policy = cache.value.clone()?;
-    if policy.empty() {
-        return Some((policy, None));
+    let revision = IndexPolicyRevision {
+        policy: cache.value.clone()?,
+        publication: Some(publication),
+    };
+    if revision.policy.empty() {
+        return Some((revision, None));
     }
-    let context = policy.context.as_ref()?;
+    let context = revision.policy.context.as_ref()?;
     let snapshot = cache.watcher.as_mut()?.observe().ok()?;
     if !context.valid(&snapshot) {
         return None;
     }
-    Some((policy, Some(snapshot)))
+    Some((revision, Some(snapshot)))
 }
 /// Returns the cached local policy after validating its current mount observation.
 ///
@@ -491,7 +524,7 @@ fn current() -> Option<(Arc<IndexPolicy>, Option<Arc<Snapshot>>)> {
 /// malformed, legacy nonempty or stale observations fail closed. No content
 /// mount descriptors are retained between calls.
 pub fn index_policy() -> Option<Arc<IndexPolicy>> {
-    current().map(|(policy, _)| policy)
+    IndexPolicyRevision::observe().map(|revision| revision.policy)
 }
 
 /// Checks literal, symlink and observed bind aliases on background workers.
@@ -499,9 +532,10 @@ pub fn index_policy() -> Option<Arc<IndexPolicy>> {
 /// Unknown metadata or mount continuity excludes work. This never authorizes
 /// payload access, modifies files or changes backup/sync enrollment.
 pub fn index_excluded(path: &Path) -> bool {
-    let Some((policy, snapshot)) = current() else {
+    let Some((revision, snapshot)) = current() else {
         return true;
     };
+    let policy = &revision.policy;
     if policy.empty() {
         return false;
     }
@@ -516,7 +550,7 @@ pub fn index_excluded(path: &Path) -> bool {
     }
     // A mount or policy change during metadata lookup cannot publish an allowed
     // result from the earlier observation.
-    current().is_none_or(|(active, _)| !Arc::ptr_eq(&active, &policy))
+    !revision.is_current()
 }
 
 #[cfg(test)]

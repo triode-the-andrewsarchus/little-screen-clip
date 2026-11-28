@@ -935,7 +935,9 @@ pub fn state_directory() -> PathBuf {
 }
 
 mod index_policy;
-pub use index_policy::{IndexContext, IndexPolicy, index_excluded, index_policy};
+pub use index_policy::{
+    IndexContext, IndexPolicy, IndexPolicyRevision, index_excluded, index_policy,
+};
 
 /// A prepared durable operation that could not finish publication automatically.
 #[derive(Clone, Debug, Serialize, Deserialize)]
