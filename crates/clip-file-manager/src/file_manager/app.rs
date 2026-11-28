@@ -129,6 +129,7 @@ impl FileManagerApp {
             value @ (1 | 2 | 4 | 8 | 16) => value,
             _ => 1,
         };
+        browser.photo_globe.configure(&config);
         browser.photo_mode = super::gallery::PhotoMode::from_str(&config.file_manager.photo_mode);
         browser.photo_recurse = config.file_manager.photo_recurse;
         browser.photo_recursive_limit = config.file_manager.photo_recursive_limit;
@@ -690,6 +691,7 @@ impl FileManagerApp {
             || self.browser.music.copying()
             || self.browser.midi.copying()
             || self.browser.preview_copies.busy()
+            || self.browser.photo_globe.writes_pending()
             || self.browser.shelf.sending()
             || self.native.as_ref().is_some_and(|native| native.busy())
         {
@@ -773,6 +775,10 @@ impl eframe::App for FileManagerApp {
         self.browser.search.answers.set_suspended(viewer_active);
         self.browser
             .tick(little_clip_core::BackgroundJobs::global());
+        let photo_globe_visible = !viewer_active && self.browser.is_photo_globe();
+        self.browser
+            .photo_globe
+            .poll_background(ctx, photo_globe_visible);
         self.browser.retire_constellation_audition();
         if self.browser.view == super::BrowserView::Constellation {
             let constellation = &mut self.browser.constellation;

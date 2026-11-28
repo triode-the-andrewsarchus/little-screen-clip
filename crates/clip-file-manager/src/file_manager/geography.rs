@@ -4,7 +4,7 @@ mod finder;
 mod geometry;
 pub(super) mod gpu;
 pub(super) mod lunar_terrain;
-pub(super) mod map_camera;
+mod map_camera;
 mod overlay;
 mod radiation;
 mod river_coverage;
@@ -22,6 +22,7 @@ use super::{
     },
     media::PreviewData,
     shelf::preview::Ready,
+    ui::gallery::globe::PhotoLayer,
 };
 use crate::{
     icons::Icon,
@@ -386,13 +387,36 @@ impl Viewer {
         timeline: timeline::Timeline,
         interpolate_gpx: bool,
     ) -> Self {
+        Self::new(document, timeline, interpolate_gpx, AppConfig::load())
+    }
+
+    pub fn for_photos(config: AppConfig) -> Self {
+        let document = Document {
+            title: String::new(),
+            capture_time: None,
+            features: Vec::new(),
+            bounds: [0.0, 0.0, 1.0, 1.0],
+            geographic_bounds: None,
+            notes: Vec::new(),
+            points: 0,
+            samples: 0,
+        };
+        let timeline = timeline::Timeline::new(&document);
+        Self::new(document, timeline, false, config)
+    }
+
+    fn new(
+        document: Document,
+        timeline: timeline::Timeline,
+        interpolate_gpx: bool,
+        config: AppConfig,
+    ) -> Self {
         let selected = document
             .features
             .iter()
             .enumerate()
             .max_by_key(|(_, f)| f.points)
             .map_or(0, |(i, _)| i);
-        let config = AppConfig::load();
         let downloader = AssetDownloader::new(&config);
         let assets_dir = downloader.assets_dir.clone();
         let override_dir = downloader.terrain_override_dir.clone();
@@ -453,6 +477,25 @@ impl Viewer {
         viewer.fit_document();
         viewer.select(selected);
         viewer
+    }
+
+    pub fn reset_photo_folder(&mut self) {
+        self.document.geographic_bounds = None;
+        self.fit_document();
+    }
+
+    pub fn set_photo_bounds(&mut self, bounds: Option<[f64; 4]>) {
+        self.document.geographic_bounds = bounds;
+    }
+
+    pub fn center_on_photo(&mut self, [lat, lon]: [f64; 2]) {
+        self.camera.center_lat = lat.clamp(-89.9, 89.9);
+        self.camera.center_lon = lon;
+    }
+
+    pub fn suspend(&mut self) {
+        self.tiles.suspend();
+        self.middle_drag = Default::default();
     }
 
     pub fn writes_pending(&self) -> bool {
@@ -550,17 +593,40 @@ impl Viewer {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
-        self.timeline.preview(None);
-        self.finder.shortcut(ui.ctx());
-        StudioShell::new("Geography", Icon::Image, palette, close).render_header(ui, |ui| {
-            if ui.button("Find").on_hover_text("Ctrl+F").clicked() {
-                self.finder.open();
-            }
-            if self.downloader.active == Some(DownloadPack::SolarSystem) {
-                self.download_progress(ui);
-            }
-        });
+        StudioShell::new("Geography", Icon::Image, palette, close)
+            .render_header(ui, |ui| self.header_controls(ui));
+        self.scene_ui(ui, palette, None);
+    }
 
+    pub fn photo_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        photos: &mut PhotoLayer<'_>,
+    ) {
+        ui.horizontal_wrapped(|ui| self.header_controls(ui));
+        self.scene_ui(ui, palette, Some(photos));
+    }
+
+    fn header_controls(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Find").on_hover_text("Ctrl+F").clicked() {
+            self.finder.open();
+        }
+        if self.downloader.active == Some(DownloadPack::SolarSystem) {
+            self.download_progress(ui);
+        }
+    }
+
+    fn scene_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        photos: Option<&mut PhotoLayer<'_>>,
+    ) {
+        self.timeline.preview(None);
+        if ui.is_enabled() {
+            self.finder.shortcut(ui.ctx());
+        }
         let colors = WorkbenchColors::from_palette(palette);
         let showing_earth =
             self.solar_system.is_none() && self.world.is_none() && self.sight.is_none();
@@ -593,18 +659,21 @@ impl Viewer {
         if let Some(left) = layout.left {
             ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                 ui.set_clip_rect(left.intersect(ui.clip_rect()));
-                self.details(ui, palette);
+                if let Some(photos) = photos.as_deref() {
+                    photos.status(ui);
+                    self.zoom_controls(ui, palette);
+                } else {
+                    self.details(ui, palette);
+                }
             });
         }
         ui.scope_builder(egui::UiBuilder::new().max_rect(layout.center), |ui| {
             ui.set_clip_rect(layout.center.intersect(ui.clip_rect()));
             self.toolbar(ui, palette);
 
-            if self.paint_astronomy(ui, colors) {
-                return;
+            if !self.paint_astronomy(ui, colors) {
+                self.paint_map(ui, colors, photos);
             }
-
-            self.paint_map(ui, colors);
         });
         if let Some(bottom) = layout.bottom {
             self.paint_timeline(ui, bottom);
@@ -634,12 +703,17 @@ impl Viewer {
         self.timeline.show(ui, rect, body, Utc::now(), source);
     }
 
-    fn paint_map(&mut self, ui: &mut egui::Ui, colors: WorkbenchColors) {
-        let feature = &self.document.features[self.selected];
+    fn paint_map(
+        &mut self,
+        ui: &mut egui::Ui,
+        colors: WorkbenchColors,
+        mut photos: Option<&mut PhotoLayer<'_>>,
+    ) {
+        let feature = self.document.features.get(self.selected);
         let profile_visible = self.moon_camera.is_none()
-            && feature.kind != Kind::Point
-            && feature.elevation.is_some()
-            && feature.points > 1;
+            && feature.is_some_and(|feature| {
+                feature.kind != Kind::Point && feature.elevation.is_some() && feature.points > 1
+            });
         let mut available = ui.available_rect_before_wrap().intersect(ui.clip_rect());
         available.max.y -= ui.spacing().item_spacing.y;
         if !available.is_positive() {
@@ -668,7 +742,10 @@ impl Viewer {
         if self.style == BasemapStyle::Oilslick {
             paint_oilslick_legend(&mut footer, colors, self.config.geography.units);
         }
-        if let Some(scale) = feature.dose_rate.map(radiation::DoseScale) {
+        if let Some(scale) = feature
+            .and_then(|feature| feature.dose_rate)
+            .map(radiation::DoseScale)
+        {
             scale.legend(&mut footer);
         }
         let map_height = footer.available_height();
@@ -683,8 +760,14 @@ impl Viewer {
         let size = [rect.width(), rect.height()];
         let lunar_radius = self.moon_camera.map(|_| map_camera::MOON_RADIUS_M);
         let camera = self.moon_camera.as_mut().unwrap_or(&mut self.camera);
-        let departing =
-            map_camera::navigate(camera, &response, lunar_radius, Some(&mut self.middle_drag));
+        let departing = navigate_map(
+            ui,
+            &response,
+            camera,
+            lunar_radius,
+            &mut self.middle_drag,
+            photos.as_deref_mut(),
+        );
         ui.painter_at(rect).rect_filled(rect, 3.0, colors.recessed);
         let slot = ui.painter_at(rect).add(egui::Shape::Noop);
         if let Some(camera) = self.moon_camera.as_mut() {
@@ -699,6 +782,7 @@ impl Viewer {
                 size,
             );
             frame.0.lunar_albedo = self.world.as_ref().and_then(solar::world::World::texture);
+            self.paint_map_scale(ui, rect);
             self.paint_frame(ui, &response, slot, Some(frame), None);
             if departing && let Some(camera) = self.moon_camera {
                 self.depart_solar_body(
@@ -710,7 +794,7 @@ impl Viewer {
             }
             return;
         }
-        self.paint_earth_map(ui, &response, slot, profile, colors);
+        self.paint_earth_map(ui, &response, slot, profile, colors, photos);
         if departing {
             self.depart_solar_body(
                 solar::EARTH,
@@ -728,6 +812,7 @@ impl Viewer {
         slot: egui::layers::ShapeIdx,
         profile: Option<egui::Rect>,
         colors: WorkbenchColors,
+        photos: Option<&mut PhotoLayer<'_>>,
     ) {
         let rect = response.rect;
         let size = [rect.width(), rect.height()];
@@ -759,7 +844,21 @@ impl Viewer {
                     }
                 })
             });
-        self.paint_frame(ui, response, slot, prepared, hovered);
+        self.paint_map_scale(ui, rect);
+        let over_photo = photos.is_some_and(|photos| {
+            let project = |lat, lon| match draped {
+                Some(pose) => pose.project(lat, lon),
+                None => self.camera.project(lat, lon, rect.width(), rect.height()),
+            };
+            photos.paint(ui, response, project)
+        });
+        self.paint_frame(
+            ui,
+            response,
+            slot,
+            prepared,
+            hovered.or(over_photo.then_some(None)),
+        );
     }
 
     fn paint_astronomy(&mut self, ui: &mut egui::Ui, colors: WorkbenchColors) -> bool {
@@ -1046,15 +1145,7 @@ impl Viewer {
         Some(time)
     }
 
-    fn paint_frame(
-        &mut self,
-        ui: &egui::Ui,
-        response: &egui::Response,
-        slot: egui::layers::ShapeIdx,
-        prepared: Option<(gpu::Frame, Result<(), String>)>,
-        hovered: Option<Option<DateTime<Utc>>>,
-    ) {
-        let rect = response.rect;
+    fn paint_map_scale(&self, ui: &egui::Ui, rect: egui::Rect) {
         let painter = ui.painter_at(rect);
         let moon = self.moon_camera.is_some();
         let camera = self.moon_camera.as_ref().unwrap_or(&self.camera);
@@ -1068,6 +1159,18 @@ impl Viewer {
             self.config.geography.units,
             moon,
         );
+    }
+
+    fn paint_frame(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        slot: egui::layers::ShapeIdx,
+        prepared: Option<(gpu::Frame, Result<(), String>)>,
+        hovered: Option<Option<DateTime<Utc>>>,
+    ) {
+        let rect = response.rect;
+        let moon = self.moon_camera.is_some();
         self.timeline.preview(hovered.flatten());
         let preview = self.timeline.rendered_time(ui.ctx());
         let Some((mut frame, result)) = prepared else {
@@ -2021,15 +2124,7 @@ impl Viewer {
             .get(hit.point)
     }
 
-    fn details(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
-        if !self.document.title.is_empty() {
-            ui.heading(&self.document.title);
-        }
-        ui.label(format!(
-            "{} shapes · {} positions",
-            self.document.features.len(),
-            self.document.points
-        ));
+    fn zoom_controls(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         let mut zoom_f32 = self.moon_camera.as_ref().unwrap_or(&self.camera).zoom as f32;
         ui.horizontal(|ui| {
             if ui
@@ -2055,6 +2150,18 @@ impl Viewer {
                 self.moon_camera.as_mut().unwrap_or(&mut self.camera).zoom = zoom_f32 as f64;
             }
         });
+    }
+
+    fn details(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        if !self.document.title.is_empty() {
+            ui.heading(&self.document.title);
+        }
+        ui.label(format!(
+            "{} shapes · {} positions",
+            self.document.features.len(),
+            self.document.points
+        ));
+        self.zoom_controls(ui, palette);
         let height = crate::ui_ext::selectable_text_row_height(ui, 28.0);
         let mut chosen = None;
         egui::ScrollArea::vertical()
@@ -2133,6 +2240,32 @@ impl Viewer {
                 }
             });
     }
+}
+
+fn navigate_map(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    camera: &mut GlobeCamera,
+    lunar_radius: Option<f64>,
+    middle: &mut map_camera::MiddleDrag,
+    photos: Option<&mut PhotoLayer<'_>>,
+) -> bool {
+    let earth_photos = photos.filter(|_| lunar_radius.is_none());
+    if earth_photos
+        .as_deref()
+        .is_some_and(|photos| photos.pointer_in_row(ui, response.rect))
+    {
+        *middle = Default::default();
+        return false;
+    }
+    let zoom = camera.zoom;
+    let departing = map_camera::navigate(camera, response, lunar_radius, middle);
+    if let Some(photos) = earth_photos
+        && (zoom != camera.zoom || response.dragged() || response.clicked())
+    {
+        photos.close_stack();
+    }
+    departing
 }
 
 fn yes_no(v: bool) -> &'static str {

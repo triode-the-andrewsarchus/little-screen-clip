@@ -478,13 +478,28 @@ fn prepare(
         samples,
     })
 }
-fn projection(raw: &[RawFeature], points: usize) -> (f64, f64) {
-    let mut longitudes: Vec<_> = raw
-        .iter()
-        .flat_map(|f| &f.paths)
-        .flatten()
-        .map(|p| p.lon.rem_euclid(360.0))
-        .collect();
+/// Fits WGS84 positions into an unwrapped longitude interval without splitting
+/// collections that cross the date line.
+pub fn geographic_bounds(positions: impl Iterator<Item = [f64; 2]>) -> Option<[f64; 4]> {
+    let mut longitudes = Vec::new();
+    let (mut south, mut north) = (f64::INFINITY, f64::NEG_INFINITY);
+    for [lat, lon] in positions {
+        longitudes.push(lon.rem_euclid(360.0));
+        south = south.min(lat);
+        north = north.max(lat);
+    }
+    if longitudes.is_empty() {
+        return None;
+    }
+    let west = compact_longitude_origin(&mut longitudes);
+    let span = longitudes
+        .into_iter()
+        .map(|lon| (lon - west).rem_euclid(360.0))
+        .fold(0.0, f64::max);
+    Some([west, south, west + span, north])
+}
+
+fn compact_longitude_origin(longitudes: &mut [f64]) -> f64 {
     longitudes.sort_by(f64::total_cmp);
     let mut gap = (0.0, 0.0);
     for index in 0..longitudes.len() {
@@ -501,7 +516,17 @@ fn projection(raw: &[RawFeature], points: usize) -> (f64, f64) {
             );
         }
     }
-    let origin = gap.1;
+    gap.1
+}
+
+fn projection(raw: &[RawFeature], points: usize) -> (f64, f64) {
+    let mut longitudes: Vec<_> = raw
+        .iter()
+        .flat_map(|f| &f.paths)
+        .flatten()
+        .map(|p| p.lon.rem_euclid(360.0))
+        .collect();
+    let origin = compact_longitude_origin(&mut longitudes);
     let latitude = raw
         .iter()
         .flat_map(|f| &f.paths)
@@ -595,6 +620,16 @@ pub fn distance_m(a: &Point, b: &Point) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn point_bounds_fit_a_collection_across_the_date_line() {
+        let positions = [[-10.0, 179.0], [18.0, -178.0], [0.0, 180.0]];
+        assert_eq!(
+            geographic_bounds(positions.into_iter()),
+            Some([179.0, -10.0, 182.0, 18.0])
+        );
+        assert_eq!(geographic_bounds(std::iter::empty()), None);
+    }
+
     #[test]
     fn tracks_routes_and_waypoints_preserve_segment_gaps_and_supplied_values() {
         let doc = Document::gpx(include_bytes!("../tests/fixtures/geography/harbor.gpx")).unwrap();

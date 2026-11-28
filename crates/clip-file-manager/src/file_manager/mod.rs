@@ -453,7 +453,6 @@ impl FileManager {
         self.midi.stop();
         self.gallery_hover.clear();
         self.photo_globe.locations.suspend();
-        self.previews.geography.suspend();
     }
     fn navigate(&mut self, path: PathBuf, navigation: Navigation) {
         self.archives.cancel();

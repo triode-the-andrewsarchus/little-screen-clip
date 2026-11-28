@@ -7,7 +7,7 @@ use little_clip_core::palette::AppPalette;
 pub(super) const CONTROLS: &str = "Left-drag to pan. Scroll to zoom. Middle-drag up or down to tilt, and left or right to rotate.";
 
 #[derive(Default)]
-pub(in crate::file_manager) struct MiddleDrag(Option<egui::Pos2>);
+pub(super) struct MiddleDrag(Option<egui::Pos2>);
 
 impl MiddleDrag {
     pub(super) fn update(&mut self, response: &egui::Response) -> Option<egui::Vec2> {
@@ -95,14 +95,14 @@ pub(super) fn past_zoom_limit(zoom: f64, limit: f64, factor: f64) -> bool {
     factor < 1.0 && zoom <= limit && zoom * factor < limit
 }
 
-pub(in crate::file_manager) fn navigate(
+pub(super) fn navigate(
     camera: &mut GlobeCamera,
     response: &egui::Response,
     perspective_radius_m: Option<f64>,
-    middle: Option<&mut MiddleDrag>,
+    middle: &mut MiddleDrag,
 ) -> bool {
     let size = [response.rect.width(), response.rect.height()];
-    if let Some(delta) = middle.and_then(|middle| middle.update(response)) {
+    if let Some(delta) = middle.update(response) {
         if delta != egui::Vec2::ZERO {
             camera.orbit.drag(delta.x, delta.y);
             response.ctx.request_repaint();

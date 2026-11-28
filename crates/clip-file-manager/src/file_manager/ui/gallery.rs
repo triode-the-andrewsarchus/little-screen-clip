@@ -56,6 +56,7 @@ impl FileManager {
         self.constellation.stop_playback();
         self.midi.stop();
         self.gallery_layout.retire();
+        self.photo_globe.suspend();
         self.similarity_canvas.retire();
         self.video_previews.clear();
         self.previews.retain(&Default::default());
@@ -132,15 +133,7 @@ impl FileManager {
                     self.similarity_canvas.reset_view();
                 }
             }
-            PhotoMode::Globe => {
-                if ui
-                    .add(ButtonRole::Secondary.button("Reset Globe", palette))
-                    .on_hover_text("Drag to turn the globe. Scroll to zoom.")
-                    .clicked()
-                {
-                    self.photo_globe.reset_view();
-                }
-            }
+            PhotoMode::Globe => {}
         }
     }
     pub(in crate::file_manager) fn set_photo_mode(&mut self, mode: PhotoMode) {
@@ -149,7 +142,6 @@ impl FileManager {
         }
         self.retire_media_previews();
         self.gallery_hover.clear();
-        self.photo_globe.locations.suspend();
         self.type_navigation.clear();
         if mode == PhotoMode::Globe {
             self.clear_selection();
@@ -232,7 +224,7 @@ impl FileManager {
         match self.photo_mode {
             PhotoMode::Masonry => {}
             PhotoMode::Similarity => return self.similarity_gallery_ui(ui, colors, palette),
-            PhotoMode::Globe => return self.photo_globe_ui(ui, colors),
+            PhotoMode::Globe => return self.photo_globe_ui(ui, colors, palette),
         }
 
         self.gallery_previews.poll(ui.ctx());

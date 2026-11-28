@@ -5,11 +5,11 @@ use crate::file_manager::{
         GalleryHover,
         locations::{LocatedPhoto, Locations},
     },
-    geography::map_camera,
+    geography::Viewer,
     previews::EntryPreviews,
 };
 use egui::{Pos2, Stroke, Vec2};
-use little_clip_core::geography::basemap::GlobeCamera;
+use little_clip_core::{config::AppConfig, geography::geographic_bounds};
 use std::collections::{BTreeSet, HashMap};
 
 const PIN_SIZE: Vec2 = vec2(64.0, 74.0);
@@ -27,55 +27,140 @@ const PAPER: Color32 = Color32::from_rgb(248, 243, 227);
 #[derive(Default)]
 pub(in crate::file_manager) struct View {
     pub locations: Locations,
-    camera: GlobeCamera,
-    positioned: bool,
+    config: AppConfig,
+    viewer: Option<Box<Viewer>>,
+    centered: bool,
+    bounds_ready: bool,
+    visible: bool,
     expanded: Option<Stack>,
 }
 
 impl View {
-    pub fn reset_view(&mut self) {
-        self.camera = GlobeCamera::default();
-        self.positioned = false;
-        self.expanded = None;
-        self.center_on_first_photo();
+    pub fn configure(&mut self, config: &AppConfig) {
+        self.config = config.clone();
     }
 
     pub fn close_stack(&mut self) -> bool {
         self.expanded.take().is_some()
     }
 
-    fn center_on_first_photo(&mut self) {
-        if !self.positioned
+    pub fn suspend(&mut self) {
+        self.locations.suspend();
+        if let Some(viewer) = &mut self.viewer {
+            viewer.suspend();
+        }
+    }
+
+    pub fn writes_pending(&self) -> bool {
+        self.viewer.as_deref().is_some_and(Viewer::writes_pending)
+    }
+
+    pub fn poll_background(&mut self, ctx: &egui::Context, visible: bool) {
+        if std::mem::replace(&mut self.visible, visible) && !visible {
+            self.suspend();
+        }
+        if let Some(viewer) = &mut self.viewer
+            && (visible || viewer.writes_pending())
+        {
+            viewer.poll_background(ctx);
+        }
+    }
+
+    fn sync(
+        &mut self,
+        ctx: &egui::Context,
+        directory: &Directory,
+        visible: &[usize],
+        context: &crate::file_manager::search::PreviewContext,
+    ) {
+        let viewer = self
+            .viewer
+            .get_or_insert_with(|| Box::new(Viewer::for_photos(self.config.clone())));
+        let same_folder = self.locations.is_folder(&directory.path);
+        if self.locations.sync(directory, visible, context) {
+            self.expanded = None;
+            self.bounds_ready = false;
+            viewer.set_photo_bounds(None);
+            if !same_folder {
+                viewer.reset_photo_folder();
+                self.centered = false;
+            }
+        }
+        self.locations.poll(ctx, directory);
+        if !self.centered
             && let Some(photo) = self.locations.photos.first()
         {
-            let [lat, lon] = photo.coordinates;
-            self.camera.center_lat = lat.clamp(-89.9, 89.9);
-            self.camera.center_lon = lon;
-            self.positioned = true;
+            viewer.center_on_photo(photo.coordinates);
+            self.centered = true;
+        }
+        if !self.bounds_ready && !self.locations.scanning() {
+            viewer.set_photo_bounds(geographic_bounds(
+                self.locations.photos.iter().map(|photo| photo.coordinates),
+            ));
+            self.bounds_ready = true;
+        }
+    }
+}
+
+pub(in crate::file_manager) struct PhotoLayer<'a> {
+    directory: &'a Directory,
+    locations: &'a Locations,
+    expanded: &'a mut Option<Stack>,
+    cards: Cards<'a>,
+    background: Option<egui::Response>,
+}
+
+impl PhotoLayer<'_> {
+    pub fn status(&self, ui: &mut Ui) {
+        let count = self.locations.photos.len();
+        if self.locations.scanning() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(format!("Finding photo locations · {count} found"));
+            });
+        } else if count == 0 {
+            ui.label("No photos with GPS data");
+        } else {
+            let noun = if count == 1 { "photo" } else { "photos" };
+            ui.label(format!("{count} located {noun}"));
         }
     }
 
-    fn navigate(&mut self, ui: &Ui, response: &egui::Response) {
-        if self.expanded.is_some() && ui.rect_contains_pointer(row_rect(response.rect)) {
-            return;
-        }
-        let zoom = self.camera.zoom;
-        map_camera::navigate(&mut self.camera, response, None, None);
-        let moved = response.dragged() || self.camera.zoom != zoom;
-        self.positioned |= moved;
-        if moved || response.clicked() {
+    pub fn pointer_in_row(&self, ui: &Ui, rect: Rect) -> bool {
+        self.expanded.is_some() && ui.rect_contains_pointer(row_rect(rect))
+    }
+
+    pub fn close_stack(&mut self) {
+        *self.expanded = None;
+    }
+
+    pub fn paint(
+        &mut self,
+        ui: &mut Ui,
+        background: &egui::Response,
+        project: impl Fn(f64, f64) -> Option<[f32; 2]>,
+    ) -> bool {
+        let rect = background.rect;
+        self.background = Some(background.clone());
+        ui.interact(rect, list_id(), Sense::focusable_noninteractive());
+        let stacks = project_stacks(rect, &self.locations.photos, project);
+        if let Some(open) = self.expanded
+            && !stacks.iter().any(|stack| {
+                stack.cover.index == open.cover.index
+                    && stack.len() == open.len()
+                    && stack.anchor.distance(open.anchor) < 1.0
+            })
+        {
             self.close_stack();
         }
-    }
-
-    fn show(&mut self, ui: &mut Ui, rect: Rect, directory: &Directory, cards: &mut Cards<'_>) {
         let clip = ui.clip_rect();
         let mut pin_clip = clip.intersect(rect);
         if self.expanded.is_some() {
             pin_clip.max.y = pin_clip.max.y.min(row_rect(rect).top());
         }
         ui.set_clip_rect(pin_clip);
-        for stack in project_stacks(&self.camera, rect, &self.locations.photos) {
+        let mut hovered = false;
+        for stack in stacks {
             if !pin_clip.intersects(
                 stack
                     .card_rect()
@@ -83,92 +168,45 @@ impl View {
             ) {
                 continue;
             }
-            let entry = &directory.entries[stack.cover.index];
+            let entry = &self.directory.entries[stack.cover.index];
             let open = self
                 .expanded
                 .as_ref()
                 .is_some_and(|open| open.cover.index == stack.cover.index);
-            let response = cards.pin(ui, &stack, entry, open);
+            let response = self.cards.pin(ui, &stack, entry, open);
+            hovered |= response.contains_pointer();
             if !stack.others.is_empty() && response.clicked() {
-                self.expanded = if open { None } else { Some(stack) };
+                *self.expanded = if open { None } else { Some(stack) };
                 ui.ctx().request_repaint();
             }
         }
 
         ui.set_clip_rect(clip.intersect(rect));
-        if let Some(stack) = &self.expanded
-            && stack_row(ui, rect, directory, stack, cards)
+        hovered |= self.pointer_in_row(ui, rect);
+        if let Some(stack) = self.expanded
+            && stack_row(ui, rect, self.directory, stack, &mut self.cards)
         {
-            self.expanded = None;
+            self.close_stack();
             ui.ctx().request_repaint();
         }
         ui.set_clip_rect(clip);
+        hovered
     }
 }
 
 impl FileManager {
-    pub(super) fn photo_globe_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors) {
+    pub(super) fn photo_globe_ui(
+        &mut self,
+        ui: &mut Ui,
+        colors: WorkbenchColors,
+        palette: &AppPalette,
+    ) {
         let Some(directory) = &self.directory else {
             return;
         };
         let context = self.search_preview_context();
-        let view = &mut self.photo_globe;
-        let same_folder = view.locations.is_folder(&directory.path);
-        if view.locations.sync(directory, &self.visible, &context) {
-            view.expanded = None;
-            if !same_folder {
-                view.reset_view();
-            }
-        }
-        view.locations.poll(ui.ctx(), directory);
-        view.center_on_first_photo();
-
-        ui.horizontal(|ui| {
-            let count = view.locations.photos.len();
-            if view.locations.scanning() {
-                ui.spinner();
-                ui.small(format!("Finding photo locations · {count} found"));
-            } else if count == 0 {
-                ui.small("No photos with GPS data");
-            } else {
-                ui.small(format!(
-                    "{count} {}",
-                    if count == 1 {
-                        "located photo"
-                    } else {
-                        "located photos"
-                    }
-                ));
-            }
-            if self.previews.geography.unavailable() {
-                ui.small("· Offline basemap unavailable");
-            }
-        });
-
-        let rect = ui.available_rect_before_wrap().intersect(ui.clip_rect());
-        if !rect.is_positive() {
-            return;
-        }
-        let response = ui.allocate_rect(rect, Sense::click_and_drag());
-        ui.interact(rect, list_id(), Sense::focusable_noninteractive());
-        self.photo_globe.navigate(ui, &response);
-
-        let map = &mut self.previews.geography;
-        map.poll(ui.ctx());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 6.0, colors.recessed);
-        let camera = self.photo_globe.camera;
-        if camera.globe_blend() > 0.0 {
-            let radius = camera.scale_px(rect.width(), rect.height()) as f32;
-            painter.circle(
-                rect.center(),
-                radius,
-                colors.canvas,
-                Stroke::new(1.0, colors.border),
-            );
-        }
-        map.paint_surface(ui, rect, camera);
-
+        self.photo_globe
+            .sync(ui.ctx(), directory, &self.visible, &context);
         self.gallery_previews.poll(ui.ctx());
         self.gallery_hover.poll(ui.ctx());
         let mut actions = ListActions {
@@ -177,21 +215,33 @@ impl FileManager {
         };
         let selection_count = self.selection_count();
         let can_edit = self.can_edit();
-        let mut cards = Cards {
-            actions: &mut actions,
-            previews: &mut self.gallery_previews,
-            hover: &mut self.gallery_hover,
-            selected: current_selection(&self.history, self.index),
-            selection_count,
-            can_edit,
-            colors,
-            retained: BTreeSet::new(),
-            hovered: None,
+        let view = &mut self.photo_globe;
+        let Some(viewer) = &mut view.viewer else {
+            return;
         };
-        self.photo_globe.show(ui, rect, directory, &mut cards);
-        cards.previews.retain(&cards.retained);
-        cards.hover.retain(cards.hovered.as_deref());
-        self.finish_listing(ui, actions, 0.0, &response);
+        let mut layer = PhotoLayer {
+            directory,
+            locations: &view.locations,
+            expanded: &mut view.expanded,
+            background: None,
+            cards: Cards {
+                actions: &mut actions,
+                previews: &mut self.gallery_previews,
+                hover: &mut self.gallery_hover,
+                selected: current_selection(&self.history, self.index),
+                selection_count,
+                can_edit,
+                colors,
+                retained: BTreeSet::new(),
+                hovered: None,
+            },
+        };
+        viewer.photo_ui(ui, palette, &mut layer);
+        layer.cards.previews.retain(&layer.cards.retained);
+        layer.cards.hover.retain(layer.cards.hovered.as_deref());
+        if let Some(background) = layer.background {
+            self.finish_listing(ui, actions, 0.0, &background);
+        }
     }
 }
 
@@ -216,12 +266,16 @@ impl Stack {
 
 // Compare the projected paper footprints, including the layers behind a
 // stack. At maximum zoom a shared capture location still has one hit target.
-fn project_stacks(camera: &GlobeCamera, rect: Rect, photos: &[LocatedPhoto]) -> Vec<Stack> {
+fn project_stacks(
+    rect: Rect,
+    photos: &[LocatedPhoto],
+    project: impl Fn(f64, f64) -> Option<[f32; 2]>,
+) -> Vec<Stack> {
     let mut stacks: Vec<Stack> = Vec::new();
     let mut cells = HashMap::new();
     for &photo in photos {
         let [lat, lon] = photo.coordinates;
-        let Some([x, y]) = camera.project(lat, lon, rect.width(), rect.height()) else {
+        let Some([x, y]) = project(lat, lon) else {
             continue;
         };
         let anchor = rect.min + vec2(x, y);
@@ -495,7 +549,7 @@ fn stack_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use little_clip_core::geography::basemap::MAX_MAP_ZOOM;
+    use little_clip_core::geography::basemap::{GlobeCamera, MAX_MAP_ZOOM};
 
     const VIEWPORT: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(900.0, 640.0));
 
@@ -520,7 +574,9 @@ mod tests {
             photo(2, 0.00003),
             photo(3, 0.001),
         ];
-        let close = project_stacks(&camera, VIEWPORT, &photos);
+        let close = project_stacks(VIEWPORT, &photos, |lat, lon| {
+            camera.project(lat, lon, VIEWPORT.width(), VIEWPORT.height())
+        });
         assert_eq!(close.iter().map(Stack::len).collect::<Vec<_>>(), [3, 1]);
         assert_eq!(
             close[0]
@@ -532,7 +588,9 @@ mod tests {
         );
 
         camera.zoom = 1.0;
-        let wide = project_stacks(&camera, VIEWPORT, &photos);
+        let wide = project_stacks(VIEWPORT, &photos, |lat, lon| {
+            camera.project(lat, lon, VIEWPORT.width(), VIEWPORT.height())
+        });
         assert_eq!(wide.len(), 1);
         assert_eq!(wide[0].len(), 4);
     }
@@ -545,7 +603,9 @@ mod tests {
             ..Default::default()
         };
         let photos = [photo(0, 179.9), photo(1, -179.9), photo(2, 0.0)];
-        let stacks = project_stacks(&camera, VIEWPORT, &photos);
+        let stacks = project_stacks(VIEWPORT, &photos, |lat, lon| {
+            camera.project(lat, lon, VIEWPORT.width(), VIEWPORT.height())
+        });
         assert_eq!(stacks.len(), 1);
         assert_eq!(stacks[0].len(), 2);
         assert_eq!(stacks[0].others[0].index, 1);

@@ -109,7 +109,10 @@ impl FileManager {
         let focused = ctx.memory(|memory| memory.focused());
         let find_target = [None, Some(list_id()), Some(input_id())].contains(&focused)
             && !egui::Popup::is_any_open(ctx);
-        if find_target && key(ctx, Modifiers::CTRL, Key::F) {
+        if find_target
+            && (!self.is_photo_globe() || self.search.open)
+            && key(ctx, Modifiers::CTRL, Key::F)
+        {
             let literal = self.search.literal;
             self.search.open(self.search.draft.clone());
             self.search.literal = literal;

@@ -237,11 +237,13 @@ impl FileManager {
                         .show(ui, |ui| self.status(ui, colors, palette));
                 });
         }
-        egui::Panel::left("file_manager_folders")
-            .default_size(240.0)
-            .size_range(150.0..=400.0)
-            .resizable(true)
-            .show(ui, |ui| self.sidebar_ui(ui, colors));
+        if !self.is_photo_globe() {
+            egui::Panel::left("file_manager_folders")
+                .default_size(240.0)
+                .size_range(150.0..=400.0)
+                .resizable(true)
+                .show(ui, |ui| self.sidebar_ui(ui, colors));
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(
                 if self.view == super::BrowserView::Constellation {
@@ -250,28 +252,23 @@ impl FileManager {
                     8.0
                 },
             ))
-            .show(ui, |ui| {
-                if ui.is_enabled()
-                    && !matches!(
-                        self.view,
-                        super::BrowserView::Constellation | super::BrowserView::Columns
-                    )
-                {
-                    self.drop_targets.push((
-                        ui.available_rect_before_wrap().intersect(ui.clip_rect()),
-                        self.path().to_path_buf(),
-                    ));
-                }
-                if self.view == super::BrowserView::Columns {
-                    self.columns_ui(ui, colors, palette);
-                } else if self.view == super::BrowserView::Photos {
-                    self.gallery_ui(ui, colors, palette);
-                } else if self.view == super::BrowserView::Constellation {
-                    self.constellation_ui(ui, colors, palette);
-                } else {
-                    self.list_ui(ui, colors, palette);
-                }
-            });
+            .show(ui, |ui| self.folder_content(ui, colors, palette));
+    }
+
+    fn folder_content(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
+        use super::BrowserView;
+        if ui.is_enabled() && matches!(self.view, BrowserView::List | BrowserView::Photos) {
+            self.drop_targets.push((
+                ui.available_rect_before_wrap().intersect(ui.clip_rect()),
+                self.path().to_path_buf(),
+            ));
+        }
+        match self.view {
+            BrowserView::Columns => self.columns_ui(ui, colors, palette),
+            BrowserView::Photos => self.gallery_ui(ui, colors, palette),
+            BrowserView::Constellation => self.constellation_ui(ui, colors, palette),
+            BrowserView::List => self.list_ui(ui, colors, palette),
+        }
     }
 
     pub(super) fn constellation_ui(
