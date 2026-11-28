@@ -3,9 +3,14 @@ use super::*;
 mod receipts;
 use receipts::{Copy, Side};
 
-fn variant(path: &Path, side: &str, hash: &str) -> PathBuf {
+fn variant(path: &Path, side: &str, hash: Option<&str>) -> PathBuf {
     let mut name = path.file_stem().unwrap_or_default().to_os_string();
-    name.push(format!(".{side}-{}", &hash[..12]));
+    name.push(".");
+    name.push(side);
+    if let Some(hash) = hash {
+        name.push("-");
+        name.push(&hash[..12]);
+    }
     if let Some(extension) = path.extension() {
         name.push(".");
         name.push(extension);
@@ -100,13 +105,20 @@ impl Reconcile<'_> {
         key: &str,
         tree: Option<&PreservedTree>,
     ) -> Result<PathBuf> {
+        let preferred = variant(&entry.path, side, None);
+        if !blocked::contains(self.db, &self.pair.id, &preferred)?
+            && self.portable.metadata(&preferred)?.is_none()
+            && self.local.metadata(&preferred)?.is_none()
+        {
+            return Ok(preferred);
+        }
         for attempt in 0..64 {
             let side = if attempt == 0 {
                 side.into()
             } else {
                 format!("{side}-{attempt}")
             };
-            let name = variant(&entry.path, &side, key);
+            let name = variant(&entry.path, &side, Some(key));
             if blocked::contains(self.db, &self.pair.id, &name)? {
                 continue;
             }

@@ -459,11 +459,14 @@ fn native_union_and_concurrent_edits_keep_both_variants() {
             .set_times(FileTimes::new().set_modified(observed))
             .unwrap();
     }
-    // Occupy the preferred portable-variant name before this conflict exists.
+    // Both names belong to ordinary files, including the one with equal bytes.
     let hash = format!("{:x}", Sha256::digest(b"port"));
     let key = format!("{:x}", Sha256::digest(hash.as_bytes()));
+    let preferred = Path::new("same.portable.txt");
     let occupied = PathBuf::from(format!("same.portable-{}.txt", &key[..12]));
+    let fallback = PathBuf::from(format!("same.portable-1-{}.txt", &key[..12]));
     let user_bytes = b"independent user file occupying the conflict name";
+    fs::write(fixture.b.join(preferred), b"port").unwrap();
     fs::write(fixture.a.join(&occupied), user_bytes).unwrap();
     fixture.run().unwrap();
     let conflicts = fixture
@@ -472,8 +475,10 @@ fn native_union_and_concurrent_edits_keep_both_variants() {
         .unwrap();
     assert_eq!(conflicts.len(), 1);
     assert!(conflicts[0].complete);
-    assert_ne!(conflicts[0].portable, occupied);
+    assert_eq!(conflicts[0].portable, fallback);
+    assert_eq!(conflicts[0].local, Path::new("same.local.txt"));
     for root in [&fixture.a, &fixture.b] {
+        assert_eq!(fs::read(root.join(preferred)).unwrap(), b"port");
         assert_eq!(fs::read(root.join(&occupied)).unwrap(), user_bytes);
         assert_eq!(
             fs::read(root.join(&conflicts[0].portable)).unwrap(),

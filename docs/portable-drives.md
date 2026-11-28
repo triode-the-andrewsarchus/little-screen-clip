@@ -446,7 +446,13 @@ synchronization while preserving its files.
 
 Use **Keep in sync → Pair with a folder…**. Initial synchronization gives both folders the union of their files. Later reconciliation compares content fingerprints with the saved common baseline; modification time alone never decides which side wins.
 
-Concurrent edits preserve portable/local variants on both sides and create a persistent conflict record. Variant names include their origin and a content suffix to avoid overwriting an earlier conflict. Choose the same original on both sides to resolve it; acknowledging a conflict keeps its variants. Directory/type conflicts preserve complete variants. A deletion concurrent with an edit restores the edit and reports the conflict.
+Concurrent edits to `report.txt` preserve `report.portable.txt` and
+`report.local.txt` on both sides and create a persistent conflict record.
+An occupied preferred name gets a content suffix to protect the existing
+file. Previously recorded conflicts keep their variant names. Choose the
+same original on both sides to resolve the conflict. Acknowledging it keeps
+its variants. Directory and type conflicts preserve complete variants.
+A deletion concurrent with an edit restores the edit and reports the conflict.
 
 Deletion propagation starts disabled: a missing file is restored from the other side. Enable deletions explicitly after the initial merge when you want confirmed removals to propagate. Missing media, read failures, excluded coverage, and incomplete scans never count as deletions.
 

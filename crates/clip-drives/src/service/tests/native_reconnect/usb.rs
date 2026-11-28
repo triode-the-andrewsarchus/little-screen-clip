@@ -164,6 +164,8 @@ fn verify_return(
     assert!(merged.pairs[0].deletions && !merged.pairs[0].paused);
     let conflict = &merged.conflicts[0];
     assert_eq!(conflict.path, Path::new("z-report.txt"));
+    assert_eq!(conflict.portable, Path::new("z-report.portable.txt"));
+    assert_eq!(conflict.local, Path::new("z-report.local.txt"));
     for root in [local, media] {
         assert_eq!(fs::read(root.join("keep")).unwrap(), KEEP);
         assert_eq!(fs::read(root.join("a-installed")).unwrap(), INSTALLED);

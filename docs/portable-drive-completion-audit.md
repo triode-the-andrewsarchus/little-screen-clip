@@ -15,7 +15,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 2.1 | Complete | Guarded partition/subtree enrollment and persistent pair identities are tested. New bidirectional initial/replacement cases interrupt after the first durable file with cancellation, source disappearance, same-size/mtime source changes, destination changes or baseline-publication faults. Reopened registries retain only verified common baselines, preserve installed identities and recover without needless copies. Failed deletion-baseline commits cannot resurrect removed files. All 22 scenarios pass on host storage and real FAT32/exFAT/NTFS sources. See the common-baseline recovery checkpoint. |
 | 2.2 | Complete | Native FAT32/exFAT/NTFS3 union and concurrent same-timestamp edits preserve both conflict variants. FAT32/exFAT case-fold collisions explicitly fail with both local originals retained. Real overflow recovers both-sided union and same-size/mtime conflicts through the live daemon without a GUI or periodic scan. Clean eject and changed device/mount-path reconnection preserve both offline edits. During actual USB removal with an ordinary sync write in flight, the completed installation and pending local edits survive. The daemon resumes union and conflict preservation automatically after restart and replug on each native filesystem. |
 | 2.3 | Partial | Watch overflow clears the root observation epoch; coarse/unknown filesystems never reuse full-scan fingerprints. Full-scan fingerprint reuse additionally requires complete watch registration, while named paths retain fresh bounded comparisons. Native lost-event same-size/mtime conflicts and watcher-unavailable recovery pass. Execution now also enforces per-root cache capabilities, and directory-change fallbacks use fresh scans instead of inheriting named-path coverage. Poisoned-cache controls verify both branches and native coarse-source refusal. Further reconnect matrices remain. |
-| 2.4 | Partial | Native FAT32/exFAT/NTFS tests now cover a larger unrelated file occupying the preferred conflict name. Sync preserves that file, selects an available variant name, and keeps one conflict across repeated reconciliation. Interrupted conflict outputs now stay out of both named-event sync and the current full-scan union. Native retry verifies one conflict record, preserved originals and no duplicate ordinary copies. Broader provenance and interrupted conflict cases remain. |
+| 2.4 | Partial | Ordinary sync uses `.portable` and `.local` before the extension when those names are free. Native FAT32/exFAT/NTFS tests cover occupied preferred and hash-suffixed names, including an existing file with identical bytes. Sync preserves the ordinary files, selects an available variant name, and keeps one conflict across repeated reconciliation. Interrupted conflict outputs stay out of both named-event sync and the current full-scan union. Native retry verifies one conflict record, preserved originals and no duplicate ordinary copies. Broader provenance and interrupted conflict cases remain. |
 | 2.5 | Partial | Deletion and delete-versus-edit tests exist; event-loss and cancellation matrices remain. |
 | 2.6 | Partial | Native file/directory name tables verify exact directory entries and bytes, or explicit refusal with originals retained. NTFS3 alternate-stream paths and FAT32/exFAT trailing dots/spaces are refused before installation. Native FAT32 oversized-file refusal passes; link/metadata omissions, alternate mount options and ntfs-3g remain. |
 | 2.7 | Partial | Changed-file reconciliation, overflow invalidation and independent-drive scheduling tests pass. Coalesced path batches are shared and capped at 4096 paths/1 MiB; registration is incremental with 8192-watch/16 MiB/depth-256 budgets. Real repeated kernel overflow on FAT32/exFAT/NTFS rebuilds missed nested-directory watches; the live daemon recovers union/conflicts and later nested edits with a one-hour scan interval. Real watch-quota and instance-exhaustion recovery now retry at the periodic boundary, avoiding a continuous full-scan loop. Configured traversal-budget/permission failures and active-worker event-loss matrices remain. See the watcher retry and overflow checkpoints. |
@@ -6171,3 +6171,36 @@ interruption cases remain open.
 Average and maximum complexity, clone counts, and cycle counts are unchanged.
 The architecture comparison flags existing clones in the service file, which
 adds only a test module declaration, and reordered cycles in untouched scripts.
+
+## Preferred conflict filenames
+
+The USB test first reproduced the difference between the planned
+`report.portable.txt` and `report.local.txt` and the generated names that
+always carried a hash. New conflicts use the short names when both folders
+have those names available. A collision uses the existing hash and numbered
+fallback sequence. Existing records continue to supply their stored names.
+
+Ordinary USB reconnect verified the short filenames and both variants'
+contents on FAT32, exFAT, and NTFS3. The separate native collision matrix
+preserved an existing preferred name with identical contents and a different
+file at the first hash-suffixed name, selected the numbered fallback, and
+kept one conflict after another scan. Evidence is in
+`.fitness/evidence/nov27-usb-sync-names-*-1795825630/` and
+`.fitness/evidence/nov27-conflict-name-collisions-1795825630/`.
+The exFAT USB scenario also passed on CachyOS 7.3.6 at
+`.fitness/evidence/nov27-usb-sync-current-exfat-1795825842/`.
+
+All 292 enabled backend tests passed. The daemon, CLI and file-manager targets
+type-check, and backend Clippy passes with the inherited geography lint allowed.
+The 13 USB controller and VM-runner tests passed.
+The architecture comparison found no new clone groups or complexity hotspots.
+Its reported clone locations match existing baseline entries, and newly listed
+cycles contain the same members as removed entries in unchanged scripts.
+
+The full private Files workflow passed 56 observations in each appearance
+with the rebuilt fixture daemon and existing Files binary. Both runs
+verified exact portable and local variant contents, the conflict notice,
+and the Jobs view. The first attempts lacked English OCR data. The completed
+runs used a verified temporary copy and did not change system configuration.
+Reports are in `/tmp/lsc-nov27-conflict-final-dark.HS9NRZ/run/` and
+`/tmp/lsc-nov27-conflict-final-light.hlZU4g/run/`.
