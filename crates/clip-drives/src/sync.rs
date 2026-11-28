@@ -66,38 +66,109 @@ pub(crate) fn install(
             },
             cancel,
         ),
-        "symlink" => {
-            cancelled(cancel)?;
-            let (source_parent, source) = from.parent(&entry.path, false)?;
-            let link = fs::read_link(&source)?;
-            if entry.link.as_ref() != Some(&link)
-                || !from.same_file(&entry.path, entry.device, entry.inode)?
-            {
-                return Err("Symlink changed".into());
-            }
-            let (parent, destination) = to.parent(target, true)?;
-            let held = tempfile::tempdir_in(anchor(&parent))?;
-            let staged = held.path().join("link");
-            symlink(&link, &staged)?;
-            if let Some(old) = existing {
-                if old.kind != "symlink"
-                    || fs::read_link(&destination)?
-                        != *old.link.as_ref().ok_or("Missing destination link")?
-                {
-                    return Err("Symlink destination changed".into());
-                }
-                to.validate()?;
-                from.validate()?;
-                fs::rename(&staged, &destination)?;
-            } else {
-                little_clip_core::file_source::rename_noreplace(&staged, &destination)?;
-            }
-            drop(source_parent);
-            std::fs::File::open(anchor(&parent))?.sync_all()?;
-            Ok(0)
-        }
+        "symlink" => install_link(from, to, entry, target, existing, cancel, options.staging),
         _ => Err("Special or excluded files cannot be synchronized".into()),
     }
+}
+fn install_link(
+    from: &Root,
+    to: &Root,
+    entry: &Entry,
+    target: &Path,
+    existing: Option<&Entry>,
+    cancel: &AtomicBool,
+    staging: Option<&mut dyn crate::root::CopyStage>,
+) -> Result<u64> {
+    cancelled(cancel)?;
+    let link = entry.link.as_deref().ok_or("Missing source link")?;
+    let (parent, destination) = to.parent(target, true)?;
+    let staged = existing
+        .map(|_| StagedLink::new(&parent, link, staging))
+        .transpose()?;
+    #[cfg(test)]
+    if let Some(staged) = &staged {
+        crate::root::copy_gate::link_staged(to, target, &staged.path)?;
+    }
+    cancelled(cancel)?;
+    let (source, _) = from.parent(&entry.path, false)?;
+    check_link(from, &source, &entry.path, entry)?;
+    check_link_destination(to, &parent, target, existing)?;
+    match staged {
+        Some(staged) => staged.install(&destination, link)?,
+        None => symlink(link, destination)?,
+    }
+    std::fs::File::open(anchor(&parent))?
+        .sync_all()
+        .map(|()| 0)
+        .map_err(Into::into)
+}
+
+struct StagedLink {
+    path: PathBuf,
+    _temporary: Option<tempfile::TempDir>,
+}
+impl StagedLink {
+    fn new(
+        parent: &std::fs::File,
+        link: &Path,
+        journal: Option<&mut dyn crate::root::CopyStage>,
+    ) -> Result<Self> {
+        if let Some(stage) = journal {
+            return Ok(Self {
+                path: stage.create_link(parent, link)?,
+                _temporary: None,
+            });
+        }
+        let directory = tempfile::tempdir_in(anchor(parent))?;
+        let path = directory.path().join("link");
+        symlink(link, &path)?;
+        Ok(Self {
+            path,
+            _temporary: Some(directory),
+        })
+    }
+
+    fn install(self, destination: &Path, link: &Path) -> Result<()> {
+        if fs::read_link(&self.path)?.as_os_str() != link.as_os_str() {
+            return Err("Staged symlink changed".into());
+        }
+        Ok(fs::rename(&self.path, destination)?)
+    }
+}
+
+fn check_link_destination(
+    root: &Root,
+    parent: &std::fs::File,
+    target: &Path,
+    existing: Option<&Entry>,
+) -> Result<()> {
+    use little_clip_core::kernel_interface::MountIdentity;
+    let (current, _) = root.parent(target, false)?;
+    if MountIdentity::pinned(&current)? != MountIdentity::pinned(parent)? {
+        return Err("Symlink destination parent changed".into());
+    }
+    if let Some(previous) = existing {
+        check_link(root, &current, target, previous)?;
+    }
+    Ok(())
+}
+
+fn check_link(root: &Root, parent: &std::fs::File, path: &Path, expected: &Entry) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let name = path.file_name().ok_or("Missing symlink filename")?;
+    let pin = root.pin_child(parent, name)?;
+    let metadata = pin.metadata()?;
+    let target = expected
+        .link
+        .as_deref()
+        .ok_or("Missing observed symlink target")?;
+    if !metadata.file_type().is_symlink()
+        || (metadata.dev(), metadata.ino()) != (expected.device, expected.inode)
+        || rustix::fs::readlinkat(&pin, "", Vec::new())?.as_bytes() != target.as_os_str().as_bytes()
+    {
+        return Err("Symlink changed".into());
+    }
+    Ok(())
 }
 fn baseline(db: &Store, pair: &str, path: &Path) -> Result<Option<String>> {
     Ok(db
@@ -172,7 +243,11 @@ impl<'a> Reconcile<'a> {
         target: &Path,
         existing: Option<&Entry>,
     ) -> Result<u64> {
-        if entry.kind != "file" {
+        let needs_stage = matches!(
+            (entry.kind.as_str(), existing),
+            ("file", _) | ("symlink", Some(_))
+        );
+        if !needs_stage {
             return install(
                 from,
                 to,

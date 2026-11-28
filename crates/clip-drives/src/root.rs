@@ -37,6 +37,7 @@ pub(crate) enum CopyMode<'a, 's> {
 /// A caller-owned journal; root traversal and payload admission remain here.
 pub(crate) trait CopyStage {
     fn create(&mut self, parent: &File) -> Result<tempfile::NamedTempFile>;
+    fn create_link(&mut self, parent: &File, link: &Path) -> Result<PathBuf>;
     fn progress(&mut self, file: &File, bytes: u64) -> Result<()>;
 }
 

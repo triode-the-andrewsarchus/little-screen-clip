@@ -492,6 +492,11 @@ with the source subvolume. Sync for a different subvolume on the partition
 can continue. Recovery checks the staged data when the original view returns.
 This recovery metadata stays in the local registry.
 
+When a sync replaces a symbolic link, the recovery record covers the staged
+link as well. A restart can remove a verified stage and retry the replacement.
+A changed or unacknowledged stage is kept for review. New links are created
+directly at their final names.
+
 NTFS names containing a colon can address an alternate data stream. The daemon
 guards those paths on NTFS3 and on kernel `ntfs` or userspace `ntfs-3g` mounts
 using the Windows stream interface. The default interface on kernel `ntfs`

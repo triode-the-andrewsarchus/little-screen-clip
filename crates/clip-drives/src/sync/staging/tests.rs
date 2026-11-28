@@ -422,3 +422,120 @@ fn deletion_receipt_failure_leaves_original_in_place() {
     assert!(!fixture.local.path.join("edit").exists());
     assert!(!fixture.has_pending());
 }
+
+#[test]
+fn changed_or_unacknowledged_link_stages_stay_pending_and_outside_the_union() {
+    for acknowledged in [true, false] {
+        let fixture = Fixture::new();
+        let link = Path::new("address");
+        let old = Path::new("../old-target");
+        let new = Path::new("../new-target");
+        symlink(old, fixture.portable.path.join(link)).unwrap();
+        symlink(new, fixture.local.path.join(link)).unwrap();
+        let entry = scan::observe(&fixture.local, link, false, 0, &NEVER_CANCEL)
+            .unwrap()
+            .unwrap();
+        let (parent, _) = fixture.portable.parent(link, false).unwrap();
+        let owner = fixture.owner();
+        let mut stage = Copy::new(&owner, &fixture.portable, link, &entry).unwrap();
+        let staged = stage.create_link(&parent, new).unwrap();
+        let kept = if acknowledged {
+            fs::remove_file(&staged).unwrap();
+            let edited = Path::new("../intervening-rename");
+            symlink(edited, &staged).unwrap();
+            edited
+        } else {
+            stage.pending.created = false;
+            fixture.db.put(KIND, &stage.id, &stage.pending).unwrap();
+            new
+        };
+        let message = fixture.run(true).err().unwrap().to_string();
+        assert!(
+            message.contains("Unverified interrupted symlink staging candidate"),
+            "{message}"
+        );
+        assert_eq!(fs::read_link(&staged).unwrap(), kept);
+        assert_eq!(
+            fs::read_link(fixture.portable.path.join(link)).unwrap(),
+            old
+        );
+        assert_eq!(fs::read_link(fixture.local.path.join(link)).unwrap(), new);
+        assert!(
+            fs::symlink_metadata(fixture.local.path.join(staged.file_name().unwrap())).is_err()
+        );
+        assert!(fixture.has_pending());
+    }
+}
+
+#[test]
+fn restart_recovers_interrupted_symlink_replacement_without_replicating_staging() {
+    const CHILD_INPUT: &str = "LITTLE_CLIP_TEST_INTERRUPTED_SYNC_LINK";
+    const EXIT_AT_STAGE: i32 = 73;
+    const NEW_LINK: &str = "../new-target";
+    let target = Path::new("transition");
+    if let Some(base) = std::env::var_os(CHILD_INPUT).map(PathBuf::from) {
+        let db = Store::existing(&base.join("registry.sqlite"), false).unwrap();
+        let pair = db.get::<SyncPair>("pair", "pair").unwrap().unwrap();
+        let portable = Root::open(&base.join("portable")).unwrap();
+        let local = Root::open(&pair.local).unwrap();
+        let gate = crate::root::copy_gate::Gate::link_stage(&portable, target);
+        std::thread::spawn(move || {
+            synchronize(&db, &pair, &portable, &local, &NEVER_CANCEL, |_, _| {}).unwrap();
+        });
+        let checkpoint = gate.wait().unwrap();
+        assert_eq!(fs::read_link(checkpoint.path).unwrap(), Path::new(NEW_LINK));
+        std::process::exit(EXIT_AT_STAGE);
+    }
+
+    let fixture = Fixture::new();
+    for root in [&fixture.local, &fixture.portable] {
+        symlink("../old-target", root.path.join(target)).unwrap();
+    }
+    fixture.run(false).unwrap();
+    fixture
+        .db
+        .put("pair", &fixture.pair.id, &fixture.pair)
+        .unwrap();
+    fs::remove_file(fixture.local.path.join(target)).unwrap();
+    symlink(NEW_LINK, fixture.local.path.join(target)).unwrap();
+
+    let result = little_clip_core::process::CommandRequest::new(std::env::current_exe().unwrap())
+        .args([
+            "sync::staging::tests::restart_recovers_interrupted_symlink_replacement_without_replicating_staging",
+            "--exact",
+        ])
+        .env(CHILD_INPUT, fixture._temp.path())
+        .timeout(Duration::from_secs(25))
+        .run()
+        .unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(EXIT_AT_STAGE),
+        "{}",
+        result.stderr_lossy()
+    );
+    assert_eq!(
+        fs::read_link(fixture.portable.path.join(target)).unwrap(),
+        Path::new("../old-target")
+    );
+
+    fixture.run(false).unwrap();
+    for root in [&fixture.local, &fixture.portable] {
+        assert_eq!(
+            fs::read_link(root.path.join(target)).unwrap(),
+            Path::new(NEW_LINK)
+        );
+        let mut names = fs::read_dir(&root.path)
+            .unwrap()
+            .map(|item| item.unwrap().file_name())
+            .collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(
+            names,
+            ["edit", "transition"],
+            "staging leaked below {}",
+            root.path.display()
+        );
+    }
+    assert!(!fixture.has_pending());
+}

@@ -54,7 +54,7 @@ impl<'a> Copy<'a> {
             pending: Pending::new(owner, to, target, entry)?,
             digest: Sha256::new(),
             bytes: 0,
-            buffer: vec![0; 256 * 1024],
+            buffer: Vec::new(),
         })
     }
     pub fn finish(&self) -> Result<()> {
@@ -82,12 +82,22 @@ impl CopyStage for Copy<'_> {
             .prefix(&name)
             .rand_bytes(0)
             .tempfile_in(anchor(parent))?;
+        self.buffer.resize(256 * 1024, 0);
         self.pending.created = true;
         let transaction = self.db.0.unchecked_transaction()?;
         self.db.put(KIND, &self.id, &self.pending)?;
         self.proof()?;
         transaction.commit()?;
         Ok(file)
+    }
+    fn create_link(&mut self, parent: &File, link: &Path) -> Result<PathBuf> {
+        self.pending.persist(self.db, &self.id)?;
+        let (name, _) = names(&self.id)?;
+        let staged = anchor(parent).join(name);
+        symlink(link, &staged)?;
+        self.pending.created = true;
+        self.db.put(KIND, &self.id, &self.pending)?;
+        Ok(staged)
     }
     fn progress(&mut self, file: &File, bytes: u64) -> Result<()> {
         let end = self
@@ -256,9 +266,6 @@ fn recover_one(
             .map_err(with_path)?;
         return Ok(true);
     }
-    let expected = record
-        .verify(db, root, id, &candidate, cancel)
-        .map_err(with_path)?;
     // Persist the alternate name before the atomic quarantine. A second removal
     // during cleanup can therefore recover either name on the next mount.
     let alternate = if candidate.path.file_name().is_some_and(|name| {
@@ -269,12 +276,16 @@ fn recover_one(
     } else {
         &stage
     };
-    root.delete_file_as(
-        &candidate.path,
-        &expected,
-        cancel,
-        Some(std::ffi::OsStr::new(alternate)),
-    )?;
+    record
+        .remove_stage(
+            db,
+            root,
+            id,
+            &candidate,
+            std::ffi::OsStr::new(alternate),
+            cancel,
+        )
+        .map_err(with_path)?;
     Ok(true)
 }
 
@@ -406,7 +417,38 @@ impl Pending {
                 && (self.portable_filesystem.is_some() || pair.portable_identity.is_some()))
     }
 
-    fn verify(
+    fn remove_stage(
+        &self,
+        db: &Store,
+        root: &Root,
+        id: &str,
+        candidate: &Entry,
+        quarantine: &std::ffi::OsStr,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        if self.hash.starts_with("link:") {
+            let target = candidate
+                .link
+                .as_deref()
+                .ok_or("Missing staged symlink target")?;
+            if !self.created || signature(candidate)? != self.hash {
+                return Err(
+                    "Unverified interrupted symlink staging candidate; files retained".into(),
+                );
+            }
+            return root.delete_symlink_as(
+                &candidate.path,
+                target,
+                (candidate.device, candidate.inode),
+                cancel,
+                quarantine,
+            );
+        }
+        let expected = self.verify_file(db, root, id, candidate, cancel)?;
+        root.delete_file_as(&candidate.path, &expected, cancel, Some(quarantine))
+    }
+
+    fn verify_file(
         &self,
         db: &Store,
         root: &Root,

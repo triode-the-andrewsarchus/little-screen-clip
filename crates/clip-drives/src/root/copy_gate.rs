@@ -9,6 +9,7 @@ static GATES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 enum Point {
     Write(u64),
     Quarantine,
+    LinkStage,
 }
 
 struct Entry {
@@ -65,6 +66,14 @@ impl Gate {
     fn write(root: &Root, target: &Path, after: u64, destination: Destination) -> Self {
         assert!(after > 0);
         Self::register(root, target, Point::Write(after), destination)
+    }
+    pub fn link_stage(root: &Root, target: &Path) -> Self {
+        Self::register(
+            root,
+            target,
+            Point::LinkStage,
+            Destination::Exact(root.scope()),
+        )
     }
     pub fn quarantine(root: &Root, target: &Path) -> Self {
         Self::register(
@@ -184,5 +193,16 @@ pub(super) fn quarantined(root: &Root, target: &Path, parent: &File, path: &Path
     root.flush()?;
     let path = fs::read_link(anchor(&file))?;
     pause(entry, file, path, bytes);
+    Ok(())
+}
+
+pub(crate) fn link_staged(root: &Root, target: &Path, path: &Path) -> Result<()> {
+    let Some(entry) = take(root, target, |point| matches!(point, Point::LinkStage)) else {
+        return Ok(());
+    };
+    let parent = File::open(path.parent().ok_or("Missing link staging parent")?)?;
+    let file = root.pin_child(&parent, path.file_name().ok_or("Missing staged link")?)?;
+    let path = fs::read_link(anchor(&file))?;
+    pause(entry, file, path, 0);
     Ok(())
 }
