@@ -793,6 +793,10 @@ Unmount checks the live mount table before retiring the saved view and its
 no-index boundary. If the view is still mounted, the daemon keeps the helper
 and the record available for retry. Startup clears a saved registration whose
 mount is already gone without issuing another unmount.
+If the same registered catalog has moved before unmount starts, the job reports
+its current location and keeps the registration. After admission, the helper
+uses the retained parent directory as its working directory, so a parent rename
+does not redirect it to a different directory at the old path.
 An explicit unmount records the selected mount in the local Jobs record before
 calling the helper. After a crash, startup can finish the original job when the
 same boot and mount namespace show that the registered view is gone. An
