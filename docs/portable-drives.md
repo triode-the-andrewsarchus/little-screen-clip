@@ -1093,11 +1093,21 @@ After flushing a write to disk, sync records the effect before updating the
 baseline and job totals. If that update fails, the next startup or retry
 recovers the recorded effect and credits it to the original job. Recovery uses
 the local registry, so it can run while the drive is offline. Sync compares new
-edits against the recovered baseline. A write interrupted before its effect
-was recorded can still be present on disk. Confirmed totals count only
-recorded effects. Older operation records retain unknown confirmed totals.
-Recording an effect upgrades the local registry to version 6. Use a matching
-daemon and catalog mount helper with that registry.
+edits against the recovered baseline.
+
+An unconfirmed install or file deletion can leave the last common version
+uncertain. Sync records its attempt before applying a change that relies
+on a previous baseline. When it cannot prove the outcome on retry, it
+sets aside that baseline and merges the current files. Different versions
+are preserved as conflict copies, and a surviving file is copied to the
+other side. A verified deletion quarantine is restored before comparison.
+These uncertain writes stay outside confirmed job totals. Older operation
+records retain unknown confirmed totals.
+
+Recording a confirmed effect upgrades the local registry to version 6.
+Recording an attempt that relies on a prior baseline upgrades it to
+version 7. Use a matching daemon and catalog mount helper with that
+registry.
 
 Mounted catalog and partition-image boundaries remain protected independently of
 the paginated status/history display. An indexed metadata lookup combines saved

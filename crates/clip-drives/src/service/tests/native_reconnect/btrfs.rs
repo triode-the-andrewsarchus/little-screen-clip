@@ -190,9 +190,13 @@ fn staging_receipt_survives_sync_of_another_subvolume() {
     let version: u32 =
         db.0.query_row("SELECT value FROM version", [], |row| row.get(0))
             .unwrap();
-    assert_eq!(version, 5);
+    assert!(
+        version >= 5,
+        "Scoped staging requires registry version 5 or newer"
+    );
     if std::env::var_os("LITTLE_CLIP_TEST_LEGACY_BTRFS_STAGE").is_some() {
         row.as_object_mut().unwrap().remove("portable_filesystem");
+        row.as_object_mut().unwrap().remove("common_mutation");
         db.put("sync-stage", &receipt, &row).unwrap();
         db.0.execute("UPDATE version SET value=4 WHERE id=1", [])
             .unwrap();
