@@ -103,6 +103,7 @@ opt-level = 3
 [patch.crates-io]
 # Keep the proc_macro re-export legal until GnomedDev/proc-macro-error-2#14 ships.
 proc-macro-error2 = { git = "https://github.com/GnomedDev/proc-macro-error-2", rev = "53ff94b61c678593158db1a3d50269c6f0de0db7" }
+fuser = { path = "vendor/fuser" }
 egui-winit = { path = "vendor/egui-winit" }
 plantuml-core = { path = "vendor/plantuml-core" }
 dbml-rs = { path = "vendor/dbml-rs" }

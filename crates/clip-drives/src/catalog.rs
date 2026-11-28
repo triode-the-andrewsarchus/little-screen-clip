@@ -822,6 +822,16 @@ mod tests {
         let server = filesystem(&fixture.state.path, catalog.clone());
         let opens = server.payload_opens.clone();
         let session = server::spawn(server, &mount, &catalog.id).unwrap();
+        let mounted = crate::mounts::inventory()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.target == mount)
+            .unwrap();
+        assert_eq!(mounted.filesystem, "fuse.clip-catalog");
+        assert_eq!(
+            mounted.source,
+            PathBuf::from(format!("little-clip-catalog:{}", catalog.id))
+        );
         assert_eq!(std::fs::metadata(mount.join("file.txt")).unwrap().len(), 15);
         assert!(std::fs::read(mount.join("file.txt")).is_err());
         assert!(std::fs::read_dir(mount.join("excluded")).is_err());

@@ -9283,3 +9283,43 @@ are not an additional requirement on those rows. The explicitly unfinished
 cross-cutting mutation, provider, scale/reporting and final delivery gates remain
 open. The ledger is now **32 Complete / 15 Partial**; the overall goal remains
 active, with no new full-workspace test claim at this checkpoint.
+
+
+## Direct FUSE mounts preserve catalog recognition
+
+The fresh dark/light root-guest redaction runs reproduced a missing
+`Not catalogued` boundary and an ordinary permission error. The existing
+real-FUSE inventory regression independently failed before the patch: listing
+opened one TypeScript payload instead of zero. Inspection of packaged fuser
+0.18.0 showed its direct Linux mount path always passes `fuse` as the type,
+while the fusermount path preserves the configured subtype. Core correctly
+requires `fuse.clip-catalog` and the UUID-qualified source before accepting
+catalog metadata.
+
+The workspace now patches fuser 0.18.0 locally. Only the direct-mount subtype
+selection changes; source-name precedence is preserved and subtype selection
+is shared with that existing source fallback. The vendored license, upstream
+sources and `LOCAL_PATCH.md` retain provenance. Catalog recognition stays
+strict, and native teardown keeps its existing sole owner rather than adding
+a second AutoUnmount owner.
+
+The integration regression now asserts the exact observed mount type and
+source before checking excluded-boundary labels, pinned/ordinary errors and
+zero payload opens. The original failure is retained under
+`.fitness/evidence/nov28-root-catalog-subtype-before/`; the final-source run
+under `nov28-root-catalog-subtype-final/` passes its actual test, with QEMU exit
+zero and no timeout. All 340 enabled backend tests pass, with 191 explicit
+fixture ignores. Root formatting and strict backend all-target Clippy pass;
+the vendored library emits five pre-existing unused wire-structure warnings.
+The rebuilt desktop flow is being checked separately; no desktop completion
+is inferred from the native test.
+
+Architecture comparison against `nov28-before-catalog-redaction-remount`
+reports +12,886 NLOC, +662 functions and +97 clone groups, with unchanged
+maximum CCN and dependency-cycle count. These reported new hotspots/clones
+are imported upstream fuser implementation/examples; the only source change
+from the packaged crate is `src/mnt/fuse_pure.rs` (plus its release note).
+The application changes introduce no clone group or excessive-CCN function.
+The new redaction test's two unmount checkpoints now independently verify
+absence from inventory and restoration of the original destination mount
+identity. The broader completion ledger remains open.
