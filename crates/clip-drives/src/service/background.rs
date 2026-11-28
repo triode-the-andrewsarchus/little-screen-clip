@@ -103,15 +103,11 @@ impl Owner {
             return;
         }
         if matches!(envelope.request, DriveRequest::MeasureStorage) {
-            let state = match Root::open(&self.state) {
-                Ok(root) => Arc::new(root),
-                Err(error) => {
-                    self.finish_operation(&envelope.id, &envelope.cancel, Err(error));
-                    return;
-                }
-            };
+            let state = self.state.clone();
             let cancel = envelope.cancel.clone();
             self.launch(envelope, None, Vec::new(), None, move || {
+                cancelled(&cancel)?;
+                let state = Arc::new(Root::open(&state)?);
                 crate::storage::measure(state, cancel)
             });
             return;
