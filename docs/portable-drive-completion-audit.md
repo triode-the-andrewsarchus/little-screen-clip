@@ -17,7 +17,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 2.3 | Partial | Watch overflow clears the root observation epoch; coarse/unknown filesystems never reuse full-scan fingerprints. Full-scan fingerprint reuse additionally requires complete watch registration, while named paths retain fresh bounded comparisons. Native lost-event same-size/mtime conflicts and watcher-unavailable recovery pass. Execution now also enforces per-root cache capabilities, and directory-change fallbacks use fresh scans instead of inheriting named-path coverage. Poisoned-cache controls verify both branches and native coarse-source refusal. Further reconnect matrices remain. |
 | 2.4 | Partial | Ordinary sync uses `.portable` and `.local` before the extension when those names are free. Native FAT32/exFAT/NTFS tests cover occupied preferred and hash-suffixed names, including an existing file with identical bytes. Sync preserves the ordinary files, selects an available variant name, and keeps one conflict across repeated reconciliation. Interrupted conflict outputs stay out of both named-event sync and the current full-scan union. Native retry verifies one conflict record, preserved originals and no duplicate ordinary copies. Conflict records and active path links now register atomically. Matching originals retire the active link so repeated concurrent edits can create another conflict. Broader provenance and interrupted conflict cases remain. |
 | 2.5 | Partial | Native tests cover default restoration, delete-versus-edit and explicit deletion. A killed worker's recorded quarantine is restored before comparing against the current deletion preference on FAT32, exFAT and NTFS3. Incomplete coverage, journal-write failure, and changed or occupied quarantine recovery preserve user data. Bidirectional deletions and interrupted recovery also pass on the newer kernel ntfs driver. The ntfs-3g mount rejects the atomic no-overwrite rename for a drive-side deletion and now reports why. Combined event-loss and cancellation matrices remain. |
-| 2.6 | Partial | Native file/directory name tables verify exact directory entries and bytes, or explicit refusal with originals retained. NTFS3 alternate-stream paths and FAT32/exFAT trailing dots/spaces are refused before installation. Real ntfs-3g tests verify literal colon names with the default profile and explicit refusal when Windows stream syntax is active. Native FAT32 oversized-file refusal passes. The newer kernel ntfs driver preserves literal colon names by default. Its documented Windows stream mode is guarded using the live superblock options, with parser coverage and a native fixture ready for a kernel that exposes the option. Link/metadata omissions and other mount options remain. |
+| 2.6 | Partial | Native file/directory name tables verify exact directory entries and bytes, or explicit refusal with originals retained. NTFS3 alternate-stream paths and FAT32/exFAT trailing dots/spaces are refused before installation. Real ntfs-3g tests verify literal colon names with the default profile and explicit refusal when Windows stream syntax is active. Native FAT32 oversized-file refusal passes. The newer kernel ntfs driver preserves literal colon names by default. Its documented Windows stream mode is guarded using the live superblock options, with parser coverage and a native fixture ready for a kernel that exposes the option. Native FAT32/exFAT passes report unrepresentable symlinks while committing independent copies. Leaf and directory conflicts preserve both originals, and completed receipts survive restart. Broader metadata omissions and other mount options remain. |
 | 2.7 | Partial | Changed-file reconciliation, overflow invalidation and independent-drive scheduling tests pass. Coalesced path batches are shared and capped at 4096 paths/1 MiB; registration is incremental with 8192-watch/16 MiB/depth-256 budgets. Real repeated kernel overflow on FAT32/exFAT/NTFS rebuilds missed nested-directory watches; the live daemon recovers union/conflicts and later nested edits with a one-hour scan interval. Real watch-quota and instance-exhaustion recovery now retry at the periodic boundary, avoiding a continuous full-scan loop. Configured traversal-budget/permission failures and active-worker event-loss matrices remain. See the watcher retry and overflow checkpoints. |
 | 3.1 | Complete | Parent-drive capacity, MemAvailable and expanded contents are checked before admission. Per-session and aggregate byte, inode and session reservations are configurable. Native tests cover the strict capacity boundary, separate tmpfs filesystems, shared bind aliases, session slots and actual inode exhaustion. The menu explains known capacity and resource limits, with the same reservation checks applied again after scanning. An egui menu test verifies the disabled tooltip, refusal to queue and successful queuing after the limit clears. |
 | 3.2 | Complete | Pinned filesystem and effective-user write/search/read-only checks select a usable tmpfs; RAM and backup admission share the directory check. A disposable guest covers /tmp with each native FAT32/exFAT/NTFS mount: all 36 selection cases pass, including XDG/shm fallback, read-only/unavailable candidates, explicit overrides and writable-tmpfs /tmp preference. Positive cases create 0700 private directories/0600 images on verified tmpfs, mount/write/read/discard successfully. Existing quota/restart/unmount tests pass. See the RAM-directory checkpoint. |
@@ -7256,3 +7256,32 @@ dependency cycles, with the unmount preparation and fixture duplication
 consolidated.
 Concurrent replacement at the mountpoint itself after helper admission
 remains unverified.
+
+## FAT32 and exFAT sync with unrepresentable links
+
+The previous sync pass stopped at the first symbolic link the destination
+could not create. The owned FAT32 and exFAT fixtures reproduced the missing
+later copy in both profiles. See
+`.fitness/evidence/nov28-sync-unrepresentable-links-old-20261128082143/guest.log`.
+
+Both the full pass and the event-driven pass now recognize this limitation on
+the pinned destination filesystem and continue with independent paths. Jobs
+reports an incomplete synchronization with the number of affected paths and
+the first path. The original link bytes are retained. Conflict preparation
+checks whether both sides can represent the links before installing variants,
+including links inside a conflicting directory. Completed common baselines
+and per-operation receipts still use the existing commit path.
+
+The native checks cover full and event-driven passes with two unsupported
+links, ordinary copies in both directions, a retry with zero additional
+copies, and successful convergence after removing the blockers. A leaf
+conflict and a directory containing a link keep both originals. A retained
+daemon operation records two installed files and 25 bytes, preserves the last
+successful sync time, and retains its incomplete status and confirmed counts
+after restart. The job completes on a clean retry. The native reports also
+exercise existing filename checks across the FAT32, exFAT and NTFS3 profiles.
+See `.fitness/evidence/nov28-sync-unrepresentable-links-verified-20261128082533/`.
+The backend passed 316 tests with 167 ignored. Formatting, scoped strict Clippy
+and the workspace all-targets check passed. The workspace check retained the
+existing future-Rust warning for `proc-macro-error2 v2.0.1`. The architecture
+comparison preserves all 4,482 clone groups and 145 dependency cycles.

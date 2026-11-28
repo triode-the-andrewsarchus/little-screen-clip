@@ -506,6 +506,13 @@ link as well. A restart can remove a verified stage and retry the replacement.
 A changed or unacknowledged stage is kept for review. New links are created
 directly at their final names.
 
+Native FAT32 and exFAT cannot store symbolic links. Sync retains those links
+on their original side, finishes independent changes, and reports the number
+of affected paths and the first path in Jobs. A conflict involving a link
+that cannot be represented keeps both originals. The incomplete pass retains
+its confirmed copies and the previous last successful sync time. An incomplete
+initial enrollment remains paused until a complete pass succeeds.
+
 NTFS names containing a colon can address an alternate data stream. The daemon
 guards those paths on NTFS3 and on kernel `ntfs` or userspace `ntfs-3g` mounts
 using the Windows stream interface. The default interface on kernel `ntfs`
