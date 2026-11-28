@@ -118,6 +118,8 @@ pub(crate) struct Limits {
     pub hashes: bool,
     pub access_dates: bool,
     pub hash_bytes: u64,
+    /// Retain larger file entries as metadata without hashing their payloads.
+    pub max_hash_file_bytes: u64,
     pub exclusions: Vec<PathBuf>,
     pub reuse_scan: Option<String>,
     pub reuse_generation: Option<uuid::Uuid>,
@@ -134,6 +136,7 @@ impl Default for Limits {
             hashes: true,
             access_dates: false,
             hash_bytes: u64::MAX,
+            max_hash_file_bytes: u64::MAX,
             exclusions: vec![],
             reuse_scan: None,
             reuse_generation: None,
@@ -212,22 +215,28 @@ pub(crate) fn observe(
     max_bytes: u64,
     cancel: &AtomicBool,
 ) -> Result<Option<Entry>> {
+    observe_with_hash_limit(
+        root,
+        relative,
+        hashes.then_some(u64::MAX),
+        max_bytes,
+        cancel,
+    )
+}
+
+pub(crate) fn observe_with_hash_limit(
+    root: &Root,
+    relative: &Path,
+    hash_up_to: Option<u64>,
+    max_bytes: u64,
+    cancel: &AtomicBool,
+) -> Result<Option<Entry>> {
     let Some(metadata) = root.metadata(relative)? else {
         return Ok(None);
     };
     let mut entry = Entry::from_metadata(relative, &metadata);
-    if metadata.is_file() && hashes {
-        entry.hash = Some(root.digest(relative, max_bytes, cancel)?);
-        let after = root.metadata(relative)?.ok_or("Hashed file disappeared")?;
-        if after.dev() != entry.device
-            || after.ino() != entry.inode
-            || after.len() != entry.size
-            || after.mtime() != entry.modified
-            || after.mtime_nsec() != entry.nanos
-            || Some((after.ctime(), after.ctime_nsec())) != entry.changed
-        {
-            return Err("File changed while recording its fingerprint".into());
-        }
+    if let Some(limit) = hash_up_to.filter(|&limit| metadata.is_file() && entry.size <= limit) {
+        entry.hash = Some(fingerprint(root, &entry, max_bytes.min(limit), cancel)?);
     }
     if metadata.file_type().is_symlink() {
         let (_parent, path) = root.parent(relative, false)?;
@@ -235,6 +244,17 @@ pub(crate) fn observe(
     }
     Ok(Some(entry))
 }
+fn fingerprint(root: &Root, entry: &Entry, limit: u64, cancel: &AtomicBool) -> Result<String> {
+    let hash = root.digest(&entry.path, limit, cancel)?;
+    let after = root
+        .metadata(&entry.path)?
+        .ok_or("Hashed file disappeared")?;
+    if !entry.same_revision(&Entry::from_metadata(&entry.path, &after)) {
+        return Err("File changed while recording its fingerprint".into());
+    }
+    Ok(hash)
+}
+
 pub(super) fn unavailable(path: PathBuf, error: &crate::Error, detailed: bool) -> Entry {
     Entry {
         path,
@@ -273,31 +293,14 @@ fn collect_entry(
     let mut entry = observe(root, relative, false, remaining, cancel)?
         .ok_or_else(|| crate::Error::SourceChanged("Entry disappeared during collection".into()))?;
     let excluded = limits.excluded(root, &entry, cancel)?;
-    if limits.hashes && !excluded && entry.kind == "file" && entry.hash.is_none() {
-        if entry.size > remaining {
-            return Err(
-                "RAM logical contents exceed the session hash budget; sparse data retained".into(),
-            );
-        }
-        let cached = limits
-            .reuse_scan
-            .as_ref()
-            .map(|id| self::entry(db, id, relative))
-            .transpose()?
-            .flatten();
-        if let Some(cached) = cached.filter(|old| {
-            old.same_revision(&entry)
-                && limits
-                    .reuse_generation
-                    .is_none_or(|generation| old.hash_generation == Some(generation))
-        }) {
-            entry.hash = cached.hash;
-        }
-        if entry.hash.is_none() {
-            entry = observe(root, relative, true, remaining, cancel)?.ok_or_else(|| {
-                crate::Error::SourceChanged("File disappeared during collection".into())
-            })?;
-        }
+    if limits.hashes
+        && !excluded
+        && entry.kind == "file"
+        && entry.size <= limits.max_hash_file_bytes
+    {
+        entry.hash = Some(collect_fingerprint(
+            db, root, &entry, limits, remaining, cancel,
+        )?);
     }
     if entry.hash.is_some() {
         entry.hash_generation = limits.capture_generation;
@@ -314,6 +317,44 @@ fn collect_entry(
     Ok(entry)
 }
 mod traversal;
+fn collect_fingerprint(
+    db: &Store,
+    root: &Root,
+    entry: &Entry,
+    limits: &Limits,
+    remaining: u64,
+    cancel: &AtomicBool,
+) -> Result<String> {
+    if entry.size > remaining {
+        return Err(
+            "RAM logical contents exceed the session hash budget; sparse data retained".into(),
+        );
+    }
+    let cached = limits
+        .reuse_scan
+        .as_ref()
+        .map(|id| self::entry(db, id, &entry.path))
+        .transpose()?
+        .flatten();
+    if let Some(hash) = cached
+        .filter(|old| {
+            old.same_revision(entry)
+                && limits
+                    .reuse_generation
+                    .is_none_or(|generation| old.hash_generation == Some(generation))
+        })
+        .and_then(|old| old.hash)
+    {
+        return Ok(hash);
+    }
+    fingerprint(
+        root,
+        entry,
+        remaining.min(limits.max_hash_file_bytes),
+        cancel,
+    )
+}
+
 pub(crate) fn scan(
     db: &Store,
     root: &Root,

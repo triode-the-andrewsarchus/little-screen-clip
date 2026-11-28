@@ -228,7 +228,7 @@ impl RetainedLinks {
         self.first_artifact.as_ref().map(|artifact| {
             let first = little_clip_core::path_address::display_path(artifact);
             format!(
-                "Unverified interrupted symlink staging candidate retained. Review {first}. Retained stages: {}. Completed copies were retained.",
+                "Unverified interrupted symlink staging candidate retained. Review {first}. Retained stages: {}.",
                 self.count,
             )
         })

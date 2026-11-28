@@ -49,6 +49,7 @@ pub(crate) fn capture(
     let limits = Limits {
         detailed_coverage: true,
         hash_bytes: u64::MAX,
+        max_hash_file_bytes: u64::MAX,
         entries: config.catalog_max_entries,
         bytes: config.catalog_max_bytes,
         depth: config.catalog_max_depth,

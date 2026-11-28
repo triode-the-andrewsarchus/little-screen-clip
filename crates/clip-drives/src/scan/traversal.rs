@@ -181,7 +181,7 @@ impl<'a> Scanner<'a> {
         }
         if entry.kind == "file" {
             self.largest_file_bytes = self.largest_file_bytes.max(entry.size);
-            if self.limits.hashes {
+            if entry.hash.is_some() {
                 self.payload = self.payload.saturating_add(entry.size);
             }
         }

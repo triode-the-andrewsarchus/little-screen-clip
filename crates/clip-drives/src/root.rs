@@ -485,10 +485,7 @@ impl Root {
                 .max_file_bytes()?
                 .is_some_and(|maximum| bytes > maximum)
         {
-            return Err(
-                "FAT32 cannot store a file larger than 4 GiB minus one byte (4294967295 bytes)"
-                    .into(),
-            );
+            return Err(crate::Error::UnsupportedFileSize);
         }
         Ok(())
     }

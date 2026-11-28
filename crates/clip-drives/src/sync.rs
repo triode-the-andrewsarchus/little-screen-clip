@@ -263,14 +263,27 @@ struct Reconcile<'a> {
     local: &'a Root,
     cancel: &'a AtomicBool,
     report: SyncReport,
-    unsupported_links: Option<UnsupportedLinks>,
+    unsupported_links: Option<SkippedPaths>,
+    oversized_files: Option<SkippedPaths>,
+    portable_file_limit: u64,
+    local_file_limit: u64,
     retained_links: staging::RetainedLinks,
     operation: Option<&'a str>,
     portable_filesystem: Option<String>,
 }
-struct UnsupportedLinks {
+struct SkippedPaths {
     count: u64,
     first: PathBuf,
+}
+impl SkippedPaths {
+    fn describe(&self, reason: &str) -> String {
+        let first = little_clip_core::path_address::display_path(&self.first);
+        let noun = if self.count == 1 { "path" } else { "paths" };
+        format!(
+            "{} {noun} {reason}. First affected path {first}.",
+            self.count
+        )
+    }
 }
 struct Installed<'a> {
     bytes: u64,
@@ -301,6 +314,9 @@ impl<'a> Reconcile<'a> {
             cancel,
             report: SyncReport::default(),
             unsupported_links: None,
+            oversized_files: None,
+            portable_file_limit: portable.max_file_bytes()?.unwrap_or(u64::MAX),
+            local_file_limit: local.max_file_bytes()?.unwrap_or(u64::MAX),
             retained_links: staging::RetainedLinks::default(),
             operation,
             portable_filesystem: staging::portable_filesystem(pair, portable)?,
@@ -339,45 +355,68 @@ impl<'a> Reconcile<'a> {
     }
 
     fn reconcile_path(&mut self, path: &Path, a: Option<Entry>, b: Option<Entry>) -> Result<()> {
-        match self.path(path, a, b) {
-            Err(crate::Error::UnsupportedSymlink) => {
-                let links = self
-                    .unsupported_links
-                    .get_or_insert_with(|| UnsupportedLinks {
-                        count: 0,
-                        first: path.to_owned(),
-                    });
-                links.count += 1;
-                Ok(())
-            }
-            Err(crate::Error::RetainedSyncLink) => Ok(()),
-            result => result,
-        }
+        let issue = match self.path(path, a, b) {
+            Err(crate::Error::UnsupportedSymlink) => &mut self.unsupported_links,
+            Err(crate::Error::UnsupportedFileSize) => &mut self.oversized_files,
+            Err(crate::Error::RetainedSyncLink) => return Ok(()),
+            result => return result,
+        };
+        issue
+            .get_or_insert_with(|| SkippedPaths {
+                count: 0,
+                first: path.to_owned(),
+            })
+            .count += 1;
+        Ok(())
     }
 
     fn result(self) -> Result<SyncReport> {
-        if let Some(message) = self.retained_links.message() {
-            return Err(message.into());
+        let notes = [
+            self.retained_links.message(),
+            self.unsupported_links
+                .map(|paths| paths.describe("with unsupported symbolic links")),
+            self.oversized_files.map(|paths| {
+                paths.describe("exceeding the FAT32 file-size limit (4 GiB minus one byte)")
+            }),
+        ];
+        let details = notes.into_iter().flatten().collect::<Vec<_>>();
+        if details.is_empty() {
+            return Ok(self.report);
         }
-        if let Some(links) = self.unsupported_links {
-            let first = little_clip_core::path_address::display_path(&links.first);
-            let count = if links.count == 1 {
-                "1 path".into()
-            } else {
-                format!("{} paths", links.count)
-            };
-            return Err(format!("Synchronization incomplete. {count} with unsupported symbolic links. First affected path {first}. Completed copies were retained.").into());
+        Err(format!(
+            "Synchronization incomplete. {} Completed copies were retained.",
+            details.join(" ")
+        )
+        .into())
+    }
+
+    fn check_inputs(
+        &self,
+        path: &Path,
+        portable: Option<&Entry>,
+        local: Option<&Entry>,
+    ) -> Result<()> {
+        cancelled(self.cancel)?;
+        self.portable.validate()?;
+        self.local.validate()?;
+        let exceeds_limit = |entry: Option<&Entry>, maximum| {
+            entry.is_some_and(|entry| entry.kind == "file" && entry.size > maximum)
+        };
+        if exceeds_limit(portable, self.local_file_limit)
+            || exceeds_limit(local, self.portable_file_limit)
+        {
+            // A conflicting directory may have live children at the same address.
+            blocked::descendants(self.db, &self.pair.id, path)?;
+            return Err(crate::Error::UnsupportedFileSize);
         }
-        Ok(self.report)
+        Ok(())
     }
 
     fn path(&mut self, path: &Path, a: Option<Entry>, b: Option<Entry>) -> Result<()> {
         if blocked::contains(self.db, &self.pair.id, path)? {
             return Ok(());
         }
-        cancelled(self.cancel)?;
-        self.portable.validate()?;
-        self.local.validate()?;
+        self.check_inputs(path, a.as_ref(), b.as_ref())?;
         let old = baseline(self.db, &self.pair.id, path)?;
         let ah = a.as_ref().map(signature).transpose()?;
         let bh = b.as_ref().map(signature).transpose()?;
@@ -499,15 +538,21 @@ pub(crate) fn changed(
         if path.as_os_str().is_empty() {
             return synchronize_with(db, pair, (portable, local), cancel, |_, _| {}, options);
         }
-        let mut observe = |root: &Root| -> Result<Option<Entry>> {
-            let entry = scan::observe(root, &path, true, remaining.min(max_bytes), cancel)?;
-            if let Some(file) = entry.as_ref().filter(|e| e.kind == "file") {
+        let mut observe = |root: &Root, max_file_bytes| -> Result<Option<Entry>> {
+            let entry = scan::observe_with_hash_limit(
+                root,
+                &path,
+                Some(max_file_bytes),
+                remaining.min(max_bytes),
+                cancel,
+            )?;
+            if let Some(file) = entry.as_ref().filter(|e| e.hash.is_some()) {
                 remaining = remaining.saturating_sub(file.size);
             }
             Ok(entry)
         };
-        let a = observe(portable)?;
-        let b = observe(local)?;
+        let a = observe(portable, reconcile.local_file_limit)?;
+        let b = observe(local, reconcile.portable_file_limit)?;
         if baseline(db, &pair.id, &path)?.as_deref() == Some("directory")
             || a.as_ref().is_some_and(|e| e.kind == "directory")
             || b.as_ref().is_some_and(|e| e.kind == "directory")
@@ -585,7 +630,11 @@ pub(crate) fn synchronize_with(
     let b = format!("{}:local:next", pair.id);
     let provenance = fingerprints::Provenance::capture(pair, portable).ok();
     let mut limits = comparison_limits(pair, local)?;
-    for (root, id) in [(portable, &a), (local, &b)] {
+    for (root, id, destination_max) in [
+        (portable, &a, reconcile.local_file_limit),
+        (local, &b, reconcile.portable_file_limit),
+    ] {
+        limits.max_hash_file_bytes = destination_max;
         limits.reuse_scan = (options.reuse && root.reliable_revision_cache()?)
             .then(|| id.strip_suffix(":next").unwrap_or(id).to_owned());
         limits.reuse_generation = None;

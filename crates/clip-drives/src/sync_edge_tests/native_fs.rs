@@ -1614,3 +1614,91 @@ fn native_fat32_size_limit_is_refused_before_reading_sparse_payload() {
     assert!(error.to_string().contains("FAT32"), "{error}");
     assert!(fs::read_dir(&fixture.a).unwrap().next().is_none());
 }
+
+#[test]
+#[ignore = "requires a disposable FAT32 guest mount"]
+fn native_fat32_oversized_files_leave_unrelated_sync_live_without_payload_reads() {
+    use rustix::fs::inotify::{CreateFlags, WatchFlags, add_watch, init};
+    for (named, directory_conflict, ram) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+        (true, false, true),
+    ] {
+        let (_native, mut fixture, drive) = fixture();
+        if drive.filesystem != "vfat" {
+            return;
+        }
+        fixture.pair.ram = ram;
+        if ram {
+            let stats = rustix::fs::statvfs(&fixture.b).unwrap();
+            assert!(stats.f_blocks.saturating_mul(stats.f_frsize) <= u32::MAX as u64);
+        }
+        let name = Path::new("a-limited");
+        let on_drive = fixture.a.join(name);
+        let local = fixture.b.join(name);
+        fs::write(&on_drive, b"portable original").unwrap();
+        let oversized = if directory_conflict {
+            fs::create_dir(&local).unwrap();
+            local.join("child")
+        } else {
+            fixture.run().unwrap();
+            local
+        };
+        File::create(&oversized)
+            .unwrap()
+            .set_len(u32::MAX as u64 + 1)
+            .unwrap();
+        let watch = init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).unwrap();
+        add_watch(&watch, &oversized, WatchFlags::OPEN).unwrap();
+        fs::write(fixture.a.join("y-portable"), b"portable addition").unwrap();
+        fs::write(fixture.b.join("z-local"), b"local addition").unwrap();
+
+        let outcome = if named {
+            sync::changed(
+                &fixture.db,
+                &fixture.pair,
+                &Root::open(&fixture.a).unwrap(),
+                &Root::open(&fixture.b).unwrap(),
+                &[
+                    oversized.clone(),
+                    fixture.a.join("y-portable"),
+                    fixture.b.join("z-local"),
+                ]
+                .into_iter()
+                .collect(),
+                &fixture.cancel,
+                sync::Options::default(),
+            )
+        } else {
+            fixture.run()
+        };
+        let error = outcome.err().expect("FAT32 cannot store the file");
+        let mut events = [0_u8; 4096];
+        assert_eq!(
+            rustix::io::read(&watch, &mut events),
+            Err(rustix::io::Errno::WOULDBLOCK),
+            "an oversized file was opened despite the destination limit: {error}"
+        );
+        assert!(error.to_string().contains("FAT32"), "{error}");
+        assert!(error.to_string().contains("a-limited"), "{error}");
+        assert_eq!(fs::read(&on_drive).unwrap(), b"portable original");
+        assert_eq!(fs::metadata(&oversized).unwrap().len(), u32::MAX as u64 + 1);
+        assert_eq!(
+            fs::read(fixture.b.join("y-portable")).unwrap(),
+            b"portable addition"
+        );
+        assert_eq!(
+            fs::read(fixture.a.join("z-local")).unwrap(),
+            b"local addition"
+        );
+        assert_eq!(fs::read_dir(&fixture.a).unwrap().count(), 3);
+        assert_eq!(fs::read_dir(&fixture.b).unwrap().count(), 3);
+        if !directory_conflict {
+            fs::write(&oversized, b"now fits").unwrap();
+            fixture.run().unwrap();
+            assert_eq!(fs::read(&on_drive).unwrap(), b"now fits");
+        }
+    }
+}

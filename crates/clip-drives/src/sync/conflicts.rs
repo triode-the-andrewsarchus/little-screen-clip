@@ -75,16 +75,24 @@ fn content_key<'a>(
         scan: format!("{SCRATCH_PREFIX}{}:{}", owner.pair.id, side.label()),
         has_links: false,
     };
+    let max_hash_file_bytes = owner.portable_file_limit.min(owner.local_file_limit);
+    let limits = Limits {
+        max_hash_file_bytes,
+        ..Default::default()
+    };
     let coverage = scan::scan(
         tree.db,
         &tree.root,
         &tree.scan,
-        &Limits::default(),
+        &limits,
         owner.cancel,
         |_, _| {},
     )?;
     if !coverage.complete {
         return Err("Cannot preserve a directory with incomplete coverage".into());
+    }
+    if coverage.largest_file_bytes > max_hash_file_bytes {
+        return Err(crate::Error::UnsupportedFileSize);
     }
     let (key, has_links) = tree_hash(tree.db, &tree.scan)?;
     tree.has_links = has_links;
@@ -181,6 +189,9 @@ impl Reconcile<'_> {
         installed.finish().map(|_| ())
     }
     pub(super) fn preserve_conflict(&mut self, a: &Entry, b: &Entry) -> Result<()> {
+        if a.kind == "directory" || b.kind == "directory" {
+            blocked::descendants(self.db, &self.pair.id, &a.path)?;
+        }
         let (ah, at) = content_key(self, Side::Portable, a)?;
         let (bh, bt) = content_key(self, Side::Local, b)?;
         let mut digest = Sha256::new();
@@ -189,9 +200,6 @@ impl Reconcile<'_> {
         digest.update(ah.as_bytes());
         digest.update(bh.as_bytes());
         let fingerprint = format!("{:x}", digest.finalize());
-        if a.kind == "directory" || b.kind == "directory" {
-            blocked::descendants(self.db, &self.pair.id, &a.path)?;
-        }
         self.require_conflict_link_support([(a, at.as_ref()), (b, bt.as_ref())])?;
         let mut conflict = if let Some(conflict) =
             registry::active(self.db, &self.pair.id, &a.path, &fingerprint)?
