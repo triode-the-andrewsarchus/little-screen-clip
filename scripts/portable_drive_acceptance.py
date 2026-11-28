@@ -910,8 +910,10 @@ def exercise(session, root):
 
         (root / 'removed-portable/readme.txt').write_text('offline portable edit\n')
         (root / 'removed-portable').rename(portable)
-        wait_for(lambda: any(item['pair'] == ram['id'] for item in status(env)['conflicts']),
-                 'RAM reconnection conflict preservation')
+        def preservation_complete():
+            conflicts = [item for item in status(env)['conflicts'] if item['pair'] == ram['id']]
+            return bool(conflicts) and all(item['complete'] for item in conflicts)
+        wait_for(preservation_complete, 'completed RAM reconnection conflict preservation')
         conflicts = [item for item in status(env)['conflicts'] if item['pair'] == ram['id']]
         for conflict in conflicts:
             for folder in [portable, ram_path]:
