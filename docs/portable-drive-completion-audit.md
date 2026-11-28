@@ -40,7 +40,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 5.6 | Partial | Real UDisks loop setup/read-only mount/read/unmount passes for each native partition-image format, with EROFS on writes and ENOMEDIUM from the catalog before/after provider availability. exFAT FUSE image reads can use a verified SHA-256 fingerprint when the mount reports only whole seconds. Unproven revisions return ESTALE. Descriptor-bound cleanup retries recorded partial unmounts, rejects a reused loop and preserves actual detach results on FAT32/exFAT/NTFS with ordinary and Btrfs destinations. Known-host previous-boot cleanup also covers unrecorded setup, ready views and partial unmounts without touching reused loop numbers. Current-boot unidentified outcomes, legacy contexts and concurrent-provider matrices remain. |
 | 6.1 | Complete | Version-2 paginated SQLite catalogs preserve raw names, numeric sizes/types, original modification/ctime fields, captured Drive and pinned source mount/namespace, explicit known/unknown driver precision, per-directory coverage and typed stage/reason/errno. Host permission/replacement/raw-name tests, indexed multi-page reads, real FUSE details/errors and native FAT32/exFAT/NTFS precision/metadata checks pass. See the typed catalog coverage checkpoint. |
 | 6.2 | Partial | Independent catalog/search rules exist and full backup/sync inclusion is preserved. Read-only lookup loads whole-drive/folder settings independently of status pagination. Live equivalent folder spellings share effective flags, and explicit saves consolidate aliases transactionally. CLI writes require both flags, omitted subtrees work, and successful rule jobs publish exclusions before completion. Metadata observation runs off the coordinator. Explicit dated Jobs/CLI measurements separate required sync bookkeeping from optional catalogs and search. Device selectors bind to persistent IDs before acceptance. Queue-time device reuse, replay, clone refusal, offline editing, 1,100-rule migration rollback and dark/light editor checks pass. Observed bind aliases use descriptor-free coordinates and mount-lifetime checks. Offline or relocated spelling aliases and legacy device-only policy review remain. |
-| 6.3 | Partial | Search exclusion routing is reused by Shelf summaries, photo similarity, audio constellation discovery, image sorting, answer columns and worker-backed queries. Policy changes retire answer values and plans, image sort values, and search rows, explanations and preview permissions. A valid observation restarts the accepted query. The worker checks the original policy publication before preliminary and final delivery. Private desktop runs verify literal and semantic result removal and recovery in both appearances. Shared matching covers observed symlink and bind aliases, new mount events, renamed mount targets and retained offline observations. The current native matrix verifies name equivalence, moved mount targets and retained exclusions with the origin unmounted on FAT32, exFAT, NTFS3 (default and case-insensitive), and the newer kernel NTFS driver. The remaining background consumer inventory and end-to-end alias checks still need verification. |
+| 6.3 | Partial | Search exclusion routing is reused by Shelf summaries, photo similarity, audio constellation discovery, image sorting, answer columns and worker-backed queries. Policy changes retire answer values and plans, image sort values, and search rows, explanations and preview permissions. A valid observation restarts the accepted query. The worker checks the original policy publication before preliminary and final delivery. Private desktop runs verify literal and semantic result removal and recovery in both appearances. Shared matching covers observed symlink and bind aliases, new mount events, renamed mount targets and retained offline observations. The current native matrix verifies name equivalence, moved mount targets and retained exclusions with the origin unmounted on FAT32, exFAT, NTFS3 (default and case-insensitive), and the newer kernel NTFS driver. The new Globe location scanner now has real cached-header withdrawal and policy-loss/late-delivery checks. The remaining background consumer inventory and end-to-end alias checks still need verification. |
 | 6.4 | Partial | Future scans honor subtree rules. Saved descendant records now have durable cleanup intents, mounted-reader retention, compaction, restart recovery and separate capture/redaction dates. Real FUSE and dark/light Files acceptance cover pending cleanup, busy readers and reopened Not catalogued boundaries. New captures bind optional live name resolution to their original non-reused mount lifetime; native case aliases, case-only renames and bind-replacement refusal pass. Unresolvable aliases now retain their intent with an error. Arbitrary offline/legacy/remount aliases and concurrent-provider matrices remain with 6.3/6.8. |
 | 6.5 | Complete | Configurable entry/database-byte/depth/time budgets, explicit larger-run review and saved effective limits pass host/native checks and dark/light acceptance. The million-file fixture respects exclusions and caps. Reloadable catalog_workers defaults to one and admits 1..4 independent captures on the retained bulk pool; live increase/decrease, four simultaneous captures, overlapping-source serialization, queued backup exclusivity and concurrent shutdown/restart pass on host and FAT32/exFAT/NTFS. Journaled cancellation/restart cleanup and sealed publication pass all ten lifecycle cases on each format. See the catalog worker and capture lifecycle checkpoints. |
 | 6.6 | Complete | Indexed 512-entry pages preserve raw names, stable inodes and resumable offsets without directory-wide sorts. Real FUSE verifies correct nested dot/parent inodes, the maximum signed cookie, invalid-row EOVERFLOW without server poisoning, partial-listing EIO, completed-parent ENOENT, typed metadata, signed dates, invalid-date EOVERFLOW and multi-megabyte descriptor-backed reads. Original special-file types/link bytes/device numbers remain inspectable through bounded metadata while inert entries skip content jobs. Twenty-two valid mutation calls return EROFS; descriptor access-mode errors retain Linux EINVAL/EBADF. See the inode, type and timestamp checkpoints. Provider revision policy and the broader provider-lifetime matrix remain separately tracked in 6.7/6.8. |
@@ -8310,3 +8310,66 @@ above. No further implementation structure changed in the rebase. New upstream
 Globe/GPS and POI consumers belong in the still-open background-consumer inventory
 under 6.3; this integration check does not declare their complete no-index matrix
 verified. The goal and other Partial audit rows remain open.
+
+
+## Globe metadata source retirement after the latest-main integration
+
+The photo-location scanner introduced on main uses the same guarded header
+reader and bounded metadata pool as masonry headers. Two new host tests exercise
+that integration with a real generated geotagged JPEG. The first warms the
+persistent metadata cache and observes the expected coordinates, withdraws the
+published source context, and proves that neither current selections nor a new
+scan republishes those cached coordinates. An ordinary-file header read remains
+available, and returning to an ordinary browsing context recovers the location.
+This tests source retirement without treating no-index as a general file-opening
+prohibition.
+
+The second test seeds the real scanner, admits a deliberately held worker, then
+calls FileManager::refresh_search_policy(false) through an active recursive
+query. The production policy-loss path removes the pending location request and
+sets its cancellation token. The held worker still returns a location afterward.
+A sentinel on its single-worker executor proves its delivery wrapper has exited
+before the view is inspected. The retired result does not reappear, and the
+withdrawn generation's new scan remains empty. This is an actual policy-loss
+handoff rather than direct mutation of private Search sources.
+
+Core now owns the shared generated JPEG/EXIF fixture behind its explicit
+test-support feature. Its original signed-coordinate/invalid-reference test uses
+the same writer as the file-manager tests. There is one EXIF byte construction
+implementation, no cross-crate unit-module inclusion, and no change to runtime
+header probing or the Globe scanner. File manager declares the fixture feature
+as a dev dependency rather than relying on another studio's transitive feature.
+
+Source review of the new folder-POI action finds a distinct boundary: it is
+explicitly invoked for the current ordinary folder, and its menu rejects system
+folders, pending navigation and every result-source context. That action is not
+an automatic recursive indexer. Its broader GUI/provider matrix is not declared
+complete by this review. Offline/relocated rule aliases, legacy device-only
+policies and the other consumer checks under 6.2/6.3 remain open.
+
+Evidence is under `.fitness/evidence/nov28-photo-policy/`. Both location tests,
+both core header tests and all 16 drive UI tests pass. Generated rustdoc builds,
+and its rendered fixture signature, reference semantics and error section were
+checked. Scoped formatting and diff checks pass. Core's strict Clippy check
+passes with the existing chunks-exact exception. File manager's strict
+all-target check reports 14 existing lints across 11 untouched source files;
+none points at the changed files. Each diagnostic file compares unchanged with
+checkpoint 4c0b7843; clippy-existing-paths.json records those checks. The broader
+Clippy gate therefore remains unfinished rather than being reported green.
+
+Architecture comparison retains 4,480 clone groups and 145 cycles. Average/max
+complexity is 3.53/274; the added fixture/tests account for twelve total complexity
+points. No new hotspot or clone group is introduced. The raw regression result
+flags existing shared manifest declaration blocks and a reordered cycle in the
+unchanged video_workload_benchmark.py. No metric-only restructuring was added.
+The goal and the Partial audit rows remain active.
+
+The final cache-specific rerun uses an owned XDG_CACHE_HOME under that evidence
+directory. Both the Globe test and core's cancellation test assert that the
+expected header was persisted before testing retirement/cancellation. The
+shared test-support inspector uses core's existing cache address and does not
+probe the source or authorize content access. Both core tests and both Globe
+tests pass with this explicit cache precondition. Rustdoc for the inspector was
+also generated and checked. Final file-manager Clippy still reports the same
+14 diagnostics in the same 11 unchanged files. No full-application lint success
+or broader alias-matrix completion is claimed.

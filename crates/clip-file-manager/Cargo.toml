@@ -77,6 +77,7 @@ midir = "0.11"
 [dev-dependencies]
 clip-system = { path = "../clip-system", features = ["test-support"] }
 clip-similarity = { path = "../clip-similarity", features = ["test-support"] }
+little-clip-core = { path = "../little-clip-core", features = ["test-support"] }
 egui_kittest.workspace = true
 clip-ui = { path = "../clip-ui", features = ["test-support"] }
 little-clip-render = { path = "../little-clip-render", features = ["test-support"] }

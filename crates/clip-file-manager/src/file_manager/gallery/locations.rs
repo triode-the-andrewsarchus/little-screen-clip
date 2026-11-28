@@ -177,40 +177,4 @@ impl Locations {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fully_retained_batches_complete_without_launching_empty_jobs() {
-        let temp = tempfile::tempdir().unwrap();
-        for index in 0..=BATCH_SIZE {
-            std::fs::write(temp.path().join(format!("{index}.jpg")), []).unwrap();
-        }
-        let directory = crate::file_manager::filesystem::read_directory(
-            temp.path(),
-            &std::sync::atomic::AtomicBool::new(false),
-        )
-        .unwrap();
-        let indices: Vec<_> = (0..directory.entries.len()).collect();
-        let mut locations = Locations::default();
-        assert!(locations.sync(&directory, &indices, &PreviewContext::default()));
-        locations.photos = indices
-            .into_iter()
-            .map(|index| {
-                (
-                    index,
-                    LocatedPhoto {
-                        index,
-                        coordinates: [0.0, 0.0],
-                        orientation: 1,
-                    },
-                )
-            })
-            .collect();
-        locations.poll(&egui::Context::default(), &directory);
-        assert!(locations.pending.is_empty());
-        assert!(!locations.scanning());
-        locations.suspend();
-        assert_eq!(locations.scheduled, BATCH_SIZE + 1);
-    }
-}
+mod tests;
