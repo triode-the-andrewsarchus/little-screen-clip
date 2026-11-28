@@ -763,7 +763,10 @@ impl FileManager {
             self.shelf.invalidate_index_policy();
             self.similarity_canvas = Default::default();
             self.constellation.invalidate_index_policy();
-            if self.search.images.invalidate_index_policy() {
+            self.search
+                .answers
+                .observe_index_policy(self.drives.policy.as_deref());
+            if self.search.images.invalidate_index_policy() || self.search.answers.count() != 0 {
                 self.rebuild_visible();
             }
         }

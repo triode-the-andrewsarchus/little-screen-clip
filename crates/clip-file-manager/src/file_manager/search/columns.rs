@@ -7,6 +7,7 @@ use super::{
     service::{AnswerJob, AnswerResult},
 };
 use crate::file_manager::filesystem::{Directory, Entry};
+use little_clip_core::drives::IndexPolicy;
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
@@ -32,6 +33,7 @@ pub(in crate::file_manager) struct Columns {
     pub priority: Vec<usize>,
     suspended: bool,
     pipeline: Option<String>,
+    pub(super) exclusions: Arc<[PathBuf]>,
 }
 #[derive(Default)]
 pub(in crate::file_manager) struct Folder {
@@ -39,7 +41,7 @@ pub(in crate::file_manager) struct Folder {
     pub sort: Option<(u64, bool)>,
     pub focused: u64,
     pub paused: bool,
-    signature: u64,
+    signature: Option<u64>,
     visible: Vec<bool>,
     tie_order: HashMap<PathBuf, (u64, usize)>,
 }
@@ -75,11 +77,14 @@ impl Column {
             .filter(|(revision, _)| *revision == entry.revision)
             .map(|(_, answer)| answer)
     }
-    pub fn skips(&self, entry: &Entry) -> Option<&'static str> {
+    pub fn skips(&self, entry: &Entry, exclusions: &[PathBuf]) -> Option<&'static str> {
         if !self.query.metadata_matches(entry) {
             return Some("Excluded by this column's selectors");
         }
-        if policy::secret_file(&entry.path) || policy::excluded(&entry.path).is_some() {
+        if policy::secret_file(&entry.path)
+            || policy::excluded_by_name(&entry.path).is_some()
+            || policy::matches_exclusion(&entry.path, exclusions)
+        {
             return Some("Excluded by the content policy");
         }
         if !super::answer::supports(entry) {
@@ -87,8 +92,25 @@ impl Column {
         }
         None
     }
-    fn eligible(&self, entry: &Entry) -> bool {
-        self.skips(entry).is_none() && self.answer(entry).is_none()
+    fn eligible(&self, entry: &Entry, exclusions: &[PathBuf]) -> bool {
+        self.skips(entry, exclusions).is_none() && self.answer(entry).is_none()
+    }
+    fn update_visible(&mut self, directory: &Directory, visible: &[usize], exclusions: &[PathBuf]) {
+        self.todo.clear();
+        self.total = 0;
+        self.finished = 0;
+        for &index in visible {
+            let entry = &directory.entries[index];
+            if self.skips(entry, exclusions).is_some() {
+                continue;
+            }
+            self.total += 1;
+            if self.answer(entry).is_some() {
+                self.finished += 1;
+            } else {
+                self.todo.push_back(index);
+            }
+        }
     }
 }
 impl Columns {
@@ -107,21 +129,36 @@ impl Columns {
     }
     pub fn invalidate(&mut self) {
         self.cancel_pending();
-        for folder in self.folders.values_mut() {
+        for (key, folder) in &mut self.folders {
+            folder.signature = None;
+            folder.tie_order = HashMap::new();
+            let excluded = policy::matches_exclusion(&key.path, &self.exclusions);
             for column in &mut folder.columns {
-                column.cells.clear();
-                if let Ok(mut plans) = column.plans.lock() {
-                    plans.clear();
-                }
+                column.cells = HashMap::new();
+                column.plans = Default::default();
                 column.finished = 0;
-                column.todo = folder
-                    .visible
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, visible)| visible.then_some(index))
-                    .collect();
+                column.todo = if excluded {
+                    VecDeque::new()
+                } else {
+                    folder
+                        .visible
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, visible)| visible.then_some(index))
+                        .collect()
+                };
             }
         }
+    }
+    pub fn observe_index_policy(&mut self, policy: Option<&IndexPolicy>) {
+        self.exclusions = policy
+            .map_or_else(
+                || vec![PathBuf::from("/")],
+                |policy| policy.excluded.clone(),
+            )
+            .into();
+        self.priority.clear();
+        self.invalidate();
     }
     pub fn current(&self) -> Option<&Folder> {
         self.folders.get(self.active.as_ref()?)
@@ -167,6 +204,7 @@ impl Columns {
             self.priority.clear();
             self.active = key;
         }
+        let exclusions = self.exclusions.clone();
         let Some(folder) = self.current_mut() else {
             return;
         };
@@ -176,30 +214,28 @@ impl Columns {
                 *value = true;
             }
         }
-        if changed || folder.signature != directory.signature || membership != folder.visible {
-            let keys: HashMap<_, _> = directory
-                .entries
+        if changed || folder.signature != Some(directory.signature) || membership != folder.visible
+        {
+            let keys: Option<HashMap<_, _>> = folder
+                .columns
                 .iter()
-                .map(|entry| (entry.path.clone(), entry.revision))
-                .collect();
+                .any(|column| !column.cells.is_empty())
+                .then(|| {
+                    directory
+                        .entries
+                        .iter()
+                        .map(|entry| (&entry.path, entry.revision))
+                        .collect()
+                });
             for column in &mut folder.columns {
-                column
-                    .cells
-                    .retain(|path, (revision, _)| keys.get(path) == Some(revision));
-                column.todo = visible.iter().copied().collect();
-                column.total = visible
-                    .iter()
-                    .filter(|&&index| column.skips(&directory.entries[index]).is_none())
-                    .count();
-                column.finished = visible
-                    .iter()
-                    .filter(|&&index| {
-                        column.skips(&directory.entries[index]).is_none()
-                            && column.answer(&directory.entries[index]).is_some()
-                    })
-                    .count();
+                if let Some(keys) = &keys {
+                    column
+                        .cells
+                        .retain(|path, (revision, _)| keys.get(path) == Some(revision));
+                }
+                column.update_visible(directory, visible, &exclusions);
             }
-            folder.signature = directory.signature;
+            folder.signature = Some(directory.signature);
             folder.visible = membership;
         }
         if self.pending.as_ref().is_some_and(|pending| {
@@ -220,7 +256,10 @@ impl Columns {
         let Operator::Answer(question) = &query.operator else {
             return Err("Expected a question command".into());
         };
-        if let Some(reason) = policy::excluded(&directory.path) {
+        if policy::matches_exclusion(&directory.path, &self.exclusions) {
+            return Err("Drive policy excludes this folder from indexing".into());
+        }
+        if let Some(reason) = policy::excluded_by_name(&directory.path) {
             return Err(reason.into());
         }
         let object = directory
@@ -254,15 +293,12 @@ impl Columns {
             query,
             signature,
             cells: HashMap::new(),
-            todo: visible.iter().copied().collect(),
+            todo: VecDeque::new(),
             finished: 0,
             total: 0,
             plans: Default::default(),
         };
-        column.total = visible
-            .iter()
-            .filter(|&&index| column.skips(&directory.entries[index]).is_none())
-            .count();
+        column.update_visible(directory, visible, &self.exclusions);
         folder.columns.push(column);
         folder.paused = false;
         Ok(())
@@ -273,10 +309,10 @@ impl Columns {
         }
         let key = self.active.clone()?;
         let folder = self.folders.get_mut(&key)?;
-        if folder.paused {
+        if folder.paused || policy::matches_exclusion(&key.path, &self.exclusions) {
             return None;
         }
-        let (column, index) = next_cell(folder, directory, &self.priority)?;
+        let (column, index) = next_cell(folder, directory, &self.priority, &self.exclusions)?;
         let entry = directory.entries[index].clone();
         let Operator::Answer(question) = &column.query.operator else {
             return None;
@@ -397,9 +433,7 @@ impl Columns {
         if let Some(folder) = self.current_mut() {
             folder.paused = false;
             if let Some(column) = folder.columns.iter_mut().find(|column| column.id == id) {
-                if let Ok(mut plans) = column.plans.lock() {
-                    plans.clear();
-                }
+                column.plans = Default::default();
                 column.cells.retain(|_, (_, answer)| {
                     !refresh
                         && !matches!(
@@ -413,7 +447,7 @@ impl Columns {
                     .enumerate()
                     .filter_map(|(index, visible)| visible.then_some(index))
                     .collect();
-                folder.signature = 0;
+                folder.signature = None;
             }
         }
     }
@@ -422,6 +456,7 @@ fn next_cell<'a>(
     folder: &'a mut Folder,
     directory: &Directory,
     priority: &[usize],
+    exclusions: &[PathBuf],
 ) -> Option<(&'a mut Column, usize)> {
     let priority = folder
         .columns
@@ -435,7 +470,7 @@ fn next_cell<'a>(
                     directory
                         .entries
                         .get(index)
-                        .is_some_and(|entry| value.eligible(entry))
+                        .is_some_and(|entry| value.eligible(entry, exclusions))
                 })
                 .map(|index| (column, index))
         });
@@ -447,7 +482,7 @@ fn next_cell<'a>(
             if directory
                 .entries
                 .get(index)
-                .is_some_and(|entry| column.eligible(entry))
+                .is_some_and(|entry| column.eligible(entry, exclusions))
             {
                 return Some((column, index));
             }
@@ -474,6 +509,13 @@ mod tests {
     fn query() -> Query {
         Query::parse(":q:\"Does the text mention a story?\";type:boolean").unwrap()
     }
+    fn column_fixture() -> (tempfile::TempDir, Directory, Vec<usize>, Columns) {
+        let (root, directory) = fixture();
+        let visible = (0..directory.entries.len()).collect::<Vec<_>>();
+        let mut columns = Columns::default();
+        columns.submit(&directory, &visible, query()).unwrap();
+        (root, directory, visible, columns)
+    }
     #[test]
     fn still_images_enter_the_answer_queue_without_admitting_audio() {
         let (root, _) = fixture();
@@ -496,10 +538,7 @@ mod tests {
     }
     #[test]
     fn a_mount_change_retires_the_column_context_even_with_identical_file_metadata() {
-        let (_root, directory) = fixture();
-        let visible: Vec<_> = (0..directory.entries.len()).collect();
-        let mut columns = Columns::default();
-        columns.submit(&directory, &visible, query()).unwrap();
+        let (_root, directory, visible, mut columns) = column_fixture();
         let job = columns.next(&directory).unwrap();
         let mut changed = directory.clone();
         changed.mount = Some(directory.mount.unwrap().wrapping_add(1));
@@ -511,12 +550,74 @@ mod tests {
             answer: Answer::status(State::NotFound, "Old mount")
         }));
     }
+
+    #[test]
+    fn drive_index_policy_retires_answers_plans_and_their_sort_order() {
+        let (_root, directory, visible, mut columns) = column_fixture();
+        let folder = columns.current_mut().unwrap();
+        let column_id = folder.columns[0].id;
+        folder.sort = Some((column_id, false));
+
+        columns.priority = vec![visible[1]];
+        let first = columns.next(&directory).unwrap();
+        assert!(columns.accept(AnswerResult {
+            id: first.id,
+            answer: Answer::status(
+                State::Value(super::super::answer::Value::Boolean(true), "true".into()),
+                "Saved answer"
+            ),
+        }));
+        let mut sorted = visible.clone();
+        columns.sort(&directory, &mut sorted);
+        assert_ne!(sorted, visible);
+
+        let pending = columns.next(&directory).unwrap();
+        let policy = IndexPolicy {
+            excluded: vec![first.entry.path.clone()],
+            ..Default::default()
+        };
+        // The UI does not wait for an older worker to release its plan cache.
+        let _old_plans = pending.plans.lock().unwrap();
+        columns.observe_index_policy(Some(&policy));
+        columns.reconcile(&directory, &visible);
+        assert!(pending.cancel.load(Ordering::Relaxed));
+        assert!(!columns.accept(AnswerResult {
+            id: pending.id,
+            answer: Answer::status(State::NotFound, "Old policy result"),
+        }));
+        let column = &columns.current().unwrap().columns[0];
+        assert_eq!(
+            (column.id, column.finished, column.total),
+            (column_id, 0, visible.len() - 1)
+        );
+        assert!(column.cells.is_empty());
+        assert!(!Arc::ptr_eq(&pending.plans, &column.plans));
+        assert!(column.skips(&first.entry, &columns.exclusions).is_some());
+        let mut sorted = visible.clone();
+        columns.sort(&directory, &mut sorted);
+        assert_eq!(sorted, visible);
+        assert_ne!(
+            columns.next(&directory).unwrap().entry.path,
+            first.entry.path
+        );
+
+        columns.observe_index_policy(None);
+        columns.reconcile(&directory, &visible);
+        assert_eq!(columns.current().unwrap().columns[0].total, 0);
+        assert!(columns.next(&directory).is_none());
+        columns.observe_index_policy(Some(&IndexPolicy::default()));
+        columns.reconcile(&directory, &visible);
+        assert_eq!(columns.count(), 1);
+        assert_eq!(columns.current().unwrap().columns[0].total, visible.len());
+        columns.priority = vec![visible[1]];
+        assert_eq!(
+            columns.next(&directory).unwrap().entry.path,
+            first.entry.path
+        );
+    }
     #[test]
     fn columns_retain_completed_results_on_return_and_retry_interrupted_jobs() {
-        let (_root, directory) = fixture();
-        let visible: Vec<_> = (0..directory.entries.len()).collect();
-        let mut columns = Columns::default();
-        columns.submit(&directory, &visible, query()).unwrap();
+        let (_root, directory, visible, mut columns) = column_fixture();
         let job = columns.next(&directory).unwrap();
         let id = job.id;
         assert!(columns.accept(AnswerResult {
@@ -682,10 +783,7 @@ mod tests {
     }
     #[test]
     fn repeated_questions_focus_existing_column_and_visible_rows_precede_rest() {
-        let (_root, directory) = fixture();
-        let visible: Vec<_> = (0..directory.entries.len()).collect();
-        let mut columns = Columns::default();
-        columns.submit(&directory, &visible, query()).unwrap();
+        let (_root, directory, visible, mut columns) = column_fixture();
         columns.submit(&directory, &visible, query()).unwrap();
         assert_eq!(columns.count(), 1);
         let index = directory

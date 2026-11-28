@@ -198,7 +198,7 @@ impl Columns {
             let Some(cell) = columns.extra_cell_at(row, index + offset) else {
                 continue;
             };
-            let skipped = column.skips(entry).map(|reason| {
+            let skipped = column.skips(entry, &self.exclusions).map(|reason| {
                 Answer::status(
                     if reason.starts_with("Excluded") {
                         State::Excluded
@@ -208,7 +208,7 @@ impl Columns {
                     reason,
                 )
             });
-            let answer = column.answer(entry).or(skipped.as_ref());
+            let answer = skipped.as_ref().or_else(|| column.answer(entry));
             paint_text(
                 ui,
                 cell,

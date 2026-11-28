@@ -1355,11 +1355,8 @@ impl Worker {
         Ok(())
     }
     fn answer_file(&mut self, job: &AnswerJob) -> Result<Answer, String> {
-        if super::policy::excluded_by_user(&job.entry.path, &self.exclusions) {
-            return Ok(Answer::status(
-                State::Excluded,
-                "Excluded by search preferences.",
-            ));
+        if let Some(answer) = self.answer_blocked(job) {
+            return Ok(answer);
         }
         if !answer::supports(&job.entry) {
             return Ok(Answer::status(
@@ -1367,6 +1364,28 @@ impl Worker {
                 "This answer path supports readable documents and still images.",
             ));
         }
+        let answer = self.answer_verified(job);
+        // An old policy can expire while a model is running. A denial now
+        // supersedes either its answer or a reader error under the new policy.
+        self.answer_blocked(job).map_or(answer, Ok)
+    }
+    fn answer_blocked(&self, job: &AnswerJob) -> Option<Answer> {
+        if job.cancel.load(Ordering::Relaxed) {
+            return Some(Answer::status(State::Unavailable, "Answer cancelled."));
+        }
+        let path = &job.entry.path;
+        if super::policy::excluded_by_user(path, &self.exclusions)
+            || super::policy::excluded_by_name(path).is_some()
+            || super::policy::secret_file(path)
+        {
+            return Some(Answer::status(
+                State::Excluded,
+                "Excluded by the content policy.",
+            ));
+        }
+        None
+    }
+    fn answer_verified(&mut self, job: &AnswerJob) -> Result<Answer, String> {
         let started = Instant::now();
         let structured = self.answer_structured(job);
         let (answer, used_plan) = match structured {
@@ -1440,14 +1459,20 @@ impl Worker {
             job.kind,
             &job.plans,
             &job.cancel,
-            |request| {
-                self.model(Role::Answer, &job.cancel)?.answer(
-                    request,
-                    Duration::from_secs(30),
-                    &job.cancel,
-                )
-            },
+            |request| self.infer_answer(job, request, Duration::from_secs(30)),
         )
+    }
+    fn infer_answer(
+        &mut self,
+        job: &AnswerJob,
+        request: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, String> {
+        if let Some(answer) = self.answer_blocked(job) {
+            return Err(answer.reason);
+        }
+        self.model(Role::Answer, &job.cancel)?
+            .answer(request, timeout, &job.cancel)
     }
     fn answer_document(
         &mut self,
@@ -1498,8 +1523,7 @@ impl Worker {
                 if let Some(feedback) = document_feedback.as_deref().or(feedback) {
                     request["review_feedback"] = serde_json::json!(feedback);
                 }
-                self.model(Role::Answer, &job.cancel)?
-                    .answer(request, timeout, &job.cancel)
+                self.infer_answer(job, request, timeout)
             },
         )?;
         if let Some(reason) = document_feedback {

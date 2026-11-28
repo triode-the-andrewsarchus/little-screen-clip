@@ -40,7 +40,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 5.6 | Partial | Real UDisks loop setup/read-only mount/read/unmount passes for each native partition-image format, with EROFS on writes and ENOMEDIUM from the catalog before/after provider availability. exFAT FUSE image reads can use a verified SHA-256 fingerprint when the mount reports only whole seconds. Unproven revisions return ESTALE. Descriptor-bound cleanup retries recorded partial unmounts, rejects a reused loop and preserves actual detach results on FAT32/exFAT/NTFS with ordinary and Btrfs destinations. Known-host previous-boot cleanup also covers unrecorded setup, ready views and partial unmounts without touching reused loop numbers. Current-boot unidentified outcomes, legacy contexts and concurrent-provider matrices remain. |
 | 6.1 | Complete | Version-2 paginated SQLite catalogs preserve raw names, numeric sizes/types, original modification/ctime fields, captured Drive and pinned source mount/namespace, explicit known/unknown driver precision, per-directory coverage and typed stage/reason/errno. Host permission/replacement/raw-name tests, indexed multi-page reads, real FUSE details/errors and native FAT32/exFAT/NTFS precision/metadata checks pass. See the typed catalog coverage checkpoint. |
 | 6.2 | Partial | Independent catalog/search rules exist and full backup/sync inclusion is preserved. Read-only lookup loads whole-drive/folder settings independently of status pagination. Live equivalent folder spellings share effective flags, and explicit saves consolidate aliases transactionally. CLI writes require both flags, omitted subtrees work, and successful rule jobs publish exclusions before completion. Metadata observation runs off the coordinator. Explicit dated Jobs/CLI measurements separate required sync bookkeeping from optional catalogs and search. Device selectors bind to persistent IDs before acceptance. Queue-time device reuse, replay, clone refusal, offline editing, 1,100-rule migration rollback and dark/light editor checks pass. Observed bind aliases use descriptor-free coordinates and mount-lifetime checks. Offline or relocated spelling aliases and legacy device-only policy review remain. |
-| 6.3 | Partial | Search exclusion routing is reused by Shelf reference summaries, recursive photo discovery/features, audio constellation discovery/cache reads and image sorting. Image ordering rejects excluded preview hashes and fresh analysis on workers. Policy changes retire cached values and pending results, while a direct file-reader test verifies that cached and uncached hash requests are refused under a published rule. Shared policy matching covers observed symlink/directory/file bind aliases, new mount events, renamed mount targets and retained offline observations. Real FAT32/exFAT/NTFS gates pass. Broader search and answer caches, case-fold/relocation aliases and the remaining consumer inventory still need verification. |
+| 6.3 | Partial | Search exclusion routing is reused by Shelf reference summaries, recursive photo discovery/features, audio constellation discovery/cache reads, image sorting, and answer columns. Image ordering rejects excluded preview hashes and fresh analysis on workers. A direct reader test verifies both hash refusals under a published rule. Answer columns stop scheduling under known exclusions and retire results, plans and their sort order when the policy changes. The worker applies live policy before and after answering. Shared policy matching covers observed symlink/directory/file bind aliases, new mount events, renamed mount targets and retained offline observations. Real FAT32/exFAT/NTFS gates pass. Broader search results and explanations, case-fold/relocation aliases and the remaining consumer inventory still need verification. |
 | 6.4 | Partial | Future scans honor subtree rules. Saved descendant records now have durable cleanup intents, mounted-reader retention, compaction, restart recovery and separate capture/redaction dates. Real FUSE and dark/light Files acceptance cover pending cleanup, busy readers and reopened Not catalogued boundaries. New captures bind optional live name resolution to their original non-reused mount lifetime; native case aliases, case-only renames and bind-replacement refusal pass. Unresolvable aliases now retain their intent with an error. Arbitrary offline/legacy/remount aliases and concurrent-provider matrices remain with 6.3/6.8. |
 | 6.5 | Complete | Configurable entry/database-byte/depth/time budgets, explicit larger-run review and saved effective limits pass host/native checks and dark/light acceptance. The million-file fixture respects exclusions and caps. Reloadable catalog_workers defaults to one and admits 1..4 independent captures on the retained bulk pool; live increase/decrease, four simultaneous captures, overlapping-source serialization, queued backup exclusivity and concurrent shutdown/restart pass on host and FAT32/exFAT/NTFS. Journaled cancellation/restart cleanup and sealed publication pass all ten lifecycle cases on each format. See the catalog worker and capture lifecycle checkpoints. |
 | 6.6 | Complete | Indexed 512-entry pages preserve raw names, stable inodes and resumable offsets without directory-wide sorts. Real FUSE verifies correct nested dot/parent inodes, the maximum signed cookie, invalid-row EOVERFLOW without server poisoning, partial-listing EIO, completed-parent ENOENT, typed metadata, signed dates, invalid-date EOVERFLOW and multi-megabyte descriptor-backed reads. Original special-file types/link bytes/device numbers remain inspectable through bounded metadata while inert entries skip content jobs. Twenty-two valid mutation calls return EROFS; descriptor access-mode errors retain Linux EINVAL/EBADF. See the inode, type and timestamp checkpoints. Provider revision policy and the broader provider-lifetime matrix remain separately tracked in 6.7/6.8. |
@@ -6887,3 +6887,27 @@ with `--no-deps`. Logs are
 `/tmp/lsc-portable-workspace-clippy-with-core-allowance.log`,
 `/tmp/lsc-portable-relevant-clippy-no-deps.log`, and
 `/tmp/lsc-portable-backend-clippy-no-deps.log`.
+
+
+## Drive exclusions for session answer columns
+
+Answer-column rendering and scheduling use literal exclusions from
+the observed drive policy. Live alias checks stay on the search worker.
+The worker rechecks before each inference and after verification, so
+a newly denied result returns an excluded state without answer evidence.
+
+A policy change cancels the pending job, releases cached cells and
+their sort order, and replaces the learned plan cache without waiting
+for a worker holding it. The question and column definition remain.
+Known folder exclusions stop new work for the whole column. An
+unavailable policy pauses answer admission until a valid observation
+returns.
+
+The tests cover the real file-manager policy handoff, sorted cached
+values, cancellation and late delivery, a held plan cache, an
+unavailable policy and resumption after exclusions clear.
+The file-manager and search library suites passed 1,128 and 299
+tests respectively. Workspace formatting and the all-target build
+check passed. Strict Clippy passed for `clip-search` with
+`--no-deps`. The architecture comparison found two fewer clone groups
+and unchanged dependency-cycle memberships.

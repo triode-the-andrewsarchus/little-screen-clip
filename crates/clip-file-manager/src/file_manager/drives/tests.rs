@@ -568,6 +568,19 @@ fn a_policy_poll_is_accepted_even_when_drive_status_ipc_fails() {
 fn an_observed_policy_change_retires_background_views_without_dropping_shelf_items() {
     let root = tempfile::tempdir().unwrap();
     let mut manager = FileManager::new(root.path().into());
+    let directory = super::super::filesystem::read_directory(
+        root.path(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    manager.pending = None;
+    manager.commit(directory.clone(), Navigation::New);
+    let question = clip_search::query::Query::parse(":q:\"Is this a fixture?\"").unwrap();
+    manager
+        .search
+        .answers
+        .submit(&directory, &[], question.clone())
+        .unwrap();
     // This test injects a completed observation; it must not start a real IPC poll.
     manager.drives.last_poll = Instant::now();
     let path = root.path().join("photo.png");
@@ -597,6 +610,13 @@ fn an_observed_policy_change_retires_background_views_without_dropping_shelf_ite
     })));
     manager.tick_drives();
     assert!(manager.similarity_canvas.hashes.is_empty());
+    assert_eq!(manager.search.answers.count(), 1);
+    let error = manager
+        .search
+        .answers
+        .submit(&directory, &[], question)
+        .unwrap_err();
+    assert!(error.contains("excludes this folder from indexing"));
     assert!(cancelled.load(std::sync::atomic::Ordering::Relaxed));
     assert!(manager.constellation.active_job.is_none());
     assert_eq!(

@@ -60,11 +60,16 @@ const SYSTEM_DIRECTORIES: &[&str] = &[
     "lost+found",
 ];
 
-/// A path check is useful for UI explanation, but never authorizes a content read.
+/// Checks live drive policy and path names on a background worker.
 pub fn excluded(path: &Path) -> Option<&'static str> {
     if little_clip_core::drives::index_excluded(path) {
         return Some("Drive policy excludes this path from indexing");
     }
+    excluded_by_name(path)
+}
+
+/// Checks path components without accessing the filesystem.
+pub fn excluded_by_name(path: &Path) -> Option<&'static str> {
     // These exclusions are all children of /. Inspect the leading components
     // once rather than reparsing the same path for every protected root.
     let mut parts = path.components();
@@ -164,11 +169,13 @@ pub fn exclusions(addresses: &[String]) -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
-/// Checks literal component-prefix exclusions without resolving aliases.
+/// Checks live drive policy and literal search preferences on a background worker.
 pub fn excluded_by_user(path: &Path, exclusions: &[PathBuf]) -> bool {
-    if little_clip_core::drives::index_excluded(path) {
-        return true;
-    }
+    little_clip_core::drives::index_excluded(path) || matches_exclusion(path, exclusions)
+}
+
+/// Checks known component-prefix exclusions without accessing the filesystem.
+pub fn matches_exclusion(path: &Path, exclusions: &[PathBuf]) -> bool {
     exclusions.iter().any(|excluded| path.starts_with(excluded))
 }
 

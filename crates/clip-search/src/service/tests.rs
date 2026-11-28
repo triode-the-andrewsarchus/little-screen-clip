@@ -756,6 +756,17 @@ fn unsupported_indexing_queues_only_final_validation_without_digest_or_decoder()
         worker.answer_file(&job).unwrap().state,
         State::Excluded
     ));
+    assert_eq!(
+        worker
+            .infer_answer(&job, serde_json::Value::Null, Duration::from_secs(1))
+            .unwrap_err(),
+        "Excluded by the content policy."
+    );
+    job.cancel.store(true, Ordering::Relaxed);
+    let cancelled = worker.answer_file(&job).unwrap();
+    assert!(matches!(cancelled.state, State::Unavailable));
+    assert_eq!(cancelled.reason, "Answer cancelled.");
+    assert!(worker.model.is_none() && worker.readers.is_empty());
 }
 
 #[test]

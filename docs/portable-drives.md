@@ -982,6 +982,10 @@ symlinks. Image sorting checks the policy before decoding or reusing a thumbnail
 hash. It shows excluded images without a sort value and can resume when the rule
 changes. The periodic drive worker retires cached Shelf summaries, photo similarity
 state, audio map discovery, and image sort results after observing a policy change.
+It also clears session answer values and learned extraction plans while keeping
+the questions and columns. Known exclusions keep those rows out of the answer
+queue. The worker checks live aliases before reading, before inference, and before
+delivering an answer.
 Accepted saves, sends, and collected items remain available.
 
 Catalogs, RAM mirrors, and backup destinations do not automatically enroll in content search. The default catalog budget is 250,000 entries, 256 MiB, depth 64, and ten minutes. The database byte limit is enforced independently of the entry limit (minimum 128 KiB). A budget limit or read failure is disclosed as partial coverage; excluded directories are not represented as known-empty folders. Explicit metadata redaction preserves the catalog's capture date and discloses the later change.
