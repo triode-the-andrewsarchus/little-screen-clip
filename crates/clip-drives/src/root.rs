@@ -544,6 +544,7 @@ impl Root {
         let mut temporary = Temporary::new(self, target, &parent, staging)?;
         let clone_from = old.as_ref().filter(|_| require_reflink);
         let stats = temporary.stream(&mut input, cancel, clone_from, source_hash)?;
+        cancelled(cancel)?;
         if backup_hash.is_none() {
             temporary.file.set_permissions(metadata.permissions())?;
             temporary

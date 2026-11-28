@@ -176,6 +176,32 @@ fn cancellation_between_capture_and_copy_stops_without_retrying_or_publishing() 
 }
 
 #[test]
+fn cancellation_during_the_last_chunk_stops_before_installing_the_file() {
+    let fixture = FileFixture::new(b"prior version");
+    let first = fixture.backup(|_, _| {}).unwrap();
+    let replacement = b"single chunk replacement";
+    fs::write(fixture.source.path.join("file"), replacement).unwrap();
+    let bucket = Root::open(first.path.parent().unwrap()).unwrap();
+    let mut gate = crate::root::copy_gate::Gate::backup_stage(&bucket, Path::new("file"), 1);
+    let cancel = &fixture.cancel;
+    let staging = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            let checkpoint = gate.wait().unwrap();
+            assert_eq!(checkpoint.written, replacement.len() as u64);
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+            gate.release();
+            checkpoint.path.parent().unwrap().to_owned()
+        });
+        let error = fixture.backup(|_, _| {}).unwrap_err();
+        assert!(error.to_string().contains("Cancelled"), "{error}");
+        writer.join().unwrap()
+    });
+    assert!(!staging.join("file").exists());
+    fixture.assert_only_current(&first);
+    assert_eq!(fs::read(first.path.join("file")).unwrap(), b"prior version");
+}
+
+#[test]
 fn file_replacement_with_a_symlink_refuses_collection_and_preserves_the_old_backup() {
     let fixture = FileFixture::new(b"first");
     let first = fixture.backup(|_, _| {}).unwrap();
