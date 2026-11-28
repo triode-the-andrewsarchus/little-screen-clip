@@ -23,14 +23,27 @@ pub(super) fn reserve_outputs(db: &Store, conflict: &DriveConflict) -> Result<()
         if path == &conflict.path || path.as_os_str().is_empty() || !crate::valid_relative(path) {
             return Err("Invalid preserved conflict variant path".into());
         }
-        let key = path.as_os_str().as_bytes();
-        db.0.execute(
-            "INSERT OR IGNORE INTO sync_blocked VALUES(?1,?2)",
-            params![conflict.pair, key],
-        )?;
+        exact(db, &conflict.pair, path)?;
         descendants(db, &conflict.pair, path)?;
     }
     Ok(())
+}
+
+fn exact(db: &Store, pair: &str, path: &Path) -> Result<()> {
+    db.0.execute(
+        "INSERT OR IGNORE INTO sync_blocked VALUES(?1,?2)",
+        params![pair, path.as_os_str().as_bytes()],
+    )?;
+    Ok(())
+}
+
+pub(super) fn retain_stage(db: &Store, pair: &str, path: &Path) -> Result<()> {
+    // A directory-level conflict can copy a whole subtree. Hold its ancestors
+    // while permitting independent children elsewhere in those directories.
+    for ancestor in path.ancestors().take_while(|p| !p.as_os_str().is_empty()) {
+        exact(db, pair, ancestor)?;
+    }
+    descendants(db, pair, path)
 }
 
 pub(super) fn descendants(db: &Store, pair: &str, path: &Path) -> Result<()> {

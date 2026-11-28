@@ -38,7 +38,7 @@ pub(crate) enum CopyMode<'a, 's> {
 /// A caller-owned journal; root traversal and payload admission remain here.
 pub(crate) trait CopyStage {
     fn create(&mut self, parent: &File) -> Result<tempfile::NamedTempFile>;
-    fn create_link(&mut self, parent: &File, link: &Path) -> Result<PathBuf>;
+    fn create_link(&mut self, root: &Root, parent: &File, link: &Path) -> Result<PathBuf>;
     fn progress(&mut self, file: &File, bytes: u64) -> Result<()>;
     fn prepare_install(&mut self) -> Result<()>;
 }
@@ -651,7 +651,7 @@ impl Root {
             let metadata = fs::symlink_metadata(path)?;
             if !metadata.file_type().is_symlink()
                 || (metadata.dev(), metadata.ino()) != identity
-                || fs::read_link(path)? != target
+                || fs::read_link(path)?.as_os_str() != target.as_os_str()
             {
                 return Err("Symlink deletion target changed".into());
             }

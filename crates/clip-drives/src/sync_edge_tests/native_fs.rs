@@ -1418,7 +1418,10 @@ fn native_unrepresentable_symlinks_in_conflicts_leave_both_originals() {
 #[test]
 #[ignore = "requires the isolated removable-filesystem guest"]
 fn native_ntfs_sync_preserves_exact_new_symlink_targets() {
-    use std::os::unix::{ffi::OsStringExt, fs::symlink};
+    use std::os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::symlink,
+    };
     for bytes in [
         b"missing".as_slice(),
         b"nested\\name".as_slice(),
@@ -1433,6 +1436,7 @@ fn native_ntfs_sync_preserves_exact_new_symlink_targets() {
         let link = std::ffi::OsString::from_vec(bytes.to_vec());
         let name = Path::new("reference");
         symlink(&link, fixture.b.join(name)).unwrap();
+        fs::write(fixture.b.join("z-independent"), b"later file").unwrap();
         match fixture.run() {
             Ok(_) => assert_eq!(
                 fs::read_link(fixture.a.join(name)).unwrap().as_os_str(),
@@ -1452,24 +1456,19 @@ fn native_ntfs_sync_preserves_exact_new_symlink_targets() {
                 let baselines: u64 = fixture
                     .db
                     .0
-                    .query_row("SELECT count(*) FROM baseline", [], |row| row.get(0))
+                    .query_row(
+                        "SELECT count(*) FROM baseline WHERE path=?1",
+                        [name.as_os_str().as_bytes()],
+                        |row| row.get(0),
+                    )
                     .unwrap();
                 assert_eq!(baselines, 0);
-                if error
-                    .to_string()
-                    .contains("Staged symbolic link target differs")
-                {
-                    let retry = fixture
-                        .run()
-                        .err()
-                        .expect("the unverified stage must be retained");
-                    assert!(
-                        retry
-                            .to_string()
-                            .contains("Unverified interrupted symlink staging candidate"),
-                        "{retry}"
+                if error.to_string().contains("symbolic link") {
+                    assert_eq!(
+                        fs::read(fixture.a.join("z-independent")).unwrap(),
+                        b"later file"
                     );
-                    assert!(fs::symlink_metadata(fixture.a.join(name)).is_err());
+                    verify_sync_after_refused_link(&fixture, name);
                 }
             }
         }
@@ -1478,6 +1477,30 @@ fn native_ntfs_sync_preserves_exact_new_symlink_targets() {
             link.as_os_str()
         );
     }
+}
+
+fn verify_sync_after_refused_link(fixture: &Fixture, name: &Path) {
+    fs::write(fixture.a.join("from-portable"), b"portable edit").unwrap();
+    fs::write(fixture.b.join("from-local"), b"local edit").unwrap();
+    let retry = fixture
+        .run()
+        .err()
+        .expect("the unsupported link must still be reported");
+    let message = retry.to_string();
+    assert!(
+        message.contains("symlink staging candidate") || message.contains("symbolic link"),
+        "{retry}"
+    );
+    assert_eq!(
+        fs::read(fixture.a.join("from-local")).unwrap(),
+        b"local edit"
+    );
+    assert_eq!(
+        fs::read(fixture.b.join("from-portable")).unwrap(),
+        b"portable edit"
+    );
+    assert!(fs::symlink_metadata(fixture.a.join(name)).is_err());
+    assert_eq!(fs::read_dir(&fixture.b).unwrap().count(), 4);
 }
 
 #[test]

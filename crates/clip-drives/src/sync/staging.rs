@@ -3,7 +3,7 @@ use super::*;
 use crate::{StorageIdentity, root::CopyStage};
 use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::{fs::File, os::unix::fs::FileExt, time::Duration};
+use std::{collections::BTreeSet, fs::File, os::unix::fs::FileExt, time::Duration};
 
 mod deletion;
 pub(super) use deletion::{delete, delete_directory};
@@ -60,6 +60,9 @@ impl<'a> Copy<'a> {
         entry: &Entry,
         track_baseline: bool,
     ) -> Result<Self> {
+        if owner.retained_links.contains(&to.path.join(target)) {
+            return Err(crate::Error::RetainedSyncLink);
+        }
         Ok(Self {
             db: owner.db,
             id: uuid::Uuid::new_v4().to_string(),
@@ -107,13 +110,19 @@ impl CopyStage for Copy<'_> {
         transaction.commit()?;
         Ok(file)
     }
-    fn create_link(&mut self, parent: &File, link: &Path) -> Result<PathBuf> {
+    fn create_link(&mut self, root: &Root, parent: &File, link: &Path) -> Result<PathBuf> {
         self.pending.persist(self.db, &self.id)?;
         let (name, _) = names(&self.id)?;
+        let name = std::ffi::OsStr::new(&name);
         let staged = anchor(parent).join(name);
         symlink(link, &staged)?;
         self.pending.created = true;
         self.db.put(KIND, &self.id, &self.pending)?;
+        // A filesystem can accept symlink() but rewrite its target. Check
+        // before recording an intent to change the common version.
+        if !link_target_matches(&root.pin_child(parent, name)?, link)? {
+            return Err(crate::Error::UnsupportedSymlink);
+        }
         Ok(staged)
     }
     fn progress(&mut self, file: &File, bytes: u64) -> Result<()> {
@@ -186,6 +195,46 @@ pub(super) fn pending(db: &Store, pair: &SyncPair, filesystem: Option<&str>) -> 
     )?)
 }
 
+#[derive(Default)]
+pub(super) struct RetainedLinks {
+    destinations: BTreeSet<PathBuf>,
+    first_artifact: Option<PathBuf>,
+    count: u64,
+}
+
+impl RetainedLinks {
+    fn record(
+        &mut self,
+        db: &Store,
+        pair: &str,
+        root: &Root,
+        target: &Path,
+        artifact: &Path,
+    ) -> Result<()> {
+        blocked::retain_stage(db, pair, artifact)?;
+        blocked::retain_stage(db, pair, target)?;
+        self.destinations.insert(root.path.join(target));
+        self.first_artifact
+            .get_or_insert_with(|| root.path.join(artifact));
+        self.count += 1;
+        Ok(())
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        self.destinations.contains(path)
+    }
+
+    pub(super) fn message(&self) -> Option<String> {
+        self.first_artifact.as_ref().map(|artifact| {
+            let first = little_clip_core::path_address::display_path(artifact);
+            format!(
+                "Unverified interrupted symlink staging candidate retained. Review {first}. Retained stages: {}. Completed copies were retained.",
+                self.count,
+            )
+        })
+    }
+}
+
 /// Called only after enrollment/clone/root validation, before any user inventory.
 pub(super) fn recover(
     db: &Store,
@@ -193,9 +242,9 @@ pub(super) fn recover(
     roots: (&Root, &Root),
     portable_filesystem: Option<&str>,
     cancel: &AtomicBool,
-) -> Result<()> {
+) -> Result<RetainedLinks> {
     if !pending(db, pair, portable_filesystem)? {
-        return Ok(());
+        return Ok(RetainedLinks::default());
     }
     let mut recovery = Recovery {
         db,
@@ -204,12 +253,13 @@ pub(super) fn recover(
         portable_filesystem,
         cancel,
         scans: [None, None],
+        retained_links: RetainedLinks::default(),
     };
     let result = recovery.run();
     for scan in recovery.scans.into_iter().flatten() {
         db.clear_scan(&scan)?;
     }
-    result
+    result.map(|()| recovery.retained_links)
 }
 
 /// Own the two metadata snapshots for the entire bounded receipt walk, including
@@ -221,6 +271,7 @@ struct Recovery<'a> {
     portable_filesystem: Option<&'a str>,
     cancel: &'a AtomicBool,
     scans: [Option<String>; 2],
+    retained_links: RetainedLinks,
 }
 impl Recovery<'_> {
     fn run(&mut self) -> Result<()> {
@@ -258,8 +309,14 @@ impl Recovery<'_> {
         let scan = self.scans[index]
             .as_ref()
             .ok_or("Missing staging inventory")?;
-        let found = recover_one(self.db, root, scan, id, &record, relative, self.cancel)?;
-        self.retire_record(id, &record, relative, found)
+        match recover_one(self.db, root, scan, id, &record, relative, self.cancel)? {
+            StageRecovery::Absent => self.retire_record(id, &record, relative, false),
+            StageRecovery::Resolved => self.retire_record(id, &record, relative, true),
+            StageRecovery::RetainedLink(path) => {
+                self.retained_links
+                    .record(self.db, &self.pair.id, root, relative, &path)
+            }
+        }
     }
 
     fn retire_record(
@@ -290,6 +347,12 @@ impl Recovery<'_> {
     }
 }
 
+enum StageRecovery {
+    Absent,
+    Resolved,
+    RetainedLink(PathBuf),
+}
+
 fn recover_one(
     db: &Store,
     root: &Root,
@@ -298,7 +361,7 @@ fn recover_one(
     record: &Pending,
     relative: &Path,
     cancel: &AtomicBool,
-) -> Result<bool> {
+) -> Result<StageRecovery> {
     let (stage, quarantine) = names(id)?;
     let mut statement = db.0.prepare(
         "SELECT json FROM entries WHERE scan=?1 AND lower(CAST(name AS TEXT)) IN (?2,?3) LIMIT 2",
@@ -312,7 +375,7 @@ fn recover_one(
         return Err("Ambiguous interrupted staging names; files retained".into());
     }
     let Some(json) = candidates.first() else {
-        return Ok(false);
+        return Ok(StageRecovery::Absent);
     };
     let candidate: Entry = serde_json::from_str(json)?;
     let with_path = |error: crate::Error| {
@@ -325,7 +388,7 @@ fn recover_one(
         record
             .restore(root, relative, &candidate.path, &quarantine, cancel)
             .map_err(with_path)?;
-        return Ok(true);
+        return Ok(StageRecovery::Resolved);
     }
     // Persist the alternate name before the atomic quarantine. A second removal
     // during cleanup can therefore recover either name on the next mount.
@@ -337,17 +400,18 @@ fn recover_one(
     } else {
         &stage
     };
-    record
-        .remove_stage(
-            db,
-            root,
-            id,
-            &candidate,
-            std::ffi::OsStr::new(alternate),
-            cancel,
-        )
-        .map_err(with_path)?;
-    Ok(true)
+    match record.remove_stage(
+        db,
+        root,
+        id,
+        &candidate,
+        std::ffi::OsStr::new(alternate),
+        cancel,
+    ) {
+        Ok(()) => Ok(StageRecovery::Resolved),
+        Err(crate::Error::RetainedSyncLink) => Ok(StageRecovery::RetainedLink(candidate.path)),
+        Err(error) => Err(with_path(error)),
+    }
 }
 
 fn inventory(
@@ -496,9 +560,7 @@ impl Pending {
                 .as_deref()
                 .ok_or("Missing staged symlink target")?;
             if !self.created || signature(candidate)? != self.hash {
-                return Err(
-                    "Unverified interrupted symlink staging candidate; files retained".into(),
-                );
+                return Err(crate::Error::RetainedSyncLink);
             }
             return root.delete_symlink_as(
                 &candidate.path,

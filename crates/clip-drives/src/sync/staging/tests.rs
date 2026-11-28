@@ -427,7 +427,10 @@ fn deletion_receipt_failure_leaves_original_in_place() {
 fn changed_or_unacknowledged_link_stages_stay_pending_and_outside_the_union() {
     for acknowledged in [true, false] {
         let fixture = Fixture::new();
-        let link = Path::new("address");
+        let link = Path::new("folder/address");
+        for root in [&fixture.portable, &fixture.local] {
+            fs::create_dir(root.path.join("folder")).unwrap();
+        }
         let old = Path::new("../old-target");
         let new = Path::new("../new-target");
         symlink(old, fixture.portable.path.join(link)).unwrap();
@@ -438,7 +441,7 @@ fn changed_or_unacknowledged_link_stages_stay_pending_and_outside_the_union() {
         let (parent, _) = fixture.portable.parent(link, false).unwrap();
         let owner = fixture.owner();
         let mut stage = Copy::new(&owner, &fixture.portable, link, &entry, false).unwrap();
-        let staged = stage.create_link(&parent, new).unwrap();
+        let staged = stage.create_link(&fixture.portable, &parent, new).unwrap();
         let kept = if acknowledged {
             fs::remove_file(&staged).unwrap();
             let edited = Path::new("../intervening-rename");
@@ -449,6 +452,12 @@ fn changed_or_unacknowledged_link_stages_stay_pending_and_outside_the_union() {
             fixture.db.put(KIND, &stage.id, &stage.pending).unwrap();
             new
         };
+        fs::write(fixture.local.path.join("folder/from-local"), b"local edit").unwrap();
+        fs::write(
+            fixture.portable.path.join("from-portable"),
+            b"portable edit",
+        )
+        .unwrap();
         let message = fixture.run(true).err().unwrap().to_string();
         assert!(
             message.contains("Unverified interrupted symlink staging candidate"),
@@ -461,9 +470,28 @@ fn changed_or_unacknowledged_link_stages_stay_pending_and_outside_the_union() {
         );
         assert_eq!(fs::read_link(fixture.local.path.join(link)).unwrap(), new);
         assert!(
-            fs::symlink_metadata(fixture.local.path.join(staged.file_name().unwrap())).is_err()
+            fs::symlink_metadata(
+                fixture
+                    .local
+                    .path
+                    .join("folder")
+                    .join(staged.file_name().unwrap())
+            )
+            .is_err()
+        );
+        assert_eq!(
+            fs::read(fixture.portable.path.join("folder/from-local")).unwrap(),
+            b"local edit"
+        );
+        assert_eq!(
+            fs::read(fixture.local.path.join("from-portable")).unwrap(),
+            b"portable edit"
         );
         assert!(fixture.has_pending());
+
+        fs::remove_file(staged).unwrap();
+        fixture.run(false).unwrap();
+        assert!(!fixture.has_pending());
     }
 }
 

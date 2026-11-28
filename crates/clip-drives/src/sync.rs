@@ -85,7 +85,7 @@ fn install_link(
     cancelled(cancel)?;
     let link = entry.link.as_deref().ok_or("Missing source link")?;
     let (parent, _) = to.parent(target, true)?;
-    let staged = StagedLink::new(&parent, link, staging.as_deref_mut())?;
+    let staged = StagedLink::new(to, &parent, link, staging.as_deref_mut())?;
     #[cfg(test)]
     crate::root::copy_gate::link_staged(to, target, &staged.path)?;
     cancelled(cancel)?;
@@ -103,13 +103,14 @@ struct StagedLink {
 }
 impl StagedLink {
     fn new<'journal>(
+        root: &Root,
         parent: &std::fs::File,
         link: &Path,
         journal: Option<&mut (dyn crate::root::CopyStage + 'journal)>,
     ) -> Result<Self> {
         if let Some(stage) = journal {
             return Ok(Self {
-                path: stage.create_link(parent, link)?,
+                path: stage.create_link(root, parent, link)?,
                 _temporary: None,
             });
         }
@@ -263,6 +264,7 @@ struct Reconcile<'a> {
     cancel: &'a AtomicBool,
     report: SyncReport,
     unsupported_links: Option<UnsupportedLinks>,
+    retained_links: staging::RetainedLinks,
     operation: Option<&'a str>,
     portable_filesystem: Option<String>,
 }
@@ -299,6 +301,7 @@ impl<'a> Reconcile<'a> {
             cancel,
             report: SyncReport::default(),
             unsupported_links: None,
+            retained_links: staging::RetainedLinks::default(),
             operation,
             portable_filesystem: staging::portable_filesystem(pair, portable)?,
         })
@@ -347,11 +350,15 @@ impl<'a> Reconcile<'a> {
                 links.count += 1;
                 Ok(())
             }
+            Err(crate::Error::RetainedSyncLink) => Ok(()),
             result => result,
         }
     }
 
     fn result(self) -> Result<SyncReport> {
+        if let Some(message) = self.retained_links.message() {
+            return Err(message.into());
+        }
         if let Some(links) = self.unsupported_links {
             let first = little_clip_core::path_address::display_path(&links.first);
             let count = if links.count == 1 {
@@ -566,7 +573,8 @@ pub(crate) fn synchronize_with(
         return Err("Sync roots overlap".into());
     }
     let mut reconcile = Reconcile::new(db, pair, roots, cancel, options.operation)?;
-    staging::recover(
+    blocked::prepare(db, &pair.id)?;
+    reconcile.retained_links = staging::recover(
         db,
         pair,
         roots,
@@ -598,7 +606,6 @@ pub(crate) fn synchronize_with(
         }
     }
     completion::begin(db, &pair.id, options.operation)?;
-    blocked::prepare(db, &pair.id)?;
     db.0.execute("DELETE FROM sync_dirs WHERE pair=?1", [&pair.id])?;
     let mut after = Vec::new();
     loop {
