@@ -7583,3 +7583,30 @@ All 320 enabled backend tests, the explicit native FUSE test, formatting,
 scoped Clippy and the workspace all-targets check passed. Scoped Clippy used
 the existing geography lint allowance. Normalized architecture reports
 retain the same 4,482 clone groups and 145 dependency cycles.
+
+## Ordinary `lost+found` files in RAM copies
+
+Commit `3382f791` uses an anonymous profile for each check of a retained
+RAM image. The profile declines the e2fsck request to unlink a file or
+symlink at `/lost+found` and permits the check to continue. Other checks
+use e2fsck's defaults. The image identity, lock, preen result checks and
+empty repair-directory cleanup still apply.
+
+Disposable dirty-image probes kept the named file and symlink intact.
+The same profile fixed an invalid link count and rejected an unattached
+inode. The latter probe verified the exact bytes of both the named file
+and the unattached payload after the failed repair. The real FUSE test
+kept first an empty user directory and then an ordinary file with the
+same name across separate server kills. The 4 GiB LTS guest wrote the
+ordinary file through a still-open descriptor, killed the daemon owner,
+remounted the RAM image and verified exact bytes after drive writeback.
+The same guest test also passed its original new-file, replacement and
+8 MiB write cases. The private dark desktop regression passed all 21
+observations for the ordinary offline restart, export and reconnection
+case where no user entry occupies `lost+found`.
+
+All 320 enabled backend tests passed. Formatting, the workspace
+all-targets check and scoped Clippy passed with the existing geography
+lint allowance. Normalized architecture comparison retained all 4,482
+clone groups and 145 dependency cycles. Evidence is in
+`.fitness/evidence/nov28-ordinary-ram-repair/`.
