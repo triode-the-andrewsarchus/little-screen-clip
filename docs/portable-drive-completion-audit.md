@@ -32,8 +32,8 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 4.4 | Complete | Review and execution validate access, tooling and the previous version. Native tests cover missing tooling, denied bucket access, invalid bases, destination history and sharing. A real quota limit or full filesystem imposed during a copy fails the job, retains current and permits retry. |
 | 4.5 | Complete | Newly installed files are read back through the retained descriptor. A changed byte in a copied or reflinked output stops publication. Native FAT32, exFAT and NTFS sources retain exact prior bytes and confirm 256 KiB of exclusive Btrfs allocation for a 4 KiB edit after retry. |
 | 4.6 | Partial | Explicit retention now protects open providers with cross-process directory leases and checks mounted catalogs beyond status pagination. Durable withdrawal/quarantine, paused recovery and unprivileged Btrfs fallback now pass targeted and native-image acceptance. Broader interruption and responsiveness matrices remain. |
-| 5.1 | Partial | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Real USB removal and return during copying now pass on FAT32/exFAT/NTFS3. Interactive password-agent and earlier preparation-stage hotplug races remain. |
-| 5.2 | Partial | Isolated real UDisks/PolicyKit tests now prove authorized image reads, unprivileged denial and busy-device refusal on FAT32/exFAT/NTFS partitions. The desktop authentication-agent/password interaction remains a separate UI gate. |
+| 5.1 | Partial | Preflush and unmount run as retained stages. Real owned FUSE integration proves external-reader busy refusal, successful pin retirement, independent RAM writeback during a held unmount and retained completed eject after cancellation. Image cancellation after unmount prevents copy admission. Admission retains the device-node pin and checks its disk sequence across authorized image reads. Reviewed requests show exact capacity/destination/free bytes and bind the selected roots; non-Btrfs full-image space failure precedes unmount. Real guest UDisks/PolicyKit authorization, busy-source refusal and successful preflush/unmount/image/restoration now pass. Real USB removal and return during copying now pass on FAT32/exFAT/NTFS3. The desktop acceptance verifies password dismissal and approval with a registered process agent. Earlier preparation-stage hotplug races remain. |
+| 5.2 | Partial | Isolated real UDisks/PolicyKit tests now prove authorized image reads, unprivileged denial and busy-device refusal on FAT32/exFAT/NTFS partitions. Dark and light runs verify a real PAM password prompt, dismissal with remount and no image, and approval with verified image publication. The process-scoped agent was registered by the fixture. Session-agent discovery under the installed user service remains unverified. |
 | 5.3 | Complete | Exact authorized-device/image hashes, partition sizes, durable publication and checksummed source manifests pass on real FAT32/exFAT/NTFS GPT partitions. Manifests retain typed partition number/start/byte offset/logical sector size/type/label/flags and immediate containing-table type/identifier; unknown fields remain unknown. Native tests assert actual GPT layout and exact manifest retention. See the partition-layout checkpoint and its guest report. |
 | 5.4 | Partial | Real Btrfs image delta and exact nonzero sectors pass; real non-Btrfs partition images now pass on FAT32/exFAT/NTFS with exact source SHA-256 and retained earlier images. Removal during copying preserves the current image, its manifest and the current reference on FAT32/exFAT/NTFS3. Mount-option, verification-phase and Btrfs interruption matrices remain. |
 | 5.5 | Partial | Optional mounted-state restoration now retains actual cleanup completion after imaging, failure or cancellation, refuses changed device lifetimes and reports separate restoration failures without losing completed backups. Owned authority and real FUSE fixtures pass; Real authorized image success and mounted-state restoration now pass on all three guest source formats. An authorized copy interrupted by USB removal refuses to restore the returned device with a new disk sequence, preserves the prior image and succeeds on a new request. Restoration now requests the observed driver and known NTFS pathname options, then verifies the mounted filesystem subtree, driver and options. Native FAT32, NTFS3 nocase and ntfs-3g default/Windows preservation pass with permitted UDisks options. Kernel exFAT and kernel ntfs helper substitutions retain the completed image and report a separate restoration warning. Btrfs restores by the observed subvolume ID, even when the default points to a different tree. Final UI and other interruption boundaries remain. |
@@ -7715,3 +7715,34 @@ A separate emulated USB run verified nonzero progress during a held
 copy and preservation of the prior image after transport removal. The
 file-backup progress workflow also passed again. Normalized architecture
 reports retain the same 4,482 clone groups and 145 dependency cycles.
+
+
+## Interactive image authorization from Files
+
+Commit `8dd2ea93` adds an isolated desktop test for the PolicyKit
+challenge during partition imaging. Files and its drive IPC fixture run
+as an unprivileged guest account. The existing image code requests
+`Block.OpenForBackup` on a real UDisks system bus. The test registers
+PolicyKit’s `pkttyagent` for that fixture process and shows its prompt in
+a terminal in the private compositor. The guest generates a temporary
+password and checks it using PAM. The account and its authority
+configuration live inside the guest.
+
+The dark and light runs select the image action from the actual drive
+menu and confirm through the drive IPC that the job retains a zero-byte
+authorization phase before the password is entered. Dismissing the prompt returns UDisks’ authorization
+refusal, completes the job as failed, restores the mount and leaves the
+current-image pointer and payload absent. A second request, selected using
+the remounted volume’s sidebar label, accepts the password and publishes
+a partition-sized image whose SHA-256 matches the current-version record.
+Separate native probes also confirm the actual UDisks grant and refusal
+from the unprivileged account.
+
+Run the existing desktop guest entry point with `authorization` in place
+of the optional filesystem argument. The fixture uses FAT32 and records
+screenshots and reports in its caller-owned evidence archive. This
+exercises a process-scoped agent. Discovery of the login session’s agent
+by the normally installed systemd user service remains a separate check.
+Reports are under `.fitness/evidence/nov28-desktop-authorization/`.
+The Files file-backup progress regression, workspace all-targets check,
+fixture Clippy and script syntax checks passed.
