@@ -456,6 +456,14 @@ fn image_hash(entry: &Entry, cached: Option<u64>) -> Result<Reply, String> {
     if !entry.is_photo() || entry.symlink {
         return Err("Choose an ordinary image file".into());
     }
+    let check_policy = || {
+        if little_clip_core::drives::index_excluded(&entry.path) {
+            Err("Drive policy excludes this image from indexing".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    check_policy()?;
     let file = little_clip_core::kernel_interface::open_content(&entry.path, false)
         .map_err(|e| e.to_string())?;
     if entry.identity
@@ -481,6 +489,7 @@ fn image_hash(entry: &Entry, cached: Option<u64>) -> Result<Reply, String> {
     {
         return Err("Image changed during analysis".into());
     }
+    check_policy()?;
     Ok(Reply::ImageHash(hash))
 }
 

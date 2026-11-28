@@ -763,6 +763,9 @@ impl FileManager {
             self.shelf.invalidate_index_policy();
             self.similarity_canvas = Default::default();
             self.constellation.invalidate_index_policy();
+            if self.search.images.invalidate_index_policy() {
+                self.rebuild_visible();
+            }
         }
         // The daemon is authoritative for managed volumes; keep the standalone
         // scanner as the fallback and for non-block/FUSE mounts.

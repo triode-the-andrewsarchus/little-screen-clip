@@ -975,14 +975,14 @@ python3 scripts/portable_drive_acceptance.py --appearance dark --catalog-boundar
 python3 scripts/portable_drive_acceptance.py --appearance light --catalog-boundary-only --output-dir /tmp/catalog-boundary-light
 ```
 
-Shelf reference summaries, recursive photo similarity discovery/features, and audio
-constellation discovery/cache reads honor drive indexing exclusions. Explicit folder
-browsing and individual-file opening remain available. Recursive photo discovery does
-not follow child symlinks. Newly excluded observations are rejected before decoding or
-publishing a new index snapshot. The periodic drive worker observes policy changes
-and retires cached Shelf summaries, photo similarity state and audio map discovery.
-Accepted saves/sends and collected items remain owned. This refresh does not yet cover
-every search/answer/image-order cache.
+Shelf reference summaries, recursive photo similarity, audio constellation discovery,
+and image hash sorting honor drive indexing exclusions. Explicit folder browsing and
+individual-file opening remain available. Recursive photo discovery skips child
+symlinks. Image sorting checks the policy before decoding or reusing a thumbnail's
+hash. It shows excluded images without a sort value and can resume when the rule
+changes. The periodic drive worker retires cached Shelf summaries, photo similarity
+state, audio map discovery, and image sort results after observing a policy change.
+Accepted saves, sends, and collected items remain available.
 
 Catalogs, RAM mirrors, and backup destinations do not automatically enroll in content search. The default catalog budget is 250,000 entries, 256 MiB, depth 64, and ten minutes. The database byte limit is enforced independently of the entry limit (minimum 128 KiB). A budget limit or read failure is disclosed as partial coverage; excluded directories are not represented as known-empty folders. Explicit metadata redaction preserves the catalog's capture date and discloses the later change.
 
