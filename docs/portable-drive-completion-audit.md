@@ -8265,3 +8265,48 @@ chunks-exact lint exception; changed Rust formatting, shell syntax and diff
 checks pass. The helper lifecycle and reservation changes are separate commits.
 Upstream main advanced to 81c8bef6 during these checks; integration follows this
 checkpoint rather than treating the earlier main revision as current.
+
+
+## Rebase onto main 81c8bef6 after catalog reservation fixes
+
+All 257 feature commits replay onto main 81c8bef6. The only conflict was in the
+older egui-port commit's sorting test. The current-main POI/Radiacode/GPX/GeoJSON
+superset test is retained. The saved range-diff identifies only that commit as
+changed; every other patch matches its previous version. Drive backend sources,
+portable-drive documentation and the catalog VM wrapper compare byte-for-byte
+with the saved pre-rebase branch. The backup ref is
+backup/portable-drive-services-20261128-reservations. Existing stashes were not
+applied, dropped or rewritten. The rebased helper and reservation commits are
+d915e295 and b5e78c64.
+
+Current locked desktop dependencies use egui/eframe 0.37.0; clip-drives still uses
+fuser 0.18.0. The eight upstream commits did not change Cargo manifests or the
+lockfile. The file manager, daemon and clipctl pass cargo check --all-targets.
+The actual library harness passes all 16 drive UI tests and the single merged
+sorting test. Initial binary-harness runs executed zero tests and are excluded
+from acceptance evidence.
+
+The rebased backend passes all 326 enabled tests, with 184 explicit fixtures
+ignored. The first post-rebase run omitted the custom target directory's RAM
+helper override: 325 passed and the managed-view test failed because the helper
+was absent from that profile. The exact failing test passes with the packaged
+helper, and the full configured rerun passes. This was a fixture configuration
+failure; production checks were not weakened or skipped. Scoped Clippy passes
+with the existing chunks-exact exception. Evidence logs are
+`.fitness/evidence/nov28-catalog-reservations/post-rebase-*`.
+
+The freshly rebuilt rebased helper and test executable also pass the native
+ordinary-user control/crash suite and target-replacement regression. Their
+rebased-owner and rebased-replacement guest reports under the earlier catalog
+replacement evidence directory both show success, no timeout and guest exit 0.
+The five enforced pre-rebase scenarios remain the broader native evidence for
+the unchanged drive implementation.
+
+The post-rebase architecture comparison observes 4,480 clone groups, 145 cycles,
+average complexity 3.54 and maximum 274. Compared with the pre-reservation
+baseline, total complexity includes both the necessary new control states and
+the upstream Geography/GPS/POI additions. Work::unmount remains CCN 16 as described
+above. No further implementation structure changed in the rebase. New upstream
+Globe/GPS and POI consumers belong in the still-open background-consumer inventory
+under 6.3; this integration check does not declare their complete no-index matrix
+verified. The goal and other Partial audit rows remain open.
