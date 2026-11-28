@@ -1,17 +1,40 @@
 //! One retained status observer; fresh execution admission remains independent.
 use super::*;
+use little_clip_core::kernel_interface::{self, MountIdentity};
 pub(super) const INITIAL_DISCOVERY: &str = "Checking mounted drives";
 use little_clip_core::jobs::task::Task;
 
+#[derive(PartialEq, Eq)]
+enum MountedRoot {
+    Unique(u64),
+    Identity(MountIdentity),
+}
+impl MountedRoot {
+    fn observe(drive: &Drive) -> Option<Self> {
+        // Observation only. Fresh reconciliation admission owns its own pins.
+        let pin = kernel_interface::pin(drive.mount.as_ref()?, true).ok()?;
+        if let Ok(id) = kernel_interface::unique_mount_id(&pin) {
+            return Some(Self::Unique(id));
+        }
+        MountIdentity::pinned(&pin).ok().map(Self::Identity)
+    }
+}
+
 pub(super) struct Observation {
     drives: Result<Vec<Drive>>,
+    mounts: Vec<Option<MountedRoot>>,
     ram_unavailable: Option<String>,
 }
 fn observe(inventory: &Inventory, config: &DriveConfig) -> Observation {
     let drives = inventory();
+    let mounts = drives
+        .as_ref()
+        .map(|drives| drives.iter().map(MountedRoot::observe).collect())
+        .unwrap_or_default();
     let ram_unavailable = ram_reason(config).err().map(|error| error.to_string());
     Observation {
         drives,
+        mounts,
         ram_unavailable,
     }
 }
@@ -23,6 +46,7 @@ pub(super) struct Refresh {
     pending: Option<(DriveConfig, Task<Result<Observation>>)>,
     again: bool,
     observed: bool,
+    mounts: Vec<Option<MountedRoot>>,
 }
 impl Refresh {
     pub(super) fn new(inventory: Inventory) -> Self {
@@ -33,6 +57,7 @@ impl Refresh {
             pending: None,
             again: false,
             observed: false,
+            mounts: Vec::new(),
         }
     }
     pub(super) fn busy(&self) -> bool {
@@ -98,8 +123,10 @@ impl Owner {
             Err(_) => return false,
         };
         let previous = status.drives.clone();
+        let mut mounts = Vec::new();
         match result {
             Ok(observed) => {
+                mounts = observed.mounts;
                 match observed.drives {
                     Ok(drives) => {
                         status.drives = drives;
@@ -124,6 +151,7 @@ impl Owner {
         }
         status.backup_directory = self.config.backup_directory.clone();
         status.config = self.config.clone();
-        previous != status.drives
+        let previous_mounts = std::mem::replace(&mut self.refresh.mounts, mounts);
+        previous != status.drives || previous_mounts != self.refresh.mounts
     }
 }

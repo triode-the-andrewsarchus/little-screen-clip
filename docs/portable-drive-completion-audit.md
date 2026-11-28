@@ -47,7 +47,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 6.7 | Partial | Provider metadata/digests validate the same retained descriptor. A digest rejects changed bytes at the same size/mtime, and a stale newer backup falls back to an older match. An exFAT FUSE image with a rounded timestamp requires a saved digest or a bounded lookup of a checksummed file-backup manifest for the same captured root and revision. File backups require their captured directory identity, and metadata-only entries additionally require a verified matching-source manifest and retained-file checksum. Capture reuses verified current/historical file-backup and enrolled portable sync hashes without source payload reads. Sync reuse binds full revision, subtree, source birth identity, boot/namespace/unique mount lifetime and row generation. Legacy or mismatched rows require fresh hashing. Named portable observations refresh proven rows, and incoming copies await observation. Native FAT32/exFAT/NTFS decline unsupported promotion and full-scan reuse. Historical candidate enrichment uses independent transactions, bounded decoding, indexed registration order, a shared checksum allowance and early completion. Explicit current pointers keep priority. Other cross-driver precision changes and uncertain revisions remain. |
 | 6.8 | Partial | A real separate-process FUSE fixture proves an existing handle returns ESTALE after its provider changes while a new open selects a newer valid backup. Replaced file-backup directories and catalog self-mounts are rejected. Lookup-time mount boundaries also reject a catalog file bind-mounted into a backup without recursively opening its server. Mounted images now require an atomically published local mount observation bound to boot/namespace, original image/loop, root identity and a non-reused kernel mount ID; same-root bind replacement, missing/changed provenance, held-file staleness and restoration pass on FAT32/exFAT/NTFS images. Root aliases and the broader concurrent-provider/interrupted-cleanup matrix remain. |
 | 7.1 | Partial | Core guarded/source and drive tests pass; Old unbound operation records are protected, and atomic idempotent admission/restart/lost-owner fixtures pass. Ordinary-sync completed-item cancellation, receipt/baseline rollback, killed-worker startup and retry now pass on FAT32/exFAT/NTFS. Additive receipt-schema migration preserves supported versions 1–3 and legacy progress without inventing completion. Other mutation types, interrupted-intent reconciliation and migration cases remain. |
-| 7.2 | Partial | Daemon/reconnect/restart fixtures pass. Real filesystem event loss now recovers union, conflicts, default restoration and later nested edits with no file-manager process. Mount-inventory loss and broader interruption state tests remain. |
+| 7.2 | Partial | Daemon/reconnect/restart fixtures pass. Real filesystem event loss recovers union, conflicts, default restoration and later nested edits with no file-manager process. Same-path remounts with identical drive records and recovery from injected inventory read errors now trigger fresh automatic union on FAT32/exFAT/NTFS3, even without file notifications. Broader interruption state tests remain. |
 | 7.3 | Partial | Commit `6b876b69` supplies a disposable KVM guest. Real FAT32/exFAT/NTFS format/write/unmount/remount probes pass without host mount privileges or attached media; failed-command and timeout probes are rejected. Eight application tests per filesystem now pass: union/conflicts, deletion policy, versioned file backups/manifests/timestamps, catalog exclusion versus full backup/sync inclusion, case/name handling, and applicable NTFS-stream/FAT32-size checks. The filesystem matrix uses whole-volume loop files with filesystem-UUID fallback; partitioned-device image/flush lifecycles also pass on FAT32/exFAT/NTFS. Native RAM writeback additionally covers full and kernel-read-only sources on all three formats. The owned USB fixture also verifies actual mid-write transport removal/replug, native I/O failure, offline RAM/export/restart and staging recovery on all three kernel drivers. Remaining mount-option and interruption cases remain. |
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Provider concurrency, interrupted-device and capability-failure matrices remain. |
 | 7.5 | Partial | Current dark/light runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs also cover offline export, catalog redaction and filesystem-UUID identity across restart. Resource and interrupted-recovery UI flows remain. |
@@ -6297,3 +6297,39 @@ The final 292 enabled backend tests passed. Scoped Clippy uses the
 inherited geography lint allowance. The architecture comparison reports
 baseline test clones and reordered cycles, with unchanged clone, cycle,
 and average complexity totals.
+
+## Remount discovery and inventory recovery
+
+The native guest held discovery across a lazy unmount and remount of the
+same owned GPT partition. All reported drive fields stayed equal. The
+kernel's unique mount identity changed. With file notifications disabled
+and the ordinary comparison interval set to an hour, the old build missed
+the remount on FAT32, exFAT and NTFS3. The control is at
+`.fitness/evidence/nov27-mount-refresh-red-1795827261/`.
+
+The retained status worker now compares mounted roots as well as drive
+records. It observes the unique kernel mount ID when available, with
+ordinary mount identity as a compatibility fallback. This stays local
+to the current owner and does not supply execution authorization. A
+change retires cached synchronization roots through the existing epoch
+and queues a fresh comparison. The worker drops its observation pins
+before delivery.
+
+Both sides' pending files converged automatically after the remount on
+all three filesystems. The same test then injected an inventory read
+failure with the media still mounted. Deletion propagation stayed
+enabled. The daemon reported the failure, retained the common file,
+and copied the edits on both sides after the inventory recovered.
+No Sync request was sent after enrollment. Native relocation and cloned
+identity checks also passed in the same guests. Reports are at
+`.fitness/evidence/nov27-mount-refresh-green-1795827387/`.
+
+Real inotify overflow/recovery and real image/catalog authority checks
+also passed on all three formats at
+`.fitness/evidence/nov27-mount-refresh-{events,authority}-1795827456/`.
+Application targets type-check and scoped Clippy passes with the
+inherited geography lint allowed. The host suite hit the previously
+observed SQLite lock in the concurrent partition-preparation test.
+The isolated retry passed. Architecture flags list reordered cycle
+members in unchanged scripts, with no new clone groups or complexity
+hotspots.

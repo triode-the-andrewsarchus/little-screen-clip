@@ -1,4 +1,5 @@
 //! Actual device/mount relocation and cloned identities without a GUI process.
+mod mount_refresh;
 mod usb;
 
 use super::*;

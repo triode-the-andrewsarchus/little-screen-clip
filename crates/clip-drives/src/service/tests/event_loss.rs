@@ -89,12 +89,12 @@ fn guest_unavailable_watcher_uses_periodic_fallback_and_recovers_when_capacity_r
     assert_eq!(inotify_instances(), 0);
 }
 
-struct Limit {
+pub(super) struct Limit {
     path: PathBuf,
     original: Vec<u8>,
 }
 impl Limit {
-    fn set(name: &str, value: &[u8]) -> Self {
+    pub(super) fn set(name: &str, value: &[u8]) -> Self {
         crate::require_disposable_guest();
         let path = Path::new("/proc/sys/fs/inotify").join(name);
         let original = fs::read(&path).unwrap();

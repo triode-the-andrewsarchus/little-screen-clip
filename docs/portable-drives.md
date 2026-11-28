@@ -464,6 +464,12 @@ watch quotas retry at the configured synchronization interval. If inotify itself
 is unavailable, synchronization uses periodic fresh comparisons and retries
 watcher creation at that interval. Explicit synchronization remains available.
 
+The drive status worker also tracks each mounted drive's current mount
+identity. A remount at the same path schedules a fresh comparison when
+discovery next runs, even if the drive label and partition identity are
+unchanged. A failed inventory read preserves local work. Sync catches up
+automatically when discovery can read the mounted drive again.
+
 The daemon validates partition identity and additional device evidence before writing. Ambiguous cloned UUIDs suspend automatic synchronization. Local-folder replacement also requires re-enrollment rather than silently directing writes into a different directory.
 
 NTFS names containing a colon can address an alternate data stream. The daemon
