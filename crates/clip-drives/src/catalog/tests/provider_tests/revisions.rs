@@ -139,6 +139,70 @@ fn older_matching_provider_opens_through_fuse_after_newer_versions_are_unavailab
 }
 
 #[test]
+fn missing_file_on_an_available_backup_is_stale_but_missing_backup_is_unavailable() {
+    let fixture = fixture();
+    let (view, entry) = fixture.captured_file(Path::new("file.txt"));
+    let version = fixture.backup().unwrap();
+    fs::remove_file(version.path.join(&entry.path)).unwrap();
+    assert!(matches!(
+        view.resolve(&entry),
+        Err(crate::Error::CatalogEntryStale)
+    ));
+
+    fs::rename(&version.path, version.path.with_extension("detached")).unwrap();
+    let error = view.resolve(&entry).err().unwrap();
+    assert!(
+        error.to_string().contains("contents unavailable"),
+        "{error}"
+    );
+}
+
+#[test]
+#[ignore = "requires /dev/fuse and fusermount3"]
+fn real_fuse_distinguishes_removed_or_replaced_files_from_an_offline_provider() {
+    use std::os::unix::fs::symlink;
+    let fixture = fixture();
+    let catalog = fixture.capture(&DriveConfig::default()).unwrap();
+    let version = fixture.backup().unwrap();
+    let mount = fixture.temp.path().join("missing-file-catalog");
+    fs::create_dir(&mount).unwrap();
+    let fs = filesystem(&fixture.state.path, catalog.clone());
+    let _session =
+        server::spawn_with_original(fs, &mount, &catalog.id, fixture.source.path.clone()).unwrap();
+    let original = fixture.source.path.join("file.txt");
+    let path = mount.join("file.txt");
+    assert_eq!(fs::read(&path).unwrap(), b"catalog payload");
+
+    fs::remove_file(&original).unwrap();
+    assert_backup_fallback_until_removed(&fixture, &version.id, &path);
+
+    fs::create_dir(&original).unwrap();
+    assert_errno(&path, libc::ESTALE);
+    fs::remove_dir(&original).unwrap();
+    symlink("missing-target", &original).unwrap();
+    assert_errno(&path, libc::ESTALE);
+
+    fs::rename(
+        &fixture.source.path,
+        fixture.source.path.with_extension("detached"),
+    )
+    .unwrap();
+    assert_errno(&path, libc::ENOMEDIUM);
+    assert_eq!(fs::metadata(&path).unwrap().len(), 15);
+}
+
+fn assert_backup_fallback_until_removed(fixture: &Fixture, backup_id: &str, path: &Path) {
+    assert_eq!(fs::read(path).unwrap(), b"catalog payload");
+    fixture.db.remove("backup", backup_id).unwrap();
+    assert_errno(path, libc::ESTALE);
+}
+
+fn assert_errno(path: &Path, expected: i32) {
+    let error = fs::read(path).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(expected), "{error}");
+}
+
+#[test]
 fn later_backup_cannot_substitute_a_different_source_revision_with_matching_mtime() {
     let fixture = fixture();
     let (view, entry) = fixture.captured_file(Path::new("file.txt"));
@@ -384,10 +448,9 @@ fn native_original_revision_changes_fall_back_to_backup_and_refresh_through_fuse
     assert_eq!(fallback.root.path, version.path);
     drop(fallback);
     assert_eq!(fs::read(&path).unwrap(), b"catalog payload");
-    fixture.db.remove("backup", &version.id).unwrap();
-    // With the fingerprint provider gone, an observed inode replacement still
-    // requires refresh even when its size and modification time are restored.
     fs::rename(&source, source.with_extension("retained")).unwrap();
+    assert_backup_fallback_until_removed(&fixture, &version.id, &path);
+    // A replacement also requires refresh even when size and mtime match.
     write_revision(&source, b"changed payload", modified);
     let replacement = Entry::from_metadata(relative, &fs::metadata(&source).unwrap());
     assert_ne!(replacement.inode, entry.inode);

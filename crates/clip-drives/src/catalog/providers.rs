@@ -35,7 +35,7 @@ impl ProviderIdentity {
             Self::Files(version) if entry.hash.is_none() => view.backup_entry(version, entry)?,
             _ => entry.clone(),
         };
-        let Ok(file) = root.input(&entry.path) else {
+        let Some(file) = provider_file(&root, &entry.path)? else {
             return Ok(None);
         };
         let (expected, rounded_image) = self.image_revision(view, &file, expected, image_entry)?;
@@ -144,11 +144,10 @@ impl ProviderResolver {
             }
         }
         Err(if stale {
-            "Catalog entry is stale; refresh its catalog"
+            crate::Error::CatalogEntryStale
         } else {
-            "File contents unavailable: insert the drive or make a matching backup available"
-        }
-        .into())
+            crate::Error::CatalogContentsUnavailable
+        })
     }
 
     fn open_root(&self, path: &Path) -> Result<Root> {
@@ -310,6 +309,22 @@ impl ProviderResolver {
         }
         Ok(())
     }
+}
+
+fn provider_file(root: &Root, path: &Path) -> Result<Option<File>> {
+    let changed = match root.input(path) {
+        Ok(file) => return Ok(Some(file)),
+        Err(crate::Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => root
+            .metadata(path)
+            .is_ok_and(|metadata| metadata.is_none_or(|metadata| !metadata.is_file())),
+    };
+    // A missing entry or different leaf type is evidence of a changed
+    // provider only while the pinned directory still covers the lookup.
+    if changed && root.validate().is_ok() {
+        return Err(crate::Error::CatalogEntryStale);
+    }
+    Ok(None)
 }
 
 fn backup_provider(state: &Store, version: Backup) -> Option<(PathBuf, ProviderIdentity)> {

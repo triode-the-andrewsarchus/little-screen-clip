@@ -309,14 +309,11 @@ impl Filesystem for Server {
         })();
         match result {
             Ok(handle) => reply.opened(FileHandle(handle), FopenFlags::FOPEN_DIRECT_IO),
-            Err(error) => {
-                let fallback = if error.to_string().contains("stale") {
-                    Errno::ESTALE
-                } else {
-                    Errno::from_i32(libc::ENOMEDIUM)
-                };
-                reply.error(errno(error, fallback));
+            Err(crate::Error::CatalogEntryStale) => reply.error(Errno::ESTALE),
+            Err(crate::Error::CatalogContentsUnavailable) => {
+                reply.error(Errno::from_i32(libc::ENOMEDIUM))
             }
+            Err(error) => reply.error(errno(error, Errno::EIO)),
         }
     }
     fn read(

@@ -32,6 +32,10 @@ pub enum Error {
     UnsupportedName(String),
     #[error("Unverified interrupted symbolic link staging candidate")]
     RetainedSyncLink,
+    #[error("Catalog entry is stale. Refresh the catalog.")]
+    CatalogEntryStale,
+    #[error("File contents unavailable. Insert the drive or make a matching backup available.")]
+    CatalogContentsUnavailable,
     #[error("{0}")]
     SourceChanged(String),
     #[error("{0}")]
