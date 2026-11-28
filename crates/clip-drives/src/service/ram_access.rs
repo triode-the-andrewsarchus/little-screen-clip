@@ -1,4 +1,4 @@
-//! Recovery and export preparation retain the RAM worker through actual delivery.
+//! Recovery, export preparation and discard retain the RAM worker through actual delivery.
 use super::*;
 use little_clip_core::{jobs::task::Task, mount_inventory::Snapshot};
 
@@ -6,13 +6,17 @@ pub(super) struct Pending {
     pub drive: String,
     pub claims: Vec<crate::root::Scope>,
     envelope: Envelope,
-    storage: policy::Storage,
+    storage: Option<policy::Storage>,
     task: Task<Result<Outcome>>,
 }
 struct Outcome {
     // A recovered server must be adopted even if later preparation fails/cancels.
     helper: Option<crate::ram::Mounted>,
-    result: Result<Prepared>,
+    result: Result<Action>,
+}
+enum Action {
+    Access(Box<Prepared>),
+    Discarded,
 }
 struct Prepared {
     session: RamSession,
@@ -35,6 +39,8 @@ impl Input {
             let db = Store::existing(&state.join("drives.sqlite"), false)?;
             let (session, pair) = self.recover(&db, &mut helper)?;
             self.prepare(&db, session, pair, self.live || helper.is_some(), cancel)
+                .map(Box::new)
+                .map(Action::Access)
         })();
         Outcome { helper, result }
     }
@@ -106,6 +112,10 @@ impl Owner {
             self.defer_operation(envelope);
             return;
         }
+        if matches!(envelope.request, DriveRequest::DiscardRam { .. }) {
+            self.start_ram_discard(envelope, session, claims);
+            return;
+        }
         let input = (|| {
             let pair: SyncPair = self
                 .db
@@ -155,7 +165,50 @@ impl Owner {
             drive,
             claims,
             envelope,
-            storage,
+            storage: Some(storage),
+            task,
+        });
+    }
+
+    fn start_ram_discard(
+        &mut self,
+        envelope: Envelope,
+        session: RamSession,
+        claims: Vec<crate::root::Scope>,
+    ) {
+        if !matches!(
+            envelope.request,
+            DriveRequest::DiscardRam {
+                confirmed: true,
+                ..
+            }
+        ) {
+            self.finish_operation(
+                &envelope.id,
+                &envelope.cancel,
+                Err("Confirm discarding the RAM copy, including any unsynchronized edits".into()),
+            );
+            return;
+        }
+        let drive = session.drive.clone();
+        let mut helper = self.ram_children.remove(&session.id);
+        self.sync_roots.remove(&session.id);
+        let state = self.state.clone();
+        let cancel = envelope.cancel.clone();
+        let operation = envelope.id.clone();
+        let task = write_task(&self.ram_setup_jobs, move || {
+            let result = Store::existing(&state.join("drives.sqlite"), false)
+                .and_then(|db| {
+                    ram_sessions::discard(&db, &session, &operation, &mut helper, &cancel)
+                })
+                .map(|()| Action::Discarded);
+            Ok(Outcome { helper, result })
+        });
+        self.ram_access = Some(Pending {
+            drive,
+            claims,
+            envelope,
+            storage: None,
             task,
         });
     }
@@ -172,9 +225,9 @@ impl Owner {
             if let Some(helper) = outcome.helper {
                 let id = match &job.envelope.request {
                     DriveRequest::Sync { pair } => pair,
-                    DriveRequest::SaveRam { session, .. } | DriveRequest::FlushRam { session } => {
-                        session
-                    }
+                    DriveRequest::SaveRam { session, .. }
+                    | DriveRequest::FlushRam { session }
+                    | DriveRequest::DiscardRam { session, .. } => session,
                     _ => unreachable!("RAM access request"),
                 };
                 self.ram_children.insert(id.clone(), helper);
@@ -182,8 +235,27 @@ impl Owner {
             }
             outcome.result
         });
+        let prepared = match result {
+            Ok(Action::Access(prepared)) => *prepared,
+            result => {
+                let result = result.map(|_| {
+                    if let DriveRequest::DiscardRam { session, .. } = &job.envelope.request {
+                        self.unidentified_ram.remove(session);
+                    }
+                    self.request_refresh(true);
+                    "RAM copy discarded".into()
+                });
+                // A cancellation after removal cannot erase the completed effect.
+                self.finish_operation(&job.envelope.id, &job.envelope.cancel, result);
+                return;
+            }
+        };
+        self.queue_prepared_ram_access(job, prepared);
+    }
+
+    fn queue_prepared_ram_access(&mut self, job: Pending, prepared: Prepared) {
         let result = cancelled(&job.envelope.cancel)
-            .and(result)
+            .map(|()| prepared)
             .and_then(|prepared| {
                 if self.closing.load(Ordering::Acquire) {
                     return Err("Daemon stopping; RAM view retained before reconciliation".into());
@@ -195,11 +267,11 @@ impl Owner {
                 if !ram_sessions::same_source(&session, &prepared.session)
                     || self.db.get::<SyncPair>("pair", &session.id)?.as_ref()
                         != Some(&prepared.pair)
-                    || policy::Storage::capture(
+                    || Some(policy::Storage::capture(
                         &self.db,
                         &self.state,
                         self.config.backup_directory.as_deref(),
-                    )? != job.storage
+                    )?) != job.storage
                     || Snapshot::capture()?.signature != prepared.mounts
                 {
                     return Err(

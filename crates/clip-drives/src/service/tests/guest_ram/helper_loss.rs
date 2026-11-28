@@ -146,3 +146,79 @@ fn live_helper_loss_retains_dirty_ram_and_recovers_without_claiming_a_media_flus
     discard_ram(&service, &recovered);
     service.shutdown().unwrap();
 }
+
+#[test]
+#[ignore = "requires the disposable vm_ram.sh guest; suspends only an owned RAM helper"]
+fn discard_retains_stopped_helper_off_coordinator_and_reports_completed_removal() {
+    struct Resume(std::os::fd::OwnedFd);
+    impl Drop for Resume {
+        fn drop(&mut self) {
+            let _ = pidfd_send_signal(&self.0, Signal::CONT);
+        }
+    }
+    let fixture = TestDrives::new(0);
+    let service = fixture.start_configured(config(), None, fixture.image_authority());
+    let ram = paused_copy(&service);
+    let small = fixture.pair(&service, "small", "");
+    let resume = Resume(helper(&ram));
+    pidfd_send_signal(&resume.0, Signal::STOP).unwrap();
+    {
+        use rustix::process::{WaitId, WaitIdOptions, waitid};
+        use std::os::fd::AsFd;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(stopped) = waitid(
+                WaitId::PidFd(resume.0.as_fd()),
+                WaitIdOptions::STOPPED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG,
+            )
+            .unwrap()
+            {
+                assert_eq!(stopped.stopping_signal(), Some(libc::SIGSTOP));
+                break;
+            }
+            assert!(Instant::now() < deadline, "Owned RAM helper did not stop");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let operation = accept(
+        &service,
+        DriveRequest::DiscardRam {
+            session: ram.id.clone(),
+            confirmed: true,
+        },
+    );
+    wait_operation(&service, &operation, |op| op.state == "running");
+    // The stopped server cannot handle SIGTERM until resumed. Its owner waits
+    // before forcing exit; unrelated configuration and sync must keep ticking.
+    assert_configuration_responsive(&service);
+    fs::write(
+        small.join("during-discard"),
+        b"independent sync remains live",
+    )
+    .unwrap();
+    wait_contents(
+        &fixture.temp.path().join("small/during-discard"),
+        b"independent sync remains live",
+    );
+    assert_unfinished(&service, &operation);
+    service
+        .request(DriveRequest::Cancel {
+            operation: operation.clone(),
+        })
+        .unwrap();
+    let closing = shutdown_while_held(&service);
+    drop(resume);
+    finish_held_shutdown(closing);
+    let result = wait_operation(&service, &operation, |op| op.finished.is_some());
+    assert_eq!(result.state, "complete", "{}", result.message);
+    assert!(result.message.contains("RAM copy discarded"));
+    assert!(!ram.path.exists());
+    assert!(!ram.backing.as_ref().unwrap().directory.exists());
+    assert!(
+        !status(&service)
+            .ram
+            .iter()
+            .any(|session| session.id == ram.id)
+    );
+    assert!(!status(&service).pairs.iter().any(|pair| pair.id == ram.id));
+}

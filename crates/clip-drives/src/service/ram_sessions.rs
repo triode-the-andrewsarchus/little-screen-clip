@@ -149,53 +149,91 @@ impl Owner {
             }
         }
     }
-    pub(super) fn discard_ram(&mut self, session: &RamSession, cancel: &AtomicBool) -> Result<()> {
-        self.sync_roots.remove(&session.id);
-        if let Some(backing) = &session.backing {
-            crate::ram::check_discard(backing)?;
-            self.ram_children.remove(&session.id);
-            let mut retained = session.clone();
-            if let Some(backing) = &mut retained.backing {
-                backing.mounted = false;
-            }
-            retained.status =
-                "RAM view stopped for discard; backing retained until removal completes".into();
-            self.db.put("ram", &session.id, &retained)?;
-            crate::ram::discard(backing, &session.id)?;
-            return Ok(());
-        }
-        let root = Root::open(&session.path)?;
-        if kernel_interface::MountIdentity::directory(&root.path)? != session.identity {
-            return Err("RAM directory identity changed; refusing discard".into());
-        }
-        let base = Root::open(root.path.parent().ok_or("Missing RAM parent")?)?;
-        if !root
-            .path
-            .file_name()
-            .is_some_and(|n| n.as_encoded_bytes().starts_with(b"little-clip-ram-"))
-            || rustix::fs::fstatfs(&base.directory(Path::new(""), false)?)?.f_type as u32
-                != 0x01021994
-        {
-            return Err("RAM session path is no longer owned".into());
-        }
-        let coverage = scan::scan(
-            &self.db,
-            &root,
-            "discard-check",
-            &scan::Limits {
-                hashes: false,
-                ..Default::default()
-            },
-            cancel,
-            |_, _| {},
-        )?;
-        if !coverage.complete {
-            return Err("Cannot validate RAM tree for discard".into());
-        }
-        root.validate()?;
-        fs::remove_dir_all(&root.path)?;
-        Ok(())
+}
+
+pub(super) fn discard(
+    db: &Store,
+    expected: &RamSession,
+    operation: &str,
+    helper: &mut Option<crate::ram::Mounted>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    cancelled(cancel)?;
+    let session = db
+        .get::<RamSession>("ram", &expected.id)?
+        .ok_or("Unknown RAM session")?;
+    if !same_source(&session, expected) {
+        return Err("RAM ownership changed before discard; retry".into());
     }
+    db.update_operation(operation, |operation| {
+        operation.state = "running".into();
+        operation.message = "Validating and retiring the RAM copy".into();
+        Ok(())
+    })?
+    .ok_or("Accepted RAM discard operation disappeared")?;
+    match &session.backing {
+        Some(backing) => discard_backing(db, &session, backing, helper, cancel)?,
+        None => discard_legacy(db, &session, cancel)?,
+    }
+    let transaction = db.0.unchecked_transaction()?;
+    db.remove("pair", &session.id)?;
+    db.remove("ram", &session.id)?;
+    db.0.execute("DELETE FROM ram_pending WHERE pair=?1", [&session.id])?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn discard_backing(
+    db: &Store,
+    session: &RamSession,
+    backing: &RamBacking,
+    helper: &mut Option<crate::ram::Mounted>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    crate::ram::check_discard(backing)?;
+    let mut retained = session.clone();
+    retained.backing = Some(RamBacking {
+        mounted: false,
+        ..backing.clone()
+    });
+    retained.status = "Discard in progress; backing retained until removal completes".into();
+    cancelled(cancel)?;
+    db.put("ram", &session.id, &retained)?;
+    drop(helper.take());
+    crate::ram::discard(backing, &session.id)
+}
+
+fn discard_legacy(db: &Store, session: &RamSession, cancel: &AtomicBool) -> Result<()> {
+    let root = Root::open(&session.path)?;
+    if kernel_interface::MountIdentity::directory(&root.path)? != session.identity {
+        return Err("RAM directory identity changed; refusing discard".into());
+    }
+    let base = Root::open(root.path.parent().ok_or("Missing RAM parent")?)?;
+    if !root
+        .path
+        .file_name()
+        .is_some_and(|n| n.as_encoded_bytes().starts_with(b"little-clip-ram-"))
+        || rustix::fs::fstatfs(&base.directory(Path::new(""), false)?)?.f_type as u32 != 0x01021994
+    {
+        return Err("RAM session path is no longer owned".into());
+    }
+    let coverage = scan::scan(
+        db,
+        &root,
+        "discard-check",
+        &scan::Limits {
+            hashes: false,
+            ..Default::default()
+        },
+        cancel,
+        |_, _| {},
+    )?;
+    if !coverage.complete {
+        return Err("Cannot validate RAM tree for discard".into());
+    }
+    root.validate()?;
+    fs::remove_dir_all(&root.path)?;
+    Ok(())
 }
 
 pub(super) fn available(session: &RamSession, live: bool) -> Result<()> {

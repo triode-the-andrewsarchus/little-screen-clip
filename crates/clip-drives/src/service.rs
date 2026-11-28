@@ -754,7 +754,8 @@ impl Owner {
             DriveRequest::Pair { .. } => self.start_enrollment(envelope, source, claims),
             DriveRequest::Sync { .. }
             | DriveRequest::FlushRam { .. }
-            | DriveRequest::SaveRam { .. } => self.start_reconciliation(envelope, claims),
+            | DriveRequest::SaveRam { .. }
+            | DriveRequest::DiscardRam { .. } => self.start_sync_or_ram_action(envelope, claims),
             DriveRequest::Eject { .. }
             | DriveRequest::Backup {
                 kind: BackupKind::Image,
@@ -879,24 +880,8 @@ impl Owner {
             DriveRequest::SaveRam { .. } => {
                 Err("RAM saves require retained worker admission".into())
             }
-            DriveRequest::DiscardRam { session, confirmed } => {
-                if !confirmed {
-                    return Err(
-                        "Confirm discarding the RAM copy, including any unsynchronized edits"
-                            .into(),
-                    );
-                }
-                let session: RamSession =
-                    self.db.get("ram", &session)?.ok_or("Unknown RAM session")?;
-                self.discard_ram(&session, cancel)?;
-                self.db.remove("pair", &session.id)?;
-                self.db.remove("ram", &session.id)?;
-                self.db
-                    .0
-                    .execute("DELETE FROM ram_pending WHERE pair=?1", [&session.id])?;
-                self.unidentified_ram.remove(&session.id);
-                self.request_refresh(true);
-                Ok("RAM copy discarded".into())
+            DriveRequest::DiscardRam { .. } => {
+                Err("RAM discard requires retained worker admission".into())
             }
             DriveRequest::Resolve { conflict } => {
                 let mut conflict: DriveConflict = self

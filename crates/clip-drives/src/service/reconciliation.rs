@@ -230,15 +230,17 @@ impl Owner {
         changes.full |= unavailable && periodic;
         changes
     }
-    pub(super) fn start_reconciliation(
+    pub(super) fn start_sync_or_ram_action(
         &mut self,
         envelope: Envelope,
         claims: Vec<crate::root::Scope>,
     ) {
         let pair = match &envelope.request {
             DriveRequest::Sync { pair } => pair,
-            DriveRequest::FlushRam { session } | DriveRequest::SaveRam { session, .. } => session,
-            _ => unreachable!("reconciliation request"),
+            DriveRequest::FlushRam { session }
+            | DriveRequest::SaveRam { session, .. }
+            | DriveRequest::DiscardRam { session, .. } => session,
+            _ => unreachable!("sync or RAM action"),
         };
         match self.db.get::<RamSession>("ram", pair) {
             Ok(Some(session)) => self.start_ram_access(envelope, session, claims),
