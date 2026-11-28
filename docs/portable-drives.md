@@ -709,6 +709,10 @@ before opening a foreign FUSE file. The file-backup manifest location and bounde
 entry lookup are shared with catalog fingerprint enrichment.
 A stale candidate can fall back to another matching backup, while an already open
 file keeps its chosen provider and reports stale data if that provider changes.
+Catalog listing and stat use the saved metadata while provider opens and reads
+run outside the catalog state lock. Each mounted catalog admits up to three
+provider operations at a time. Excess opens and reads return the retryable
+`EAGAIN` error while a fourth request thread remains available for metadata.
 Open file-backup providers retain shared, nonblocking directory leases across
 processes. Pruning requires an exclusive lease, so a reader remains protected even
 if its catalog status is missing. Mounted-catalog checks visit all saved records
