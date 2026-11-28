@@ -50,7 +50,7 @@ Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.t
 | 7.2 | Partial | Daemon/reconnect/restart fixtures pass. Real filesystem event loss recovers union, conflicts, default restoration and later nested edits with no file-manager process. Same-path remounts with identical drive records and recovery from injected inventory read errors now trigger fresh automatic union on FAT32/exFAT/NTFS3, even without file notifications. Broader interruption state tests remain. |
 | 7.3 | Partial | Commit `6b876b69` supplies a disposable KVM guest. Real FAT32/exFAT/NTFS format/write/unmount/remount probes pass without host mount privileges or attached media; failed-command and timeout probes are rejected. Eight application tests per filesystem now pass: union/conflicts, deletion policy, versioned file backups/manifests/timestamps, catalog exclusion versus full backup/sync inclusion, case/name handling, and applicable NTFS-stream/FAT32-size checks. The filesystem matrix uses whole-volume loop files with filesystem-UUID fallback; partitioned-device image/flush lifecycles also pass on FAT32/exFAT/NTFS. Native RAM writeback additionally covers full and kernel-read-only sources on all three formats. The owned USB fixture also verifies actual mid-write transport removal/replug, native I/O failure, offline RAM/export/restart and staging recovery on all three kernel drivers. The 7.3.6 kernel ntfs driver also passes native writeback, sync, crash recovery, filename and catalog checks. Remaining mount-option and interruption cases remain. |
 | 7.4 | Partial | Real FUSE, Btrfs, authorized partition-image/loop-provider and temporary read-only file-collection tests pass. Owned USB removal and return during an authorized image copy pass on FAT32/exFAT/NTFS3. Real FUSE checks also cover stalled-provider admission, metadata responsiveness, an independent provider read and completed requests after resumption. Other interruption boundaries and capability-failure matrices remain. |
-| 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs verify catalog redaction, filesystem-UUID identity across restart, RAM-copy admission limits, offline browsing and writeback after abrupt daemon restart, and live file-backup progress and cancellation in Jobs followed by a verified retry. Live image-job progress and other interrupted UI flows remain. |
+| 7.5 | Partial | Dark and light private compositor runs pass the full portable-drive workflow, including browsing RAM after removing the open source, backup review, catalog exclusions and preserved reconnect conflicts. Focused runs verify catalog redaction, filesystem-UUID identity across restart, RAM-copy admission limits, offline browsing and writeback after abrupt daemon restart, and live file and partition-image backup progress and cancellation in Jobs followed by a verified retry. The image scenario also covers a remount warning when UDisks chooses a different exFAT driver. Other interrupted UI flows remain. |
 | 7.6 | Partial | Million-file, delta, sparse-active-backup, bounded guest memory and tmpfs byte/inode exhaustion, and acknowledged data/namespace/metadata edits across daemon death pass. A 10 TiB sparse RAM entry is rejected before hashing. Actual repeated kernel overflow and subsequent prompt nested edits pass on native FAT32/exFAT/NTFS. Simultaneous copy requests respect reservations across separate tmpfs filesystems and their bind aliases. Active-worker loss, other concurrent pressure cases and unacknowledged interrupted writes remain. |
 | 7.7 | Partial | Workspace formatting passes. With the bundled video helper configured, all 4,044 workspace unit and integration tests passed across 36 targets and 231 were ignored. A separate run passed all 20 doctests. Strict Clippy reports existing lints in core, studios and the file manager. Current changes introduce no clone groups or dependency cycles. Final verification follows the remaining feature work. |
 
@@ -7673,3 +7673,45 @@ with the fix. All 322 enabled backend tests, formatting, scoped Clippy and
 the workspace all-targets check passed. Normalized architecture reports
 retain the same 4,482 clone groups and 145 dependency cycles. See
 `.fitness/evidence/nov28-image-control-writer/`.
+
+
+## Live partition image progress and cancellation in Files
+
+The image worker used the first throttled progress update for the zero-byte
+phase marker. An image held after its first successful read and write could
+therefore show zero bytes in Jobs. Commit `da419bba` records the phase and
+resets its count together. The first nonzero copy update can publish
+immediately. Jobs shows copied or verified partition bytes against the
+partition size while either phase is running.
+
+The desktop acceptance starts Files in a private nested compositor in the
+disposable KVM guest. It opens the image review through the partition menu,
+requests a remount, and confirms Jobs shows 262,144 of 268,435,456 bytes
+with an active cancel button. Cancelling releases the held writer, and the
+scenario checks the cancelled outcome and the absence of a published image.
+An explicit IPC retry produces an image at the partition-UUID destination.
+Its size and SHA-256 match the original unmounted partition and the saved
+current-version metadata.
+
+FAT32 and NTFS3 passed in both appearances and confirmed restoration of the
+mounted state. The guest UDisks used the exFAT FUSE helper when remounting
+the kernel exFAT source. A focused run confirmed that Files reports the
+mount-driver difference, retains the cancelled job, removes the partial
+stage, and verifies the retried image. This guest uses a local authorization
+rule for its fixture, so the interactive desktop authorization gate
+remains open.
+
+Use `scripts/drive_tools/vm_image_desktop.sh` with the existing
+`scripts/portable_drive_vm.py` runner and a caller-owned empty state disk.
+Pass the debug directory containing Files and the test-support drive
+fixture, the English Tesseract data directory, and the appearance. An
+optional filesystem argument selects `vfat`, `exfat`, or `ntfs3`.
+The state disk receives a tar of reports, logs and selected screenshots.
+Evidence is under `.fitness/evidence/nov28-live-image-jobs/`.
+
+All 322 enabled drive backend tests, 16 Files drive tests, 24 focused
+backup tests, the workspace all-targets check, and scoped Clippy passed.
+A separate emulated USB run verified nonzero progress during a held
+copy and preservation of the prior image after transport removal. The
+file-backup progress workflow also passed again. Normalized architecture
+reports retain the same 4,482 clone groups and 145 dependency cycles.
