@@ -255,6 +255,10 @@ fn abrupt_daemon_death_recovers_an_external_unflushed_write() {
             "acknowledged",
             b"replacement of an existing RAM file".to_vec(),
         ),
+        (
+            "lost+found",
+            b"ordinary file with a reserved ext4 name".to_vec(),
+        ),
         ("large-sparse", vec![0x5c; 8 * MIB as usize]),
     ] {
         crash_write(relative, &expected);

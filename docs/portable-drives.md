@@ -57,7 +57,9 @@ a published session, including a reference stored under another session key.
 After an abrupt stop, the filesystem check can create `lost+found` inside a
 RAM image. Recovery removes that directory when the check just created it
 and it is empty. Existing folders and files recovered by the check remain
-in the image. An open Files window can refresh the same RAM address after
+in the image. An ordinary file or symlink named `lost+found` remains part of
+the RAM copy. A failed filesystem repair still retains the image for recovery.
+An open Files window can refresh the same RAM address after
 the daemon remounts it. A pending check after restart leaves the last
 confirmed write to the portable drive unchanged.
 

@@ -3,6 +3,7 @@ use crate::{Result, mounts, root::Root, *};
 use little_clip_core::{kernel_interface, process::CommandRequest};
 use std::{
     fs::{self, File},
+    io::Write,
     os::{
         fd::AsRawFd,
         unix::fs::{MetadataExt, PermissionsExt},
@@ -319,6 +320,51 @@ fn remove_empty_lost_and_found(image: &File, capacity: u64) -> Result<()> {
     Ok(())
 }
 
+fn repair_image(image: &File, capacity: u64) -> Result<()> {
+    // PR_3_LPF_NOTDIR assumes /lost+found is reserved. A RAM mirror can contain
+    // a user file or symlink at that path. A real reconnect failure still marks
+    // the image inconsistent, and every other check keeps its default behavior.
+    let mut profile = File::from(rustix::fs::memfd_create(
+        "clip-ram-e2fsck",
+        rustix::fs::MemfdFlags::CLOEXEC,
+    )?);
+    profile.write_all(
+        b"[problems]\n0x030017 = {\n preen_ok = true\n force_no = true\n no_ok = true\n}\n",
+    )?;
+    let (request, fd) = CommandRequest::new("e2fsck").inherit_handle(image)?;
+    let (request, profile_fd) = request.inherit_handle(&profile)?;
+    let image_path = format!("/proc/self/fd/{fd}");
+    let output = request
+        .arg("-p")
+        .arg(&image_path)
+        .env("E2FSCK_CONFIG", format!("/proc/self/fd/{profile_fd}"))
+        .env("LC_ALL", "C")
+        .resource_limit(rustix::process::Resource::As, HELPER_MEMORY)
+        .resource_limit(rustix::process::Resource::Fsize, capacity)
+        .timeout(Duration::from_secs(120))
+        .max_output_bytes(8192)
+        .own_process_group()
+        .die_with_parent()
+        .run()
+        .map_err(|e| e.to_string())?;
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        return Err(format!(
+            "RAM image needs recovery; backing retained: {}{}",
+            output.stdout_lossy(),
+            output.stderr_lossy()
+        )
+        .into());
+    }
+    // A dirty check creates /lost+found even when no files need to be moved there.
+    // Clean up only a directory created by this check.
+    let created = format!("{image_path}: /lost+found not found.  CREATED.");
+    if output.stdout_lossy().lines().any(|line| line == created) {
+        remove_empty_lost_and_found(image, capacity)?;
+        image.sync_all()?;
+    }
+    Ok(())
+}
+
 pub(crate) fn open(backing: &RamBacking) -> Result<(Root, File)> {
     let root = Root::open(&backing.directory)?;
     if root.path != backing.directory
@@ -401,36 +447,7 @@ impl Mounted {
         let path = root.path.join("contents");
         unmount(&path, id, previous_mount)?;
         if !fresh {
-            let (request, fd) = CommandRequest::new("e2fsck").inherit_handle(&image)?;
-            let image_path = format!("/proc/self/fd/{fd}");
-            let output = request
-                .arg("-p")
-                .arg(&image_path)
-                .env("LC_ALL", "C")
-                .resource_limit(rustix::process::Resource::As, HELPER_MEMORY)
-                .resource_limit(rustix::process::Resource::Fsize, backing.capacity)
-                .timeout(Duration::from_secs(120))
-                .max_output_bytes(8192)
-                .own_process_group()
-                .die_with_parent()
-                .run()
-                .map_err(|e| e.to_string())?;
-            if !matches!(output.status.code(), Some(0 | 1)) {
-                return Err(format!(
-                    "RAM image needs recovery; backing retained: {}{}",
-                    output.stdout_lossy(),
-                    output.stderr_lossy()
-                )
-                .into());
-            }
-            // A dirty check creates /lost+found even if it recovered no files.
-            // Only clean up a directory this check reported creating. An existing
-            // user directory belongs to the RAM copy, even when empty.
-            let created = format!("{image_path}: /lost+found not found.  CREATED.");
-            if output.stdout_lossy().lines().any(|line| line == created) {
-                remove_empty_lost_and_found(&image, backing.capacity)?;
-                image.sync_all()?;
-            }
+            repair_image(&image, backing.capacity)?;
         }
         let (request, fd) = request.inherit_handle(&image)?;
         let mut command = request.arg("-o")

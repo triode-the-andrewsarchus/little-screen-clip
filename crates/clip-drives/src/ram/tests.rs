@@ -199,17 +199,19 @@ fn native_ram_quotas_atomic_install_and_open_file_restart_preserve_edits() {
     );
     assert_eq!(fs::read(view.join("new")).unwrap(), b"new bytes");
     drop(held);
+    let kill_and_restart = |mut mount: Mounted| {
+        mount.child.kill().unwrap();
+        mount.child.wait().unwrap();
+        drop(mount);
+        Mounted::start(&backing, &id, false, None).unwrap()
+    };
     // A parent-directory fsync must durably publish directory creation even if
     // the server is killed before op_destroy. Rename already flushes upstream.
     fs::rename(view.join("new"), view.join("renamed")).unwrap();
     fs::create_dir(view.join("fsync-created-directory")).unwrap();
     fs::create_dir(view.join("lost+found")).unwrap();
     File::open(&view).unwrap().sync_all().unwrap();
-    let mut mount = mount;
-    mount.child.kill().unwrap();
-    mount.child.wait().unwrap();
-    drop(mount);
-    let mount = Mounted::start(&backing, &id, false, None).unwrap();
+    let mount = kill_and_restart(mount);
     assert!(
         !view.join("new").exists(),
         "Directory fsync failed to publish rename in {}",
@@ -222,6 +224,14 @@ fn native_ram_quotas_atomic_install_and_open_file_restart_preserve_edits() {
         backing.directory.display()
     );
     assert_eq!(fs::read_dir(view.join("lost+found")).unwrap().count(), 0);
+    fs::remove_dir(view.join("lost+found")).unwrap();
+    fs::write(view.join("lost+found"), b"ordinary user file").unwrap();
+    File::open(&view).unwrap().sync_all().unwrap();
+    let mount = kill_and_restart(mount);
+    assert_eq!(
+        fs::read(view.join("lost+found")).unwrap(),
+        b"ordinary user file"
+    );
     let mut filled = File::create(view.join("fill")).unwrap();
     let chunk = vec![0xa5; MIB as usize];
     let mut written = 0;
