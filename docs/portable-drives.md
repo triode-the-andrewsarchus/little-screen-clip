@@ -782,6 +782,13 @@ returns the completed result. Previously published catalogs remain available.
 
 Folder **Catalog / indexing policy…** settings distinguish metadata catalog admission from search/content indexing. Excluding a subtree stops traversal before enumerating its children. These exclusions do not omit files from a full backup or an enrolled folder synchronization. Sync still needs its own minimal comparison baseline.
 
+Rules are stored locally against the partition's persistent identity. A current
+`/dev/...` selector is resolved when the edit is accepted; it is not the saved
+policy address. Use the persistent drive identity for offline policy edits.
+Changing a mount directory or device node does not move the rule to another
+partition that later reuses the old node. Folder addresses retain their original
+Unix name bytes and remain relative to the partition root.
+
 Use **Jobs → Measure local metadata** or `clipctl drives storage` to account for
 that retained state. The dated job reports baseline names/fingerprints, retained
 sync/RAM inventories, pending-path bookkeeping and registry rows separately from

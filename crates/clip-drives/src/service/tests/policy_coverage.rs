@@ -305,6 +305,107 @@ fn device_policy_selectors_bind_to_the_persistent_identity_and_remain_editable_o
 }
 
 #[test]
+fn offline_rule_edits_follow_a_relocated_partition_without_following_its_old_device_node() {
+    let (fixture, drive, db) = policy_fixture();
+    let original = drive.mount.as_ref().unwrap();
+    let relative = PathBuf::from(OsString::from_vec(b"private_\xff/child".to_vec()));
+    fs::create_dir_all(original.join(&relative)).unwrap();
+    fs::write(original.join(&relative).join("kept"), b"owned content").unwrap();
+    let service = fixture.start_authority(None, fixture.image_authority());
+    finish(
+        &service,
+        DriveRequest::Rule {
+            drive: drive.device.to_str().unwrap().into(),
+            relative: relative.clone(),
+            catalog: false,
+            index: true,
+        },
+    );
+    fixture.drives.lock().unwrap().clear();
+    service.shutdown().unwrap();
+
+    // Start with no media present: an equivalent lexical address must still
+    // edit the original stable rule, including its non-UTF-8 name bytes.
+    let service = fixture.start_authority(None, fixture.image_authority());
+    let offline_path = relative.join(".");
+    finish(
+        &service,
+        DriveRequest::Rule {
+            drive: drive.id.clone(),
+            relative: offline_path.clone(),
+            catalog: false,
+            index: false,
+        },
+    );
+    let DriveReply::Rule(Some(rule)) = service
+        .request(DriveRequest::GetRule {
+            drive: drive.id.clone(),
+            relative: offline_path,
+        })
+        .unwrap()
+    else {
+        panic!("Offline policy was lost");
+    };
+    assert_eq!(rule.relative, relative);
+    assert!(!rule.catalog && !rule.index);
+    service.shutdown().unwrap();
+
+    let relocated = fixture.temp.path().join("relocated-media");
+    fs::rename(original, &relocated).unwrap();
+    fs::create_dir_all(original.join(&relative)).unwrap();
+    fs::write(original.join(&relative).join("decoy"), b"different drive").unwrap();
+    let returned = Drive {
+        device: "/dev/returned-policy-fixture".into(),
+        mount: Some(relocated.clone()),
+        ..drive.clone()
+    };
+    let reused = Drive {
+        id: "different-policy-partition".into(),
+        ..drive.clone()
+    };
+    *fixture.drives.lock().unwrap() = vec![returned.clone(), reused];
+    let service = fixture.start_authority(None, fixture.image_authority());
+    let DriveReply::Rule(Some(rule)) = service
+        .request(DriveRequest::GetRule {
+            drive: returned.device.to_str().unwrap().into(),
+            relative: relative.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("Returned partition did not recover its policy");
+    };
+    assert_eq!(rule.drive, drive.id);
+    assert!(!rule.catalog && !rule.index);
+    assert!(matches!(
+        service
+            .request(DriveRequest::GetRule {
+                drive: drive.device.to_str().unwrap().into(),
+                relative: relative.clone(),
+            })
+            .unwrap(),
+        DriveReply::Rule(None)
+    ));
+    assert!(
+        published_policy(&service)
+            .excluded
+            .contains(&relocated.join(&relative))
+    );
+    let rules = db.list::<DriveRule>("rule", 0, 100).unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].drive, drive.id);
+    assert_eq!(rules[0].relative, relative);
+    assert_eq!(
+        fs::read(relocated.join(&relative).join("kept")).unwrap(),
+        b"owned content"
+    );
+    assert_eq!(
+        fs::read(original.join(&relative).join("decoy")).unwrap(),
+        b"different drive"
+    );
+    service.shutdown().unwrap();
+}
+
+#[test]
 fn equivalent_rule_paths_share_one_address_and_legacy_duplicates_preserve_exclusions() {
     let (fixture, drive, db) = policy_fixture();
     let canonical = "private/child";
