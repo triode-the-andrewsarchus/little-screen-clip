@@ -653,6 +653,64 @@ fn unmount_checked(
     Ok(observed)
 }
 pub(super) fn unmount(drive: &Drive) -> Result<()> {
+    let result = filesystem_action(drive, "unmount", None);
+    if !matches!(&result, Err(Error::Message(message)) if message.starts_with("UDisks requires permission"))
+    {
+        return result;
+    }
+    let mount = drive
+        .mount
+        .as_deref()
+        .ok_or("Partition mount is unavailable")?;
+    let mount_id = little_clip_core::kernel_interface::unique_mount_id(
+        &little_clip_core::kernel_interface::pin(mount, true)?,
+    )?;
+    let helper = super::catalog_mounts::executable()?;
+    let output = CommandRequest::new("pkexec")
+        .arg("--disable-internal-agent")
+        .arg(helper)
+        .arg("--unmount-partition")
+        .arg(serde_json::to_string(drive)?)
+        .arg(mount_id.to_string())
+        .timeout(Duration::MAX)
+        .max_output_bytes(64 * 1024)
+        .own_process_group()
+        .die_with_parent()
+        .run()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "Partition unmount authorization failed; local and RAM edits retained: {}",
+            output.stderr_lossy()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Revalidate an admitted partition after administrative authorization and unmount it.
+///
+/// # Errors
+/// Returns an error for a changed partition, missing privilege or failed unmount.
+pub fn authorized_partition_unmount(drive: &Drive, expected_mount_id: u64) -> Result<()> {
+    // SAFETY: geteuid has no arguments or memory preconditions.
+    if unsafe { libc::geteuid() } != 0 {
+        return Err("Partition authority requires administrative authorization".into());
+    }
+    let mount = drive
+        .mount
+        .as_deref()
+        .ok_or("The admitted partition has no mounted filesystem")?;
+    let mount_id = little_clip_core::kernel_interface::unique_mount_id(
+        &little_clip_core::kernel_interface::pin(mount, true)?,
+    )?;
+    if mount_id != expected_mount_id {
+        return Err("Partition mount changed during administrative authorization".into());
+    }
+    // This runs after pkexec's prompt. The fresh inventory includes the kernel
+    // disk sequence, so a returned device cannot inherit the old request.
+    let source = crate::device::Source::capture(drive)?;
+    source.validate()?;
     filesystem_action(drive, "unmount", None)
 }
 fn mount(drive: &Drive, view: Option<&MountView>) -> Result<()> {

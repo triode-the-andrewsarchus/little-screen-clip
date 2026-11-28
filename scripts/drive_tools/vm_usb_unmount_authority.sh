@@ -10,6 +10,8 @@ if [ "${1:-}" != --case ]; then
         /bin/sh /guest-test --case "$1"
 fi
 shift
+mkdir -p /etc/pam.d
+printf 'account required pam_permit.so\nsession required pam_permit.so\n' >/etc/pam.d/polkit-1
 
 cat >/etc/polkit-1/rules.d/00-authorization-test.rules <<'JS'
 polkit.addRule(function(action, subject) {

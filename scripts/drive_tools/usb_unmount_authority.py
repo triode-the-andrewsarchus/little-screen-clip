@@ -1,6 +1,7 @@
 """Exercise retained image jobs when a guest mount requires authorization."""
 from contextlib import contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -41,14 +42,15 @@ def fixture(build, env, root):
             endpoint.unlink(missing_ok=True)
 
 
-def run(build):
+def exercise_authorization(build):
     assert os.environ['LITTLE_CLIP_DRIVE_VM'] == '1'
     assert Path('/work/.owned-vm-fixture').is_file()
     assert Path('/proc/sys/kernel/random/boot_id').read_text().strip() != os.environ['LITTLE_CLIP_HOST_BOOT_ID']
     for path in (ROOT, ROOT / 'runtime', ROOT / 'backups'):
         path.mkdir(mode=0o700)
         os.chown(path, 65534, 65534)
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(ROOT / 'runtime'), HOME=str(ROOT))
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(ROOT / 'runtime'), HOME=str(ROOT),
+               LITTLE_CLIP_DRIVE_MOUNT_HELPER=str(build / 'clip-drive-mount'))
 
     with fixture(build, env, ROOT):
         drive, = status(env)['drives']
@@ -58,7 +60,7 @@ def run(build):
         backup = {'Backup': {'drive': drive['id'], 'kind': 'Image', 'restore_mounted': False}}
         reply = request(env, backup)
         refused = completed(env, reply, expected_state='failed')
-        assert 'UDisks requires permission to unmount the partition' in refused['message'], refused
+        assert 'Partition unmount authorization failed' in refused['message'], refused
         assert refused['bytes'] == 0 and refused['partition']['phase'] == 'Unmounting'
         assert refused.get('backup_publication') is None and not status(env)['backups']
         assert mount_id() == original_mount
@@ -85,13 +87,40 @@ def run(build):
         assert mount_id() == replacement
         print('Returned mount and retained failure verified after restart')
 
-        checked('umount', MOUNT)
+        stale = subprocess.run(
+            [build / 'clip-drive-mount', '--unmount-partition', json.dumps(drive), original_mount],
+            capture_output=True, text=True, timeout=10,
+        )
+        assert stale.returncode != 0 and 'Partition mount changed' in stale.stderr, stale
+        assert mount_id() == replacement
+        reused_device = subprocess.run(
+            [build / 'clip-drive-mount', '--unmount-partition', json.dumps(drive), replacement],
+            capture_output=True, text=True, timeout=10,
+        )
+        assert reused_device.returncode != 0 and 'Partition lifetime' in reused_device.stderr, reused_device
+        assert mount_id() == replacement
+        Path('/etc/polkit-1/rules.d/00-exec-test.rules').write_text(
+            'polkit.addRule(function(action, subject) {'
+            'if (subject.user === "nobody" && action.id === "org.freedesktop.policykit.exec")'
+            'return polkit.Result.YES; });'
+        )
+        # Observe successful policy reload without treating a delayed reload as
+        # application failure.
+        def allowed():
+            probe = subprocess.run(
+                [*USER, 'pkexec', '--disable-internal-agent', '/usr/bin/true'],
+                capture_output=True, text=True, timeout=5,
+            )
+            print('Guest authorization probe', probe.returncode, probe.stderr.strip(), flush=True)
+            return probe.returncode == 0
+        wait_for(allowed, 'guest helper authorization')
+
         result = completed(env, request(env, backup), timeout_seconds=30)
         image_digest = verify_image_publication(result, ROOT / 'backups' / drive['part_uuid'], drive['capacity'])
         with device.open('rb') as source:
             assert hashlib.file_digest(source, 'sha256').hexdigest() == image_digest
-        print('New image matches the manually unmounted partition')
+        print('Authorized helper unmounted the current partition and the new image matches')
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]))
+    exercise_authorization(Path(sys.argv[1]))

@@ -504,5 +504,6 @@ partition fixture, for example 320 MiB.
 The guest creates a private PolicyKit rule requiring authentication to unmount
 the root-owned source as its unprivileged service account. It verifies prompt
 refusal, zero published image bytes, actual USB removal and return, preservation
-of the returned mount across service restart, and a byte-verified image retry
-after an explicit unmount. All account and policy changes remain in the guest.
+of the returned mount across service restart, stale helper-record refusal, and
+a byte-verified image retry through the administrative helper. The final retry
+uses a guest-only PolicyKit approval rule for pkexec. All account and policy changes remain in the guest.

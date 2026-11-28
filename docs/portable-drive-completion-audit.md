@@ -7859,3 +7859,34 @@ LITTLE_CLIP_DRIVE_MOUNT_HELPER configured. The architecture comparison
 retains 4,482 clone groups, 145 dependency cycles, average complexity 3.53
 and maximum 274. It flags reordered cycle findings in unchanged files;
 the new test adds four functions and the comparison reports 87 added lines.
+
+## Administrative unmount helper after authorization
+
+The packaged catalog helper now also accepts a partition-unmount invocation.
+When ordinary noninteractive UDisks unmount requires permission, the retained
+worker requests administrative authorization through pkexec. The helper starts
+after that authorization and checks the recorded unique mount ID, device facts,
+partition identity and kernel disk sequence against fresh observations before
+issuing the noninteractive UDisks request. It shares the existing helper
+executable resolver. The daemon continues to run with its ordinary user identity.
+
+The native guest checks authorization refusal, failure retention across restart,
+and successful helper authorization followed by a byte-verified image. It also
+invokes the helper with a retired mount ID and then with the returned mount ID
+but the retired disk sequence. Both must refuse while preserving the returned
+mount. PolicyKit approval in this automated native fixture uses a guest-only rule.
+The real password-agent, installed-user-service and removal-during-prompt
+acceptance still need to exercise this new helper path. Automatic restoration
+mount requests still retain the permission-required limitation described above.
+[PolicyKit pkexec authorization and execution](https://www.freedesktop.org/software/polkit/docs/latest/pkexec.1.html)
+
+The final helper matrix passes FAT32, exFAT and NTFS3 with both stale-record
+checks and the successful authorized retry. Logs are under
+`.fitness/evidence/nov28-image-preparation-hotplug/helper-final-*`.
+The enabled backend suite passes all 322 tests with the packaged helper
+paths configured. The final mount-ID guard additionally passes the native
+matrix. Final scoped Clippy, formatting, Python compilation and shell syntax
+checks pass. Reusing the helper resolver removes the initially introduced
+clone. Architecture comparison retains 4,482 clone groups and 145 cycles,
+with average/max complexity unchanged at 3.53/274. Its remaining raw findings
+touch existing service clones and reorder cycles in unchanged files.

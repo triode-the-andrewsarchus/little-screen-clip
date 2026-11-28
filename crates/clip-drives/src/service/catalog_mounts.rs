@@ -168,19 +168,24 @@ impl Work {
         Ok(())
     }
 }
+pub(super) fn executable() -> Result<PathBuf> {
+    let helper = std::env::var_os("LITTLE_CLIP_DRIVE_MOUNT_HELPER")
+        .map(PathBuf::from)
+        .unwrap_or(
+            std::env::current_exe()?
+                .parent()
+                .ok_or("Missing executable directory")?
+                .join("clip-drive-mount"),
+        );
+    if !helper.is_absolute() {
+        return Err("Drive helper override must be an absolute path".into());
+    }
+    Ok(helper)
+}
+
 impl Server {
     fn spawn(state: &Path, id: &str, path: &Path) -> Result<Self> {
-        let helper = std::env::var_os("LITTLE_CLIP_DRIVE_MOUNT_HELPER")
-            .map(PathBuf::from)
-            .unwrap_or(
-                std::env::current_exe()?
-                    .parent()
-                    .ok_or("Missing executable directory")?
-                    .join("clip-drive-mount"),
-            );
-        if !helper.is_absolute() {
-            return Err("Catalog helper override must be an absolute path".into());
-        }
+        let helper = executable()?;
         Ok(Self(
             CommandRequest::new(helper)
                 .arg(state)
