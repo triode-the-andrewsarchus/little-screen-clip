@@ -494,7 +494,12 @@ pub(in crate::file_manager) struct TraceSpectrum {
 
 impl TraceSpectrum {
     pub fn toggle_button(ui: &mut Ui, fft: bool) -> bool {
-        ui.add(Button::new(if fft { "Waveform" } else { "FFT" }).small())
+        let (label, width) = if fft {
+            ("Waveform", 72.0)
+        } else {
+            ("FFT", 38.0)
+        };
+        ui.add_sized([width, ui.spacing().interact_size.y], Button::new(label))
             .on_hover_text(if fft {
                 "Show this trace in the time domain"
             } else {
