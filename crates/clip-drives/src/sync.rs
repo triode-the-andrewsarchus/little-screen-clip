@@ -227,8 +227,13 @@ struct Reconcile<'a> {
     local: &'a Root,
     cancel: &'a AtomicBool,
     report: SyncReport,
+    unsupported_links: Option<UnsupportedLinks>,
     operation: Option<&'a str>,
     portable_filesystem: Option<String>,
+}
+struct UnsupportedLinks {
+    count: u64,
+    first: PathBuf,
 }
 struct Installed<'a> {
     bytes: u64,
@@ -258,6 +263,7 @@ impl<'a> Reconcile<'a> {
             local,
             cancel,
             report: SyncReport::default(),
+            unsupported_links: None,
             operation,
             portable_filesystem: staging::portable_filesystem(pair, portable)?,
         })
@@ -272,6 +278,9 @@ impl<'a> Reconcile<'a> {
         existing: Option<&Entry>,
         track_baseline: bool,
     ) -> Result<Installed<'a>> {
+        if entry.kind == "symlink" {
+            to.require_symlink_support()?;
+        }
         let mut stage = (track_baseline || entry.kind == "file")
             .then(|| staging::Copy::new(self, to, target, entry, track_baseline))
             .transpose()?;
@@ -290,6 +299,36 @@ impl<'a> Reconcile<'a> {
         )?;
         Ok(Installed { bytes, stage })
     }
+
+    fn reconcile_path(&mut self, path: &Path, a: Option<Entry>, b: Option<Entry>) -> Result<()> {
+        match self.path(path, a, b) {
+            Err(crate::Error::UnsupportedSymlink) => {
+                let links = self
+                    .unsupported_links
+                    .get_or_insert_with(|| UnsupportedLinks {
+                        count: 0,
+                        first: path.to_owned(),
+                    });
+                links.count += 1;
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    fn result(self) -> Result<SyncReport> {
+        if let Some(links) = self.unsupported_links {
+            let first = little_clip_core::path_address::display_path(&links.first);
+            let count = if links.count == 1 {
+                "1 path".into()
+            } else {
+                format!("{} paths", links.count)
+            };
+            return Err(format!("Synchronization incomplete. {count} with unsupported symbolic links. First affected path {first}. Completed copies were retained.").into());
+        }
+        Ok(self.report)
+    }
+
     fn path(&mut self, path: &Path, a: Option<Entry>, b: Option<Entry>) -> Result<()> {
         if blocked::contains(self.db, &self.pair.id, path)? {
             return Ok(());
@@ -446,14 +485,14 @@ pub(crate) fn changed(
         )
     });
     for (path, a, b) in entries {
-        reconcile.path(&path, a, b)?;
+        reconcile.reconcile_path(&path, a, b)?;
     }
     portable.validate()?;
     local.validate()?;
     if let Some((provenance, entries)) = cache_updates {
         fingerprints::refresh(db, pair, portable, &provenance, entries)?;
     }
-    Ok(reconcile.report)
+    reconcile.result()
 }
 #[cfg(test)]
 pub(crate) fn synchronize(
@@ -540,7 +579,7 @@ pub(crate) fn synchronize_with(
         for bytes in paths {
             use std::os::unix::ffi::OsStringExt;
             let path = PathBuf::from(std::ffi::OsString::from_vec(bytes.clone()));
-            reconcile.path(
+            reconcile.reconcile_path(
                 &path,
                 scan::entry(db, &a, &path)?,
                 scan::entry(db, &b, &path)?,
@@ -565,7 +604,7 @@ pub(crate) fn synchronize_with(
         }
         transaction.commit()?;
     }
-    Ok(reconcile.report)
+    reconcile.result()
 }
 
 #[cfg(test)]

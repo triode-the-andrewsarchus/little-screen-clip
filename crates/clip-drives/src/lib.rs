@@ -22,6 +22,8 @@ pub use service::Service;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("Destination filesystem cannot store symbolic links")]
+    UnsupportedSymlink,
     #[error("{0}")]
     SourceChanged(String),
     #[error("{0}")]

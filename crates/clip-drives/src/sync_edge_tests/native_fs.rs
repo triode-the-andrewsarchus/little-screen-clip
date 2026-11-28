@@ -1301,6 +1301,121 @@ fn native_unsupported_names_preserve_literal_names_or_report_failure() {
 }
 
 #[test]
+#[ignore = "requires an owned native FAT32 or exFAT source"]
+fn native_unrepresentable_symlinks_allow_independent_sync_writes() {
+    use std::os::unix::{ffi::OsStringExt, fs::symlink};
+    for named in [false, true] {
+        let (_native, fixture, drive) = fixture();
+        if !matches!(drive.filesystem.as_str(), "vfat" | "exfat") {
+            return;
+        }
+        if named {
+            fixture.run().unwrap();
+        }
+        let target = PathBuf::from(std::ffi::OsString::from_vec(b"../missing-\xff".to_vec()));
+        for link in ["a-reference", "b-reference"] {
+            symlink(&target, fixture.b.join(link)).unwrap();
+        }
+        let portable = fixture.a.join("y-portable");
+        let local = fixture.b.join("z-local");
+        fs::write(&portable, b"portable bytes").unwrap();
+        fs::write(&local, b"local bytes").unwrap();
+        let outcome = if named {
+            let paths = [
+                fixture.b.join("a-reference"),
+                fixture.b.join("b-reference"),
+                portable,
+                local,
+            ]
+            .into_iter()
+            .collect();
+            sync::changed(
+                &fixture.db,
+                &fixture.pair,
+                &Root::open(&fixture.a).unwrap(),
+                &Root::open(&fixture.b).unwrap(),
+                &paths,
+                &fixture.cancel,
+                sync::Options::default(),
+            )
+        } else {
+            fixture.run()
+        };
+        let error = outcome
+            .err()
+            .expect("the unrepresentable links must be reported");
+        assert_eq!(
+            fs::read(fixture.b.join("y-portable")).ok().as_deref(),
+            Some(b"portable bytes".as_slice()),
+            "named={named}: {error}"
+        );
+        assert_eq!(fs::read(fixture.a.join("z-local")).unwrap(), b"local bytes");
+        assert!(
+            error
+                .to_string()
+                .contains("2 paths with unsupported symbolic links"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("a-reference"), "{error}");
+        assert_eq!(fs::read_dir(&fixture.a).unwrap().count(), 2);
+        let mut retried_copies = 0;
+        assert!(fixture.run_with(|files, _| retried_copies = files).is_err());
+        assert_eq!(retried_copies, 0);
+        for link in ["a-reference", "b-reference"] {
+            assert_eq!(fs::read_link(fixture.b.join(link)).unwrap(), target);
+            fs::remove_file(fixture.b.join(link)).unwrap();
+        }
+        fixture.run().unwrap();
+    }
+}
+
+#[test]
+#[ignore = "requires an owned native FAT32 or exFAT source"]
+fn native_unrepresentable_symlinks_in_conflicts_leave_both_originals() {
+    for nested in [false, true] {
+        let (_native, fixture, drive) = fixture();
+        if !matches!(drive.filesystem.as_str(), "vfat" | "exfat") {
+            return;
+        }
+        let original = fixture.a.join("a-collision");
+        let local = fixture.b.join("a-collision");
+        fs::write(&original, b"portable original").unwrap();
+        let link = if nested {
+            fs::create_dir(&local).unwrap();
+            local.join("child-link")
+        } else {
+            local
+        };
+        std::os::unix::fs::symlink("missing", &link).unwrap();
+        fs::write(fixture.b.join("z-independent"), b"later file").unwrap();
+        let error = fixture
+            .run()
+            .err()
+            .expect("an unrepresentable conflict must be reported");
+        assert!(
+            error
+                .to_string()
+                .contains("1 path with unsupported symbolic links"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("a-collision"), "{error}");
+        assert_eq!(fs::read(original).unwrap(), b"portable original");
+        assert_eq!(fs::read_link(link).unwrap(), Path::new("missing"));
+        assert_eq!(
+            fs::read(fixture.a.join("z-independent")).unwrap(),
+            b"later file"
+        );
+        for path in [&fixture.a, &fixture.b] {
+            assert_eq!(
+                fs::read_dir(path).unwrap().count(),
+                2,
+                "partial variants must not be installed"
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires the isolated removable-filesystem guest"]
 fn native_ntfs_stream_addresses_cannot_modify_a_base_file() {
     let (_native, fixture, drive) = fixture();

@@ -7,6 +7,61 @@ use super::*;
 use crate::sync_edge_tests::native_fs::{self, GuestMount};
 use std::fs::FileTimes;
 
+#[test]
+#[ignore = "requires an owned native FAT32 or exFAT partition"]
+fn native_unrepresentable_symlinks_report_confirmed_copies_after_restart() {
+    let drive = native_fs::guest_drive();
+    if !matches!(drive.filesystem.as_str(), "vfat" | "exfat") {
+        return;
+    }
+    let fixture = TestDrives::new(0);
+    let portable = fixture.guest_source().unwrap();
+    let service = fixture.start_observed_reads(Arc::new(|| {}));
+    let local = fixture.pair(&service, "large", "");
+    let pair = status(&service).pairs.pop().unwrap();
+    finish(
+        &service,
+        DriveRequest::Pause {
+            pair: pair.id.clone(),
+            paused: true,
+        },
+    );
+
+    let link = local.join("a-reference");
+    std::os::unix::fs::symlink("missing", &link).unwrap();
+    fs::write(portable.path().join("y-portable"), b"portable bytes").unwrap();
+    fs::write(local.join("z-local"), b"local bytes").unwrap();
+    let request = DriveRequest::Sync {
+        pair: pair.id.clone(),
+    };
+    let operation = failed(&service, request.clone(), "a-reference");
+    let confirmed = operation.sync_completion.unwrap();
+    assert_eq!(confirmed.installed, 2);
+    assert_eq!(confirmed.bytes, 25);
+    assert_eq!(
+        status(&service).pairs.pop().unwrap().last_success,
+        pair.last_success
+    );
+    service.shutdown().unwrap();
+
+    let restarted = fixture.start_observed_reads(Arc::new(|| {}));
+    let retained = wait_operation(&restarted, &operation.id, |job| job.finished.is_some());
+    assert_eq!(retained.sync_completion, Some(confirmed));
+    assert_eq!(retained.state, "failed");
+    assert_eq!(
+        fs::read(portable.path().join("z-local")).unwrap(),
+        b"local bytes"
+    );
+    assert_eq!(
+        fs::read(local.join("y-portable")).unwrap(),
+        b"portable bytes"
+    );
+    assert_eq!(fs::read_link(&link).unwrap(), Path::new("missing"));
+    fs::remove_file(link).unwrap();
+    finish(&restarted, request);
+    restarted.shutdown().unwrap();
+}
+
 struct Loop(Option<PathBuf>);
 impl Loop {
     fn attach(image: &Path) -> Self {

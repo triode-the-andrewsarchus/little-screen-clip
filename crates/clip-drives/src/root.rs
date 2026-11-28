@@ -496,6 +496,15 @@ impl Root {
         let filesystem = rustix::fs::fstatfs(&self.file)?.f_type as u32;
         Ok((filesystem == 0x4d44).then_some(u32::MAX as u64))
     }
+    pub(crate) fn require_symlink_support(&self) -> Result<()> {
+        const MSDOS_MAGIC: u32 = libc::MSDOS_SUPER_MAGIC as u32;
+        const EXFAT_MAGIC: u32 = 0x2011bab0;
+        let filesystem = rustix::fs::fstatfs(&self.file)?.f_type as u32;
+        if matches!(filesystem, MSDOS_MAGIC | EXFAT_MAGIC) {
+            return Err(crate::Error::UnsupportedSymlink);
+        }
+        Ok(())
+    }
     pub fn copy(&self, from: &Root, spec: CopySpec<'_, '_>, cancel: &AtomicBool) -> Result<u64> {
         let CopySpec {
             source: path,

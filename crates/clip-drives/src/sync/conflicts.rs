@@ -21,17 +21,19 @@ fn variant(path: &Path, side: &str, hash: Option<&str>) -> PathBuf {
     }
     path.with_file_name(name)
 }
-fn tree_hash(db: &Store, id: &str) -> Result<String> {
+fn tree_hash(db: &Store, id: &str) -> Result<(String, bool)> {
     let mut digest = Sha256::new();
+    let mut has_links = false;
     digest.update(b"directory\0");
     for entry in scan::Cursor::new(db, id) {
         let entry = entry?;
+        has_links |= entry.kind == "symlink";
         let path = entry.path.as_os_str().as_bytes();
         digest.update((path.len() as u64).to_le_bytes());
         digest.update(path);
         digest.update(signature(&entry)?.as_bytes());
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok((format!("{:x}", digest.finalize()), has_links))
 }
 const SCRATCH_PREFIX: &str = "conflict-tree:";
 
@@ -48,6 +50,7 @@ struct PreservedTree<'a> {
     db: &'a Store,
     root: Root,
     scan: String,
+    has_links: bool,
 }
 impl Drop for PreservedTree<'_> {
     fn drop(&mut self) {
@@ -66,10 +69,11 @@ fn content_key<'a>(
         return Ok((format!("{:x}", Sha256::digest(hash.as_bytes())), None));
     }
     let held = side.root(owner).directory(&entry.path, false)?;
-    let tree = PreservedTree {
+    let mut tree = PreservedTree {
         db: owner.db,
         root: Root::open(&anchor(&held))?,
         scan: format!("{SCRATCH_PREFIX}{}:{}", owner.pair.id, side.label()),
+        has_links: false,
     };
     let coverage = scan::scan(
         tree.db,
@@ -82,7 +86,9 @@ fn content_key<'a>(
     if !coverage.complete {
         return Err("Cannot preserve a directory with incomplete coverage".into());
     }
-    Ok((tree_hash(tree.db, &tree.scan)?, Some(tree)))
+    let (key, has_links) = tree_hash(tree.db, &tree.scan)?;
+    tree.has_links = has_links;
+    Ok((key, Some(tree)))
 }
 
 impl Reconcile<'_> {
@@ -186,6 +192,7 @@ impl Reconcile<'_> {
         if a.kind == "directory" || b.kind == "directory" {
             blocked::descendants(self.db, &self.pair.id, &a.path)?;
         }
+        self.require_conflict_link_support([(a, at.as_ref()), (b, bt.as_ref())])?;
         let mut conflict = if let Some(conflict) =
             registry::active(self.db, &self.pair.id, &a.path, &fingerprint)?
         {
@@ -211,6 +218,19 @@ impl Reconcile<'_> {
         }
         if !conflict.resolved {
             self.report.conflicts += 1;
+        }
+        Ok(())
+    }
+    fn require_conflict_link_support(
+        &self,
+        sides: [(&Entry, Option<&PreservedTree<'_>>); 2],
+    ) -> Result<()> {
+        if sides
+            .into_iter()
+            .any(|(entry, tree)| entry.kind == "symlink" || tree.is_some_and(|tree| tree.has_links))
+        {
+            self.portable.require_symlink_support()?;
+            self.local.require_symlink_support()?;
         }
         Ok(())
     }
