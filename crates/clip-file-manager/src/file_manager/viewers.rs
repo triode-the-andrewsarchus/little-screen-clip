@@ -552,13 +552,13 @@ impl Viewers {
             Some(ViewerSession::Video(state)) => state.tick(ctx),
             Some(ViewerSession::Signals(state)) => state.tick_session(ctx),
             Some(
-                ViewerSession::EngineeringComparison(_)
-                | ViewerSession::Mail(_)
+                ViewerSession::Mail(_)
                 | ViewerSession::Calendar(_)
                 | ViewerSession::Minecraft(_)
                 | ViewerSession::Toolpath(_)
                 | ViewerSession::Embroidery(_)
                 | ViewerSession::Touchstone(_)
+                | ViewerSession::EngineeringComparison(_)
                 | ViewerSession::RfComparison(_)
                 | ViewerSession::PacketCapture(_)
                 | ViewerSession::CanCapture(_)

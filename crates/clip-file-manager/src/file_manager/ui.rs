@@ -1928,14 +1928,15 @@ impl ListActions {
         &mut self,
         ui: &mut Ui,
         entry: &super::filesystem::Entry,
-        marked: bool,
         count: usize,
+        has_visual_comparison: bool,
     ) {
         use super::EngineeringAction;
-        if !marked || !entry.regular_file || self.search_results || self.copy_only {
+        if !entry.regular_file || self.search_results || self.copy_only {
             return;
         }
-        let may_compare = (2..=super::engineering_compare::MAX_SOURCES).contains(&count);
+        let may_compare = !has_visual_comparison
+            && (2..=super::engineering_compare::MAX_SOURCES).contains(&count);
         for (available, label, action) in [
             (
                 self.analyze_selection,
@@ -1965,8 +1966,6 @@ impl ListActions {
         can_compare: bool,
         marked_selection: Option<usize>,
     ) {
-        let marked = marked_selection.is_some();
-        let selection_count = marked_selection.unwrap_or_default();
         response.context_menu(|ui| {
             if let Some(path) = inspection_button(ui, entry) {
                 self.inspect = Some(path);
@@ -1997,7 +1996,9 @@ impl ListActions {
             self.video_audio_menu(ui, entry);
             self.raw_iq_menu(ui, entry);
 
-            self.comparison_menu(ui, entry, marked, selection_count);
+            if let Some(count) = marked_selection {
+                self.comparison_menu(ui, entry, count, can_compare);
+            }
 
             if entry.is_photo() && ui.button("Find similar photos in canvas").clicked() {
                 self.search_similar = Some(entry.path.clone());
