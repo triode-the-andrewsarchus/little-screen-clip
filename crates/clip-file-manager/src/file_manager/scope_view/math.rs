@@ -130,6 +130,9 @@ impl Math {
         let Some(job) = self.job.take() else {
             return;
         };
+        if matches!(result, Err(little_clip_core::JobError::QueueFull)) {
+            return;
+        }
         match result
             .map_err(|error| error.to_string())
             .and_then(|result| result)

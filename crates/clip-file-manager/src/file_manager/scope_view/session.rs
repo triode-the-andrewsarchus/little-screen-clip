@@ -172,6 +172,52 @@ mod tests {
         fs::write(path, data).unwrap();
     }
 
+    #[test]
+    fn scope_retries_index_and_measurements_after_the_read_queue_fills() {
+        use super::super::{AnalysisKey, BackgroundJobs, Task};
+        use std::sync::mpsc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("scope.csv");
+        recording_fixture(&path);
+        let cancel = AtomicBool::new(false);
+        let mut view = Viewer::load(&path, &cancel).unwrap();
+        let ctx = egui::Context::default();
+        let pool = BackgroundJobs::new(1, 1);
+        let (started, running) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let _running = Task::start_unbounded(&pool, move |_| {
+            started.send(()).unwrap();
+            let _ = blocked.recv_timeout(Duration::from_secs(3));
+        });
+        running.recv_timeout(Duration::from_secs(3)).unwrap();
+        let _queued = Task::start_unbounded(&pool, |_| ());
+        view.index_started = true;
+        view.index_job = Some(Task::start_unbounded(&pool, |_| Ok(Vec::new())));
+        view.analysis_key = Some(AnalysisKey {
+            span: view.span.clone(),
+            channel: view.active,
+            expression: String::new(),
+            math_span: 0.0..0.0,
+            filter_generations: Vec::new(),
+        });
+        view.analysis_job = Some(Task::start_unbounded(&pool, |_| unreachable!()));
+        view.poll(&ctx);
+        release.send(()).unwrap();
+        assert!(!view.index_started && view.index_job.is_none());
+        assert!(view.analysis_key.is_none() && view.analysis_job.is_none());
+        assert!(view.error.is_none());
+
+        view.request_analysis(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while view.analysis_job.is_some() {
+            view.poll(&ctx);
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(view.measurements_for(&view.span).is_some());
+    }
+
     fn settle_filters(view: &mut Viewer, ctx: &egui::Context, expected: &[usize]) {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(5) {

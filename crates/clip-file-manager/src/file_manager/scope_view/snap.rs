@@ -2,7 +2,7 @@ use super::reads::{self, DETAIL_SAMPLES, RawChannel};
 use crate::file_manager::preview_job::Task;
 use egui::Context;
 use little_clip_core::{
-    BackgroundJobs,
+    BackgroundJobs, JobError,
     engineering::{scope::Channel, waveforms::Recording},
 };
 use std::{
@@ -118,7 +118,7 @@ impl CursorSnap {
         if let Ok(Ok(raw)) = result {
             return self.arrive(requested.channel, raw);
         }
-        if self.target.as_ref() == Some(&requested) {
+        if !matches!(result, Err(JobError::QueueFull)) && self.target.as_ref() == Some(&requested) {
             self.target = None;
         }
         None

@@ -20,7 +20,7 @@ use crate::file_source::ReadCheck;
 use egui::{Color32, Context, PointerButton, Rect, Sense, Stroke, Ui, pos2, vec2};
 use egui_extras::{Column, TableBuilder};
 use little_clip_core::{
-    BackgroundJobs,
+    BackgroundJobs, JobError,
     engineering::{
         logic::{Envelope, Level, Trace},
         logic_preview::{Overview, Recording},
@@ -934,16 +934,15 @@ impl Viewer {
     fn poll(&mut self, ctx: &Context) {
         if let Some(result) = self.read_job.as_ref().and_then(Task::poll) {
             self.read_job = None;
-            match result
-                .map_err(|error| error.to_string())
-                .and_then(|value| value)
-            {
-                Ok(frame) => {
+            match result {
+                Ok(Ok(frame)) => {
                     self.frame = Some(frame);
                     self.followed_row = None;
                     self.error = None;
                 }
-                Err(error) => self.error = Some(error),
+                Err(JobError::QueueFull) => self.request = None,
+                Ok(Err(error)) => self.error = Some(error),
+                Err(error) => self.error = Some(error.to_string()),
             }
         }
         if self.read_job.is_some() {
@@ -954,11 +953,9 @@ impl Viewer {
     fn refine(&mut self, ctx: &Context, follow_extent: bool) {
         if let Some(result) = self.refinement.as_ref().and_then(Task::poll) {
             self.refinement = None;
-            match result
-                .map_err(|error| error.to_string())
-                .and_then(|result| result)
-            {
-                Ok((finished, overview)) => {
+            match result {
+                Err(JobError::QueueFull) => {}
+                Ok(Ok((finished, overview))) => {
                     self.refined = finished;
                     if let Some(overview) = overview {
                         let fit = self.span == self.overview.span;
@@ -968,8 +965,12 @@ impl Viewer {
                         }
                     }
                 }
-                Err(error) => {
+                Ok(Err(error)) => {
                     self.error = Some(error);
+                    self.refined = true;
+                }
+                Err(error) => {
+                    self.error = Some(error.to_string());
                     self.refined = true;
                 }
             }

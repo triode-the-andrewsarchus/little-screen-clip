@@ -38,7 +38,7 @@ use super::{
 use crate::file_source::ReadCheck;
 use egui::{Color32, Context, PointerButton, Rect, Sense, Stroke, Ui, pos2};
 use little_clip_core::{
-    BackgroundJobs,
+    BackgroundJobs, JobError,
     engineering::{
         analysis::{Clock, Dimension, SignalType, SpectrumWindow},
         waveforms::{
@@ -1742,12 +1742,14 @@ impl Viewer {
         }
         if let Some(result) = self.index_job.as_ref().and_then(Task::poll) {
             self.index_job = None;
-            match result
-                .map_err(|error| error.to_string())
-                .and_then(|result| result)
-            {
-                Ok(index) => self.index = Some(index),
-                Err(error) => self.error = Some(error),
+            match result {
+                Ok(Ok(index)) => self.index = Some(index),
+                Err(JobError::QueueFull) => {
+                    self.index_started = false;
+                    ctx.request_repaint_after(Duration::from_millis(16));
+                }
+                Ok(Err(error)) => self.error = Some(error),
+                Err(error) => self.error = Some(error.to_string()),
             }
         }
         if let Some((cover, result)) = self
@@ -1762,18 +1764,21 @@ impl Viewer {
         }
         if let Some(result) = self.analysis_job.as_ref().and_then(Task::poll) {
             self.analysis_job = None;
-            if let Ok(Ok(data)) = result {
-                if let Some(key) = &self.analysis_key {
-                    for mark in self
-                        .marks
-                        .iter_mut()
-                        .filter(|mark| mark.span == key.span && mark.peaks.channel_peaks.is_empty())
-                    {
-                        mark.peaks = data.peaks.clone();
+            match result {
+                Ok(Ok(data)) => {
+                    if let Some(key) = &self.analysis_key {
+                        for mark in self.marks.iter_mut().filter(|mark| {
+                            mark.span == key.span && mark.peaks.channel_peaks.is_empty()
+                        }) {
+                            mark.peaks = data.peaks.clone();
+                        }
                     }
+                    self.measurements = Some(data);
+                    self.measurement_key = self.analysis_key.clone();
                 }
-                self.measurements = Some(data);
-                self.measurement_key = self.analysis_key.clone();
+                Err(JobError::QueueFull) => self.analysis_key = None,
+                Ok(Err(error)) => self.error = Some(error),
+                Err(error) => self.error = Some(error.to_string()),
             }
         }
         self.math_state.poll();
