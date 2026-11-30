@@ -7,6 +7,7 @@ impl WorkbenchApp {
             path,
             self.config.clone(),
             false,
+            false,
         ));
         self.clear_status_message();
     }
@@ -17,6 +18,7 @@ impl WorkbenchApp {
             path,
             self.config.clone(),
             true,
+            false,
         ));
         self.clear_status_message();
     }
@@ -86,10 +88,33 @@ impl WorkbenchApp {
                 self.clear_status_message();
             }
             Ok(Ok(TextPreviewLoadResult::OpenMap(path))) => self.open_geography_file(&path),
+            Ok(Ok(TextPreviewLoadResult::OpenLocation(location))) => {
+                self.open_clipboard_location(location)
+            }
+            Ok(Ok(TextPreviewLoadResult::OpenClipboardFile(path))) => {
+                self.open_slot_file_preview(&path, false)
+            }
+            Ok(Ok(TextPreviewLoadResult::OpenClipboardImage(id, path))) => {
+                self.start_clipboard_image_file(id, path)
+            }
+            Ok(Ok(TextPreviewLoadResult::OpenClipboardAudio(path, title))) => {
+                self.open_clipboard_audio(path, title)
+            }
+            Ok(Ok(TextPreviewLoadResult::TrySpreadsheet(content, title))) => {
+                self.start_spreadsheet_load(SpreadsheetLoadSource::Text { content, title })
+            }
+            Ok(Ok(TextPreviewLoadResult::UnsupportedFile)) => {}
             Ok(Err(error)) => self.set_status_message(format!("Text preview failed: {error}")),
             Err(error) => self.set_status_message(format!("Text preview failed: {error}")),
         }
-        if self.viewer.is_none() && !self.startup_file_loads.is_empty() {
+        if self.viewer.is_none()
+            && self.text_load_job.is_none()
+            && self.spreadsheet_load_job.is_none()
+            && self.midi_load_job.is_none()
+            && self.office_load_job.is_none()
+            && self.image_load_job.is_none()
+            && !self.startup_file_loads.is_empty()
+        {
             self.advance_startup();
         }
         ctx.request_repaint();
@@ -194,7 +219,11 @@ impl WorkbenchApp {
 
     pub(crate) fn open_spreadsheet_item(&mut self, slot: SlotId) {
         let source = self.state.get(slot).and_then(|item| {
-            if let Some(path) = bounded_item_file_path(item).filter(|p| is_spreadsheet_file(p)) {
+            if let Some(path) = self
+                .palette_item(item)
+                .and_then(|item| item.file.clone())
+                .filter(|p| is_spreadsheet_file(p))
+            {
                 Some(SpreadsheetLoadSource::File(path))
             } else {
                 match &item.payload {

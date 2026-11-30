@@ -434,12 +434,7 @@ impl WorkbenchApp {
     pub(crate) fn open_slot_file_preview(&mut self, fp: &std::path::Path, is_image: bool) {
         if geographic_path(fp) || self.minecraft_map_available(fp) {
             self.open_geography_file(fp);
-        } else if fp
-            .extension()
-            .and_then(|s| s.to_str())
-            .map(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
-            .unwrap_or(false)
-        {
+        } else if little_clip_core::file_format::is_midi(fp) {
             self.start_midi_load(fp.to_path_buf());
         } else if little_clip_scene::is_splat_file(fp) || is_3d_model_file(fp) {
             self.replace_viewer(Some(scene_file_viewer(fp.to_path_buf(), &self.config)));
@@ -462,8 +457,14 @@ impl WorkbenchApp {
             self.start_image_load(ImageLoadSource::File(fp.to_path_buf()));
         } else if little_clip_core::geography::trajectory::Trajectory::is_candidate(fp) {
             self.start_file_map_or_text_load(fp.to_path_buf());
-        } else if little_clip_ops::is_text_file(fp) {
-            self.start_text_file_load(fp.to_path_buf());
+        } else {
+            self.prepare_preview_load();
+            self.text_load_job = Some(TextPreviewLoadJob::from_file(
+                fp.to_owned(),
+                self.config.clone(),
+                false,
+                true,
+            ));
         }
     }
 
@@ -486,7 +487,7 @@ impl WorkbenchApp {
     fn map_target(&self, ctx: &egui::Context) -> Option<MapTarget> {
         self.selected_slots.iter().find_map(|slot| {
             let item = self.state.get(*slot)?;
-            if let Some(path) = bounded_item_file_path(item) {
+            if let Some(path) = self.palette_item(item)?.file.clone() {
                 return self
                     .map_file_available(&path)
                     .then_some(MapTarget::File(path));
@@ -553,14 +554,12 @@ impl WorkbenchApp {
             return;
         }
         if text.len() <= MAX_FILE_PATH_TEXT_BYTES {
-            let p = std::path::Path::new(text.trim());
-            if p.is_file() {
-                self.open_slot_file_preview(p, false);
-                return;
-            }
-        }
-        if little_clip_core::geography::places::resolve(&text).is_some() {
-            self.open_map(MapTarget::Location(text.trim().to_owned()));
+            self.prepare_preview_load();
+            self.text_load_job = Some(TextPreviewLoadJob::route_clipboard(
+                text,
+                title.into(),
+                None,
+            ));
             return;
         }
         self.start_spreadsheet_load(SpreadsheetLoadSource::Text {
@@ -576,41 +575,61 @@ impl WorkbenchApp {
             }
             return;
         }
-        if is_pdf_clip_item(item) {
-            if let Some(fp) = item.file_path() {
-                self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(fp))));
-            } else {
-                self.status_msg = Some("PDF preview requires a local file path".to_owned());
+        if matches!(
+            &item.payload,
+            ClipPayload::Text(_) | ClipPayload::Markdown(_) | ClipPayload::Url(_)
+        ) {
+            if let Some(text) = item.to_clipboard_text() {
+                if little_clip_core::diagram::Format::from_snippet(&text).is_some() {
+                    self.start_text_preview_load(text, Some(item.title.clone()));
+                } else {
+                    self.prepare_preview_load();
+                    self.text_load_job = Some(TextPreviewLoadJob::route_clipboard(
+                        text,
+                        item.title.clone(),
+                        Some(item.clone()),
+                    ));
+                }
             }
             return;
         }
-        if crate::is_office_document_clip_item(item) {
-            if let Some(fp) = item.file_path() {
-                self.start_office_document_load(fp);
+        let path = bounded_item_file_path(item);
+        if is_pdf_clip_item(item, path.as_deref()) {
+            if let Some(path) = path {
+                self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(path))));
+            } else {
+                self.status_msg = Some("PDF preview requires a local file path".to_owned());
+            }
+        } else if is_office_document_clip_item(item, path.as_deref()) {
+            if let Some(path) = path {
+                self.start_office_document_load(path);
             } else {
                 self.status_msg =
                     Some("Office document preview requires a local file path".to_owned());
             }
-            return;
-        }
-        if let Some(audio_path) = item.audio_path() {
-            self.replace_viewer(Some(ViewerSession::Audio(Box::new(
-                AudioPreviewState::new(audio_path, item.title.clone())
-                    .with_editor(self.config.audio.editor.clone()),
-            ))));
-            return;
-        }
-        if let Some(fp) = bounded_item_file_path(item) {
-            if item.is_image() || is_image_path(&fp) {
-                self.start_image_item_load(item);
+        } else if let Some(audio_path) = item.audio_path() {
+            self.open_clipboard_audio(audio_path, item.title.clone());
+        } else if matches!(&item.payload, ClipPayload::Image { .. }) {
+            self.start_image_item_load(item, None);
+        } else if let Some(path) = path {
+            if is_image_path(&path) {
+                self.start_clipboard_image_file(item.id, path);
             } else {
-                self.open_slot_file_preview(&fp, false);
+                self.open_slot_file_preview(&path, false);
             }
-        } else if item.is_image() {
-            self.start_image_item_load(item);
         } else if let Some(text) = item.to_clipboard_text() {
             self.open_slot_text_preview(text, &item.title);
         }
+    }
+
+    pub(super) fn open_clipboard_audio(&mut self, path: PathBuf, title: String) {
+        self.replace_viewer(Some(ViewerSession::Audio(Box::new(
+            AudioPreviewState::new(path, title).with_editor(self.config.audio.editor.clone()),
+        ))));
+    }
+
+    pub(super) fn open_clipboard_location(&mut self, location: String) {
+        self.open_map(MapTarget::Location(location));
     }
 
     pub(crate) fn check_inspector_text_preview(
@@ -632,7 +651,11 @@ impl WorkbenchApp {
             let Some(item) = self.state.get(*slot) else {
                 return false;
             };
-            if bounded_item_file_path(item).is_some_and(|path| is_spreadsheet_file(&path)) {
+            if self
+                .palette_item(item)
+                .and_then(|item| item.file.as_deref())
+                .is_some_and(is_spreadsheet_file)
+            {
                 return true;
             }
             match &item.payload {
@@ -644,28 +667,9 @@ impl WorkbenchApp {
         });
         let text_preview = self.selected_slots.iter().find_map(|slot| {
             let item = self.state.get(*slot)?;
-            let file_path = if let Some(path) =
-                bounded_item_file_path(item).filter(|p| little_clip_ops::is_text_file(p))
-            {
-                Some(path)
-            } else {
-                let text = match &item.payload {
-                    // Borrow text and Markdown payloads so a large clipboard value is
-                    // not copied just to decide which inspector button to show.
-                    ClipPayload::Text(text) | ClipPayload::Markdown(text) => {
-                        Some(std::borrow::Cow::Borrowed(text.as_str()))
-                    }
-                    _ => item.to_clipboard_text().map(std::borrow::Cow::Owned),
-                };
-                text.as_deref().and_then(|text| {
-                    if text.len() > MAX_FILE_PATH_TEXT_BYTES {
-                        return None;
-                    }
-                    let path = std::path::Path::new(text.trim());
-                    (path.is_file() && little_clip_ops::is_text_file(path))
-                        .then(|| path.to_path_buf())
-                })
-            };
+            let file_path = self
+                .palette_item(item)
+                .and_then(|item| item.text_file.clone());
             let (file_path, is_markdown) = if let Some(path) = file_path {
                 let is_markdown = path.extension().is_some_and(|ext| {
                     ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")

@@ -334,10 +334,11 @@ fn show_viewer_panel(root: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) 
         .show(root, contents);
 }
 
-pub(crate) fn is_office_document_clip_item(item: &ClipItem) -> bool {
-    bounded_item_file_path(item)
-        .as_deref()
-        .is_some_and(little_clip_core::document::is_office_document)
+pub(crate) fn is_office_document_clip_item(
+    item: &ClipItem,
+    path: Option<&std::path::Path>,
+) -> bool {
+    path.is_some_and(little_clip_core::document::is_office_document)
         || matches!(
             &item.payload,
             little_clip_core::ClipPayload::Image { mime, .. }
@@ -345,17 +346,8 @@ pub(crate) fn is_office_document_clip_item(item: &ClipItem) -> bool {
         )
 }
 
-fn is_image_preview_action_item(item: &ClipItem) -> bool {
-    !is_large_text_payload(item)
-        && item.is_image()
-        && !is_pdf_clip_item(item)
-        && !is_office_document_clip_item(item)
-}
-
-fn is_pdf_clip_item(item: &ClipItem) -> bool {
-    bounded_item_file_path(item)
-        .as_deref()
-        .is_some_and(little_clip_core::pdf::is_pdf_path)
+fn is_pdf_clip_item(item: &ClipItem, path: Option<&std::path::Path>) -> bool {
+    path.is_some_and(little_clip_core::pdf::is_pdf_path)
         || matches!(
             &item.payload,
             little_clip_core::ClipPayload::Image { mime, .. }
@@ -409,7 +401,7 @@ enum ImageLoadSource {
 }
 
 impl ImageLoadSource {
-    fn from_item(item: &ClipItem) -> Result<Self, String> {
+    fn from_item(item: &ClipItem, image_path: Option<PathBuf>) -> Result<Self, String> {
         if let ClipPayload::Image {
             bytes, mime, path, ..
         } = &item.payload
@@ -440,7 +432,7 @@ impl ImageLoadSource {
                 });
             }
         }
-        item.image_path()
+        image_path
             .map(Self::File)
             .ok_or_else(|| "Item payload does not contain a recognizable image".to_string())
     }
@@ -554,6 +546,12 @@ enum TextPreviewLoadResult {
     Preview(Box<TextPreviewState>),
     Editor(Box<clip_studios::text_editor::TextSession>),
     OpenMap(PathBuf),
+    OpenLocation(String),
+    OpenClipboardFile(PathBuf),
+    OpenClipboardImage(uuid::Uuid, PathBuf),
+    OpenClipboardAudio(PathBuf, String),
+    TrySpreadsheet(Arc<String>, String),
+    UnsupportedFile,
 }
 impl TextPreviewLoadResult {
     fn clipboard(content: Arc<String>, title: Option<String>, config: &AppConfig) -> Self {
@@ -610,11 +608,52 @@ impl Drop for ImageLoadJob {
 }
 
 impl TextPreviewLoadJob {
-    fn from_file(path: PathBuf, config: AppConfig, allow_map: bool) -> Self {
+    fn route_clipboard(content: String, title: String, item: Option<ClipItem>) -> Self {
+        let (ticket, receiver) =
+            BackgroundJobs::global().submit(Duration::from_secs(30), move || {
+                if let Some(item) = item {
+                    if let Some(path) = item.audio_path() {
+                        return Ok(TextPreviewLoadResult::OpenClipboardAudio(path, title));
+                    }
+                    let path = bounded_item_file_path(&item);
+                    if !is_pdf_clip_item(&item, path.as_deref())
+                        && !is_office_document_clip_item(&item, path.as_deref())
+                        && let Some(image_path) = item.image_path()
+                    {
+                        return Ok(TextPreviewLoadResult::OpenClipboardImage(
+                            item.id, image_path,
+                        ));
+                    }
+                    if let Some(path) = path {
+                        return Ok(TextPreviewLoadResult::OpenClipboardFile(path));
+                    }
+                } else {
+                    let path = std::path::Path::new(content.trim());
+                    if path.is_file() {
+                        return Ok(TextPreviewLoadResult::OpenClipboardFile(path.to_owned()));
+                    }
+                }
+                if little_clip_core::geography::places::resolve(&content).is_some() {
+                    return Ok(TextPreviewLoadResult::OpenLocation(
+                        content.trim().to_owned(),
+                    ));
+                }
+                Ok(TextPreviewLoadResult::TrySpreadsheet(
+                    Arc::new(content),
+                    title,
+                ))
+            });
+        Self { ticket, receiver }
+    }
+
+    fn from_file(path: PathBuf, config: AppConfig, allow_map: bool, require_text: bool) -> Self {
         let (ticket, receiver) =
             BackgroundJobs::global().submit(Duration::from_secs(30), move || {
                 if allow_map && is_trajectory_file(&path)? {
                     return Ok(TextPreviewLoadResult::OpenMap(path));
+                }
+                if require_text && !little_clip_ops::is_text_file(&path) {
+                    return Ok(TextPreviewLoadResult::UnsupportedFile);
                 }
                 let failure_path = path.display().to_string();
                 TextPreviewState::from_file(&path, &config)

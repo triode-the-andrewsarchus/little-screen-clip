@@ -148,12 +148,14 @@ impl eframe::App for WorkbenchApp {
                     // Selected slots banner & shortcuts
                     let slot_labels: Vec<&str> = self.selected_slots.iter().map(|s| s.label()).collect();
                     let first_audio_item = self.selected_slots.iter().find_map(|s| {
-                        self.state.get(*s).and_then(|it| (!is_large_text_payload(it)).then(|| it.audio_path()).flatten().map(|p| (p, it.title.clone())))
+                        let item = self.state.get(*s)?;
+                        let path = self.palette_item(item)?.audio.clone()?;
+                        Some((path, item.title.clone()))
                     });
-                    let first_image_slot = self.selected_slots.iter().copied().find(|slot| {
-                        self.state
-                            .get(*slot)
-                            .is_some_and(is_image_preview_action_item)
+                    let first_image_item = self.selected_slots.iter().find_map(|slot| {
+                        let item = self.state.get(*slot)?;
+                        let discovery = self.palette_item(item)?;
+                        discovery.image.then(|| (*slot, discovery.image_path.clone()))
                     });
 
                     let mut open_diff_requested = false;
@@ -180,11 +182,11 @@ impl eframe::App for WorkbenchApp {
                                 &self.ui_palette,
                             );
                             if ui.add(audio_btn).clicked() {
-                                self.replace_viewer(Some(ViewerSession::Audio(Box::new(AudioPreviewState::new(path, title).with_editor(self.config.audio.editor.clone())))));
+                                self.open_clipboard_audio(path, title);
                             }
                         }
 
-                        if let Some(slot) = first_image_slot {
+                        if let Some((slot, path)) = first_image_item {
                             ui.add_space(crate::ui_ext::SPACE_SM);
                             let img_btn = contextual_palette_action_button(
                                 Some(Icon::Image),
@@ -193,7 +195,7 @@ impl eframe::App for WorkbenchApp {
                             );
                             if ui.add(img_btn).clicked() {
                                 let item = self.state.get(slot).unwrap().clone();
-                                self.start_image_item_load(&item);
+                                self.start_image_item_load(&item, path);
                             }
                         }
 
@@ -209,46 +211,27 @@ impl eframe::App for WorkbenchApp {
                             }
                         }
 
-                    let first_pdf_item = self.selected_slots.iter().find_map(|s| {
-                            self.state
-                                .get(*s)
-                                .filter(|item| is_pdf_clip_item(item))
-                                .and_then(bounded_item_file_path)
+                        let selected_files = self.selected_slots.iter().filter_map(|slot| {
+                            let item = self.state.get(*slot)?;
+                            Some((item, self.palette_item(item)?.file.as_ref()?))
                         });
-                    let first_office_doc_item = self.selected_slots.iter().find_map(|s| {
-                            self.state
-                                .get(*s)
-                                .filter(|item| is_office_document_clip_item(item))
-                                .and_then(bounded_item_file_path)
-                        });
+                        let first_pdf_item = selected_files.clone()
+                            .find(|(item, path)| is_pdf_clip_item(item, Some(path)))
+                            .map(|(_, path)| path.clone());
+                        let first_office_doc_item = selected_files.clone()
+                            .find(|(item, path)| is_office_document_clip_item(item, Some(path)))
+                            .map(|(_, path)| path.clone());
                         let first_spreadsheet_slot = self
                             .inspector_text_preview_cache
                             .as_ref()
                             .and_then(|cache| cache.spreadsheet_slot);
-                        let first_midi_item = self.selected_slots.iter().find_map(|s| {
-                            let it = self.state.get(*s)?;
-                            if is_large_text_payload(it) {
-                                return None;
-                            }
-                            if let Some(p) = bounded_item_file_path(it).filter(|p| {
-                                p.extension().and_then(|e| e.to_str()).map(|ext| ext.eq_ignore_ascii_case("mid") || ext.eq_ignore_ascii_case("midi")).unwrap_or(false)
-                            }) {
-                                Some(p)
-                            } else if let Some(txt) = it.to_clipboard_text() {
-                                let p = std::path::Path::new(txt.trim());
-                                if p.extension().and_then(|e| e.to_str()).map(|ext| ext.eq_ignore_ascii_case("mid") || ext.eq_ignore_ascii_case("midi")).unwrap_or(false) && p.is_file() {
-                                    Some(p.to_path_buf())
-                                } else {
-                                    None
-                                }
-                            } else {
-                                None
-                            }
+                        let first_midi_item = self.selected_slots.iter().find_map(|slot| {
+                            self.palette_item(self.state.get(*slot)?)?.midi.clone()
                         });
-                        let first_3d_model_item = self.selected_slots.iter().find_map(|slot| {
-                            bounded_item_file_path(self.state.get(*slot)?)
-                                .filter(|path| is_3d_model_file(path) || little_clip_scene::is_splat_file(path))
-                        });
+                        let first_3d_model_item = selected_files
+                            .map(|(_, path)| path)
+                            .find(|path| is_3d_model_file(path) || little_clip_scene::is_splat_file(path))
+                            .cloned();
 
                         if let Some(pdf_path) = first_pdf_item {
                             ui.add_space(crate::ui_ext::SPACE_SM);
@@ -336,7 +319,7 @@ impl eframe::App for WorkbenchApp {
                         // Smart text previews: Unit conversions, Network (IP/MAC), and Timestamps
                         self.render_text_smart_preview_actions(ui);
 
-                        if let Some((slot, file_p, is_md)) = text_preview_action.clone() {
+                        if self.palette_ops_job.is_none() && let Some((slot, file_p, is_md)) = text_preview_action {
                             ui.add_space(crate::ui_ext::SPACE_SM);
                             let (label, txt_icon) = if is_md {
                                 ("Preview Markdown", Icon::Book)

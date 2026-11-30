@@ -190,13 +190,15 @@ fn mirror_context_preview_routes_pdf_image_payload_to_pdf_editor() {
         handler_tag: "PDF (DOCUMENT)".to_owned(),
     };
     assert!(item.is_image(), "PDF slot previews are image-backed");
+    let mut app = test_workbench_app(None, VecDeque::new());
+    Arc::make_mut(&mut app.state).push_left(item);
+    ready_palette_actions(&mut app);
+    let item = app.state.get(SlotId::LeftHand).unwrap();
     assert!(
-        !is_image_preview_action_item(&item),
+        !app.palette_item(item).unwrap().image,
         "PDF MIME should use the PDF editor even when its backing path has no .pdf extension"
     );
 
-    let mut app = test_workbench_app(None, VecDeque::new());
-    Arc::make_mut(&mut app.state).push_left(item);
     app.handle_mirror_action(Some(MirrorAction::Context(SlotId::LeftHand)));
 
     assert!(matches!(app.viewer, Some(ViewerSession::Pdf(_))));

@@ -25,12 +25,12 @@ impl WorkbenchApp {
         true
     }
 
-    pub(crate) fn start_image_item_load(&mut self, item: &ClipItem) {
+    pub(crate) fn start_image_item_load(&mut self, item: &ClipItem, image_path: Option<PathBuf>) {
         let key = ImageSessionKey::ClipboardItem(item.id);
         if self.restore_image_session(&key) {
             return;
         }
-        let source = ImageLoadSource::from_item(item);
+        let source = ImageLoadSource::from_item(item, image_path);
         match source {
             Ok(source) => self.start_image_load_with_key(source, Some(key)),
             Err(error) => {
@@ -38,6 +38,13 @@ impl WorkbenchApp {
                 self.active_image_key = None;
                 self.set_status_message(format!("Image preview failed: {error}"));
             }
+        }
+    }
+
+    pub(super) fn start_clipboard_image_file(&mut self, id: uuid::Uuid, path: PathBuf) {
+        let key = ImageSessionKey::ClipboardItem(id);
+        if !self.restore_image_session(&key) {
+            self.start_image_load_with_key(ImageLoadSource::File(path), Some(key));
         }
     }
 

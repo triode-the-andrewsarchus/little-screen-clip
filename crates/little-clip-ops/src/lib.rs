@@ -1033,11 +1033,8 @@ fn op_diff(hand: &ClipItem, slot: &ClipItem) -> Result<ClipItem, OpError> {
 /// Determines whether a given filesystem path contains readable text (valid UTF-8, non-binary, no null bytes in sample).
 pub fn is_text_file<P: AsRef<std::path::Path>>(path: P) -> bool {
     let p = path.as_ref();
-    if !p.is_file() {
-        return false;
-    }
     use std::io::Read;
-    let Ok(mut file) = std::fs::File::open(p) else {
+    let Ok(mut file) = little_clip_core::kernel_interface::open_content(p, true) else {
         return false;
     };
     let mut buffer = [0u8; 8192];
@@ -1072,7 +1069,7 @@ pub fn read_text_file_preview<P: AsRef<std::path::Path>>(
         return None;
     }
     use std::io::Read;
-    let mut file = std::fs::File::open(p).ok()?;
+    let mut file = little_clip_core::kernel_interface::open_content(p, true).ok()?;
     let mut buffer = vec![0u8; max_bytes];
     let n = file.read(&mut buffer).ok()?;
     buffer.truncate(n);
