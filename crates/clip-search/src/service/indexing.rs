@@ -288,9 +288,11 @@ impl Worker {
             }
             if entry.directory
                 && !inventory.recursive
-                && self
-                    .database()?
-                    .known_directory(inventory.id, &entry.path)?
+                && self.database()?.observe_known_directory(
+                    inventory.id,
+                    inventory.generation,
+                    &entry.path,
+                )?
             {
                 continue;
             }

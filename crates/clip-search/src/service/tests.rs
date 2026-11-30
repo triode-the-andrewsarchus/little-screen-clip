@@ -488,6 +488,60 @@ fn inventory_application_yields_without_completing_or_retiring_partial_coverage(
 }
 
 #[test]
+fn delta_inventory_visits_new_children_and_checks_absence_only_for_missing_children() {
+    let (mut fixture, mut worker, mut inventory) = inventory_fixture(0);
+    let existing = inventory.path.join("existing");
+    let newer = inventory.path.join("observed-by-newer-inventory");
+    let missing = inventory.path.join("missing");
+    let new = inventory.path.join("new");
+    for path in [&existing, &newer, &new] {
+        std::fs::create_dir(path).unwrap();
+    }
+    for path in [&existing, &missing] {
+        fixture
+            .store
+            .directory_complete(inventory.id, inventory.generation, path)
+            .unwrap();
+    }
+    inventory.recursive = false;
+    inventory.generation = fixture.store.begin_delta(inventory.id).unwrap();
+    let newer_generation = fixture.store.begin_delta(inventory.id).unwrap();
+    fixture
+        .store
+        .directory_complete(inventory.id, newer_generation, &newer)
+        .unwrap();
+    inventory.entries = filesystem::read_directory(&inventory.path, &AtomicBool::new(false))
+        .unwrap()
+        .entries
+        .into();
+    worker.store = Some(fixture.store);
+    while !inventory.entries.is_empty() {
+        worker.observe_inventory(&mut inventory).unwrap();
+    }
+    let absence_checks = worker
+        .database()
+        .unwrap()
+        .unseen_children(inventory.id, inventory.generation, &inventory.path)
+        .unwrap();
+    assert!(!absence_checks.contains(&existing));
+    assert!(!absence_checks.contains(&newer));
+    assert!(absence_checks.contains(&missing));
+    let scheduled: Vec<_> = worker
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            Work::Directory {
+                path,
+                recursive: true,
+                ..
+            } => Some(path),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scheduled, [&new]);
+}
+
+#[test]
 fn events_abandon_buffered_inventory_and_restart_with_a_new_generation() {
     for whole_root in [false, true] {
         let (fixture, mut worker, inventory) = inventory_fixture(100);
