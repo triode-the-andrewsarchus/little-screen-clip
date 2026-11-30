@@ -176,6 +176,42 @@ impl Drop for Headless {
 }
 
 #[test]
+#[ignore = "requires surfaceless EGL OpenGL 3.3"]
+fn map_callback_cleans_gl_state_on_success_and_error() {
+    let context = Headless::new();
+    let gl = context.gl();
+    // SAFETY: Headless owns and makes this private context current on this
+    // thread. Resources, draws and cleanup use it until teardown below.
+    unsafe {
+        let resources = Resources::new(&gl).unwrap();
+        for outcome in [Ok(()), Err("draw error")] {
+            let finished = with_map_gl_cleanup(&gl, || {
+                gl.enable(glow::DEPTH_TEST);
+                gl.depth_mask(false);
+                gl.active_texture(glow::TEXTURE7);
+                gl.bind_vertex_array(Some(resources.vao));
+                gl.use_program(Some(resources.program));
+                outcome
+            });
+            assert_eq!(finished, outcome);
+            assert!(!gl.is_enabled(glow::DEPTH_TEST));
+            assert!(gl.get_parameter_bool(glow::DEPTH_WRITEMASK));
+            assert_eq!(
+                gl.get_parameter_i32(glow::ACTIVE_TEXTURE),
+                glow::TEXTURE0 as i32
+            );
+            assert_eq!(gl.get_parameter_i32(glow::VERTEX_ARRAY_BINDING), 0);
+            assert_eq!(gl.get_parameter_i32(glow::CURRENT_PROGRAM), 0);
+        }
+        Renderer {
+            resources: Some(resources),
+            ..Default::default()
+        }
+        .destroy(&gl);
+    }
+}
+
+#[test]
 #[ignore = "requires surfaceless EGL OpenGL 3.3; run explicitly on hardware or Mesa llvmpipe"]
 fn native_renderer_reuses_tiles_on_camera_changes_and_retires_resources() {
     let context = Headless::new();

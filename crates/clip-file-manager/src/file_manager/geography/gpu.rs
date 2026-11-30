@@ -237,30 +237,52 @@ pub(super) fn paint_space(
         rect,
         None,
         move |renderer, gl, info| {
-            // SAFETY: schedule_paint verified the current GL context.
+            // SAFETY: egui supplies its current GL context in the callback,
+            // and schedule_paint checked that it owns these renderer objects.
+            // The synchronous draws below don't change the current context.
             unsafe {
-                if let Some(assets) = &frame.assets {
-                    renderer.sky.prepare(gl, assets);
-                }
-                let stars = frame.assets.as_ref().and(renderer.sky.stars());
-                renderer.world.backdrop(gl, info, &frame, stars)?;
-                if frame.constellations
-                    && let Some(assets) = &frame.assets
-                {
-                    renderer.sky.paint_figures(
-                        gl,
-                        assets,
-                        frame.inertial_axes(),
-                        frame.fov,
-                        frame.brightness.max(0.30),
-                    );
-                    gl.bind_vertex_array(None);
-                    gl.use_program(None);
-                }
+                with_map_gl_cleanup(gl, || {
+                    if let Some(assets) = &frame.assets {
+                        renderer.sky.prepare(gl, assets);
+                    }
+                    let stars = frame.assets.as_ref().and(renderer.sky.stars());
+                    renderer.world.backdrop(gl, info, &frame, stars)?;
+                    if frame.constellations
+                        && let Some(assets) = &frame.assets
+                    {
+                        renderer.sky.paint_figures(
+                            gl,
+                            assets,
+                            frame.inertial_axes(),
+                            frame.fov,
+                            frame.brightness.max(0.30),
+                        );
+                    }
+                    Ok(false)
+                })
             }
-            Ok(false)
         },
     )
+}
+
+/// Resets GL state left by a map draw before egui resumes painting.
+///
+/// # Safety
+/// The caller must keep the context for `gl` current on this thread during
+/// the draw and until this function returns. The draw must leave that same
+/// context current on every return path.
+unsafe fn with_map_gl_cleanup<T>(gl: &glow::Context, draw: impl FnOnce() -> T) -> T {
+    let result = draw();
+    // SAFETY: the caller's current-context guarantee covers this cleanup after
+    // draw returns. These operations reset state without using object IDs.
+    unsafe {
+        gl.disable(glow::DEPTH_TEST);
+        gl.depth_mask(true);
+        gl.bind_vertex_array(None);
+        gl.use_program(None);
+        gl.active_texture(glow::TEXTURE0);
+    }
+    result
 }
 
 fn schedule_paint(
@@ -344,7 +366,24 @@ struct TextureTile {
 }
 
 impl Renderer {
+    /// # Safety
+    /// The caller must keep this renderer's owning GL context current for the
+    /// draw and the cleanup that follows.
     unsafe fn paint(
+        &mut self,
+        gl: &glow::Context,
+        info: &egui::PaintCallbackInfo,
+        frame: &Frame,
+    ) -> Result<bool, String> {
+        // SAFETY: the caller supplies the renderer's current context. The
+        // synchronous paint_frame uses it without switching or releasing it.
+        unsafe { with_map_gl_cleanup(gl, || self.paint_frame(gl, info, frame)) }
+    }
+
+    /// # Safety
+    /// The caller retains this renderer's owning current GL context until the
+    /// frame draw completes. Call through paint to reset state on return.
+    unsafe fn paint_frame(
         &mut self,
         gl: &glow::Context,
         info: &egui::PaintCallbackInfo,
@@ -385,9 +424,6 @@ impl Renderer {
             } else {
                 self.paint_map_layers(gl, frame, info.viewport.size().into())?
             };
-            gl.disable(glow::DEPTH_TEST);
-            gl.bind_vertex_array(None);
-            gl.active_texture(glow::TEXTURE0);
         }
         let (source, tiles) = frame.surface_source();
         let terrain_pending = frame.terrain.as_ref().is_some_and(|surface| {
