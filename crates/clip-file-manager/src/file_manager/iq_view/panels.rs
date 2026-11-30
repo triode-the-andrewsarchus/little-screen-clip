@@ -4,9 +4,7 @@ use super::{
     waterfall,
 };
 use crate::file_manager::preview_copy;
-use egui::{
-    Align2, Color32, FontId, PointerButton, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2,
-};
+use egui::{Align2, Color32, FontId, PointerButton, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use little_clip_core::engineering::{
     iq::{DBFS_FLOOR, Spectrum},
     waveforms::{display_axis_value, display_value},
@@ -310,8 +308,8 @@ impl Viewer {
             if let Some(position) = response
                 .hover_pos()
                 .filter(|position| image.contains(*position))
+                && let Some(point) = waterfall::point(&frame.data, image, position)
             {
-                let point = waterfall::point(&frame.data, image, position);
                 let cursor =
                     plot::sample_fraction(&self.view, waterfall::time_fraction(rect, position));
                 let clipped = paint.with_clip_rect(rect);
@@ -398,6 +396,10 @@ impl Viewer {
 
     fn waterfall_input(&mut self, ui: &Ui, rect: Rect, response: &Response) {
         let span = self.view.clone();
+        let count = self.count();
+        if count == 0 || span.is_empty() || !rect.is_positive() {
+            return;
+        }
         let modified = ui.input(|input| input.modifiers.command || input.modifiers.alt);
         let (_, range) =
             preview_copy::drag_range_by(ui, response, response.id, modified, |point| {
@@ -412,16 +414,15 @@ impl Viewer {
             && let Some(point) = response.interact_pointer_pos()
         {
             let cursor = plot::sample_fraction(&span, waterfall::time_fraction(rect, point));
-            self.cursor = Some(cursor.min(self.count() - 1));
-            self.frequency = Some(x_fraction(rect, point));
+            self.cursor = Some(cursor.min(count - 1));
+            self.frequency = Some(plot::x_fraction(rect, point.x));
             self.peak_view_before = None;
             self.selection = None;
             self.delay(ui);
         }
-        let count = self.count();
         if response.dragged_by(PointerButton::Middle) {
             let delta = ui.input(|input| input.pointer.delta().y);
-            let width = span.end - span.start;
+            let width = (span.end - span.start).min(count);
             let shift = (-f64::from(delta / rect.height()) * width as f64).round() as i64;
             let start = span.start.saturating_add_signed(shift).min(count - width);
             self.view = start..start + width;
@@ -472,15 +473,21 @@ impl Viewer {
             return;
         };
         let frame = &measurement.frame;
-        let density = self.show_density && frame.noise_bandwidth_hz.is_some();
+        let density = self.show_density && plot::density_offset(frame).is_some();
         let bins = &frame.bins_dbfs;
-        let marker = self.frequency.or_else(|| {
-            measurement.coverage.as_ref()?;
-            Some(plot::bin_fraction(measurement.strongest?, bins.len()))
+        let marker = self
+            .frequency
+            .filter(|fraction| fraction.is_finite())
+            .or_else(|| {
+                measurement.coverage.as_ref()?;
+                Some(plot::bin_fraction(
+                    spectrum_bin(measurement, None)?,
+                    bins.len(),
+                ))
+            });
+        let pointed = response.hover_pos().and_then(|position| {
+            plot::displayed_bin(rect, bins, plot::x_fraction(rect, position.x))
         });
-        let pointed = response
-            .hover_pos()
-            .and_then(|position| plot::displayed_bin(rect, bins, x_fraction(rect, position)));
         plot::spectrum(
             &paint,
             rect,
@@ -493,7 +500,7 @@ impl Viewer {
         let clicked = response
             .interact_pointer_pos()
             .filter(|_| response.clicked())
-            .and_then(|point| plot::displayed_bin(rect, bins, x_fraction(rect, point)));
+            .and_then(|point| plot::displayed_bin(rect, bins, plot::x_fraction(rect, point.x)));
         if let Some(bin) = clicked {
             let fraction = plot::bin_fraction(bin, bins.len());
             // With a source already open, selecting another bin follows it
@@ -528,7 +535,7 @@ impl Viewer {
             (true, false) => "Marked",
             (false, false) => "Strongest",
         };
-        let density = self.show_density && frame.noise_bandwidth_hz.is_some();
+        let density = self.show_density && plot::density_offset(frame).is_some();
         if at_floor {
             ui.strong(format!(
                 "{prefix} · {}",
@@ -624,16 +631,15 @@ fn spectrum_level(frame: &Spectrum, bin: usize, density: bool) -> String {
 }
 
 fn spectrum_bin(measurement: &Measurement, marker: Option<f32>) -> Option<usize> {
-    match marker {
-        Some(fraction) => {
-            let bins = &measurement.frame.bins_dbfs;
-            let bin = plot::bin_at_fraction(fraction, bins.len());
-            bins.get(bin)
-                .is_some_and(|value| value.is_finite())
-                .then_some(bin)
-        }
-        None => measurement.strongest,
-    }
+    let bins = &measurement.frame.bins_dbfs;
+    let bin = match marker {
+        Some(fraction) if fraction.is_finite() => plot::bin_at_fraction(fraction, bins.len()),
+        Some(_) => return None,
+        None => measurement.strongest?,
+    };
+    bins.get(bin)
+        .is_some_and(|value| value.is_finite())
+        .then_some(bin)
 }
 
 fn peak_source(measurement: &Measurement, marker: Option<f32>) -> Option<(usize, &Range<u64>)> {
@@ -687,7 +693,10 @@ fn show_measurement(ui: &mut Ui, measurement: &Measurement, show_density: bool) 
                 "{description} · {} FFTs · {}/{} samples",
                 coverage.windows.len(),
                 coverage.observed_samples,
-                coverage.selection.end - coverage.selection.start,
+                coverage
+                    .selection
+                    .end
+                    .saturating_sub(coverage.selection.start),
             ),
         )
         .on_hover_text(format!(
@@ -703,7 +712,7 @@ fn show_measurement(ui: &mut Ui, measurement: &Measurement, show_density: bool) 
             ),
         );
     }
-    let unit = if show_density && frame.noise_bandwidth_hz.is_some() {
+    let unit = if show_density && plot::density_offset(frame).is_some() {
         "dBFS/Hz"
     } else {
         "dBFS"
@@ -711,17 +720,22 @@ fn show_measurement(ui: &mut Ui, measurement: &Measurement, show_density: bool) 
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("{} · {unit}", plot::frequency_axis(frame, true)));
         if let Some(center) = frame.center_hz {
-            let center = frame.sample_rate_hz.map_or_else(
-                || display_value(center, "Hz"),
-                |rate| display_axis_value(center, rate / frame.bins_dbfs.len() as f64, "Hz"),
-            );
+            let center = frame
+                .sample_rate_hz
+                .filter(|rate| rate.is_finite() && *rate > 0.0)
+                .map_or_else(
+                    || display_value(center, "Hz"),
+                    |rate| {
+                        display_axis_value(center, rate / frame.bins_dbfs.len().max(1) as f64, "Hz")
+                    },
+                );
             ui.weak(format!("Center {center}"));
         } else if frame.crosses_tuning {
             ui.weak("Spans a retune");
         }
     });
     let has_invalid_samples = measurement.coverage.as_ref().map_or_else(
-        || frame.finite_samples < frame.samples.end - frame.samples.start,
+        || frame.finite_samples < frame.samples.end.saturating_sub(frame.samples.start),
         |coverage| coverage.has_invalid_samples,
     );
     if has_invalid_samples {
@@ -730,6 +744,9 @@ fn show_measurement(ui: &mut Ui, measurement: &Measurement, show_density: bool) 
 }
 
 fn sample_span(samples: &Range<u64>, rate: Option<f64>) -> String {
+    if samples.is_empty() {
+        return "No samples".into();
+    }
     let start = samples.start;
     let last = samples.end - 1;
     match rate {
@@ -739,6 +756,37 @@ fn sample_span(samples: &Range<u64>, rate: Option<f64>) -> String {
             plot::sample_label(last, Some(rate)),
         ),
         None => format!("Samples {start}–{last}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_measurements_have_neither_a_sample_label_nor_a_peak_bin() {
+        let mut measurement = Measurement {
+            frame: Spectrum {
+                samples: 0..0,
+                sample_rate_hz: Some(0.0),
+                center_hz: None,
+                crosses_tuning: false,
+                finite_samples: 0,
+                noise_bandwidth_hz: Some(0.0),
+                bins_dbfs: Vec::new(),
+            },
+            coverage: None,
+            strongest: Some(0),
+        };
+        assert_eq!(
+            sample_span(&measurement.frame.samples, Some(0.0)),
+            "No samples"
+        );
+        assert_eq!(spectrum_bin(&measurement, Some(1.0)), None);
+        assert_eq!(spectrum_bin(&measurement, None), None);
+        measurement.frame.bins_dbfs = vec![f32::NAN, -45.0];
+        assert_eq!(spectrum_bin(&measurement, None), None);
+        assert_eq!(spectrum_bin(&measurement, Some(1.0)), Some(1));
     }
 }
 
@@ -783,10 +831,6 @@ fn zoom_at(span: &Range<u64>, fraction: f32, zoom: f32, count: u64) -> Range<u64
         .saturating_sub((width as f64 * f64::from(fraction)) as u64)
         .min(count - width);
     left..left + width
-}
-
-fn x_fraction(rect: Rect, position: Pos2) -> f32 {
-    ((position.x - rect.left()) / rect.width()).clamp(0.0, 1.0)
 }
 
 fn paint_selection(

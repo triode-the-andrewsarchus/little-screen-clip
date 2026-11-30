@@ -91,17 +91,19 @@ pub(super) fn strip_pixels(data: &Waterfall) -> ImageThumbnail {
     }
 }
 
-pub(super) fn point(frame: &Waterfall, rect: Rect, position: Pos2) -> Point<'_> {
+pub(super) fn point(frame: &Waterfall, rect: Rect, position: Pos2) -> Option<Point<'_>> {
     let time = time_fraction(rect, position);
-    let row = ((time * frame.rows.len() as f32) as usize).min(frame.rows.len() - 1);
+    let last = frame.rows.len().checked_sub(1)?;
+    let row = ((time * frame.rows.len() as f32) as usize).min(last);
     let spectrum = &frame.rows[row];
-    let frequency_fraction = ((position.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+    let frequency_fraction = super::plot::x_fraction(rect, position.x);
     let bin = super::plot::bin_at_fraction(frequency_fraction, spectrum.bins_dbfs.len());
-    Point { spectrum, bin }
+    spectrum.bins_dbfs.get(bin)?;
+    Some(Point { spectrum, bin })
 }
 
 pub(super) fn time_fraction(rect: Rect, position: Pos2) -> f32 {
-    ((position.y - rect.top()) / rect.height()).clamp(0.0, 1.0)
+    ((position.y - rect.top()) / rect.height().max(f32::EPSILON)).clamp(0.0, 1.0)
 }
 
 fn contrast(data: &Waterfall) -> (f32, f32) {
@@ -178,7 +180,7 @@ mod tests {
         let rect = Rect::from_min_size(pos2(20.0, 30.0), vec2(300.0, 200.0));
         assert_eq!(image_rect(&image.data, rect, &(0..16)), rect);
         for (position, time_row, bin) in [(pos2(70.0, 80.0), 0, 0), (pos2(270.0, 180.0), 1, 2)] {
-            let point = point(&image.data, rect, position);
+            let point = point(&image.data, rect, position).unwrap();
             assert_eq!(point.spectrum.samples.start, time_row as u64 * 8);
             assert_eq!(point.bin, bin);
             assert_eq!(
@@ -246,7 +248,7 @@ mod tests {
         for center in [2048, 2304, 2560] {
             let position = pos2(100.0, center as f32);
             let time = super::super::plot::sample_fraction(&span, time_fraction(rect, position));
-            let window = &point(&frame, image, position).spectrum.samples;
+            let window = &point(&frame, image, position).unwrap().spectrum.samples;
             assert_eq!(time, 9_000 + center);
             assert_eq!(time, window.start + 2048);
         }
