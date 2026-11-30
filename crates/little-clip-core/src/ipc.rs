@@ -7,6 +7,9 @@ use crate::item::{ClipItem, ClipPayload, PayloadKind};
 use crate::slot::{HandSide, SlotId, SlotManager};
 use serde::{Deserialize, Serialize};
 
+/// Maximum serialized request size, including the terminating newline.
+pub const MAX_IPC_REQUEST_BYTES: usize = 1024 * 1024;
+
 /// Returns the desktop IPC socket in the user's runtime directory, with a `/tmp` fallback.
 pub fn socket_path() -> std::path::PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR").map_or_else(

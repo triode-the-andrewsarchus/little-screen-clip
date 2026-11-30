@@ -5,7 +5,7 @@
 
 use little_clip_core::{
     ClipItem, HandSide, SlotId, SlotManager, copy_bytes_to_system_clipboard, file_uri_list,
-    ipc::{IpcRequest, IpcResponse},
+    ipc::{IpcRequest, IpcResponse, MAX_IPC_REQUEST_BYTES},
     rolling_audio::RollingAudioBuffer,
 };
 use little_clip_driver::TrofeoDriver;
@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{RwLock, watch};
 use tracing::{error, info, warn};
@@ -26,7 +27,7 @@ mod pipeline;
 mod rolling_capture;
 mod rolling_snapshots;
 
-const MAX_IPC_REQUEST_BYTES: usize = 1024 * 1024;
+const IPC_IO_TIMEOUT: Duration = Duration::from_secs(30);
 
 async fn read_bounded_ipc_line<R>(
     reader: &mut R,
@@ -60,6 +61,18 @@ where
             return Ok(Some(request.len()));
         }
     }
+}
+
+async fn write_ipc_response(
+    writer: &mut OwnedWriteHalf,
+    response: &IpcResponse,
+) -> std::io::Result<()> {
+    let mut bytes = serde_json::to_vec(response)?;
+    bytes.push(b'\n');
+    info!("Sending {} bytes of IPC response", bytes.len());
+    tokio::time::timeout(IPC_IO_TIMEOUT, writer.write_all(&bytes))
+        .await
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::TimedOut, error))?
 }
 
 /// Independent reasons to blank the display; clearing one never clears another.
@@ -667,19 +680,28 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
     let mut request_bytes = Vec::new();
 
     loop {
-        match read_bounded_ipc_line(&mut reader, &mut request_bytes).await {
-            Ok(Some(_)) => {}
-            Ok(None) => break,
-            Err(e) => {
+        match tokio::time::timeout(
+            IPC_IO_TIMEOUT,
+            read_bounded_ipc_line(&mut reader, &mut request_bytes),
+        )
+        .await
+        {
+            Ok(Ok(Some(_))) => {}
+            Ok(Ok(None)) => break,
+            Ok(Err(e)) => {
                 if e.kind() == std::io::ErrorKind::InvalidData {
                     let response = IpcResponse::Error {
-                        error: format!("IPC request exceeds {} byte limit", MAX_IPC_REQUEST_BYTES),
+                        error: format!(
+                            "IPC request exceeds the {MAX_IPC_REQUEST_BYTES}-byte limit"
+                        ),
                     };
-                    if let Ok(json) = serde_json::to_string(&response) {
-                        let _ = writer.write_all(format!("{json}\n").as_bytes()).await;
-                    }
+                    let _ = write_ipc_response(&mut writer, &response).await;
                 }
                 warn!("Failed to read IPC request: {e}");
+                break;
+            }
+            Err(_) => {
+                warn!("Timed out reading IPC request");
                 break;
             }
         }
@@ -1084,11 +1106,9 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
             },
         };
 
-        if let Ok(json_str) = serde_json::to_string(&resp) {
-            info!("Sending {} bytes of response JSON...", json_str.len());
-            let _ = writer.write_all(json_str.as_bytes()).await;
-            let _ = writer.write_all(b"\n").await;
-            let _ = writer.flush().await;
+        if let Err(error) = write_ipc_response(&mut writer, &resp).await {
+            warn!(%error, "Failed to write IPC response");
+            break;
         }
     }
 }
@@ -2588,5 +2608,23 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
             .await
             .expect_err("oversized requests must be rejected");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ipc_handler_closes_a_stalled_partial_request() {
+        use tokio::io::AsyncReadExt;
+
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client.write_all(b"{\"PushText\":").await.unwrap();
+        let handler = tokio::spawn(handle_client(server, test_context(SlotManager::default())));
+        tokio::task::yield_now().await;
+
+        assert_eq!(
+            client.try_read(&mut [0]).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        tokio::time::advance(IPC_IO_TIMEOUT).await;
+        assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+        handler.await.unwrap();
     }
 }

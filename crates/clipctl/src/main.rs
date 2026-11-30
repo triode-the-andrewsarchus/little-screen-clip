@@ -7,12 +7,18 @@ mod copy;
 
 use clap::{Parser, Subcommand};
 use colored::*;
-use little_clip_core::ipc::{IpcRequest, IpcResponse};
+use little_clip_core::ipc::{IpcRequest, IpcResponse, MAX_IPC_REQUEST_BYTES};
 use little_clip_core::{
     HandSide, SlotId, copy_bytes_to_system_clipboard, copy_text_to_system_clipboard,
 };
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+
+const IPC_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const IPC_OPERATION_TIMEOUT: Duration = Duration::from_secs(600);
+const MAX_IPC_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Top-level CLI arguments parser for `clipctl`.
 #[derive(Parser)]
@@ -119,23 +125,49 @@ enum AutoActionCommand {
     },
 }
 
-/// Sends a JSON-serialized IPC request over Unix domain socket and reads the daemon's response.
+/// Sends a bounded JSON request and waits for the daemon's response.
 async fn send_ipc_req(
-    writer: &mut tokio::net::unix::OwnedWriteHalf,
-    lines: &mut tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
+    writer: &mut OwnedWriteHalf,
+    reader: &mut BufReader<OwnedReadHalf>,
     request: &IpcRequest,
 ) -> Result<IpcResponse, Box<dyn std::error::Error>> {
-    let req_json = serde_json::to_string(request)?;
-    writer.write_all(req_json.as_bytes()).await?;
-    writer.write_all(b"\n").await?;
-    writer.flush().await?;
-
-    if let Some(line) = lines.next_line().await? {
-        let resp: IpcResponse = serde_json::from_str(&line)?;
-        Ok(resp)
-    } else {
-        Err("Daemon closed connection without responding".into())
+    let mut bytes = serde_json::to_vec(request)?;
+    if bytes.len() >= MAX_IPC_REQUEST_BYTES {
+        return Err(format!("IPC request exceeds the {MAX_IPC_REQUEST_BYTES}-byte limit").into());
     }
+    bytes.push(b'\n');
+    tokio::time::timeout(IPC_IO_TIMEOUT, writer.write_all(&bytes))
+        .await
+        .map_err(|_| "Timed out sending IPC request")??;
+
+    let response_timeout = match request {
+        IpcRequest::ExecuteOp { .. }
+        | IpcRequest::ExecuteRecipe { .. }
+        | IpcRequest::ExecuteRecipeWithPrompt { .. }
+        | IpcRequest::ExecuteLastAction { .. } => IPC_OPERATION_TIMEOUT,
+        _ => IPC_IO_TIMEOUT,
+    };
+    tokio::time::timeout(
+        response_timeout,
+        read_ipc_response(reader, MAX_IPC_RESPONSE_BYTES),
+    )
+    .await
+    .map_err(|_| "Timed out waiting for the daemon. The request may still complete.")?
+}
+
+async fn read_ipc_response(
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    limit: u64,
+) -> Result<IpcResponse, Box<dyn std::error::Error>> {
+    let mut bytes = Vec::new();
+    let count = reader.take(limit + 1).read_until(b'\n', &mut bytes).await?;
+    if count as u64 > limit {
+        return Err(format!("Daemon response exceeds the {limit}-byte limit").into());
+    }
+    if count == 0 {
+        return Err("Daemon closed connection without responding".into());
+    }
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
 async fn copy_item_to_os_clipboard(
@@ -168,7 +200,10 @@ async fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let sock_path = get_socket_path();
 
-    let stream = match UnixStream::connect(&sock_path).await {
+    let stream = match tokio::time::timeout(IPC_IO_TIMEOUT, UnixStream::connect(&sock_path))
+        .await
+        .map_err(|_| "Timed out connecting to daemon")?
+    {
         Ok(s) => s,
         Err(e) => {
             eprintln!(
@@ -183,7 +218,7 @@ async fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let (reader, mut writer) = stream.into_split();
-    let mut lines = BufReader::new(reader).lines();
+    let mut reader = BufReader::new(reader);
 
     let request = match cli.command {
         Commands::Copy { hand, no_restore } => {
@@ -193,7 +228,7 @@ async fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
                 HandSide::Right
             };
 
-            copy::copy_to_hand(&mut writer, &mut lines, hand_side, !no_restore).await?;
+            copy::copy_to_hand(&mut writer, &mut reader, hand_side, !no_restore).await?;
             return Ok(());
         }
         Commands::Paste { hand } => {
@@ -204,7 +239,7 @@ async fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
             };
 
             let get_req = IpcRequest::GetSlotItem(slot);
-            let resp = send_ipc_req(&mut writer, &mut lines, &get_req).await?;
+            let resp = send_ipc_req(&mut writer, &mut reader, &get_req).await?;
             if let IpcResponse::SlotItem(Some(item)) = resp {
                 copy_item_to_os_clipboard(item).await?;
 
@@ -221,7 +256,7 @@ async fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                     let left_req = IpcRequest::GetSlotItem(SlotId::LeftHand);
                     if let Ok(IpcResponse::SlotItem(Some(left_item))) =
-                        send_ipc_req(&mut writer, &mut lines, &left_req).await
+                        send_ipc_req(&mut writer, &mut reader, &left_req).await
                     {
                         if let Err(error) = copy_item_to_os_clipboard(left_item).await {
                             eprintln!("Could not restore the desktop clipboard: {error}");
@@ -290,7 +325,7 @@ async fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
         Commands::RollingAudio => IpcRequest::GetRollingAudio,
     };
 
-    let resp = send_ipc_req(&mut writer, &mut lines, &request).await?;
+    let resp = send_ipc_req(&mut writer, &mut reader, &request).await?;
     match resp {
         IpcResponse::State(mgr) => {
             println!("{}", "=== LITTLE SCREEN CLIP SLOTS ===".cyan().bold());
@@ -483,10 +518,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ipc_request_rejects_oversized_escaped_text_before_writing() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let (reader, mut writer) = client.into_split();
+        // The text itself fits, but JSON escaping expands each control character.
+        let request = IpcRequest::PushText {
+            text: "\0".repeat(MAX_IPC_REQUEST_BYTES / 4),
+            hand: HandSide::Right,
+        };
+        let error = send_ipc_req(&mut writer, &mut BufReader::new(reader), &request)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("IPC request exceeds"));
+        assert_eq!(
+            server.try_read(&mut [0]).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[tokio::test]
+    async fn ipc_response_enforces_its_limit_and_preserves_following_lines() {
+        let mut reader = BufReader::new(&b"{\"LockStatus\":true}\n{\"LockStatus\":false}\n"[..]);
+        assert!(matches!(
+            read_ipc_response(&mut reader, 20).await.unwrap(),
+            IpcResponse::LockStatus(true)
+        ));
+        assert!(matches!(
+            read_ipc_response(&mut reader, 21).await.unwrap(),
+            IpcResponse::LockStatus(false)
+        ));
+        let mut reader = BufReader::new(&b"too much text"[..]);
+        let error = read_ipc_response(&mut reader, 4).await.unwrap_err();
+        assert!(error.to_string().contains("Daemon response exceeds"));
+    }
+
+    #[tokio::test]
     async fn ipc_request_reports_peer_closure_instead_of_silent_success() {
         let (client, server) = UnixStream::pair().unwrap();
         let (reader, mut writer) = client.into_split();
-        let mut lines = BufReader::new(reader).lines();
+        let mut reader = BufReader::new(reader);
         let peer = tokio::spawn(async move {
             let mut requests = BufReader::new(server).lines();
             let request = requests.next_line().await.unwrap().unwrap();
@@ -497,7 +567,7 @@ mod tests {
         });
         let error = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            send_ipc_req(&mut writer, &mut lines, &IpcRequest::GetState),
+            send_ipc_req(&mut writer, &mut reader, &IpcRequest::GetState),
         )
         .await
         .unwrap()
