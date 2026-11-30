@@ -177,6 +177,61 @@ impl Drop for Headless {
 
 #[test]
 #[ignore = "requires surfaceless EGL OpenGL 3.3"]
+fn oversized_terrain_atlas_finishes_uploading_and_admits_vector_drawing() {
+    let context = Headless::new();
+    let gl = context.gl();
+    let tiles = (0..97).map(|y| {
+        Arc::new(SourceTile {
+            id: TileId { level: 7, x: 0, y },
+            color: Vec::new(),
+            elevation: [50.0, 1.0].repeat(PADDED_EDGE * PADDED_EDGE),
+            water: Vec::new(),
+            elevation_range: Some([50.0; 2]),
+        })
+    });
+    let mut surface = Surface::new(tiles, 10.0);
+    surface.patches = (0..700)
+        .map(|i| {
+            let id = TileId {
+                level: 7,
+                x: i % 16,
+                y: i / 16,
+            };
+            (
+                id,
+                terrain::Patch {
+                    source: TileId { x: 0, ..id },
+                    region: id,
+                },
+            )
+        })
+        .collect();
+
+    // SAFETY: Headless makes this private context current on this thread.
+    // All resources and uploads belong to that context. No unpack buffer or
+    // non-default pixel skips/strides are configured.
+    unsafe {
+        let resources = Resources::new(&gl).unwrap();
+        let program = resources.terrain_vector_program;
+        let mut renderer = Renderer {
+            resources: Some(resources),
+            ..Default::default()
+        };
+        gl.use_program(Some(program));
+        let settled = (0..13).any(|_| !renderer.heights.bind(&gl, program, 1, &surface).unwrap());
+        assert!(
+            settled,
+            "The atlas must stop reporting uploads after its admitted pages are ready"
+        );
+        assert!(!renderer.heights.bind(&gl, program, 1, &surface).unwrap());
+        gl.use_program(None);
+        renderer.destroy(&gl);
+        assert_eq!(gl.get_error(), glow::NO_ERROR);
+    }
+}
+
+#[test]
+#[ignore = "requires surfaceless EGL OpenGL 3.3"]
 fn map_callback_cleans_gl_state_on_success_and_error() {
     let context = Headless::new();
     let gl = context.gl();

@@ -24,11 +24,14 @@ float wrap(float lon) { return mod(lon + 180.0, 360.0) - 180.0; }
 
 uvec4 terrain_page(uvec2 cell, int level) {
     uint key = ((uint(level) << 24u) | (cell.y << 12u) | cell.x) + 1u;
-    uint index = (key * 2654435761u) >> 23u;
-    for (int i = 0; i < 512; ++i) {
+    int width = textureSize(u_terrain_pages, 0).x;
+    uint mask = uint(width - 1);
+    uint hash = key * 2654435761u;
+    uint index = (hash ^ (hash >> 16u)) & mask;
+    for (int i = 0; i < width; ++i) {
         uvec4 entry = texelFetch(u_terrain_pages, ivec2(int(index), 0), 0);
         if (entry.x == key || entry.x == 0u) return entry;
-        index = (index + 1u) & 511u;
+        index = (index + 1u) & mask;
     }
     return uvec4(0u);
 }

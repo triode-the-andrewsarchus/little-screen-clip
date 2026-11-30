@@ -309,7 +309,50 @@ pub(super) fn grid(steps: usize, skirts: bool, vertices: &mut Vec<f32>) -> std::
 }
 
 const PAGE_COUNT: usize = 96;
-const TABLE_SIZE: usize = 512;
+const MIN_TABLE_WIDTH: usize = 512;
+const MAX_TABLE_WIDTH: usize = 8192;
+
+type PageTableEntry = [u32; 4];
+
+fn select_dem_tiles(ids: impl Iterator<Item = TileId>) -> BTreeSet<TileId> {
+    ids.take(PAGE_COUNT).collect()
+}
+
+fn page_table_width(patches: usize, limit: usize) -> usize {
+    patches
+        .saturating_mul(2)
+        .clamp(MIN_TABLE_WIDTH, limit)
+        .next_power_of_two()
+}
+
+fn page_table(
+    surface: &Surface,
+    pages: &HashMap<TileId, usize>,
+    width: usize,
+) -> Vec<PageTableEntry> {
+    let mut entries = vec![[0; 4]; width];
+    let mask = width - 1;
+    // Preserve a vacant slot at the storage limit so misses can still stop early.
+    for patch in surface.patches.values().take(mask) {
+        let tile = patch.region;
+        let key = ((u32::from(tile.level) << 24) | (tile.y << 12) | tile.x) + 1;
+        let hash = key.wrapping_mul(2_654_435_761);
+        let start = (hash ^ (hash >> 16)) as usize & mask;
+        let Some(slot) = (0..width)
+            .map(|offset| (start + offset) & mask)
+            .find(|&slot| entries[slot][0] == 0)
+        else {
+            break;
+        };
+        entries[slot] = [
+            key,
+            pages.get(&patch.source).map_or(0, |page| *page as u32 + 1),
+            u32::from(patch.source.level),
+            patch.steps(surface.zoom),
+        ];
+    }
+    entries
+}
 
 /// A bounded copy of visible DEMs, shared by vector vertices across tile boundaries.
 #[derive(Default)]
@@ -317,9 +360,15 @@ pub(super) struct HeightAtlas {
     textures: Option<[glow::Texture; 2]>,
     source: u64,
     pages: HashMap<TileId, usize>,
+    table_width: usize,
+    table_limit: usize,
 }
 
 impl HeightAtlas {
+    /// # Safety
+    /// The renderer must keep its owning GL context and the given program current.
+    /// Pixel uploads require client memory unpacking with no buffer, skips or
+    /// custom row or image strides configured.
     pub unsafe fn bind(
         &mut self,
         gl: &glow::Context,
@@ -339,12 +388,13 @@ impl HeightAtlas {
                 self.pages.clear();
                 self.source = source;
             }
-            let visible: BTreeSet<_> = surface
-                .sources
-                .values()
-                .filter(|tile| !tile.elevation.is_empty())
-                .map(|tile| tile.id)
-                .collect();
+            let visible = select_dem_tiles(
+                surface
+                    .sources
+                    .values()
+                    .filter(|tile| !tile.elevation.is_empty())
+                    .map(|tile| tile.id),
+            );
             self.pages.retain(|id, _| visible.contains(id));
             let mut used = [false; PAGE_COUNT];
             for page in self.pages.values() {
@@ -367,6 +417,9 @@ impl HeightAtlas {
                 let Some(page) = used.iter().position(|&taken| !taken) else {
                     break;
                 };
+                if tile.elevation.len() != PADDED_EDGE * PADDED_EDGE * 2 {
+                    return Err("Terrain elevation page has invalid dimensions".into());
+                }
                 let bytes = super::float_bytes(&tile.elevation);
                 gl.tex_sub_image_3d(
                     glow::TEXTURE_2D_ARRAY,
@@ -385,46 +438,81 @@ impl HeightAtlas {
                 self.pages.insert(tile.id, page);
                 updates += 1;
             }
-            let mut entries = [[0u32; 4]; TABLE_SIZE];
-            for patch in surface.patches.values() {
-                let tile = patch.region;
-                let key = ((u32::from(tile.level) << 24) | (tile.y << 12) | tile.x) + 1;
-                let mut slot = (key.wrapping_mul(2_654_435_761) >> 23) as usize;
-                while entries[slot][0] != 0 {
-                    slot = (slot + 1) % TABLE_SIZE;
-                }
-                entries[slot] = [
-                    key,
-                    self.pages
-                        .get(&patch.source)
-                        .map_or(0, |page| *page as u32 + 1),
-                    u32::from(patch.source.level),
-                    patch.steps(surface.zoom),
-                ];
+            let error = gl.get_error();
+            if error != glow::NO_ERROR {
+                return Err(format!("Terrain height atlas update failed ({error:#x})"));
             }
-            let bytes = std::slice::from_raw_parts(
-                entries.as_ptr().cast(),
-                std::mem::size_of_val(&entries),
-            );
-            gl.active_texture(glow::TEXTURE7);
-            gl.bind_texture(glow::TEXTURE_2D, Some(table));
-            gl.tex_sub_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                0,
-                0,
-                TABLE_SIZE as i32,
-                1,
-                glow::RGBA_INTEGER,
-                glow::UNSIGNED_INT,
-                glow::PixelUnpackData::Slice(Some(bytes)),
-            );
+            if self.pages.len() < visible.len() {
+                gl.active_texture(glow::TEXTURE0);
+                return Ok(true);
+            }
+            let width =
+                page_table_width(surface.patches.len(), self.table_limit).max(self.table_width);
+            let entries = page_table(surface, &self.pages, width);
+            self.upload_page_table(gl, table, &entries)?;
             gl.uniform_1_i32(loc("u_dem_level").as_ref(), i32::from(surface.max_level));
             gl.uniform_1_f32(loc("u_drape_step").as_ref(), surface.mesh_step_deg as f32);
             gl.uniform_1_f32(loc("u_drape_relief").as_ref(), surface.relief() as f32);
             gl.active_texture(glow::TEXTURE0);
-            Ok(self.pages.len() < visible.len())
+            Ok(false)
         }
+    }
+
+    /// # Safety
+    /// The caller keeps the context owning `table` current through the upload.
+    /// The context must unpack client memory with default strides/skips and no
+    /// pixel buffer. The table width must be supported by this context.
+    unsafe fn upload_page_table(
+        &mut self,
+        gl: &glow::Context,
+        table: glow::Texture,
+        entries: &[PageTableEntry],
+    ) -> Result<(), String> {
+        let width = entries.len();
+        // SAFETY: a slice of four-u32 arrays is contiguous and all of the
+        // bytes are initialized. The byte view borrows entries until upload
+        // returns. Each texel consumes exactly four u32 values.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(entries.as_ptr().cast(), std::mem::size_of_val(entries))
+        };
+        // SAFETY: the caller keeps the owning context current. Width was
+        // limited by MAX_TEXTURE_SIZE, and the slice covers all RGBA texels.
+        unsafe {
+            gl.active_texture(glow::TEXTURE7);
+            gl.bind_texture(glow::TEXTURE_2D, Some(table));
+            let pixels = glow::PixelUnpackData::Slice(Some(bytes));
+            if width != self.table_width {
+                gl.tex_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    glow::RGBA32UI as i32,
+                    width as i32,
+                    1,
+                    0,
+                    glow::RGBA_INTEGER,
+                    glow::UNSIGNED_INT,
+                    pixels,
+                );
+            } else {
+                gl.tex_sub_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    0,
+                    0,
+                    width as i32,
+                    1,
+                    glow::RGBA_INTEGER,
+                    glow::UNSIGNED_INT,
+                    pixels,
+                );
+            }
+            let error = gl.get_error();
+            if error != glow::NO_ERROR {
+                return Err(format!("Terrain page table upload failed ({error:#x})"));
+            }
+        }
+        self.table_width = width;
+        Ok(())
     }
 
     unsafe fn initialize(
@@ -437,6 +525,12 @@ impl HeightAtlas {
         }
         // SAFETY: storage sizes match the atlas updates and the owning context is current.
         unsafe {
+            let max_width = usize::try_from(gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE))
+                .unwrap_or(0)
+                .min(MAX_TABLE_WIDTH);
+            if max_width < MIN_TABLE_WIDTH {
+                return Err("OpenGL cannot allocate the minimum terrain page table".into());
+            }
             let dem = gl.create_texture()?;
             let table = gl
                 .create_texture()
@@ -457,17 +551,6 @@ impl HeightAtlas {
             );
             gl.active_texture(glow::TEXTURE7);
             gl.bind_texture(glow::TEXTURE_2D, Some(table));
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA32UI as i32,
-                TABLE_SIZE as i32,
-                1,
-                0,
-                glow::RGBA_INTEGER,
-                glow::UNSIGNED_INT,
-                glow::PixelUnpackData::Slice(None),
-            );
             for (target, filter) in [
                 (glow::TEXTURE_2D_ARRAY, glow::LINEAR),
                 (glow::TEXTURE_2D, glow::NEAREST),
@@ -493,6 +576,8 @@ impl HeightAtlas {
                 ));
             }
             self.textures = Some([dem, table]);
+            self.table_limit = 1usize << max_width.ilog2();
+            self.table_width = 0;
             Ok([dem, table])
         }
     }
@@ -506,5 +591,48 @@ impl HeightAtlas {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod atlas_tests {
+    use super::*;
+
+    #[test]
+    fn page_tables_grow_past_the_previous_limit_and_keep_a_vacant_slot() {
+        let mut surface = Surface::new(std::iter::empty(), 10.0);
+        surface.patches = (0..700)
+            .map(|i| {
+                let id = TileId {
+                    level: 5,
+                    x: i % 64,
+                    y: i / 64,
+                };
+                (
+                    id,
+                    Patch {
+                        source: id,
+                        region: id,
+                    },
+                )
+            })
+            .collect();
+
+        let pages = HashMap::new();
+        let width = page_table_width(surface.patches.len(), MAX_TABLE_WIDTH);
+        assert_eq!(width, 2048);
+        let entries = page_table(&surface, &pages, width);
+        assert_eq!(entries.iter().filter(|entry| entry[0] != 0).count(), 700);
+
+        let entries = page_table(&surface, &pages, MIN_TABLE_WIDTH);
+        assert_eq!(entries.iter().filter(|entry| entry[0] == 0).count(), 1);
+    }
+
+    #[test]
+    fn only_admitted_dem_tiles_contribute_to_pending_work() {
+        let ids = (0..120).map(|y| TileId { level: 7, x: 0, y });
+        let admitted = select_dem_tiles(ids.clone());
+        assert_eq!(admitted.len(), PAGE_COUNT);
+        assert_eq!(admitted, ids.take(PAGE_COUNT).collect());
     }
 }
