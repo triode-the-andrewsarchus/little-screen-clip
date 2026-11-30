@@ -835,27 +835,40 @@ fn cached_json<T: serde::de::DeserializeOwned>(
     serde_json::from_reader(file.take(limit as u64)).ok()
 }
 
+fn geography_transport(
+    request: CommandRequest,
+    url: &str,
+    allow_local_fixture: bool,
+) -> Result<CommandRequest, String> {
+    let parsed = url::Url::parse(url).map_err(|error| format!("Invalid geography URL: {error}"))?;
+    let protocol = match parsed.scheme() {
+        "https" => "=https",
+        "file" if allow_local_fixture && parsed.to_file_path().is_ok() => "=file",
+        _ => return Err("Geography downloads require an HTTPS URL".into()),
+    };
+    Ok(request.args(["--proto", protocol, "--proto-redir", protocol]))
+}
+
 fn read_url(
     url: &str,
     args: &[String],
     limit: usize,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
-    let output = CommandRequest::new("curl")
+    let request = CommandRequest::new("curl")
         .args([
             "--disable",
             "--location",
             "--fail",
             "--silent",
             "--show-error",
-            "--proto",
-            "=https",
             "--connect-timeout",
             "15",
             "--max-time",
             "45",
         ])
-        .args(args)
+        .args(args);
+    let output = geography_transport(request, url, false)?
         .args(["--", url])
         .max_output_bytes(limit)
         .timeout(Duration::from_secs(50))
@@ -936,6 +949,7 @@ fn download_with_request(
     request: CommandRequest,
     transient: bool,
 ) -> Result<Downloaded, String> {
+    let request = geography_transport(request.arg("--disable"), url, cfg!(test))?;
     let dir = destination.parent().ok_or("Missing asset directory")?;
     let filename = destination
         .file_name()
@@ -950,7 +964,6 @@ fn download_with_request(
     let output_file = stage.file();
     let (request, fd) = request
         .args([
-            "--disable",
             "--location",
             "--fail",
             "--silent",
@@ -1258,6 +1271,49 @@ pub(super) fn dir_size(dir: &Path) -> u64 {
 mod tests {
     use super::*;
     use std::{ffi::OsStr, io::Write, os::unix::fs::symlink};
+
+    #[test]
+    fn geography_transport_restricts_initial_urls_and_redirects() {
+        let request = || CommandRequest::new("curl").arg("--disable");
+        for rejected in [
+            "http://example.invalid/a",
+            "file:///tmp/a",
+            "ftp://example.invalid/a",
+            "example.invalid/a",
+        ] {
+            assert!(geography_transport(request(), rejected, false).is_err());
+        }
+
+        for (url, fixtures, protocol) in [
+            ("https://example.invalid/a", false, "=https"),
+            ("file:///tmp/a", true, "=file"),
+        ] {
+            let command = geography_transport(request(), url, fixtures)
+                .unwrap()
+                .build_command();
+            assert_eq!(
+                command.get_args().collect::<Vec<_>>(),
+                ["--disable", "--proto", protocol, "--proto-redir", protocol],
+            );
+        }
+        assert!(read_url("file:///tmp/a", &[], 64, &AtomicBool::new(false)).is_err());
+    }
+
+    #[test]
+    fn insecure_asset_urls_are_rejected_before_creating_download_staging() {
+        let temp = tempfile::tempdir().unwrap();
+        let assets = temp.path().join("assets");
+        let result = download_to_file(
+            &assets,
+            "fixture",
+            "http://example.invalid/fixture",
+            16,
+            &AtomicBool::new(false),
+            |_, _| panic!("Rejected downloads must not report transfer progress"),
+        );
+        assert!(result.err().unwrap().contains("HTTPS"));
+        assert!(!assets.exists());
+    }
 
     #[test]
     fn an_overview_does_not_satisfy_the_full_terrain_download() {
