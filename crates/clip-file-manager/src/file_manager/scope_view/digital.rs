@@ -79,7 +79,7 @@ impl Digital {
     }
 
     pub(super) fn result_height(&self) -> f32 {
-        if self.open && self.sigrok.active {
+        if self.open && self.sigrok.active() {
             154.0
         } else {
             0.0
@@ -96,7 +96,7 @@ impl Digital {
     }
 
     fn event_inputs(&self, span: &Range<f64>) -> Option<(Range<f64>, Vec<usize>)> {
-        if self.sigrok.active {
+        if self.sigrok.active() {
             let event = self
                 .sigrok_event
                 .as_ref()
@@ -141,7 +141,7 @@ impl Digital {
             return;
         }
         let input = self.input(recording.clone());
-        if self.sigrok.active {
+        if self.sigrok.active() {
             self.sigrok_controls(ui, &input, span, selection);
         } else {
             if self.panel.controls(ui, &self.config.lanes) {
@@ -153,7 +153,7 @@ impl Digital {
         }
         self.update_preview(ui, span, input);
         self.lanes(ui, recording, span, domain, clock);
-        if self.sigrok.active {
+        if self.sigrok.active() {
             return;
         }
         if let Some((index, action)) = self.annotations(ui, span) {
@@ -187,7 +187,7 @@ impl Digital {
         if !self.open {
             return;
         }
-        if self.sigrok.active {
+        if self.sigrok.active() {
             if self.sigrok_revision == self.config.revision
                 && let Some((time, step)) = self.sigrok.table(ui, clock)
             {
@@ -249,7 +249,7 @@ impl Digital {
     }
 
     fn close_sigrok(&mut self, span: &mut Range<f64>) {
-        if self.sigrok.active {
+        if self.sigrok.active() {
             let origin = self.sigrok.close();
             self.restore_sigrok(origin, span);
             self.sigrok_event = None;

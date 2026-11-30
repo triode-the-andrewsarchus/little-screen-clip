@@ -946,6 +946,67 @@ mod tests {
     }
 
     #[test]
+    fn sigrok_wiring_and_sample_grid_mark_recording_recipes_dirty_and_survive_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let logic = directory.path().join("logic.vcd");
+        let scope = directory.path().join("scope.csv");
+        logic_fixture(&logic);
+        fs::write(
+            &scope,
+            b"X,CH1,Start,Increment,\nSequence,Volt,0,1e-3,\n0,1,,,\n1,0,,,\n2,2,,,\n",
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let setup = serde_json::json!({
+            "active": true,
+            "decoder": "uart",
+            "pins": {"rx": 0},
+            "rate": "1000000"
+        });
+
+        for (source, format, settings_path) in [
+            (logic, super::super::Format::LogicCapture, "/Logic"),
+            (scope, super::super::Format::Oscilloscope, "/Scope/digital"),
+        ] {
+            let recipe_path = source.with_extension("clip-analysis");
+            let mut viewer = Viewer::load(&source, format, &cancel).unwrap();
+            let mut recipe = serde_json::to_value(Recipe::take(&viewer)).unwrap();
+            let capture = &mut recipe["sources"][0]["capture"];
+            let settings = capture.pointer_mut(settings_path).unwrap();
+            assert!(settings.get("sigrok").is_none());
+            settings["sigrok"] = setup.clone();
+            match &mut viewer.sources[0].capture {
+                Capture::Analog(view) => {
+                    capture["Scope"]["digital"]["open"] = true.into();
+                    view.restore_session(serde_json::from_value(capture["Scope"].take()).unwrap())
+                        .unwrap();
+                }
+                Capture::Digital(view) => {
+                    capture["Logic"]["show_transitions"] = true.into();
+                    view.restore_session(
+                        serde_json::from_value(capture["Logic"].take()).unwrap(),
+                        &cancel,
+                    )
+                    .unwrap();
+                }
+                Capture::Unavailable(_) => panic!("expected an available recording"),
+            }
+            assert!(viewer.session_dirty());
+            Recipe::take(&viewer)
+                .write(Target::New(recipe_path.clone()))
+                .unwrap();
+
+            let reopened = Viewer::load_session(&recipe_path, &cancel).unwrap();
+            assert!(!reopened.session_dirty());
+            let recipe = serde_json::to_value(Recipe::take(&reopened)).unwrap();
+            let settings = recipe["sources"][0]["capture"]
+                .pointer(settings_path)
+                .unwrap();
+            assert_eq!(settings["sigrok"], setup);
+        }
+    }
+
+    #[test]
     fn session_preserves_paths_source_ids_calibration_and_working_interval() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();

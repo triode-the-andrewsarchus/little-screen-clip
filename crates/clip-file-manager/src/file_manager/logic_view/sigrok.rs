@@ -11,25 +11,52 @@ use little_clip_core::{
         waveforms::{display_axis_value, display_value},
     },
 };
-use provider::{Catalog, Decoder, Output, Request};
-use std::{ops::Range, sync::LazyLock, time::Duration};
+use provider::{Catalog, Decoder, Output, Pin, Request};
+use std::{collections::BTreeMap, ops::Range, sync::LazyLock, time::Duration};
 
 static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
 const DEADLINE: Duration = Duration::from_secs(24);
 
 type Pending<T> = Option<Task<Result<T, String>>>;
 
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(in crate::file_manager) struct Settings {
+    active: bool,
+    decoder: Option<String>,
+    pins: BTreeMap<String, usize>,
+    rate: String,
+}
+
+impl Settings {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn analysis_edits(mut self) -> Self {
+        self.active = false;
+        self
+    }
+
+    fn mapped_pins<'a>(
+        &'a self,
+        decoder: &'a Decoder,
+    ) -> impl Iterator<Item = (&'a Pin, Option<usize>)> {
+        decoder
+            .pins
+            .iter()
+            .map(|pin| (pin, self.pins.get(&pin.id).copied()))
+    }
+}
+
 #[derive(Default)]
 pub(in crate::file_manager) struct Panel {
-    pub active: bool,
+    settings: Settings,
     catalog: Option<Result<Catalog, String>>,
     probe: Pending<Catalog>,
     decode: Pending<Output>,
     output: Option<Result<Output, String>>,
-    decoder: Option<usize>,
     decoder_search: String,
-    pins: Vec<Option<usize>>,
-    rate: String,
     picked: Option<usize>,
     followed: Option<usize>,
     origin: Option<View>,
@@ -43,8 +70,22 @@ pub(in crate::file_manager) struct View {
 }
 
 impl Panel {
+    pub fn active(&self) -> bool {
+        self.settings.active
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.clone()
+    }
+
+    pub fn restore(&mut self, mut settings: Settings, lanes: usize) {
+        self.close();
+        settings.pins.retain(|_, lane| *lane < lanes);
+        self.settings = settings;
+    }
+
     pub fn open(&mut self, ctx: &Context) {
-        self.active = true;
+        self.settings.active = true;
         if self.catalog.is_none() && self.probe.is_none() {
             self.probe = Some(Task::start(&JOBS, DEADLINE, provider::catalog));
             ctx.request_repaint();
@@ -52,7 +93,7 @@ impl Panel {
     }
 
     pub fn close(&mut self) -> Option<View> {
-        self.active = false;
+        self.settings.active = false;
         self.probe = None;
         self.invalidate()
     }
@@ -66,7 +107,15 @@ impl Panel {
     }
 
     pub fn channels(&self) -> impl Iterator<Item = usize> + '_ {
-        self.pins.iter().flatten().copied()
+        let catalog = self
+            .catalog
+            .as_ref()
+            .and_then(|result| result.as_ref().ok());
+        catalog
+            .and_then(|catalog| catalog.decoder(self.settings.decoder.as_deref()))
+            .into_iter()
+            .flat_map(|decoder| self.settings.mapped_pins(decoder))
+            .filter_map(|(_, lane)| lane)
     }
 
     pub fn controls(
@@ -77,6 +126,7 @@ impl Panel {
         span: &Range<f64>,
         selection: Option<&Range<f64>>,
     ) {
+        self.open(ui.ctx());
         deliver(ui.ctx(), &mut self.probe, &mut self.catalog);
         deliver(ui.ctx(), &mut self.decode, &mut self.output);
         let catalog = match catalog_controls(ui, self.catalog.as_ref()) {
@@ -91,27 +141,39 @@ impl Panel {
         if self.origin.is_some() {
             return;
         }
-        let changed = decoder_choice(ui, catalog, &mut self.decoder, &mut self.decoder_search);
-        let Some(decoder) = self.decoder.and_then(|index| catalog.decoders.get(index)) else {
+        let changed = decoder_choice(
+            ui,
+            catalog,
+            &mut self.settings.decoder,
+            &mut self.decoder_search,
+        );
+        let Some(decoder) = catalog.decoder(self.settings.decoder.as_deref()) else {
+            if self.settings.decoder.is_some() {
+                ui.weak("The saved decoder is unavailable in this Sigrok catalog.");
+            }
             return;
         };
         if changed {
-            self.pins = vec![None; decoder.pins.len()];
+            self.settings.pins.clear();
         }
         if decoder.defaults {
             ui.weak("Using decoder defaults");
         }
-        let wiring_changed = pin_choices(ui, decoder, &mut self.pins, lanes);
-        let mapped = decoder
-            .pins
-            .iter()
-            .zip(&self.pins)
+        let wiring_changed = pin_choices(ui, decoder, &mut self.settings.pins, lanes);
+        let mapped = self
+            .settings
+            .mapped_pins(decoder)
             .all(|(pin, lane)| !pin.required || lane.is_some());
-        let native = provider::native_clock(lanes, self.pins.iter().flatten().copied());
+        let native = provider::native_clock(
+            lanes,
+            self.settings
+                .mapped_pins(decoder)
+                .filter_map(|(_, lane)| lane),
+        );
         let (rate_changed, requested, cancelled) = decode_controls(
             ui,
             native,
-            &mut self.rate,
+            &mut self.settings.rate,
             mapped,
             selection.is_some(),
             self.decode.is_some(),
@@ -129,14 +191,13 @@ impl Panel {
             let request = Request {
                 id: decoder.id.clone(),
                 version: catalog.version.clone(),
-                pins: decoder
-                    .pins
-                    .iter()
-                    .zip(&self.pins)
-                    .map(|(pin, lane)| (pin.id.clone(), *lane))
+                pins: self
+                    .settings
+                    .mapped_pins(decoder)
+                    .map(|(pin, lane)| (pin.id.clone(), lane))
                     .collect(),
                 range: selection.unwrap_or(span).clone(),
-                grid_hz: provider::parse_rate(&self.rate),
+                grid_hz: provider::parse_rate(&self.settings.rate),
             };
             let source = source();
             let lanes = lanes.to_vec();
@@ -234,12 +295,14 @@ fn catalog_controls<'a>(
 fn decoder_choice(
     ui: &mut Ui,
     catalog: &Catalog,
-    selected: &mut Option<usize>,
+    selected: &mut Option<String>,
     search: &mut String,
 ) -> bool {
-    let title = selected
-        .and_then(|index| catalog.decoders.get(index))
-        .map_or("Sigrok decoder", |entry| &entry.name);
+    let title = catalog
+        .decoder(selected.as_deref())
+        .map(|entry| entry.name.as_str())
+        .or(selected.as_deref())
+        .unwrap_or("Sigrok decoder");
     egui::ComboBox::from_id_salt("sigrok-decoder")
         .selected_text(title)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -247,12 +310,13 @@ fn decoder_choice(
             ui.add(egui::TextEdit::singleline(search).hint_text("Search decoders"));
             let query = search.trim().to_lowercase();
             let mut changed = false;
-            for (index, decoder) in catalog.decoders.iter().enumerate() {
+            for decoder in &catalog.decoders {
                 if decoder.name.to_lowercase().contains(&query)
                     || decoder.id.to_lowercase().contains(&query)
                 {
-                    let response = ui.selectable_value(selected, Some(index), &decoder.name);
-                    if response.changed() {
+                    let current = selected.as_deref() == Some(decoder.id.as_str());
+                    if ui.selectable_label(current, &decoder.name).clicked() && !current {
+                        *selected = Some(decoder.id.clone());
                         changed = true;
                         ui.close();
                     }
@@ -381,26 +445,87 @@ fn choice<'a>(
     changed
 }
 
-fn pin_choices(ui: &mut Ui, decoder: &Decoder, pins: &mut [Option<usize>], lanes: &[Lane]) -> bool {
+fn pin_choices(
+    ui: &mut Ui,
+    decoder: &Decoder,
+    pins: &mut BTreeMap<String, usize>,
+    lanes: &[Lane],
+) -> bool {
     ui.horizontal_wrapped(|ui| {
         let mut changed = false;
-        for (index, (pin, lane)) in decoder.pins.iter().zip(pins).enumerate() {
+        for pin in &decoder.pins {
             let label = if pin.required {
                 pin.name.clone()
             } else {
                 format!("{} (optional)", pin.name)
             };
             ui.label(&label);
-            ui.push_id(("sigrok-pin", index), |ui| {
-                let items = lanes.iter().map(|lane| lane.name.as_str());
-                changed |= choice(ui, "lane", "Unmapped", lane, items);
-                if !pin.required && lane.is_some() && ui.small_button("Clear").clicked() {
-                    *lane = None;
-                    changed = true;
+            let mut lane = pins.get(&pin.id).copied();
+            let edited = ui
+                .push_id(("sigrok-pin", &pin.id), |ui| {
+                    let items = lanes.iter().map(|lane| lane.name.as_str());
+                    let picked = choice(ui, "lane", "Unmapped", &mut lane, items);
+                    if !pin.required && lane.is_some() && ui.small_button("Clear").clicked() {
+                        lane = None;
+                        true
+                    } else {
+                        picked
+                    }
+                })
+                .inner;
+            if edited {
+                if let Some(lane) = lane {
+                    pins.insert(pin.id.clone(), lane);
+                } else {
+                    pins.remove(&pin.id);
                 }
-            });
+                changed = true;
+            }
         }
         changed
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_pin_assignments_follow_pin_ids_in_the_installed_catalog() {
+        let pin = |id: &str| Pin {
+            id: id.into(),
+            name: id.into(),
+            required: true,
+        };
+        let mut panel = Panel::default();
+        let saved = Settings {
+            active: true,
+            decoder: Some("spi".into()),
+            pins: BTreeMap::from([("clk".into(), 1), ("mosi".into(), 3), ("cs".into(), 8)]),
+            rate: "2000000".into(),
+        };
+        panel.restore(saved, 4);
+        panel.catalog = Some(Ok(Catalog {
+            version: "test".into(),
+            decoders: vec![
+                Decoder {
+                    id: "uart".into(),
+                    name: "UART".into(),
+                    pins: vec![pin("rx")],
+                    defaults: true,
+                },
+                Decoder {
+                    id: "spi".into(),
+                    name: "SPI".into(),
+                    pins: vec![pin("mosi"), pin("clk"), pin("cs")],
+                    defaults: true,
+                },
+            ],
+            omitted: 0,
+        }));
+        assert_eq!(panel.channels().collect::<Vec<_>>(), [3, 1]);
+        assert!(!panel.settings().pins.contains_key("cs"));
+        assert!(panel.active());
+    }
 }

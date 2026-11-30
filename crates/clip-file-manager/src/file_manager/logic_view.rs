@@ -79,6 +79,8 @@ pub(in crate::file_manager) struct SessionSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     comparison_hidden: Vec<usize>,
     protocols: protocols::SessionSettings,
+    #[serde(default, skip_serializing_if = "sigrok::Settings::is_empty")]
+    sigrok: sigrok::Settings,
     frequency: frequency::SavedFrequency,
 }
 
@@ -99,6 +101,7 @@ struct Frame {
 #[derive(PartialEq)]
 pub(in crate::file_manager) struct AnalysisEdits {
     protocols: protocols::SessionSettings,
+    sigrok: sigrok::Settings,
     marks: Vec<lane_range::Mark<usize>>,
 }
 
@@ -117,6 +120,7 @@ impl Viewer {
     pub(in crate::file_manager) fn analysis_edits(&self) -> AnalysisEdits {
         AnalysisEdits {
             protocols: self.protocols.session_settings().analysis_edits(),
+            sigrok: self.sigrok.settings().analysis_edits(),
             marks: self.ranges.archived().to_vec(),
         }
     }
@@ -134,6 +138,7 @@ impl Viewer {
             show_transitions: self.show_transitions,
             comparison_hidden: self.comparison_hidden.clone(),
             protocols: self.protocols.session_settings(),
+            sigrok: self.sigrok.settings(),
             frequency: self.frequency.save(),
         }
     }
@@ -149,6 +154,7 @@ impl Viewer {
         }
         self.protocols
             .restore_session(state.protocols, Some(&self.recording), cancel)?;
+        self.sigrok.restore(state.sigrok, count);
         self.active = state.active;
         self.channel_picker.close();
         self.selected = state.selected.filter(|range| !range.is_empty());
@@ -315,7 +321,7 @@ impl Viewer {
     }
 
     fn decode_events(&mut self, ui: &mut Ui, link: Option<&Link>) {
-        if self.show_transitions && self.sigrok.active {
+        if self.show_transitions && self.sigrok.active() {
             if let Some((time, step)) = self.sigrok.table(ui, Link::clock(link)) {
                 let origin = sigrok::View {
                     span: self.span.clone(),
@@ -379,7 +385,7 @@ impl Viewer {
             self.protocols.exit_inspection(&mut self.span);
             let origin = self.sigrok.close();
             self.restore_sigrok_view(origin);
-        } else if self.sigrok.active {
+        } else if self.sigrok.active() {
             let origin = self.sigrok.return_controls(ui);
             self.restore_sigrok_view(origin);
             self.sigrok.controls(
@@ -519,7 +525,7 @@ impl Viewer {
             .show_transitions
             .then(|| self.protocols.channels())
             .flatten();
-        let mut visible = if self.sigrok.active {
+        let mut visible = if self.sigrok.active() {
             let mut channels: Vec<_> = self.sigrok.channels().collect();
             channels.sort_unstable();
             channels.dedup();
@@ -542,7 +548,7 @@ impl Viewer {
     }
 
     fn focused_lane(&self) -> usize {
-        if self.sigrok.active {
+        if self.sigrok.active() {
             return self.sigrok.channels().next().unwrap_or(self.active);
         }
         if self.show_transitions
@@ -575,7 +581,7 @@ impl Viewer {
     ) -> Option<f64> {
         let (outer, frame) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-        let annotations = self.show_transitions && !self.sigrok.active && !self.protocols.edges();
+        let annotations = self.show_transitions && !self.sigrok.active() && !self.protocols.edges();
         let top = if annotations { 25.0 } else { 3.0 };
         let gutter = (outer.width() * 0.3).clamp(85.0, 152.0);
         let rect = Rect::from_min_max(outer.min + vec2(gutter, top), outer.max - vec2(9.0, 18.0));

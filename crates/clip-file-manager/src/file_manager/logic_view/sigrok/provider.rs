@@ -28,6 +28,13 @@ pub(super) struct Catalog {
     pub omitted: usize,
 }
 
+impl Catalog {
+    pub fn decoder(&self, id: Option<&str>) -> Option<&Decoder> {
+        let id = id?;
+        self.decoders.iter().find(|decoder| decoder.id == id)
+    }
+}
+
 pub(super) struct Decoder {
     pub id: String,
     pub name: String,

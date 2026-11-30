@@ -196,6 +196,8 @@ pub(in crate::file_manager) struct Settings {
     shown: Vec<bool>,
     open: bool,
     decoders: crate::file_manager::logic_view::protocols::SessionSettings,
+    #[serde(default, skip_serializing_if = "super::sigrok::Settings::is_empty")]
+    sigrok: super::sigrok::Settings,
 }
 
 impl Digital {
@@ -204,6 +206,7 @@ impl Digital {
         settings.open = false;
         settings.shown.clear();
         settings.decoders = settings.decoders.analysis_edits();
+        settings.sigrok = settings.sigrok.analysis_edits();
         settings
     }
 
@@ -213,6 +216,7 @@ impl Digital {
             shown: self.shown.clone(),
             open: self.open,
             decoders: self.panel.session_settings(),
+            sigrok: self.sigrok.settings(),
         }
     }
 
@@ -229,6 +233,7 @@ impl Digital {
             None,
             &std::sync::atomic::AtomicBool::new(false),
         )?;
+        self.sigrok.restore(state.sigrok, count);
         let input = Arc::make_mut(&mut self.config);
         input.rules = state.rules;
         input.revision = input.revision.wrapping_add(1);
