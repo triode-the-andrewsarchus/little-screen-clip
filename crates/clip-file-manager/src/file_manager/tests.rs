@@ -1478,6 +1478,44 @@ fn opening_multiple_recordings_uses_the_existing_selection() {
 }
 
 #[test]
+fn analyze_selection_uses_detected_capture_formats_for_ambiguous_extensions() {
+    let root = populated_folder(&["capture.vcd", "plain.bin"]);
+    let trace = root.path().join("scope.trc");
+    let capture_csv = root.path().join("scope.csv");
+    let spreadsheet = root.path().join("sheet.csv");
+    // Only the signature is needed for browser classification.
+    std::fs::write(&trace, b"WAVEDESC\0\0\0\0\0\0\0\0LECROY_2_3\0").unwrap();
+    std::fs::write(
+        &capture_csv,
+        b"X,CH1,Start,Increment,\nSequence,Volt,0,1e-3,\n0,1,,,\n",
+    )
+    .unwrap();
+    std::fs::write(&spreadsheet, b"Item,Value\nPart,15\n").unwrap();
+    let (mut browser, _jobs) = loaded(root.path());
+    let logic = root.path().join("capture.vcd");
+
+    for (path, expected) in [
+        (trace, true),
+        (capture_csv, true),
+        (spreadsheet, false),
+        (root.path().join("plain.bin"), false),
+    ] {
+        browser.select(logic.clone());
+        browser.select_with(path.clone(), true, false);
+        assert_eq!(browser.can_analyze_selection(), expected, "{path:?}");
+        browser.open_selected();
+        assert_eq!(
+            matches!(
+                browser.engineering_selection.take(),
+                Some(EngineeringAction::Analyze)
+            ),
+            expected,
+            "{path:?}",
+        );
+    }
+}
+
+#[test]
 fn quiet_external_refresh_preserves_unrelated_selection_and_address_draft() {
     let root = populated_folder(&["selected"]);
     let (mut browser, jobs) = loaded(root.path());

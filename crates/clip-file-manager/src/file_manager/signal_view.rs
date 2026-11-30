@@ -87,15 +87,15 @@ enum Capture {
     Unavailable(Box<session::Unavailable>),
 }
 
-pub(super) fn supports_path(path: &Path) -> bool {
-    matches!(
-        Format::for_path(path),
-        Some(Format::Oscilloscope | Format::PowerRecording | Format::LogicCapture)
-    ) || path.extension().is_some_and(|ext| {
-        ["bin", "csv", "dsl", "wav"]
-            .iter()
-            .any(|hint| ext.eq_ignore_ascii_case(hint))
-    })
+pub(super) fn supports_entry(entry: &super::filesystem::Entry) -> bool {
+    match entry.document_format() {
+        Some(Format::Oscilloscope | Format::PowerRecording | Format::LogicCapture) => true,
+        None => entry
+            .path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("wav")),
+        _ => false,
+    }
 }
 
 // A saturated read queue is retried by the caller with its current query.

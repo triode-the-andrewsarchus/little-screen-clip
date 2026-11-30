@@ -108,26 +108,19 @@ impl FileManager {
     }
 
     pub(super) fn can_analyze_selection(&self) -> bool {
-        self.location().is_some_and(|location| {
-            (2..=super::signal_view::MAX_SOURCES).contains(&location.selection.len())
-                && location
-                    .selection
-                    .iter()
-                    .all(|path| super::signal_view::supports_path(path))
-                && self.comparison_paths().is_ok()
-        })
+        (2..=super::signal_view::MAX_SOURCES).contains(&self.selection_count())
+            && self
+                .comparison_paths_matching(super::signal_view::supports_entry)
+                .is_ok()
     }
 
     pub(super) fn analysis_selection_action(&self) -> Option<super::EngineeringAction> {
-        if self.location().is_some_and(|location| {
-            location.selection.len() == 2
-                && location
-                    .selection
-                    .iter()
-                    .all(|path| little_clip_core::engineering::touchstone::is_candidate_path(path))
-        }) && self
-            .comparison_paths_matching(Some(Format::Touchstone))
-            .is_ok()
+        if self.selection_count() == 2
+            && self
+                .comparison_paths_matching(|entry| {
+                    entry.document_format() == Some(Format::Touchstone)
+                })
+                .is_ok()
         {
             return Some(super::EngineeringAction::CompareRf);
         }
@@ -136,10 +129,13 @@ impl FileManager {
     }
 
     pub(super) fn comparison_paths(&self) -> Result<Vec<PathBuf>, String> {
-        self.comparison_paths_matching(None)
+        self.comparison_paths_matching(|_| true)
     }
 
-    fn comparison_paths_matching(&self, format: Option<Format>) -> Result<Vec<PathBuf>, String> {
+    fn comparison_paths_matching(
+        &self,
+        matches_format: impl Fn(&super::filesystem::Entry) -> bool,
+    ) -> Result<Vec<PathBuf>, String> {
         let paths = self.selected_paths();
         let entries = self.displayed_entries();
         if !self.can_compare_selection()
@@ -148,7 +144,7 @@ impl FileManager {
                     entry.path == *path
                         && entry.regular_file
                         && entry.system.is_none()
-                        && format.is_none_or(|format| entry.document_format() == Some(format))
+                        && matches_format(entry)
                 })
             })
         {
