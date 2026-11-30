@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::path::Path;
 
+const MAX_ANIMATION_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_ANIMATION_PREVIEW_BYTES: usize = 32 * 1024 * 1024;
+const MAX_ANIMATION_FRAMES: usize = 120;
+const MAX_ANIMATION_PREVIEW_EDGE: u32 = 1024;
+
 /// Lightweight animation preview containing downsampled JPEG frames and frame delays.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AnimationThumbnail {
@@ -130,7 +135,8 @@ pub fn decode_animated_gif_or_webp(
         return Some(thumb);
     }
 
-    let bytes = crate::kernel_interface::read_content(path).ok()?;
+    let bytes =
+        crate::kernel_interface::read_content_bounded(path, MAX_ANIMATION_SOURCE_BYTES).ok()?;
     decode_animated_bytes(&bytes, max_w, max_h, max_frames)
 }
 
@@ -171,47 +177,49 @@ pub fn decode_animated_bytes(
     use image::codecs::gif::GifDecoder;
     use image::codecs::webp::WebPDecoder;
 
-    // 1. Try GIF decoder
-    if let Ok(decoder) = GifDecoder::new(Cursor::new(bytes)) {
-        let frames: Vec<_> = decoder
-            .into_frames()
-            .take(max_frames.saturating_mul(2))
-            .filter_map(|r| r.ok())
-            .collect();
-        if frames.len() > 1 {
-            return process_image_frames(frames, max_w, max_h, max_frames);
-        }
+    if bytes.len() > MAX_ANIMATION_SOURCE_BYTES || max_frames == 0 || max_w == 0 || max_h == 0 {
+        return None;
     }
-
-    // 2. Try WebP decoder
-    if let Ok(decoder) = WebPDecoder::new(Cursor::new(bytes))
-        && decoder.has_animation()
-    {
-        let frames: Vec<_> = decoder
-            .into_frames()
-            .take(max_frames.saturating_mul(2))
-            .filter_map(|r| r.ok())
-            .collect();
-        if frames.len() > 1 {
-            return process_image_frames(frames, max_w, max_h, max_frames);
-        }
+    let size = [
+        max_w.min(MAX_ANIMATION_PREVIEW_EDGE),
+        max_h.min(MAX_ANIMATION_PREVIEW_EDGE),
+    ];
+    let max_frames = max_frames.min(MAX_ANIMATION_FRAMES);
+    if let Ok(mut decoder) = GifDecoder::new(Cursor::new(bytes)) {
+        check_animation_canvas(&mut decoder)?;
+        return process_image_frames(decoder.into_frames(), size, max_frames);
     }
+    let mut decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
+    if !decoder.has_animation() {
+        return None;
+    }
+    check_animation_canvas(&mut decoder)?;
+    process_image_frames(decoder.into_frames(), size, max_frames)
+}
 
-    None
+fn check_animation_canvas(decoder: &mut impl image::ImageDecoder) -> Option<()> {
+    let mut limits = crate::item::raster_preview_limits();
+    let (width, height) = decoder.dimensions();
+    limits
+        .reserve_buffer(width, height, image::ColorType::Rgba8)
+        .ok()?;
+    decoder
+        .set_limits(crate::item::raster_preview_limits())
+        .ok()
 }
 
 fn process_image_frames(
-    frames: Vec<image::Frame>,
-    max_w: u32,
-    max_h: u32,
+    frames: image::Frames<'_>,
+    [max_w, max_h]: [u32; 2],
     max_frames: usize,
 ) -> Option<AnimationThumbnail> {
-    if frames.is_empty() {
-        return None;
-    }
-
-    let orig_w = frames[0].buffer().width();
-    let orig_h = frames[0].buffer().height();
+    let mut frames = frames
+        .take(max_frames * 2)
+        .filter_map(Result::ok)
+        .peekable();
+    let first = frames.peek()?;
+    let orig_w = first.buffer().width();
+    let orig_h = first.buffer().height();
     if orig_w == 0 || orig_h == 0 {
         return None;
     }
@@ -223,58 +231,46 @@ fn process_image_frames(
         (((max_h as f32 * aspect).round() as u32).max(1), max_h)
     };
 
-    // Subsample frames if greater than max_frames to preserve smooth playback without bloat
-    let step = (frames.len() as f64 / max_frames as f64).max(1.0);
-    let selected_indices: Vec<usize> = if frames.len() <= max_frames {
-        (0..frames.len()).collect()
-    } else {
-        (0..max_frames)
-            .map(|i| (i as f64 * step) as usize)
-            .filter(|&i| i < frames.len())
-            .collect()
-    };
-
-    let mut frames_jpeg = Vec::new();
-    let mut frame_delays_ms = Vec::new();
-    let mut total_dur_ms = 0u64;
-
-    for &idx in &selected_indices {
-        let frame = &frames[idx];
+    // Keep compressed previews only while gathering the frames for sampling.
+    let mut encoded = Vec::new();
+    let mut encoded_bytes = 0;
+    for frame in frames {
         let (numer, denom) = frame.delay().numer_denom_ms();
-        let raw_delay = numer.checked_div(denom).unwrap_or(100);
-        let delay_ms = raw_delay.clamp(20, 1000);
-        let eff_delay = (delay_ms as f64 * step) as u32;
-
-        let img = image::DynamicImage::ImageRgba8(frame.buffer().clone());
-        let resized = img.resize_exact(tw, th, image::imageops::FilterType::Triangle);
-        let rgb = resized.to_rgb8();
-
-        let mut jpeg_buf = Cursor::new(Vec::new());
-        if rgb
-            .write_to(&mut jpeg_buf, image::ImageFormat::Jpeg)
-            .is_ok()
-        {
-            frames_jpeg.push(jpeg_buf.into_inner());
-            frame_delays_ms.push(eff_delay);
-            total_dur_ms += eff_delay as u64;
+        let delay_ms = numer.checked_div(denom).unwrap_or(100).clamp(20, 1000);
+        let image = image::DynamicImage::ImageRgba8(frame.into_buffer());
+        let rgb = image
+            .resize_exact(tw, th, image::imageops::FilterType::Triangle)
+            .into_rgb8();
+        let mut jpeg = Cursor::new(Vec::new());
+        rgb.write_to(&mut jpeg, image::ImageFormat::Jpeg).ok()?;
+        let jpeg = jpeg.into_inner();
+        if encoded_bytes + jpeg.len() > MAX_ANIMATION_PREVIEW_BYTES {
+            break;
         }
+        encoded_bytes += jpeg.len();
+        encoded.push((jpeg, delay_ms));
     }
-
-    if frames_jpeg.is_empty() {
+    if encoded.len() < 2 {
         return None;
     }
-
+    let step = (encoded.len() as f64 / max_frames as f64).max(1.0);
+    let mut frames_jpeg = Vec::new();
+    let mut frame_delays_ms = Vec::new();
+    for (index, (jpeg, delay_ms)) in encoded.into_iter().enumerate() {
+        if frames_jpeg.len() == max_frames {
+            break;
+        }
+        if index == (frames_jpeg.len() as f64 * step) as usize {
+            frames_jpeg.push(jpeg);
+            frame_delays_ms.push((delay_ms as f64 * step) as u32);
+        }
+    }
     let frame_count = frames_jpeg.len();
-    let avg_delay_ms = if frame_count > 0 {
-        total_dur_ms as f32 / frame_count as f32
-    } else {
-        100.0
-    };
-    let fps = if avg_delay_ms > 0.0 {
-        1000.0 / avg_delay_ms
-    } else {
-        10.0
-    };
+    let total_dur_ms = frame_delays_ms
+        .iter()
+        .map(|&delay| u64::from(delay))
+        .sum::<u64>();
+    let fps = 1000.0 * frame_count as f32 / total_dur_ms as f32;
 
     Some(AnimationThumbnail {
         width: tw,
@@ -536,5 +532,12 @@ mod tests {
         assert_eq!(thumb.frame_count, 2);
         assert_eq!(thumb.frames_jpeg.len(), 2);
         assert!(thumb.loop_duration_ms >= 200);
+
+        let sampled = decode_animated_bytes(&gif_bytes, 100, 100, 1).unwrap();
+        assert_eq!(sampled.frames_jpeg, thumb.frames_jpeg[..1]);
+        assert_eq!(sampled.frame_delays_ms, [200]);
+        assert_eq!(sampled.loop_duration_ms, thumb.loop_duration_ms);
+        assert!(decode_animated_bytes(&gif_bytes, 0, 100, 1).is_none());
+        assert!(decode_animated_bytes(&gif_bytes, 100, 100, 0).is_none());
     }
 }
