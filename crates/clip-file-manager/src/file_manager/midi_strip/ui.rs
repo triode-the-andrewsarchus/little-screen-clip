@@ -1,7 +1,6 @@
-use super::{Document, Preview, transport::Range};
+use super::{Preview, transport::Range};
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 use egui::{Id, Rect, Sense, Ui, pos2, vec2};
-use std::sync::Arc;
 pub(in crate::file_manager) fn focus_id() -> Id {
     Id::unique("files_midi_strip_focus")
 }
@@ -22,24 +21,35 @@ pub(in crate::file_manager) fn show(
     palette: &little_clip_core::palette::AppPalette,
 ) -> bool {
     let icon = Rect::from_min_size(row.min + vec2(6.0, 32.0), vec2(64.0, row.height() - 42.0));
-    let icon_response = ui.interact(
-        icon,
-        Id::unique(("midi_strip_editor", &entry.path)),
-        Sense::click(),
-    );
-    Icon::Midi.paint(ui.painter(), icon.shrink(16.0), colors.text_secondary);
-    if !super::super::ui::popup_open(ui.ctx()) {
-        icon_response
-            .clone()
-            .on_hover_text("Double-click to open the MIDI editor");
+    let icon_hit = icon.intersect(row);
+    if icon_hit.is_positive() {
+        let icon_response = ui.interact(
+            icon_hit,
+            Id::unique(("midi_strip_editor", &entry.path)),
+            Sense::click(),
+        );
+        let symbol = icon_hit.shrink(16.0);
+        if symbol.is_positive() {
+            Icon::Midi.paint(ui.painter(), symbol, colors.text_secondary);
+        }
+        if !super::super::ui::popup_open(ui.ctx()) {
+            icon_response
+                .clone()
+                .on_hover_text("Double-click to open the MIDI editor");
+        }
+        *response = response.clone().union(icon_response);
     }
-    *response = response.clone().union(icon_response);
     let strip = Rect::from_min_max(
         pos2(icon.right() + 8.0, icon.top()),
         pos2(row.right() - 6.0, row.bottom() - 10.0),
     );
-    ui.painter().rect_filled(strip, 3.0, colors.recessed);
-    let document = previews.show_midi(ui, strip, entry, palette);
+    let drawable = strip.is_positive();
+    let document = if drawable {
+        ui.painter().rect_filled(strip, 3.0, colors.recessed);
+        previews.show_midi(ui, strip, entry, palette)
+    } else {
+        None
+    };
     let details = document.as_ref().map(|document| document.details());
     super::super::ui::media_header(
         ui,
@@ -49,6 +59,9 @@ pub(in crate::file_manager) fn show(
         columns,
         colors,
     );
+    if !drawable {
+        return false;
+    }
     let Some(document) = document else {
         let detail = previews
             .listing(entry)
@@ -64,7 +77,11 @@ pub(in crate::file_manager) fn show(
         );
         return false;
     };
-    paint_selection(ui, strip, entry, preview, &document, colors);
+    let duration = document.data.duration_sec;
+    if !duration.is_finite() || duration <= 0.0 {
+        return false;
+    }
+    paint_selection(ui, strip, entry, preview, duration, colors);
     let interaction = ui.interact(
         strip,
         Id::unique(("midi_strip", &entry.path)),
@@ -74,10 +91,8 @@ pub(in crate::file_manager) fn show(
         *response = response.clone().union(interaction);
         return false;
     }
-    let time_at = |point: egui::Pos2| {
-        ((point.x - strip.left()) / strip.width().max(1.0)).clamp(0.0, 1.0)
-            * document.data.duration_sec
-    };
+    let time_at =
+        |point: egui::Pos2| ((point.x - strip.left()) / strip.width()).clamp(0.0, 1.0) * duration;
     if let Some(point) = interaction.interact_pointer_pos() {
         let time = time_at(point);
         if interaction.clicked() {
@@ -118,10 +133,9 @@ fn paint_selection(
     strip: Rect,
     entry: &super::super::filesystem::Entry,
     preview: &Preview,
-    document: &Arc<Document>,
+    duration: f32,
     colors: WorkbenchColors,
 ) {
-    let duration = document.data.duration_sec.max(0.001);
     if let Some(range) = preview
         .selection
         .as_ref()

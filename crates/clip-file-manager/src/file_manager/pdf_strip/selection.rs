@@ -25,6 +25,9 @@ impl Layout<'_> {
     }
 
     fn page_at(&self, fraction: f32) -> Option<usize> {
+        if !fraction.is_finite() {
+            return None;
+        }
         let index = (fraction * self.slots.len() as f32) as usize;
         self.slots
             .get(index.min(self.slots.len().checked_sub(1)?))
@@ -33,8 +36,12 @@ impl Layout<'_> {
     }
 
     fn gap(&self, at: Pos2) -> Option<(usize, usize)> {
-        let index = ((at.x - self.rect.left()) / self.width()).floor() as usize;
-        if !self.track().contains(at) || self.slots.get(index)?.is_some() {
+        let track = self.track();
+        if !track.is_positive() || !track.contains(at) {
+            return None;
+        }
+        let index = ((at.x - track.left()) / self.width()).floor() as usize;
+        if self.slots.get(index)?.is_some() {
             return None;
         }
         let before = self.slots.get(index.checked_sub(1)?)?.as_ref()?;
@@ -123,8 +130,12 @@ impl Selection {
         entry: &filesystem::Entry,
         row: &mut Response,
     ) -> bool {
+        let track = layout.track();
+        if !track.is_positive() || !track.is_finite() {
+            return false;
+        }
         let interaction = ui.interact(
-            layout.track(),
+            track,
             Id::unique(("pdf_page_strip", &entry.path)),
             Sense::click_and_drag(),
         );
@@ -160,8 +171,7 @@ impl Selection {
         let id = response.id.with("page_range_draft");
         let draft = response.interact_pointer_pos().and_then(|point| {
             let gap = layout.gap(point);
-            let page =
-                layout.page_at((point.x - response.rect.left()) / response.rect.width().max(1.0));
+            let page = layout.page_at((point.x - response.rect.left()) / response.rect.width());
             if response.secondary_clicked() || (response.clicked() && !modified && gap.is_some()) {
                 Some((page, gap.or_else(|| page.map(|page| (page, page)))?))
             } else {
@@ -218,6 +228,23 @@ mod tests {
     use super::*;
     use egui::{pos2, vec2};
     use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn subpoint_pdf_tracks_preserve_page_and_gap_positions() {
+        let layout = Layout {
+            rect: Rect::from_min_size(Pos2::ZERO, vec2(0.75, 12.0)),
+            slots: &[Some(1), None, Some(9)],
+            count: 9,
+        };
+        assert_eq!(layout.gap(pos2(0.375, 6.0)), Some((2, 8)));
+        assert_eq!(layout.page_at(0.625 / layout.track().width()), Some(9));
+        assert_eq!(layout.page_at(f32::NAN), None);
+        let collapsed = Layout {
+            rect: Rect::from_min_size(Pos2::ZERO, vec2(0.0, 12.0)),
+            ..layout
+        };
+        assert_eq!(collapsed.gap(pos2(0.0, 6.0)), None);
+    }
 
     fn harness() -> Harness<'static, Selection> {
         let dir = tempfile::tempdir().unwrap();

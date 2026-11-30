@@ -27,23 +27,35 @@ pub(in crate::file_manager) fn show(
         colors,
     );
     let body = Rect::from_min_max(row.min + vec2(6.0, 32.0), row.max - vec2(6.0, 10.0));
+    if !body.is_positive() {
+        return;
+    }
     // Reserve the same space for every image; panoramas fit by losing height.
-    let thumb = Rect::from_min_size(body.min, vec2(body.height() * 16.0 / 9.0, body.height()));
-    let texture = ready.and_then(|ready| ready.texture.as_ref());
-    if let Some(texture) = texture {
-        let size = texture.size_vec2();
-        let scale = (thumb.width() / size.x)
-            .min(thumb.height() / size.y)
-            .min(1.0);
+    let thumb = Rect::from_min_size(
+        body.min,
+        vec2(
+            (body.height() * 16.0 / 9.0).min(body.width()),
+            body.height(),
+        ),
+    );
+    let fitted = ready
+        .and_then(|ready| ready.texture.as_ref())
+        .and_then(|texture| {
+            super::super::ui::fitted_preview_size(thumb.size(), texture.size_vec2(), false)
+                .map(|size| (texture, size))
+        });
+    let symbol = thumb.shrink(16.0);
+    if let Some((texture, size)) = fitted {
         ui.painter().image(
             texture.id(),
-            Rect::from_center_size(thumb.center(), size * scale),
+            Rect::from_center_size(thumb.center(), size),
             Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)),
             Color32::WHITE,
         );
-    } else {
-        Icon::Image.paint(ui.painter(), thumb.shrink(16.0), colors.text_secondary);
+    } else if symbol.is_positive() {
+        Icon::Image.paint(ui.painter(), symbol, colors.text_secondary);
     }
+    let texture = fitted.map(|(texture, _)| texture);
     let Some(analysis) = analysis else {
         text(
             ui,

@@ -60,6 +60,9 @@ impl Pages {
         response: &mut egui::Response,
     ) -> (Option<usize>, bool) {
         let strip = super::ui::strip_body(ui, row, Icon::Pdf, colors);
+        if !strip.is_positive() {
+            return (None, false);
+        }
         ui.painter().rect_filled(strip, 3.0, colors.recessed);
         let Some(page_count) = page_count else {
             let label = if little_clip_core::document::is_office_document(&entry.path) {
@@ -86,9 +89,7 @@ impl Pages {
             count: page_count,
         };
         let width = layout.width();
-        let can_select = page_count > 0
-            && strip.is_positive()
-            && little_clip_core::pdf::is_pdf_path(&entry.path);
+        let can_select = page_count > 0 && little_clip_core::pdf::is_pdf_path(&entry.path);
         let engaged = can_select && self.selection.interact(ui, &layout, entry, response);
         let body = self.selection_body(ui, &layout, entry, colors);
         let page = self.paint_pages(ui, body, entry, (identity, slots, width), colors, engaged);
@@ -111,6 +112,9 @@ impl Pages {
         else {
             return body;
         };
+        if body.height() <= preview_copy::RANGE_FOOTER_HEIGHT {
+            return body;
+        }
         body.max.y -= preview_copy::RANGE_FOOTER_HEIGHT;
         ui.painter_at(body).rect_filled(
             layout.highlight(&selected.range, body),
@@ -171,20 +175,22 @@ impl Pages {
                 cell.min + egui::vec2(2.0, 2.0),
                 cell.max - egui::vec2(2.0, 14.0),
             );
-            if let Some(texture) = self.cache.get(id).and_then(|ready| ready.texture.as_ref()) {
-                let size = texture.size_vec2();
-                let scale = (image_box.width() / size.x).min(image_box.height() / size.y);
-                let image = egui::Rect::from_center_size(image_box.center(), size * scale);
+            let symbol = image_box.shrink(8.0);
+            if let Some(texture) = self.cache.get(id).and_then(|ready| ready.texture.as_ref())
+                && let Some(size) =
+                    super::ui::fitted_preview_size(image_box.size(), texture.size_vec2(), true)
+            {
+                let image = egui::Rect::from_center_size(image_box.center(), size);
                 ui.painter().image(
                     texture.id(),
                     image,
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
                 );
-            } else {
-                Icon::Pdf.paint(ui.painter(), image_box.shrink(8.0), colors.text_secondary);
+            } else if symbol.is_positive() {
+                Icon::Pdf.paint(ui.painter(), symbol, colors.text_secondary);
             }
-            ui.painter().text(
+            ui.painter_at(cell).text(
                 egui::pos2(cell.center().x, cell.bottom() - 6.0),
                 egui::Align2::CENTER_CENTER,
                 page.to_string(),
@@ -246,9 +252,11 @@ impl Pages {
                     (screen.width() - 40.0).clamp(1.0, 400.0),
                     (screen.height() - 80.0).clamp(1.0, 480.0),
                 );
-                let size = texture.size_vec2();
-                let scale = (bounds.x / size.x).min(bounds.y / size.y);
-                ui.add(egui::Image::new(texture).fit_to_exact_size(size * scale));
+                if let Some(size) =
+                    super::ui::fitted_preview_size(bounds, texture.size_vec2(), true)
+                {
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(size));
+                }
             } else if let Some(ready) = ready {
                 ui.label(&ready.data.text);
             } else {

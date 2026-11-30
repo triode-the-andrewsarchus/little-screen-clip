@@ -1284,11 +1284,31 @@ pub(super) fn preview_hovered(ui: &Ui, rect: Rect) -> bool {
 /// Paints a file-type icon and reserves the shared strip area beside it.
 pub(super) fn strip_body(ui: &Ui, row: Rect, icon: Icon, colors: WorkbenchColors) -> Rect {
     let thumbnail = Rect::from_min_size(row.min + vec2(6.0, 32.0), vec2(64.0, 66.0));
-    icon.paint(ui.painter(), thumbnail.shrink(18.0), colors.text_secondary);
+    let symbol = thumbnail.shrink(18.0).intersect(row);
+    if symbol.is_positive() {
+        icon.paint(ui.painter(), symbol, colors.text_secondary);
+    }
     Rect::from_min_max(
         pos2(thumbnail.right() + 8.0, thumbnail.top()),
         row.max - vec2(6.0, 10.0),
     )
+}
+
+pub(super) fn fitted_preview_size(
+    bounds: egui::Vec2,
+    source: egui::Vec2,
+    upscale: bool,
+) -> Option<egui::Vec2> {
+    if !bounds.is_finite()
+        || !source.is_finite()
+        || bounds.min_elem() <= 0.0
+        || source.min_elem() <= 0.0
+    {
+        return None;
+    }
+    let scale = (bounds.x / source.x).min(bounds.y / source.y);
+    let size = source * if upscale { scale } else { scale.min(1.0) };
+    (size.is_finite() && size.min_elem() > 0.0).then_some(size)
 }
 
 /// Lays out numbered strip items and paints omitted middle items consistently.
@@ -1299,6 +1319,9 @@ pub(super) fn strip_cells(
     width: f32,
     colors: WorkbenchColors,
 ) -> Vec<(usize, Rect)> {
+    if !strip.is_positive() || !width.is_finite() || width <= 0.0 {
+        return Vec::new();
+    }
     slots
         .into_iter()
         .enumerate()
@@ -1558,6 +1581,9 @@ pub(super) fn media_header(
     columns: Option<ListColumns>,
     colors: WorkbenchColors,
 ) {
+    if !header.is_positive() {
+        return;
+    }
     if let Some(columns) = columns {
         columns.paint(
             ui,
@@ -2263,6 +2289,30 @@ pub(super) fn information_strip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_fit_requires_positive_finite_geometry_and_preserves_aspect_ratio() {
+        let bounds = vec2(50.0, 50.0);
+        let source = vec2(20.0, 10.0);
+        for invalid in [
+            vec2(0.0, 1.0),
+            vec2(1.0, -1.0),
+            vec2(f32::NAN, 1.0),
+            vec2(1.0, f32::INFINITY),
+        ] {
+            assert_eq!(fitted_preview_size(bounds, invalid, true), None);
+            assert_eq!(fitted_preview_size(invalid, source, true), None);
+        }
+        assert_eq!(fitted_preview_size(bounds, source, false), Some(source));
+        assert_eq!(
+            fitted_preview_size(bounds, source, true),
+            Some(vec2(50.0, 25.0))
+        );
+        assert_eq!(
+            fitted_preview_size(vec2(5.0, 50.0), source, false),
+            Some(vec2(5.0, 2.5))
+        );
+    }
 
     #[test]
     fn folder_tree_reveal_does_not_scroll_an_already_visible_folder() {
