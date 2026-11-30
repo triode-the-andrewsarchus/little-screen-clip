@@ -214,6 +214,7 @@ impl FileManager {
         self.video_previews.set_context(context);
         self.gallery_layout.set_context(context);
         self.gallery_hover.set_context(context);
+        self.similarity_canvas.set_context(context);
     }
     pub(in crate::file_manager) fn take_available_open_file(&mut self) -> Option<PathBuf> {
         let path = self.open_file.take()?;

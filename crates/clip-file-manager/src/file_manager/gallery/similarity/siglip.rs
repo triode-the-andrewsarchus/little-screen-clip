@@ -9,7 +9,7 @@ use ort::{session::SessionOutputs, value::Tensor};
 
 use super::embedding::FeatureVector;
 use crate::{
-    file_manager::gallery::thumbnail,
+    file_manager::{gallery::thumbnail, search::PreviewContext},
     onnx_runtime::{
         SIGLIP2_GIANT_MODEL_NAME, SIGLIP2_GIANT_TEXT_MODEL_NAME, SIGLIP2_GIANT_TOKENIZER_NAME,
         ensure_model, load_session,
@@ -60,9 +60,12 @@ impl SiglipEmbedder {
     pub fn embed_resilient(
         &mut self,
         paths: &[PathBuf],
+        context: &PreviewContext,
         cancelled: &AtomicBool,
     ) -> Vec<Option<FeatureVector>> {
-        embed_with_isolation(paths, cancelled, |paths| self.embed_batch(paths, cancelled))
+        embed_with_isolation(paths, cancelled, |paths| {
+            self.embed_batch(paths, context, cancelled)
+        })
     }
 
     /// Embeds a batch of images into L2-normalized feature vectors.
@@ -73,6 +76,7 @@ impl SiglipEmbedder {
     pub fn embed_batch(
         &mut self,
         paths: &[PathBuf],
+        context: &PreviewContext,
         cancelled: &AtomicBool,
     ) -> Result<Vec<FeatureVector>, String> {
         let b = paths.len();
@@ -89,8 +93,10 @@ impl SiglipEmbedder {
                 return Err("Cancelled".into());
             }
 
-            let thumb = thumbnail::load(path, SIGLIP_INPUT_SIZE, 1, cancelled)
-                .ok_or_else(|| format!("Failed to load thumbnail for {}", path.display()))?;
+            let thumb = context.read(path, cancelled, || {
+                thumbnail::load(path, SIGLIP_INPUT_SIZE, 1, cancelled)
+                    .ok_or_else(|| format!("Failed to load thumbnail for {}", path.display()))
+            })?;
 
             write_image_input(batch_arr.index_axis_mut(Axis(0), idx), &thumb)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -485,7 +491,11 @@ mod tests {
         let mut vision = SiglipEmbedder::try_new().expect("Initialize vision encoder");
         let mut text = SiglipTextEmbedder::try_new().expect("Initialize text encoder");
         let vectors = vision
-            .embed_batch(&[cat_path, burger_path], &AtomicBool::new(false))
+            .embed_batch(
+                &[cat_path, burger_path],
+                &PreviewContext::default(),
+                &AtomicBool::new(false),
+            )
             .unwrap();
         let cat = vectors[0].to_vec();
         let burger = vectors[1].to_vec();

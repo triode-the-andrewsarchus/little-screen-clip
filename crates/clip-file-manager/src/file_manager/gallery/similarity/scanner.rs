@@ -1,6 +1,10 @@
 //! Safe recursive directory traversal for image files.
+use little_clip_core::kernel_interface::{Kind, classify_handle, pin};
+use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use std::{
     collections::HashSet,
+    fs::File,
+    os::fd::AsRawFd,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -14,72 +18,94 @@ use super::super::super::filesystem::{Entry, read_entry};
 /// with collected entries if `cancelled` is set or if `photo_limit` is reached.
 pub fn scan_recursive_photos(
     root: &Path,
+    observed_object: Option<(u64, u64)>,
     show_hidden: bool,
     photo_limit: usize,
     max_depth: usize,
     cancelled: &AtomicBool,
 ) -> Vec<Entry> {
-    let mut results = Vec::new();
-    let mut visited_dirs = HashSet::new();
-
-    let root_canon = match root.canonicalize() {
-        Ok(p) => p,
-        Err(_) => root.to_path_buf(),
+    let Ok(anchor) = pin(root, false) else {
+        return Vec::new();
     };
-
-    if let Ok(meta) = std::fs::metadata(&root_canon) {
-        visited_dirs.insert((meta.dev(), meta.ino()));
+    let Some(anchor_object) = directory_object(&anchor) else {
+        return Vec::new();
+    };
+    if observed_object.is_some_and(|observed| observed != anchor_object) {
+        return Vec::new();
     }
 
-    let mut dir_queue: Vec<(PathBuf, usize)> = vec![(root_canon, 0)];
+    let mut visited = HashSet::new();
+    let mut directories = vec![(PathBuf::from("."), 0)];
+    let mut results = Vec::new();
 
-    while let Some((dir_path, depth)) = dir_queue.pop() {
-        if cancelled.load(Ordering::Relaxed) {
+    while let Some((relative, depth)) = directories.pop() {
+        if cancelled.load(Ordering::Relaxed) || results.len() >= photo_limit {
             break;
         }
-        if depth > max_depth {
-            continue;
-        }
-        if results.len() >= photo_limit {
-            break;
-        }
-
-        // Validate that this path is not a kernel/pseudo interface
-        if !little_clip_core::kernel_interface::classify(&dir_path)
-            .is_ok_and(|kind| !kind.protected())
-        {
-            continue;
-        }
-
-        let Ok(reader) = std::fs::read_dir(&dir_path) else {
+        let Some(directory) = scan_directory(&anchor, &relative, &mut visited) else {
             continue;
         };
-
+        let Ok(reader) = std::fs::read_dir(format!("/proc/self/fd/{}", directory.as_raw_fd()))
+        else {
+            continue;
+        };
         for child in reader.flatten() {
             if cancelled.load(Ordering::Relaxed) || results.len() >= photo_limit {
                 break;
             }
-            let file_name = child.file_name();
-            let is_hidden = file_name.as_encoded_bytes().starts_with(b".");
-            if is_hidden && !show_hidden {
+            let name = child.file_name();
+            let Ok(kind) = child.file_type() else {
+                continue;
+            };
+            if (!show_hidden && name.as_encoded_bytes().starts_with(b".")) || kind.is_symlink() {
                 continue;
             }
-
-            let entry = read_entry(child, true);
-            if entry.directory {
-                if let Ok(meta) = std::fs::metadata(&entry.path) {
-                    let key = (meta.dev(), meta.ino());
-                    if visited_dirs.insert(key) {
-                        dir_queue.push((entry.path.clone(), depth + 1));
-                    }
+            let relative_child = relative.join(name);
+            if kind.is_dir() && depth < max_depth {
+                directories.push((relative_child, depth + 1));
+            } else if kind.is_file() {
+                let mut entry = read_entry(child, false);
+                if !entry.symlink && entry.is_photo() {
+                    entry.path =
+                        root.join(relative_child.strip_prefix(".").unwrap_or(&relative_child));
+                    results.push(entry);
                 }
-            } else if entry.is_photo() {
-                results.push(entry);
             }
         }
     }
-
+    let current = pin(root, false).ok().as_ref().and_then(directory_object);
+    if current != Some(anchor_object) {
+        results.clear();
+    }
     results
+}
+
+fn directory_object(directory: &File) -> Option<(u64, u64)> {
+    let metadata = directory.metadata().ok()?;
+    metadata.is_dir().then(|| (metadata.dev(), metadata.ino()))
+}
+
+fn scan_directory(
+    anchor: &File,
+    relative: &Path,
+    visited: &mut HashSet<(u64, u64)>,
+) -> Option<File> {
+    let directory = File::from(
+        openat2(
+            anchor,
+            relative,
+            OFlags::PATH | OFlags::CLOEXEC | OFlags::DIRECTORY,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+        )
+        .ok()?,
+    );
+    if classify_handle(&directory).ok()? != Kind::Content {
+        return None;
+    }
+    visited
+        .insert(directory_object(&directory)?)
+        .then_some(directory)
 }
 
 #[cfg(test)]
@@ -87,6 +113,57 @@ mod tests {
     use super::*;
 
     const DEFAULT_TEST_DIRECTORY_DEPTH: usize = 16;
+
+    fn scan(
+        root: &Path,
+        show_hidden: bool,
+        photo_limit: usize,
+        max_depth: usize,
+        cancelled: &AtomicBool,
+    ) -> Vec<Entry> {
+        scan_recursive_photos(root, None, show_hidden, photo_limit, max_depth, cancelled)
+    }
+
+    #[test]
+    fn recursive_scan_does_not_follow_directory_aliases() {
+        let folder = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("outside.jpg"), b"outside").unwrap();
+        std::os::unix::fs::symlink(outside.path(), folder.path().join("redirect")).unwrap();
+        std::os::unix::fs::symlink("/proc", folder.path().join("kernel")).unwrap();
+        let nested = folder.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(nested.join("visible.jpg"), b"fixture").unwrap();
+
+        let photos = scan(folder.path(), false, 10, 5, &AtomicBool::new(false));
+        assert_eq!(photos.len(), 1);
+        assert_eq!(photos[0].path, nested.join("visible.jpg"));
+        assert!(
+            scan(
+                &folder.path().join("redirect"),
+                false,
+                10,
+                5,
+                &AtomicBool::new(false)
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn queued_scan_does_not_adopt_a_replacement_root() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let original = directory_object(&pin(&root, false).unwrap()).unwrap();
+        std::fs::rename(&root, folder.path().join("original")).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("replacement.jpg"), b"fixture").unwrap();
+        assert!(
+            scan_recursive_photos(&root, Some(original), false, 10, 5, &AtomicBool::new(false))
+                .is_empty()
+        );
+    }
 
     #[test]
     fn recursive_scanner_skips_over_depth_branches_without_abandoning_siblings() {
@@ -112,7 +189,7 @@ mod tests {
         std::fs::write(branch_c.join("photo_c.png"), b"fake_png").unwrap();
 
         let cancelled = AtomicBool::new(false);
-        let photos = scan_recursive_photos(
+        let photos = scan(
             root,
             false,
             10_000,
@@ -135,7 +212,7 @@ mod tests {
         std::fs::write(root.join(".hidden.jpg"), b"fake_jpeg").unwrap();
 
         let cancelled = AtomicBool::new(false);
-        let without_hidden = scan_recursive_photos(
+        let without_hidden = scan(
             root,
             false,
             10_000,
@@ -145,8 +222,7 @@ mod tests {
         assert_eq!(without_hidden.len(), 1);
         assert_eq!(without_hidden[0].name, "visible.jpg");
 
-        let with_hidden =
-            scan_recursive_photos(root, true, 10_000, DEFAULT_TEST_DIRECTORY_DEPTH, &cancelled);
+        let with_hidden = scan(root, true, 10_000, DEFAULT_TEST_DIRECTORY_DEPTH, &cancelled);
         assert_eq!(with_hidden.len(), 2);
     }
 
@@ -157,7 +233,7 @@ mod tests {
             std::fs::write(temp.path().join(format!("photo_{index}.jpg")), b"fixture").unwrap();
         }
 
-        let photos = scan_recursive_photos(
+        let photos = scan(
             temp.path(),
             false,
             3,
@@ -174,9 +250,9 @@ mod tests {
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(nested.join("photo.jpg"), b"fixture").unwrap();
 
-        let shallow = scan_recursive_photos(temp.path(), false, 10, 2, &AtomicBool::new(false));
+        let shallow = scan(temp.path(), false, 10, 2, &AtomicBool::new(false));
         assert!(shallow.is_empty());
-        let deep = scan_recursive_photos(temp.path(), false, 10, 3, &AtomicBool::new(false));
+        let deep = scan(temp.path(), false, 10, 3, &AtomicBool::new(false));
         assert_eq!(deep.len(), 1);
     }
 }

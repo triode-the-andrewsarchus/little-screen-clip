@@ -286,6 +286,7 @@ struct ScanSignature {
 
 /// Interactive 2D canvas displaying clustered photo similarity grids.
 pub(in crate::file_manager) struct SimilarityCanvas {
+    context: crate::file_manager::search::PreviewContext,
     pub pan: egui::Vec2,
     pub zoom: f32,
     pub tile_size: f32,
@@ -320,6 +321,7 @@ pub(in crate::file_manager) struct SimilarityCanvas {
 impl Default for SimilarityCanvas {
     fn default() -> Self {
         Self {
+            context: Default::default(),
             pan: egui::vec2(24.0, 24.0),
             zoom: 1.0,
             tile_size: DEFAULT_TILE_SIZE,
@@ -360,6 +362,14 @@ fn worker_pool() -> &'static BackgroundJobs {
 }
 
 impl SimilarityCanvas {
+    pub fn set_context(&mut self, context: &crate::file_manager::search::PreviewContext) {
+        if self.context.replace(context) {
+            self.invalidate();
+            self.hashes.clear();
+            self.set_entries(Vec::new());
+        }
+    }
+
     pub fn is_current_directory(&self, directory: &std::path::Path) -> bool {
         self.current_signature
             .as_ref()
@@ -684,6 +694,7 @@ impl SimilarityCanvas {
         max_depth: usize,
         timeout_seconds: u64,
     ) {
+        let recurse = recurse && !self.context.active();
         let sig = ScanSignature {
             directory: directory.path.clone(),
             revision: directory.signature,
@@ -703,8 +714,16 @@ impl SimilarityCanvas {
 
         if recurse {
             let root = directory.path.clone();
+            let observed_object = directory.object;
             let scan = move |cancelled: &std::sync::atomic::AtomicBool| {
-                scan_recursive_photos(&root, show_hidden, photo_limit, max_depth, cancelled)
+                scan_recursive_photos(
+                    &root,
+                    observed_object,
+                    show_hidden,
+                    photo_limit,
+                    max_depth,
+                    cancelled,
+                )
             };
             let task = if timeout_seconds == 0 {
                 Task::start_unbounded(worker_pool(), scan)
@@ -713,23 +732,16 @@ impl SimilarityCanvas {
                 Task::start(worker_pool(), timeout, scan).with_response_deadline(timeout)
             };
             self.scan_job = Some(task);
-            let photos: Vec<Entry> = visible_indices
-                .iter()
-                .filter_map(|&idx| directory.entries.get(idx))
-                .filter(|e| e.is_photo())
-                .cloned()
-                .collect();
-            self.set_entries(photos);
         } else {
             self.scan_job = None;
-            let photos: Vec<Entry> = visible_indices
-                .iter()
-                .filter_map(|&idx| directory.entries.get(idx))
-                .filter(|e| e.is_photo())
-                .cloned()
-                .collect();
-            self.set_entries(photos);
         }
+        let photos = visible_indices
+            .iter()
+            .filter_map(|&idx| directory.entries.get(idx))
+            .filter(|entry| entry.is_photo())
+            .cloned()
+            .collect();
+        self.set_entries(photos);
     }
 
     pub fn set_entries(&mut self, entries: Vec<Entry>) {
@@ -814,8 +826,9 @@ impl SimilarityCanvas {
         }
 
         let (batch_tx, batch_rx) = mpsc::channel();
+        let context = self.context.clone();
         let index = move |cancelled: &std::sync::atomic::AtomicBool| {
-            super::index::index_images(missing, cancelled, batch_tx);
+            super::index::index_images(missing, &context, cancelled, batch_tx);
         };
         let task = if self.timeout_seconds == 0 {
             Task::start_unbounded(worker_pool(), index)
