@@ -46,6 +46,9 @@ pub(super) fn dash_intervals(path: &usvg::Path) -> f64 {
         return 0.0;
     };
     let cycle: f64 = dashes.iter().copied().map(f64::from).sum();
+    if !cycle.is_finite() || cycle <= 0.0 {
+        return f64::INFINITY;
+    }
     let polygon_length: f64 = path
         .data()
         .points()

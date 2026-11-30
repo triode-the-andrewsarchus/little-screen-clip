@@ -7,7 +7,7 @@ Merman 0.10.0 and its MIT/Apache-2.0 components are used under the MIT license
 
 The native ELK implementation, `merman-elk-layered` 0.10.0, is a separate,
 unmodified EPL-2.0 dependency. Its license is reproduced in
-`merman-elk-EPL-2.0.txt`. Source corresponding to the locked release is available at:
+`EPL-2.0.txt`. Source corresponding to the locked release is available at:
 
 - https://crates.io/api/v1/crates/merman-elk-layered/0.10.0/download
 - https://github.com/Latias94/merman/tree/e0e75bcab2fa8e39dd7a09465b7f2e035eda82ef/crates/merman-elk-layered

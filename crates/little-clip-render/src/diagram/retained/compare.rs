@@ -176,7 +176,8 @@ fn items(tree: &usvg::Tree) -> Result<Vec<Item<'_>>, String> {
     collect(tree.root(), &mut items)?;
     // Preview painting expands SVG dashes into geometry. Keep this work
     // bounded independently of the retained path segment count.
-    if items.iter().map(Item::dash_intervals).sum::<f64>() > 262_144.0 {
+    let intervals = items.iter().map(Item::dash_intervals).sum::<f64>();
+    if !intervals.is_finite() || intervals > 262_144.0 {
         return Err("SVG dashes exceed the preview geometry budget".into());
     }
     Ok(items)
@@ -325,6 +326,21 @@ mod tests {
             <path fill="#0000ff" d="M4 5h11v7H4z"/>"##,
         );
         assert!(run(&a, &b).matches());
+    }
+
+    #[test]
+    fn dense_dashes_exceed_the_preview_budget_before_painting() {
+        let dense = svg(
+            r#"<path d="M 1 20 H 99" fill="none" stroke="red" stroke-dasharray="0.0002 0.0002"/>"#,
+        );
+        let sparse = dense.replace("0.0002 0.0002", "2 2");
+        assert!(run(&sparse, &sparse).matches());
+
+        let result = compare(dense.as_bytes(), sparse.as_bytes(), &AtomicBool::new(false));
+        assert_eq!(
+            result.err().as_deref(),
+            Some("Base SVG: SVG dashes exceed the preview geometry budget")
+        );
     }
 
     #[test]

@@ -18,7 +18,8 @@ verifying the archive integrity. The import commit is separate from application
 integration. No upstream JavaScript is patched. The package and its bundled
 onml, tspan, logidrom and bit-field components use MIT licenses, reproduced beside
 this notice. The package declares onml ^2.3.0, tspan ^0.4.0, logidrom ^1.2.1 and
-bit-field ^1.11.0; notices are from those releases. Published bundles do not ship
+bit-field ^1.11.0; notices are from those releases. Onml and bit-field share the identical
+license text in `wavedrom-components-MIT.txt`. Published bundles do not ship
 a dependency lockfile, so exact resolved versions are not inferred from ranges.
 
 QuickJS is compiled into the application through rquickjs 0.14.0, with only its
