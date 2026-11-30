@@ -960,32 +960,39 @@ fn focused_binary_diff_search_escape_clears_query_before_close() {
     assert_eq!(ctx.memory(|memory| memory.focused()), Some(search_id));
     assert!(ctx.egui_wants_keyboard_input());
 
-    let mut close_requested = false;
-    let _ = clip_ui::test_support::run_frame(
-        &ctx,
-        egui::RawInput {
-            screen_rect: Some(screen_rect),
-            events: vec![egui::Event::Key {
-                key: egui::Key::Escape,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            ..Default::default()
-        },
-        |ctx| {
-            ctx.root_ui(|ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    state.render_ui(ui, ctx, &palette, &mut close_requested);
-                })
-            });
-        },
-    );
-
-    assert!(state.search_query.is_empty());
-    assert!(state.nav.search_matches.is_empty());
-    assert!(!close_requested, "Escape clears the focused search first");
+    let mut press_escape = |expected_close| {
+        let mut close_requested = false;
+        let _ = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(screen_rect),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        state.render_ui(ui, ctx, &palette, &mut close_requested);
+                    })
+                });
+                assert!(
+                    !ctx.input(|input| input.key_pressed(egui::Key::Escape)),
+                    "Escape must be consumed before the host handles shortcuts"
+                );
+            },
+        );
+        assert_eq!(close_requested, expected_close);
+        assert!(state.search_query.is_empty());
+        assert!(state.nav.search_matches.is_empty());
+    };
+    press_escape(false);
+    press_escape(true);
 }
 
 #[test]
