@@ -1,6 +1,6 @@
 //! NTSC and VHS video emulation effect.
 
-use super::DepthMaskConfig;
+use super::{DepthMaskConfig, effect_value};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -201,6 +201,7 @@ impl Default for NtscParams {
 
 /// Convert NtscParams to an NtscEffect configuration from ntsc-rs.
 pub fn params_to_ntsc_effect(params: &NtscParams) -> ntsc_rs::NtscEffect {
+    let defaults = NtscParams::default();
     let mut effect = ntsc_rs::NtscEffect::default();
     effect.random_seed = params.random_seed;
     effect.use_field = if params.scanlines {
@@ -208,17 +209,34 @@ pub fn params_to_ntsc_effect(params: &NtscParams) -> ntsc_rs::NtscEffect {
     } else {
         ntsc_rs::settings::standard::UseField::Both
     };
-    effect.luma_smear = params.luma_smear.clamp(0.0, 1.0);
-    effect.composite_sharpening = params.composite_sharpening.clamp(0.0, 3.0);
-    effect.snow_intensity = params.snow.clamp(0.0, 0.1);
-    effect.snow_anisotropy = params.snow_anisotropy.clamp(0.0, 1.0);
+    effect.luma_smear = effect_value(params.luma_smear, 0.0, 1.0, defaults.luma_smear);
+    effect.composite_sharpening = effect_value(
+        params.composite_sharpening,
+        0.0,
+        3.0,
+        defaults.composite_sharpening,
+    );
+    effect.snow_intensity = effect_value(params.snow, 0.0, 0.1, defaults.snow);
+    effect.snow_anisotropy =
+        effect_value(params.snow_anisotropy, 0.0, 1.0, defaults.snow_anisotropy);
 
-    effect.chroma_delay_horizontal = params.chroma_delay_x.clamp(-12.0, 12.0);
+    effect.chroma_delay_horizontal =
+        effect_value(params.chroma_delay_x, -12.0, 12.0, defaults.chroma_delay_x);
     effect.chroma_delay_vertical = params.chroma_delay_y.clamp(-4, 4);
     effect.chroma_vert_blend = params.chroma_vert_blend;
 
-    effect.chroma_phase_error = params.chroma_phase_error.clamp(0.0, 1.0);
-    effect.chroma_phase_noise_intensity = params.chroma_phase_noise.clamp(0.0, 0.2);
+    effect.chroma_phase_error = effect_value(
+        params.chroma_phase_error,
+        0.0,
+        1.0,
+        defaults.chroma_phase_error,
+    );
+    effect.chroma_phase_noise_intensity = effect_value(
+        params.chroma_phase_noise,
+        0.0,
+        0.2,
+        defaults.chroma_phase_noise,
+    );
 
     effect.video_scanline_phase_shift = match params.phase_shift {
         NtscPhaseShift::Degrees0 => ntsc_rs::settings::standard::PhaseShift::Degrees0,
@@ -246,30 +264,34 @@ pub fn params_to_ntsc_effect(params: &NtscParams) -> ntsc_rs::NtscEffect {
     effect.chroma_lowpass_in = clow;
     effect.chroma_lowpass_out = clow;
 
-    if params.chroma_noise > 0.001 {
+    let chroma_noise = effect_value(params.chroma_noise, 0.0, 1.0, defaults.chroma_noise);
+    if chroma_noise > 0.001 {
         effect.chroma_noise.enabled = true;
-        effect.chroma_noise.settings.intensity = params.chroma_noise.clamp(0.0, 1.0);
+        effect.chroma_noise.settings.intensity = chroma_noise;
     } else {
         effect.chroma_noise.enabled = false;
     }
 
-    if params.luma_noise > 0.001 {
+    let luma_noise = effect_value(params.luma_noise, 0.0, 1.0, defaults.luma_noise);
+    if luma_noise > 0.001 {
         effect.luma_noise.enabled = true;
-        effect.luma_noise.settings.intensity = params.luma_noise.clamp(0.0, 1.0);
+        effect.luma_noise.settings.intensity = luma_noise;
     } else {
         effect.luma_noise.enabled = false;
     }
 
-    if params.composite_noise > 0.001 {
+    let composite_noise = effect_value(params.composite_noise, 0.0, 1.0, defaults.composite_noise);
+    if composite_noise > 0.001 {
         effect.composite_noise.enabled = true;
-        effect.composite_noise.settings.intensity = params.composite_noise.clamp(0.0, 1.0);
+        effect.composite_noise.settings.intensity = composite_noise;
     } else {
         effect.composite_noise.enabled = false;
     }
 
-    if params.ringing > 0.001 {
+    let ringing = effect_value(params.ringing, 0.0, 2.0, defaults.ringing);
+    if ringing > 0.001 {
         effect.ringing.enabled = true;
-        effect.ringing.settings.intensity = params.ringing;
+        effect.ringing.settings.intensity = ringing;
     } else {
         effect.ringing.enabled = false;
     }
@@ -281,19 +303,22 @@ pub fn params_to_ntsc_effect(params: &NtscParams) -> ntsc_rs::NtscEffect {
             VhsTapeSpeed::LP => ntsc_rs::settings::standard::VHSTapeSpeed::LP,
             VhsTapeSpeed::EP => ntsc_rs::settings::standard::VHSTapeSpeed::EP,
         };
-        if params.edge_wave > 0.001 {
+        let edge_wave = effect_value(params.edge_wave, 0.0, 2.0, defaults.edge_wave);
+        if edge_wave > 0.001 {
             effect.vhs_settings.settings.edge_wave.enabled = true;
-            effect.vhs_settings.settings.edge_wave.settings.intensity = params.edge_wave;
+            effect.vhs_settings.settings.edge_wave.settings.intensity = edge_wave;
         } else {
             effect.vhs_settings.settings.edge_wave.enabled = false;
         }
-        if params.vhs_sharpen > 0.001 {
+        let vhs_sharpen = effect_value(params.vhs_sharpen, 0.0, 1.0, defaults.vhs_sharpen);
+        if vhs_sharpen > 0.001 {
             effect.vhs_settings.settings.sharpen.enabled = true;
-            effect.vhs_settings.settings.sharpen.settings.intensity = params.vhs_sharpen;
+            effect.vhs_settings.settings.sharpen.settings.intensity = vhs_sharpen;
         } else {
             effect.vhs_settings.settings.sharpen.enabled = false;
         }
-        effect.vhs_settings.settings.chroma_loss = params.vhs_chroma_loss * 0.0005;
+        effect.vhs_settings.settings.chroma_loss =
+            effect_value(params.vhs_chroma_loss, 0.0, 1.0, defaults.vhs_chroma_loss) * 0.0005;
     } else {
         effect.vhs_settings.enabled = false;
     }
@@ -304,10 +329,11 @@ pub fn params_to_ntsc_effect(params: &NtscParams) -> ntsc_rs::NtscEffect {
         effect.head_switching.settings.horiz_shift = 15.0;
     }
 
-    if params.tracking_noise > 0.001 {
+    let tracking_noise = effect_value(params.tracking_noise, 0.0, 1.0, defaults.tracking_noise);
+    if tracking_noise > 0.001 {
         effect.tracking_noise.enabled = true;
-        effect.tracking_noise.settings.noise_intensity = params.tracking_noise;
-        effect.tracking_noise.settings.wave_intensity = params.tracking_noise * 1.5;
+        effect.tracking_noise.settings.noise_intensity = tracking_noise;
+        effect.tracking_noise.settings.wave_intensity = tracking_noise * 1.5;
         effect.tracking_noise.settings.height = 14;
     } else {
         effect.tracking_noise.enabled = false;

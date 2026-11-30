@@ -1,6 +1,6 @@
 //! Lens chromatic aberration effect.
 
-use super::{DepthMaskConfig, is_cancelled, sample_bilinear_channel};
+use super::{DepthMaskConfig, effect_value, is_cancelled, sample_bilinear_channel};
 use image::{Rgba, RgbaImage};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -45,7 +45,9 @@ pub(super) fn apply_lens_aberration_cancellable(
         return None;
     }
     let (w, h) = (img.width(), img.height());
-    if w == 0 || h == 0 || params.strength <= 0.001 {
+    let defaults = LensAberrationParams::default();
+    let strength = effect_value(params.strength, 0.0, 100.0, defaults.strength);
+    if w == 0 || h == 0 || strength <= 0.001 {
         return Some(img.clone());
     }
 
@@ -54,11 +56,11 @@ pub(super) fn apply_lens_aberration_cancellable(
     let max_radius = (cx * cx + cy * cy).sqrt().max(1.0);
 
     // Maximum displacement in pixels (scale with image diagonal)
-    let max_disp = (params.strength / 100.0) * (w.max(h) as f32) * 0.035;
-    let falloff_ratio = (params.falloff / 100.0).clamp(0.0, 1.0);
+    let max_disp = (strength / 100.0) * (w.max(h) as f32) * 0.035;
+    let falloff_ratio = effect_value(params.falloff, 0.0, 100.0, defaults.falloff) / 100.0;
 
     // Color balance factors for R, G, B
-    let cb = (params.color_balance / 50.0).clamp(-1.0, 1.0);
+    let cb = effect_value(params.color_balance, -50.0, 50.0, defaults.color_balance) / 50.0;
     let (s_r, s_g, s_b) = if cb >= 0.0 {
         // cb = 0: R=+1, G=0, B=-1 (balanced)
         // cb = +1: R=-1, G=-1, B=+1 (blue vs yellow)
