@@ -10,14 +10,18 @@ cd "$SCRIPT_DIR"
 
 PID_FILE="$SCRIPT_DIR/.little-clipd.pid"
 LOG_FILE="$SCRIPT_DIR/little-clipd.log"
+WORKSPACE_TARGET_DIR="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"
+if [[ "$WORKSPACE_TARGET_DIR" != /* ]]; then
+    WORKSPACE_TARGET_DIR="$SCRIPT_DIR/$WORKSPACE_TARGET_DIR"
+fi
 # Partial builds can leave different binaries available in different profiles.
 function workspace_binary() {
     local binary="$1"
-    local release="$SCRIPT_DIR/target/release/$binary"
+    local release="$WORKSPACE_TARGET_DIR/release/$binary"
     if [ -x "$release" ]; then
         printf '%s\n' "$release"
     else
-        printf '%s\n' "$SCRIPT_DIR/target/debug/$binary"
+        printf '%s\n' "$WORKSPACE_TARGET_DIR/debug/$binary"
     fi
 }
 
@@ -404,14 +408,16 @@ function run_file_manager() {
     local file_manager_bin binary_dir
     file_manager_bin=$(workspace_binary clip-file-manager)
     binary_dir=$(dirname "$file_manager_bin")
-    if [ ! -x "$file_manager_bin" ] || [ ! -x "$binary_dir/timelens" ] || [ ! -x "$binary_dir/video-strip" ]; then
+    if [ ! -x "$file_manager_bin" ] ||
+       { [ ! -x "$binary_dir/timelens" ] && [ ! -x "$WORKSPACE_TARGET_DIR/tools/timelens/timelens" ]; } ||
+       { [ ! -x "$binary_dir/video-strip" ] && [ ! -x "$WORKSPACE_TARGET_DIR/tools/video-strip/video-strip" ]; }; then
         ensure_dependencies
         "$SCRIPT_DIR/scripts/build_timelens.sh"
         "$SCRIPT_DIR/scripts/build_video_strip.sh"
     fi
     if [ ! -x "$file_manager_bin" ]; then
         cargo build --release -p clip-file-manager -p clip-media-worker
-        file_manager_bin="$SCRIPT_DIR/target/release/clip-file-manager"
+        file_manager_bin="$WORKSPACE_TARGET_DIR/release/clip-file-manager"
     fi
     ensure_media_worker "$file_manager_bin"
     ensure_sigrok_decoder "$(dirname "$file_manager_bin")"
@@ -647,12 +653,13 @@ case "${1:-}" in
             cargo build --release "$@"
             python3 "$SCRIPT_DIR/scripts/build_media_helper.py"
         fi
-        if [ -x "$SCRIPT_DIR/target/release/clip-file-manager" ]; then
-            "$SCRIPT_DIR/scripts/build_sigrok_decoder.sh" || echo 'Optional Sigrok decoder build failed.' >&2
+        if [ -x "$WORKSPACE_TARGET_DIR/release/clip-file-manager" ]; then
+            "$SCRIPT_DIR/scripts/build_sigrok_decoder.sh" "$WORKSPACE_TARGET_DIR/tools/sigrok-decoder" ||
+                echo 'Optional Sigrok decoder build failed.' >&2
             "$SCRIPT_DIR/scripts/build_timelens.sh"
             "$SCRIPT_DIR/scripts/build_video_strip.sh"
         fi
-        echo -e "${GREEN}Build complete! (target/release)${NC}"
+        echo -e "${GREEN}Build complete! ($WORKSPACE_TARGET_DIR/release)${NC}"
         ;;
     sweep)
         shift || true
