@@ -172,11 +172,10 @@ impl Update {
         if self.tracks.as_ref().is_some_and(|tracks| !tracks.valid()) {
             return Err(io::Error::other("Invalid playback track catalogue"));
         }
-        let pixels = u64::from(self.width) * u64::from(self.height) * 4;
-        if self.bytes > MAX_FRAME_BYTES
-            || pixels != self.bytes as u64
-            || self.width > 1920
+        if self.width > 1920
             || self.height > 1920
+            || self.bytes > MAX_FRAME_BYTES
+            || u64::from(self.width) * u64::from(self.height) * 4 != self.bytes as u64
             || (self.bytes == 0 && (self.width != 0 || self.height != 0))
         {
             return Err(io::Error::other("Invalid playback frame dimensions"));
@@ -250,6 +249,11 @@ mod tests {
             },
             Update {
                 width: 0,
+                ..frame.clone()
+            },
+            Update {
+                width: u32::MAX,
+                height: u32::MAX,
                 ..frame.clone()
             },
             Update {
