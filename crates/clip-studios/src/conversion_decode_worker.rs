@@ -5,7 +5,7 @@ use image::RgbaImage;
 use little_clip_core::process::CommandError;
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const DECODE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -99,26 +99,11 @@ fn decode_with_timeout(
     control: &ImageToolProcessControl,
     timeout: Duration,
 ) -> Result<Option<RgbaImage>, String> {
-    let cancelled = || control.cancel.load(Ordering::Acquire);
-    if cancelled() {
-        return Err("cancelled".into());
-    }
+    check_decode_cancelled(&control.cancel)?;
     let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
     let input = directory.path().join("input.image");
     let output = directory.path().join("output.rgba");
-    let mut input_file = std::fs::File::create(&input).map_err(|error| error.to_string())?;
-    for chunk in encoded.chunks(COPY_CHUNK_BYTES) {
-        if cancelled() {
-            return Err("cancelled".into());
-        }
-        input_file
-            .write_all(chunk)
-            .map_err(|error| error.to_string())?;
-    }
-    drop(input_file);
-    if cancelled() {
-        return Err("cancelled".into());
-    }
+    write_decode_input(&input, encoded, &control.cancel)?;
 
     let max_size = (expected_pixel_bytes as u64).saturating_add(9);
     let status = crate::worker_cli::image_worker_request(
@@ -137,32 +122,64 @@ fn decode_with_timeout(
         error => error.to_string(),
     })?
     .status;
-    if cancelled() {
-        return Err("cancelled".into());
-    }
+    check_decode_cancelled(&control.cancel)?;
     if !status.success() {
         return Err(format!("conversion output decoder exited with {status}"));
     }
-    let size = std::fs::metadata(&output)
-        .map_err(|error| error.to_string())?
-        .len();
+    let result = read_decode_output(&output, max_size, &control.cancel);
+    check_decode_cancelled(&control.cancel)?;
+    result
+}
+
+fn check_decode_cancelled(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
+        Err("cancelled".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn write_decode_input(path: &Path, encoded: &[u8], cancel: &AtomicBool) -> Result<(), String> {
+    let mut file = std::fs::File::create(path).map_err(|error| error.to_string())?;
+    for chunk in encoded.chunks(COPY_CHUNK_BYTES) {
+        check_decode_cancelled(cancel)?;
+        file.write_all(chunk).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn read_decode_output(
+    path: &Path,
+    max_size: u64,
+    cancel: &AtomicBool,
+) -> Result<Option<RgbaImage>, String> {
+    let mut file = little_clip_core::kernel_interface::open_content(path, false)
+        .map_err(|error| error.to_string())?;
+    let size = file.metadata().map_err(|error| error.to_string())?.len();
     if size > max_size {
         return Err("conversion output decode exceeded image size".into());
     }
-    let mut file = std::fs::File::open(&output).map_err(|error| error.to_string())?;
     let mut status = [0_u8; 1];
     file.read_exact(&mut status)
         .map_err(|error| error.to_string())?;
     if status[0] == 0 && size == 1 {
-        return if cancelled() {
-            Err("cancelled".into())
-        } else {
-            Ok(None)
-        };
+        return Ok(None);
     }
     if status[0] != 1 || size < 9 {
         return Err("invalid conversion output decode status".into());
     }
+    let (width, height, pixel_bytes) = read_decode_dimensions(&mut file, size - 9)?;
+    let mut pixels = vec![0_u8; pixel_bytes];
+    for chunk in pixels.chunks_mut(COPY_CHUNK_BYTES) {
+        check_decode_cancelled(cancel)?;
+        file.read_exact(chunk).map_err(|error| error.to_string())?;
+    }
+    RgbaImage::from_raw(width, height, pixels)
+        .map(Some)
+        .ok_or_else(|| "invalid conversion output pixels".into())
+}
+
+fn read_decode_dimensions(file: &mut impl Read, size: u64) -> Result<(u32, u32, usize), String> {
     let mut dimensions = [0_u8; 8];
     file.read_exact(&mut dimensions)
         .map_err(|error| error.to_string())?;
@@ -172,22 +189,10 @@ fn decode_with_timeout(
         .checked_mul(height as usize)
         .and_then(|count| count.checked_mul(4))
         .ok_or("conversion output dimensions overflow")?;
-    if size != (pixel_bytes as u64).saturating_add(9) {
+    if size != pixel_bytes as u64 {
         return Err("invalid conversion output dimensions".into());
     }
-    let mut pixels = vec![0_u8; pixel_bytes];
-    for chunk in pixels.chunks_mut(COPY_CHUNK_BYTES) {
-        if cancelled() {
-            return Err("cancelled".into());
-        }
-        file.read_exact(chunk).map_err(|error| error.to_string())?;
-    }
-    if cancelled() {
-        return Err("cancelled".into());
-    }
-    RgbaImage::from_raw(width, height, pixels)
-        .map(Some)
-        .ok_or_else(|| "invalid conversion output pixels".into())
+    Ok((width, height, pixel_bytes))
 }
 
 #[cfg(all(test, unix))]
