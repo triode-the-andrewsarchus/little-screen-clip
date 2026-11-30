@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::path::Path;
 
-const MAX_ANIMATION_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+use crate::item::MAX_IMAGE_SOURCE_BYTES;
 const MAX_ANIMATION_PREVIEW_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ANIMATION_FRAMES: usize = 120;
 const MAX_ANIMATION_PREVIEW_EDGE: u32 = 1024;
@@ -135,8 +135,7 @@ pub fn decode_animated_gif_or_webp(
         return Some(thumb);
     }
 
-    let bytes =
-        crate::kernel_interface::read_content_bounded(path, MAX_ANIMATION_SOURCE_BYTES).ok()?;
+    let bytes = crate::kernel_interface::read_content_bounded(path, MAX_IMAGE_SOURCE_BYTES).ok()?;
     decode_animated_bytes(&bytes, max_w, max_h, max_frames)
 }
 
@@ -177,7 +176,7 @@ pub fn decode_animated_bytes(
     use image::codecs::gif::GifDecoder;
     use image::codecs::webp::WebPDecoder;
 
-    if bytes.len() > MAX_ANIMATION_SOURCE_BYTES || max_frames == 0 || max_w == 0 || max_h == 0 {
+    if bytes.len() > MAX_IMAGE_SOURCE_BYTES || max_frames == 0 || max_w == 0 || max_h == 0 {
         return None;
     }
     let size = [
@@ -197,7 +196,7 @@ pub fn decode_animated_bytes(
     process_image_frames(decoder.into_frames(), size, max_frames)
 }
 
-fn check_animation_canvas(decoder: &mut impl image::ImageDecoder) -> Option<()> {
+pub(crate) fn check_animation_canvas(decoder: &mut impl image::ImageDecoder) -> Option<()> {
     let mut limits = crate::item::raster_preview_limits();
     let (width, height) = decoder.dimensions();
     limits

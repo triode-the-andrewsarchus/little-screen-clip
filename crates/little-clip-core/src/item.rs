@@ -154,6 +154,9 @@ pub fn image_extension_for_mime(mime: &str) -> Option<&'static str> {
     }
 }
 
+/// Maximum encoded file size for in-memory clipboard images and animations.
+pub(crate) const MAX_IMAGE_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+
 /// Returns the shared allocation and dimension limits for raster previews.
 pub fn raster_preview_limits() -> image::Limits {
     let mut limits = image::Limits::default();
@@ -619,7 +622,7 @@ impl ClipItem {
     }
 
     fn from_image_file(path: &Path) -> Option<Self> {
-        let bytes = crate::kernel_interface::read_content(path).ok()?;
+        let bytes = crate::file_source::read_file_snapshot(path, MAX_IMAGE_SOURCE_BYTES).ok()?;
         let mime = guess_image_mime(path);
         let (w, h) = read_image_dimensions_with_mime(&bytes, Some(&mime)).unwrap_or((0, 0));
         let size_kb = bytes.len() as f64 / 1024.0;
@@ -1119,7 +1122,7 @@ impl ClipItem {
 
     /// Verifies animated image headers (GIF/WebP) and creates an `Animation` `ClipItem`.
     pub fn from_animated_image(path: PathBuf) -> Option<Self> {
-        let bytes = crate::kernel_interface::read_content(&path).ok()?;
+        let bytes = crate::file_source::read_file_snapshot(&path, MAX_IMAGE_SOURCE_BYTES).ok()?;
         let ext = path
             .extension()
             .map(|e| e.to_string_lossy().to_uppercase())
@@ -1128,9 +1131,10 @@ impl ClipItem {
         let is_anim = if ext == "GIF" {
             use image::AnimationDecoder;
             use image::codecs::gif::GifDecoder;
-            if let Ok(decoder) = GifDecoder::new(std::io::Cursor::new(&bytes)) {
+            if let Ok(mut decoder) = GifDecoder::new(std::io::Cursor::new(&bytes)) {
+                crate::animation::check_animation_canvas(&mut decoder)?;
                 let mut iter = decoder.into_frames();
-                iter.next().is_some() && iter.next().is_some()
+                matches!(iter.next(), Some(Ok(_))) && matches!(iter.next(), Some(Ok(_)))
             } else {
                 false
             }
@@ -1195,7 +1199,7 @@ impl ClipItem {
     /// Creates a `ClipItem` for a single file on disk, attempting format-specific dispatch.
     pub fn from_single_file(p: &Path) -> Self {
         if is_image_path(p)
-            && let Ok(bytes) = crate::kernel_interface::read_content(p)
+            && let Ok(bytes) = crate::file_source::read_file_snapshot(p, MAX_IMAGE_SOURCE_BYTES)
         {
             let mime = guess_image_mime(p);
             if let Some(mut item) = Self::from_image_bytes(bytes, mime) {
@@ -1427,7 +1431,7 @@ impl ClipItem {
                         .ok()?
                         .0
                     } else {
-                        crate::kernel_interface::read_content(p).ok()?
+                        crate::file_source::read_file_snapshot(p, MAX_IMAGE_SOURCE_BYTES).ok()?
                     }
                 } else {
                     return None;
@@ -1436,7 +1440,8 @@ impl ClipItem {
             }
             _ => {
                 if let Some(p) = self.image_path()
-                    && let Ok(bytes) = crate::kernel_interface::read_content(&p)
+                    && let Ok(bytes) =
+                        crate::file_source::read_file_snapshot(&p, MAX_IMAGE_SOURCE_BYTES)
                 {
                     let mime = guess_image_mime(&p);
                     return Some((bytes, mime, Some(p)));
@@ -1715,6 +1720,26 @@ mod tests {
             assert_eq!(files, paths);
         } else {
             panic!("Expected FileBatch payload");
+        }
+    }
+
+    #[test]
+    fn oversized_image_files_remain_references_in_clipboard_dispatch() {
+        let scratch = tempfile::tempdir().unwrap();
+        for filename in ["large.png", "large.gif", "large.webp", "large.svg"] {
+            let path = scratch.path().join(filename);
+            std::fs::File::create(&path)
+                .unwrap()
+                .set_len(MAX_IMAGE_SOURCE_BYTES as u64 + 1)
+                .unwrap();
+            let direct = ClipItem::from_single_file(&path);
+            let clipboard = ClipItem::from_text(path.to_str().unwrap());
+            for item in [direct, clipboard] {
+                assert!(
+                    matches!(&item.payload, ClipPayload::FileBatch(files) if files == std::slice::from_ref(&path))
+                );
+                assert!(item.resolve_image_data().is_none());
+            }
         }
     }
 
