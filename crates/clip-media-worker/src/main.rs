@@ -8,10 +8,42 @@ mod probe;
 mod video;
 use std::{fs::File, os::fd::FromRawFd};
 
+fn checked_time_base(
+    base: ffmpeg_next::Rational,
+    source: &str,
+) -> Result<ffmpeg_next::Rational, String> {
+    if base.numerator() <= 0 || base.denominator() <= 0 {
+        return Err(format!("Invalid {source} time base"));
+    }
+    Ok(base)
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("{error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod time_base_tests {
+    use super::*;
+    use ffmpeg_next::Rational;
+
+    #[test]
+    fn rescale_only_accepts_positive_time_base_terms() {
+        for base in [
+            Rational(0, 1),
+            Rational(1, 0),
+            Rational(-1, 1000),
+            Rational(1, -1000),
+        ] {
+            assert!(checked_time_base(base, "fixture").is_err());
+        }
+        assert_eq!(
+            checked_time_base(Rational(1, 48_000), "fixture").unwrap(),
+            Rational(1, 48_000)
+        );
     }
 }
 
