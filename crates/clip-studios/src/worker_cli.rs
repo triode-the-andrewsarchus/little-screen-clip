@@ -1,5 +1,34 @@
 //! Internal worker entry points required by every host of these studios.
 
+use little_clip_core::process::CommandRequest;
+use rustix::process::Resource;
+use std::{path::Path, time::Duration};
+
+pub(crate) fn image_worker_request(
+    program: &Path,
+    flag: &str,
+    input: &Path,
+    output: &Path,
+    timeout: Duration,
+    output_limit: u64,
+) -> std::io::Result<CommandRequest> {
+    const ADDRESS_SPACE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+    CommandRequest::new(program)
+        .arg(flag)
+        .arg_content_file(input)?
+        .arg_content_output(output)
+        .map(|request| {
+            request
+                .own_process_group()
+                .die_with_parent()
+                .discard_output()
+                .timeout(timeout)
+                .resource_limit(Resource::As, ADDRESS_SPACE_LIMIT)
+                .resource_limit(Resource::Cpu, timeout.as_secs().max(1))
+                .resource_limit(Resource::Fsize, output_limit)
+        })
+}
+
 /// Handles a studio worker invocation before normal application argument parsing.
 /// Worker failures exit with status 2; unrelated arguments return false.
 pub fn run() -> bool {

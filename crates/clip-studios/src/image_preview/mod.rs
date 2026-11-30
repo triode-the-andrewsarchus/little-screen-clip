@@ -19,7 +19,7 @@ mod tools;
 use tools::*;
 pub(crate) use tools::{
     ImageToolProcessControl, OcrMsg, clear_image_tool_pid_if_owned, ocr_command,
-    run_image_tool_status_command, spawn_image_tool_child, terminate_image_tool_process,
+    run_image_tool_status_command, spawn_image_tool_child,
 };
 
 use crate::icons::Icon;
