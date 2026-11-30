@@ -223,8 +223,8 @@ fn present(directory: &AssetDirectory, tile: &Tile) -> bool {
     )
 }
 fn validate_zip(file: &Downloaded, tile: &Tile) -> Result<(), String> {
-    let zip =
-        zip::ZipArchive::new(file.file.try_clone().map_err(|e| e.to_string())?).map_err(|_| {
+    let zip = zip::ZipArchive::new(file.stage.file().try_clone().map_err(|e| e.to_string())?)
+        .map_err(|_| {
             "NASA did not return a valid ZIP; check Earthdata login/application authorization"
                 .to_string()
         })?;

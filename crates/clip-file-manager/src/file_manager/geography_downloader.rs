@@ -353,7 +353,11 @@ impl DownloadSession<'_> {
         }
     }
     fn remaining(&self) -> Result<u64, String> {
-        let available = free_space(self.root)?;
+        self.remaining_at(self.root)
+    }
+
+    fn remaining_at(&self, directory: &AssetDirectory) -> Result<u64, String> {
+        let available = free_space(directory)?;
         Ok(self.all_ceiling.map_or(available, |ceiling| {
             available.min(ceiling.saturating_sub(dir_size(&self.root.path())))
         }))
@@ -396,27 +400,35 @@ impl DownloadSession<'_> {
                 base,
                 span,
             ),
-            _ => {
-                let files = pack.files(self.config);
-                let n = files.len().max(1) as f32;
-                for (i, file) in files.into_iter().enumerate() {
-                    let offset = base + span * i as f32 / n;
-                    let downloaded = download_to_file(
-                        &self.root.path().join(file.folder),
-                        file.name,
-                        file.url,
-                        self.remaining()?,
-                        self.cancelled,
-                        |f, m| self.report(offset + f * span / n, m),
-                    )?;
-                    if !file.suffixes.is_empty() {
-                        extract_matching_from_zip(&downloaded, self.cancelled, file.suffixes)?;
-                    }
-                }
-                Ok(())
-            }
+            _ => self.download_base_files(pack.files(self.config), base, span),
         }
     }
+
+    fn download_base_files(
+        &self,
+        files: Vec<AssetFile<'_>>,
+        base: f32,
+        span: f32,
+    ) -> Result<(), String> {
+        let count = files.len().max(1) as f32;
+        for (i, file) in files.into_iter().enumerate() {
+            let downloaded = download_to_stage(
+                &self.root.path().join(file.folder),
+                file.name,
+                file.url,
+                self.remaining()?,
+                self.cancelled,
+                |f, m| self.report(base + span * (i as f32 + f) / count, m),
+            )?;
+            if file.suffixes.is_empty() {
+                downloaded.install(file.name, self.cancelled)?;
+            } else {
+                extract_matching_from_zip(&downloaded, self.cancelled, file.suffixes)?;
+            }
+        }
+        Ok(())
+    }
+
     fn download_sky(
         &self,
         assets: Vec<AssetFile<'_>>,
@@ -468,16 +480,22 @@ impl DownloadSession<'_> {
                 return Err("Download cancelled".into());
             }
             let frame = |f, msg: &str| self.report(base + span * (i as f32 + f) / count, msg);
-            let transfer = download_to_file(&root, name, url, *sizes.end(), self.cancelled, frame)
+            let limit = self.remaining()?.min(*sizes.end());
+            if limit < *sizes.start() {
+                failures.push(format!("{name} · Insufficient geography disk budget"));
+                continue;
+            }
+            let transfer = download_to_stage(&root, name, url, limit, self.cancelled, frame)
                 .and_then(|downloaded| {
-                    let bytes = downloaded.file.metadata().map_err(|e| e.to_string())?.len();
+                    let file = downloaded.stage.file();
+                    let bytes = file.metadata().map_err(|e| e.to_string())?.len();
                     if !sizes.contains(&bytes) {
                         return Err("Unexpected source size".into());
                     }
-                    if !verify(name, &downloaded.file) {
+                    if !verify(name, file) {
                         return Err("Unexpected source contents".into());
                     }
-                    Ok(())
+                    downloaded.install(name, self.cancelled).map(|_| ())
                 });
             if let Err(error) = transfer {
                 failures.push(format!("{name} · {error}"));
@@ -531,7 +549,8 @@ impl DownloadSession<'_> {
                 CommandRequest::new("curl"),
                 true,
             )?;
-            if file.file.metadata().map_err(|e| e.to_string())?.len() != object.bytes {
+            let file = file.stage.file();
+            if file.metadata().map_err(|e| e.to_string())?.len() != object.bytes {
                 return Err(format!(
                     "Overture object {} has an unexpected byte count",
                     object.key
@@ -543,7 +562,7 @@ impl DownloadSession<'_> {
             );
             detail::import::file(
                 &mut db,
-                file.file.try_clone().map_err(|e| e.to_string())?,
+                file.try_clone().map_err(|e| e.to_string())?,
                 object.kind,
                 index,
                 index_limit,
@@ -564,38 +583,42 @@ impl DownloadSession<'_> {
             if self.cancelled.load(Ordering::Relaxed) {
                 return Err("Download cancelled".into());
             }
-            let zipped = url.to_ascii_lowercase().contains(".zip");
-            let name = if zipped {
-                "gebco_terrain.zip"
-            } else {
-                "gebco_terrain.tif"
-            };
-            let attempt = download_to_file(
-                &self.root.path().join("gebco"),
-                name,
-                url,
-                self.remaining()?,
-                self.cancelled,
-                |f, m| self.report(base + f * span, m),
-            )
-            .and_then(|file| {
-                if zipped {
-                    extract_matching_from_zip(&file, self.cancelled, &[".tif", ".tiff"])?;
-                }
-                if zipped {
-                    return Ok(());
-                }
-                little_clip_core::geography::basemap::CogDemPyramid::open(file.as_ref())
-                    .map(|_| ())
-                    .ok_or_else(|| "GEBCO mirror returned no usable GeoTIFF".to_string())
-            });
-            match attempt {
+            match self.terrain_mirror(url, base, span) {
                 Ok(()) => return Ok(()),
                 Err(e) => error = e,
             }
         }
         Err(error)
     }
+
+    fn terrain_mirror(&self, url: &str, base: f32, span: f32) -> Result<(), String> {
+        use little_clip_core::geography::basemap::CogDemPyramid;
+
+        let zipped = url.to_ascii_lowercase().contains(".zip");
+        let name = if zipped {
+            "gebco_terrain.zip"
+        } else {
+            "gebco_terrain.tif"
+        };
+        let downloaded = download_to_stage(
+            &self.root.path().join("gebco"),
+            name,
+            url,
+            self.remaining()?,
+            self.cancelled,
+            |f, m| self.report(base + f * span, m),
+        )?;
+        if zipped {
+            return extract_matching_from_zip(&downloaded, self.cancelled, &[".tif", ".tiff"]);
+        }
+        let fd = downloaded.stage.file().as_raw_fd();
+        let path = PathBuf::from(format!("/proc/self/fd/{fd}"));
+        if CogDemPyramid::open(&path).is_none() {
+            return Err("GEBCO mirror returned no usable GeoTIFF".into());
+        }
+        downloaded.install(name, self.cancelled).map(|_| ())
+    }
+
     fn land_cover(&self, base: f32, span: f32) -> Result<(), String> {
         use little_clip_core::geography::basemap::land_cover::{CONVERSION_SPACE, import_netcdf};
         let tool = CommandRequest::new("gdalwarp")
@@ -621,7 +644,7 @@ impl DownloadSession<'_> {
                 .remaining()?
                 .checked_sub(CONVERSION_SPACE)
                 .ok_or("Insufficient disk budget for land-cover import")?;
-            let downloaded = download_to_file(
+            let downloaded = download_to_stage(
                 &self.root.path(),
                 name,
                 self.config.geo_land_cover_url(),
@@ -630,12 +653,9 @@ impl DownloadSession<'_> {
                 |f, m| self.report(base + f * span * 0.75, m),
             )?;
             self.report(base + 0.75 * span, "Converting Copernicus land cover…");
-            import_netcdf(
-                self.root,
-                &downloaded.file,
-                downloaded.expansion_budget + CONVERSION_SPACE,
-                self.cancelled,
-            )
+            let budget = downloaded.expansion_budget + CONVERSION_SPACE;
+            let source = downloaded.install(name, self.cancelled)?;
+            import_netcdf(self.root, &source, budget, self.cancelled)
         }
     }
 }
@@ -888,7 +908,7 @@ fn read_url(
     Ok(output.stdout)
 }
 
-fn download_to_file(
+fn download_to_stage(
     dir: &Path,
     filename: &str,
     url: &str,
@@ -1038,17 +1058,11 @@ fn download_with_request(
     if downloaded_bytes > max_bytes {
         return Err("Download exceeded the geography disk budget".into());
     }
-    let (file, staging) = stage
-        .finish(&directory, filename)
-        .map_err(|e| e.to_string())?;
     on_progress(downloaded_bytes);
-    let path = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
     Ok(Downloaded {
         expansion_budget: max_bytes - downloaded_bytes,
-        _staging: staging,
-        file,
+        stage,
         directory,
-        path,
     })
 }
 
@@ -1080,35 +1094,26 @@ impl DownloadStage {
             Self::Anonymous(file) => file,
         }
     }
-
-    fn finish(
-        self,
-        directory: &AssetDirectory,
-        filename: &str,
-    ) -> std::io::Result<(fs::File, Option<tempfile::NamedTempFile>)> {
-        match self {
-            Self::Anonymous(file) => Ok((file, None)),
-            Self::Named(staged) if filename.to_ascii_lowercase().ends_with(".zip") => {
-                Ok((staged.as_file().try_clone()?, Some(staged)))
-            }
-            Self::Named(staged) => directory
-                .install(staged, std::ffi::OsStr::new(filename))
-                .map(|file| (file, None)),
-        }
-    }
 }
 
 // Declaration order keeps the parent descriptor alive through temporary cleanup.
 struct Downloaded {
     expansion_budget: u64,
-    _staging: Option<tempfile::NamedTempFile>,
-    file: fs::File,
+    stage: DownloadStage,
     directory: AssetDirectory,
-    path: PathBuf,
 }
-impl AsRef<Path> for Downloaded {
-    fn as_ref(&self) -> &Path {
-        &self.path
+
+impl Downloaded {
+    fn install(self, filename: &str, cancelled: &AtomicBool) -> Result<fs::File, String> {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Download cancelled".into());
+        }
+        let DownloadStage::Named(staged) = self.stage else {
+            return Err("Cannot install an anonymous download".into());
+        };
+        self.directory
+            .install(staged, std::ffi::OsStr::new(filename))
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -1151,7 +1156,11 @@ fn extract_matching_from_zip(
     cancelled: &AtomicBool,
     suffixes: &[&str],
 ) -> Result<(), String> {
-    let file = zip_path.file.try_clone().map_err(|e| e.to_string())?;
+    let file = zip_path
+        .stage
+        .file()
+        .try_clone()
+        .map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
     if archive.len() > 65_536 {
         return Err("Archive has too many entries".into());
@@ -1303,7 +1312,7 @@ mod tests {
     fn insecure_asset_urls_are_rejected_before_creating_download_staging() {
         let temp = tempfile::tempdir().unwrap();
         let assets = temp.path().join("assets");
-        let result = download_to_file(
+        let result = download_to_stage(
             &assets,
             "fixture",
             "http://example.invalid/fixture",
@@ -1347,8 +1356,45 @@ mod tests {
         let reported = reported.into_inner().unwrap();
         assert_eq!(reported.first(), Some(&0));
         assert_eq!(reported.last(), Some(&(bytes as u64)));
-        assert_eq!(downloaded.file.metadata().unwrap().len(), bytes as u64);
+        assert_eq!(
+            downloaded.stage.file().metadata().unwrap().len(),
+            bytes as u64
+        );
         assert!(!destination.exists());
+    }
+
+    #[test]
+    fn invalid_geotiff_mirror_leaves_the_previous_terrain_asset_untouched() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("geotiff-response");
+        fs::write(&source, b"invalid GeoTIFF").unwrap();
+        let root = AssetDirectory::create(&temp.path().join("assets")).unwrap();
+        let terrain = AssetDirectory::create(&root.path().join("gebco")).unwrap();
+        let destination = terrain.path().join("gebco_terrain.tif");
+        let session = DownloadSession {
+            root: &root,
+            config: &AppConfig::default(),
+            cancelled: &AtomicBool::new(false),
+            progress: &Mutex::new(DownloadProgress {
+                fraction: 0.0,
+                message: String::new(),
+            }),
+            viewfinder: None,
+            all_ceiling: None,
+        };
+        let url = format!("file://{}", source.display());
+        for previous in [None, Some(b"previous asset".as_slice())] {
+            if let Some(bytes) = previous {
+                fs::write(&destination, bytes).unwrap();
+            }
+            let error = session.terrain_mirror(&url, 0.0, 1.0).unwrap_err();
+            assert!(error.contains("no usable GeoTIFF"));
+            assert_eq!(fs::read(&destination).ok().as_deref(), previous);
+            assert_eq!(
+                fs::read_dir(terrain.path()).unwrap().count(),
+                usize::from(previous.is_some())
+            );
+        }
     }
 
     #[test]
@@ -1391,8 +1437,26 @@ mod tests {
             payload.len() as u64
         );
         assert!(!root.path().join(states).exists());
+        let url = format!("file://{}", source.display());
+        let checked = |session: &DownloadSession<'_>| {
+            let size = payload.len() as u64;
+            session.download_checked_files(
+                Path::new("checked"),
+                [("asset", url.as_str(), size..=size)],
+                |_, _| true,
+                0.0,
+                1.0,
+            )
+        };
+        assert!(checked(&session).unwrap_err().contains("disk budget"));
+        assert!(!root.path().join("checked").exists());
 
         session.all_ceiling = None;
+        checked(&session).unwrap();
+        assert_eq!(
+            fs::read(root.path().join("checked/asset")).unwrap(),
+            payload
+        );
         session.run(DownloadPack::Borders, 0.0, 1.0).unwrap();
         assert_eq!(
             root.open_file(states).unwrap().metadata().unwrap().len(),
@@ -1664,12 +1728,9 @@ mod tests {
             zip.write_all(&raw).unwrap();
             zip.finish().unwrap();
         }
-        let file = staged.as_file().try_clone().unwrap();
         let downloaded = Downloaded {
-            path: PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd())),
-            file,
             expansion_budget: 1024,
-            _staging: Some(staged),
+            stage: DownloadStage::Named(staged),
             directory,
         };
         extract_matching_from_zip(&downloaded, &AtomicBool::new(false), &[".hgt"]).unwrap();
@@ -1691,12 +1752,9 @@ mod tests {
             zip.write_all(b"fixture raster").unwrap();
             zip.finish().unwrap();
         }
-        let file = staged.as_file().try_clone().unwrap();
         let mut downloaded = Downloaded {
-            path: PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd())),
-            file,
             expansion_budget: 1024,
-            _staging: Some(staged),
+            stage: DownloadStage::Named(staged),
             directory,
         };
         let cancelled = AtomicBool::new(false);
