@@ -224,7 +224,8 @@ fn spawn_graphical_diff_worker(
                 b2,
                 rhs.image_mime(),
             )
-            .map(|pair| DiffComputation::RasterPreview(image_view::RasterPreview::new(pair)))
+            .and_then(image_view::RasterPreview::new)
+            .map(DiffComputation::RasterPreview)
             .map_err(|e| e.to_string())
         });
 

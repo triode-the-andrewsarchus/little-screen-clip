@@ -24,6 +24,15 @@ pub enum ImageDiffError {
     /// The comparison canvas cannot align unequal aspect ratios.
     #[error("Image aspect ratios do not match ({} × {} vs {} × {})", .0.0, .0.1, .1.0, .1.1)]
     AspectRatioMismatch((u32, u32), (u32, u32)),
+    /// An RGBA buffer does not match its dimensions.
+    #[error("Invalid RGBA buffer or dimensions")]
+    InvalidRgba,
+    /// The comparison canvas exceeds the shared raster budget.
+    #[error("Image comparison canvas exceeds the raster budget")]
+    CanvasTooLarge,
+    /// The configured perceptual tolerance is outside its supported range.
+    #[error("Image comparison threshold must be between 0 and 1")]
+    InvalidThreshold,
 }
 
 /// Configuration options for perceptual image comparison.
@@ -48,6 +57,34 @@ impl Default for ImageDiffOptions {
             output_overlay: true,
         }
     }
+}
+
+impl ImageDiffOptions {
+    fn validate(&self) -> Result<(), ImageDiffError> {
+        if !(0.0..=1.0).contains(&self.threshold) {
+            return Err(ImageDiffError::InvalidThreshold);
+        }
+        Ok(())
+    }
+}
+
+fn rgba_len(width: u32, height: u32) -> Result<usize, ImageDiffError> {
+    (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or(ImageDiffError::CanvasTooLarge)
+}
+
+fn canvas_len(width: u32, height: u32) -> Result<usize, ImageDiffError> {
+    let size = rgba_len(width, height)?;
+    let limits = little_clip_core::item::raster_preview_limits();
+    if limits
+        .max_alloc
+        .is_some_and(|maximum| size as u64 > maximum)
+    {
+        return Err(ImageDiffError::CanvasTooLarge);
+    }
+    Ok(size)
 }
 
 /// Results of a perceptual image comparison.
@@ -148,16 +185,18 @@ pub fn compare_rgba_images(
     base: &RgbaImage,
     comp: &RgbaImage,
     options: &ImageDiffOptions,
-) -> ImageDiffResult {
+) -> Result<ImageDiffResult, ImageDiffError> {
+    options.validate()?;
     let (w1, h1) = base.dimensions();
     let (w2, h2) = comp.dimensions();
 
     let width = w1.max(w2);
     let height = h1.max(h2);
-    let total_pixels = (width as usize) * (height as usize);
+    let buf_len = canvas_len(width, height)?;
+    let total_pixels = buf_len / 4;
 
     if total_pixels == 0 {
-        return ImageDiffResult {
+        return Ok(ImageDiffResult {
             width: 0,
             height: 0,
             diff_count: 0,
@@ -168,11 +207,10 @@ pub fn compare_rgba_images(
             comp_rgba: Vec::new(),
             mask_rgba: Vec::new(),
             overlay_rgba: Vec::new(),
-        };
+        });
     }
 
     let threshold_sq = options.threshold * options.threshold;
-    let buf_len = total_pixels * 4;
 
     let diff_r = options.diff_color[0];
     let diff_g = options.diff_color[1];
@@ -182,11 +220,11 @@ pub fn compare_rgba_images(
     let same_dimensions = w1 == w2 && h1 == h2;
 
     let (base_rgba, comp_rgba, mask_rgba, overlay_rgba, diff_count) = if same_dimensions {
-        let base_raw = base.as_raw();
-        let comp_raw = comp.as_raw();
+        let base_raw = &base.as_raw()[..buf_len];
+        let comp_raw = &comp.as_raw()[..buf_len];
 
-        let base_rgba = base_raw.clone();
-        let comp_rgba = comp_raw.clone();
+        let base_rgba = base_raw.to_vec();
+        let comp_rgba = comp_raw.to_vec();
         let mut mask_rgba = vec![0u8; buf_len];
         let mut overlay_rgba = vec![0u8; buf_len];
 
@@ -280,10 +318,10 @@ pub fn compare_rgba_images(
                     let mut local_diff = 0usize;
 
                     for y in start_row..end_row {
-                        let row_offset = ((y - start_row) * width * 4) as usize;
+                        let row_offset = (y - start_row) as usize * width as usize * 4;
 
                         for x in 0..width {
-                            let idx = row_offset + (x * 4) as usize;
+                            let idx = row_offset + x as usize * 4;
 
                             let p1 = if x < w1 && y < h1 {
                                 Some(base.get_pixel(x, y))
@@ -360,7 +398,7 @@ pub fn compare_rgba_images(
 
     let is_identical = diff_count == 0 && w1 == w2 && h1 == h2;
 
-    ImageDiffResult {
+    Ok(ImageDiffResult {
         width,
         height,
         diff_count,
@@ -371,7 +409,7 @@ pub fn compare_rgba_images(
         comp_rgba,
         mask_rgba,
         overlay_rgba,
-    }
+    })
 }
 
 /// Computes perceptual color delta between two RGBA pixels in YIQ space.
@@ -492,8 +530,9 @@ pub fn compare_image_bytes_with_mime(
     comp_mime: Option<&str>,
     options: &ImageDiffOptions,
 ) -> Result<ImageDiffResult, ImageDiffError> {
+    options.validate()?;
     let [base, comp] = decode_pair(base_bytes, base_mime, comp_bytes, comp_mime)?;
-    Ok(compare_rgba_images(&base, &comp, options))
+    compare_rgba_images(&base, &comp, options)
 }
 
 /// Compares same-ratio images on the larger decoded pixel grid.
@@ -510,15 +549,18 @@ pub fn compare_aligned_image_bytes(
     comp_mime: Option<&str>,
     options: &ImageDiffOptions,
 ) -> Result<(ImageDiffResult, [(u32, u32); 2]), ImageDiffError> {
+    options.validate()?;
     let [mut base, mut comp] =
         decode_aspect_matched_images(base_bytes, base_mime, comp_bytes, comp_mime)?;
     let [a, b] = [base.dimensions(), comp.dimensions()];
+    let (width, height) = a.max(b);
+    canvas_len(width, height)?;
     match a.0.cmp(&b.0) {
         std::cmp::Ordering::Less => base = upscale(base, b),
         std::cmp::Ordering::Greater => comp = upscale(comp, a),
         std::cmp::Ordering::Equal => {}
     }
-    Ok((compare_rgba_images(&base, &comp, options), [a, b]))
+    Ok((compare_rgba_images(&base, &comp, options)?, [a, b]))
 }
 
 /// Decodes a pair with equal aspect ratios for display on a common canvas.
@@ -582,42 +624,89 @@ fn upscale(mut image: RgbaImage, (width, height): (u32, u32)) -> RgbaImage {
 
 /// Downsamples an RGBA buffer so neither width nor height exceeds `max_dim`.
 /// Uses direct nearest-neighbor resampling without intermediate buffer allocations.
-pub fn downsample_rgba(width: u32, height: u32, rgba: &[u8], max_dim: u32) -> (u32, u32, Vec<u8>) {
-    if width == 0 || height == 0 || (width <= max_dim && height <= max_dim) {
-        return (width, height, rgba.to_vec());
+pub fn downsample_rgba(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    max_dim: u32,
+) -> Result<(u32, u32, Vec<u8>), ImageDiffError> {
+    if width == 0 || height == 0 || max_dim == 0 || rgba_len(width, height)? != rgba.len() {
+        return Err(ImageDiffError::InvalidRgba);
+    }
+    if width <= max_dim && height <= max_dim {
+        canvas_len(width, height)?;
+        return Ok((width, height, rgba.to_vec()));
     }
 
-    let scale = (max_dim as f32 / width as f32).min(max_dim as f32 / height as f32);
-    let new_w = ((width as f32 * scale).round() as u32).max(1);
-    let new_h = ((height as f32 * scale).round() as u32).max(1);
+    let scale = f64::from(max_dim) / f64::from(width.max(height));
+    let new_w = ((f64::from(width) * scale).round() as u32).clamp(1, max_dim);
+    let new_h = ((f64::from(height) * scale).round() as u32).clamp(1, max_dim);
 
-    let mut out = vec![0u8; (new_w * new_h * 4) as usize];
+    let mut out = vec![0u8; canvas_len(new_w, new_h)?];
     let x_scale = width as f64 / new_w as f64;
     let y_scale = height as f64 / new_h as f64;
 
     for dy in 0..new_h {
         let sy = ((dy as f64 + 0.5) * y_scale).floor() as u32;
         let sy = sy.min(height - 1);
-        let src_row = (sy * width * 4) as usize;
-        let dst_row = (dy * new_w * 4) as usize;
+        let src_row = sy as usize * width as usize * 4;
+        let dst_row = dy as usize * new_w as usize * 4;
 
         for dx in 0..new_w {
             let sx = ((dx as f64 + 0.5) * x_scale).floor() as u32;
             let sx = sx.min(width - 1);
-            let s_idx = src_row + (sx * 4) as usize;
-            let d_idx = dst_row + (dx * 4) as usize;
+            let s_idx = src_row + sx as usize * 4;
+            let d_idx = dst_row + dx as usize * 4;
 
             out[d_idx..d_idx + 4].copy_from_slice(&rgba[s_idx..s_idx + 4]);
         }
     }
 
-    (new_w, new_h, out)
+    Ok((new_w, new_h, out))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn invalid_buffer_layouts_and_zero_downsample_dimensions_are_rejected() {
+        assert!(matches!(
+            downsample_rgba(2, 2, &[0; 15], 1),
+            Err(ImageDiffError::InvalidRgba)
+        ));
+        assert!(matches!(
+            downsample_rgba(2, 2, &[0; 16], 0),
+            Err(ImageDiffError::InvalidRgba)
+        ));
+        assert!(matches!(
+            downsample_rgba(u32::MAX, u32::MAX, &[], 1),
+            Err(ImageDiffError::CanvasTooLarge)
+        ));
+        let (width, height, bytes) = downsample_rgba(2, 2, &[42; 16], 1).unwrap();
+        assert_eq!((width, height, bytes), (1, 1, vec![42; 4]));
+    }
+
+    #[test]
+    fn comparison_rejects_excessive_union_canvas_and_invalid_thresholds() {
+        let horizontal = RgbaImage::new(16_384, 1);
+        let vertical = RgbaImage::new(1, 16_384);
+        assert!(matches!(
+            compare_rgba_images(&horizontal, &vertical, &ImageDiffOptions::default()),
+            Err(ImageDiffError::CanvasTooLarge),
+        ));
+        for threshold in [f32::NAN, f32::INFINITY, -0.01, 1.01] {
+            let options = ImageDiffOptions {
+                threshold,
+                ..Default::default()
+            };
+            assert!(matches!(
+                compare_image_bytes(b"skip", b"skip", &options),
+                Err(ImageDiffError::InvalidThreshold)
+            ));
+        }
+    }
 
     #[test]
     fn aligned_compare_upscales_either_smaller_operand_across_formats() {
@@ -674,7 +763,7 @@ mod tests {
         }
         let comp = base.clone();
 
-        let res = compare_rgba_images(&base, &comp, &ImageDiffOptions::default());
+        let res = compare_rgba_images(&base, &comp, &ImageDiffOptions::default()).unwrap();
         assert!(res.is_identical);
         assert_eq!(res.diff_count, 0);
         assert_eq!(res.diff_percentage, 0.0);
@@ -694,7 +783,7 @@ mod tests {
         comp.put_pixel(6, 5, Rgba([255, 0, 0, 255]));
         comp.put_pixel(6, 6, Rgba([255, 0, 0, 255]));
 
-        let res = compare_rgba_images(&base, &comp, &ImageDiffOptions::default());
+        let res = compare_rgba_images(&base, &comp, &ImageDiffOptions::default()).unwrap();
         assert!(!res.is_identical);
         assert_eq!(res.diff_count, 4);
         assert_eq!(res.total_pixels, 400);
@@ -718,7 +807,7 @@ mod tests {
         let base = RgbaImage::new(10, 10);
         let comp = RgbaImage::new(10, 15); // 5 rows larger
 
-        let res = compare_rgba_images(&base, &comp, &ImageDiffOptions::default());
+        let res = compare_rgba_images(&base, &comp, &ImageDiffOptions::default()).unwrap();
         assert!(!res.is_identical);
         assert_eq!(res.width, 10);
         assert_eq!(res.height, 15);
@@ -740,7 +829,7 @@ mod tests {
             threshold: 0.001,
             ..Default::default()
         };
-        let res_strict = compare_rgba_images(&base, &comp, &strict);
+        let res_strict = compare_rgba_images(&base, &comp, &strict).unwrap();
         assert_eq!(res_strict.diff_count, 1);
 
         // Relaxed threshold (0.1) ignores tiny compression artifact
@@ -748,7 +837,7 @@ mod tests {
             threshold: 0.1,
             ..Default::default()
         };
-        let res_relaxed = compare_rgba_images(&base, &comp, &relaxed);
+        let res_relaxed = compare_rgba_images(&base, &comp, &relaxed).unwrap();
         assert_eq!(res_relaxed.diff_count, 0);
     }
 
@@ -758,7 +847,7 @@ mod tests {
         base.put_pixel(0, 0, Rgba([255, 255, 255, 255]));
         let comp = RgbaImage::new(4, 4);
 
-        let res = compare_rgba_images(&base, &comp, &ImageDiffOptions::default());
+        let res = compare_rgba_images(&base, &comp, &ImageDiffOptions::default()).unwrap();
         let mask_png = res.encode_mask_png().expect("mask png encoding");
         let overlay_png = res.encode_overlay_png().expect("overlay png encoding");
 

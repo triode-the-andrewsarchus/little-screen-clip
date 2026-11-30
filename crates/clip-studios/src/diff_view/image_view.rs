@@ -1,6 +1,6 @@
 use super::*;
 use little_clip_core::palette::AppPalette;
-use little_clip_ops::image_diff::downsample_rgba;
+use little_clip_ops::image_diff::{ImageDiffError, downsample_rgba};
 
 pub(super) struct RasterPreview {
     pub dimensions: [(u32, u32); 2],
@@ -8,17 +8,20 @@ pub(super) struct RasterPreview {
 }
 
 impl RasterPreview {
-    pub fn new(pair: [image::RgbaImage; 2]) -> Self {
+    pub fn new(pair: [image::RgbaImage; 2]) -> Result<Self, ImageDiffError> {
         let dimensions = pair.each_ref().map(image::RgbaImage::dimensions);
-        let images = pair.map(|image| {
+        let sample = |image: &image::RgbaImage| -> Result<egui::ColorImage, ImageDiffError> {
             let (width, height, pixels) =
-                downsample_rgba(image.width(), image.height(), image.as_raw(), 2048);
-            egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &pixels)
-        });
-        Self {
+                downsample_rgba(image.width(), image.height(), image.as_raw(), 2048)?;
+            Ok(egui::ColorImage::from_rgba_unmultiplied(
+                [width as usize, height as usize],
+                &pixels,
+            ))
+        };
+        Ok(Self {
             dimensions,
-            images: Some(images),
-        }
+            images: Some([sample(&pair[0])?, sample(&pair[1])?]),
+        })
     }
 
     pub fn canvas_size(&self) -> (u32, u32) {
@@ -26,11 +29,11 @@ impl RasterPreview {
     }
 }
 
-fn overlay_images(result: &ImageDiffResult) -> [egui::ColorImage; 2] {
+fn overlay_images(result: &ImageDiffResult) -> Result<[egui::ColorImage; 2], ImageDiffError> {
     let sample = |rgba: &[u8]| downsample_rgba(result.width, result.height, rgba, 2048);
-    let (width, height, base) = sample(&result.base_rgba);
-    let (_, _, revised) = sample(&result.comp_rgba);
-    let (_, _, mask) = sample(&result.mask_rgba);
+    let (width, height, base) = sample(&result.base_rgba)?;
+    let (_, _, revised) = sample(&result.comp_rgba)?;
+    let (_, _, mask) = sample(&result.mask_rgba)?;
     let pixels: Vec<_> = base
         .as_chunks::<4>()
         .0
@@ -46,7 +49,7 @@ fn overlay_images(result: &ImageDiffResult) -> [egui::ColorImage; 2] {
         .map(|pixel| Color32::from_rgb(pixel.g(), pixel.r(), pixel.b()))
         .collect();
     let size = [width as usize, height as usize];
-    [pixels, reversed].map(|pixels| egui::ColorImage::new(size, pixels))
+    Ok([pixels, reversed].map(|pixels| egui::ColorImage::new(size, pixels)))
 }
 
 fn overlay_pixel(base: [u8; 4], revised: [u8; 4], marker: [u8; 4]) -> Color32 {
@@ -105,7 +108,7 @@ impl DiffViewerState {
             )
             .map_err(|error| error.to_string())?
             .0;
-            let overlay = overlay_images(&result);
+            let overlay = overlay_images(&result).map_err(|error| error.to_string())?;
             Ok(DiffComputation::Overlay(result, overlay))
         }));
     }
