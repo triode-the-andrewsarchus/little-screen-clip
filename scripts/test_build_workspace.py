@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from build_workspace import artifact_hash, build_workspace, prune_artifacts
+from cargo_cache import cargo_layout, lock_cargo_cache
 
 
 class WorkspaceCacheTests(unittest.TestCase):
@@ -71,6 +72,66 @@ class WorkspaceCacheTests(unittest.TestCase):
         self.assertTrue(all(m["fresh"] for m in artifacts), after)
         self.assertTrue(any(m["reason"] == "build-script-executed" for m in after))
         self.assertGreaterEqual(sum(m["target"]["name"] == "cache_dep" for m in artifacts), 2)
+
+    def test_separate_build_cache_prunes_intermediates_and_preserves_final_outputs(self):
+        target = self.root / "target"
+        build = self.root / "intermediate"
+        os.environ["CARGO_BUILD_BUILD_DIR"] = str(build)
+        self.cargo("--release")
+        obsolete = build / "release/deps/old-1234567890abcdef.rlib"
+        obsolete.write_bytes(b"old cache")
+        # Simulate an exported executable copied across filesystems.
+        final_app = target / "release/cache-app"
+        contents = final_app.read_bytes()
+        final_app.unlink()
+        final_app.write_bytes(contents)
+
+        self.assertEqual(build_workspace(), 0)
+        self.assertFalse(obsolete.exists())
+        self.assertEqual(final_app.read_bytes(), contents)
+        self.assertTrue((target / "release/libcache_dep.rlib").is_file())
+        self.assertTrue(all(m["fresh"] for m in self.cargo("--release")
+                            if m["reason"] == "compiler-artifact"))
+
+    def test_other_target_sharing_the_build_directory_waits_for_the_lock(self):
+        layout = cargo_layout()
+        other = self.root / "other"
+        script = Path(__file__).resolve().with_name("cargo_cache.py")
+        marker = self.root / "acquired"
+        program = """
+import sys
+from pathlib import Path
+from cargo_cache import CargoLayout, lock_cargo_cache
+root, build, marker = map(Path, sys.argv[1:])
+print('waiting', flush=True)
+with lock_cargo_cache(CargoLayout(root, build)):
+    marker.touch()
+"""
+        env = {**os.environ, "PYTHONPATH": str(script.parent)}
+        with lock_cargo_cache(layout):
+            worker = subprocess.Popen(
+                ["python3", "-c", program, str(other), str(layout.build), str(marker)],
+                env=env, stdout=subprocess.PIPE, text=True,
+            )
+            self.addCleanup(worker.stdout.close)
+            self.addCleanup(worker.wait, 3)
+            self.addCleanup(worker.kill)
+            self.assertEqual(worker.stdout.readline().strip(), "waiting")
+            with self.assertRaises(subprocess.TimeoutExpired):
+                worker.wait(timeout=0.1)
+            self.assertFalse(marker.exists())
+        self.assertEqual(worker.wait(timeout=3), 0)
+        self.assertTrue(marker.exists())
+
+    def test_partial_build_keeps_old_artifacts_and_packages_both_helpers(self):
+        self.cargo("--release")
+        obsolete = self.root / "target/release/deps/old-1234567890abcdef.rlib"
+        obsolete.write_bytes(b"old cache")
+        with patch("build_media_helper.build") as media, patch("build_multisample_helper.build") as nki:
+            self.assertEqual(build_workspace(["-p", "cache-app"], package=True), 0)
+            media.assert_called_once_with(skip_build=False, layout=cargo_layout())
+            nki.assert_called_once_with(skip_build=False, layout=cargo_layout())
+        self.assertTrue(obsolete.exists())
 
     def test_failed_build_does_not_clean_any_artifacts(self):
         self.cargo("--release")

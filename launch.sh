@@ -383,7 +383,7 @@ function run_file_manager() {
         "$SCRIPT_DIR/scripts/build_video_strip.sh"
     fi
     if [ ! -x "$file_manager_bin" ]; then
-        cargo build --release -p clip-file-manager -p clip-media-worker
+        python3 "$SCRIPT_DIR/scripts/cargo_cache.py" build --release -p clip-file-manager -p clip-media-worker
         file_manager_bin="$WORKSPACE_TARGET_DIR/release/clip-file-manager"
     fi
     ensure_media_worker "$file_manager_bin"
@@ -420,7 +420,7 @@ function run_test() (
     fi
 
     echo -e "${BLUE}Running direct screen hardware test...${NC}"
-    cargo run --bin test_screen
+    python3 "$SCRIPT_DIR/scripts/cargo_cache.py" run --bin test_screen
 )
 
 function copy_right() {
@@ -466,59 +466,6 @@ function manage_service() {
             echo "Usage: ./launch.sh service [start|stop|restart|status|enable|disable|logs]"
             ;;
     esac
-}
-
-function sweep_target() {
-    local keep_n="${1:-2}"
-    local maxsize="${LITTLE_CLIP_TARGET_MAXSIZE:-20GB}"
-    if [[ ! "$keep_n" =~ ^[0-9]+$ ]]; then
-        echo -e "${RED}Incremental retention must be a non-negative integer.${NC}" >&2
-        return 1
-    fi
-    local target_dir
-    target_dir=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
-    echo -e "${BLUE}Sweeping target artifacts with cargo-sweep...${NC}"
-    if command -v cargo-sweep >/dev/null 2>&1; then
-        # --installed alone keeps every artifact made by the current compiler.
-        # Size eviction must run first: toolchain inspection touches fingerprints
-        # and would otherwise make old artifacts look recently used.
-        cargo sweep --maxsize "$maxsize"
-        cargo sweep --installed
-    else
-        echo -e "${YELLOW}cargo-sweep unavailable; clearing debug artifacts with cargo clean --profile dev. Install cargo-sweep to retain a bounded cache.${NC}"
-        cargo clean --profile dev
-    fi
-
-    echo -e "${BLUE}Pruning stale incremental compilation sessions (retaining newest ${keep_n})...${NC}"
-    python3 - "$target_dir" "$keep_n" <<'PY'
-import shutil
-import sys
-from pathlib import Path
-
-target_dir = Path(sys.argv[1])
-keep_n = int(sys.argv[2])
-total_freed = 0
-total_removed = 0
-for inc_root in target_dir.glob('**/incremental'):
-    for crate_dir in inc_root.iterdir():
-        if not crate_dir.is_dir() or crate_dir.is_symlink():
-            continue
-        # rustc stores sessions inside each crate/configuration directory.
-        sessions = [p for p in crate_dir.glob('s-*') if p.is_dir() and not p.is_symlink()]
-        sessions.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-        for p in sessions[keep_n:]:
-            sz = sum(f.stat().st_size for f in p.rglob('*') if f.is_file())
-            shutil.rmtree(p)
-            # Session lock names omit the final working-directory hash.
-            (crate_dir / (p.name.rsplit('-', 1)[0] + '.lock')).unlink(missing_ok=True)
-            total_freed += sz
-            total_removed += 1
-if total_freed > 0:
-    print(f'Pruned {total_removed} stale incremental session(s), freeing {total_freed / (1024**3):.2f} GB.')
-else:
-    print('Incremental cache is clean (no sessions beyond retention threshold).')
-PY
-    echo -e "${GREEN}Target sweep completed!${NC}"
 }
 
 # Subcommand routing
@@ -629,13 +576,7 @@ case "${1:-}" in
         shift || true
         ensure_dependencies
         echo -e "${BLUE}Building workspace (release mode)...${NC}"
-        if [ "$#" -eq 0 ]; then
-            python3 "$SCRIPT_DIR/scripts/build_workspace.py"
-        else
-            # Partial/custom builds do not describe the full workspace graph.
-            cargo build --release "$@"
-            python3 "$SCRIPT_DIR/scripts/build_media_helper.py"
-        fi
+        python3 "$SCRIPT_DIR/scripts/build_workspace.py" "$@"
         if [ -x "$WORKSPACE_TARGET_DIR/release/clip-file-manager" ]; then
             "$SCRIPT_DIR/scripts/build_sigrok_decoder.sh" "$WORKSPACE_TARGET_DIR/tools/sigrok-decoder" ||
                 echo 'Optional Sigrok decoder build failed.' >&2
@@ -646,7 +587,7 @@ case "${1:-}" in
         ;;
     sweep)
         shift || true
-        sweep_target "${1:-2}"
+        python3 "$SCRIPT_DIR/scripts/build_workspace.py" --sweep "${1:-2}"
         ;;
     deps|dependencies)
         ensure_dependencies 1

@@ -21,8 +21,9 @@ class HelperDelivery(unittest.TestCase):
             (output / 'lib/obsolete.jar').write_bytes(b'old fixture')
             with patch.object(helper.subprocess, 'check_output', return_value=json.dumps({'target_directory': str(target)})), \
                     patch.object(helper.subprocess, 'run') as build:
+                build.return_value.returncode = 0
                 helper.build(skip_build=True)
-                build.assert_not_called()
+                self.assertEqual([call.args[0][1] for call in build.call_args_list], ['metadata'])
             self.assertEqual((output / 'little-clip-nki').read_bytes(), b'owned executable fixture')
             self.assertFalse((output / 'lib').exists())
             for name in ['COPYING', 'COPYING.LESSER', 'THIRD_PARTY_NOTICES', 'README.md', 'source/src/main.rs',
@@ -33,6 +34,7 @@ class HelperDelivery(unittest.TestCase):
             self.assertEqual(manifest['package']['license'], 'LGPL-3.0-only')
             self.assertEqual(manifest['package']['edition'], '2024')
             self.assertEqual(manifest['dependencies']['serde_json'], '1.0')
+            self.assertEqual(manifest['dependencies']['roxmltree'], '0.21')
             self.assertFalse(manifest['profile']['dev']['incremental'])
             self.assertEqual(manifest['workspace'], {})
             self.assertFalse(list(output.rglob('*.jar')))

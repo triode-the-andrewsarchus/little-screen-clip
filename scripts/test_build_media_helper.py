@@ -27,6 +27,7 @@ class MediaDelivery(unittest.TestCase):
 
             with patch.object(helper.subprocess, 'check_output', side_effect=output), \
                     patch.object(helper.subprocess, 'run') as run:
+                run.return_value.returncode = 0
                 helper.build(skip_build=True, profile='debug')
                 self.assertEqual(run.call_args.args[0][1], 'metadata')
             package = binary.parent / 'media-helper'
@@ -57,7 +58,7 @@ class MediaDelivery(unittest.TestCase):
             sentinel = package / 'previous'
             sentinel.write_text('keep')
             with patch.object(helper.subprocess, 'check_output', return_value=json.dumps({'target_directory': str(target)})), \
-                    patch.object(helper.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'cargo')):
+                    patch.object(helper.subprocess, 'run', return_value=subprocess.CompletedProcess(['cargo'], 1)):
                 with self.assertRaises(subprocess.CalledProcessError):
                     helper.build(skip_build=True)
             self.assertEqual(sentinel.read_text(), 'keep')

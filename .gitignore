@@ -1,4 +1,5 @@
 /target
+.*.little-clip-cargo.lock
 **/*.rs.bk
 .little-clipd.pid
 .little-screen-clip-config.lock
