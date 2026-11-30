@@ -30,6 +30,7 @@ pub(super) mod video_audio;
 
 enum Loaded {
     Comparison([little_clip_ops::diff::DiffTarget; 2]),
+    EngineeringComparison(Box<super::engineering_compare::Viewer>),
     Archive(super::container_preview::archive::Viewer),
     System(Box<super::system::Document>),
     Font(super::font_strip::viewer::Viewer),
@@ -56,12 +57,23 @@ enum Loaded {
         original_path: PathBuf,
     },
     Path,
+    Signals(Box<super::signal_view::Viewer>),
+    Touchstone(Box<super::touchstone_view::Viewer>),
+    RfComparison(Box<super::touchstone_view::compare::Viewer>),
+    PacketCapture(Box<super::packets_view::Viewer>),
+    CanCapture(Box<super::can_view::Viewer>),
+    PulseSignals(Box<super::pulse_view::Viewer>),
+    Tags(Box<super::tags_view::Viewer>),
+    RadioProgramming(Box<super::radio_view::Viewer>),
+    Flowgraph(Box<super::flowgraph_view::Viewer>),
+    IqCapture(Box<super::iq_view::Viewer>),
     Video(super::media::VideoMetadata),
     VideoAudio(video_audio::Prepared),
     External,
 }
 enum ViewerSession {
     Comparison(Box<DiffViewerState>),
+    EngineeringComparison(Box<super::engineering_compare::Viewer>),
     Archive(super::container_preview::archive::Viewer),
     System(super::system::Inspector),
     Font(super::font_strip::viewer::Viewer),
@@ -84,6 +96,16 @@ enum ViewerSession {
     Midi(MidiViewerState),
     Model(Model3dViewerState),
     Scene(SplatViewerState),
+    Signals(Box<super::signal_view::Viewer>),
+    Touchstone(Box<super::touchstone_view::Viewer>),
+    RfComparison(Box<super::touchstone_view::compare::Viewer>),
+    PacketCapture(Box<super::packets_view::Viewer>),
+    CanCapture(Box<super::can_view::Viewer>),
+    PulseSignals(Box<super::pulse_view::Viewer>),
+    Tags(Box<super::tags_view::Viewer>),
+    RadioProgramming(Box<super::radio_view::Viewer>),
+    Flowgraph(Box<super::flowgraph_view::Viewer>),
+    IqCapture(Box<super::iq_view::Viewer>),
     Video(video::Video),
 }
 struct Loading {
@@ -125,6 +147,7 @@ pub(super) struct Viewers {
     pad_audio: bool,
     pad_trim: Option<(f32, f32)>,
     audio_return_saving: bool,
+    signal_return_saving: bool,
     audio_result: Option<PathBuf>,
     config: AppConfig,
     gallery: Option<gallery::Collection>,
@@ -234,24 +257,66 @@ impl Viewers {
         system: bool,
         position: Option<super::DocumentPosition>,
     ) {
+        let config = self.config.clone();
+        let guard = self.source_guard.clone();
+        self.open_job(path, system, move |source, cancel| {
+            super::search::SourceGuard::read_checked(guard.as_ref(), cancel, || {
+                if system {
+                    super::system::collect(source, cancel)
+                        .map(|document| (Loaded::System(Box::new(document)), None))
+                } else {
+                    load_file_session(source, &config, position, cancel)
+                }
+            })
+        });
+    }
+
+    pub(super) fn open_engineering(
+        &mut self,
+        paths: Vec<PathBuf>,
+        action: super::EngineeringAction,
+    ) {
+        if self.active() {
+            return;
+        }
+        let Some(path) = paths.first().cloned() else {
+            return;
+        };
+        self.source_guard = None;
+        self.open_job(path, false, move |_, cancel| {
+            let loaded = match action {
+                super::EngineeringAction::Compare => Loaded::EngineeringComparison(Box::new(
+                    super::engineering_compare::Viewer::load(paths, cancel)?,
+                )),
+                super::EngineeringAction::Analyze => Loaded::Signals(Box::new(
+                    super::signal_view::Viewer::load_sources(paths, cancel)?,
+                )),
+                super::EngineeringAction::CompareRf => Loaded::RfComparison(Box::new(
+                    super::touchstone_view::compare::Viewer::load(paths, cancel)?,
+                )),
+            };
+            Ok((loaded, None))
+        });
+    }
+
+    fn open_job(
+        &mut self,
+        path: PathBuf,
+        system: bool,
+        load: impl FnOnce(
+            &Path,
+            &std::sync::atomic::AtomicBool,
+        ) -> Result<(Loaded, Option<FileSource>), String>
+        + Send
+        + 'static,
+    ) {
         if self.active() {
             return;
         }
         self.video_start_seconds = 0.0;
         self.document_start = None;
         let source = path.clone();
-        let config = self.config.clone();
-        let guard = self.source_guard.clone();
-        self.start_loading(path, system, move |worker| {
-            super::search::SourceGuard::read_checked(guard.as_ref(), worker, || {
-                if system {
-                    super::system::collect(&source, worker)
-                        .map(|document| (Loaded::System(Box::new(document)), None))
-                } else {
-                    load_file_session(&source, &config, position, worker)
-                }
-            })
-        });
+        self.start_loading(path, system, move |worker| load(&source, worker));
     }
 
     fn start_loading(
@@ -413,6 +478,45 @@ impl Viewers {
                 Some(ViewerSession::Multisample(state)),
                 Some(super::DocumentPosition::SampleRegion(instrument, region)),
             ) => state.select(instrument, region),
+            (Some(ViewerSession::Signals(state)), Some(position)) => state.focus(position),
+            (
+                Some(ViewerSession::Touchstone(state)),
+                Some(super::DocumentPosition::TouchstoneBand {
+                    start_hz_bits,
+                    end_hz_bits,
+                    ..
+                }),
+            ) => {
+                state.focus_band([f64::from_bits(start_hz_bits), f64::from_bits(end_hz_bits)]);
+            }
+            (
+                Some(ViewerSession::PacketCapture(state)),
+                Some(super::DocumentPosition::CapturedPacket { ordinal, .. }),
+            ) => state.focus_packet(ordinal),
+            (
+                Some(ViewerSession::CanCapture(state)),
+                Some(super::DocumentPosition::CanFrame { ordinal, .. }),
+            ) => state.focus_frame(ordinal),
+            (
+                Some(ViewerSession::PulseSignals(state)),
+                Some(super::DocumentPosition::PulseSignal { ordinal, .. }),
+            ) => state.focus_signal(ordinal),
+            (
+                Some(ViewerSession::Tags(state)),
+                Some(super::DocumentPosition::TagRecord { ordinal, .. }),
+            ) => state.focus_record(ordinal),
+            (
+                Some(ViewerSession::RadioProgramming(state)),
+                Some(super::DocumentPosition::RadioChannel { ordinal, .. }),
+            ) => state.focus_channel(ordinal),
+            (
+                Some(ViewerSession::Flowgraph(state)),
+                Some(super::DocumentPosition::FlowgraphBlock { ordinal, .. }),
+            ) => state.focus_block(ordinal),
+            (
+                Some(ViewerSession::IqCapture(state)),
+                Some(super::DocumentPosition::IqSamples { first, end, .. }),
+            ) => state.focus_samples(first, end),
             (Some(ViewerSession::Text(state)), Some(super::DocumentPosition::SubtitleCue(cue))) => {
                 state.preview.select_subtitle(cue)
             }
@@ -446,12 +550,23 @@ impl Viewers {
             Some(ViewerSession::Model(state)) => state.tick(ctx),
             Some(ViewerSession::Scene(state)) => state.tick(ctx),
             Some(ViewerSession::Video(state)) => state.tick(ctx),
+            Some(ViewerSession::Signals(state)) => state.tick_session(ctx),
             Some(
                 ViewerSession::Mail(_)
                 | ViewerSession::Calendar(_)
                 | ViewerSession::Minecraft(_)
                 | ViewerSession::Toolpath(_)
                 | ViewerSession::Embroidery(_)
+                | ViewerSession::Touchstone(_)
+                | ViewerSession::EngineeringComparison(_)
+                | ViewerSession::RfComparison(_)
+                | ViewerSession::PacketCapture(_)
+                | ViewerSession::CanCapture(_)
+                | ViewerSession::PulseSignals(_)
+                | ViewerSession::Tags(_)
+                | ViewerSession::RadioProgramming(_)
+                | ViewerSession::Flowgraph(_)
+                | ViewerSession::IqCapture(_)
                 | ViewerSession::Sheet(_),
             )
             | None => {}
@@ -467,6 +582,7 @@ impl Viewers {
         self.poll_file_source(ctx);
         self.tick_rename(ctx);
         self.poll_audio_return();
+        self.poll_signal_return();
     }
 
     pub fn ui(
@@ -487,7 +603,10 @@ impl Viewers {
             || self.collection_modal()
             || self.rename.open
             || self.rename.busy();
-        let editor_enabled = !self.confirm_close && !self.audio_return_saving && !blocked;
+        let editor_enabled = !self.confirm_close
+            && !self.audio_return_saving
+            && !self.signal_return_saving
+            && !blocked;
         if self.loading.is_some() {
             ui.spinner();
             ui.label("Opening file…");
@@ -532,6 +651,21 @@ impl Viewers {
         }
     }
 
+    fn poll_signal_return(&mut self) {
+        if self.signal_return_saving
+            && let Some(ViewerSession::Signals(state)) = &self.session
+            && !state.session_write_pending()
+        {
+            self.signal_return_saving = false;
+            if state.save_error().is_some() || state.session_dirty() {
+                self.confirm_close = true;
+            } else {
+                self.clear();
+                self.gallery = None;
+            }
+        }
+    }
+
     fn close_confirmation(&mut self, ui: &mut Ui, palette: &AppPalette) {
         if self.confirm_close {
             egui::Window::new("Unsaved edits")
@@ -544,6 +678,26 @@ impl Viewers {
                     } else {
                         "Save your changes before returning to the folder."
                     });
+                    if let Some(ViewerSession::Signals(state)) = &mut self.session
+                        && state.session_path().is_some()
+                    {
+                        if let Some(error) = state.save_error() {
+                            ui.colored_label(ui.visuals().error_fg_color, error);
+                        }
+                        if ui
+                            .add_enabled(
+                                state.can_save_open_recipe(),
+                                clip_ui::buttons::ButtonRole::Primary
+                                    .button("Save and return", palette),
+                            )
+                            .on_disabled_hover_text("Apply or cancel the equation draft first")
+                            .clicked()
+                            && state.save_open_recipe(ui.ctx())
+                        {
+                            self.signal_return_saving = true;
+                            self.confirm_close = false;
+                        }
+                    }
                     if self.pad_audio
                         && ui
                             .add(
@@ -617,6 +771,9 @@ impl Viewers {
                 ViewerSession::Sheet(state) => self.path = state.path.clone(),
                 ViewerSession::Midi(state) => self.path.clone_from(&state.path),
                 ViewerSession::Model(state) => self.path.clone_from(&state.path),
+                ViewerSession::Signals(state) if state.session_path().is_some() => {
+                    self.path = state.session_path().map(Path::to_path_buf);
+                }
                 _ => {}
             }
         }
@@ -670,6 +827,7 @@ impl Viewers {
         self.pad_audio = false;
         self.pad_trim = None;
         self.audio_return_saving = false;
+        self.signal_return_saving = false;
         self.video_start_seconds = 0.0;
     }
     fn open_external(&mut self) {
@@ -765,14 +923,13 @@ fn load_file_session(
     position: Option<super::DocumentPosition>,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<(Loaded, Option<FileSource>), String> {
-    use super::DocumentPosition::{ArchiveMember, VideoAudioRange, VideoAudioTrack};
-    let revision = match position {
-        Some(ArchiveMember(_, revision) | VideoAudioRange { revision, .. }) => Some(revision),
+    use super::DocumentPosition::{self, IqSamples, RawIq, VideoAudioRange, VideoAudioTrack};
+    let revision = position.and_then(DocumentPosition::source_revision);
+    let pair_revision = match position {
+        Some(IqSamples { pair_revision, .. }) => pair_revision,
         _ => None,
     };
-    if let Some(revision) = revision {
-        super::filesystem::check_revision(source, revision)?;
-    }
+    check_navigation_revision(source, revision, pair_revision, cancelled)?;
     let identity = FileSource::capture(source);
     let loaded = match position {
         Some(VideoAudioTrack) => {
@@ -785,6 +942,9 @@ fn load_file_session(
             Some((start_ms, end_ms)),
             cancelled,
         )?),
+        Some(RawIq { .. }) => super::iq_view::Viewer::load_raw(source, cancelled)
+            .map(Box::new)
+            .map(Loaded::IqCapture)?,
         _ => load(source, config, cancelled)?,
     };
     let identity = if matches!(&loaded, Loaded::System(_) | Loaded::Minecraft(_)) {
@@ -797,12 +957,27 @@ fn load_file_session(
             return Err("Archive changed during opening".into());
         }
         identity.check()?;
-        if let Some(revision) = revision {
-            super::filesystem::check_revision(source, revision)?;
-        }
+        check_navigation_revision(source, revision, pair_revision, cancelled)?;
         Some(identity)
     };
     Ok((loaded, identity))
+}
+
+fn check_navigation_revision(
+    source: &Path,
+    revision: Option<u64>,
+    pair_revision: Option<u64>,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    if let Some(revision) = revision {
+        super::filesystem::check_revision(source, revision)?;
+    }
+    if let Some(expected) = pair_revision
+        && little_clip_core::engineering::iq::pair_revision(source, cancelled)? != expected
+    {
+        return Err("SigMF pair changed after the preview was prepared".into());
+    }
+    Ok(())
 }
 
 fn load(
@@ -832,7 +1007,8 @@ fn load(
     if let Some(preview) = identify_special_file(path, cancelled)? {
         return Ok(preview);
     }
-    let kind = kind(path);
+    let kind = little_clip_core::file_format::recognize_engineering(path, cancelled)
+        .map_or_else(|| kind(path), Kind::Document);
     let limit = match kind {
         Kind::Image { max_bytes } => max_bytes as u64,
         Kind::Midi | Kind::Document(Format::Spreadsheet | Format::Notebook) => 32 * 1024 * 1024,
@@ -853,6 +1029,44 @@ fn load(
         Kind::Document(Format::Embroidery) => super::embroidery::Viewer::load(path, cancelled)
             .map(Box::new)
             .map(Loaded::Embroidery),
+        Kind::Document(
+            format @ (Format::Oscilloscope | Format::PowerRecording | Format::LogicCapture),
+        ) => super::signal_view::Viewer::load(path, format, cancelled)
+            .map(Box::new)
+            .map(Loaded::Signals),
+        Kind::Document(Format::AnalysisSession) => {
+            super::signal_view::Viewer::load_session(path, cancelled)
+                .map(Box::new)
+                .map(Loaded::Signals)
+        }
+        Kind::Document(Format::Touchstone) => super::touchstone_view::Viewer::load(path, cancelled)
+            .map(Box::new)
+            .map(Loaded::Touchstone),
+        Kind::Document(Format::PacketCapture) => super::packets_view::Viewer::load(path, cancelled)
+            .map(Box::new)
+            .map(Loaded::PacketCapture),
+        Kind::Document(Format::CanCapture) => super::can_view::Viewer::load(path, cancelled)
+            .map(Box::new)
+            .map(Loaded::CanCapture),
+        Kind::Document(Format::PulseSignals) => super::pulse_view::Viewer::load(path, cancelled)
+            .map(Box::new)
+            .map(Loaded::PulseSignals),
+        Kind::Document(Format::TagCapture | Format::OneWire) => {
+            super::tags_view::Viewer::load(path, cancelled)
+                .map(Box::new)
+                .map(Loaded::Tags)
+        }
+        Kind::Document(Format::RadioProgramming) => {
+            super::radio_view::Viewer::load(path, cancelled)
+                .map(Box::new)
+                .map(Loaded::RadioProgramming)
+        }
+        Kind::Document(Format::Flowgraph) => super::flowgraph_view::Viewer::load(path, cancelled)
+            .map(Box::new)
+            .map(Loaded::Flowgraph),
+        Kind::Document(Format::IqCapture) => super::iq_view::Viewer::load(path, cancelled)
+            .map(Box::new)
+            .map(Loaded::IqCapture),
         Kind::Document(Format::Toolpath) => super::gcode::Viewer::load(path).map(Loaded::Toolpath),
         Kind::Document(Format::VcvPatch) => super::vcv_strip::Viewer::load(path, cancelled)
             .map(|viewer| Loaded::VcvPatch(Box::new(viewer))),
@@ -955,6 +1169,7 @@ fn session(
                 little_clip_ops::diff::DiffDisplayMode::SideBySide,
             )))
         }
+        Loaded::EngineeringComparison(view) => ViewerSession::EngineeringComparison(view),
         Loaded::Archive(mut state) => {
             state.set_check(check);
             ViewerSession::Archive(state)
@@ -966,6 +1181,37 @@ fn session(
         Loaded::Book(viewer) => ViewerSession::Book(viewer),
         Loaded::Multisample(viewer) => ViewerSession::Multisample(*viewer),
         Loaded::Embroidery(viewer) => ViewerSession::Embroidery(viewer),
+        Loaded::Signals(mut viewer) => {
+            viewer.set_check(check);
+            ViewerSession::Signals(viewer)
+        }
+        Loaded::RfComparison(mut viewer) => {
+            viewer.set_check(check);
+            ViewerSession::RfComparison(viewer)
+        }
+        Loaded::Touchstone(mut viewer) => {
+            viewer.set_check(check);
+            ViewerSession::Touchstone(viewer)
+        }
+        Loaded::PacketCapture(mut viewer) => {
+            viewer.set_check(check);
+            ViewerSession::PacketCapture(viewer)
+        }
+        Loaded::CanCapture(mut viewer) => {
+            viewer.set_check(check);
+            ViewerSession::CanCapture(viewer)
+        }
+        Loaded::PulseSignals(viewer) => ViewerSession::PulseSignals(viewer),
+        Loaded::Tags(mut viewer) => {
+            viewer.set_check(check);
+            ViewerSession::Tags(viewer)
+        }
+        Loaded::RadioProgramming(viewer) => ViewerSession::RadioProgramming(viewer),
+        Loaded::Flowgraph(viewer) => ViewerSession::Flowgraph(viewer),
+        Loaded::IqCapture(mut viewer) => {
+            viewer.set_check(check);
+            ViewerSession::IqCapture(viewer)
+        }
         Loaded::Toolpath(viewer) => ViewerSession::Toolpath(viewer),
         Loaded::VcvPatch(viewer) => ViewerSession::VcvPatch(viewer),
         Loaded::Geography(viewer) => ViewerSession::Geography(*viewer),
@@ -1067,6 +1313,17 @@ fn render(
         ViewerSession::Midi(state) => state.render_ui(ui, palette, close),
         ViewerSession::Model(state) => state.render_ui(ui, palette, close),
         ViewerSession::Scene(state) => state.render_ui(ui, palette, close),
+        ViewerSession::EngineeringComparison(state) => state.ui(ui, close, palette),
+        ViewerSession::Signals(state) => state.ui(ui, close, palette, copies),
+        ViewerSession::Touchstone(state) => state.ui(ui, close, palette, copies),
+        ViewerSession::RfComparison(state) => state.ui(ui, close, palette),
+        ViewerSession::PacketCapture(state) => state.ui(ui, close, palette, copies),
+        ViewerSession::CanCapture(state) => state.ui(ui, close, palette, copies),
+        ViewerSession::PulseSignals(state) => state.ui(ui, close, palette),
+        ViewerSession::Tags(state) => state.ui(ui, close, palette, copies),
+        ViewerSession::RadioProgramming(state) => state.ui(ui, close, palette),
+        ViewerSession::Flowgraph(state) => state.ui(ui, close, palette),
+        ViewerSession::IqCapture(state) => state.ui(ui, close, palette, copies),
         ViewerSession::Video(state) => state.ui(ui, close, palette, copies),
     }
 }

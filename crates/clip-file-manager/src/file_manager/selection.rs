@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use super::FileManager;
+use super::{FileManager, document_format::Format};
 
 /// One prior multi-selection per folder, including its keyboard/range anchors.
 #[derive(Clone, Debug)]
@@ -97,6 +97,60 @@ impl FileManager {
         self.reconcile_selection();
         self.selection_revision = self.selection_revision.wrapping_add(1);
         self.reveal_selection = true;
+    }
+
+    pub(super) fn can_compare_selection(&self) -> bool {
+        self.archive_context().is_none()
+            && !self.search.has_result_sources()
+            && self.location().is_some_and(|location| {
+                (2..=super::engineering_compare::MAX_SOURCES).contains(&location.selection.len())
+            })
+    }
+
+    pub(super) fn can_analyze_selection(&self) -> bool {
+        (2..=super::signal_view::MAX_SOURCES).contains(&self.selection_count())
+            && self
+                .comparison_paths_matching(super::signal_view::supports_entry)
+                .is_ok()
+    }
+
+    pub(super) fn analysis_selection_action(&self) -> Option<super::EngineeringAction> {
+        if self.selection_count() == 2
+            && self
+                .comparison_paths_matching(|entry| {
+                    entry.document_format() == Some(Format::Touchstone)
+                })
+                .is_ok()
+        {
+            return Some(super::EngineeringAction::CompareRf);
+        }
+        self.can_analyze_selection()
+            .then_some(super::EngineeringAction::Analyze)
+    }
+
+    pub(super) fn comparison_paths(&self) -> Result<Vec<PathBuf>, String> {
+        self.comparison_paths_matching(|_| true)
+    }
+
+    fn comparison_paths_matching(
+        &self,
+        matches_format: impl Fn(&super::filesystem::Entry) -> bool,
+    ) -> Result<Vec<PathBuf>, String> {
+        let paths = self.selected_paths();
+        let entries = self.displayed_entries();
+        if !self.can_compare_selection()
+            || !paths.iter().all(|path| {
+                entries.iter().any(|entry| {
+                    entry.path == *path
+                        && entry.regular_file
+                        && entry.system.is_none()
+                        && matches_format(entry)
+                })
+            })
+        {
+            return Err("Select ordinary files in this folder to compare.".into());
+        }
+        Ok(paths)
     }
 
     /// Entries owned by the active view; recursive Photos is independent of root rows.

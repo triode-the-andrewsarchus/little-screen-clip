@@ -1355,6 +1355,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "can-dbc"
+version = "7.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f42f0a9dd3ef6f2c7bbaca8c486ec80b2e66217e6c564d7df27d53b1c688b1db"
+dependencies = [
+ "derive-getters",
+ "encoding_rs",
+ "nom 8.0.0",
+ "serde",
+]
+
+[[package]]
 name = "cargo-platform"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2803,6 +2815,17 @@ name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+
+[[package]]
+name = "derive-getters"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "74ef43543e701c01ad77d3a5922755c6a1d71b22d942cb8042be4994b380caff"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "derive-where"
@@ -6581,6 +6604,7 @@ dependencies = [
  "base64 0.23.1",
  "brushkit",
  "calamine",
+ "can-dbc",
  "chrono",
  "clip-media-protocol",
  "csv",
@@ -6605,6 +6629,7 @@ dependencies = [
  "libc",
  "libheif-rs",
  "lopdf 0.47.0",
+ "lz4_flex",
  "mail-parser",
  "merman-core",
  "merman-model",
@@ -6629,6 +6654,7 @@ dependencies = [
  "roxmltree 0.21.2",
  "rusqlite",
  "rustchord",
+ "rustfft",
  "rustix 1.1.6",
  "scenix-loader",
  "scenix-mesh",
@@ -6963,6 +6989,15 @@ dependencies = [
  "float_next_after",
  "lyon_path",
  "num-traits",
+]
+
+[[package]]
+name = "lz4_flex"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
+dependencies = [
+ "twox-hash",
 ]
 
 [[package]]

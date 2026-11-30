@@ -463,7 +463,7 @@ impl Metadata {
                 break;
             };
             let active = self.sort(family).filter(|sort| sort.0 == field);
-            let response = super::ui::sort_heading(ui, cell, ui.make_persistent_id(("metadata_sort", field)), field.label(), active.map(|sort| sort.1), colors)
+            let response = super::ui::sort_heading(ui, cell, ui.make_persistent_id(("metadata_sort", field)), field.label(), active.map(|sort| sort.1), true, colors)
                 .on_hover_text(format!("Sort this family by {}; missing values stay last. Right-click for filename order. {}", field.label(), self.status(family)));
             if response.clicked() {
                 clicked = Some(field);

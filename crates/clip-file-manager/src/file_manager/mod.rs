@@ -44,20 +44,33 @@ use little_clip_core::path_serde;
 mod pdf_strip;
 mod photo_ratings;
 use little_clip_core::jobs::task as preview_job;
+mod can_view;
+mod capture_browse;
+mod engineering_compare;
+mod flowgraph_view;
+mod iq_view;
+mod logic_view;
 mod metadata;
+mod packets_view;
 mod preview_copy;
 mod previews;
+mod pulse_view;
+mod radio_view;
 mod scene_strip;
+mod scope_view;
 pub(crate) mod search;
 mod selection;
 mod shelf;
+mod signal_view;
 mod sorting;
 mod spreadsheet_strip;
 mod subtitle_strip;
 pub(crate) mod system;
 mod system_route;
+mod tags_view;
 mod text_editor;
 mod text_strip;
+mod touchstone_view;
 mod transfers;
 mod video_playback;
 mod video_timeline;
@@ -108,6 +121,13 @@ impl LastStatus {
     }
 }
 
+#[derive(Clone, Copy)]
+enum EngineeringAction {
+    Compare,
+    Analyze,
+    CompareRf,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DocumentPosition {
     VideoAudioTrack,
@@ -130,6 +150,75 @@ pub(super) enum DocumentPosition {
     ToolpathLine(usize),
     SampleRegion(usize, usize),
     SubtitleCue(usize),
+    ScopeSamples {
+        first: u64,
+        end: u64,
+        revision: u64,
+    },
+    IqSamples {
+        first: u64,
+        end: u64,
+        revision: u64,
+        pair_revision: Option<u64>,
+    },
+    RawIq {
+        revision: u64,
+    },
+    FlowgraphBlock {
+        ordinal: u64,
+        revision: u64,
+    },
+    RadioChannel {
+        ordinal: usize,
+        revision: u64,
+    },
+    TagRecord {
+        ordinal: u64,
+        revision: u64,
+    },
+    PulseSignal {
+        ordinal: usize,
+        revision: u64,
+    },
+    CanFrame {
+        ordinal: u64,
+        revision: u64,
+    },
+    CapturedPacket {
+        ordinal: u64,
+        revision: u64,
+    },
+    LogicRegion {
+        start_bits: u64,
+        end_bits: u64,
+        revision: u64,
+    },
+    TouchstoneBand {
+        start_hz_bits: u64,
+        end_hz_bits: u64,
+        revision: u64,
+    },
+}
+
+impl DocumentPosition {
+    fn source_revision(self) -> Option<u64> {
+        match self {
+            Self::ArchiveMember(_, revision)
+            | Self::VideoAudioRange { revision, .. }
+            | Self::ScopeSamples { revision, .. }
+            | Self::TouchstoneBand { revision, .. }
+            | Self::LogicRegion { revision, .. }
+            | Self::CapturedPacket { revision, .. }
+            | Self::CanFrame { revision, .. }
+            | Self::PulseSignal { revision, .. }
+            | Self::TagRecord { revision, .. }
+            | Self::RadioChannel { revision, .. }
+            | Self::FlowgraphBlock { revision, .. }
+            | Self::IqSamples { revision, .. }
+            | Self::RawIq { revision } => Some(revision),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -273,6 +362,7 @@ pub(crate) struct FileManager {
     shelf: shelf::Shelf,
     open_file: Option<PathBuf>,
     compare_files: Option<[PathBuf; 2]>,
+    engineering_selection: Option<EngineeringAction>,
     external_file: Option<PathBuf>,
     inspect_file: Option<PathBuf>,
     document_start: Option<(PathBuf, DocumentPosition)>,
@@ -365,6 +455,7 @@ impl FileManager {
             shelf: shelf::Shelf::default(),
             open_file: None,
             compare_files: None,
+            engineering_selection: None,
             external_file: None,
             inspect_file: None,
             document_start: None,
@@ -953,6 +1044,10 @@ impl FileManager {
 
     fn open_selected(&mut self) {
         if self.selection_count() != 1 {
+            self.engineering_selection = self
+                .analysis_selection_action()
+                .or(self.engineering_selection);
+
             return;
         }
         let selected = self

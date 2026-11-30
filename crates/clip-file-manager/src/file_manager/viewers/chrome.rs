@@ -47,6 +47,8 @@ impl Viewers {
             Some(ViewerSession::Midi(state)) => state.export_pending(),
             Some(ViewerSession::Geography(state)) => state.writes_pending(),
             Some(ViewerSession::VcvPatch(state)) => state.panel_job_pending(),
+            Some(ViewerSession::Signals(state)) => state.session_write_pending(),
+            Some(ViewerSession::Tags(state)) => state.writes_pending(),
             _ => false,
         }
     }
@@ -64,6 +66,8 @@ impl Viewers {
             Some(ViewerSession::Image(state)) => state.has_unsaved_changes(),
             Some(ViewerSession::Audio(state)) => self.pad_audio || state.has_session_edits(),
             Some(ViewerSession::Text(state)) => state.dirty(),
+            Some(ViewerSession::Signals(state)) => state.session_dirty(),
+            Some(ViewerSession::Tags(state)) => state.dirty(),
             _ => false,
         }
     }
@@ -147,7 +151,19 @@ impl Viewers {
                 .ok()
                 .map(|suffix| label.join(suffix))
         });
-        let can_rename = self.file_controls_ready()
+        let can_rename = !matches!(
+            self.session,
+            Some(
+                ViewerSession::Comparison(_)
+                    | ViewerSession::Signals(_)
+                    | ViewerSession::Touchstone(_)
+                    | ViewerSession::RfComparison(_)
+                    | ViewerSession::PacketCapture(_)
+                    | ViewerSession::CanCapture(_)
+                    | ViewerSession::Tags(_)
+                    | ViewerSession::IqCapture(_)
+            )
+        ) && self.file_controls_ready()
             && archive_label.is_none()
             && source.is_some()
             && !self.session_busy();
@@ -249,6 +265,17 @@ fn relocate(viewer: &mut ViewerSession, old: &Path, path: &Path, source: FileSou
         | ViewerSession::Geography(_)
         | ViewerSession::Minecraft(_)
         | ViewerSession::Toolpath(_)
+        | ViewerSession::EngineeringComparison(_)
+        | ViewerSession::Signals(_)
+        | ViewerSession::Touchstone(_)
+        | ViewerSession::RfComparison(_)
+        | ViewerSession::PacketCapture(_)
+        | ViewerSession::CanCapture(_)
+        | ViewerSession::PulseSignals(_)
+        | ViewerSession::Tags(_)
+        | ViewerSession::RadioProgramming(_)
+        | ViewerSession::Flowgraph(_)
+        | ViewerSession::IqCapture(_)
         | ViewerSession::Embroidery(_)
         | ViewerSession::VcvPatch(_)
         | ViewerSession::Database(_)

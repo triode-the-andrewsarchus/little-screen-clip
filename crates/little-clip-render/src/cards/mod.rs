@@ -1,10 +1,18 @@
 //! Card renderers for slot cards, media, spreadsheets, 3D models, and formatted text.
 
+mod activity;
 mod audio;
+mod flowgraph;
 mod images;
+mod iq_power;
+mod logic_capture;
+mod pulse_signals;
+mod radio;
+mod rf_sweep;
 mod rich_media;
 mod splat;
 mod structured;
+mod tags;
 mod text;
 
 use crate::file_preview::Preview;
@@ -500,6 +508,46 @@ impl ScreenRenderer {
             }
             Some(Preview::Spreadsheet { title, sheet }) => {
                 self.draw_spreadsheet_card(pixmap, title, sheet, rx, ry, rw, rh, is_hero);
+                true
+            }
+            Some(Preview::Scope(scope)) => {
+                self.draw_scope_card(pixmap, scope, [rx, ry, rw, rh]);
+                true
+            }
+            Some(Preview::Touchstone(sweep)) => {
+                self.draw_rf_sweep_card(pixmap, sweep, [rx, ry, rw, rh]);
+                true
+            }
+            Some(Preview::Logic(capture)) => {
+                self.draw_logic_capture(pixmap, capture, [rx, ry, rw, rh]);
+                true
+            }
+            Some(Preview::Packets(summary)) => {
+                self.draw_packet_activity(pixmap, summary, [rx, ry, rw, rh]);
+                true
+            }
+            Some(Preview::Can(summary)) => {
+                self.draw_can_activity(pixmap, summary, [rx, ry, rw, rh]);
+                true
+            }
+            Some(Preview::Pulses(capture)) => {
+                self.draw_pulse_signals(pixmap, capture, [rx, ry, rw, rh]);
+                true
+            }
+            Some(Preview::Tags(tags)) => {
+                self.draw_tags_card(pixmap, tags, [rx, ry, rw, rh]);
+                true
+            }
+            Some(Preview::Radio(plan)) => {
+                self.draw_radio_channels(pixmap, plan, [rx, ry, rw, rh]);
+                true
+            }
+            Some(Preview::Flowgraph(preview)) => {
+                self.draw_flowgraph_card(pixmap, preview, [rx, ry, rw, rh]);
+                true
+            }
+            Some(Preview::Iq(iq)) => {
+                self.draw_iq_card(pixmap, iq, [rx, ry, rw, rh]);
                 true
             }
             Some(Preview::Midi(score)) => {

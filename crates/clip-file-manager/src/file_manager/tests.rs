@@ -1451,6 +1451,71 @@ fn multiselection_ranges_toggles_select_all_and_refresh_preserve_valid_members()
 }
 
 #[test]
+fn opening_multiple_recordings_uses_the_existing_selection() {
+    let root = populated_folder(&["a.wfm", "b.vcd", "notes.txt"]);
+    let (mut browser, _jobs) = loaded(root.path());
+    let scope = root.path().join("a.wfm");
+    let logic = root.path().join("b.vcd");
+    let notes = root.path().join("notes.txt");
+
+    browser.select(scope.clone());
+    browser.open_selected();
+    assert_eq!(browser.open_file.take(), Some(scope.clone()));
+
+    browser.select_with(logic.clone(), true, false);
+    browser.open_selected();
+    assert!(matches!(
+        browser.engineering_selection.take(),
+        Some(EngineeringAction::Analyze)
+    ));
+    assert_eq!(browser.selected_paths(), [scope, logic]);
+    assert!(browser.open_file.is_none());
+
+    browser.select_with(notes, true, false);
+    browser.open_selected();
+    assert!(browser.engineering_selection.is_none());
+    assert_eq!(browser.selection_count(), 3);
+}
+
+#[test]
+fn analyze_selection_uses_detected_capture_formats_for_ambiguous_extensions() {
+    let root = populated_folder(&["capture.vcd", "plain.bin"]);
+    let trace = root.path().join("scope.trc");
+    let capture_csv = root.path().join("scope.csv");
+    let spreadsheet = root.path().join("sheet.csv");
+    // Only the signature is needed for browser classification.
+    std::fs::write(&trace, b"WAVEDESC\0\0\0\0\0\0\0\0LECROY_2_3\0").unwrap();
+    std::fs::write(
+        &capture_csv,
+        b"X,CH1,Start,Increment,\nSequence,Volt,0,1e-3,\n0,1,,,\n",
+    )
+    .unwrap();
+    std::fs::write(&spreadsheet, b"Item,Value\nPart,15\n").unwrap();
+    let (mut browser, _jobs) = loaded(root.path());
+    let logic = root.path().join("capture.vcd");
+
+    for (path, expected) in [
+        (trace, true),
+        (capture_csv, true),
+        (spreadsheet, false),
+        (root.path().join("plain.bin"), false),
+    ] {
+        browser.select(logic.clone());
+        browser.select_with(path.clone(), true, false);
+        assert_eq!(browser.can_analyze_selection(), expected, "{path:?}");
+        browser.open_selected();
+        assert_eq!(
+            matches!(
+                browser.engineering_selection.take(),
+                Some(EngineeringAction::Analyze)
+            ),
+            expected,
+            "{path:?}",
+        );
+    }
+}
+
+#[test]
 fn quiet_external_refresh_preserves_unrelated_selection_and_address_draft() {
     let root = populated_folder(&["selected"]);
     let (mut browser, jobs) = loaded(root.path());

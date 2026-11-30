@@ -20,10 +20,14 @@ pub(super) fn strip_slots(count: usize, capacity: usize) -> Vec<Option<usize>> {
         .chain((count - last + 1..=count).map(Some))
         .collect()
 }
-type EntryRevision = (u64, Option<u64>);
+type EntryRevision = (u64, Option<u64>, Option<u64>);
 
 fn entry_revision(entry: &Entry) -> EntryRevision {
-    (entry.revision, entry.minecraft_world)
+    (
+        entry.revision,
+        entry.minecraft_world,
+        entry.sigmf_pair_revision(),
+    )
 }
 
 type RasterCacheKey = (u32, u32, Vec<[u8; 3]>);
@@ -48,6 +52,7 @@ pub(super) struct EntryPreviews {
     pub(super) pdf_pages: super::pdf_strip::Pages,
     pub(super) geography: super::geography::Strips,
     system_refresh: BTreeMap<uuid::Uuid, (u64, std::time::Instant, u32)>,
+    pub(super) scope_selection: Option<super::scope_view::strip::Selection>,
     pub(super) text_selection: super::text_strip::selection::Selection,
     text_status: BTreeMap<std::path::PathBuf, (u64, bool)>,
 }
@@ -56,6 +61,7 @@ impl EntryPreviews {
         if self.context.replace(context) {
             self.retire();
             self.text_status.clear();
+            self.scope_selection = None;
             self.text_selection = Default::default();
             self.multisample.context = context.clone();
             self.pdf_pages.context = context.clone();
@@ -247,6 +253,13 @@ impl EntryPreviews {
         }
     }
     pub fn retain(&mut self, visible: &BTreeSet<std::path::PathBuf>) {
+        if self
+            .scope_selection
+            .as_ref()
+            .is_some_and(|selection| !visible.contains(&selection.path))
+        {
+            self.scope_selection = None;
+        }
         if visible.is_empty() {
             self.text_status.clear();
             self.geography.suspend();
@@ -411,6 +424,12 @@ impl EntryPreviews {
         palette: &little_clip_core::palette::AppPalette,
         response: &mut egui::Response,
     ) -> (Option<super::DocumentPosition>, bool) {
+        if let Some(format) = entry
+            .document_format()
+            .filter(|format| format.is_engineering())
+        {
+            return self.show_engineering(ui, row, entry, columns, colors, format, response);
+        }
         let position = if entry.is_spreadsheet() {
             let ready = self.listing(entry);
             if let Some(trajectory) = ready.filter(|ready| ready.data.solar_trajectory) {
@@ -468,21 +487,8 @@ impl EntryPreviews {
                 colors,
             )
             .map(super::DocumentPosition::GeographicFeature)
-        } else if entry.is_database() {
-            super::database::show_list(ui, row, entry, columns, self.listing(entry), colors)
-                .map(super::DocumentPosition::DatabaseTable)
-        } else if entry.is_calendar() {
-            super::calendar::show_list(ui, row, entry, columns, self.listing(entry), colors)
-                .map(super::DocumentPosition::CalendarEvent)
-        } else if entry.is_mail() {
-            super::mail::show_list(ui, row, entry, columns, self.listing(entry), colors)
-                .map(super::DocumentPosition::MailAttachment)
-        } else if entry.is_book() {
-            super::ebook::show_list(ui, row, entry, columns, self.listing(entry), colors)
-                .map(super::DocumentPosition::BookChapter)
-        } else if entry.is_notebook() {
-            super::notebook::show_list(ui, row, entry, columns, self.listing(entry), colors)
-                .map(super::DocumentPosition::NotebookCell)
+        } else if let Some(position) = self.show_record_document(ui, row, entry, columns, colors) {
+            position
         } else if entry.is_paged_document()
             || self
                 .listing(entry)
@@ -500,6 +506,102 @@ impl EntryPreviews {
         };
         (position, false)
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Engineering strips use shared list geometry"
+    )]
+    fn show_engineering(
+        &mut self,
+        ui: &mut egui::Ui,
+        row: egui::Rect,
+        entry: &Entry,
+        columns: super::ui::ListColumns,
+        colors: crate::ui_appearance::WorkbenchColors,
+        format: super::document_format::Format,
+        response: &mut egui::Response,
+    ) -> (Option<super::DocumentPosition>, bool) {
+        use super::document_format::Format;
+        type Strip = fn(
+            &mut egui::Ui,
+            egui::Rect,
+            &Entry,
+            super::ui::ListColumns,
+            crate::ui_appearance::WorkbenchColors,
+            Option<&super::shelf::preview::Ready>,
+            &mut egui::Response,
+        ) -> (Option<super::DocumentPosition>, bool);
+        let id = self.identity(entry);
+        self.listing(entry);
+        let ready = self.cache.get(id);
+        let show: Strip = match format {
+            Format::AnalysisSession => {
+                let detail = ready.map_or("Analysis session", |ready| ready.data.detail.as_str());
+                super::ui::information_strip(ui, row, entry, detail, Some(columns), colors);
+                return (None, false);
+            }
+            Format::Oscilloscope | Format::PowerRecording => {
+                return super::scope_view::strip::show(
+                    ui,
+                    row,
+                    entry,
+                    columns,
+                    colors,
+                    ready,
+                    &mut self.scope_selection,
+                    response,
+                );
+            }
+            Format::Touchstone => super::touchstone_view::strip::show,
+            Format::LogicCapture => super::logic_view::strip::show,
+            Format::PacketCapture => super::packets_view::strip::show,
+            Format::CanCapture => super::can_view::strip::show,
+            Format::PulseSignals => super::pulse_view::strip::show,
+            Format::TagCapture | Format::OneWire => super::tags_view::strip::show,
+            Format::RadioProgramming => super::radio_view::strip::show,
+            Format::Flowgraph => super::flowgraph_view::strip::show,
+            Format::IqCapture => super::iq_view::strip::show,
+            _ => return (None, false),
+        };
+        show(ui, row, entry, columns, colors, ready, response)
+    }
+
+    // These data-only documents expose a row or record which can be opened
+    // directly from the strip. The outer Option means this strip handled it.
+    fn show_record_document(
+        &mut self,
+        ui: &mut egui::Ui,
+        row: egui::Rect,
+        entry: &Entry,
+        columns: super::ui::ListColumns,
+        colors: crate::ui_appearance::WorkbenchColors,
+    ) -> Option<Option<super::DocumentPosition>> {
+        use super::{DocumentPosition, document_format::Format};
+        let position = match entry.document_format()? {
+            Format::Database => {
+                super::database::show_list(ui, row, entry, columns, self.listing(entry), colors)
+                    .map(DocumentPosition::DatabaseTable)
+            }
+            Format::Calendar => {
+                super::calendar::show_list(ui, row, entry, columns, self.listing(entry), colors)
+                    .map(DocumentPosition::CalendarEvent)
+            }
+            Format::Mail => {
+                super::mail::show_list(ui, row, entry, columns, self.listing(entry), colors)
+                    .map(DocumentPosition::MailAttachment)
+            }
+            Format::Book => {
+                super::ebook::show_list(ui, row, entry, columns, self.listing(entry), colors)
+                    .map(DocumentPosition::BookChapter)
+            }
+            Format::Notebook => {
+                super::notebook::show_list(ui, row, entry, columns, self.listing(entry), colors)
+                    .map(DocumentPosition::NotebookCell)
+            }
+            _ => return None,
+        };
+        Some(position)
+    }
+
     pub fn show_visual(
         &mut self,
         ui: &mut egui::Ui,

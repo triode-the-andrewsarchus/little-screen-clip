@@ -442,6 +442,7 @@ impl FileManagerApp {
                                 }
                             } else if title == "File" {
                                 self.poi_folder_menu(ui);
+                                self.comparison_menu(ui);
                                 self.constellation_index_menu(ui);
                             } else {
                                 ui.add_enabled(false, egui::Label::new("No actions yet"));
@@ -461,6 +462,34 @@ impl FileManagerApp {
             });
         }
     }
+    fn comparison_menu(&mut self, ui: &mut egui::Ui) {
+        if self.viewers.active() || !self.browser.can_compare_selection() {
+            return;
+        }
+        if ui.button("Compare selected files").clicked() {
+            self.browser.engineering_selection = Some(super::EngineeringAction::Compare);
+            ui.close();
+        }
+    }
+
+    fn try_open_selection(&mut self, ctx: &egui::Context) -> bool {
+        let Some(action) = self.browser.engineering_selection.take() else {
+            return false;
+        };
+        match self.browser.comparison_paths() {
+            Ok(paths) => {
+                self.browser.stop_previews();
+                self.viewers.open_engineering(paths, action);
+                ctx.request_repaint();
+                true
+            }
+            Err(error) => {
+                self.browser.error = Some(error);
+                false
+            }
+        }
+    }
+
     fn main_content(&mut self, root: &mut egui::Ui) {
         central_panel_mode(root, self.viewers.video_fullscreen(), |ui| {
             let ctx = &ui.ctx().clone();
@@ -477,7 +506,13 @@ impl FileManagerApp {
                 }
             } else {
                 self.browser.ui(ui, &self.palette);
+                if self.try_open_selection(ctx) {
+                    return;
+                }
                 self.open_requested_comparison();
+                if self.viewers.active() {
+                    return;
+                }
                 if let Some(request) = self.browser.constellation.studio_request.take() {
                     self.browser.stop_previews();
                     self.viewers
@@ -725,6 +760,63 @@ impl FileManagerApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(10));
         }
     }
+    fn selection_summary(&mut self, root: &mut egui::Ui) {
+        let colors = ui_appearance::WorkbenchColors::from_palette(&self.palette);
+        egui::Panel::bottom("file_manager_summary")
+            .frame(
+                egui::Frame::NONE
+                    .fill(colors.panel)
+                    .inner_margin(egui::Margin::symmetric(8, 3)),
+            )
+            .show(root, |ui| {
+                let height = ui.text_style_height(&egui::TextStyle::Body)
+                    .max(clip_ui::ui_ext::COMPACT_CONTROL_HEIGHT);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), height),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.add(egui::Label::new(self.browser.selection_summary()).truncate());
+                        if matches!(
+                            self.browser.analysis_selection_action(),
+                            Some(super::EngineeringAction::CompareRf)
+                        ) {
+                            let button = clip_ui::buttons::ButtonRole::Primary
+                                .button("Compare RF sweeps", &self.palette)
+                                .compact();
+                            if ui.add_enabled(!self.browser.browser_modal(), button)
+                                .on_hover_text("Compare selected sweeps on one frequency axis [Enter]")
+                                .clicked()
+                            {
+                                self.browser.open_selected();
+                            }
+                        }
+                        let music = &self.browser.music;
+                        if music.busy() || music.copying() || self.browser.preview_copies.busy() {
+                            ui.spinner();
+                        }
+                        if let Some(error) = &music.error {
+                            ui.separator();
+                            ui.add(egui::Label::new(egui::RichText::new(error).color(colors.warning)).truncate())
+                                .on_hover_text(error);
+                        }
+                        if let Some(status) = self.browser.archives.status(self.browser.path()) {
+                            ui.separator();
+                            ui.add(egui::Label::new(egui::RichText::new(status).color(colors.warning)).truncate())
+                                .on_hover_text("Temporary decompressed snapshot. Changes do not update the archive; save or copy files to an ordinary folder to keep them.");
+                        }
+                        let now = ui.input(|input| input.time);
+                        if let Some(hint) = self.browser.type_navigation.hint(now) {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.add(egui::Label::new(hint).truncate());
+                                },
+                            );
+                        }
+                    },
+                );
+            });
+    }
 }
 
 impl eframe::App for FileManagerApp {
@@ -838,47 +930,7 @@ impl eframe::App for FileManagerApp {
         self.browser.handle_address_escape(ctx);
         self.menu_bar(root);
         if !self.viewers.active() {
-            egui::Panel::bottom("file_manager_summary")
-                .frame(
-                    egui::Frame::NONE
-                        .fill(ui_appearance::WorkbenchColors::from_palette(&self.palette).panel)
-                        .inner_margin(egui::Margin::symmetric(8, 3)),
-                )
-                .show(root, |ui| {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(
-                            ui.available_width(),
-                            ui.text_style_height(&egui::TextStyle::Body),
-                        ),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.add(
-                                egui::Label::new(self.browser.selection_summary()).truncate(),
-                            );
-                            if self.browser.music.busy() || self.browser.music.copying() || self.browser.preview_copies.busy() { ui.spinner(); }
-                            if let Some(error) = &self.browser.music.error {
-                                ui.separator();
-                                ui.add(egui::Label::new(egui::RichText::new(error).color(ui_appearance::WorkbenchColors::from_palette(&self.palette).warning)).truncate()).on_hover_text(error);
-                            }
-                            if let Some(status) = self.browser.archives.status(self.browser.path()) {
-                                ui.separator();
-                                ui.add(egui::Label::new(egui::RichText::new(status).color(ui_appearance::WorkbenchColors::from_palette(&self.palette).warning)).truncate()).on_hover_text("Temporary decompressed snapshot. Changes do not update the archive; save or copy files to an ordinary folder to keep them.");
-                            }
-                            if let Some(hint) = self
-                                .browser
-                                .type_navigation
-                                .hint(ctx.input(|input| input.time))
-                            {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.add(egui::Label::new(hint).truncate());
-                                    },
-                                );
-                            }
-                        },
-                    );
-                });
+            self.selection_summary(root);
         }
         let folder = self.browser.path().to_path_buf();
         self.browser

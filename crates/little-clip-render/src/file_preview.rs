@@ -1,4 +1,5 @@
 //! File previews prepared by the frame worker before card rasterization.
+mod engineering;
 use little_clip_core::{
     ClipItem, ClipPayload, ImageThumbnail,
     brushes::BrushLibrary,
@@ -26,6 +27,14 @@ pub(crate) struct Page {
     pub thumbnail: ImageThumbnail,
 }
 
+pub(crate) struct Iq {
+    pub power: little_clip_core::engineering::iq::PowerOverview,
+    pub rate: Option<f64>,
+    pub center: Option<f64>,
+    pub duration: Option<f64>,
+    peer: Option<FileSource>,
+}
+
 pub(crate) enum Preview {
     Page(Page),
     Spreadsheet {
@@ -33,6 +42,16 @@ pub(crate) enum Preview {
         sheet: SpreadsheetSheet,
     },
     Midi(MidiData),
+    Scope(little_clip_core::engineering::waveforms::Overview),
+    Touchstone(little_clip_core::engineering::touchstone::Summary),
+    Logic(little_clip_core::engineering::logic_preview::Overview),
+    Packets(little_clip_core::engineering::packets::Summary),
+    Can(little_clip_core::engineering::can::Summary),
+    Pulses(little_clip_core::engineering::pulses::Capture),
+    Tags(little_clip_core::engineering::tags::Document),
+    Radio(little_clip_core::engineering::radio::Summary),
+    Flowgraph(little_clip_core::engineering::flowgraph::Preview),
+    Iq(Iq),
     Brush(BrushLibrary),
     Map(super::map_preview::Map),
     Text {
@@ -47,6 +66,8 @@ enum Kind {
     Office,
     Spreadsheet,
     Midi,
+    Engineering(Format),
+    EngineeringCandidate,
     Brush,
     Embroidery,
     Geography,
@@ -139,7 +160,13 @@ impl crate::ScreenRenderer {
                     && entry.extension.as_deref() == extension
             }) {
                 let entry = cache.files.remove(index).expect("cache entry exists");
-                if entry.preview.is_some() || entry.prepared.elapsed() < RETRY_AFTER {
+                let peer_changed = matches!(
+                    entry.preview.as_deref(),
+                    Some(Preview::Iq(iq)) if iq.peer.as_ref().is_some_and(|peer| peer.check().is_err())
+                );
+                if !peer_changed
+                    && (entry.preview.is_some() || entry.prepared.elapsed() < RETRY_AFTER)
+                {
                     let preview = entry.preview.clone();
                     cache.files.push_back(entry);
                     return preview;
@@ -178,6 +205,10 @@ impl crate::ScreenRenderer {
     ) -> Option<Preview> {
         if kind == Kind::Geography {
             return self.earth_preview(&Document::from_path(path).ok()?);
+        }
+        let cancel = AtomicBool::new(false);
+        if let Some(format) = little_clip_core::file_format::recognize_engineering(path, &cancel) {
+            return engineering::load(path, format, &cancel);
         }
         if let Ok(Some(trajectory)) = Trajectory::read_if_identified(path, &AtomicBool::new(false))
         {
@@ -276,11 +307,13 @@ impl crate::ScreenRenderer {
 }
 
 fn file_kind(path: &Path, documents: bool, extension: Option<&str>) -> Option<Kind> {
-    let kind = if Format::for_path(path) == Some(Format::Geography) {
-        Kind::Geography
-    } else if Format::for_path(path) == Some(Format::Embroidery) {
-        Kind::Embroidery
-    } else if spreadsheet::is_spreadsheet_file(path) {
+    match Format::for_path(path) {
+        Some(Format::Geography) => return Some(Kind::Geography),
+        Some(Format::Embroidery) => return Some(Kind::Embroidery),
+        Some(format) if format.is_engineering() => return Some(Kind::Engineering(format)),
+        _ => {}
+    };
+    let kind = if spreadsheet::is_spreadsheet_file(path) {
         Kind::Spreadsheet
     } else if extension.is_some_and(|value| {
         value.eq_ignore_ascii_case("mid") || value.eq_ignore_ascii_case("midi")
@@ -296,6 +329,8 @@ fn file_kind(path: &Path, documents: bool, extension: Option<&str>) -> Option<Ki
         Kind::Text
     } else if Trajectory::is_candidate(path) {
         Kind::Trajectory
+    } else if little_clip_core::file_format::ambiguous_engineering_path(path) {
+        Kind::EngineeringCandidate
     } else {
         return None;
     };
@@ -304,7 +339,8 @@ fn file_kind(path: &Path, documents: bool, extension: Option<&str>) -> Option<Ki
 
 fn load(path: &Path, kind: Kind, extension: Option<&str>) -> Option<Preview> {
     match kind {
-        Kind::Geography | Kind::Trajectory => None,
+        Kind::Geography | Kind::Trajectory | Kind::EngineeringCandidate => None,
+        Kind::Engineering(format) => engineering::load(path, format, &AtomicBool::new(false)),
         Kind::Embroidery => {
             let cancelled = AtomicBool::new(false);
             let design = little_clip_core::embroidery::Design::read(path, &cancelled).ok()?;

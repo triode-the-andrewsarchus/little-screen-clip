@@ -33,13 +33,14 @@ fn tree_id() -> Id {
     Id::unique("file_manager_tree_focus")
 }
 
-fn strip_focus_ids() -> [Id; 5] {
+fn strip_focus_ids() -> [Id; 6] {
     [
         music::waveform_id(),
         super::midi_strip::focus_id(),
         minimap_id(),
         timeline_id(),
         pdf_id(),
+        super::scope_view::strip::focus_id(),
     ]
 }
 
@@ -164,7 +165,13 @@ impl FileManager {
     }
 
     fn copy_strip_selection(&mut self, ctx: &egui::Context) {
-        if ctx.memory(|memory| memory.has_focus(super::midi_strip::focus_id())) {
+        if ctx.memory(|memory| memory.has_focus(super::scope_view::strip::focus_id())) {
+            if let Some(selection) = self.previews.scope_selection.clone() {
+                let context = self.search_preview_context();
+                self.preview_copies
+                    .start(ctx, move |cancel| selection.export(&context, cancel));
+            }
+        } else if ctx.memory(|memory| memory.has_focus(super::midi_strip::focus_id())) {
             self.midi.copy_selection(ctx.input(|input| input.time));
         } else if ctx.memory(|memory| memory.has_focus(minimap_id())) {
             self.copy_text_range(ctx);
@@ -305,7 +312,7 @@ impl FileManager {
         }
     }
 
-    fn browser_modal(&self) -> bool {
+    pub(super) fn browser_modal(&self) -> bool {
         self.edits.dialog.is_some()
             || self.transfers_modal()
             || self.search.preferences.open
@@ -555,14 +562,53 @@ impl FileManager {
 
     fn toolbar(&mut self, ui: &mut Ui, palette: &AppPalette) {
         ui.horizontal(|ui| {
-            if nav_button(ui, Icon::ArrowLeft, "Back [Alt+Left]", self.index.is_some_and(|i| i > 0), palette) { self.history_step(false); }
-            if nav_button(ui, Icon::ArrowRight, "Forward [Alt+Right]", self.index.is_some_and(|i| i + 1 < self.history.len()), palette) { self.history_step(true); }
-            if nav_button(ui, Icon::ArrowUp, "Parent folder [Alt+Up]", self.path().parent().is_some(), palette) { self.parent(); }
+            if nav_button(
+                ui,
+                Icon::ArrowLeft,
+                "Back [Alt+Left]",
+                self.index.is_some_and(|i| i > 0),
+                palette,
+            ) {
+                self.history_step(false);
+            }
+            if nav_button(
+                ui,
+                Icon::ArrowRight,
+                "Forward [Alt+Right]",
+                self.index.is_some_and(|i| i + 1 < self.history.len()),
+                palette,
+            ) {
+                self.history_step(true);
+            }
+            if nav_button(
+                ui,
+                Icon::ArrowUp,
+                "Parent folder [Alt+Up]",
+                self.path().parent().is_some(),
+                palette,
+            ) {
+                self.parent();
+            }
             let address_width = (ui.available_width() - 235.0).max(80.0);
             self.address_ui(ui, address_width);
             self.index_ui(ui);
-            if nav_button(ui, Icon::Repeat, "Refresh [F5]", true, palette) { self.refresh(); }
-            if ui.add(clip_ui::buttons::ButtonRole::Secondary.button(if self.show_hidden { "Hidden: on" } else { "Hidden: off" }, palette)).on_hover_text("Show hidden files [Ctrl+H]").clicked() { self.toggle_hidden(); }
+            if nav_button(ui, Icon::Repeat, "Refresh [F5]", true, palette) {
+                self.refresh();
+            }
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.button(
+                    if self.show_hidden {
+                        "Hidden: on"
+                    } else {
+                        "Hidden: off"
+                    },
+                    palette,
+                ))
+                .on_hover_text("Show hidden files [Ctrl+H]")
+                .clicked()
+            {
+                self.toggle_hidden();
+            }
         });
     }
 
@@ -777,6 +823,7 @@ impl FileManager {
     }
 
     fn apply_list_actions(&mut self, actions: ListActions) {
+        self.engineering_selection = actions.engineering_selection.or(self.engineering_selection);
         if actions.selection.is_some() || actions.clear {
             self.type_navigation.clear();
         }
@@ -845,14 +892,12 @@ impl FileManager {
     }
 
     fn list_scroll(&mut self, ui: &Ui, row_height: f32) -> egui::ScrollArea {
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt("file_manager_listing")
+        let salt = "file_manager_listing";
+        let scroll = egui::ScrollArea::vertical()
+            .id_salt(salt)
             .auto_shrink([false, false]);
-        if self.restore_scroll {
-            scroll = scroll
-                .vertical_scroll_offset(self.location().map_or(0.0, |location| location.scroll));
-            self.restore_scroll = false;
-        }
+        let current = self.location().map_or(0.0, |location| location.scroll);
+        let mut target = std::mem::take(&mut self.restore_scroll).then_some(current);
         if self.reveal_selection {
             if let Some(index) = self.visible.iter().position(|i| {
                 self.location()
@@ -867,7 +912,7 @@ impl FileManager {
                             || (entry.directory && selected.starts_with(&entry.path))
                     })
             }) {
-                scroll = scroll.vertical_scroll_offset({
+                let offset = {
                     let base = self
                         .list_offsets
                         .get(index)
@@ -907,14 +952,22 @@ impl FileManager {
                     // change inside it must not evict and reload visible strips.
                     // Oversized rows align their top instead of oscillating.
                     let lower = (bottom.min(top + height) - height - pinned).max(0.0);
-                    self.location()
-                        .map_or(0.0, |location| location.scroll)
-                        .clamp(lower, (top - pinned).max(lower))
-                });
+                    current.clamp(lower, (top - pinned).max(lower))
+                };
+                if offset != current {
+                    target = Some(offset);
+                }
             }
             self.reveal_selection = false;
         }
-        scroll
+        let Some(target) = target else { return scroll };
+        // The browser restores a measured offset. Retire velocity and animation
+        // from the previous contents before egui paints the new viewport.
+        // ScrollArea hashes its salt before resolving the ID inside the Ui.
+        let id = ui.make_persistent_id(egui::IdSalt::new(salt));
+        egui::scroll_area::State::default().store(ui.ctx(), id);
+        let height = self.list_offsets.last().copied().unwrap_or_default();
+        scroll.vertical_scroll_offset(target.clamp(0.0, (height - ui.available_height()).max(0.0)))
     }
 
     pub(super) fn list_anchor(&self) -> Option<(PathBuf, f32)> {
@@ -941,27 +994,44 @@ impl FileManager {
         };
         let offset = self.list_offsets[row]
             + within.min((self.list_offsets[row + 1] - self.list_offsets[row]).max(0.0));
-        if let Some(location) = self.location_mut() {
+        if let Some(location) = self.location_mut()
+            && location.scroll != offset
+        {
             location.scroll = offset;
+            self.restore_scroll = true;
         }
-        self.restore_scroll = true;
     }
     fn tree_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors) {
         ui.heading("Folders");
         ui.separator();
         let rows = self.tree.rows(self.show_hidden);
+        let salt = "file_manager_tree";
         let mut scroll = egui::ScrollArea::both()
             .min_scrolled_height(0.0)
-            .id_salt("file_manager_tree")
+            .id_salt(salt)
             .auto_shrink([false, false]);
         if self.tree.reveal
             && let Some(index) = rows
                 .iter()
                 .position(|row| Some(&row.path) == self.tree.selected.as_ref())
         {
-            scroll = scroll
-                .vertical_scroll_offset(index as f32 * (ROW_HEIGHT + ui.spacing().item_spacing.y));
             self.tree.reveal = false;
+            let id = ui.make_persistent_id(egui::IdSalt::new(salt));
+            let state = egui::scroll_area::State::load(ui.ctx(), id).unwrap_or_default();
+            let current = state.clamped_offset();
+            let spacing = ui.spacing().item_spacing.y;
+            let stride = ROW_HEIGHT + spacing;
+            let height = ui.available_height();
+            let top = index as f32 * stride;
+            let max = (rows.len() as f32 * stride - spacing - height).max(0.0);
+            let target = current
+                .y
+                .clamp((top + ROW_HEIGHT - height).max(0.0).min(top), top)
+                .min(max);
+            if target != state.unclamped_offset().y {
+                egui::scroll_area::State::default().store(ui.ctx(), id);
+                scroll = scroll.scroll_offset(vec2(current.x, target));
+            }
         }
         let mut action = None;
         let focus = ui.interact(ui.available_rect_before_wrap(), tree_id(), Sense::click());
@@ -1399,6 +1469,7 @@ impl ListColumns {
                 ui.make_persistent_id(("files_sort", column)),
                 label,
                 active,
+                true,
                 colors,
             )
             .on_hover_text(format!("Sort by {label}; click again to reverse"));
@@ -1417,37 +1488,62 @@ pub(super) fn sort_heading(
     id: Id,
     label: &str,
     active: Option<bool>,
+    sortable: bool,
     colors: WorkbenchColors,
 ) -> egui::Response {
-    let response = ui
-        // Own the gesture so a pinned header click cannot start dragging the
-        // surrounding scroll area when the pointer moved during that frame.
-        .interact(cell, id, Sense::click_and_drag())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
-    if response.hovered() {
-        ui.painter().rect_filled(cell, 2.0, colors.recessed);
+    let sense = if sortable {
+        // Keep a header click from dragging the surrounding scroll area.
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let mut response = ui.interact(cell, id, sense);
+    if sortable {
+        response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label)
+        });
+        if response.hovered() {
+            ui.painter().rect_filled(cell, 0.0, colors.recessed);
+        }
     }
     let color = if active.is_some() {
         colors.accent
+    } else if sortable {
+        colors.text_primary
     } else {
         colors.text_secondary
     };
-    paint_text(ui, cell, 5.0, cell.width() - 23.0, label, color);
+    let icon_space = if active.is_some() || sortable {
+        22.0
+    } else {
+        5.0
+    };
+    let text = paint_text(ui, cell, 5.0, cell.width() - icon_space, label, color);
+    let painter = ui.painter().with_clip_rect(cell.intersect(ui.clip_rect()));
+    let center = pos2(
+        (text.right() + 11.0).min(cell.right() - 10.0),
+        cell.center().y,
+    );
     if let Some(descending) = active {
-        let arrow =
-            Rect::from_center_size(pos2(cell.right() - 9.0, cell.center().y), vec2(14.0, 14.0));
-        (if descending {
+        let icon = if descending {
             Icon::ArrowDown
         } else {
             Icon::ArrowUp
-        })
-        .paint(
-            &ui.painter().with_clip_rect(cell.intersect(ui.clip_rect())),
-            arrow,
+        };
+        icon.paint(
+            &painter,
+            Rect::from_center_size(center, vec2(13.0, 13.0)),
             color,
         );
+    } else if sortable {
+        for (icon, y) in [(Icon::ArrowUp, -4.0), (Icon::ArrowDown, 4.0)] {
+            icon.paint(
+                &painter,
+                Rect::from_center_size(center + vec2(0.0, y), vec2(8.0, 8.0)),
+                colors.text_muted,
+            );
+        }
     }
     response
 }
@@ -1528,7 +1624,14 @@ pub(super) fn media_header(
     }
 }
 
-pub(super) fn paint_text(ui: &Ui, rect: Rect, x: f32, width: f32, text: &str, color: Color32) {
+pub(super) fn paint_text(
+    ui: &Ui,
+    rect: Rect,
+    x: f32,
+    width: f32,
+    text: &str,
+    color: Color32,
+) -> Rect {
     let clip = Rect::from_min_max(
         rect.min + vec2(x, 0.0),
         pos2(rect.min.x + x + width.max(0.0), rect.max.y),
@@ -1541,7 +1644,8 @@ pub(super) fn paint_text(ui: &Ui, rect: Rect, x: f32, width: f32, text: &str, co
             text,
             FontId::proportional(14.0),
             color,
-        );
+        )
+        .intersect(clip)
 }
 
 fn file_row(
@@ -1653,11 +1757,14 @@ struct ListActions {
     unmount_binary: Option<PathBuf>,
     search_similar: Option<PathBuf>,
     can_compare: bool,
+    engineering_selection: Option<super::EngineeringAction>,
+    analyze_selection: bool,
 }
 
 impl ListActions {
     fn for_browser(browser: &FileManager) -> Self {
         Self {
+            analyze_selection: browser.can_analyze_selection(),
             search_results: browser.search.has_result_sources(),
             metadata_only: browser.search.has_offline_results(),
             context: browser.search_preview_context(),
@@ -1761,7 +1868,14 @@ impl ListActions {
             self.transfer = drop_files(ui, response, &entry.path);
         }
         let rename = (!marked || selection_count == 1).then_some(entry.path.as_path());
-        self.row_context_menu(response, entry, can_edit, rename, marked && self.can_compare);
+        self.row_context_menu(
+            response,
+            entry,
+            can_edit,
+            rename,
+            marked && self.can_compare,
+            marked.then_some(selection_count),
+        );
         self.row_activation(ui, response, entry);
     }
 
@@ -1795,6 +1909,54 @@ impl ListActions {
         }
     }
 
+    fn raw_iq_menu(&mut self, ui: &mut Ui, entry: &super::filesystem::Entry) {
+        let candidate = entry.path.extension().is_some_and(|extension| {
+            ["cs8", "cu8", "iq", "bin"]
+                .iter()
+                .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+        });
+        if entry.regular_file && candidate && ui.button("Open as raw I/Q").clicked() {
+            self.open = Some(entry.path.clone());
+            self.open_position = Some(super::DocumentPosition::RawIq {
+                revision: entry.revision,
+            });
+            ui.close();
+        }
+    }
+
+    fn comparison_menu(
+        &mut self,
+        ui: &mut Ui,
+        entry: &super::filesystem::Entry,
+        count: usize,
+        has_visual_comparison: bool,
+    ) {
+        use super::EngineeringAction;
+        if !entry.regular_file || self.search_results || self.copy_only {
+            return;
+        }
+        let may_compare = !has_visual_comparison
+            && (2..=super::engineering_compare::MAX_SOURCES).contains(&count);
+        for (available, label, action) in [
+            (
+                self.analyze_selection,
+                "Analyze recordings",
+                EngineeringAction::Analyze,
+            ),
+            (
+                may_compare,
+                "Compare selected files",
+                EngineeringAction::Compare,
+            ),
+        ] {
+            if available && ui.button(label).clicked() {
+                self.engineering_selection = Some(action);
+                ui.close();
+                break;
+            }
+        }
+    }
+
     fn row_context_menu(
         &mut self,
         response: &egui::Response,
@@ -1802,6 +1964,7 @@ impl ListActions {
         can_edit: bool,
         rename: Option<&std::path::Path>,
         can_compare: bool,
+        marked_selection: Option<usize>,
     ) {
         response.context_menu(|ui| {
             if let Some(path) = inspection_button(ui, entry) {
@@ -1831,6 +1994,11 @@ impl ListActions {
             }
 
             self.video_audio_menu(ui, entry);
+            self.raw_iq_menu(ui, entry);
+
+            if let Some(count) = marked_selection {
+                self.comparison_menu(ui, entry, count, can_compare);
+            }
 
             if entry.is_photo() && ui.button("Find similar photos in canvas").clicked() {
                 self.search_similar = Some(entry.path.clone());
@@ -2095,6 +2263,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn folder_tree_reveal_does_not_scroll_an_already_visible_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let engineering = root.path().join("Engineering");
+        let child = engineering.join("RF measurements");
+        std::fs::create_dir_all(&child).unwrap();
+        let mut browser = FileManager::new(root.path().to_owned());
+        browser.tree = super::super::tree::FolderTree::new(root.path().to_owned());
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        browser
+            .tree
+            .branches
+            .entry(engineering.clone())
+            .or_default()
+            .directory =
+            Some(super::super::filesystem::read_directory(&engineering, &cancel).unwrap());
+        let colors = WorkbenchColors::from_palette(&AppPalette::default());
+        let ctx = egui::Context::default();
+        let mut draw = |path: &std::path::Path| {
+            browser.tree.reveal(path);
+            clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 400.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| browser.tree_ui(ui, colors))
+                    });
+                },
+            )
+            .shapes
+            .into_iter()
+            .find_map(|shape| match shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Engineering" => Some(text.pos.y),
+                _ => None,
+            })
+            .expect("Engineering stays visible")
+        };
+        let before = draw(&engineering);
+        assert_eq!(draw(&child), before);
+        assert_eq!(draw(&engineering), before);
+    }
+
+    #[test]
     fn long_sort_labels_keep_fixed_bounds_in_narrow_cells() {
         let ctx = egui::Context::default();
         let colors = WorkbenchColors::from_palette(&AppPalette::default());
@@ -2111,6 +2324,7 @@ mod tests {
                             Id::unique("bounded_header"),
                             "Megapixels",
                             Some(false),
+                            true,
                             colors,
                         );
                         assert_eq!(response.rect, cell);

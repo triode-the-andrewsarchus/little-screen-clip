@@ -81,6 +81,19 @@ pub(super) enum Category {
     VcvRack,
     Image,
     Brushes,
+    AnalysisSession,
+    Oscilloscope,
+    PowerRecording,
+    RfSweep,
+    LogicCapture,
+    PacketCapture,
+    CanCapture,
+    PulseSignals,
+    TagCapture,
+    OneWire,
+    RadioProgramming,
+    Flowgraph,
+    IqCapture,
     Video,
     Scene,
     Font,
@@ -131,6 +144,23 @@ fn format_family(entry: &Entry) -> Category {
 }
 
 fn extension_category(entry: &Entry) -> Category {
+    use super::document_format::Format;
+    match entry.document_format() {
+        Some(Format::AnalysisSession) => return Category::AnalysisSession,
+        Some(Format::Oscilloscope) => return Category::Oscilloscope,
+        Some(Format::PowerRecording) => return Category::PowerRecording,
+        Some(Format::Touchstone) => return Category::RfSweep,
+        Some(Format::LogicCapture) => return Category::LogicCapture,
+        Some(Format::PacketCapture) => return Category::PacketCapture,
+        Some(Format::CanCapture) => return Category::CanCapture,
+        Some(Format::PulseSignals) => return Category::PulseSignals,
+        Some(Format::TagCapture) => return Category::TagCapture,
+        Some(Format::OneWire) => return Category::OneWire,
+        Some(Format::RadioProgramming) => return Category::RadioProgramming,
+        Some(Format::Flowgraph) => return Category::Flowgraph,
+        Some(Format::IqCapture) => return Category::IqCapture,
+        _ => {}
+    }
     if entry.is_geography() {
         return Category::Geography;
     }
@@ -170,6 +200,19 @@ impl Category {
             Self::VcvRack => "VCV Rack",
             Self::Image => "Images",
             Self::Brushes => "Brushes",
+            Self::AnalysisSession => "Analysis sessions",
+            Self::Oscilloscope => "Oscilloscope captures",
+            Self::PowerRecording => "Power recordings",
+            Self::RfSweep => "RF measurements",
+            Self::LogicCapture => "Logic captures",
+            Self::PacketCapture => "Packet captures",
+            Self::CanCapture => "CAN logs",
+            Self::PulseSignals => "Infrared and Sub-GHz captures",
+            Self::TagCapture => "NFC and RFID",
+            Self::OneWire => "1-Wire",
+            Self::RadioProgramming => "Radio programming",
+            Self::Flowgraph => "Signal flowgraphs",
+            Self::IqCapture => "SDR recordings",
             Self::Video => "Video",
             Self::Scene => "3D & materials",
             Self::Font => "Fonts",
@@ -319,6 +362,7 @@ mod tests {
             minecraft_world: None,
             system: None,
             typescript: false,
+            recognized_format: None,
             symlink: false,
             hidden: false,
             size: String::new(),
@@ -337,6 +381,11 @@ mod tests {
         for name in ["places.POI", "survey.RCTRK", "route.gpx", "map.geojson"] {
             assert_eq!(family(&file_entry(name)), Category::Geography);
         }
+    }
+
+    #[test]
+    fn ndef_messages_sort_with_saved_nfc_data() {
+        assert_eq!(family(&file_entry("records.NDEF")), Category::TagCapture);
     }
 
     #[test]
