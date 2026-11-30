@@ -236,11 +236,8 @@ impl Viewers {
     }
 
     pub fn open_poi_folder(&mut self, path: PathBuf) {
-        if self.active() {
-            return;
-        }
-        self.start_loading(path.clone(), false, move |cancelled| {
-            super::geography::Viewer::load_poi_folder(&path, cancelled)
+        self.open_job(path, false, |source, cancelled| {
+            super::geography::Viewer::load_poi_folder(source, cancelled)
                 .map(|viewer| (Loaded::Geography(Box::new(viewer)), None))
         });
     }

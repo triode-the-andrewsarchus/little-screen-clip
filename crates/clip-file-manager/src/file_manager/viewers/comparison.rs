@@ -9,10 +9,7 @@ impl Viewers {
         paths: [PathBuf; 2],
         guards: HashMap<PathBuf, SourceGuard>,
     ) {
-        if self.active() {
-            return;
-        }
-        self.start_loading(paths[0].clone(), false, false, move |cancelled| {
+        self.open_job(paths[0].clone(), false, move |_, cancelled| {
             let ordinary = guards.is_empty();
             let engineering = || {
                 engineering_compare::Viewer::load(paths.to_vec(), cancelled)
