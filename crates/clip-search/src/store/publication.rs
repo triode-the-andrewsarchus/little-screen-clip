@@ -141,61 +141,94 @@ impl Store {
     }
 
     pub fn resume_file(
-        &self,
+        &mut self,
         file: i64,
         revision: u64,
         pipeline: &str,
         entry: &little_clip_core::file_inventory::Entry,
         digest: Option<[u8; 32]>,
     ) -> Result<Option<(Checkpoint, Vec<Segment>)>, String> {
-        let saved: Option<(String, usize)> = self.connection.query_row(
-            "SELECT c.progress,c.segments FROM file_checkpoints c JOIN files f ON f.id=c.file_id
+        let saved = self.connection.query_row(
+            "SELECT CASE WHEN length(CAST(c.progress AS BLOB))<=4096 THEN c.progress END,c.segments
+             FROM file_checkpoints c JOIN files f ON f.id=c.file_id
              WHERE c.file_id=?1 AND c.revision=?2 AND c.pipeline=?3 AND c.extraction_version=?4
              AND f.revision=c.revision AND f.pipeline=c.pipeline AND f.extraction_version=c.extraction_version",
-            params![file,revision as i64,pipeline,EXTRACTION_VERSION], |r| Ok((r.get(0)?,r.get(1)?)),
+            params![file,revision as i64,pipeline,EXTRACTION_VERSION],
+            |r| Ok((r.get::<_, String>(0).ok(), r.get::<_, usize>(1).ok())),
         ).optional().map_err(|e| record_storage_fault(&self.storage_fault, e))?;
         let Some((json, count)) = saved else {
             return Ok(None);
         };
-        let mut progress: Checkpoint =
-            serde_json::from_str(&json).map_err(|_| "Invalid saved checkpoint")?;
-        if !progress.valid()
-            || progress.format != fingerprints::format(entry)
-            || progress.digest != digest
-        {
+        let progress = json
+            .and_then(|json| serde_json::from_str::<Checkpoint>(&json).ok())
+            .filter(Checkpoint::valid);
+        let (Some(mut progress), Some(count)) =
+            (progress, count.filter(|n| (1..=2048).contains(n)))
+        else {
+            self.reset_checkpoint(file, revision, pipeline, true)?;
+            return Ok(None);
+        };
+        let segments = match fingerprints::read_segments(&self.connection, file, pipeline) {
+            Ok(segments) if segments.len() == count => segments,
+            Ok(_) | Err(fingerprints::SegmentReadError::Invalid(_)) => {
+                self.reset_checkpoint(file, revision, pipeline, true)?;
+                return Ok(None);
+            }
+            Err(fingerprints::SegmentReadError::Storage(error)) => {
+                return Err(record_storage_fault(&self.storage_fault, error));
+            }
+        };
+        if progress.format != fingerprints::format(entry) || progress.digest != digest {
             self.discard_checkpoint(file, revision, pipeline)?;
             return Ok(None);
-        }
-        let segments = fingerprints::read_segments(&self.connection, file, pipeline)?;
-        if segments.len() != count {
-            return Err("Incomplete checkpoint batch".into());
         }
         progress.segments = count;
         Ok(Some((progress, segments)))
     }
 
     pub fn discard_checkpoint(
-        &self,
+        &mut self,
         file: i64,
         revision: u64,
         pipeline: &str,
     ) -> Result<(), String> {
+        self.reset_checkpoint(file, revision, pipeline, false)
+    }
+
+    fn reset_checkpoint(
+        &mut self,
+        file: i64,
+        revision: u64,
+        pipeline: &str,
+        purge_segments: bool,
+    ) -> Result<(), String> {
         let fault = &self.storage_fault;
         let tx = self
             .connection
-            .unchecked_transaction()
+            .transaction()
             .map_err(|e| record_storage_fault(fault, e))?;
-        tx.execute(
-            "UPDATE files SET state='pending' WHERE id=?1 AND revision=?2 AND pipeline=?3",
-            params![file, revision as i64, pipeline],
+        let matched = tx.execute(
+            "UPDATE files SET state='pending' WHERE id=?1 AND revision=?2 AND pipeline=?3 AND extraction_version=?4",
+            params![file, revision as i64, pipeline, EXTRACTION_VERSION],
         )
         .map_err(|e| record_storage_fault(fault, e))?;
+        let mut removed_vectors = 0;
+        if purge_segments && matched != 0 {
+            // These rows cannot establish a committed prefix or supply canonical vectors.
+            removed_vectors = super::file_vectors(&tx, file, fault)?;
+            tx.execute("DELETE FROM source_digests WHERE file_id=?1", [file])
+                .map_err(|e| record_storage_fault(fault, e))?;
+            tx.execute("DELETE FROM segments WHERE file_id=?1", [file])
+                .map_err(|e| record_storage_fault(fault, e))?;
+        }
         tx.execute(
-            "DELETE FROM file_checkpoints WHERE file_id=?1 AND revision=?2 AND pipeline=?3",
-            params![file, revision as i64, pipeline],
+            "DELETE FROM file_checkpoints WHERE file_id=?1 AND revision=?2 AND pipeline=?3 AND extraction_version=?4",
+            params![file, revision as i64, pipeline, EXTRACTION_VERSION],
         )
         .map_err(|e| record_storage_fault(fault, e))?;
-        tx.commit().map_err(|e| record_storage_fault(fault, e))
+        tx.commit().map_err(|e| record_storage_fault(fault, e))?;
+        self.vector_count = self.vector_count.saturating_sub(removed_vectors);
+        Ok(())
     }
 }
 
@@ -537,7 +570,7 @@ mod tests {
             ("ts", b"ts".as_slice(), true, [7; 32]),
             ("ts", b"ts\0\x01\0".as_slice(), true, [7; 32]),
         ] {
-            let fixture = partial_fixture();
+            let mut fixture = partial_fixture();
             let mut entry = fixture.entry.clone();
             entry.path.set_extension(extension);
             entry.typescript = typescript;
@@ -583,6 +616,57 @@ mod tests {
                 8,
                 "canonical inputs remain available for verified-input reuse"
             );
+        }
+    }
+
+    #[test]
+    fn corrupt_checkpoint_restarts_extraction_with_an_empty_prefix() {
+        for corruption in [
+            "UPDATE file_checkpoints SET progress='{}'",
+            "UPDATE file_checkpoints SET segments=7",
+            "UPDATE segments SET input_hash=X'00' WHERE id=(SELECT min(id) FROM segments)",
+        ] {
+            let mut fixture = partial_fixture();
+            fixture.store.connection.execute_batch(corruption).unwrap();
+            assert!(
+                fixture
+                    .store
+                    .resume_file(
+                        fixture.file,
+                        fixture.entry.revision,
+                        "model",
+                        &fixture.entry,
+                        Some([7; 32])
+                    )
+                    .unwrap()
+                    .is_none(),
+                "{corruption}"
+            );
+            assert!(stored(&fixture).is_empty());
+            assert_eq!(fixture.store.vector_count, 0);
+            let (state, checkpoints): (String, usize) = fixture
+                .store
+                .connection
+                .query_row(
+                    "SELECT state,(SELECT COUNT(*) FROM file_checkpoints) FROM files WHERE id=?1",
+                    [fixture.file],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((state.as_str(), checkpoints), ("pending", 0));
+            assert!(
+                fixture
+                    .store
+                    .publish(
+                        fixture.file,
+                        fixture.entry.revision,
+                        "model",
+                        &batch(1),
+                        "complete"
+                    )
+                    .unwrap()
+            );
+            assert_eq!(fixture.store.vector_count, 1);
         }
     }
 

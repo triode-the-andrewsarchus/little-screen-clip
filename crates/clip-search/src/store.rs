@@ -770,15 +770,15 @@ fn open_database(path: &Path) -> Result<Connection, String> {
     // its final component, and open an existing database only (never CREATE here).
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE;
     let connection = Connection::open_with_flags(path, flags).map_err(|e| e.to_string())?;
+    connection
+        .busy_timeout(std::time::Duration::from_secs(2))
+        .map_err(|e| e.to_string())?;
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(|e| e.to_string())?;
     if version > SCHEMA_VERSION {
         return Err("Unsupported search index version; existing data was preserved".into());
     }
-    connection
-        .busy_timeout(std::time::Duration::from_secs(2))
-        .map_err(|e| e.to_string())?;
     connection
         .execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-32768;",
