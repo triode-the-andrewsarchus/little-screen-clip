@@ -1630,9 +1630,11 @@ fn draw_waveform_curves(
     let uh = (h - 2.0 * pad).max(4.0);
 
     let log_x = plot.log_x();
-    let scale_x = |x: f64| if log_x { x.log10() } else { x };
+    // Halve both endpoints and sample coordinates before subtraction so even
+    // opposite-sign extrema close to f64::MAX have a representable span.
+    let scale_x = |x: f64| 0.5 * if log_x { x.log10() } else { x };
     let [xmin, xmax] = [xmin, xmax].map(scale_x);
-    let xspan = (xmax - xmin).max(1e-12);
+    let xspan = (xmax - xmin).max(0.5e-12);
 
     let (mut ymin, mut ymax) = (f64::INFINITY, f64::NEG_INFINITY);
     for t in plot.traces.iter().take(6) {
@@ -1646,7 +1648,8 @@ fn draw_waveform_curves(
     if !ymin.is_finite() || !ymax.is_finite() {
         return Ok(());
     }
-    let yspan = (ymax - ymin).max(1e-9);
+    let [ymin, ymax] = [ymin, ymax].map(|value| value * 0.5);
+    let yspan = (ymax - ymin).max(0.5e-9);
 
     for (t_idx, trace) in plot.traces.iter().take(6).enumerate() {
         check_cancelled(cancelled, "Waveform curve render cancelled")?;
@@ -1659,7 +1662,7 @@ fn draw_waveform_curves(
         let point = |sample: &SpicePreviewSample| {
             [
                 pad + ((scale_x(sample.x) - xmin) / xspan) as f32 * uw,
-                pad + (1.0 - (sample.value - ymin) / yspan) as f32 * uh,
+                pad + (1.0 - (sample.value * 0.5 - ymin) / yspan) as f32 * uh,
             ]
         };
         for run in trace
@@ -1993,6 +1996,20 @@ Binary:
 
         let fake_tiff = b"II*\0\x08\0\0\0\x01\0\x00\x01\x03\0\x01\0\0\0";
         assert!(!is_spice_raw_bytes(fake_tiff));
+    }
+
+    #[test]
+    fn wide_finite_dc_sweep_draws_across_both_axes() {
+        let bytes = b"Title: Wide DC sweep\nPlotname: DC transfer characteristic\nFlags: real\nNo. Variables: 2\nNo. Points: 3\nVariables:\n0 voltage voltage\n1 v(out) voltage\nValues:\n0 -1.7e308 -1.7e308\n1 0 0\n2 1.7e308 1.7e308\n";
+        let cancel = AtomicBool::new(false);
+        let doc = SpiceRawDocument::parse(bytes, &cancel).unwrap();
+        let thumb = doc.render_thumbnail([128, 80], &cancel).unwrap();
+        for (x, y) in [(7, 73), (64, 40), (120, 7)] {
+            let trace_visible = (y - 1..=y + 1).any(|row| {
+                (x - 1..=x + 1).any(|col| thumb.premultiplied_rgba[(row * 128 + col) * 4 + 1] > 140)
+            });
+            assert!(trace_visible, "missing trace near ({x}, {y})");
+        }
     }
 
     #[test]
