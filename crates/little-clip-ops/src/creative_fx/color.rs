@@ -104,3 +104,16 @@ pub fn oklab_to_srgb(l: f32, a: f32, b: f32) -> (f32, f32, f32) {
 
     (r, g, b)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bilinear_sampling_of_zero_area_is_transparent() {
+        for (width, height) in [(0, 4), (4, 0), (0, 0)] {
+            let image = RgbaImage::new(width, height);
+            assert_eq!(sample_bilinear_pixel(&image, 0.0, 1.0), Rgba([0; 4]));
+        }
+    }
+}

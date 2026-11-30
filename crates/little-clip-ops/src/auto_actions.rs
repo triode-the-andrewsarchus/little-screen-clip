@@ -131,6 +131,17 @@ mod tests {
     }
 
     #[test]
+    fn hubspot_tracking_keys_are_removed_case_insensitively() {
+        for key in ["hsCtaTracking", "hsctatracking", "HSCTATRACKING"] {
+            let url = format!("https://example.com/?{key}=tracking&article=1");
+            assert_eq!(
+                clean_url_tracking(&url).as_deref(),
+                Some("https://example.com/?article=1")
+            );
+        }
+    }
+
+    #[test]
     fn test_untracked_url_returns_none() {
         let url = "https://example.com/search?q=rust+lang&page=2";
         assert_eq!(clean_url_tracking(url), None);
