@@ -8,12 +8,17 @@ use crate::{file_source::ReadCheck, page_region::PageRegion, process::CommandReq
 use lopdf::{Document, Object};
 use std::{
     fs::File,
+    io::Read,
     ops::RangeInclusive,
     os::unix::fs::MetadataExt,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
+
+mod outline;
+
+const MAX_LOPDF_BYTES: usize = 128 * 1024 * 1024;
 
 /// Metadata summary extracted from a PDF document.
 #[derive(Debug, Clone, PartialEq)]
@@ -302,52 +307,30 @@ pub struct PdfOutlineEntry {
 ///
 /// Returns an error if the PDF cannot be read or its outline cannot be parsed.
 pub fn read_pdf_outline(path: &Path) -> Result<Vec<PdfOutlineEntry>, String> {
-    let document = Document::load_from(
-        crate::kernel_interface::open_content(path, true).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-    if document
-        .catalog()
-        .and_then(|catalog| catalog.get(b"Outlines"))
-        .is_err()
-    {
-        return Ok(Vec::new());
-    }
-    let outlines = document
-        .get_outlines(None, None, &mut Default::default())
-        .map_err(|error| error.to_string())?
-        .unwrap_or_default();
-    let pages = document.get_pages();
-    let mut entries = Vec::new();
-    flatten_pdf_outline(&outlines, &pages, 0, &mut entries);
-    Ok(entries)
+    outline::read(&load_pdf_document(path)?)
 }
 
-fn flatten_pdf_outline(
-    outlines: &[lopdf::Outline],
-    pages: &std::collections::BTreeMap<u32, lopdf::ObjectId>,
-    depth: usize,
-    entries: &mut Vec<PdfOutlineEntry>,
-) {
-    for outline in outlines {
-        match outline {
-            lopdf::Outline::SubOutlines(children) => {
-                flatten_pdf_outline(children, pages, depth + 1, entries);
-            }
-            lopdf::Outline::Destination(destination) => {
-                let title = destination.title().and_then(lopdf::decode_text_string);
-                let page = destination
-                    .page()
-                    .and_then(Object::as_reference)
-                    .ok()
-                    .and_then(|id| pages.iter().find(|(_, value)| **value == id))
-                    .map(|(page, _)| *page as usize);
-                if let (Ok(title), Some(page)) = (title, page) {
-                    entries.push(PdfOutlineEntry { title, page, depth });
-                }
-            }
-        }
+fn load_pdf_document(path: &Path) -> Result<Document, String> {
+    let file =
+        crate::kernel_interface::open_content(path, true).map_err(|error| error.to_string())?;
+    let budget = MAX_LOPDF_BYTES as u64;
+    let too_large = || {
+        format!(
+            "PDF exceeds the {} MiB in-process read limit",
+            MAX_LOPDF_BYTES / (1024 * 1024)
+        )
+    };
+    if file.metadata().map_err(|error| error.to_string())?.len() > budget {
+        return Err(too_large());
     }
+    let mut bytes = Vec::new();
+    file.take(budget + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() > MAX_LOPDF_BYTES {
+        return Err(too_large());
+    }
+    Document::load_mem(&bytes).map_err(|error| error.to_string())
 }
 
 /// Extracts one page's text through Poppler, keeping page boundaries explicit.
@@ -433,40 +416,28 @@ pub fn delete_pdf_pages(
     pages_to_delete: &[usize],
     output: &Path,
 ) -> Result<(), String> {
-    if let Ok(()) = qpdf_edit(input, pages_to_delete, None, output) {
-        return Ok(());
-    }
-    if let Ok(()) = rebuild_pages(input, pages_to_delete, None, output) {
-        return Ok(());
-    }
-    let mut document = Document::load_from(
-        crate::kernel_interface::open_content(input, true).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| format!("Could not parse PDF for page deletion: {error}"))?;
-    let pages = document.get_pages();
-    if pages.is_empty() {
-        return Err("PDF is empty".to_string());
-    }
     if pages_to_delete.is_empty() {
-        return Err("No pages selected for deletion".to_string());
-    }
-    if pages_to_delete.len() >= pages.len() {
-        return Err("Cannot delete all pages from PDF".to_string());
-    }
-    for &page in pages_to_delete {
-        if !pages.contains_key(&(page as u32)) {
-            return Err(format!("PDF page {page} does not exist"));
-        }
+        return Err("No pages selected for deletion".into());
     }
     let mut unique_pages = pages_to_delete
         .iter()
-        .map(|&page| page as u32)
-        .collect::<Vec<_>>();
+        .copied()
+        .map(pdf_page_number)
+        .collect::<Result<Vec<_>, _>>()?;
     unique_pages.sort_unstable();
     unique_pages.dedup();
-    if unique_pages.len() >= pages.len() {
-        return Err("Cannot delete all pages from PDF".to_string());
+
+    if let Ok(info) = get_pdf_info(input) {
+        validate_delete(&unique_pages, info.page_count)?;
+        if qpdf_edit(input, &unique_pages, None, info.page_count, output).is_ok()
+            || rebuild_pages(input, &unique_pages, None, info.page_count, output).is_ok()
+        {
+            return Ok(());
+        }
     }
+    let mut document = load_pdf_document(input)
+        .map_err(|error| format!("Could not parse PDF for page deletion: {error}"))?;
+    validate_delete(&unique_pages, document.get_pages().len())?;
     document.delete_pages(&unique_pages);
     document.prune_objects();
     document
@@ -485,21 +456,23 @@ pub fn rotate_pdf_page(
     if !matches!(degrees, 90 | 180 | 270) {
         return Err("Rotation must be 90, 180, or 270 degrees".to_string());
     }
-    if let Ok(()) = qpdf_edit(input, &[], Some((page_to_rotate, degrees)), output) {
-        return Ok(());
+    let number = pdf_page_number(page_to_rotate)?;
+    if let Ok(info) = get_pdf_info(input) {
+        check_document_page(number, info.page_count)?;
+        let rotation = Some((number, degrees));
+        if qpdf_edit(input, &[], rotation, info.page_count, output).is_ok()
+            || rebuild_pages(input, &[], rotation, info.page_count, output).is_ok()
+        {
+            return Ok(());
+        }
     }
-    if let Ok(()) = rebuild_pages(input, &[], Some((page_to_rotate, degrees)), output) {
-        return Ok(());
-    }
-    let mut document = Document::load_from(
-        crate::kernel_interface::open_content(input, true).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| format!("Could not parse PDF for rotation: {error}"))?;
+    let mut document = load_pdf_document(input)
+        .map_err(|error| format!("Could not parse PDF for rotation: {error}"))?;
     let pages = document.get_pages();
     let page_id = pages
-        .get(&(page_to_rotate as u32))
+        .get(&number)
         .copied()
-        .ok_or_else(|| format!("PDF page {page_to_rotate} does not exist"))?;
+        .ok_or_else(|| format!("PDF page {number} does not exist"))?;
     let page = document
         .get_object_mut(page_id)
         .map_err(|error| format!("Could not access PDF page {page_to_rotate}: {error}"))?
@@ -512,7 +485,7 @@ pub fn rotate_pdf_page(
         .unwrap_or(0);
     page.set(
         "Rotate",
-        Object::Integer((existing + degrees as i64).rem_euclid(360)),
+        Object::Integer((existing.rem_euclid(360) + i64::from(degrees)).rem_euclid(360)),
     );
     document
         .save(output)
@@ -520,12 +493,37 @@ pub fn rotate_pdf_page(
         .map_err(|error| format!("Could not write rotated PDF: {error}"))
 }
 
+fn pdf_page_number(page: usize) -> Result<u32, String> {
+    u32::try_from(page)
+        .ok()
+        .filter(|number| *number > 0)
+        .ok_or_else(|| format!("PDF page {page} does not exist"))
+}
+
+fn check_document_page(page: u32, count: usize) -> Result<(), String> {
+    if page as usize > count {
+        return Err(format!("PDF page {page} does not exist"));
+    }
+    Ok(())
+}
+
+fn validate_delete(pages: &[u32], count: usize) -> Result<(), String> {
+    for &page in pages {
+        check_document_page(page, count)?;
+    }
+    if pages.len() >= count {
+        return Err("Cannot delete all pages from PDF".into());
+    }
+    Ok(())
+}
+
 /// qpdf rewrites page trees without decoding/re-encoding page contents, making
 /// it the preferred path for encrypted and object-stream-heavy manuals.
 fn qpdf_edit(
     input: &Path,
-    pages_to_delete: &[usize],
-    rotation: Option<(usize, u32)>,
+    pages_to_delete: &[u32],
+    rotation: Option<(u32, u32)>,
+    page_count: usize,
     output: &Path,
 ) -> Result<(), String> {
     if rotation.is_none() && pages_to_delete.is_empty() {
@@ -540,9 +538,12 @@ fn qpdf_edit(
             .arg_content_output(output)
             .map_err(|error| error.to_string())?;
     } else {
-        let count = get_pdf_info(input)?.page_count;
-        let kept = (1..=count)
-            .filter(|page| !pages_to_delete.contains(page))
+        let kept = (1..=page_count)
+            .filter(|page| {
+                pages_to_delete
+                    .binary_search_by_key(page, |number| *number as usize)
+                    .is_err()
+            })
             .map(|page| page.to_string())
             .collect::<Vec<_>>();
         if kept.is_empty() {
@@ -574,11 +575,11 @@ fn qpdf_edit(
 /// rewrite (notably object-stream-heavy firmware manuals).
 fn rebuild_pages(
     input: &Path,
-    pages_to_delete: &[usize],
-    rotation: Option<(usize, u32)>,
+    pages_to_delete: &[u32],
+    rotation: Option<(u32, u32)>,
+    page_count: usize,
     output: &Path,
 ) -> Result<(), String> {
-    let page_count = get_pdf_info(input)?.page_count;
     let workspace = ArtifactStore::new()
         .and_then(|store| store.create_temporary_workspace("pdf", "rebuild"))
         .map_err(|error| format!("could not create PDF rebuild workspace: {error}"))?;
@@ -598,12 +599,15 @@ fn rebuild_pages(
     }
     let mut inputs = Vec::new();
     for page in 1..=page_count {
-        if pages_to_delete.contains(&page) {
+        if pages_to_delete
+            .binary_search_by_key(&page, |number| *number as usize)
+            .is_ok()
+        {
             continue;
         }
         let source = temp.join(format!("page-{page}.pdf"));
         match rotation {
-            Some((target, degrees)) if target == page => {
+            Some((target, degrees)) if target as usize == page => {
                 let rotated = temp.join(format!("rotated-{page}.pdf"));
                 rotate_staged_page(&workspace, &source, &rotated, degrees)?;
                 inputs.push(rotated);
@@ -884,6 +888,84 @@ mod tests {
     }
 
     #[test]
+    fn outline_resolves_named_destinations_and_rejects_repeated_nodes() {
+        use lopdf::dictionary;
+        let (_directory, path) = navigation_fixture();
+        let mut document = Document::load(&path).unwrap();
+        let catalog = document
+            .trailer
+            .get(b"Root")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let root = document
+            .catalog()
+            .unwrap()
+            .get(b"Outlines")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let first = document
+            .get_dictionary(root)
+            .unwrap()
+            .get(b"First")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let page = document.get_pages()[&3];
+        let name = Object::string_literal("destination");
+        let target = Object::Array(vec![page.into(), Object::Name(b"Fit".to_vec())]);
+        let tree = document.add_object(dictionary! { "Names" => vec![name.clone(), target] });
+        document
+            .get_dictionary_mut(catalog)
+            .unwrap()
+            .set("Names", dictionary! { "Dests" => tree });
+        document.get_dictionary_mut(first).unwrap().set(
+            "A",
+            dictionary! {
+                "S" => "GoTo",
+                "D" => name,
+            },
+        );
+        document.save(&path).unwrap();
+        assert_eq!(read_pdf_outline(&path).unwrap()[0].page, 3);
+
+        document
+            .get_dictionary_mut(first)
+            .unwrap()
+            .set("Next", first);
+        document.save(&path).unwrap();
+        assert!(read_pdf_outline(&path).unwrap_err().contains("repeated"));
+    }
+
+    #[test]
+    fn outline_rejects_large_pdf_before_loading_payload() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("oversized.pdf");
+        File::create(&path)
+            .unwrap()
+            .set_len(MAX_LOPDF_BYTES as u64 + 1)
+            .unwrap();
+        assert!(read_pdf_outline(&path).unwrap_err().contains("read limit"));
+    }
+
+    #[test]
+    fn edits_validate_unique_page_numbers_before_writing() {
+        let (directory, input) = navigation_fixture();
+        let deleted = directory.path().join("delete-duplicates.pdf");
+        delete_pdf_pages(&input, &[2, 2, 2, 2], &deleted).unwrap();
+        assert_eq!(get_pdf_info(&deleted).unwrap().page_count, 2);
+
+        let rejected = directory.path().join("rejected.pdf");
+        for page in [0, 4, usize::MAX] {
+            assert!(delete_pdf_pages(&input, &[2, page], &rejected).is_err());
+            assert!(rotate_pdf_page(&input, page, 90, &rejected).is_err());
+        }
+        assert!(delete_pdf_pages(&input, &[1, 2, 3, 3], &rejected).is_err());
+        assert!(!rejected.exists());
+    }
+
+    #[test]
     fn poppler_extraction_keeps_text_on_its_own_page() {
         let (_directory, path) = navigation_fixture();
         let first = extract_pdf_page_text(&path, 1).unwrap();
@@ -968,7 +1050,7 @@ mod tests {
             .is_ok_and(|result| result.status.success())
         {
             let output = directory.path().join("qpdf.pdf");
-            qpdf_edit(&input, &[2], None, &output).unwrap();
+            qpdf_edit(&input, &[2], None, 3, &output).unwrap();
             assert_eq!(get_pdf_info(&output).unwrap().page_count, 2);
             println!("qpdf inherited output: verified");
         }
@@ -979,7 +1061,7 @@ mod tests {
                 .is_ok_and(|result| result.status.success())
         }) {
             let output = directory.path().join("rebuilt.pdf");
-            rebuild_pages(&input, &[2], Some((1, 90)), &output).unwrap();
+            rebuild_pages(&input, &[2], Some((1, 90)), 3, &output).unwrap();
             assert_eq!(get_pdf_info(&output).unwrap().page_count, 2);
             let (_, width, height) = render_pdf_page_thumbnail(&output, 1, 96).unwrap();
             assert!(
