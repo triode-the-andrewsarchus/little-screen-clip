@@ -244,7 +244,7 @@ impl AudioPreviewState {
         }
         if let Some(rx) = &self.stem_separation.result_rx {
             if self.stem_separation.in_progress {
-                ctx.request_repaint();
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
             }
             match rx.try_recv() {
                 Ok(Ok(stems)) => message = Some(Ok(stems)),

@@ -82,8 +82,7 @@ pub enum OcrMsg {
 #[derive(Clone)]
 pub struct OcrRequest {
     snapshot: DisplayImageSnapshotRequest,
-    python_bin: String,
-    script_path: String,
+    command: Option<(String, String)>,
     engine_arg: String,
     custom_prompt: Option<String>,
 }
@@ -115,20 +114,25 @@ impl Default for OcrState {
 
 impl ImagePreviewState {
     pub fn run_ocr(&mut self) {
-        let (python_bin, script_path) = ocr_command();
-        self.run_ocr_with_command(python_bin, script_path);
+        self.start_ocr(None, BackgroundJobs::global());
     }
 
+    #[cfg(test)]
     fn run_ocr_with_command(&mut self, python_bin: String, script_path: String) {
         self.run_ocr_with_command_on(python_bin, script_path, BackgroundJobs::global());
     }
 
+    #[cfg(test)]
     fn run_ocr_with_command_on(
         &mut self,
         python_bin: String,
         script_path: String,
         jobs: &BackgroundJobs,
     ) {
+        self.start_ocr(Some((python_bin, script_path)), jobs);
+    }
+
+    fn start_ocr(&mut self, command: Option<(String, String)>, jobs: &BackgroundJobs) {
         if self.ocr_state.in_progress {
             return;
         }
@@ -147,8 +151,7 @@ impl ImagePreviewState {
         self.ocr_retry_at = None;
         self.ocr_request = Some(OcrRequest {
             snapshot: snapshot.clone(),
-            python_bin,
-            script_path,
+            command,
             engine_arg,
             custom_prompt,
         });
@@ -181,7 +184,7 @@ impl ImagePreviewState {
             };
             run_png_ocr(
                 png_bytes,
-                (request.python_bin, request.script_path),
+                request.command.unwrap_or_else(ocr_command),
                 request.engine_arg,
                 request.custom_prompt,
                 false,
@@ -361,22 +364,7 @@ impl ImagePreviewState {
         }
     }
 
-    pub(crate) fn render_ocr_toolbar(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &egui::Context,
-        palette: &AppPalette,
-    ) {
-        if self.ocr_state.in_progress {
-            if let Some(retry_at) = self.ocr_retry_at {
-                ctx.request_repaint_after(
-                    retry_at.saturating_duration_since(std::time::Instant::now()),
-                );
-            } else {
-                ctx.request_repaint();
-            }
-        }
-
+    pub(crate) fn render_ocr_toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         let accent = hex_to_c32(&palette.harmonies.triadic_1);
         let text = hex_to_c32(&palette.colors.text_secondary);
         let muted = hex_to_c32(&palette.colors.text_muted);
@@ -1224,25 +1212,15 @@ mod input_stamp_tests {
     #[test]
     fn running_ocr_cancellation_kills_and_reaps_fake_process() {
         let directory = tempfile::tempdir().unwrap();
-        let pid_file = directory.path().join("worker.pid");
         let script = write_script(
             directory.path(),
             "running-ocr.py",
-            &format!(
-                "import os,sys,time\nopen(r'{}','w').write(str(os.getpid()))\nsys.stdin.buffer.read()\ntime.sleep(30)",
-                pid_file.display()
-            ),
+            "import sys,time\nsys.stdin.buffer.read()\ntime.sleep(30)",
         );
         let jobs = BackgroundJobs::new(1, 1);
         let mut state = state();
         state.run_ocr_with_command_on("python3".into(), script.display().to_string(), &jobs);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !pid_file.exists() && Instant::now() < deadline {
-            state.poll_ocr_on(&jobs);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(pid_file.exists(), "synthetic OCR child did not start");
-        let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
+        let pid = wait_for_ocr_pid(&state);
         let control = state.ocr_process_control.as_ref().unwrap().clone();
         state.cancel_ocr_with_feedback(false);
         assert!(control.cancel.load(std::sync::atomic::Ordering::SeqCst));

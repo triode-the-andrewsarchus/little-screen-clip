@@ -12,7 +12,6 @@ use little_clip_ops::hf_audio::{
     HfSpectrogramConfig, apply_ultrasonic_highpass, pitch_shift_realtime,
 };
 use std::num::{NonZeroU16, NonZeroU32};
-use std::time::Instant;
 
 /// Playback speed and pitch mode for high-frequency analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -167,75 +166,51 @@ impl AudioPreviewState {
     ///
     /// * `start_sec` - Audio start position in seconds.
     pub fn play_hf_audio_at(&mut self, start_sec: f32) {
-        self.playback_load = None;
         self.ensure_player();
-        if let Some(ref p) = self.player {
-            p.clear();
-            let sr = self
-                .analysis
-                .as_ref()
-                .map(|a| a.sample_rate)
-                .unwrap_or(384_000)
-                .max(1);
-            let mode = self.hf_analysis.mode;
-            let ratio = self.hf_analysis.ratio.max(1.0);
-            let bandpass = self.hf_analysis.ultrasonic_bandpass;
-
-            if let Some(ref analysis) = self.analysis {
-                let start_frame =
-                    ((start_sec * sr as f32) as usize).min(analysis.ch1_samples.len());
-                let raw_samples = &analysis.ch1_samples[start_frame..];
-
-                let processed_samples = match mode {
-                    HfPlaybackMode::Normal => {
-                        if bandpass {
-                            apply_ultrasonic_highpass(raw_samples, sr as f32, 20_000.0_f32)
-                        } else {
-                            raw_samples.to_vec()
-                        }
-                    }
-                    HfPlaybackMode::TimeExpansion => {
-                        if bandpass {
-                            apply_ultrasonic_highpass(raw_samples, sr as f32, 20_000.0_f32)
-                        } else {
-                            raw_samples.to_vec()
-                        }
-                    }
-                    HfPlaybackMode::PitchShift => {
-                        let shifted = pitch_shift_realtime(raw_samples, ratio);
-                        if bandpass {
-                            apply_ultrasonic_highpass(&shifted, sr as f32, 20_000.0_f32)
-                        } else {
-                            shifted
-                        }
-                    }
-                };
-
-                let ch_nz = NonZeroU16::new(1).unwrap();
-                let sr_nz = NonZeroU32::new(sr.max(1)).unwrap();
-
-                if mode == HfPlaybackMode::TimeExpansion {
-                    let speed = (1.0 / ratio) as f32;
-                    let source = rodio::buffer::SamplesBuffer::new(ch_nz, sr_nz, processed_samples)
-                        .speed(speed);
-                    p.append(source);
-                } else {
-                    let source = rodio::buffer::SamplesBuffer::new(ch_nz, sr_nz, processed_samples);
-                    p.append(source);
-                }
-                p.play();
-                self.is_playing = true;
-                self.playback_start_instant = Some(Instant::now());
-                self.playback_start_offset_sec = start_sec;
-            } else {
-                self.is_playing = false;
-                self.playback_start_instant = None;
-                self.status_toast = Some((
-                    "Waiting for audio analysis before HF playback".into(),
-                    crate::ui_ext::feedback_time(),
-                ));
-            }
+        if self.player.is_none() {
+            return;
         }
+        let Some(analysis) = &self.analysis else {
+            self.pause();
+            self.status_toast = Some((
+                "Waiting for audio analysis before HF playback".into(),
+                crate::ui_ext::feedback_time(),
+            ));
+            return;
+        };
+        let sample_rate = NonZeroU32::new(analysis.sample_rate.max(1)).unwrap();
+        let mode = self.hf_analysis.mode;
+        let ratio = self.hf_analysis.ratio.max(1.0);
+        let bandpass = self.hf_analysis.ultrasonic_bandpass;
+        let samples = Arc::clone(&analysis.ch1_samples);
+        self.submit_playback(start_sec, move |cancelled| {
+            let start = ((start_sec * sample_rate.get() as f32) as usize).min(samples.len());
+            let samples = &samples[start..];
+            let shifted =
+                (mode == HfPlaybackMode::PitchShift).then(|| pitch_shift_realtime(samples, ratio));
+            if cancelled.load(Ordering::Relaxed) {
+                return Err("Playback cancelled".into());
+            }
+            let samples = if bandpass {
+                apply_ultrasonic_highpass(
+                    shifted.as_deref().unwrap_or(samples),
+                    sample_rate.get() as f32,
+                    20_000.0,
+                )
+            } else {
+                shifted.unwrap_or_else(|| samples.to_vec())
+            };
+            if samples.is_empty() {
+                return Err("No audio at this position".into());
+            }
+            let speed = if mode == HfPlaybackMode::TimeExpansion {
+                (1.0 / ratio) as f32
+            } else {
+                1.0
+            };
+            let source = rodio::buffer::SamplesBuffer::new(NonZeroU16::MIN, sample_rate, samples);
+            Ok(playback::PreparedPlayback::HighFrequency(source, speed))
+        });
     }
 
     /// Renders the specialized High-Frequency and Ultrasonic Analysis user interface.
@@ -265,7 +240,7 @@ impl AudioPreviewState {
 
         // Advance playhead during playback
         if self.is_playing {
-            ctx.request_repaint();
+            ctx.request_repaint_after(Duration::from_millis(33));
             if let Some(start_inst) = self.playback_start_instant {
                 let elapsed = start_inst.elapsed().as_secs_f32();
                 let speed = if self.hf_analysis.mode == HfPlaybackMode::TimeExpansion {
@@ -285,11 +260,7 @@ impl AudioPreviewState {
 
         // Global spacebar shortcut for play/pause in HF mode
         if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-            if self.is_playing {
-                self.pause();
-            } else {
-                self.play();
-            }
+            self.toggle_play();
         }
 
         let total_dur = self.duration_sec.max(0.01_f32);
@@ -299,6 +270,9 @@ impl AudioPreviewState {
         self.render_hf_roi_bar(ui, palette, total_dur);
         ui.add_space(crate::ui_ext::SPACE_XS);
         self.render_hf_spectrogram_canvas(ui, ctx, palette, sample_rate, nyquist, total_dur);
+        if self.playback_load.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(40));
+        }
     }
 
     fn render_hf_toolbar(
@@ -363,7 +337,7 @@ impl AudioPreviewState {
                 .show(ui)
                 {
                     self.hf_analysis.mode = mode;
-                    if self.is_playing {
+                    if self.is_playing || self.playback_load.is_some() {
                         self.play_hf_audio_at(self.current_time_sec);
                     }
                 }
@@ -389,7 +363,7 @@ impl AudioPreviewState {
                             .clicked()
                         {
                             self.hf_analysis.ratio = r;
-                            if self.is_playing {
+                            if self.is_playing || self.playback_load.is_some() {
                                 self.play_hf_audio_at(self.current_time_sec);
                             }
                         }
@@ -427,7 +401,7 @@ impl AudioPreviewState {
                 .clicked()
             {
                 self.hf_analysis.ultrasonic_bandpass = !bandpass_active;
-                if self.is_playing {
+                if self.is_playing || self.playback_load.is_some() {
                     self.play_hf_audio_at(self.current_time_sec);
                 }
             }

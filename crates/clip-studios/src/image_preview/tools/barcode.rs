@@ -235,7 +235,7 @@ impl ImagePreviewState {
                 self.show_toast(format!("Barcode scan failed: {error}"));
             }
             Some(Err(std::sync::mpsc::TryRecvError::Empty)) if self.barcode_state.is_scanning => {
-                ctx.request_repaint();
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
             }
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                 self.barcode_cancel = None;

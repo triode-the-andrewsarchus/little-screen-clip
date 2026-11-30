@@ -1015,16 +1015,6 @@ impl ImagePreviewState {
         ctx: &egui::Context,
         palette: &AppPalette,
     ) {
-        if self.bg_removal_in_progress {
-            if let Some(retry_at) = self.bg_removal_retry_at {
-                ctx.request_repaint_after(
-                    retry_at.saturating_duration_since(std::time::Instant::now()),
-                );
-            } else {
-                ctx.request_repaint();
-            }
-        }
-
         let accent = hex_to_c32(&palette.harmonies.base);
         let guided_accent = hex_to_c32(&palette.harmonies.triadic_2);
         let text = hex_to_c32(&palette.colors.text_secondary);

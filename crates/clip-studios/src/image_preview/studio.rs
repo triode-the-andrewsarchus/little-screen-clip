@@ -10,7 +10,12 @@ impl ImagePreviewState {
         self.poll_ocr();
         self.poll_barcode_scan(ctx);
         if self.ocr_state.in_progress {
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            let delay = self
+                .ocr_retry_at
+                .map_or(std::time::Duration::from_millis(40), |retry_at| {
+                    retry_at.saturating_duration_since(std::time::Instant::now())
+                });
+            ctx.request_repaint_after(delay);
         }
 
         self.poll_palette_extraction(ctx);
@@ -38,7 +43,7 @@ impl ImagePreviewState {
         self.poll_optimizer();
         self.poll_pixel_resize(ctx, BackgroundJobs::global());
         if self.pixel_resize_job.pending || self.resize_state.is_optimizing {
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            ctx.request_repaint_after(std::time::Duration::from_millis(40));
         }
         if let Some(retry_at) = [self.pixel_resize_job.retry_at, self.optimizer_retry_at]
             .into_iter()
@@ -59,7 +64,7 @@ impl ImagePreviewState {
                     retry_at.saturating_duration_since(std::time::Instant::now()),
                 );
             } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
             }
         }
 

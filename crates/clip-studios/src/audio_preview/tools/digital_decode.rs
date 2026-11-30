@@ -227,7 +227,7 @@ impl AudioPreviewState {
 
         if let Some(rx) = &self.digital_decode.rx {
             if self.digital_decode.in_progress {
-                ctx.request_repaint();
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
             }
             while let Ok(msg) = rx.try_recv() {
                 match msg {

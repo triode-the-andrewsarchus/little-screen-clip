@@ -412,22 +412,7 @@ impl ImagePreviewState {
     }
 
     /// Renders the depth estimation tool options, progress bar, and actions.
-    pub(crate) fn render_depth_map_toolbar(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &egui::Context,
-        palette: &AppPalette,
-    ) {
-        if self.bg_removal_in_progress {
-            if let Some(retry_at) = self.bg_removal_retry_at {
-                ctx.request_repaint_after(
-                    retry_at.saturating_duration_since(std::time::Instant::now()),
-                );
-            } else {
-                ctx.request_repaint();
-            }
-        }
-
+    pub(crate) fn render_depth_map_toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         let base_c = hex_to_c32(&palette.harmonies.base);
         let diff_del = hex_to_c32(&palette.diff_del);
         let f_low = hex_to_c32(&palette.colors.text_muted);
