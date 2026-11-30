@@ -424,7 +424,13 @@ pub(super) fn attributes(
                 && matches!(fact.semantic, Some(super::model::Value::CpuList(_)));
             document.facts.insert(0, fact);
             if cpu_mask {
-                super::cpu::collect(document, sys, &mut reads, checkpoint);
+                super::cpu::collect(
+                    document,
+                    sys,
+                    Path::new(super::cpu::ROOT),
+                    &mut reads,
+                    checkpoint,
+                );
             }
             collect_shared_context(document, sys, &context, &mut reads, checkpoint);
         } else {
@@ -441,7 +447,13 @@ pub(super) fn attributes(
         collect_directory(document, sys, &context, &mut reads, checkpoint);
         collect_shared_context(document, sys, &context, &mut reads, checkpoint);
         if context.family == Family::Cpu {
-            super::cpu::collect(document, sys, &mut reads, checkpoint);
+            super::cpu::collect(
+                document,
+                sys,
+                Path::new(super::cpu::ROOT),
+                &mut reads,
+                checkpoint,
+            );
         }
         if context.family == Family::Block {
             super::storage::collect(document, sys, &mut reads, checkpoint);

@@ -28,6 +28,53 @@ struct Member {
 }
 use super::buses::parse_numbered as numbered;
 
+pub(super) const ROOT: &str = "/sys/devices/system/cpu";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Group {
+    Root,
+    Logical(u32),
+    Topology(u32),
+    CacheRoot(u32),
+    Cache(u32),
+    FrequencyRoot,
+    Policy,
+}
+
+pub(super) fn group(path: &Path, root: &Path) -> Option<Group> {
+    use super::identity::MountIdentity;
+
+    let path = path.canonicalize().ok()?;
+    let ancestor = path
+        .ancestors()
+        .take(4)
+        .find(|candidate| super::boot_firmware::same_object(candidate, root))?;
+    let hierarchy = MountIdentity::directory(ancestor).ok()?;
+    let selected = MountIdentity::directory(&path).ok()?;
+    if hierarchy != selected && !hierarchy.same_hierarchy_mount(selected) {
+        return None;
+    }
+    let relative = path
+        .strip_prefix(ancestor)
+        .ok()?
+        .iter()
+        .map(|name| name.to_str())
+        .collect::<Option<Vec<_>>>()?;
+    match relative.as_slice() {
+        [] => Some(Group::Root),
+        ["cpufreq"] => Some(Group::FrequencyRoot),
+        ["cpufreq", policy] if numbered(policy, "policy").is_some() => Some(Group::Policy),
+        [cpu] => numbered(cpu, "cpu").map(Group::Logical),
+        [cpu, "topology"] => numbered(cpu, "cpu").map(Group::Topology),
+        [cpu, "cache"] => numbered(cpu, "cpu").map(Group::CacheRoot),
+        [cpu, "cpufreq"] if numbered(cpu, "cpu").is_some() => Some(Group::Policy),
+        [cpu, "cache", index] if numbered(index, "index").is_some() => {
+            numbered(cpu, "cpu").map(Group::Cache)
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn directory_group(
     sys: &Path,
     kind: little_clip_core::kernel_interface::Kind,
@@ -48,16 +95,24 @@ pub(super) fn directory_group(
     };
     Some((Some(sys.into()), role.into()))
 }
-fn observe(document: &mut Document, reads: &mut Reads, path: &Path, name: &str) -> Option<Fact> {
-    let mut context = Context::from_parts(path, Some("cpu"));
-    if path.file_name().is_some_and(|name| name == "topology") {
-        context.relative = "topology".into();
-    }
-    let rule = attributes::rule(&context, name)?;
+fn observe(
+    document: &mut Document,
+    reads: &mut Reads,
+    root: &Path,
+    path: &Path,
+    name: &str,
+) -> Option<Fact> {
+    let rule = attributes::cpu_rule(path, root, name)?;
     Some(reads.observe(document, path, &rule))
 }
-fn membership(document: &mut Document, reads: &mut Reads, path: &Path, name: &str) -> Member {
-    let fact = observe(document, reads, path, name);
+fn membership(
+    document: &mut Document,
+    reads: &mut Reads,
+    root: &Path,
+    path: &Path,
+    name: &str,
+) -> Member {
+    let fact = observe(document, reads, root, path, name);
     let label = fact
         .as_ref()
         .map_or_else(|| name.into(), |fact| fact.label.clone());
@@ -76,39 +131,34 @@ fn root_sets(document: &mut Document, reads: &mut Reads, root: &Path) -> Vec<Mem
         "isolated",
         "nohz_full",
     ]
-    .map(|name| membership(document, reads, root, name))
+    .map(|name| membership(document, reads, root, root, name))
     .into()
 }
 pub(super) fn collect(
     document: &mut Document,
     sys: &Path,
+    root: &Path,
     reads: &mut Reads,
     checkpoint: &mut dyn FnMut(&Document),
 ) {
-    let Some(root) = sys
-        .ancestors()
-        .find(|path| path.file_name().is_some_and(|name| name == "cpu"))
-    else {
+    let Some(group) = group(sys, root) else {
         return;
     };
-    if Context::discover(sys).family != Family::Cpu {
-        return;
-    }
-    let logical = sys.ancestors().find_map(|path| {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| numbered(name, "cpu"))
-            .map(|id| (id, path))
-    });
+    let logical = match group {
+        Group::Logical(id) | Group::Topology(id) | Group::CacheRoot(id) | Group::Cache(id) => {
+            Some(id)
+        }
+        _ => None,
+    };
     let mut members = root_sets(document, reads, root);
     let leaf = sys.file_name().unwrap_or_default().to_string_lossy();
-    let role = role(sys, logical.is_some());
-    let summary = match role {
-        "CPU cache" => {
-            for rule in attributes::rules(&Context::from_parts(sys, Some("cpu"))) {
-                observe(document, reads, sys, &rule.name);
+    let role = role(group);
+    let summary = match group {
+        Group::Cache(_) => {
+            for rule in attributes::cpu_rules(sys, root) {
+                reads.observe(document, sys, &rule);
             }
-            members.push(membership(document, reads, sys, "shared_cpu_list"));
+            members.push(membership(document, reads, root, sys, "shared_cpu_list"));
             format!(
                 "L{} · {} · {}",
                 value(document, "Cache level"),
@@ -116,9 +166,9 @@ pub(super) fn collect(
                 value(document, "Cache size")
             )
         }
-        "CPU frequency policy" => {
-            frequency(document, reads, sys);
-            members.push(membership(document, reads, sys, "related_cpus"));
+        Group::Policy => {
+            frequency(document, reads, root, sys);
+            members.push(membership(document, reads, root, sys, "related_cpus"));
             format!(
                 "{} · {} · {}",
                 leaf,
@@ -127,7 +177,7 @@ pub(super) fn collect(
             )
         }
         _ => match logical {
-            Some((id, cpu)) => logical_cpu(document, reads, cpu, id, &mut members, checkpoint),
+            Some(id) => logical_cpu(document, reads, root, id, &mut members, checkpoint),
             None => {
                 inventory(document, sys);
                 "CPU membership".into()
@@ -151,7 +201,7 @@ pub(super) fn collect(
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            members.push(membership(document, reads, sys, &name));
+            members.push(membership(document, reads, root, sys, &name));
             members.len() - 1
         }
     });
@@ -164,7 +214,7 @@ pub(super) fn collect(
             .flat_map(|ranges| ranges.iter().copied())
             .collect(),
     );
-    let bins = maps::bins(&domain, &members, logical.map(|(id, _)| id));
+    let bins = maps::bins(&domain, &members, logical);
     let focus = requested_focus.or_else(|| (members.len() > 6).then_some(members.len() - 1));
     let coverage = document
         .facts
@@ -222,20 +272,12 @@ pub(super) fn collect(
 fn count_label(count: Option<u32>) -> String {
     count.map_or_else(|| "unavailable".into(), |count| count.to_string())
 }
-fn role(sys: &Path, logical: bool) -> &'static str {
-    let leaf = sys.file_name().unwrap_or_default().to_string_lossy();
-    if numbered(&leaf, "index").is_some()
-        && sys
-            .parent()
-            .is_some_and(|path| path.file_name().is_some_and(|name| name == "cache"))
-    {
-        "CPU cache"
-    } else if numbered(&leaf, "policy").is_some() {
-        "CPU frequency policy"
-    } else if logical {
-        "Logical CPU topology"
-    } else {
-        "CPU topology"
+fn role(group: Group) -> &'static str {
+    match group {
+        Group::Cache(_) => "CPU cache",
+        Group::Policy => "CPU frequency policy",
+        Group::Logical(_) | Group::Topology(_) | Group::CacheRoot(_) => "Logical CPU topology",
+        Group::Root | Group::FrequencyRoot => "CPU topology",
     }
 }
 fn value<'a>(document: &'a Document, label: &str) -> &'a str {
@@ -249,13 +291,14 @@ fn value<'a>(document: &'a Document, label: &str) -> &'a str {
 fn logical_cpu(
     document: &mut Document,
     reads: &mut Reads,
-    cpu: &Path,
+    root: &Path,
     id: u32,
     members: &mut Vec<Member>,
     checkpoint: &mut dyn FnMut(&Document),
 ) -> String {
+    let cpu = root.join(format!("cpu{id}"));
     #[cfg(target_arch = "x86_64")]
-    identification::collect(document, cpu, id);
+    identification::collect(document, &cpu, id);
     let topology = cpu.join("topology");
     for name in [
         "physical_package_id",
@@ -264,27 +307,30 @@ fn logical_cpu(
         "cluster_id",
         "core_cpus_list",
         "package_cpus_list",
+        "core_siblings_list",
     ] {
-        observe(document, reads, &topology, name);
+        observe(document, reads, root, &topology, name);
     }
-    let mut smt = membership(document, reads, &topology, "core_cpus_list");
+    let mut smt = membership(document, reads, root, &topology, "core_cpus_list");
     if smt.ranges.is_none() {
-        smt = membership(document, reads, &topology, "thread_siblings_list");
+        smt = membership(document, reads, root, &topology, "thread_siblings_list");
     }
     members.push(smt);
     document
         .relations
         .push(Relation::new("CPU topology", topology));
     let policy = cpu.join("cpufreq");
-    if let Ok(target) = policy.canonicalize() {
+    if let Ok(target) = policy.canonicalize()
+        && group(&target, root) == Some(Group::Policy)
+    {
         document
             .relations
-            .push(Relation::new("Frequency policy", target));
-        frequency(document, reads, &policy);
+            .push(Relation::new("Frequency policy", target.clone()));
+        frequency(document, reads, root, &target);
     }
     checkpoint(document);
-    caches(document, reads, &cpu.join("cache"), checkpoint);
-    inventory(document, cpu);
+    caches(document, reads, root, &cpu.join("cache"), checkpoint);
+    inventory(document, &cpu);
     let status = members[0]
         .ranges
         .as_ref()
@@ -305,25 +351,15 @@ fn logical_cpu(
         value(document, "Requested/current policy frequency")
     )
 }
-fn frequency(document: &mut Document, reads: &mut Reads, policy: &Path) {
-    for name in [
-        "scaling_governor",
-        "scaling_cur_freq",
-        "cpuinfo_cur_freq",
-        "scaling_min_freq",
-        "scaling_max_freq",
-        "cpuinfo_min_freq",
-        "cpuinfo_max_freq",
-        "scaling_driver",
-        "related_cpus",
-        "affected_cpus",
-    ] {
-        observe(document, reads, policy, name);
+fn frequency(document: &mut Document, reads: &mut Reads, root: &Path, policy: &Path) {
+    for rule in attributes::cpu_rules(policy, root) {
+        reads.observe(document, policy, &rule);
     }
 }
 fn caches(
     document: &mut Document,
     reads: &mut Reads,
+    root: &Path,
     cache: &Path,
     checkpoint: &mut dyn FnMut(&Document),
 ) {
@@ -357,11 +393,14 @@ fn caches(
         ));
     }
     for path in paths {
+        if !matches!(group(&path, root), Some(Group::Cache(_))) {
+            continue;
+        }
         document
             .relations
             .push(Relation::new("CPU cache", path.clone()));
         let mut parts = Vec::new();
-        for rule in attributes::rules(&Context::from_parts(&path, Some("cpu"))) {
+        for rule in attributes::cpu_rules(&path, root) {
             let fact = reads.fact(&path, &rule);
             if let Some(value) = &fact.value {
                 parts.push(format!("{}: {value}", fact.label));
@@ -498,9 +537,15 @@ mod tests {
     }
     #[test]
     fn logical_cpu_uses_root_online_set_and_policy_without_low_level_device_reads() {
-        let (_root, mut document, mut reads) = fixture();
+        let (temp, mut document, mut reads) = fixture();
         let path = document.path.clone();
-        collect(&mut document, &path, &mut reads, &mut |_| {});
+        collect(
+            &mut document,
+            &path,
+            &temp.path().join("cpu"),
+            &mut reads,
+            &mut |_| {},
+        );
         assert_eq!(document.title, "Logical CPU topology");
         let data = document.cpu.unwrap();
         assert!(
@@ -521,11 +566,12 @@ mod tests {
     }
     #[test]
     fn whitespace_policy_cpu_lists_are_typed_and_missing_masks_stay_unknown() {
-        let (_root, mut document, mut reads) = fixture();
+        let (temp, mut document, mut reads) = fixture();
+        let root = temp.path().join("cpu");
         let path = document.path.join("cpufreq");
-        let member = membership(&mut document, &mut reads, &path, "related_cpus");
+        let member = membership(&mut document, &mut reads, &root, &path, "related_cpus");
         assert_eq!(member.ranges, Some(vec![(3, 3), (9, 9)]));
-        let missing = membership(&mut document, &mut reads, &path, "possible");
+        let missing = membership(&mut document, &mut reads, &root, &path, "possible");
         assert!(missing.ranges.is_none());
     }
     #[test]
@@ -541,7 +587,7 @@ mod tests {
             io::Error::from(io::ErrorKind::PermissionDenied),
         ));
         let path = document.path.clone();
-        collect(&mut document, &path, &mut reads, &mut |_| {});
+        collect(&mut document, &path, &root, &mut reads, &mut |_| {});
         let data = document.cpu.unwrap();
         assert_eq!(
             data.bins.iter().map(|bin| bin.first).collect::<Vec<_>>(),
@@ -553,18 +599,40 @@ mod tests {
         assert_eq!(data.coverage, Outcome::PermissionDenied);
     }
     #[test]
-    fn cache_directories_and_policy_roles_use_specific_metadata() {
-        assert_eq!(
-            role(Path::new("/sys/devices/system/cpu/cpu3/cache/index0"), true),
-            "CPU cache"
-        );
-        assert_eq!(
-            role(Path::new("/sys/devices/system/cpu/cpufreq/policy3"), false),
-            "CPU frequency policy"
-        );
-        assert_eq!(
-            role(Path::new("/sys/devices/system/cpu/cpufreq"), false),
-            "CPU topology"
-        );
+    fn cpu_groups_require_the_known_root_and_documented_positions() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("cpu");
+        for (relative, expected) in [
+            ("", Some(Group::Root)),
+            ("cpu3/cache/index0", Some(Group::Cache(3))),
+            ("cpufreq/policy3", Some(Group::Policy)),
+            ("cpufreq", Some(Group::FrequencyRoot)),
+            ("cpu3/subgroup/cache/index0", None),
+            ("cpu3/cache/data", None),
+            ("cpu3/policy3", None),
+            ("uncore/cache/index0", None),
+        ] {
+            let path = root.join(relative);
+            std::fs::create_dir_all(&path).unwrap();
+            assert_eq!(group(&path, &root), expected, "{relative}");
+        }
+        let lookalike = temp.path().join("elsewhere/cpu");
+        let index = lookalike.join("cpu3/cache/index0");
+        std::fs::create_dir_all(&index).unwrap();
+        let subsystem = temp.path().join("bus/cpu");
+        std::fs::create_dir_all(&subsystem).unwrap();
+        std::os::unix::fs::symlink(&subsystem, lookalike.join("cpu3/subsystem")).unwrap();
+        let context = Context::discover(&index);
+        assert_eq!(context.family, Family::Cpu);
+        assert!(attributes::rule(&context, "size").is_none());
+        let alias = root.join("cpu3/cache/index9");
+        std::os::unix::fs::symlink(&index, &alias).unwrap();
+        let policy_alias = root.join("cpu3/cpufreq");
+        std::os::unix::fs::symlink(root.join("cpufreq/policy3"), &policy_alias).unwrap();
+        assert_eq!(group(&policy_alias, &root), Some(Group::Policy));
+        for path in [&lookalike, &index, &alias] {
+            assert!(group(path, &root).is_none());
+            assert!(attributes::cpu_rules(path, &root).is_empty());
+        }
     }
 }
