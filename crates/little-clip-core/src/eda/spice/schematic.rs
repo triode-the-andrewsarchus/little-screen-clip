@@ -754,6 +754,9 @@ fn primitive_symbol(scene: &mut Scene, kind: Kind, a: Point, b: Point, center: P
     let dx = b[0] - a[0];
     let dy = b[1] - a[1];
     let length = dx.hypot(dy);
+    if !length.is_finite() || length < 1e-12 {
+        return;
+    }
     let [u, v] = [dx / length, dy / length];
     let at = |x: f64, y: f64| [center[0] + u * x - v * y, center[1] + v * x + u * y];
     let mut draw = |points: &[[f64; 2]]| {
@@ -931,6 +934,27 @@ fn text(scene: &mut Scene, pos: Point, value: &str, size: f64, justify_h: HJusti
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn primitive_symbol_skips_degenerate_lead_geometry() {
+        let mut scene = new_scene();
+        for (a, b) in [
+            ([3.0, 2.0], [3.0, 2.0]),
+            ([0.0, 0.0], [1e-13, 0.0]),
+            ([-f64::MAX, 0.0], [f64::MAX, 0.0]),
+        ] {
+            primitive_symbol(&mut scene, Kind::Resistor, a, b, [0.0, 0.0]);
+        }
+        assert!(scene.items.is_empty());
+        primitive_symbol(
+            &mut scene,
+            Kind::Resistor,
+            [-40.0, 0.0],
+            [40.0, 0.0],
+            [0.0, 0.0],
+        );
+        assert!(!scene.items.is_empty());
+    }
 
     #[test]
     fn rc_schematic_preserves_ground_and_the_shared_output_net() {
