@@ -128,7 +128,12 @@ impl X11Drag {
 
     pub(super) fn finish(&mut self, _token: u64, _success: bool) {}
 
-    pub(super) fn raw_input(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+    pub(super) fn raw_input(
+        &mut self,
+        ctx: &egui::Context,
+        input: &mut egui::RawInput,
+        browser_drop_enabled: bool,
+    ) {
         if self.outgoing.is_some()
             && input.events.iter().any(|event| {
                 matches!(
@@ -142,6 +147,14 @@ impl X11Drag {
             })
         {
             self.escape_pressed = true;
+        }
+        if self.release_pointer {
+            self.release_pointer = false;
+            super::release_egui_pointer(ctx, input);
+        }
+        if !browser_drop_enabled {
+            self.incoming_hover = None;
+            return;
         }
         let native_scale = ctx.native_pixels_per_point().unwrap_or(1.0).max(0.5);
         if !input.hovered_files.is_empty() {
@@ -174,11 +187,6 @@ impl X11Drag {
                 self.events
                     .push(Event::Files(token, paths, false, HashMap::new()));
             }
-        }
-
-        if self.release_pointer {
-            self.release_pointer = false;
-            super::release_egui_pointer(ctx, input);
         }
     }
 
@@ -780,6 +788,46 @@ pub(super) fn should_remove_after_finished(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires an X11 display"]
+    fn x11_drops_reach_the_browser_only_when_it_is_enabled() {
+        #[derive(Debug)]
+        struct DroppedPath(PathBuf);
+        impl egui::DroppedFile for DroppedPath {
+            fn path(&self) -> &std::path::Path {
+                &self.0
+            }
+
+            fn bytes(&self) -> Result<Vec<u8>, String> {
+                panic!("The drop path must be routed without reading file contents");
+            }
+        }
+
+        let (conn, screen) = RustConnection::connect(None).unwrap();
+        let mut drag = X11Drag::new(conn.setup().roots[screen].root).unwrap();
+        let path = PathBuf::from("/fixture/sample.wav");
+        let mut input = egui::RawInput {
+            dropped_files: vec![Arc::new(DroppedPath(path.clone()))],
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        drag.incoming_hover = Some(egui::pos2(5.0, 5.0));
+        drag.release_pointer = true;
+        drag.raw_input(&ctx, &mut input, false);
+        assert_eq!(input.dropped_files[0].path(), path);
+        assert!(drag.events.is_empty());
+        assert!(drag.incoming_hover.is_none());
+        assert!(!drag.release_pointer);
+
+        drag.raw_input(&ctx, &mut input, true);
+        assert!(input.dropped_files.is_empty());
+        assert!(matches!(
+            drag.events.as_slice(),
+            [Event::Drop(first, _), Event::Files(second, paths, false, guards)]
+                if first == second && paths.as_slice() == [path] && guards.is_empty()
+        ));
+    }
 
     #[test]
     fn remove_requires_movable_written_accepted_move_and_verified_snapshot() {

@@ -846,7 +846,7 @@ impl eframe::App for FileManagerApp {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         if let Some(native) = &mut self.native {
-            native.raw_input(ctx, input);
+            native.raw_input(ctx, input, !self.viewers.active());
         }
     }
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

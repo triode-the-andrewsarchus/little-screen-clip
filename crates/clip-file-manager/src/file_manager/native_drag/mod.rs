@@ -102,10 +102,15 @@ impl NativeDrag {
         }
     }
 
-    pub(super) fn raw_input(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+    pub(super) fn raw_input(
+        &mut self,
+        ctx: &egui::Context,
+        input: &mut egui::RawInput,
+        browser_drop_enabled: bool,
+    ) {
         match &mut self.backend {
             Backend::Wayland(backend) => backend.raw_input(ctx, input),
-            Backend::X11(backend) => backend.raw_input(ctx, input),
+            Backend::X11(backend) => backend.raw_input(ctx, input, browser_drop_enabled),
         }
     }
 }
