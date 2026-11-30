@@ -651,8 +651,16 @@ impl Viewer {
                 }
             }
             SourceAction::ClearReference => self.reference = None,
-            SourceAction::Relink(source) => {
-                self.shared.invalidate_source(self.sources[index].id);
+            SourceAction::Relink(mut source) => {
+                self.shared.invalidate_source(source.id);
+                if self.sources.len() == 1 {
+                    let domain = source.capture.domain();
+                    let requested = source.clock.native_range(&self.span);
+                    let span = timeline::fit(&domain, requested, 0.0);
+                    self.span = source.clock.workspace_range(&span);
+                    self.domain = source.clock.workspace_range(&domain);
+                    *source.capture.span() = span;
+                }
                 self.sources[index] = source;
                 self.comparison.initialized = false;
             }

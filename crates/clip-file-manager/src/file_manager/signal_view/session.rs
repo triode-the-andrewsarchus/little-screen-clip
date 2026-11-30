@@ -1113,6 +1113,43 @@ mod tests {
     }
 
     #[test]
+    fn relinking_one_recording_keeps_the_saved_working_interval_on_first_draw() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("original.vcd");
+        let replacement = directory.path().join("replacement.vcd");
+        let path = directory.path().join("relink.clip-analysis");
+        logic_fixture(&original);
+        logic_fixture(&replacement);
+        let cancel = AtomicBool::new(false);
+        let mut viewer =
+            Viewer::load(&original, super::super::Format::LogicCapture, &cancel).unwrap();
+        let working = 0.001..0.002;
+        viewer.span = working.clone();
+        Recipe::take(&viewer)
+            .write(Target::New(path.clone()))
+            .unwrap();
+        fs::remove_file(&original).unwrap();
+
+        let mut viewer = Viewer::load_session(&path, &cancel).unwrap();
+        let Capture::Unavailable(unavailable) = &viewer.sources[0].capture else {
+            panic!("expected the original recording to be unavailable");
+        };
+        let source = unavailable.saved.open(&replacement, true, &cancel).unwrap();
+        viewer.apply_source_action(0, SourceAction::Relink(source));
+
+        let ctx = Context::default();
+        let mut copies = Default::default();
+        clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    viewer.ui(ui, &mut false, &Default::default(), &mut copies);
+                });
+            });
+        });
+        assert_eq!(viewer.span, working);
+    }
+
+    #[test]
     fn relinking_scope_recipe_drops_only_archived_values_from_the_old_recording() {
         use serde_json::json;
         use std::fmt::Write;
