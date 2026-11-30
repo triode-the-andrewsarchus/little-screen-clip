@@ -160,6 +160,9 @@ impl StageList {
         span: &Range<f64>,
         rate: f64,
     ) {
+        if !rect.is_positive() {
+            return;
+        }
         let color = filter_ink(ui.visuals().dark_mode);
         let painter = ui.painter_at(rect);
         if let Ok(chain) = FilterChain::new(rate, &self.0) {

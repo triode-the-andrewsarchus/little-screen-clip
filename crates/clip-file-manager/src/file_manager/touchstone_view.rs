@@ -298,7 +298,7 @@ impl Viewer {
         let index = self.matching_index().map(|indexed| indexed.index.clone());
         let gated = self.time_domain.gated_points().cloned();
         let selected = self.markers.band(self.draft);
-        let (rect, response) = self.group_delay.content(
+        let Some((rect, response)) = self.group_delay.content(
             ui,
             &self.capture,
             index.as_ref(),
@@ -310,7 +310,9 @@ impl Viewer {
             },
             colors,
             copies,
-        );
+        ) else {
+            return;
+        };
         self.navigate(ui, rect, &response);
         self.place_markers(ui, rect, &response);
         self.draw_frequency_markers(ui.painter(), rect, colors);
@@ -375,6 +377,9 @@ impl Viewer {
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let left = (outer.width() / 4.0).min(64.0);
         let rect = Rect::from_min_max(outer.min + vec2(left, 3.0), outer.max - vec2(9.0, 21.0));
+        if !rect.is_positive() {
+            return;
+        }
         let painter = ui.painter_at(outer);
         painter.rect_filled(rect, 3.0, colors.recessed);
         if self.projection == Projection::Smith {
@@ -559,8 +564,10 @@ impl Viewer {
             self.markers
                 .set(self.markers.active, Target::Row(picked.index));
         }
-        self.navigate(ui, interaction.frequency, &interaction.frequency_hit);
-        self.place_markers(ui, interaction.frequency, &interaction.frequency_hit);
+        if let Some((rect, hit)) = interaction.frequency {
+            self.navigate(ui, rect, &hit);
+            self.place_markers(ui, rect, &hit);
+        }
     }
 
     fn best_match(&mut self, ui: &mut Ui, active: bool) {

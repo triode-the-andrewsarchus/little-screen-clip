@@ -585,6 +585,9 @@ impl Viewer {
         let top = if annotations { 25.0 } else { 3.0 };
         let gutter = (outer.width() * 0.3).clamp(85.0, 152.0);
         let rect = Rect::from_min_max(outer.min + vec2(gutter, top), outer.max - vec2(9.0, 18.0));
+        if !rect.is_positive() {
+            return None;
+        }
         let response = ui.interact(rect, frame.id.with("waveform"), Sense::click_and_drag());
         let lanes: Vec<_> = visible
             .iter()
@@ -631,6 +634,10 @@ impl Viewer {
             .show_transitions
             .then(|| self.protocols.cursor_event(&self.span, self.cursor))
             .flatten();
+        let highlighted_event = event
+            .as_ref()
+            .map(|event| &event.time)
+            .filter(|time| !time.is_empty());
         let probe = response
             .hover_pos()
             .filter(|_| over_time)
@@ -655,10 +662,8 @@ impl Viewer {
                 lane,
                 draft.as_ref(),
             );
-            if let Some(event) = &event
-                && !event.time.is_empty()
-            {
-                plot::highlight_event(&clipped, plot, &self.span, event.time.clone());
+            if let Some(time) = highlighted_event {
+                plot::highlight_event(&clipped, plot, &self.span, time.clone());
             }
             if let Some(time) = probe.or(link.and_then(|link| link.probe)) {
                 let x = timing::x_at(plot, &self.span, time);

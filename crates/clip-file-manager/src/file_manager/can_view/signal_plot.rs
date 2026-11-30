@@ -248,6 +248,9 @@ impl Lane {
         let (area, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
         let rect = data_rect(area).shrink2(vec2(0.0, 8.0));
+        if !rect.is_positive() {
+            return None;
+        }
         let painter = ui.painter_at(area);
         painter.rect_filled(rect, 3.0, chart.colors.recessed);
         for tick in 1..4 {
@@ -340,6 +343,9 @@ fn paint_time_axis(
     origin: i128,
     colors: WorkbenchColors,
 ) {
+    if !rect.is_positive() {
+        return;
+    }
     let divisions: i128 = if rect.width() >= 460.0 { 4 } else { 1 };
     let width = span.end.saturating_sub(1) - span.start;
     for tick in 0..=divisions {

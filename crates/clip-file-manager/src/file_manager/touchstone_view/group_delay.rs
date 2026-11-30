@@ -78,7 +78,7 @@ impl DelayView {
         input: Inputs,
         colors: WorkbenchColors,
         copies: &mut Copies,
-    ) -> (Rect, Response) {
+    ) -> Option<(Rect, Response)> {
         let Inputs {
             trace,
             band,
@@ -126,6 +126,9 @@ impl DelayView {
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let left = (outer.width() / 4.0).min(64.0);
         let rect = Rect::from_min_max(outer.min + vec2(left, 3.0), outer.max - vec2(9.0, 20.0));
+        if !rect.is_positive() {
+            return None;
+        }
         let painter = ui.painter_at(outer);
         painter.rect_filled(rect, 3.0, colors.recessed);
         plot::axes(&painter, rect, band, colors.text_muted);
@@ -151,7 +154,7 @@ impl DelayView {
                 colors.text_muted,
             ),
         }
-        (rect, response)
+        Some((rect, response))
     }
 
     fn result(&self, key: &Query) -> Option<&Result<Arc<Curves>, String>> {

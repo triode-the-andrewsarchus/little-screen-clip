@@ -184,6 +184,10 @@ impl Lane {
         plot: &Plot<'a>,
         pointer: Option<Pos2>,
     ) -> Option<(&'a TcpPoint, f32)> {
+        let inset = self.rect.shrink(4.0);
+        if !inset.is_positive() {
+            return None;
+        }
         let mut near = None::<(&TcpPoint, f32)>;
         let clipped = painter.with_clip_rect(self.rect);
         let mut marks = Mesh::default();
@@ -194,10 +198,9 @@ impl Lane {
             let Some(x) = plot.x_for(self.rect, point) else {
                 continue;
             };
-            let top = self.y(mark.high);
+            let top = self.y(mark.high).clamp(self.rect.top(), self.rect.bottom());
             let bottom = self.y(mark.low).max(top + 1.0).min(self.rect.bottom());
             let color = axis::color(mark.sender);
-            let inset = self.rect.shrink(4.0);
             let dot = inset.clamp(pos2(x, top));
             match mark.glyph {
                 Glyph::Ack => ack_mark(&mut marks, dot, color.gamma_multiply(0.8)),
@@ -317,4 +320,45 @@ fn readout(point: &TcpPoint, mode: Mode) -> String {
         description.push_str(note);
     }
     description
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use little_clip_core::engineering::packets::TcpSegment;
+
+    #[test]
+    fn tcp_marks_are_skipped_when_the_lane_has_no_inset() {
+        let points = [TcpPoint {
+            row: 0,
+            time_ns: Some(0),
+            connection: 1,
+            sender: 0,
+            segment: TcpSegment {
+                sequence: 1,
+                acknowledgment: 0,
+                flags: 0,
+                advertised_window: 100,
+                payload_len: Some(5),
+            },
+            sequence: Some(1),
+            sequence_end: Some(6),
+            acknowledged: None,
+            ack_delay: None,
+            position: Default::default(),
+        }];
+        let plot = Plot::new(&points, None, false).unwrap();
+        let ctx = egui::Context::default();
+        let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            let area = |width| Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 30.0));
+            let lane = |width| Lane::new(area(width), LaneAxis::Sequence(0), &plot);
+            assert!(lane(7.0).paint(&painter, &plot, None).is_none());
+            assert!(
+                lane(30.0)
+                    .paint(&painter, &plot, Some(area(30.0).center()))
+                    .is_some()
+            );
+        });
+    }
 }

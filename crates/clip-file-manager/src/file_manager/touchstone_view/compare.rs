@@ -574,7 +574,9 @@ impl Viewer {
         if let Some(picked) = interaction.smith_pick {
             self.jump(picked.frequency_hz);
         }
-        self.navigate(ui, interaction.frequency, &interaction.frequency_hit);
+        if let Some((rect, hit)) = interaction.frequency {
+            self.navigate(ui, rect, &hit);
+        }
     }
 
     fn trace_data(&self, source: usize) -> &[TracePoint] {

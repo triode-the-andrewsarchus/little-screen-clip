@@ -478,6 +478,9 @@ impl Viewer {
                                 pos2(area.left() + 55.0, area.top() + 8.0),
                                 pos2(area.right() - 4.0, area.bottom() - 16.0),
                             );
+                            if !plot.is_positive() {
+                                continue;
+                            }
                             let painter = ui.painter_at(area);
                             painter.rect_filled(plot, 3.0, ui.visuals().extreme_bg_color);
                             let bounds = self.common_scale(&channel.unit);
