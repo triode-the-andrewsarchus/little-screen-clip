@@ -228,7 +228,6 @@ impl Transfers {
                 ..Default::default()
             });
         }
-        self.apply_all = false;
         self.reports.truncate(10);
     }
 
@@ -384,7 +383,6 @@ impl FileManager {
         self.transfers.reports.truncate(10);
         self.transfers.conflict_name.clear();
         self.transfers.conflict_error = None;
-        self.transfers.apply_all = false;
     }
 
     fn consume_moved_references(&mut self, report: &Report) {
