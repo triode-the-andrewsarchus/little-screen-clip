@@ -742,49 +742,7 @@ impl ImagePreviewState {
             let stamp = job.stamp.clone();
             self.save_job = None;
             match completion {
-                Ok(result) => {
-                    if self.keep_source_on_save_as
-                        && self
-                            .file_source
-                            .as_ref()
-                            .zip(result.source.as_ref())
-                            .is_none_or(|(current, saved)| current.path() != saved.path())
-                    {
-                        // The new file is a copy. The collection source and its
-                        // saved revision still refer to the original photo.
-                        self.status_toast = None;
-                        return;
-                    }
-                    if let Some(source) = result.source {
-                        self.file_source = Some(source);
-                        self.saved_stamp = Some(stamp.clone());
-                        if !self.keep_source_on_save_as {
-                            self.path = Some(result.path.clone());
-                        }
-                    }
-                    let name = result
-                        .path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_string();
-                    if self.input_stamp() == stamp {
-                        if !self.keep_source_on_save_as {
-                            self.path = Some(result.path.clone());
-                            self.title = name;
-                        }
-                        self.file_size_bytes = result.file_size;
-                        self.mime = little_clip_core::item::guess_image_mime(&result.path);
-                        self.status_toast = None;
-                    } else {
-                        self.show_toast(crate::ui_ext::StatusMessage::new(
-                            crate::icons::Icon::Save,
-                            format!(
-                                "Saved earlier image snapshot to {name}; current edits are unsaved"
-                            ),
-                        ));
-                    }
-                }
+                Ok(result) => self.apply_saved_snapshot(result, stamp),
                 Err(error) if error == "job was cancelled" || error == "Image save cancelled" => {
                     self.show_toast("Image save cancelled");
                 }
@@ -792,6 +750,49 @@ impl ImagePreviewState {
                     "Failed to save: {error}"
                 ))),
             }
+        }
+    }
+
+    fn apply_saved_snapshot(&mut self, result: SaveResult, stamp: ImageInputStamp) {
+        if self.keep_source_on_save_as
+            && self
+                .file_source
+                .as_ref()
+                .zip(result.source.as_ref())
+                .is_none_or(|(current, saved)| current.path() != saved.path())
+        {
+            // The new file is a copy. The collection source and its
+            // saved revision still refer to the original photo.
+            self.status_toast = None;
+            return;
+        }
+        let current = self.input_stamp() == stamp;
+        let file_backed = result.source.is_some();
+        if let Some(source) = result.source {
+            self.file_source = Some(source);
+            self.saved_stamp = Some(stamp);
+        }
+        let name = result
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        if file_backed || current {
+            if !self.keep_source_on_save_as {
+                self.path = Some(result.path.clone());
+                self.title = name.clone();
+            }
+            self.file_size_bytes = result.file_size;
+            self.mime = little_clip_core::item::guess_image_mime(&result.path);
+        }
+        if current {
+            self.status_toast = None;
+        } else {
+            self.show_toast(crate::ui_ext::StatusMessage::new(
+                crate::icons::Icon::Save,
+                format!("Saved earlier image snapshot to {name}; current edits are unsaved"),
+            ));
         }
     }
 
@@ -1727,51 +1728,66 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_ready_restores_editing_before_completion_and_stale_result_keeps_identity() {
-        let mut state = state();
-        let stamp = state.input_stamp();
-        let jobs = BackgroundJobs::new(1, 1);
-        let (ticket, ignored_rx) = jobs.submit(SAVE_TIMEOUT, || ());
-        drop(ignored_rx);
-        let (tx, rx) = mpsc::channel();
-        state.save_job = Some(ImageSaveJob {
-            ticket,
-            phase: Arc::new(AtomicU8::new(CANCELLABLE)),
-            snapshot_ready: Arc::new(AtomicBool::new(true)),
-            canvas: Arc::new(Mutex::new(Some((
-                std::mem::take(&mut state.current_rgba),
-                Vec::new(),
-            )))),
-            receiver: rx,
-            stamp,
-            restored: false,
-        });
-        state.poll_save_job();
-        assert!(!state.save_snapshot_pending());
-        assert!(state.save_job.is_some());
-        Arc::make_mut(&mut state.current_rgba).put_pixel(0, 0, image::Rgba([1, 2, 3, 255]));
-        state.mark_pixels_changed();
-        tx.send(Ok(Ok(SaveResult {
-            source: None,
-            path: PathBuf::from("old_snapshot.png"),
-            file_size: 10,
-        })))
-        .unwrap();
-        state.poll_save_job();
-        assert!(state.path.is_none());
-        assert_eq!(state.title, "original");
-        assert_eq!(
-            state.current_rgba.get_pixel(0, 0),
-            &image::Rgba([1, 2, 3, 255])
-        );
-        assert!(
-            state
-                .status_toast
-                .as_ref()
-                .unwrap()
-                .0
-                .contains("current edits are unsaved")
-        );
+    fn save_completion_keeps_new_edits_and_updates_adopted_file_metadata() {
+        for backed in [true, false] {
+            let mut state = state();
+            let stamp = state.input_stamp();
+            let jobs = BackgroundJobs::new(1, 1);
+            let (ticket, ignored_rx) = jobs.submit(SAVE_TIMEOUT, || ());
+            drop(ignored_rx);
+            let (tx, rx) = mpsc::channel();
+            state.save_job = Some(ImageSaveJob {
+                ticket,
+                phase: Arc::new(AtomicU8::new(CANCELLABLE)),
+                snapshot_ready: Arc::new(AtomicBool::new(true)),
+                canvas: Arc::new(Mutex::new(Some((
+                    std::mem::take(&mut state.current_rgba),
+                    Vec::new(),
+                )))),
+                receiver: rx,
+                stamp,
+                restored: false,
+            });
+            state.poll_save_job();
+            assert!(!state.save_snapshot_pending());
+            assert!(state.save_job.is_some());
+            Arc::make_mut(&mut state.current_rgba).put_pixel(0, 0, image::Rgba([1, 2, 3, 255]));
+            state.mark_pixels_changed();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("old_snapshot.jpg");
+            let source = backed.then(|| {
+                std::fs::write(&path, b"saved copy").unwrap();
+                crate::file_source::FileSource::capture(&path).unwrap()
+            });
+            tx.send(Ok(Ok(SaveResult {
+                source,
+                path: path.clone(),
+                file_size: 10,
+            })))
+            .unwrap();
+            state.poll_save_job();
+            if backed {
+                assert_eq!(state.path.as_deref(), Some(path.as_path()));
+                assert_eq!(state.title, "old_snapshot.jpg");
+                assert_eq!(state.mime, "image/jpeg");
+                assert_eq!(state.file_size_bytes, 10);
+            } else {
+                assert!(state.path.is_none());
+                assert_eq!(state.title, "original");
+            }
+            assert_eq!(
+                state.current_rgba.get_pixel(0, 0),
+                &image::Rgba([1, 2, 3, 255])
+            );
+            assert!(
+                state
+                    .status_toast
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .contains("current edits are unsaved")
+            );
+        }
     }
     #[test]
     fn current_conversion_bytes_and_live_buffers_survive_save() {
