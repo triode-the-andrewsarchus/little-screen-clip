@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 use wait_timeout::ChildExt;
 
+mod handoff;
+
 /// Duplicates an inherited descriptor without adopting the supplied number.
 ///
 /// The duplicate is close-on-exec and at least descriptor 3. Invalid integers
@@ -292,6 +294,15 @@ impl CommandRequest {
         self.capture_stdout = false;
         self.capture_stderr = false;
         self
+    }
+
+    /// Starts an external application with null standard streams and transfers
+    /// the child to a shared reaper. The application owns its own lifetime.
+    ///
+    /// # Errors
+    /// Returns an error if the reaper or the command cannot be started.
+    pub fn launch_handoff(&self) -> std::io::Result<()> {
+        handoff::launch(self.build_command())
     }
 
     /// Runs this request, collecting bounded output while the child executes.
