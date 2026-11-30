@@ -189,16 +189,26 @@ impl Sample {
 }
 
 fn crossing(a: Sample, b: Sample, threshold: f64) -> f64 {
-    let fraction = if a.level.is_finite() && b.level.is_finite() {
-        (threshold - a.level) / (b.level - a.level)
+    let (offset, span) = if a.level.is_finite() && b.level.is_finite() {
+        (threshold - a.level, b.level - a.level)
     } else {
         // Zero magnitude has no finite dB coordinate.
         let left = a.point.value.norm();
         let right = b.point.value.norm();
-        (10_f64.powf(threshold / 20.0) - left) / (right - left)
+        (10_f64.powf(threshold / 20.0) - left, right - left)
     };
-    (b.point.frequency_hz - a.point.frequency_hz)
-        .mul_add(fraction.clamp(0.0, 1.0), a.point.frequency_hz)
+    let [left, right] = [a.point.frequency_hz, b.point.frequency_hz];
+    if !span.is_finite() || span == 0.0 {
+        return left;
+    }
+    let fraction = (offset / span).clamp(0.0, 1.0);
+    let frequency_span = right - left;
+    if frequency_span.is_finite() {
+        frequency_span.mul_add(fraction, left)
+    } else {
+        // Opposite-sign finite frequencies can have an unrepresentable span.
+        left * (1.0 - fraction) + right * fraction
+    }
 }
 
 struct RankedBand(ThresholdBand);
@@ -256,6 +266,32 @@ mod tests {
         assert!((second.edges[0].frequency_hz - 350.0).abs() < 1e-12);
         assert_eq!(second.edges[1].frequency_hz, 500.0);
         assert!(second.edges[1].limited);
+    }
+
+    #[test]
+    fn a_crossing_with_no_level_span_returns_the_observed_frequency() {
+        for level in [0.0, f64::NEG_INFINITY] {
+            let a = Sample {
+                point: point(0, 50.0, level),
+                level,
+            };
+            let b = Sample {
+                point: point(1, 100.0, level),
+                level,
+            };
+            assert_eq!(crossing(a, b, 0.0), 50.0);
+        }
+    }
+
+    #[test]
+    fn finite_extreme_frequencies_produce_finite_band_edges() {
+        let mut finder = BandFinder::new(0.0, ThresholdDirection::AtLeast).unwrap();
+        finder.push(point(0, -f64::MAX, 20.0));
+        finder.push(point(1, f64::MAX, -20.0));
+        let result = finder.finish();
+        let [first, last] = result.bands[0].band_hz();
+        assert_eq!(first, -f64::MAX);
+        assert_eq!(last, 0.0);
     }
 
     #[test]
