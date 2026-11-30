@@ -75,7 +75,8 @@ pub(in crate::file_manager) fn show(
         return false;
     }
     let time_at = |point: egui::Pos2| {
-        ((point.x - strip.left()) / strip.width()).clamp(0.0, 1.0) * document.data.duration_sec
+        ((point.x - strip.left()) / strip.width().max(1.0)).clamp(0.0, 1.0)
+            * document.data.duration_sec
     };
     if let Some(point) = interaction.interact_pointer_pos() {
         let time = time_at(point);
@@ -96,6 +97,8 @@ pub(in crate::file_manager) fn show(
         }
         if interaction.dragged()
             && let Some(range) = &mut preview.selection
+            && range.path == entry.path
+            && range.revision == entry.revision
         {
             range.end = time;
         }

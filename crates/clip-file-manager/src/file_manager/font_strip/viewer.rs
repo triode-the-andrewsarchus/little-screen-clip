@@ -172,7 +172,7 @@ impl Viewer {
                 ui.label("Collection face");
                 let mut selected = self.request.face + 1;
                 ui.add(egui::DragValue::new(&mut selected).range(1..=faces));
-                self.request.face = selected - 1;
+                self.request.face = selected.saturating_sub(1);
             }
         });
         ui.add(

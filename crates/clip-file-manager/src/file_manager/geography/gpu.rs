@@ -254,6 +254,8 @@ pub(super) fn paint_space(
                         frame.fov,
                         frame.brightness.max(0.30),
                     );
+                    gl.bind_vertex_array(None);
+                    gl.use_program(None);
                 }
             }
             Ok(false)
@@ -571,7 +573,10 @@ impl Renderer {
                         .values()
                         .filter(move |patch| surface.patch_visible(pose, patch))
                 }) {
-                    let cached = &self.tiles[&(frame.surface_source().0, patch.source)];
+                    let Some(cached) = self.tiles.get(&(frame.surface_source().0, patch.source))
+                    else {
+                        continue;
+                    };
                     let [west, north, side] = patch.source.bounds();
                     let west = little_clip_core::geography::basemap::wrap_lon_delta(
                         west + side * 0.5 - camera.center_lon,

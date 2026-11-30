@@ -388,11 +388,23 @@ impl Selection {
         let (position, time) = match edge {
             Edge::Start => (
                 &mut self.clip.start_ms,
-                time.clamp(self.window.start, self.clip.end_ms - interval),
+                time.clamp(
+                    self.window.start,
+                    self.clip
+                        .end_ms
+                        .saturating_sub(interval)
+                        .max(self.window.start),
+                ),
             ),
             Edge::End => (
                 &mut self.clip.end_ms,
-                time.clamp(self.clip.start_ms + interval, self.window.end),
+                time.clamp(
+                    self.clip
+                        .start_ms
+                        .saturating_add(interval)
+                        .min(self.window.end),
+                    self.window.end,
+                ),
             ),
         };
         if *position != time {

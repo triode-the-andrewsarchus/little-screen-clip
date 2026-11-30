@@ -12,7 +12,10 @@ const FONT: FontId = FontId::monospace(10.0);
 pub(super) const SIGNAL: Color32 = Color32::from_rgb(113, 218, 230);
 
 pub(super) fn sample_at(rect: Rect, span: &Range<u64>, x: f32) -> u64 {
-    sample_fraction(span, ((x - rect.left()) / rect.width()).clamp(0.0, 1.0))
+    sample_fraction(
+        span,
+        ((x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0),
+    )
 }
 
 pub(super) fn sample_fraction(span: &Range<u64>, fraction: f32) -> u64 {
@@ -27,10 +30,11 @@ pub(super) fn x_at(rect: Rect, span: &Range<u64>, sample: u64) -> f32 {
 }
 
 pub(super) fn sample_label(sample: u64, rate: Option<f64>) -> String {
-    rate.map_or_else(
-        || format!("{sample} samples"),
-        |rate| display_value(sample as f64 / rate, "s"),
-    )
+    rate.filter(|rate| rate.is_finite() && *rate > 0.0)
+        .map_or_else(
+            || format!("{sample} samples"),
+            |rate| display_value(sample as f64 / rate, "s"),
+        )
 }
 
 pub(super) fn power_scale(overview: &PowerOverview) -> Range<f32> {
@@ -156,6 +160,7 @@ pub(super) fn spectrum(
     let shift = if density {
         frame
             .noise_bandwidth_hz
+            .filter(|bandwidth| bandwidth.is_finite() && *bandwidth > 0.0)
             .map_or(0.0, |bandwidth| (-10.0 * bandwidth.log10()) as f32)
     } else {
         0.0

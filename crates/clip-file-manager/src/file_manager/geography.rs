@@ -2192,7 +2192,10 @@ impl Viewer {
             .auto_shrink([false, false])
             .min_scrolled_height(0.0)
             .show(ui, |ui| {
-                let feature = &self.document.features[self.selected];
+                let Some(feature) = self.document.features.get(self.selected) else {
+                    ui.weak("No features");
+                    return;
+                };
                 ui.strong(&feature.name);
                 ui.label(format!(
                     "{} positions · {} segments",
@@ -2513,7 +2516,7 @@ fn paint_strip_map(
 fn live_scene_time(ctx: &egui::Context) -> DateTime<Utc> {
     let now = Utc::now();
     ctx.request_repaint_after(std::time::Duration::from_nanos(
-        1_000_000_000 - u64::from(now.timestamp_subsec_nanos()),
+        1_000_000_000_u64.saturating_sub(u64::from(now.timestamp_subsec_nanos())),
     ));
     DateTime::from_timestamp(now.timestamp(), 0).unwrap_or(now)
 }

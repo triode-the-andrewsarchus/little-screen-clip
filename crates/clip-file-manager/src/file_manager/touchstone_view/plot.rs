@@ -354,16 +354,18 @@ pub(super) fn scale(painter: &Painter, rect: Rect, values: Band, label: impl Fn(
             [pos2(rect.left(), y), pos2(rect.right(), y)],
             Stroke::new(1.0, ink.gamma_multiply(0.18)),
         );
-        painter.text(
-            pos2(
-                rect.left() - 4.0,
-                y.clamp(rect.top() + 5.0, rect.bottom() - 5.0),
-            ),
-            Align2::RIGHT_CENTER,
-            label(value),
-            FontId::monospace(10.0),
-            ink,
-        );
+        if rect.height() >= 10.0 {
+            painter.text(
+                pos2(
+                    rect.left() - 4.0,
+                    y.clamp(rect.top() + 5.0, rect.bottom() - 5.0),
+                ),
+                Align2::RIGHT_CENTER,
+                label(value),
+                FontId::monospace(10.0),
+                ink,
+            );
+        }
     }
 }
 

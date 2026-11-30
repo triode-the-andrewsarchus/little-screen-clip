@@ -135,6 +135,7 @@ impl Viewer {
             }
             self.delay(ui);
         } else if response.clicked()
+            && count > 0
             && let Some(point) = response.interact_pointer_pos()
         {
             let cursor = plot::sample_at(rect, &span, point.x).min(count - 1);
@@ -627,7 +628,9 @@ fn spectrum_bin(measurement: &Measurement, marker: Option<f32>) -> Option<usize>
         Some(fraction) => {
             let bins = &measurement.frame.bins_dbfs;
             let bin = plot::bin_at_fraction(fraction, bins.len());
-            bins[bin].is_finite().then_some(bin)
+            bins.get(bin)
+                .is_some_and(|value| value.is_finite())
+                .then_some(bin)
         }
         None => measurement.strongest,
     }

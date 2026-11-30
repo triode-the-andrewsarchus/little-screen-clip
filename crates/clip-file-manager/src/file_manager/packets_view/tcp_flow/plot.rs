@@ -53,6 +53,9 @@ pub(super) fn draw(
     let (outer, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let rect = Rect::from_min_max(outer.min + vec2(85.0, 3.0), outer.max - vec2(9.0, 17.0));
+    if !rect.is_positive() || rect.width() < 8.0 || rect.height() < 8.0 {
+        return None;
+    }
     let painter = ui.painter_at(outer);
     let clipped = painter.with_clip_rect(rect);
     clipped.rect_filled(rect, 3.0, colors.recessed);

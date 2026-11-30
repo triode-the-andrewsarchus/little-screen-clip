@@ -246,6 +246,11 @@ impl Inspector {
                 self.console = Default::default();
                 (self.document, self.error) = self.history.pop().unwrap();
                 self.refreshed = std::time::Instant::now();
+                self.next_delay = if self.error.is_some() {
+                    Duration::from_secs(2)
+                } else {
+                    Duration::from_secs(1)
+                };
             }
             if ui
                 .add(ButtonRole::Secondary.button("Refresh", palette))

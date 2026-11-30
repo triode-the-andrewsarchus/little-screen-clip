@@ -87,6 +87,8 @@ fn compose(mut interface: Document, observation: &Document) -> Arc<Document> {
     interface.event_revision = observation.event_revision;
     interface.generation = observation.generation;
     interface.last_error = observation.last_error.clone();
+    interface.kernel_identity = observation.kernel_identity.clone();
+    interface.kernel_context = observation.kernel_context;
     interface.storage = observation.storage.clone();
     interface.topology = observation.topology.clone();
     interface.telemetry = observation

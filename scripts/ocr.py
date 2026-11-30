@@ -11,6 +11,7 @@ Usage:
 """
 
 import argparse
+import io
 import os
 import subprocess
 import sys

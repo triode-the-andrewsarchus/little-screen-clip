@@ -1,8 +1,7 @@
 # Codebase Review & Agent Handoff — November 30, 2026
 
 - **Repository**: `/home/vcarlson/little-screen-clip`
-- **Branch**: `main`
-- **Commit**: `e1ce0ce7`
+- **Branch / Base Commit**: Reviewed from `main` @ `e1ce0ce7` (Waves 0–3 inline fixes committed at `Antigravity-Review` @ `62e282cb`; Waves 4–5 + `scripts/` inline fixes in working tree)
 - **Date**: `2026-11-30`
 - **Scope**: First-party workspace (`crates/` — 15 crates, `scripts/`, root configs). `vendor/` is out of scope except workspace/patch hygiene checks.
 
@@ -32,9 +31,9 @@
 - [x] **Section 10**: File Manager — Core App, UI Chrome, Viewers, Transfers, Edits, Native Drag, Mounts, Shelf & Search UI
 - [x] **Section 11**: File Manager — System Interface Inspection (`system/`, `system_route.rs`)
 - [x] **Section 12**: File Manager — Constellation, Geography & Downloader
-- [ ] **Section 13**: File Manager — Engineering & Signal Views
-- [ ] **Section 14**: File Manager — Media/Row Strips, Gallery, Music, Multisample, Notebook & Video Playback
-- [ ] **Section 15**: Supporting Python Tooling, Build/Sweep & Acceptance Harnesses (`scripts/`)
+- [x] **Section 13**: File Manager — Engineering & Signal Views
+- [x] **Section 14**: File Manager — Media/Row Strips, Gallery, Music, Multisample, Notebook & Video Playback
+- [x] **Section 15**: Supporting Python Tooling, Build/Sweep & Acceptance Harnesses (`scripts/`)
 
 ## Inline Fixes Applied During Review
 
@@ -57,6 +56,12 @@
 | S7-FIX-1 | `crates/clip-workbench/src/{workbench/update.rs:91-96,239, rolling_audio_strip.rs:473,684, shell/screen_mirror.rs:118, script_editor.rs:37}` | Removed 120 ms idle repaint spin and capped playback repaint to 33 ms (`S7-1`), checked `.mid`/`.midi` before `p.is_file()` (`S7-2`), guarded zero width divisions, and filtered empty `.parent()` in `script_editor` (`S7-7`). | `cargo test -p clip-workbench --lib` (50 passed, 0 failed, 1 ignored) |
 | S8-FIX-1 | `crates/clip-studios/src/audio_preview/tools/{hf_analysis.rs:178,234, inspect/waveform.rs:132}` | Clamped `sr.max(1)` before highpass and replaced expired `0.0` toast timestamp with `feedback_time()`, and guarded `dur.max(0.0001)` in `t_to_x` (`S8-8`). | `cargo test -p clip-studios --lib` (182 passed, 0 failed) |
 | S9-FIX-1 | `crates/clip-studios/src/{binary_diff_view/mod.rs:339, pdf_view/studio.rs:237, spreadsheet_view/studio.rs:14-21, midi_view/studio.rs:42-48,396, text_editor.rs:696, conversion_decode_worker.rs:73}` | Consumed `Escape` in `binary_diff_view` (`S9-1`), filtered empty `.parent()` in `text_editor` & `conversion_decode_worker` (`S9-3`), guarded zero-width thumbnail (`S9-4`), removed blank-frame early returns on cancelled/non-closing `Escape` (`S9-7`), and used `saturating_add(1)` on `min_key` (`S9-8`). | `cargo test -p clip-studios --lib` (182 passed, 0 failed) |
+| S15-FIX-1 | `scripts/{ocr.py:14, pdf_document.py:157, build_timelens.sh:5, build_video_strip.sh:5, search_model/{documents.py:281-284, answers.py:775-795, worker.py:73,247, setup.py:154-169}}` | Added missing `import io` in `ocr.py` (`S15-1` P0 crash), validated `--page` bounds in `pdf_document.py`, clamped `RLIMIT_CPU` to hard limit in `documents.py`, caught bad/non-dict JSON and `wave.Error` in `answers.py`/`worker.py`, unlinked symlink staging & handled corrupt `runtime.json` in `setup.py`, and honored `CARGO_TARGET_DIR` in helper build scripts. | `python3 -m py_compile` & `bash -n` (passed), `test_setup_transaction.py` (6 passed, 0 failed); `test_pdf_document.py` skipped (`pymupdf` not in system Python) |
+| S10-FIX-1 | `crates/clip-file-manager/src/file_manager/{transfers.rs:231,385, ui.rs:888, search/ui.rs:366, app.rs:924}` | Reset `apply_all` on transfer finish/cancel (`S10-4`), preserved `actions.external` across multi-pass frames (`S10-8`), stopped 10 Hz poll on settled `"offline"`/`"partial"` roots (`S10-7`), and cleared `CLIPBOARD_TEXT_FOCUS_SHORTCUTS` when viewer is active (`S10-6`). | `cargo test -p clip-file-manager --lib` (752 passed, 11 ignored; 3 failed unrelated missing `ffmpeg`/`clip-media-worker` on `PATH`) |
+| S11-FIX-1 | `crates/clip-file-manager/src/file_manager/system/{cache.rs:90, inspector.rs:249}` | Preserved `kernel_identity`/`kernel_context` in `cache::compose` (`S11-4`) and reset `next_delay` when popping inspector history (`S11-5`). | `cargo test -p clip-file-manager --lib` (included in 752 passed run above) |
+| S12-FIX-1 | `crates/clip-file-manager/src/file_manager/{geography.rs:2195,2518, geography/gpu.rs:257,578, constellation/ui.rs:176}` | Added `.get(self.selected)` guard in `Viewer::details` (`S12-7`), `saturating_sub` on leap-second nanoseconds, GL VAO/program unbind after `paint_figures` (`S12-2`), `.get(...)` tile lookup in `paint_surface` (`S12-1`), and `is_enabled() && !Popup::is_any_open` guards on constellation shortcuts (`S12-9`). | `cargo test -p clip-file-manager --lib` (included in 752 passed run above) |
+| S13-FIX-1 | `crates/clip-file-manager/src/file_manager/{touchstone_view/{plot.rs:357, group_delay.rs:248}, signal_view/{filter_editor.rs:177, frequency_plot.rs:59,93}, packets_view/tcp_flow/plot.rs:56, iq_view/{panels.rs:138,630, plot.rs:15,30,159}, engineering_compare.rs:107}` | Prevented `f32::clamp` / inverted-`Rect` panics (`S13-1`), empty `peak_amplitude` / `bin_hz <= 0` panic (`S13-4`), `iq_view` empty/zero divides (`S13-2`), and zero-width waveform domain (`S13-6`). | `cargo test -p clip-file-manager --lib` (included in 752 passed run above) |
+| S14-FIX-1 | `crates/clip-file-manager/src/file_manager/{vcv_strip.rs:358, midi_strip/ui.rs:78,99, pdf_strip/selection.rs:163, music/spectrum.rs:19, font_strip/viewer.rs:175, video_timeline/selection.rs:391}` | Guarded zero-dim strip/texture sizes (`S14-7`, `S14-10`), matched `range.path`/`revision` on `midi_strip` drag (`S14-7`), and converted `face - 1` / `end_ms - interval` to saturating math (`S14-12`). | `cargo test -p clip-file-manager --lib` (included in 752 passed run above) |
 
 ---
 
@@ -722,16 +727,243 @@
 
 ## Section 13: `clip-file-manager` — Engineering & Signal Views
 
-*(Pending...)*
+### S13-1 (`P1` / `bug`) — `f32::clamp` panics & inverted `Rect`s on narrow or short panels
+- **Location**: `crates/clip-file-manager/src/file_manager/{touchstone_view/plot.rs:346-368, touchstone_view/group_delay.rs:238-258, touchstone_view/antenna.rs:152-161, signal_view/filter_editor.rs:177-189, packets_view/tcp_flow/plot.rs:55,197-198, can_view/signal_plot.rs:250,332-334, logic_view.rs:586-588}`
+- **Root cause / impact**: Label layout clamps `y.clamp(rect.top() + pad, rect.bottom() - pad)` (`touchstone_view/plot.rs:360`, `group_delay.rs:251`, `filter_editor.rs:182`), panicking (`min > max`) whenever `rect.height() < 2 * pad` (reachable via `antenna.rs:158` or tight docks). `packets_view/tcp_flow/plot.rs:55,197-198` shrinks a narrow rect by `4.0` then calls `inset.clamp(...)`, panicking when `width < 102.0`. `antenna.rs`, `can_view/signal_plot.rs`, and `logic_view.rs` also build inverted rects without `is_positive()` guards.
+- **Fix direction**: Early-return on `!rect.is_positive()` / `rect.height() < 2.0 * pad` (or `rect.width() < 8.0`), and check `inset.is_positive()`.
+
+### S13-2 (`P1` / `bug`) — Unchecked `count - 1`, empty bin indexing, and zero divides in `iq_view`
+- **Location**: `crates/clip-file-manager/src/file_manager/iq_view/{panels.rs:137-149,410-419,625-634,729-739, plot.rs:14-16,29-34,156-160}`
+- **Root cause / impact**: `count - 1` / `samples.end - 1` underflow on `0` / empty spans; `spectrum_bin` indexes `bins[bin]` when `bins_dbfs` is empty; `plot.rs` divides by `rect.width()` (`0.0`) and `rate` (`<= 0.0`) and evaluates `bandwidth.log10()` without checking `bandwidth > 0.0`.
+- **Fix direction**: Use `saturating_sub(1)`, check `bins.get(bin)`, clamp `rect.width().max(1.0)`, and guard `rate > 0.0` / `bandwidth > 0.0`.
+
+### S13-3 (`P1` / `bug`) — `NaN`/`Inf` propagation into egui `Pos2` / `Shape::line`
+- **Location**: `crates/clip-file-manager/src/file_manager/{touchstone_view/plot.rs:510-513,637-640, can_view/signal_plot.rs:479-501,550-559}`
+- **Root cause / impact**: `Smith::screen` calls `.clamp(-100.0, 100.0)` (passing `NaN` through) and `Smith::trace` forwards non-finite complex coordinates to `Shape::line` (unlike `paint_curve`). `ValueScale::from_points` doesn't filter `NaN`/`±Inf` decoded DBC values, producing `Inf / Inf = NaN` screen coordinates.
+- **Fix direction**: Filter `.is_finite()` coordinates in `Smith::trace`, `ValueScale::from_points`, and `paint_series` (splitting polylines across gaps).
+
+### S13-4 (`P1` / `bug`) — Empty `peak_amplitude` slice panic `[0..1]` & unguarded `bin_hz == 0` in `signal_view/frequency_plot.rs`
+- **Location**: `crates/clip-file-manager/src/file_manager/signal_view/frequency_plot.rs:86-96` (`Display::paint`)
+- **Root cause / impact**: Empty `peak_amplitude` produces `last = 0`, `stop = 1`, and slices `&peak_amplitude[0..1]`, panicking OOB; `bin_hz == 0.0` produces `NaN`/`Inf`.
+- **Fix direction**: Early-return `None` if `spectrum.peak_amplitude.is_empty() || !spectrum.bin_hz.is_finite() || spectrum.bin_hz <= 0.0`.
+
+### S13-5 (`P1` / `perf`) — Blurry HiDPI/wide-canvas zoom ceiling & per-frame 180k-vertex mesh regeneration in `eda/`
+- **Location**: `crates/clip-file-manager/src/file_manager/eda/{mod.rs:1010-1015,1138-1143,1200-1232,1416-1467, retained.rs:115-155}`
+- **Root cause / impact**: `detail_region` caps tile `pixels_per_mm` against the full canvas `side` (`MAX_SIDE = 1600`), preventing native 1:1 physical screen resolution on wide/HiDPI windows and returning `None` on zoom while `TextureOptions::LINEAR` blurs lines/pads. Meanwhile `eda/retained.rs:Drawing::paint` rebuilds up to `32_000` objects / `180_000` vertices every frame instead of caching tessellated GPU/mesh batches, and `paint_hpgl_segments` emits up to `30_000` `line_segment` shapes plus hit-testing even when not hovered.
+- **Fix direction**: Snap/tile `detail_region` around the visible sub-viewport to decouple density from full window width; cache tessellated `egui::Mesh` batches in `eda/retained.rs` across pan/zoom frames; skip HPGL segment hit-testing when `!response.hovered()`.
+
+### S13-6 (`P1` / `bug`) — Zero-width `waveform` domain in `engineering_compare`
+- **Location**: `crates/clip-file-manager/src/file_manager/engineering_compare.rs:128,468-470,485-538`
+- **Root cause / impact**: `Viewer::load` initializes `waveform: 0.0..waveform_end` without `.max(1e-12)`, passing `0.0..0.0` to `scope_view::plot` (`spacing == 0.0`) and pinning wheel zoom permanently at `0.0` width on single-sample recordings (unlike the Fit button at `:469`).
+- **Fix direction**: Clamp initial `waveform_end.max(1e-12)` in `Viewer::load`.
+
+### S13-7 (`P2` / `duplication`) — Duplicated plot axes, grids, coordinate transforms, and activity strips across 9+ modules
+- **Location**: `scope_view/plot.rs` (canonical) duplicated independently in `touchstone_view/{plot.rs:169-368, group_delay.rs:238-258}`, `iq_view/plot.rs:14-175`, `can_view/{intervals/plot.rs:87-183, signal_plot.rs:332-590}`, `packets_view/activity.rs:7-153` vs `can_view/activity.rs:9-124` (identical `i128` `ActivityBin` `ln_1p` bar renderers), and `eda/spice.rs:481-579` vs `engineering_compare/raw.rs:339-395`
+- **Root cause / impact**: Re-implemented axis/tick/curve loops drift in bounds, `is_positive()`, and `NaN` filtering.
+- **Fix direction**: Extract a shared `activity` strip helper for `packets_view`/`can_view`, and standardize linear/log plot axes and curve rendering on shared helpers in `scope_view::plot` / `engineering_plot`.
+
+### S13-8 (`P2` / `duplication`) — Duplicated zoom/pan/brush navigation across 8 view modules
+- **Location**: `signal_view/timeline.rs:172-212` vs `touchstone_view/plot.rs:123-167,483-508`, `pulse_view.rs:384-415`, `iq_view/panels.rs:420-450`, `can_view/{activity.rs:48-57, intervals/plot.rs:185-218}`, `engineering_compare.rs:516-539`, `eda/mod.rs:784-824` & `flowgraph_view/canvas.rs`
+- **Root cause / impact**: Separate implementations of cursor-anchored wheel zoom, Shift-scroll pass-through, and middle-drag pan diverge in behavior and clamping.
+- **Fix direction**: Extend `signal_view::timeline::{navigate, fit}` for generic 1D spans and share a 2D camera pan/zoom helper between `eda` and `flowgraph_view`.
+
+### S13-9 (`P2` / `duplication`) — Duplicated background-job polling, cancellation, and repaint-throttling wrappers
+- **Location**: `capture_browse.rs:12-49` vs `eda/raster_task.rs:4-36`, `touchstone_view/read.rs:6-65`, `signal_view/interval.rs:381-408`, `iq_view.rs`, `logic_view/sigrok.rs`, `eda/spice_schematic.rs`
+- **Root cause / impact**: 7 wrappers reimplement key-change cancellation, `QueueFull` retry, and `request_repaint_after(20..24ms)`.
+- **Fix direction**: Consolidate on one generic `KeyedJob<K, T>` helper alongside `capture_browse` / `preview_job`.
 
 ## Section 14: `clip-file-manager` — Media/Row Strips, Gallery, Music, Multisample, Notebook & Video Playback
 
-*(Pending...)*
+*(Verified clean areas: `gl_mesh.rs` GL error/drop cleanup contracts; `pdf_strip.rs` bounded first/last thumbnails and clicked page selection; `midi_strip` cropped pitch window vs full `Arc<MidiData>`, focus registration, and isolated export state; `text_strip`/`notebook`/`font_strip`/`binary_strip`/`brush_strip`/`spreadsheet_strip`/`subtitle_strip` budget & revision checks.)*
+
+### S14-1 (`P1` / `safety`) — `SimilarityCanvas` bypasses `PreviewContext` search/source guards and follows directory symlinks
+- **Location**: `crates/clip-file-manager/src/file_manager/gallery/similarity/{canvas.rs:677-733, scanner.rs:15-83, index.rs:20-35,111-166, siglip.rs:92, dhash.rs:73-77}`
+- **Root cause / impact**: Unlike `Gallery`, `GalleryHover`, `video_timeline`, `scene_strip`, `pdf_strip`, and `multisample::strip`, `SimilarityCanvas` has no `PreviewContext` and calls `std::fs::read_dir`, `std::fs::metadata` (following directory symlinks), and `thumbnail::load` directly without `PreviewContext::read(...)` checks (`search/actions.rs:210-217` never updates it).
+- **Fix direction**: Add a `PreviewContext` to `SimilarityCanvas` (updated from `search/actions.rs`), gate `thumbnail::load` via `context.read(...)`, and use `symlink_metadata` / `kernel_interface::classify` before recursing.
+
+### S14-2 (`P1` / `perf`) — SigLIP-2 ORT sessions reload from disk per search, and failed images re-trigger indexing on every query
+- **Location**: `crates/clip-file-manager/src/file_manager/gallery/similarity/{canvas.rs:418-476,574-579,784-827, index.rs:66-87,147-165, cache.rs:67-124}`
+- **Root cause / impact**: `trigger_search` loads the entire SigLIP-2 Giant text ONNX model + tokenizer into a fresh `ort::Session` per query and drops it immediately. Also, if SigLIP inference fails/falls back to `DHash`, `FeatureCache::store` persists under `DHASH_REVISION` while `schedule_hashing` treats every `FeatureVector::DHash` entry as missing whenever the model is cached—re-queuing all failed images and reloading SigLIP on every subsequent query.
+- **Fix direction**: Cache a worker-owned `SiglipTextEmbedder` across queries, and record per-revision SigLIP fallback markers so failed items are not re-indexed every search.
+
+### S14-3 (`P2` / `bug`) — `midi_input::refresh` error discards `removed` status and kills sustained voices on unrelated port errors
+- **Location**: `crates/clip-file-manager/src/file_manager/midi_input.rs:7-51`, `multisample/midi.rs:59-77,159-162`
+- **Root cause / impact**: If any unrelated busy MIDI port fails to open, `refresh` returns `Err(...)`; `multisample/midi.rs:74` treats any non-`Ok(false)` return as a lost controller and calls `self.stop()` every 2 s, killing sustained voices on working devices.
+- **Fix direction**: Return structured `RefreshOutcome { removed: bool, error: Option<String> }` so only actual port removal resets active playback.
+
+### S14-4 (`P2` / `bug`) — `gallery/packing` panics on `1_u128 << width` bitshift overflow when `width >= 128`
+- **Location**: `crates/clip-file-manager/src/file_manager/gallery/packing.rs:157,185,217,240`
+- **Root cause / impact**: Wide viewports with small tile sizes (`width >= 128`) shift `1_u128 << width`, panicking in debug and wrapping to `0` in release.
+- **Fix direction**: Clamp `width <= 126` in `Gallery::sync`/`pack_chunk` or use `checked_shl`/multi-word bitsets.
+
+### S14-5 (`P2` / `bug`) — `video_playback::Session` omits pixel-length validation and seeks to `0` instead of `start_ms` on replay
+- **Location**: `crates/clip-file-manager/src/file_manager/video_playback.rs:150-157,186-202`
+- **Root cause / impact**: `ColorImage::from_rgba_unmultiplied` panics if `pixels.len() != width * height * 4` or `width * height * 4` overflows; resuming after `self.ended` seeks to `0` instead of `start_ms` (`Span::Selection`).
+- **Fix direction**: Validate non-zero dims and checked `pixels.len()`, and track `start_ms` on `Session` for replay seek.
+
+### S14-6 (`P2` / `bug`) — `SiglipEmbedder` panics on short ORT tensors / 0 tokens and silently embeds zeros on 0-dim thumbnails
+- **Location**: `crates/clip-file-manager/src/file_manager/gallery/similarity/siglip.rs:92-131,185-229`
+- **Root cause / impact**: `extract_normalized_embeddings` indexes `out_tensor[[i, d]]` / `[[i, t, d]]` without checking `shape()[0] >= batch_size` or `tokens > 0`; `embed_batch` feeds an all-zero buffer when `thumb.width == 0 || thumb.height == 0`.
+- **Fix direction**: Reject empty thumbnails and validate ORT output shape `[>= batch_size, >= 1, ...]` before indexing.
+
+### S14-7 (`P2` / `bug`) — Zero-dimension or tiny-row geometry yields `NaN` UVs or negative scales in strip renderers
+- **Location**: `crates/clip-file-manager/src/file_manager/{vcv_strip.rs:359-362, pdf_strip.rs:170-177, pdf_strip/selection.rs:163, image_strip/ui.rs:31-43, midi_strip/ui.rs:77-79,97-101}`
+- **Root cause / impact**: `0`-size textures or tiny row heights produce `NaN` UVs / negative scales; `midi_strip/ui.rs` divides by `strip.width()` (and updates `preview.selection` on drag without verifying matching `entry.path`/`revision`).
+- **Fix direction**: Guard positive rect/texture sizes before dividing, verify `range.path`/`revision` in `midi_strip`, and guard `width.max(1.0)` in `pdf_strip/selection.rs:163`.
+
+### S14-8 (`P2` / `safety`) — `multisample::audition::external` resolves `region.sample` via raw `Path::join` escaping `base` without `PreviewContext`
+- **Location**: `crates/clip-file-manager/src/file_manager/multisample/audition.rs:52-69`, `multisample/strip.rs:41-47`
+- **Root cause / impact**: Unlike `archive::local_member` (which rejects absolute/`..`/schemes), `audition::external` runs `base.join(&region.sample)` + `open_regular_file`, allowing untrusted multisample presets to escape `base` and bypass `PreviewContext`.
+- **Fix direction**: Validate `region.sample` is relative without `..` escaping `base` and enforce `PreviewContext` when active.
+
+### S14-9 (`P2` / `perf`) — `photo-similarity.sqlite` feature cache grows unboundedly on disk
+- **Location**: `crates/clip-file-manager/src/file_manager/gallery/similarity/cache.rs:53-64,86-123`
+- **Root cause / impact**: ~6 KB per 1536-d vector accumulates forever across deleted/moved files with no eviction/row cap.
+- **Fix direction**: Add `last_used` tracking and bounded LRU pruning on open/store.
+
+### S14-10 (`P3` / `perf` & `bug`) — `music/preview.rs` opens each audio file up to 4×; `music/spectrum.rs` panics on `source_height == 0`
+- **Location**: `crates/clip-file-manager/src/file_manager/music/{preview.rs:37-76,98-183, spectrum.rs:16-38}`
+- **Root cause / impact**: Opens and parses metadata multiple times per track; `spectrum.rs:23-36` panics OOB if `source_height == 0`.
+- **Fix direction**: Share metadata between `load_visualization` and `metadata`, and guard `width == 0 || source_height == 0` in `spectrum.rs`.
+
+### S14-11 (`P3` / `bug`) — `multisample::strip::Preview::finish_frame` tears down MIDI on mouse press before `strip_keys` click fires on release
+- **Location**: `crates/clip-file-manager/src/file_manager/multisample/{strip.rs:52-60,149-208, surface.rs:135-158}`
+- **Root cause / impact**: `self.clicked` is false on initial pointer press (set only on release), causing `finish_frame` to drop the `"multisample-midi"` thread on press and respawn on release.
+- **Fix direction**: Track pointer press inside strip rect in addition to release clicks.
+
+### S14-12 (`P3` / `bug`) — Unchecked `samples() - 1`, `end_ms - interval`, and `selected - 1` subtractions in `tags_view`, `video_timeline`, and `font_strip`
+- **Location**: `crates/clip-file-manager/src/file_manager/{tags_view/signal.rs:148-245, video_timeline/selection.rs:389-396, font_strip/viewer.rs:173-175}`
+- **Root cause / impact**: Unchecked subtractions panic with underflow if `samples() == 0`, `end_ms < interval`, or `DragValue` transiently hits `0`.
+- **Fix direction**: Guard `samples() == 0` and use `saturating_sub`.
+
+### S14-13 (`P3` / `perf`) — `scene_strip` opens unpinned before `load_mesh`, and `gallery/locations.rs` submits empty tasks
+- **Location**: `crates/clip-file-manager/src/file_manager/{scene_strip/backend.rs:100-114, gallery/locations.rs:131-160}`
+- **Root cause / impact**: `load_mesh` runs separate `require_content` + `metadata` calls; `Locations::poll` spawns empty `Task::start_unbounded` when `batch.is_empty()`. (Also `ui/gallery.rs:62` calls `previews.retain(&Default::default())` which clears text classifications via `previews.rs:278` instead of `previews.retire()`.)
+- **Fix direction**: Pin via single `ReadCheck` handle in `load_mesh`, skip `Task::start_unbounded` when `batch.is_empty()`, and switch `ui/gallery.rs:62` to `retire()`.
 
 ## Section 15: `scripts/` Tooling, Build/Sweep & Acceptance Harnesses
 
-*(Pending...)*
+*(Scope: `launch.sh` (700 LOC) + 281 Python files and C/CUDA/Go/shell helpers under `scripts/`.)*
+
+### S15-1 (`P0` / `bug`) — `scripts/ocr.py` crashes with `NameError: name 'io' is not defined` on stdin input (`-`)
+- **Location**: `scripts/ocr.py:13-25,172-177` (`main`), invoked by `crates/clip-studios/src/image_preview/tools/ocr.rs:811`
+- **Root cause / impact**: `ocr.py` calls `Image.open(io.BytesIO(img_bytes)).convert("RGB")` whenever `args.input == "-"` without importing `io`. Because `ocr.rs:811` always passes `"-"` `"-"` on stdin/stdout, every image OCR request immediately crashes.
+- **Fix direction**: Add `import io` to `scripts/ocr.py` and add a smoke test exercising `ocr.py - -`.
+
+### S15-2 (`P1` / `bug`) — `launch.sh` `run_file_manager` checks the wrong directory for `timelens` / `video-strip` and ignores `CARGO_TARGET_DIR`
+- **Location**: `launch.sh:14-27,398-414,645-649`, `scripts/build_timelens.sh:5`, `scripts/build_video_strip.sh:5`, `video_timeline/backend.rs:92-103`
+- **Root cause / impact**: `build_timelens.sh` / `build_video_strip.sh` install into `target/tools/...`, whereas `launch.sh:402` checks `$binary_dir/timelens` (`target/{release,debug}`), forcing full helper rebuilds on every `./launch.sh files` call. `launch.sh` and both scripts also ignore `CARGO_TARGET_DIR`.
+- **Fix direction**: Respect `${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}` and check `$target_dir/tools/{timelens/timelens,video-strip/video-strip}` in `run_file_manager`.
+
+### S15-3 (`P1` / `safety`) — `scripts/inpaint_lama.py` downloads unpinned models without checksums/locking and mis-scales `[0, 1]` overshoot pixels
+- **Location**: `scripts/inpaint_lama.py:45-123,219-220` (`ensure_model_path`, `inpaint`)
+- **Root cause / impact**: Accepts arbitrary URL schemes (via `--model-url` / `LAMA_MODEL_URL`) without `https://` check or SHA-256 verification, overwrites shared `big-lama.onnx` cache with no `fcntl.flock`, and toggles `[0, 255]` scaling via `np.any(out_rgb > 2.0)` (turning Fourier-conv `[0, 1]` outputs with any overshoot pixel `> 2.0` nearly black).
+- **Fix direction**: Pin SHA-256 hashes for default URLs, enforce `https://` for overrides, isolate override cache filenames, guard writes with `fcntl.flock`, and track output scale from model identity.
+
+### S15-4 (`P1` / `concurrency`) — `scripts/search_model/setup.py` leaves `--models` unlocked, follows symlinks on `.part`/staging, and wedges on interrupted clones or corrupt `runtime.json`
+- **Location**: `scripts/search_model/setup.py:57-87,115-127,150-167,237-245`
+- **Root cause / impact**: `main` locks `--runtime/setup.lock` only; two runtimes sharing `--models` race and delete each other's `.part` files, and `partial.open`/`chmod` follow symlinks; `shutil.rmtree(staging)` fails if `.runtime-staging` is a symlink; incomplete `.git` clones never recover; corrupt `runtime.json` raises uncaught `JSONDecodeError`.
+- **Fix direction**: Lock `--models/download.lock`, use `NamedTemporaryFile(dir=folder, delete=False)`, unlink symlinked `.runtime-staging`, verify `HEAD` on `.git` clones, and treat corrupt `runtime.json` as missing.
+
+### S15-5 (`P1` / `bug`) — `scripts/search_model/answers.py` and `worker.py` crash on malformed JSON, non-dict JSON, or `wave.Error`
+- **Location**: `scripts/search_model/answers.py:772-791` (`serve`), `scripts/search_model/worker.py:73-77,240-252` (`validate_media`, `serve`)
+- **Root cause / impact**: `answers.py:775` parses `json.loads(line)` outside `try:`, crashing the 9B model worker on malformed JSON; non-dict JSON (`null`/`[]`) raises uncaught `AttributeError` on `request.get(...)`; corrupt WAV raises `wave.Error` (not caught by `except (ValueError, TypeError, KeyError)`).
+- **Fix direction**: Move `json.loads` inside `try:`, validate `isinstance(request, dict)`, and convert/catch `wave.Error`.
+
+### S15-6 (`P1` / `arch`) — `scripts/build_workspace.py` lacks a Cargo lock, breaks when `CARGO_BUILD_BUILD_DIR != CARGO_TARGET_DIR`, and helper scripts hand-parse TOML
+- **Location**: `scripts/build_workspace.py:5-6,28-37,72-119`, `build_media_helper.py:41`, `build_multisample_helper.py:27-29`, `launch.sh:638-644`
+- **Root cause / impact**: No shared lock between `build_workspace.py` and `launch.sh sweep`; `retain_path` fails with `ValueError` if `CARGO_BUILD_BUILD_DIR` differs from `CARGO_TARGET_DIR`; partial `launch.sh build` skips `build_multisample_helper.py`; `build_*_helper.py` extract dependencies via fragile line prefix/string replacement rather than `tomllib`.
+- **Fix direction**: Share an advisory Cargo lock, handle mismatched build-dir/deps cleanly, align helper builds, and parse `Cargo.toml` using `tomllib`.
+
+### S15-7 (`P1` / `safety`) — `launch.sh` `stop_daemon` / `is_running` can signal unrelated PIDs or other checkouts; `run_test` leaves daemon stopped on failure
+- **Location**: `launch.sh:218-239,309-343,416-430` (`is_running`, `get_pid`, `stop_daemon`, `run_test`)
+- **Root cause / impact**: PID check trusts `.little-clipd.pid` without verifying `/proc/$pid/comm`; `pkill -x little-clipd` kills daemons across unrelated worktrees/sessions; `run_test` under `set -e` skips restarting the daemon if `test_screen` returns non-zero.
+- **Fix direction**: Verify `/proc/$pid/comm`/`exe`, scope signals to the repo's own daemon, and restart the daemon via an `EXIT`/`RETURN` trap in `run_test`.
+
+### S15-8 (`P2` / `bug`) — `scripts/pdf_document.py` lacks zero-size guards, allows negative `--page` indexing, writes non-atomically, and triggers `ocr.py` `execv` on import
+- **Location**: `scripts/pdf_document.py:23,33-36,90,111-126,157`
+- **Root cause / impact**: Importing `ocr.run_tesseract_pdf` triggers top-level `os.execv` when run outside venv; `normalized_rect`/`add_ocr_layer` divide by `0` on 0-dimension pages; `--page 0` indexes `document[-1]`; `searchable_pdf` overwrites `/proc/self/fd/...` directly rather than staging + `os.replace`.
+- **Fix direction**: Move `ocr.py` venv re-exec into `main()`, guard `page.rect` dimensions `> 0`, validate `1 <= args.page <= len(document)`, and stage `searchable_pdf` before `os.replace`.
+
+### S15-9 (`P2` / `bug`) — `scripts/search_model/documents.py` fails on lower `RLIMIT_CPU`; `remove_bg.py` / `depth_estimation.py` read unbounded stdin
+- **Location**: `scripts/search_model/documents.py:280-281`, `scripts/remove_bg.py:15-28,53-58,82`, `scripts/depth_estimation.py:14-27,48-53,69-73`
+- **Root cause / impact**: `setrlimit(RLIMIT_CPU, (20, 25))` throws `ValueError` outside `try:` if inherited hard limit `< 25`; `remove_bg.py` and `depth_estimation.py` do unbounded `stdin.buffer.read()`, re-exec before `--help`, and use unpinned HF model revisions.
+- **Fix direction**: Clamp `RLIMIT_CPU` against `getrlimit` hard limit, cap stdin reads in `remove_bg.py`/`depth_estimation.py`, and parse CLI args before venv re-exec.
+
+### S15-10 (`P2` / `anti-pattern`) — `ui_acceptance_capture.py` `validate_cli` (CCN=195) misses route exclusions; acceptance scripts mask primary crash diagnostics
+- **Location**: `scripts/ui_acceptance_capture.py:195,209,622,632,1743-1926`, `scripts/file_manager_acceptance.py:431,519-522`, `file_manager_desktop_acceptance.py:118-121`, `file_manager_bookmarks_desktop_acceptance.py:45-49`, ~60 `*_acceptance.py`
+- **Root cause / impact**: `validate_cli` misses `--fake-text-preview --fake-csv-preview` / `--fake-model3d` mutual exclusions; fake daemons lack client timeouts and leak `makefile` handles; 3 acceptance harnesses call unguarded `session.observe("failure-state", [])` before `report.update(status="failed")`, masking root crashes; ~60 scripts default `--binary` relative to CWD and duplicate C preload compilation.
+- **Fix direction**: Replace manual flag matrix with a mutually exclusive CLI route group, wrap failure-state capture in `try/except`, set daemon timeouts + `with makefile`, and resolve `--binary` from `REPO_ROOT`.
+
+### S15-11 (`P3` / `safety`) — Unbounded `urlretrieve` in `download_similarity_samples.py` and missing OOM/realloc guards in `llama_shim.c`
+- **Location**: `scripts/download_similarity_samples.py:35-48`, `scripts/search_model/llama_shim.c:268-272,350,423`
+- **Root cause / impact**: `urlretrieve` has no timeout/size cap/hash; `llama_shim.c` skips NULL checks on `calloc`/`malloc` (`:268,423`) and overwrites `tokens = realloc(tokens, ...)` (`:350`) leaking original memory on failure.
+- **Fix direction**: Use bounded streaming HTTP download with timeout, and add NULL checks + safe `realloc` temporary in `llama_shim.c`.
 
 ## Cross-Cutting Architectural Synthesis & Handoff Priority
 
-*(Pending...)*
+### Systemic Themes Across the Workspace
+
+1. **Subprocess Lifecycle & `CommandRequest` Bypass (`S0-1`, `S4-1`, `S7-3`, `S8-5`, `S8-6`, `S9-2`, `S9-6`, `S10-3`, `S11-3`)**:
+   - `little_clip_core::process::CommandRequest` handles `die_with_parent()` (`PR_SET_PDEATHSIG`), `.own_process_group()`, bounded output capture, inherited pinned descriptors, and cancel/timeout reaping. However, 15+ production subprocess call sites bypass it with raw `std::process::Command::new` (`rolling_capture.rs`, AI image/OCR/stem helpers in `clip-studios`, `conversion_decode_worker.rs`, `barcode_worker.rs`, `workbench/viewers.rs::open_map`, `external.rs`, `system/{worker,console,processes}`, plus zombie `xdg-open` / `zenity` spawns).
+   - **Consolidation target**: Route all tool/worker/helper invocations through `CommandRequest`, and introduce one tiny detached-GUI launcher (`Stdio::null()` + reaper waiter) for `xdg-open`/external editors so `<defunct>` zombies and `SIGKILL` orphans cannot accumulate.
+
+2. **Duplicated Plotting, Pan/Zoom & Background-Job Wrappers (`S2-8`, `S2-9`, `S5-10`, `S13-7`, `S13-8`, `S13-9`)**:
+   - The 11 engineering view modules in `clip-file-manager` duplicate 1D linear/log axes, `i128`-ns activity bar strips (`packets_view/activity.rs` vs `can_view/activity.rs`), cursor-anchored wheel zoom, and 7 near-identical `KeyedJob`/`RasterTask`/`Read` polling wrappers.
+   - Outside engineering views, `little-clip-core/src/geography/basemap.rs` (3,975 LOC) duplicates SHP/DBF indexes and GeoJSON/raster samplers; `ops/src/diff.rs` and `render/src/syntax.rs` duplicate `SYNTAX_SET`; `core/src/syntax.rs` (CCN=144) maintains 3 parallel language tables.
+
+3. **Zero / Empty / Non-Finite Numerical & Geometric Edge Cases (`S3-1`–`S3-7`, `S5-3`–`S5-9`, `S5-12`–`S5-16`, `S8-1`, `S8-8`, `S9-4`, `S12-1`, `S12-7`, `S13-1`–`S13-6`, `S14-4`–`S14-12`)**:
+   - Dozens of renderers and analyzers assumed non-empty traces, `sample_rate > 0`, `width >= 1`, `rect.height() >= 2 * pad`, or finite floats without `.max()`/`.is_finite()`/early-return guards. Several subtle bugs stemmed from calling `.clamp(min, max)` on `NaN` (which preserves `NaN`) or on inverted ranges (`min > max` panics). Many of the tiny bounds/clamp bugs were fixed inline; remaining math/solver fixes are noted by ID.
+
+4. **Parser OOM, Zip-Bomb, Injection & Path-Traversal Gaps on Untrusted Files (`S1-4`, `S2-1`, `S2-2`, `S2-3`, `S2-4`, `S2-6`, `S5-1`, `S5-2`, `S14-8`, `S15-3`)**:
+   - Most core binary parsers have strict budgets, but specific paths missed bounds: `midi::synthesize_tracks_to_wav` (`S2-1`), `decode_animated_bytes` (`S2-2`), `parse_gshhg_b` negative `i32` wrap (`S2-3`, **fixed inline**), Xournal++ / Model3D / `multisample::audition::external` path escapes (`S2-4`, `S14-8`), `lopdf::load_from` / outline recursion (`S2-6`), and `TextCase` Python interpolation + recipe header path traversal (`S5-1`, `S5-2`).
+
+5. **UI Repaint Spin Loops & Synchronous UI-Thread `stat()` / DSP (`S7-1`, `S7-2`, `S7-8`, `S8-7`, `S10-7`, `S12-3`, `S12-10`, `S13-5`)**:
+   - Unconditional `request_repaint()` calls during active workers, idle 120 ms workbench timers (`S7-1`, **fixed inline**), 10 Hz search polling on settled `"offline"`/`"partial"` roots (`S10-7`, **fixed inline**), Constellation full hover queue spin (`S12-10`), and heavy UI-thread STFT / HF resampling (`S8-7`) or 180k-vertex EDA mesh rebuilds (`S13-5`).
+
+6. **Single-Component Relative Paths Failing `pin_content_directory` (`S1-6`, `S7-7`, `S9-3`)**:
+   - `Path::new("file.ext").parent()` returns `Some("")`, not `None`, causing `pin_content_directory` to fail with `ENOENT`. Fixed inline in `file_source.rs`, `script_editor.rs`, `text_editor.rs`, and `conversion_decode_worker.rs`; audit any new `pin_content_directory` callers for `.filter(|p| !p.as_os_str().is_empty())`.
+
+---
+
+### Prioritized Handoff Roadmap (Remaining Open Work)
+
+#### P0 — Immediate Security, Crash & OOM Fixes
+1. **`S5-1` (`little-clip-ops/src/pipeline/executor.rs:300-348`)**: Remove `python3 -c` string interpolation of `target_case` in `NodeKind::TextCase`; run `TextCase`/`TextSlugify` in pure Rust.
+2. **`S2-1` (`little-clip-core/src/presentation/midi.rs:163-981`)**: Enforce duration/sample caps and checked `u32` RIFF sizes in `synthesize_tracks_to_wav`.
+3. **`S2-2` (`little-clip-core/src/animation.rs:164-201`)**: Apply `raster_preview_limits()` to `GifDecoder`/`WebPDecoder` and stream-resize animated frames instead of collecting full-res `Frame`s.
+4. *(Already fixed inline: `S2-3` `basemap.rs` OOB panic via `S2-FIX-1`; `S15-1` `ocr.py` `import io` via `S15-FIX-1`; `S0-FIX-1` `filter.rs` clippy compile error.)*
+
+#### P1 — Functional Correctness, Safety, Races & Invariant Violations
+1. **File Manager Drag, Transfer & Mutation (`S10-1`, `S10-2`, `S10-3`)**:
+   - `S10-1`: `.take()` `State::incoming` in `native_drag/wayland/protocol.rs::read_drop` so drops do not permanently wedge `WaylandDrag::busy()` / block window close.
+   - `S10-2`: Validate `edits::rename_file` post-rename destination via the held `&directory` handle instead of re-resolving full pathname.
+   - `S10-3`: Migrate `external.rs::Request::run` onto `CommandRequest` with `--`. *(Note: `S10-4` `Transfers::apply_all` reset fixed inline in `S10-FIX-1`.)*
+2. **Daemon / Clipboard Routing / IPC (`S4-1`, `S4-2`, `S4-3`, `S7-4`)**:
+   - `S4-3`: Claim `route_next_clipboard` immediately on Wayland `Incoming` selection before `incoming.read()` / decode so `clipctl copy` 350 ms timeout never misfires.
+   - `S4-1`: Move `rolling_capture.rs` onto `CommandRequest` (`die_with_parent`), add `Drop` reap + `stdout` poll timeout so `ReloadConfig` applies during silence.
+   - `S4-2`: Bind `little-clipd` socket inside a `0o700` UID-verified dir with `0o600` permissions; fix `/tmp` fallbacks.
+   - `S7-4`: Cache Wayland/Niri `Placement` in `OnceLock` so `CenterWindow` matches `window_builder`.
+3. **Studios Lifecycle, Child Safety & Audio (`S8-1`, `S8-2`, `S8-3`, `S8-4`, `S8-5`, `S9-2`)**:
+   - `S8-2`: Cancel OS close in `ImagePreviewState::render_ui` for `file_write_pending()` and prevent `Close (Esc)` from auto-closing on write failure.
+   - `S8-3`: Include embedded `stem_separation.stems` in `AudioPreviewState::file_write_pending()` and poll all write/handoff jobs regardless of active tab.
+   - `S8-4`: Pin parent via `create_content_directory` in `image_preview/save.rs`, call `write_in`, and fix Save As different-path UI prompt.
+   - `S8-5` & `S9-2`: Fix 64 KiB pipe deadlock, missing `die_with_parent`, unbounded stdout/stderr, PID-reuse kill race, and missing decode timeout across AI/decode/barcode workers.
+   - `S8-1`: Fix remaining empty/zero/NaN stem-mode loops in `render_waveform_canvas` and `export_image.rs`.
+4. **`clip-search` Store & Indexing (`S6-2`, `S1-3`)**:
+   - `S6-2`: Route `verify_index_file` errors in `service/indexing.rs` to `file_failure` rather than aborting the whole root & dropping the model. *(Note: `S6-1` `Store::apply_restore` lexical cache clear fixed inline in `S6-FIX-1`; also investigate pre-existing `abandoned_staging_is_pruned_only_after_ownership_and_never_follows_links` failure in `store/restore.rs:1165`.)*
+   - `S1-3`: Release `CacheBudget::usage` mutex before `sweep()`, and move budget sweeps off `thumbnail_cache::path` read lookups.
+5. **Untrusted Content & Path Confinement (`S1-2`, `S1-4`, `S2-4`, `S2-5`, `S5-2`, `S14-1`)**:
+   - `S2-4` / `S5-2`: Confine Xournal++ companion paths, Model3D URIs/libs, and `sync_recipe_script_headers_in_dir` `script_file` names.
+   - `S14-1`: Add `PreviewContext` & symlink guards to `SimilarityCanvas` (`gallery/similarity`).
+   - `S1-4`: Replace uncapped `read_content` in `ClipItem` image/animation loaders with `read_content_bounded`.
+   - `S1-2`, `S2-5`, `S3-2`, `S5-3`, `S5-4`, `S5-6`: Harden HEIF stride/dims, `compute_spectral_colors` / `SampledWave` / `digital_decode` / `hf_audio` / `image_diff` / `hpgl` bounds & zero `sample_rate`.
+6. **System Inspection, Downloader, EDA & GPU (`S11-1`–`S11-3`, `S12-3`, `S12-5`, `S12-10`, `S13-3`, `S13-5`, `S14-2`)**:
+   - `S11-1`–`S11-3`: Tighten `attributes.rs` `CPU_ROOT`/`CACHE`/`cpu/mod.rs` identity rules; thread cancel tokens through `Association::verify`; enforce `rlimit`/`env_clear` and `try_wait` retire-on-error in `system/worker.rs`.
+   - `S12-3` / `S13-3` / `S13-5`: Bound `HeightAtlas::bind` probe loop and repaint flag; filter `NaN` in `Smith::trace` & `can_view::ValueScale`; fix EDA `detail_region` HiDPI zoom cap & cache `eda/retained.rs` meshes across frames.
+   - `S12-5` / `S12-10` / `S14-2`: Enforce `--proto =https --proto-redir =https` in `geography_downloader`; stop `render_sample_hud` 100% spin loop; reuse `SiglipTextEmbedder` and track failed SigLIP revisions cleanly.
+7. **Tooling & Scripts (`S15-2`–`S15-7`)**:
+   - Fix `launch.sh` `timelens`/`video-strip` path & `CARGO_TARGET_DIR`, `/proc/$pid/comm` checks in `stop_daemon`/`is_running`, and `run_test` trap; lock `--models` & verify checksums in `inpaint_lama.py` / `search_model/setup.py`; add Cargo pruning lock between `build_workspace.py` and `launch.sh sweep`.
+
+#### P2 & P3 — Architectural Hygiene, Performance & Cleanup
+- Consolidate duplicated plotting/navigation/job wrappers (`S13-7`, `S13-8`, `S13-9`), split god-files (`geography/basemap.rs` `S2-8`, `geography.rs` `S12-8`, `render_ui`/`render_waveform_canvas` `S8-10`, `syntax.rs` `S2-9`), fix `S5-7` `compute_diff` image shortcut, `S6-3`/`S6-4` watch-limit rescan storms & delta `Absent` subprocess storms, `S7-5`/`S7-6`/`S7-7` workbench canvas focus/clipping/saves, `S10-5` X11 drop gating during studio view, `S14-3`–`S14-13` strip/gallery/MIDI polish, and resolve `cargo clippy --workspace --all-targets -- -D warnings` warnings noted in Section 0.

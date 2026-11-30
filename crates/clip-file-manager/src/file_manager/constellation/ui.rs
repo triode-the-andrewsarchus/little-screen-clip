@@ -173,12 +173,16 @@ impl ConstellationState {
         if ui.is_enabled() {
             self.handle_explore_escape(ui.ctx());
         }
-        self.handle_shelf_keyboard_shortcuts(ui.ctx());
+        if ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx()) {
+            self.handle_shelf_keyboard_shortcuts(ui.ctx());
+        }
         let text_focused = ui
             .ctx()
             .memory(|memory| memory.focused())
             .is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
-        if !text_focused
+        if ui.is_enabled()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && !text_focused
             && !self.focus_search
             && !self.browser_open
             && !self.pad_keys.contains(&'n')

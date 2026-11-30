@@ -885,7 +885,9 @@ impl FileManager {
             self.similarity_canvas.search_from_photo(&path);
         }
 
-        self.external_file = actions.external;
+        if let Some(path) = actions.external {
+            self.external_file = Some(path);
+        }
         if let Some(path) = actions.reveal {
             self.reveal_search_result(path, false);
         }

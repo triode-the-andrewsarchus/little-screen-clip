@@ -103,7 +103,8 @@ impl Viewer {
                 let span = time_span(&wave.overview().channels);
                 span.end - span.start
             })
-            .fold(0.0_f64, f64::max);
+            .fold(0.0_f64, f64::max)
+            .max(1e-12);
         let keys = diff_keys(&sources[0].facts, &sources[1].facts, false);
         let tags = tag_memory::View::compare([sources[0].memory(), sources[1].memory()]);
         let mode = match (sources[0].eda, sources[1].eda) {

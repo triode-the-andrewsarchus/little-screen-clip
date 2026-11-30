@@ -154,6 +154,8 @@ def main():
         searchable_pdf(args.source, args.output, args.language)
     else:
         with pdf.open(args.source) as document:
+            if args.page < 1 or args.page > len(document):
+                parser.error(f"--page must be between 1 and {len(document)}")
             page = document[args.page - 1]
             if args.operation == "layout":
                 args.output.write_text(json.dumps(page_layout(page), ensure_ascii=False), encoding="utf-8")

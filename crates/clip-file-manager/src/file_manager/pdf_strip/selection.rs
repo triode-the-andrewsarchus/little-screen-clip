@@ -160,7 +160,8 @@ impl Selection {
         let id = response.id.with("page_range_draft");
         let draft = response.interact_pointer_pos().and_then(|point| {
             let gap = layout.gap(point);
-            let page = layout.page_at((point.x - response.rect.left()) / response.rect.width());
+            let page =
+                layout.page_at((point.x - response.rect.left()) / response.rect.width().max(1.0));
             if response.secondary_clicked() || (response.clicked() && !modified && gap.is_some()) {
                 Some((page, gap.or_else(|| page.map(|page| (page, page)))?))
             } else {

@@ -56,6 +56,12 @@ impl Display<'_> {
         linked: bool,
     ) -> Range<f64> {
         let spectrum = &survey.spectrum;
+        if spectrum.peak_amplitude.is_empty()
+            || !spectrum.bin_hz.is_finite()
+            || spectrum.bin_hz <= 0.0
+        {
+            return 0.0..0.0;
+        }
         let last = spectrum.peak_amplitude.len().saturating_sub(1);
         let domain = 0.0..last as f64 * spectrum.bin_hz;
         let mut span = self.span.clone().map_or_else(
@@ -84,6 +90,12 @@ impl Display<'_> {
         unit: &str,
     ) -> Option<usize> {
         let spectrum = &survey.spectrum;
+        if spectrum.peak_amplitude.is_empty()
+            || !spectrum.bin_hz.is_finite()
+            || spectrum.bin_hz <= 0.0
+        {
+            return None;
+        }
         let last = spectrum.peak_amplitude.len().saturating_sub(1);
         let hz = |bin| bin as f64 * spectrum.bin_hz;
         let bin = |frequency: f64| {

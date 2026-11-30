@@ -2,7 +2,8 @@
 # Build the independent GPL-2.0-or-later FFmpeg helper as a separate process.
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-helper_root="$repo_root/target/tools/video-strip"
+target_root="${CARGO_TARGET_DIR:-$repo_root/target}"
+helper_root="$target_root/tools/video-strip"
 source_root="$repo_root/scripts/video_strip"
 source_path="$source_root/main.c"
 if ! pkg-config --exists libavformat libavcodec libavutil libswscale; then

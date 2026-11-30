@@ -2461,7 +2461,9 @@ pub fn parse_gshhg_b(bytes: &[u8], max_polygons: usize) -> Vec<WaterPolygon> {
     let mut pos = 0usize;
     while pos + 44 <= bytes.len() && out.len() < max_polygons {
         let _id = i32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap());
-        let Ok(n) = usize::try_from(i32::from_be_bytes(bytes[pos + 4..pos + 8].try_into().unwrap())) else {
+        let Ok(n) = usize::try_from(i32::from_be_bytes(
+            bytes[pos + 4..pos + 8].try_into().unwrap(),
+        )) else {
             break;
         };
         let flag = i32::from_be_bytes(bytes[pos + 8..pos + 12].try_into().unwrap()) as u32;

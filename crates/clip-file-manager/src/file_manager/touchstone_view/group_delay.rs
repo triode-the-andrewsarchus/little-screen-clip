@@ -245,16 +245,18 @@ impl Curves {
                 y,
                 Stroke::new(0.7, ink.gamma_multiply(0.26)),
             );
-            painter.text(
-                pos2(
-                    rect.left() - 4.0,
-                    y.clamp(rect.top() + 5.0, rect.bottom() - 5.0),
-                ),
-                Align2::RIGHT_CENTER,
-                display_value(seconds, "s"),
-                FontId::monospace(10.0),
-                ink,
-            );
+            if rect.height() >= 10.0 {
+                painter.text(
+                    pos2(
+                        rect.left() - 4.0,
+                        y.clamp(rect.top() + 5.0, rect.bottom() - 5.0),
+                    ),
+                    Align2::RIGHT_CENTER,
+                    display_value(seconds, "s"),
+                    FontId::monospace(10.0),
+                    ink,
+                );
+            }
         }
         let clip = painter.with_clip_rect(rect);
         for (points, color) in [(measured, colors.accent), (gated, GATE_COLOR)] {

@@ -152,7 +152,10 @@ def build(folder, prebuilt):
     # a unique child path, so an old dying compiler cannot write into a new one.
     staging = folder / ".runtime-staging"
     if os.path.lexists(staging):
-        shutil.rmtree(staging)
+        if staging.is_symlink():
+            staging.unlink()
+        else:
+            shutil.rmtree(staging)
     interrupted = any(os.path.lexists(folder / name) for name in (".runtime-incomplete", "lib.previous"))
     backends = build_backends(prebuilt)
     stamp = hashlib.sha256((HERE / "llama_shim.c").read_bytes() + (HERE / "llama-no-logits.patch").read_bytes()).hexdigest()
@@ -161,7 +164,10 @@ def build(folder, prebuilt):
             "backends": backends, "prebuilt": str(prebuilt.resolve()) if prebuilt else None,
             "answer_shim_sha256": digest(HERE / "answer_shim.c")}
     if not interrupted and manifest.is_file() and all((folder / "lib" / name).is_file() for name in ("libclip-search.so", "libclip-answer.so")):
-        installed = json.loads(manifest.read_text())
+        try:
+            installed = json.loads(manifest.read_text())
+        except (OSError, json.JSONDecodeError):
+            installed = {}
         if all(installed.get(key) == value for key, value in data.items()):
             return
     emit("build", revision=LLAMA_REVISION, backends=backends)

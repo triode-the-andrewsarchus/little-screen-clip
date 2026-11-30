@@ -355,7 +355,10 @@ pub(in crate::file_manager) fn show_list(
         ui.ctx().request_repaint_after(Duration::from_millis(16));
     }
     let hovered = super::ui::preview_hovered(ui, body);
-    if let Some((texture, layout)) = selected {
+    if let Some((texture, layout)) = selected
+        && layout.width > 0.0
+        && layout.height > 0.0
+    {
         let natural = vec2(layout.width as f32, layout.height as f32);
         let scaled = natural * (body.height() / natural.y).min(1.0);
         let visible_w = scaled.x.min(body.width());
