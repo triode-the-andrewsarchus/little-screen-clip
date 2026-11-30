@@ -786,6 +786,24 @@ mod tests {
     use little_clip_core::rolling_audio::RollingAudioBuffer;
 
     #[test]
+    fn rolling_audio_ticks_only_schedule_a_bounded_repaint_while_playing() {
+        let ctx = egui::Context::default();
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observer = requests.clone();
+        ctx.set_repaint_observer(move |request| observer.lock().unwrap().push(request.delay));
+        let mut strip = empty_test_strip();
+        strip.tick(&ctx);
+        assert!(requests.lock().unwrap().is_empty());
+        strip.is_playing = true;
+        strip.tick(&ctx);
+        assert_eq!(*requests.lock().unwrap(), [Duration::from_millis(33)]);
+        requests.lock().unwrap().clear();
+        strip.stop();
+        strip.tick(&ctx);
+        assert!(requests.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn header_glyphs_are_fully_visible_in_bottom_panel() {
         for appearance in [
             little_clip_core::config::WorkbenchAppearance::Dark,
