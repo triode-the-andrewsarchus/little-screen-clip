@@ -1,4 +1,26 @@
 use super::*;
+
+pub(super) fn painted_path_lengths(mut paint: impl FnMut(&egui::Painter)) -> Vec<usize> {
+    let ctx = egui::Context::default();
+    let output = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+        paint(&ctx.layer_painter(egui::LayerId::background()));
+    });
+    output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Path(path) => {
+                assert!(
+                    path.points
+                        .iter()
+                        .all(|point| point.x.is_finite() && point.y.is_finite())
+                );
+                Some(path.points.len())
+            }
+            _ => None,
+        })
+        .collect()
+}
 use std::ffi::OsString;
 use std::os::unix::{
     ffi::OsStringExt,

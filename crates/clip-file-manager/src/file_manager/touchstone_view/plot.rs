@@ -509,9 +509,17 @@ impl Smith {
         }
     }
 
-    pub fn screen(&self, value: Complex64) -> Pos2 {
+    fn project(&self, value: Complex64) -> Pos2 {
         let coordinate = |value: f64| value.clamp(-100.0, 100.0) as f32;
         self.center + vec2(coordinate(value.re), -coordinate(value.im)) * self.radius
+    }
+
+    pub fn screen(&self, value: Complex64) -> Option<Pos2> {
+        if !value.re.is_finite() || !value.im.is_finite() {
+            return None;
+        }
+        let point = self.project(value);
+        (point.x.is_finite() && point.y.is_finite()).then_some(point)
     }
 
     pub fn nearest(
@@ -520,7 +528,7 @@ impl Smith {
         points: impl Iterator<Item = TracePoint>,
     ) -> Option<TracePoint> {
         points
-            .map(|point| (self.screen(point.value).distance_sq(pointer), point))
+            .filter_map(|point| Some((self.screen(point.value)?.distance_sq(pointer), point)))
             .filter(|(d, _)| *d < 18.0_f32.powi(2))
             .min_by(|(left, _), (right, _)| left.total_cmp(right))
             .map(|(_, point)| point)
@@ -540,7 +548,7 @@ impl Smith {
         for &factor in values {
             let center = Complex64::new(factor / (1.0 + factor), 0.0);
             painter.circle_stroke(
-                self.screen(center),
+                self.project(center),
                 self.radius / (1.0 + factor as f32),
                 grid,
             );
@@ -561,7 +569,7 @@ impl Smith {
                 .map(|step| {
                     let r = f64::from(step) / f64::from(resolution - step);
                     let z = Complex64::new(r, reactance);
-                    self.screen((z - 1.0) / (z + 1.0))
+                    self.project((z - 1.0) / (z + 1.0))
                 })
                 .collect();
             let origin = arc[0];
@@ -576,7 +584,7 @@ impl Smith {
             } else {
                 None
             };
-            arc.push(self.screen(Complex64::new(1.0, 0.0)));
+            arc.push(self.project(Complex64::new(1.0, 0.0)));
             painter.add(Shape::line(arc, stroke));
             if let Some(point) = label
                 && (self.zoom > 1.0 || reactance.abs() == 1.0)
@@ -618,7 +626,7 @@ impl Smith {
         let rect = painter.clip_rect();
         let mut last_x = f32::NEG_INFINITY;
         for resistance in std::iter::once(0.0).chain(self.grid_values().iter().copied()) {
-            let point = self.screen(Complex64::new((resistance - 1.0) / (resistance + 1.0), 0.0));
+            let point = self.project(Complex64::new((resistance - 1.0) / (resistance + 1.0), 0.0));
             if point.x - last_x < 25.0 || !(rect.left()..=rect.right()).contains(&point.x) {
                 continue;
             }
@@ -637,8 +645,15 @@ impl Smith {
     }
 
     pub fn trace(&self, painter: &Painter, data: &[TracePoint], color: Color32) {
-        let points = data.iter().map(|point| self.screen(point.value)).collect();
-        draw_line(painter, points, color);
+        let mut segment = Vec::with_capacity(data.len());
+        for point in data {
+            if let Some(position) = self.screen(point.value) {
+                segment.push(position);
+            } else {
+                draw_line(painter, std::mem::take(&mut segment), color);
+            }
+        }
+        draw_line(painter, segment, color);
     }
 
     pub fn mark(&self, painter: &Painter, value: Complex64, label: &str, color: Color32) {
@@ -654,7 +669,9 @@ impl Smith {
         exact: bool,
         left: bool,
     ) {
-        let point = self.screen(value);
+        let Some(point) = self.screen(value) else {
+            return;
+        };
         if exact {
             painter.circle_filled(point, if left { 5.0 } else { 3.2 }, color);
         } else {
@@ -679,6 +696,27 @@ impl Smith {
 mod tests {
     use super::*;
     use little_clip_core::engineering::touchstone::comparison::sample;
+
+    #[test]
+    fn smith_trace_splits_at_nonfinite_complex_coordinates() {
+        let data = [0.1, 0.2, f64::NAN, 0.3, 0.4, f64::INFINITY]
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| TracePoint {
+                index: index as u64,
+                frequency_hz: 100.0 + index as f64,
+                value: Complex64::new(value, 0.0),
+            })
+            .collect::<Vec<_>>();
+        let lengths = crate::file_manager::tests::painted_path_lengths(|painter| {
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 200.0));
+            let chart = Smith::fit(rect);
+            assert!(chart.screen(data[2].value).is_none());
+            assert!(chart.screen(data[5].value).is_none());
+            chart.trace(painter, &data, Color32::WHITE);
+        });
+        assert_eq!(lengths, [2, 2]);
+    }
 
     #[test]
     fn off_grid_marker_uses_the_drawn_decibel_scale_and_wraps_phase() {

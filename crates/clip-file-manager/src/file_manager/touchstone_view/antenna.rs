@@ -109,6 +109,9 @@ pub(super) fn smith_probe(
     reference: Option<f64>,
     color: Color32,
 ) {
+    let Some(position) = chart.screen(point.value) else {
+        return;
+    };
     let units = if reference.is_some() { "Ω" } else { "Z/Z₀" };
     let z = impedance(point.value, reference.unwrap_or(1.0)).map_or_else(
         || "Z —".to_owned(),
@@ -116,7 +119,7 @@ pub(super) fn smith_probe(
     );
     crate::file_manager::scope_view::hover::paint_point_readout(
         painter,
-        chart.screen(point.value),
+        position,
         format!("{} · {z}", display_value(point.frequency_hz, "Hz")),
         color,
     );
@@ -237,20 +240,15 @@ fn smith_chart(
         );
     }
     let pointer = hit.hover_pos().filter(|pointer| rect.contains(*pointer))?;
-    let (picked, sweep) = sweeps
+    let (picked, sweep, _) = sweeps
         .iter()
         .filter_map(|sweep| {
             let points = plot::visible(sweep.points, band, false);
-            chart
-                .nearest(pointer, points.iter().copied())
-                .map(|point| (point, sweep))
+            let point = chart.nearest(pointer, points.iter().copied())?;
+            let distance = chart.screen(point.value)?.distance_sq(pointer);
+            Some((point, sweep, distance))
         })
-        .min_by(|(a, _), (b, _)| {
-            chart
-                .screen(a.value)
-                .distance_sq(pointer)
-                .total_cmp(&chart.screen(b.value).distance_sq(pointer))
-        })?;
+        .min_by(|(_, _, a), (_, _, b)| a.total_cmp(b))?;
     smith_probe(&painter, &chart, picked, Some(sweep.reference), sweep.color);
     (hit.clicked_by(PointerButton::Primary) && !hit.double_clicked_by(PointerButton::Primary))
         .then_some(picked)
