@@ -68,11 +68,15 @@ impl Input {
                             }
                         },
                     );
-                    if let Ok(mut status) = report.lock() {
-                        *status = result.as_ref().err().cloned();
-                    }
-                    if result != Ok(false) {
+                    let status_changed = report.lock().is_ok_and(|mut status| {
+                        let changed = *status != result.error;
+                        *status = result.error;
+                        changed
+                    });
+                    if result.removed {
                         lost.store(true, Ordering::Release);
+                    }
+                    if result.removed || status_changed {
                         ctx.request_repaint();
                     }
                     if !matches!(
