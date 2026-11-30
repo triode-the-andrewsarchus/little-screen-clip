@@ -1333,19 +1333,37 @@ fn accepted_midi_export_survives_repeat_copy_stop_and_viewer_drop() {
     );
     let ctx = egui::Context::default();
     let palette = AppPalette::default();
-    let mut close = true;
-    let output = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
-        ctx.root_ui(|ui| {
-            egui::CentralPanel::default().show(ui, |ui| state.render_ui(ui, &palette, &mut close))
+    let escape = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for (mut close, events) in [(true, vec![]), (false, vec![escape])] {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 620.0))),
+            events,
+            ..Default::default()
+        };
+        let output = clip_ui::test_support::run_frame(&ctx, input, |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default()
+                    .show(ui, |ui| state.render_ui(ui, &palette, &mut close))
+            });
         });
-    });
-    assert!(!close);
-    assert!(
-        output.viewport_output[&egui::ViewportId::ROOT]
-            .commands
-            .iter()
-            .any(|cmd| matches!(cmd, egui::ViewportCommand::CancelClose))
-    );
+        assert!(!close);
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, egui::ViewportCommand::CancelClose))
+        );
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == "Accepted export"
+        )));
+    }
     drop(state);
     release.send(()).unwrap();
     completed.recv_timeout(Duration::from_secs(5)).unwrap();

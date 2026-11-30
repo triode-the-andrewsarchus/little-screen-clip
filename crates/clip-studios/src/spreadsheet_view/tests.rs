@@ -420,7 +420,7 @@ fn escape_clears_spreadsheet_search_before_closing_viewer() {
     };
     let mut close = false;
 
-    let _ = clip_ui::test_support::run_frame(
+    let output = clip_ui::test_support::run_frame(
         &ctx,
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -443,6 +443,10 @@ fn escape_clears_spreadsheet_search_before_closing_viewer() {
         !close,
         "the first Escape clears the filter and keeps the viewer open"
     );
+    assert!(output.shapes.iter().any(|shape| matches!(
+        &shape.shape,
+        egui::Shape::Text(text) if text.galley.text() == "Escape filter fixture"
+    )));
 
     let _ = clip_ui::test_support::run_frame(
         &ctx,
