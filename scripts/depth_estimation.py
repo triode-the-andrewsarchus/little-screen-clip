@@ -6,31 +6,16 @@ Extracts high-resolution depth maps from images using Depth-Anything / MiDaS via
 Writes a grayscale PNG. Run python3 depth_estimation.py --help for options.
 """
 
+import argparse
+import io
 import os
 import sys
 import time
 
-# Auto-reexec inside little-screen-clip venv if transformers is not in current environment
-try:
-    import transformers  # noqa: F401
-    import torch  # noqa: F401
-except ImportError:
-    user_venv = os.path.expanduser("~/.local/share/little-screen-clip/nobg-venv/bin/python")
-    if os.path.exists(user_venv) and sys.executable != user_venv:
-        os.execv(user_venv, [user_venv] + sys.argv)
-    else:
-        sys.stderr.write(
-            "ERROR: 'transformers' / 'torch' package not found.\n"
-            "Install it via:\n"
-            "  uv pip install --python ~/.local/share/little-screen-clip/nobg-venv/bin/python transformers\n"
-        )
-        sys.exit(1)
+from image_worker_input import load_image, pinned_revision, use_worker_environment
 
-import argparse
-import io
-import torch
-from PIL import Image, ImageOps
-from transformers import pipeline
+MODEL = "depth-anything/Depth-Anything-V2-Small-hf"
+MODEL_REVISION = "5426e4f0f36572d16453bbda7a8389317b1bef99"
 
 
 def main():
@@ -38,24 +23,18 @@ def main():
     parser.add_argument("input", help="Path to input image, or '-' for stdin")
     parser.add_argument("output", help="Path to output image, or '-' for stdout")
     parser.add_argument("--invert", action="store_true", help="Invert depth values (near becomes dark, far becomes light)")
-    parser.add_argument("--model", default="depth-anything/Depth-Anything-V2-Small-hf", help="Hugging Face depth model")
+    parser.add_argument("--model", default=MODEL, help="Hugging Face depth model")
 
+    parser.add_argument("--revision", help="Hugging Face revision for the selected model")
     args = parser.parse_args()
+    use_worker_environment("transformers", "torch", "PIL")
 
     t_start = time.perf_counter()
 
-    # 1. Read input image
-    if args.input == "-":
-        img_bytes = sys.stdin.buffer.read()
-        if not img_bytes:
-            sys.stderr.write("ERROR: No input image data received on stdin.\n")
-            sys.exit(1)
-        image = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-    else:
-        if not os.path.exists(args.input):
-            sys.stderr.write(f"ERROR: Input file not found: {args.input}\n")
-            sys.exit(1)
-        image = Image.open(args.input).convert("RGB")
+    image = load_image(args.input)
+    import torch
+    from PIL import Image, ImageOps
+    from transformers import pipeline
 
     orig_w, orig_h = image.size
 
@@ -66,9 +45,11 @@ def main():
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
     t_load_start = time.perf_counter()
+    revision = pinned_revision(args.model, args.revision or (MODEL_REVISION if args.model == MODEL else None))
     pipe = pipeline(
         task="depth-estimation",
         model=args.model,
+        revision=revision,
         device=device,
     )
     t_load = time.perf_counter() - t_load_start
