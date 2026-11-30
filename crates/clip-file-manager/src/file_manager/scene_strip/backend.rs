@@ -1,5 +1,5 @@
 use super::super::filesystem;
-use crate::file_source::FileSource;
+use crate::file_source::{FileSource, ReadCheck};
 use image::RgbaImage;
 use little_clip_core::{palette::AppPalette, presentation::model3d::Model3d};
 use little_clip_scene::{OrbitCamera, SplatRenderer, SplatScene};
@@ -58,7 +58,7 @@ pub(super) fn load(
     let source = FileSource::capture(path)?;
     filesystem::check_revision(path, revision)?;
     cancelled(token)?;
-    let (mut renderer, metadata) = load_renderer(path, palette, token)?;
+    let (mut renderer, metadata) = load_renderer(path, &source, palette, token)?;
     cancelled(token)?;
     let frame = render(&mut renderer, camera, size, token)?;
     source.check()?;
@@ -72,6 +72,7 @@ pub(super) fn load(
 
 fn load_renderer(
     path: &Path,
+    source: &FileSource,
     palette: &AppPalette,
     token: &AtomicBool,
 ) -> Result<(Renderer, Metadata), String> {
@@ -94,23 +95,17 @@ fn load_renderer(
             Err(error) => return Err(error.to_string()),
         }
     }
-    load_mesh(path, palette, token)
+    load_mesh(path, source, palette, token)
 }
 
 fn load_mesh(
     path: &Path,
+    source: &FileSource,
     palette: &AppPalette,
     token: &AtomicBool,
 ) -> Result<(Renderer, Metadata), String> {
-    little_clip_core::kernel_interface::require_content(path).map_err(|error| error.to_string())?;
-    if std::fs::metadata(path)
-        .map_err(|error| error.to_string())?
-        .len()
-        > 256 * 1024 * 1024
-    {
-        return Err("Mesh exceeds the 256 MiB preview import limit; open in Model Studio.".into());
-    }
-    let mesh = Model3d::load_cached(path)?;
+    let (input, _) = ReadCheck::default().open(path, Some(source), token)?;
+    let mesh = Model3d::load_cached_input(path, input, 256 * 1024 * 1024)?;
     cancelled(token)?;
     let step = mesh.triangles.len().div_ceil(MESH_TRIANGLES).max(1);
     let preview = Model3d {

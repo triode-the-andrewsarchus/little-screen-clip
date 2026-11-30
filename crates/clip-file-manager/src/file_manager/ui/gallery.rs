@@ -59,7 +59,7 @@ impl FileManager {
         self.photo_globe.suspend();
         self.similarity_canvas.retire();
         self.video_previews.clear();
-        self.previews.retain(&Default::default());
+        self.previews.retire();
         self.gallery_previews.retain(&Default::default());
         self.music_previews.retain(&Default::default());
     }

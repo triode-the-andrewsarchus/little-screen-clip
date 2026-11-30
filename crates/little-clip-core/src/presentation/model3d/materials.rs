@@ -135,14 +135,19 @@ pub(super) fn obj_library(line: &str) -> Result<Option<&Path>, String> {
         .map_err(|error| error.to_string())
 }
 
-pub(super) fn obj_libraries(path: &Path) -> Result<Vec<PathBuf>, String> {
+pub(super) fn obj_libraries(
+    file: &mut std::fs::File,
+    limit: usize,
+) -> Result<Vec<PathBuf>, String> {
+    use std::io::Seek;
+
     const MAX_LINE: u64 = 1024 * 1024;
-    let file =
-        crate::kernel_interface::open_content(path, true).map_err(|error| error.to_string())?;
-    if file.metadata().map_err(|error| error.to_string())?.len() > MAX_SOURCE as u64 {
+    let limit = limit.min(MAX_SOURCE);
+    file.rewind().map_err(|error| error.to_string())?;
+    if file.metadata().map_err(|error| error.to_string())?.len() > limit as u64 {
         return Err("OBJ exceeds the material discovery read limit".into());
     }
-    let mut input = BufReader::new(file.take(MAX_SOURCE as u64 + 1));
+    let mut input = BufReader::new(file.take(limit as u64 + 1));
     let mut paths = Vec::new();
     let mut line = String::new();
     let mut consumed = 0;
@@ -157,7 +162,7 @@ pub(super) fn obj_libraries(path: &Path) -> Result<Vec<PathBuf>, String> {
             return Ok(paths);
         }
         consumed += size;
-        if consumed > MAX_SOURCE || size as u64 > MAX_LINE {
+        if consumed > limit || size as u64 > MAX_LINE {
             return Err("OBJ exceeds the material discovery read limit".into());
         }
         let Some(relative) = obj_library(&line)? else {

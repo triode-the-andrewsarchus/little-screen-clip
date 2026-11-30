@@ -128,7 +128,10 @@ impl Locations {
             }
         }
 
-        while self.pending.len() < BATCHES_IN_FLIGHT && self.scheduled < self.candidates.len() {
+        for _ in self.pending.len()..BATCHES_IN_FLIGHT {
+            if self.scheduled == self.candidates.len() {
+                break;
+            }
             let end = (self.scheduled + BATCH_SIZE).min(self.candidates.len());
             let batch: Vec<_> = self.candidates[self.scheduled..end]
                 .iter()
@@ -138,6 +141,14 @@ impl Locations {
                     (index, entry.path.clone(), entry.revision)
                 })
                 .collect();
+            if batch.is_empty() {
+                if !self.pending.is_empty() {
+                    break;
+                }
+                self.scanned = end;
+                self.scheduled = end;
+                continue;
+            }
             let context = self.context.clone();
             self.pending.push_back(Task::start_unbounded(
                 jobs::metadata_jobs(),
@@ -162,5 +173,44 @@ impl Locations {
         if self.scanning() {
             ctx.request_repaint_after(Duration::from_millis(32));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fully_retained_batches_complete_without_launching_empty_jobs() {
+        let temp = tempfile::tempdir().unwrap();
+        for index in 0..=BATCH_SIZE {
+            std::fs::write(temp.path().join(format!("{index}.jpg")), []).unwrap();
+        }
+        let directory = crate::file_manager::filesystem::read_directory(
+            temp.path(),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        let indices: Vec<_> = (0..directory.entries.len()).collect();
+        let mut locations = Locations::default();
+        assert!(locations.sync(&directory, &indices, &PreviewContext::default()));
+        locations.photos = indices
+            .into_iter()
+            .map(|index| {
+                (
+                    index,
+                    LocatedPhoto {
+                        index,
+                        coordinates: [0.0, 0.0],
+                        orientation: 1,
+                    },
+                )
+            })
+            .collect();
+        locations.poll(&egui::Context::default(), &directory);
+        assert!(locations.pending.is_empty());
+        assert!(!locations.scanning());
+        locations.suspend();
+        assert_eq!(locations.scheduled, BATCH_SIZE + 1);
     }
 }

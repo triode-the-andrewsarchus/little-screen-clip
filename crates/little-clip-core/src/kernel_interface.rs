@@ -383,9 +383,13 @@ pub fn read_content(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 pub fn read_content_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
-    let file = open_content(path, true)?;
+    read_bounded(open_content(path, true)?, limit)
+}
+
+pub(crate) fn read_bounded(input: impl Read, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    file.take((limit as u64).saturating_add(1))
+    input
+        .take((limit as u64).saturating_add(1))
         .read_to_end(&mut bytes)?;
     if bytes.len() > limit {
         return Err(io::Error::other("Content source exceeds its read limit"));
