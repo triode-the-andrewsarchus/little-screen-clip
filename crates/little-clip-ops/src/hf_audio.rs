@@ -9,6 +9,9 @@ use rayon::prelude::*;
 use realfft::RealFftPlanner;
 use std::f32::consts::PI;
 
+const MAX_SPECTROGRAM_PIXELS: usize = 8 * 1024 * 1024;
+const MAX_STRETCHED_SAMPLES: usize = 64 * 1024 * 1024;
+
 /// Configuration settings for rendering an ultrasonic spectrogram.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HfSpectrogramConfig {
@@ -62,13 +65,14 @@ pub fn render_hf_viewport_spectrogram(
     num_cols: usize,
     config: HfSpectrogramConfig,
 ) -> (usize, usize, Vec<u8>) {
-    let fft_size = match config.fft_size {
-        256 | 512 | 1024 | 2048 | 4096 => config.fft_size,
-        other if other > 0 && other.is_power_of_two() => other,
-        _ => 1024,
+    let fft_size = if (16..=16_384).contains(&config.fft_size) && config.fft_size.is_power_of_two()
+    {
+        config.fft_size
+    } else {
+        HfSpectrogramConfig::default().fft_size
     };
     let num_freq_bins = fft_size / 2;
-    let cols = num_cols.max(1);
+    let cols = num_cols.clamp(1, MAX_SPECTROGRAM_PIXELS / num_freq_bins);
 
     if samples.is_empty() || sample_rate == 0 {
         return (cols, num_freq_bins, vec![0u8; cols * num_freq_bins * 4]);
@@ -82,9 +86,10 @@ pub fn render_hf_viewport_spectrogram(
         .collect();
 
     let total_frames = samples.len();
-    let start_frame = (start_sec.max(0.0) * sample_rate as f32) as isize;
+    let start_sec = start_sec.max(0.0);
+    let start_frame = (start_sec * sample_rate as f32) as isize;
     let end_frame = ((start_sec + duration_sec.max(0.001)) * sample_rate as f32) as isize;
-    let view_frames = (end_frame - start_frame).max(1) as f64;
+    let view_frames = end_frame.saturating_sub(start_frame).max(1) as f64;
 
     let col_data: Vec<Vec<u8>> = (0..cols)
         .into_par_iter()
@@ -92,9 +97,10 @@ pub fn render_hf_viewport_spectrogram(
             let mut in_data = r2c.make_input_vec();
             let mut out_data = r2c.make_output_vec();
 
-            let center_frame = start_frame + (c as f64 / cols as f64 * view_frames) as isize;
+            let center_frame =
+                start_frame.saturating_add((c as f64 / cols as f64 * view_frames) as isize);
             for k in 0..fft_size {
-                let f_idx = center_frame - (fft_size as isize / 2) + k as isize;
+                let f_idx = center_frame.saturating_add(k as isize - fft_size as isize / 2);
                 if f_idx >= 0 && (f_idx as usize) < total_frames {
                     in_data[k] = samples[f_idx as usize] * hann[k];
                 } else {
@@ -203,13 +209,17 @@ pub fn pitch_shift_realtime(samples: &[f32], ratio: f64) -> Vec<f32> {
     output
 }
 
-/// Resample by stretching: output is longer, frequencies lower.
+/// Linearly resamples audio. Returns an empty buffer for invalid factors or
+/// requests that exceed the stretched-sample allocation budget.
 pub fn resample_stretch(samples: &[f32], factor: f64) -> Vec<f32> {
-    if samples.is_empty() || factor <= 0.0 {
+    if samples.is_empty() || !factor.is_finite() || factor <= 0.0 {
         return Vec::new();
     }
     let out_len = (samples.len() as f64 * factor).round() as usize;
-    let mut output = Vec::with_capacity(out_len);
+    let mut output = Vec::new();
+    if out_len > MAX_STRETCHED_SAMPLES || output.try_reserve_exact(out_len).is_err() {
+        return output;
+    }
 
     for i in 0..out_len {
         let src_pos = i as f64 / factor;
@@ -239,18 +249,20 @@ pub struct BiquadHighPass {
 
 impl BiquadHighPass {
     pub fn new(sample_rate: f32, cutoff_hz: f32) -> Self {
-        let nyquist = sample_rate * 0.5;
-        let cutoff = cutoff_hz.clamp(10.0, nyquist * 0.99);
-        let omega = 2.0 * PI * cutoff / sample_rate;
-        let cos_omega = omega.cos();
-        let alpha = omega.sin() / (2.0 * std::f32::consts::FRAC_1_SQRT_2); // Q = 0.707
-
-        let a0 = 1.0 + alpha;
-        let b0 = ((1.0 + cos_omega) / 2.0) / a0;
-        let b1 = (-(1.0 + cos_omega)) / a0;
-        let b2 = ((1.0 + cos_omega) / 2.0) / a0;
-        let a1 = (-2.0 * cos_omega) / a0;
-        let a2 = (1.0 - alpha) / a0;
+        let max_cutoff = sample_rate * 0.495;
+        let (b0, b1, b2, a1, a2) =
+            if max_cutoff.is_finite() && max_cutoff >= 10.0 && cutoff_hz.is_finite() {
+                let cutoff = cutoff_hz.clamp(10.0, max_cutoff);
+                let omega = 2.0 * PI * (cutoff / sample_rate);
+                let (sin, cos) = omega.sin_cos();
+                let alpha = sin / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
+                let a0 = 1.0 + alpha;
+                let b0 = (1.0 + cos) / (2.0 * a0);
+                (b0, -2.0 * b0, b0, -2.0 * cos / a0, (1.0 - alpha) / a0)
+            } else {
+                // Pass through samples when there is no valid filter range.
+                (1.0, 0.0, 0.0, 0.0, 0.0)
+            };
 
         Self {
             b0,
@@ -388,6 +400,49 @@ fn detect_burst_peaks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsupported_spectrogram_sizes_use_bounded_dimensions() {
+        for fft_size in [1, 1 << 30] {
+            let config = HfSpectrogramConfig {
+                fft_size,
+                ..Default::default()
+            };
+            let (cols, bins, rgba) =
+                render_hf_viewport_spectrogram(&[1.0], 48_000, f32::MAX, 1.0, 1, config);
+            assert_eq!((cols, bins, rgba.len()), (1, 512, 2048));
+        }
+        let (cols, bins, rgba) = render_hf_viewport_spectrogram(
+            &[],
+            48_000,
+            0.0,
+            1.0,
+            usize::MAX,
+            HfSpectrogramConfig::default(),
+        );
+        assert_eq!(cols * bins, MAX_SPECTROGRAM_PIXELS);
+        assert_eq!(rgba.len(), MAX_SPECTROGRAM_PIXELS * 4);
+    }
+
+    #[test]
+    fn invalid_or_expensive_stretches_are_rejected() {
+        for factor in [f64::NAN, f64::INFINITY, f64::MAX, 0.0] {
+            assert!(resample_stretch(&[1.0, -1.0], factor).is_empty());
+        }
+        let samples = vec![0.25; 2048];
+        assert_eq!(pitch_shift_realtime(&samples, f64::MAX), samples);
+    }
+
+    #[test]
+    fn invalid_highpass_ranges_pass_audio_through() {
+        let samples = [1.0, -1.0, 0.5];
+        for (sample_rate, cutoff) in [(1.0, 20_000.0), (f32::NAN, 20_000.0), (48_000.0, f32::NAN)] {
+            assert_eq!(
+                apply_ultrasonic_highpass(&samples, sample_rate, cutoff),
+                samples
+            );
+        }
+    }
 
     #[test]
     fn test_resample_stretch_factor() {
