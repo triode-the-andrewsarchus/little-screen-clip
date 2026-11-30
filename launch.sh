@@ -209,37 +209,18 @@ function is_systemd_run() {
     [ -n "$LITTLE_SCREEN_CLIP_SYSTEMD" ]
 }
 
-function stop_systemd_service_if_active() {
-    if ! is_systemd_run && command -v systemctl >/dev/null 2>&1; then
-        if systemctl --user is-active --quiet "$SYSTEMD_SERVICE_NAME" 2>/dev/null; then
-            echo -e "${YELLOW}Detected active systemd service '$SYSTEMD_SERVICE_NAME'. Stopping it for development session...${NC}"
-            systemctl --user stop "$SYSTEMD_SERVICE_NAME" 2>/dev/null || true
-            sleep 0.5
-        fi
-    fi
+function local_systemd_service_active() {
+    ! is_systemd_run &&
+        [ "$(systemctl --user show --property=WorkingDirectory --value "$SYSTEMD_SERVICE_NAME" 2>/dev/null)" = "$SCRIPT_DIR" ] &&
+        systemctl --user is-active --quiet "$SYSTEMD_SERVICE_NAME" 2>/dev/null
 }
 
 function is_running() {
-    if [ -f "$PID_FILE" ]; then
-        local pid
-        pid=$(cat "$PID_FILE" 2>/dev/null || true)
-        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-            return 0
-        fi
-    fi
-    # Fallback to pgrep
-    if pgrep -x "little-clipd" >/dev/null 2>&1; then
-        return 0
-    fi
-    return 1
+    get_pid >/dev/null
 }
 
 function get_pid() {
-    if [ -f "$PID_FILE" ]; then
-        cat "$PID_FILE" 2>/dev/null || true
-    else
-        pgrep -x "little-clipd" | head -n 1
-    fi
+    python3 "$SCRIPT_DIR/scripts/daemon_process.py" get "$PID_FILE" "$WORKSPACE_TARGET_DIR"
 }
 
 function build_if_needed() {
@@ -268,15 +249,19 @@ function ensure_media_worker() {
 }
 
 function start_daemon() {
-    stop_systemd_service_if_active
+    if local_systemd_service_active; then
+        echo -e "${YELLOW}Stopping this checkout's systemd service for the development session...${NC}"
+        systemctl --user stop "$SYSTEMD_SERVICE_NAME" || return $?
+    fi
 
     if is_systemd_run && is_running; then
         echo -e "${YELLOW}Stopping manual little-clipd instance before systemd takeover...${NC}"
-        stop_daemon
+        stop_daemon || return $?
     fi
 
-    if is_running; then
-        echo -e "${YELLOW}little-clipd is already running${NC} (PID: $(get_pid))"
+    local pid
+    if pid=$(get_pid); then
+        echo -e "${YELLOW}little-clipd is already running${NC} (PID: $pid)"
         return 0
     fi
 
@@ -316,47 +301,29 @@ function start_daemon() {
 }
 
 function stop_daemon() {
-    if ! is_systemd_run && command -v systemctl >/dev/null 2>&1; then
-        if systemctl --user is-active --quiet "$SYSTEMD_SERVICE_NAME" 2>/dev/null; then
-            echo -e "${YELLOW}Stopping systemd service '$SYSTEMD_SERVICE_NAME'...${NC}"
-            systemctl --user stop "$SYSTEMD_SERVICE_NAME" 2>/dev/null || true
-        fi
+    if local_systemd_service_active; then
+        echo -e "${YELLOW}Stopping systemd service '$SYSTEMD_SERVICE_NAME'...${NC}"
+        systemctl --user stop "$SYSTEMD_SERVICE_NAME"
+        return $?
     fi
 
-    if ! is_running; then
+    local result=0
+    python3 "$SCRIPT_DIR/scripts/daemon_process.py" stop "$PID_FILE" "$WORKSPACE_TARGET_DIR" || result=$?
+    if [ "$result" = 3 ]; then
         echo -e "${YELLOW}little-clipd is not running.${NC}"
-        rm -f "$PID_FILE"
         return 0
     fi
-
-    local pid
-    pid=$(get_pid)
-    echo -e "${YELLOW}Stopping little-clipd${NC} (PID: $pid)..."
-
-    kill "$pid" 2>/dev/null || true
-    pkill -x "little-clipd" 2>/dev/null || true
-
-    local count=0
-    while is_running && [ $count -lt 10 ]; do
-        sleep 0.2
-        count=$((count + 1))
-    done
-
-    if is_running; then
-        echo -e "${RED}Force killing little-clipd...${NC}"
-        pkill -9 -x "little-clipd" 2>/dev/null || true
+    if [ "$result" != 0 ]; then
+        return "$result"
     fi
-
-    rm -f "$PID_FILE"
     echo -e "${GREEN}little-clipd stopped.${NC}"
 }
 
 function status_daemon() {
     echo -e "${BOLD}${CYAN}=== LITTLE SCREEN CLIP STATUS ===${NC}"
     echo -e "Distro:  $(detect_distro_name) ($(detect_distro_id))"
-    if is_running; then
-        local pid
-        pid=$(get_pid)
+    local pid
+    if pid=$(get_pid); then
         echo -e "Daemon:  ${GREEN}RUNNING${NC} (PID: $pid)"
         echo -e "Socket:  ${GREEN}ACTIVE${NC} ($SOCKET_PATH)"
         echo -e "Log:     $LOG_FILE"
@@ -424,21 +391,37 @@ function run_file_manager() {
     "$file_manager_bin" "$@"
 }
 
-function run_test() {
-    if is_running; then
+function run_test() (
+    local manager=none
+    if local_systemd_service_active; then
+        manager=systemd
+    elif is_running; then
+        manager=manual
+    fi
+    if [ "$manager" != none ]; then
         echo -e "${YELLOW}Stopping daemon temporarily to release USB device for test...${NC}"
-        stop_daemon
-        local restart_needed=1
+        stop_daemon || exit $?
+        trap '
+            result=$?
+            set +e
+            restart_result=0
+            echo -e "${BLUE}Restarting daemon...${NC}"
+            if [ "$manager" = systemd ]; then
+                systemctl --user start "$SYSTEMD_SERVICE_NAME" || restart_result=$?
+            else
+                ( set -e; start_daemon )
+                restart_result=$?
+            fi
+            if [ "$result" != 0 ]; then exit "$result"; fi
+            exit "$restart_result"
+        ' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
     fi
 
     echo -e "${BLUE}Running direct screen hardware test...${NC}"
     cargo run --bin test_screen
-
-    if [ "$restart_needed" = "1" ]; then
-        echo -e "${BLUE}Restarting daemon...${NC}"
-        start_daemon
-    fi
-}
+)
 
 function copy_right() {
     build_if_needed
