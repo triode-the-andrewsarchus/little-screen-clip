@@ -1,3 +1,6 @@
+use super::super::waveform_geometry::{
+    WaveformFrames, display_amplitude, valid_time_window, waveform_ticks,
+};
 use super::*;
 
 impl AudioPreviewState {
@@ -105,6 +108,19 @@ impl AudioPreviewState {
         );
 
         if self.paint_analysis_placeholder(&painter, rect, text_f_med) {
+            return;
+        }
+
+        let current_analysis = self.edited_waveform.as_ref().or(self.analysis.as_ref());
+        if !valid_time_window(
+            self.view_start_sec,
+            self.view_duration_sec,
+            self.duration_sec,
+        ) || current_analysis.is_none_or(|analysis| {
+            analysis.sample_rate == 0
+                || analysis.total_frames == 0
+                || analysis.ch1_samples.is_empty()
+        }) {
             return;
         }
 
@@ -800,6 +816,13 @@ impl AudioPreviewState {
         let source_analysis = self.analysis.as_ref().unwrap();
         let analysis = self.edited_waveform.as_ref().unwrap_or(source_analysis);
 
+        if !valid_time_window(v_start, self.view_duration_sec, self.duration_sec) {
+            return;
+        }
+        let Some(frames) = WaveformFrames::new(analysis, v_start, v_dur) else {
+            return;
+        };
+
         // 1. RULER
         painter.rect_filled(
             Rect::from_min_max(
@@ -823,12 +846,9 @@ impl AudioPreviewState {
         );
 
         // Dynamic Time Ticks
-        let interval_sec = time_ruler_interval(v_dur);
+        let interval_sec = time_ruler_interval(v_dur).max(v_dur / 4094.0);
 
-        let first_marker = (v_start / interval_sec).floor() * interval_sec;
-        let mut t = first_marker;
-        let max_t = v_start + v_dur;
-        while t <= max_t + interval_sec * 0.5 {
+        for t in waveform_ticks(v_start, v_dur, interval_sec) {
             if t >= v_start {
                 let x = time_to_x(t);
                 if x >= track_min_x && x <= track_max_x {
@@ -865,7 +885,6 @@ impl AudioPreviewState {
                     );
                 }
             }
-            t += interval_sec;
         }
 
         // 2. VIEW 1: WAVEFORM (Audacity-style Stems or Peak Bars)
@@ -878,11 +897,10 @@ impl AudioPreviewState {
         );
 
         let is_stereo = analysis.channels >= 2 && analysis.ch2_samples.is_some();
-        let total_frames = analysis.total_frames;
-        let sample_rate = analysis.sample_rate as f32;
-
-        let start_frame = ((v_start * sample_rate).floor() as isize).max(0) as usize;
-        let end_frame = (((v_start + v_dur) * sample_rate).ceil() as usize).min(total_frames);
+        let total_frames = frames.total;
+        let sample_rate = frames.rate;
+        let start_frame = frames.start;
+        let end_frame = frames.end;
         let visible_frames = end_frame.saturating_sub(start_frame);
         let px_per_frame = track_width / visible_frames.max(1) as f32;
 
@@ -953,21 +971,21 @@ impl AudioPreviewState {
                 );
 
                 let mut prev_pos: Option<Pos2> = None;
-                for f in start_frame..=end_frame.min(total_frames.saturating_sub(1)) {
+                for (f, &sample) in samples.iter().enumerate().take(end_frame).skip(start_frame) {
                     let t = f as f32 / sample_rate;
                     let x = time_to_x(t);
                     let val = if waveform_is_edited {
-                        samples[f]
+                        sample
                     } else {
                         gain_at(t)
                             .map(|(region, mix)| {
                                 let wet =
-                                    apply_audio_gain(samples[f], region.gain_db, region.soft_clip);
-                                samples[f] + (wet - samples[f]) * mix
+                                    apply_audio_gain(sample, region.gain_db, region.soft_clip);
+                                sample + (wet - sample) * mix
                             })
-                            .unwrap_or(samples[f])
+                            .unwrap_or(sample)
                     };
-                    let y = y_base - val * max_def;
+                    let y = y_base - display_amplitude(val) * max_def;
                     let pos = Pos2::new(x, y);
 
                     let in_sel = self.is_time_selected(t);
@@ -1038,7 +1056,9 @@ impl AudioPreviewState {
                     let t_mid = (t_start + t_end) * 0.5;
 
                     let f_s = ((t_start * sample_rate) as usize).min(total_frames);
-                    let f_e = (((t_end * sample_rate) as usize) + 1).min(total_frames);
+                    let f_e = ((t_end * sample_rate) as usize)
+                        .saturating_add(1)
+                        .min(total_frames);
 
                     let (min_s, max_s, block_col) = analysis.query_peaks(ch_idx, f_s, f_e);
                     let (min_s, max_s) = if waveform_is_edited {
@@ -1065,8 +1085,8 @@ impl AudioPreviewState {
                         Color32::from_rgb(block_col[0], block_col[1], block_col[2])
                     };
 
-                    let y_top = y_base - max_s * max_def;
-                    let y_bot = y_base - min_s * max_def;
+                    let y_top = y_base - display_amplitude(max_s) * max_def;
+                    let y_bot = y_base - display_amplitude(min_s) * max_def;
                     let h = (y_bot - y_top).max(1.0);
 
                     mesh.add_colored_rect(
