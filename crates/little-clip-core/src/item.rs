@@ -1287,6 +1287,9 @@ impl ClipItem {
 
     /// Creates a MultiImage `ClipItem` representing multiple image files for gallery preview.
     pub fn from_multi_image(paths: Vec<PathBuf>) -> Self {
+        let Some(first) = paths.first() else {
+            return Self::from_files(paths);
+        };
         let total_count = paths.len();
         let preview_indices = if total_count <= 4 {
             (0..total_count).collect::<Vec<usize>>()
@@ -1296,7 +1299,7 @@ impl ClipItem {
 
         let thumbnails = Vec::new();
 
-        let first_name = paths[0]
+        let first_name = first
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "image".to_string());
@@ -1623,6 +1626,12 @@ fn current_unix_timestamp() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_multi_image_uses_empty_file_batch() {
+        let item = ClipItem::from_multi_image(Vec::new());
+        assert!(matches!(item.payload, ClipPayload::FileBatch(paths) if paths.is_empty()));
+    }
 
     #[test]
     fn test_from_multi_image_selection() {
