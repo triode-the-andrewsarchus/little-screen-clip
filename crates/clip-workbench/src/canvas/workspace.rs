@@ -77,7 +77,11 @@ impl NodeCanvasState {
                 Pos2::new(node.pos[0], node.pos[1]),
             );
             let width = 250.0 * self.graph.zoom;
-            let height = estimate_node_height(node) * self.graph.zoom;
+            let height = node_card_height(
+                node,
+                self.graph.zoom,
+                self.node_previews.contains_key(&node.id),
+            );
             node_screen_rects.insert(
                 node.id,
                 Rect::from_min_size(screen_pos, Vec2::new(width, height)),
@@ -330,6 +334,7 @@ impl NodeCanvasState {
                 let world_pos =
                     screen_to_world(canvas_rect, self.graph.pan, self.graph.zoom, mouse_pos);
                 self.spawn_node_pos = Some([world_pos.x, world_pos.y]);
+                self.catalog_focus_pending |= !self.catalog_open;
                 self.catalog_open = true;
                 self.catalog_search.clear();
             }

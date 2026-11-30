@@ -15,6 +15,7 @@ impl NodeCanvasState {
                 palette,
             );
             if ui.add(add_btn).clicked() {
+                self.catalog_focus_pending |= !self.catalog_open;
                 self.catalog_open = true;
                 self.catalog_search.clear();
                 self.spawn_node_pos = None;
@@ -115,6 +116,7 @@ impl NodeCanvasState {
                     } else {
                         self.selected_recipe_name.clone()
                     };
+                    self.save_focus_pending |= !self.save_dialog_open;
                     self.save_dialog_open = true;
                 }
             }
@@ -133,6 +135,7 @@ impl NodeCanvasState {
                 self.save_error = None;
                 self.save_is_save_as = true;
                 self.save_name = format!("{} Copy", self.selected_recipe_name);
+                self.save_focus_pending |= !self.save_dialog_open;
                 self.save_dialog_open = true;
             }
 
@@ -276,7 +279,9 @@ impl NodeCanvasState {
                                 "Search nodes or tags (e.g. caption, frame, normalize, python)...",
                             ),
                         );
-                        resp.request_focus();
+                        if !ui.is_sizing_pass() && std::mem::take(&mut self.catalog_focus_pending) {
+                            resp.request_focus();
+                        }
 
                         ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
 
@@ -444,7 +449,9 @@ impl NodeCanvasState {
                     [ui.available_width(), CONTROL_HEIGHT],
                     egui::TextEdit::singleline(&mut self.save_name),
                 );
-                resp.request_focus();
+                if !ui.is_sizing_pass() && std::mem::take(&mut self.save_focus_pending) {
+                    resp.request_focus();
+                }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     let save_btn = clip_ui::buttons::ButtonRole::Primary.button("Save", palette);

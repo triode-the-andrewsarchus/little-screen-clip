@@ -157,10 +157,12 @@ fn rendered_save_as_dialog_shows_the_error_and_allows_retry() {
         dragging_from: None,
         node_previews: HashMap::new(),
         catalog_open: false,
+        catalog_focus_pending: false,
         catalog_search: String::new(),
         catalog_category: "All".to_owned(),
         spawn_node_pos: None,
         save_dialog_open: true,
+        save_focus_pending: true,
         save_name: "Private Save As Regression".to_owned(),
         save_is_save_as: true,
         save_error: None,
@@ -356,6 +358,8 @@ fn node_machine_history_and_delete_shortcuts_yield_to_focused_text_input() {
         let ctx = egui::Context::default();
         let mut focused_canvas = test_canvas();
         focused_canvas.catalog_open = true;
+        focused_canvas.catalog_focus_pending = true;
+        render(&ctx, &mut focused_canvas, Vec::new(), None);
         render(&ctx, &mut focused_canvas, Vec::new(), None);
         let node_id = focused_canvas.selected_node.unwrap();
         render(
@@ -720,7 +724,10 @@ fn node_card_frame(
 ) -> (egui::FullOutput, Rect) {
     let rect = Rect::from_min_size(
         Pos2::new(20.0, 20.0),
-        Vec2::new(250.0, estimate_node_height(node)) * zoom,
+        Vec2::new(
+            250.0 * zoom,
+            node_card_height(node, zoom, previews.contains_key(&node.id)),
+        ),
     );
     let output = clip_ui::test_support::run_frame(
         &egui::Context::default(),
@@ -738,6 +745,109 @@ fn node_card_frame(
         },
     );
     (output, rect)
+}
+
+#[test]
+fn card_controls_fit_below_pins_at_minimum_and_maximum_zoom() {
+    let catalog = little_clip_ops::pipeline::catalog::find_template;
+    let palette = AppPalette::default();
+    let mut ordinary = instantiate_template(catalog("source_const_text").unwrap(), [0.0, 0.0]);
+    ordinary.props = (0..5)
+        .map(|index| (format!("prop_{index}"), format!("v{index}")))
+        .collect();
+    let mut scripted = instantiate_template(catalog("script_python").unwrap(), [0.0, 0.0]);
+    scripted
+        .props
+        .insert("script_file".into(), "long_script_file_name.py".into());
+
+    for zoom in [0.4, 1.0, 2.2] {
+        for (node, labels) in [
+            (&mut ordinary, &["v0", "v1", "v2", "v3", "v4"][..]),
+            (
+                &mut scripted,
+                &["long_script_file_name.py", "Edit Script"][..],
+            ),
+        ] {
+            let previews = [(node.id, "Node result".to_owned())].into_iter().collect();
+            let (output, card) = node_card_frame(node, zoom, &previews, &palette);
+            for label in labels {
+                let (clip, text) = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == *label => {
+                            Some((shape.clip_rect, text))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing control {label:?} at zoom {zoom}"));
+                let bounds = text.galley.rect.translate(text.pos.to_vec2());
+                assert!(
+                    bounds.top() >= clip.top() - 0.5 && bounds.bottom() <= clip.bottom() + 0.5,
+                    "{label} at {zoom} is vertically clipped: {bounds:?} vs {clip:?}"
+                );
+                assert!(
+                    clip.bottom() < card.bottom(),
+                    "the result badge needs its own space"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn canvas_dialogs_only_focus_the_text_field_when_opened() {
+    let scratch = tempfile::tempdir().unwrap();
+    let palette = AppPalette::default();
+    for catalog in [true, false] {
+        let ctx = egui::Context::default();
+        let mut canvas = NodeCanvasState::new();
+        canvas.catalog_open = catalog;
+        canvas.catalog_focus_pending = catalog;
+        canvas.save_dialog_open = !catalog;
+        canvas.save_focus_pending = !catalog;
+        canvas.save_name = "Recipe".into();
+        let render = |canvas: &mut NodeCanvasState, events| {
+            let _ = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 620.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        if catalog {
+                            canvas.render_catalog_window(ui, ui.max_rect(), &palette);
+                        } else {
+                            canvas.render_save_window_in_dir(ui, &palette, scratch.path());
+                        }
+                    });
+                },
+            );
+        };
+        render(&mut canvas, vec![]);
+        render(&mut canvas, vec![]);
+        let initial_focus = ctx
+            .memory(|memory| memory.focused())
+            .expect("autofocused text field");
+        render(
+            &mut canvas,
+            vec![egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        render(&mut canvas, vec![]);
+        assert_ne!(
+            ctx.memory(|memory| memory.focused()),
+            Some(initial_focus),
+            "Tab stayed on the text field in catalog={catalog}"
+        );
+    }
 }
 
 #[test]

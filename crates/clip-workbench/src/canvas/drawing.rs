@@ -1,6 +1,12 @@
 use super::*;
+use crate::ui_ext::ITEM_SPACING_Y;
 
 const NODE_HEADER_HEIGHT: f32 = 28.0;
+const PIN_ROW_HEIGHT: f32 = 24.0;
+const PIN_TOP_INSET: f32 = 8.0;
+const PIN_BOTTOM_INSET: f32 = 6.0;
+const NODE_BOTTOM_INSET: f32 = 8.0;
+const PREVIEW_FONT_SIZE: f32 = 9.5;
 
 pub(super) fn render_grid(
     painter: &egui::Painter,
@@ -390,7 +396,6 @@ pub(super) fn render_node_card(
     );
 
     // Pins Section
-    let pin_row_h = 24.0 * zoom;
     let max_pins = node.inputs.len().max(node.outputs.len());
 
     // Render Input Pins on Left Edge
@@ -446,12 +451,7 @@ pub(super) fn render_node_card(
     }
 
     // Calculate vertical offset where properties section begins (below all pins)
-    let pins_total_h = if max_pins > 0 {
-        8.0 * zoom + (max_pins as f32 * pin_row_h) + 6.0 * zoom
-    } else {
-        6.0 * zoom
-    };
-    let props_top = rect.min.y + header_h + pins_total_h;
+    let props_top = rect.min.y + node_controls_offset(max_pins, zoom);
 
     // Subtle divider between pins and properties
     let is_script_node = matches!(node.kind, NodeKind::PythonScript | NodeKind::BashCommand);
@@ -468,7 +468,10 @@ pub(super) fn render_node_card(
     // Inline editable properties inside card (strictly placed below pins, no overlap!)
     let response = if is_script_node || !node.props.is_empty() {
         let content_min = Pos2::new(rect.min.x + 12.0 * zoom, props_top);
-        let content_max = Pos2::new(rect.max.x - 12.0 * zoom, rect.max.y - 8.0 * zoom);
+        let content_max = Pos2::new(
+            rect.max.x - 12.0 * zoom,
+            rect.max.y - node_footer_height(zoom, node_previews.contains_key(&node.id)),
+        );
         let content_rect = Rect::from_min_max(content_min, content_max);
 
         let mut child_ui = ui.new_child(
@@ -476,16 +479,18 @@ pub(super) fn render_node_card(
                 .max_rect(content_rect)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
-        child_ui.set_clip_rect(content_rect);
+        child_ui.shrink_clip_rect(content_rect);
+        child_ui.spacing_mut().item_spacing.y = ITEM_SPACING_Y;
+        child_ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
 
-        render_node_properties(&mut child_ui, node, zoom, palette, script_to_edit)
+        render_node_properties(&mut child_ui, node, palette, script_to_edit)
     } else {
         NodeCardResponse::default()
     };
 
     // Last Output Preview Badge at bottom
     if let Some(preview_str) = node_previews.get(&node.id) {
-        let btm_pos = rect.left_bottom() + Vec2::new(10.0, -8.0);
+        let btm_pos = rect.left_bottom() + Vec2::new(10.0 * zoom, -NODE_BOTTOM_INSET * zoom);
         let preview_short = if preview_str.chars().take(25).count() > 24 {
             format!("{}…", preview_str.chars().take(23).collect::<String>())
         } else {
@@ -495,7 +500,7 @@ pub(super) fn render_node_card(
             btm_pos,
             egui::Align2::LEFT_BOTTOM,
             preview_short,
-            egui::FontId::proportional(9.5 * zoom),
+            egui::FontId::proportional(PREVIEW_FONT_SIZE * zoom),
             crate::ui_ext::contrast_text_c32_on(
                 hex_to_c32(&palette.colors.surface_recessed),
                 hex_to_c32(&palette.colors.surface_recessed),
@@ -510,7 +515,6 @@ pub(super) fn render_node_card(
 fn render_node_properties(
     ui: &mut egui::Ui,
     node: &NodeInstance,
-    zoom: f32,
     palette: &AppPalette,
     script_to_edit: &mut Option<Uuid>,
 ) -> NodeCardResponse {
@@ -540,7 +544,7 @@ fn render_node_properties(
             );
 
             if ui
-                .add(file_btn)
+                .add_sized([ui.available_width(), CONTROL_HEIGHT], file_btn)
                 .on_hover_text("Edit script in the side panel")
                 .clicked()
             {
@@ -548,24 +552,30 @@ fn render_node_properties(
             }
         });
 
-        ui.add_space(2.0);
+        let edit_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+            Some(Icon::Pencil),
+            "Edit Script",
+            palette,
+        );
 
-        let edit_btn = clip_ui::buttons::ButtonRole::Secondary
-            .button_with_icon(Some(Icon::Pencil), "Edit Script", palette)
-            .min_size(Vec2::new(ui.available_width(), 20.0 * zoom));
-
-        if ui.add(edit_btn).clicked() {
+        if ui
+            .add_sized([ui.available_width(), CONTROL_HEIGHT], edit_btn)
+            .clicked()
+        {
             *script_to_edit = Some(node.id);
         }
     } else {
         for (key, val) in &node.props {
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(key.replace('_', " "))
-                        .color(hex_to_c32(&palette.colors.text_muted))
-                        .small(),
+                ui.add_sized(
+                    [ui.available_width() * 0.38, CONTROL_HEIGHT],
+                    egui::Label::new(
+                        egui::RichText::new(key.replace('_', " "))
+                            .color(hex_to_c32(&palette.colors.text_muted))
+                            .small(),
+                    ),
                 );
-                let field_width = ui.available_width() * 0.95;
+                let field_width = ui.available_width();
                 let mut value = std::borrow::Cow::Borrowed(val.as_str());
                 let field = ui.add_sized(
                     [field_width, CONTROL_HEIGHT],
@@ -646,24 +656,34 @@ pub(super) fn screen_to_world(canvas_rect: Rect, pan: [f32; 2], zoom: f32, pt: P
     Pos2::new((rel.x - pan[0]) / zoom, (rel.y - pan[1]) / zoom)
 }
 
-pub(super) fn estimate_node_height(node: &NodeInstance) -> f32 {
-    let header_h = NODE_HEADER_HEIGHT;
-    let pin_row_h = 24.0;
-    let max_pins = node.inputs.len().max(node.outputs.len());
-    let pins_h = if max_pins > 0 {
-        8.0 + (max_pins as f32 * pin_row_h) + 6.0
-    } else {
-        6.0
-    };
-    let is_script = matches!(node.kind, NodeKind::PythonScript | NodeKind::BashCommand);
-    let props_h = if is_script {
-        72.0
-    } else if !node.props.is_empty() {
-        node.props.len() as f32 * 30.0 + 8.0
+fn node_controls_offset(pin_count: usize, zoom: f32) -> f32 {
+    let pins = if pin_count > 0 {
+        PIN_TOP_INSET + pin_count as f32 * PIN_ROW_HEIGHT
     } else {
         0.0
     };
-    (header_h + pins_h + props_h + 10.0).max(65.0)
+    (NODE_HEADER_HEIGHT + pins + PIN_BOTTOM_INSET) * zoom
+}
+
+fn node_footer_height(zoom: f32, has_preview: bool) -> f32 {
+    let inset = NODE_BOTTOM_INSET * zoom;
+    if has_preview {
+        inset + PREVIEW_FONT_SIZE * zoom + ITEM_SPACING_Y
+    } else {
+        inset
+    }
+}
+
+pub(super) fn node_card_height(node: &NodeInstance, zoom: f32, has_preview: bool) -> f32 {
+    let rows = if matches!(node.kind, NodeKind::PythonScript | NodeKind::BashCommand) {
+        2
+    } else {
+        node.props.len()
+    };
+    let controls = rows as f32 * CONTROL_HEIGHT + rows.saturating_sub(1) as f32 * ITEM_SPACING_Y;
+    let pin_count = node.inputs.len().max(node.outputs.len());
+    (node_controls_offset(pin_count, zoom) + controls + node_footer_height(zoom, has_preview))
+        .max(65.0 * zoom)
 }
 
 pub(super) fn get_pin_pos(
@@ -702,8 +722,12 @@ pub(super) fn get_pin_pos_by_idx(
     zoom: f32,
 ) -> Pos2 {
     let header_h = NODE_HEADER_HEIGHT * zoom;
-    let pin_row_h = 24.0 * zoom;
-    let y = node_rect.min.y + header_h + 8.0 * zoom + (idx as f32 * pin_row_h) + (pin_row_h * 0.5);
+    let pin_row_h = PIN_ROW_HEIGHT * zoom;
+    let y = node_rect.min.y
+        + header_h
+        + PIN_TOP_INSET * zoom
+        + (idx as f32 * pin_row_h)
+        + (pin_row_h * 0.5);
     let x = if is_output {
         node_rect.max.x
     } else {
