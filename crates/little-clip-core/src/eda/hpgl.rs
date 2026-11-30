@@ -89,8 +89,13 @@ impl HpglDocument {
         for seg in &parser.segments {
             if seg.pen_down {
                 draw_count += 1;
-                draw_length_mm +=
-                    ((seg.to[0] - seg.from[0]).powi(2) + (seg.to[1] - seg.from[1]).powi(2)).sqrt();
+                draw_length_mm += (seg.to[0] - seg.from[0]).hypot(seg.to[1] - seg.from[1]);
+                if !draw_length_mm.is_finite() {
+                    return Err(format!(
+                        "HPGL drawing length exceeds the supported range on line {}",
+                        seg.line
+                    ));
+                }
                 update_bounds(&mut bounds, seg.from[0], seg.from[1]);
                 update_bounds(&mut bounds, seg.to[0], seg.to[1]);
             } else {
@@ -490,7 +495,13 @@ impl<'a> Parser<'a> {
         let chord_deg = args.get(3).copied().unwrap_or(5.0).abs().clamp(1.0, 45.0);
         let dx = self.cursor_u[0] - cx;
         let dy = self.cursor_u[1] - cy;
-        let radius = (dx * dx + dy * dy).sqrt();
+        let radius = dx.hypot(dy);
+        if !radius.is_finite() {
+            self.stop_reason = Some(format!(
+                "HPGL arc radius exceeds the supported range on line {line}"
+            ));
+            return;
+        }
         if radius < 1e-9 || !sweep_deg.is_finite() {
             return;
         }
@@ -634,6 +645,14 @@ impl<'a> Parser<'a> {
         if self.segments.len() >= MAX_SEGMENTS {
             return;
         }
+        let from = self.user_to_mm(from_u);
+        let to = self.user_to_mm(to_u);
+        if !from.into_iter().chain(to).all(f64::is_finite) {
+            self.stop_reason = Some(format!(
+                "HPGL coordinates exceed the supported range on line {line}"
+            ));
+            return;
+        }
         let pen_active = pen_down && self.pen > 0;
         if pen_active {
             self.pens_used.insert(self.pen);
@@ -642,8 +661,8 @@ impl<'a> Parser<'a> {
             line,
             pen: self.pen,
             pen_down: pen_active,
-            from: self.user_to_mm(from_u),
-            to: self.user_to_mm(to_u),
+            from,
+            to,
         });
     }
 
@@ -815,6 +834,15 @@ impl<'a> Parser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_finite_arc_keeps_a_finite_draw_length() {
+        let coordinate = format!("{:.0}", 1e160_f64);
+        let drawing = format!("IN;SP1;PU{coordinate},0;PD;AA0,0,90;");
+        let document = HpglDocument::parse(drawing.as_bytes(), &AtomicBool::new(false)).unwrap();
+        let expected = 1e160_f64 * MM_PER_PLOTTER_UNIT * std::f64::consts::FRAC_PI_2;
+        assert!((document.draw_length_mm / expected - 1.0).abs() < 0.001);
+    }
 
     #[test]
     fn hpgl_isotropic_scale_keeps_square_dimensions_and_centers_the_plot() {
