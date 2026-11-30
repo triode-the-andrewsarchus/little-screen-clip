@@ -17,6 +17,8 @@ from image_worker_input import load_image, pinned_revision, use_worker_environme
 
 FEYNOBG = "feyninc/FeyNobg"
 MULTIMATTE = "feyninc/multimatte"
+CLIP_TOKENIZER = "openai/clip-vit-large-patch14"
+CLIP_TOKENIZER_REVISION = "32bd64288804d66eefd0ccbe215aa642df71cc41"
 REVISIONS = {
     FEYNOBG: "c1fd67fbefe3efeb78fe2a003270fb5350a0bb1c",
     MULTIMATTE: "748169829565838e710d21d136364ec94dd2094f",
@@ -62,7 +64,12 @@ def main():
     if model_name == MULTIMATTE:
         from transformers import AutoTokenizer
 
-        process_options["tokenizer"] = AutoTokenizer.from_pretrained(model_name, revision=revision)
+        try:
+            tokenizer = AutoTokenizer.from_pretrained(model_name, revision=revision)
+        except (OSError, ValueError):
+            # Match Sam3's CLIP fallback when only the model weights are cached.
+            tokenizer = AutoTokenizer.from_pretrained(CLIP_TOKENIZER, revision=CLIP_TOKENIZER_REVISION)
+        process_options["tokenizer"] = tokenizer
     if use_cuda:
         model = model.to(device)
     model.eval()

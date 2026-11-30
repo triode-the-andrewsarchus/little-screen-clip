@@ -8,7 +8,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from PIL import Image
 
@@ -46,6 +46,8 @@ class ImageWorkerInputTests(unittest.TestCase):
         sam3 = Mock()
         sam3.from_pretrained.return_value = model
         tokenizer = Mock()
+        own_tokenizer, fallback_tokenizer = object(), object()
+        tokenizer.from_pretrained.side_effect = [own_tokenizer, ValueError("missing tokenizer"), fallback_tokenizer]
         pipeline = Mock(return_value=Mock(return_value={"depth": image.convert("L")}))
         modules = {
             "torch": SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False), inference_mode=nullcontext),
@@ -57,6 +59,7 @@ class ImageWorkerInputTests(unittest.TestCase):
             for module, options in (
                 (remove_bg, []),
                 (remove_bg, ["--prompt", "person"]),
+                (remove_bg, ["--prompt", "person"]),
                 (depth_estimation, []),
             ):
                 with patch.object(sys, "argv", [module.__file__, "-", str(output), *options]), \
@@ -65,14 +68,16 @@ class ImageWorkerInputTests(unittest.TestCase):
                     module.main()
                 self.assertTrue(output.is_file())
 
-        for selected, name in [(birefnet, remove_bg.FEYNOBG), (sam3, remove_bg.MULTIMATTE)]:
+        for selected, name, count in [(birefnet, remove_bg.FEYNOBG, 1), (sam3, remove_bg.MULTIMATTE, 2)]:
             revision = remove_bg.REVISIONS[name]
             self.assertRegex(revision, r"^[a-f0-9]{40}$")
-            selected.from_pretrained.assert_called_once_with(name, revision=revision)
-        tokenizer.from_pretrained.assert_called_once_with(
-            remove_bg.MULTIMATTE, revision=remove_bg.REVISIONS[remove_bg.MULTIMATTE],
-        )
-        self.assertEqual(model.process.call_args.kwargs["tokenizer"], tokenizer.from_pretrained.return_value)
+            self.assertEqual(selected.from_pretrained.call_args_list, [call(name, revision=revision)] * count)
+        self.assertEqual(tokenizer.from_pretrained.call_args_list, [
+            call(remove_bg.MULTIMATTE, revision=remove_bg.REVISIONS[remove_bg.MULTIMATTE]),
+            call(remove_bg.MULTIMATTE, revision=remove_bg.REVISIONS[remove_bg.MULTIMATTE]),
+            call(remove_bg.CLIP_TOKENIZER, revision=remove_bg.CLIP_TOKENIZER_REVISION),
+        ])
+        self.assertEqual(model.process.call_args.kwargs["tokenizer"], fallback_tokenizer)
         pipeline.assert_called_once_with(
             task="depth-estimation", model=depth_estimation.MODEL,
             revision=depth_estimation.MODEL_REVISION, device="cpu",
