@@ -445,6 +445,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn save_as_accepts_a_bare_relative_destination() {
+        const CHILD: &str = "LITTLE_CLIP_TEST_RELATIVE_SAVE";
+        if std::env::var_os(CHILD).is_none() {
+            let scratch = tempfile::tempdir().unwrap();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "file_source::tests::save_as_accepts_a_bare_relative_destination",
+                ])
+                .env(CHILD, "1")
+                .current_dir(scratch.path())
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+            assert_eq!(
+                std::fs::read(scratch.path().join("saved.txt")).unwrap(),
+                b"edited"
+            );
+            return;
+        }
+        std::fs::write("source.txt", b"original").unwrap();
+        let source = FileSource::capture(Path::new("source.txt")).unwrap();
+        source.write(Path::new("saved.txt"), b"edited").unwrap();
+        assert_eq!(std::fs::read("source.txt").unwrap(), b"original");
+    }
+
+    #[test]
     fn sha256_reads_all_bytes_without_moving_the_cursor_and_rejects_stale_sources() {
         use std::io::{Seek, SeekFrom};
         use std::sync::atomic::AtomicBool;
