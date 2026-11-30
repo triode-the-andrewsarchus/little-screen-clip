@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -22,19 +23,35 @@ pub(in crate::file_manager) struct Association {
     pub sequence: u64,
 }
 impl Association {
-    pub(in crate::file_manager::system) fn verify(&self) -> Result<(), String> {
-        // Re-observe through the bounded child helper, never execute sysfs callbacks
-        // on the inspector's worker thread while following a relationship.
-        let current =
-            super::super::cache::collect(&self.object, &std::sync::atomic::AtomicBool::new(false))?;
-        if !self.matches_snapshot(&current) {
+    pub(in crate::file_manager::system) fn verify(
+        &self,
+        fresh_observation: Option<&Document>,
+        cancelled: &AtomicBool,
+    ) -> Result<(), String> {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Loop association verification cancelled".into());
+        }
+        let matches = if let Some(current) =
+            fresh_observation.filter(|doc| doc.path == self.object || doc.path == self.backing)
+        {
+            self.matches_snapshot(current)
+        } else {
+            // An unrelated observation cannot establish a loop attachment.
+            let current = super::super::cache::collect(&self.object, cancelled)?;
+            self.matches_snapshot(&current)
+        };
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Loop association verification cancelled".into());
+        }
+        if !matches {
             return Err("Loop attachment changed; refresh the original object".into());
         }
         Ok(())
     }
     fn matches_snapshot(&self, current: &Document) -> bool {
         current.last_error.is_none()
-            && current.path == self.object
+            && !current.invalidated()
+            && (current.path == self.object || current.path == self.backing)
             && current.relations.iter().any(|relation| {
                 relation.loop_association.as_ref().is_some_and(|observed| {
                     observed.object == self.object
@@ -376,6 +393,32 @@ mod tests {
             .unwrap()
             .sequence += 1;
         assert!(!association.matches_snapshot(&document));
+    }
+    #[test]
+    fn navigation_reuses_fresh_observations_and_rejects_cancellation_and_failures() {
+        let (_temp, class, root, mut backing, mut reads) = fixture("image".into());
+        let mut object = backing.clone();
+        let relation = forward_link(&mut object, &root, &mut reads);
+        let association = relation.loop_association.unwrap();
+        collect_at(&mut backing, &class, &mut reads, &mut |_| {});
+
+        let cancelled = AtomicBool::new(false);
+        for document in [&mut object, &mut backing] {
+            assert!(association.verify(Some(document), &cancelled).is_ok());
+            assert!(
+                association
+                    .verify(Some(document), &AtomicBool::new(true))
+                    .unwrap_err()
+                    .contains("cancelled")
+            );
+            document.last_error = Some("Collector timed out".into());
+            assert!(
+                association
+                    .verify(Some(document), &cancelled)
+                    .unwrap_err()
+                    .contains("attachment changed")
+            );
+        }
     }
     #[test]
     fn unverified_forward_attachment_is_visible_but_navigation_is_disabled() {

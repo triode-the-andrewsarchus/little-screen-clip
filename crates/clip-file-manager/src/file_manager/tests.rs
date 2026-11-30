@@ -93,10 +93,10 @@ fn system_reveal_preserves_browser_history_and_selects_target() {
     let alias = _temp.path().join("directory-alias");
     symlink(second, &alias).unwrap();
     manager.browse_system_target(
-        system::BrowserTarget::new(system::Relation::new(
-            "aliased target",
-            alias.join(".target"),
-        ))
+        system::BrowserTarget::new(
+            system::Relation::new("aliased target", alias.join(".target")),
+            &AtomicBool::new(false),
+        )
         .unwrap(),
     );
     finish(&mut manager, &jobs);
@@ -113,7 +113,11 @@ fn system_reveal_preserves_browser_history_and_selects_target() {
     );
     assert_eq!(manager.location().unwrap().scroll, 125.0);
     manager.browse_system_target(
-        system::BrowserTarget::new(system::Relation::new("target", original.clone())).unwrap(),
+        system::BrowserTarget::new(
+            system::Relation::new("target", original.clone()),
+            &AtomicBool::new(false),
+        )
+        .unwrap(),
     );
     finish(&mut manager, &jobs);
     assert_eq!(
@@ -128,8 +132,11 @@ fn replaced_system_reveal_does_not_commit_navigation_or_selection() {
         let (_temp, mut manager, jobs, original, target) = system_reveal_fixture(same_folder);
         let first = original.parent().unwrap();
         let second = target.parent().unwrap();
-        let captured =
-            system::BrowserTarget::new(system::Relation::new("target", target.clone())).unwrap();
+        let captured = system::BrowserTarget::new(
+            system::Relation::new("target", target.clone()),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         manager.browse_system_target(captured);
         std::fs::rename(&target, second.join("previous")).unwrap();
         std::fs::write(&target, b"replacement").unwrap();

@@ -248,11 +248,16 @@ mod tests {
     fn relationship_targets_reject_unknown_or_changed_mount_context() {
         let temp = tempfile::tempdir().unwrap();
         let mut relation = super::super::Relation::new("Folder", temp.path().into());
-        relation.verify().unwrap();
+        relation.verify_metadata().unwrap();
         relation.context.as_mut().unwrap().object.mount += 1;
-        assert!(relation.verify().unwrap_err().contains("mount/type"));
+        assert!(
+            relation
+                .verify_metadata()
+                .unwrap_err()
+                .contains("mount/type")
+        );
         relation.context = None;
-        assert!(relation.verify().is_err());
+        assert!(relation.verify_metadata().is_err());
     }
 
     #[test]
@@ -261,7 +266,7 @@ mod tests {
             super::super::Relation::new("Namespace", std::path::PathBuf::from("/proc/self/ns/mnt"));
         assert_eq!(relation.identity.as_ref().unwrap().len(), 3);
         std::thread::sleep(std::time::Duration::from_millis(10));
-        relation.verify().unwrap();
+        relation.verify_metadata().unwrap();
     }
 
     #[test]

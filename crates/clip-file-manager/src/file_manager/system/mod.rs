@@ -117,7 +117,7 @@ impl Relation {
             cgroup_hierarchy: None,
         }
     }
-    fn verify(&self) -> Result<(), String> {
+    fn verify_metadata(&self) -> Result<(), String> {
         let pinned = little_clip_core::kernel_interface::pin(&self.target, true)
             .map_err(|error| error.to_string())?;
         if self.context.is_none() || identity::ObjectContext::pinned(&pinned).ok() != self.context {
@@ -134,9 +134,6 @@ impl Relation {
         }
         if let Some(scope) = &self.cgroup_hierarchy {
             scope.verify(&self.target)?;
-        }
-        if let Some(association) = &self.loop_association {
-            association.verify()?;
         }
         Ok(())
     }
@@ -517,7 +514,7 @@ mod tests {
         symlink(replacement, &alias).unwrap();
         let relation = Relation::observed_interface("Observed target", alias, &observed);
         assert_eq!(relation.identity.as_ref(), Some(&observed.identity));
-        assert!(relation.verify().is_err());
+        assert!(relation.verify_metadata().is_err());
     }
 
     #[test]
@@ -541,12 +538,12 @@ mod tests {
         let path = temp.path().join("object");
         std::fs::write(&path, b"original").unwrap();
         let relation = Relation::new("Object", path.clone());
-        assert!(relation.verify().is_ok());
+        assert!(relation.verify_metadata().is_ok());
         std::fs::rename(&path, temp.path().join("old")).unwrap();
         std::fs::write(&path, b"replacement").unwrap();
-        assert!(relation.verify().is_err());
+        assert!(relation.verify_metadata().is_err());
         std::fs::remove_file(&path).unwrap();
-        assert!(relation.verify().is_err());
-        assert!(Relation::new("Missing", path).verify().is_err());
+        assert!(relation.verify_metadata().is_err());
+        assert!(Relation::new("Missing", path).verify_metadata().is_err());
     }
 }
