@@ -1,5 +1,5 @@
 use super::*;
-use crate::image_preview::{ImageToolProcessControl, ocr_command, run_image_tool_status_command};
+use crate::image_preview::{ImageToolProcessControl, run_image_tool_status_command};
 use little_clip_core::pdf::PdfPageLayout;
 use std::process::Stdio;
 
@@ -75,10 +75,9 @@ fn run_pdf_tool(
     if !source.is_file() {
         return Err("PDF source is unavailable".into());
     }
-    let (python, script) = ocr_command();
-    let script = Path::new(&script).with_file_name("pdf_document.py");
+    let script = little_clip_core::process::resolve_bundled_script("pdf_document.py");
     let log = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
-    let mut request = little_clip_core::process::CommandRequest::new(python)
+    let mut request = little_clip_core::process::CommandRequest::new(crate::studio_python())
         .arg(script)
         .arg(operation)
         .arg_content_file(source)

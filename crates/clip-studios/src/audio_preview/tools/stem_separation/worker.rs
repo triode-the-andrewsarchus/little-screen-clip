@@ -26,15 +26,8 @@ pub(super) struct StemWorkerCommand {
 impl StemWorkerCommand {
     pub(super) fn configured() -> Self {
         let worker = little_clip_core::process::resolve_bundled_script("separate_stems.py");
-        let venv_python = std::env::var("HOME")
-            .map(|home| {
-                PathBuf::from(home).join(".local/share/little-screen-clip/nobg-venv/bin/python")
-            })
-            .ok()
-            .filter(|path| path.is_file())
-            .unwrap_or_else(|| PathBuf::from("python3"));
         Self {
-            program: venv_python,
+            program: crate::studio_python(),
             prefix_args: vec!["-I".into(), worker.into_os_string()],
         }
     }

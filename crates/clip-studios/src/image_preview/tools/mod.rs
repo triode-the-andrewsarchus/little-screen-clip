@@ -192,7 +192,7 @@ mod layout;
 mod markup;
 pub(super) use markup::{MarkupDrag, MarkupShape, MarkupState, MarkupToolType, rasterize_markup};
 mod ocr;
-pub(crate) use ocr::{OcrEngine, OcrMsg, ocr_command, run_png_ocr};
+pub(crate) use ocr::{OcrEngine, OcrMsg, run_png_ocr};
 pub(super) use ocr::{OcrRequest, OcrState};
 mod palette;
 pub(super) use palette::PaletteState;

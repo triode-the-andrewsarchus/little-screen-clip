@@ -770,23 +770,11 @@ impl ImagePreviewState {
     }
 }
 
-pub(crate) fn ocr_command() -> (String, String) {
+fn ocr_command() -> (String, String) {
     let script_path = little_clip_core::process::resolve_bundled_script("ocr.py")
         .to_string_lossy()
         .into_owned();
-    let venv_python = std::env::var("HOME")
-        .map(|home| {
-            format!(
-                "{}/.local/share/little-screen-clip/nobg-venv/bin/python",
-                home
-            )
-        })
-        .unwrap_or_default();
-    let python_bin = if std::path::Path::new(&venv_python).exists() {
-        venv_python
-    } else {
-        "python3".to_string()
-    };
+    let python_bin = crate::studio_python().to_string_lossy().into_owned();
     (python_bin, script_path)
 }
 
@@ -948,7 +936,6 @@ mod input_stamp_tests {
         let script = std::path::Path::new(&script);
         assert!(script.is_absolute());
         assert!(script.is_file());
-        assert!(script.with_file_name("pdf_document.py").is_file());
     }
     use super::*;
     use std::sync::mpsc;
