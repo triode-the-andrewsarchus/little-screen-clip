@@ -8,6 +8,9 @@ use midly::{MetaMessage, MidiMessage, Smf, Timing, TrackEventKind};
 use std::collections::HashMap;
 use std::path::Path;
 
+const MIDI_SYNTH_SAMPLE_RATE: u32 = 44_100;
+const MAX_MIDI_SYNTH_SAMPLES: usize = 32 * 1024 * 1024;
+
 /// An individual parsed MIDI note event.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MidiNote {
@@ -668,10 +671,24 @@ impl MidiData {
 
     /// Synthesizes the MIDI notes into an in-memory 44.1kHz 16-bit Mono WAV byte buffer,
     /// optionally filtering to a single soloed track.
-    pub fn synthesize_tracks_to_wav(&self, solo_track: Option<usize>) -> Vec<u8> {
-        let sample_rate: u32 = 44100;
+    ///
+    /// # Errors
+    /// Returns an error when the score duration is invalid, the preview exceeds
+    /// its sample budget, or its output buffers cannot be allocated.
+    pub fn synthesize_tracks_to_wav(&self, solo_track: Option<usize>) -> Result<Vec<u8>, String> {
+        let sample_rate = MIDI_SYNTH_SAMPLE_RATE;
+        if !self.duration_sec.is_finite() || self.duration_sec < 0.0 {
+            return Err("Invalid MIDI score duration".into());
+        }
         let total_samples = ((self.duration_sec + 0.6) * sample_rate as f32).ceil() as usize;
-        let mut buffer = vec![0.0f32; total_samples];
+        if total_samples > MAX_MIDI_SYNTH_SAMPLES {
+            return Err("MIDI score exceeds the audio preview length limit".into());
+        }
+        let mut buffer = Vec::new();
+        buffer
+            .try_reserve_exact(total_samples)
+            .map_err(|error| format!("Could not allocate MIDI sample buffer: {error}"))?;
+        buffer.resize(total_samples, 0.0f32);
 
         // LCG PRNG state for drum noise
         let mut rng_state: u32 = 123456789;
@@ -688,6 +705,9 @@ impl MidiData {
                 continue;
             }
 
+            // Clip sustained notes to the admitted output before adding release samples.
+            let dur_samples = ((note.duration_sec * sample_rate as f32) as usize)
+                .min(total_samples - start_sample);
             let inst_type = self.resolve_instrument(note);
             let vel_scale = (note.velocity as f32 / 127.0).clamp(0.15, 1.0) * 0.28;
 
@@ -753,7 +773,6 @@ impl MidiData {
                     }
                 }
                 InstrumentType::Bass => {
-                    let dur_samples = (note.duration_sec * sample_rate as f32) as usize;
                     let release_samples = (0.05 * sample_rate as f32) as usize;
                     let end_sample =
                         (start_sample + dur_samples + release_samples).min(total_samples);
@@ -790,7 +809,6 @@ impl MidiData {
                     }
                 }
                 InstrumentType::Piano => {
-                    let dur_samples = (note.duration_sec * sample_rate as f32) as usize;
                     let release_samples = (0.15 * sample_rate as f32) as usize;
                     let end_sample =
                         (start_sample + dur_samples + release_samples).min(total_samples);
@@ -822,7 +840,6 @@ impl MidiData {
                     }
                 }
                 InstrumentType::StringsPad => {
-                    let dur_samples = (note.duration_sec * sample_rate as f32) as usize;
                     let release_samples = (0.4 * sample_rate as f32) as usize;
                     let end_sample =
                         (start_sample + dur_samples + release_samples).min(total_samples);
@@ -857,7 +874,6 @@ impl MidiData {
                     }
                 }
                 InstrumentType::Organ => {
-                    let dur_samples = (note.duration_sec * sample_rate as f32) as usize;
                     let release_samples = (0.02 * sample_rate as f32) as usize;
                     let end_sample =
                         (start_sample + dur_samples + release_samples).min(total_samples);
@@ -893,7 +909,6 @@ impl MidiData {
                     }
                 }
                 InstrumentType::GuitarPluck => {
-                    let dur_samples = (note.duration_sec * sample_rate as f32) as usize;
                     let release_samples = (0.1 * sample_rate as f32) as usize;
                     let end_sample =
                         (start_sample + dur_samples + release_samples).min(total_samples);
@@ -922,7 +937,6 @@ impl MidiData {
                     }
                 }
                 InstrumentType::LeadBrass => {
-                    let dur_samples = (note.duration_sec * sample_rate as f32) as usize;
                     let release_samples = (0.08 * sample_rate as f32) as usize;
                     let end_sample =
                         (start_sample + dur_samples + release_samples).min(total_samples);
@@ -974,11 +988,17 @@ impl MidiData {
         let bits_per_sample: u16 = 16;
         let byte_rate = sample_rate * num_channels as u32 * (bits_per_sample / 8) as u32;
         let block_align = num_channels * (bits_per_sample / 8);
-        let data_size = (buffer.len() * 2) as u32;
+        let data_size = u32::try_from(buffer.len() * usize::from(block_align))
+            .map_err(|_| "MIDI audio exceeds the WAV data size limit")?;
+        let riff_size = data_size
+            .checked_add(36)
+            .ok_or("MIDI audio exceeds the RIFF size limit")?;
 
-        let mut wav = Vec::with_capacity(44 + data_size as usize);
+        let mut wav = Vec::new();
+        wav.try_reserve_exact(44 + data_size as usize)
+            .map_err(|error| format!("Could not allocate MIDI WAV buffer: {error}"))?;
         wav.extend_from_slice(b"RIFF");
-        wav.extend_from_slice(&(36 + data_size).to_le_bytes());
+        wav.extend_from_slice(&riff_size.to_le_bytes());
         wav.extend_from_slice(b"WAVE");
         wav.extend_from_slice(b"fmt ");
         wav.extend_from_slice(&16u32.to_le_bytes());
@@ -997,12 +1017,15 @@ impl MidiData {
             wav.extend_from_slice(&s16.to_le_bytes());
         }
 
-        wav
+        Ok(wav)
     }
 
     /// Synthesizes the MIDI notes into an in-memory 44.1kHz 16-bit Mono WAV byte buffer.
     /// Distinguishes drum channels and synthesizes rich instruments per track/program.
-    pub fn synthesize_to_wav(&self) -> Vec<u8> {
+    ///
+    /// # Errors
+    /// Returns the duration, size or allocation error from [Self::synthesize_tracks_to_wav].
+    pub fn synthesize_to_wav(&self) -> Result<Vec<u8>, String> {
         self.synthesize_tracks_to_wav(None)
     }
 }
@@ -1042,7 +1065,7 @@ mod tests {
 
     #[test]
     fn test_wav_synthesis() {
-        let midi = MidiData {
+        let mut midi = MidiData {
             title: "Test Multi-track".to_string(),
             track_count: 2,
             track_names: vec!["Piano".to_string(), "Drums".to_string()],
@@ -1090,10 +1113,23 @@ mod tests {
                 },
             ],
         };
-        let wav = midi.synthesize_to_wav();
+        let wav = midi.synthesize_to_wav().unwrap();
         assert!(wav.len() > 44);
         assert_eq!(&wav[0..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[4..8], &((wav.len() - 8) as u32).to_le_bytes());
+        assert_eq!(&wav[40..44], &((wav.len() - 44) as u32).to_le_bytes());
+
+        midi.notes[0].duration_sec = f32::MAX;
+        assert_eq!(midi.synthesize_to_wav().unwrap().len(), wav.len());
+        midi.duration_sec = f32::MAX;
+        assert!(
+            midi.synthesize_to_wav()
+                .unwrap_err()
+                .contains("length limit")
+        );
+        midi.duration_sec = f32::NAN;
+        assert!(midi.synthesize_to_wav().is_err());
     }
 
     #[test]
@@ -1187,9 +1223,9 @@ mod tests {
         assert_eq!(parsed_solo.notes.len(), 2);
 
         // 3. Test solo audio synthesis
-        let wav_solo0 = midi.synthesize_tracks_to_wav(Some(0));
-        let wav_solo1 = midi.synthesize_tracks_to_wav(Some(1));
-        let wav_full = midi.synthesize_tracks_to_wav(None);
+        let wav_solo0 = midi.synthesize_tracks_to_wav(Some(0)).unwrap();
+        let wav_solo1 = midi.synthesize_tracks_to_wav(Some(1)).unwrap();
+        let wav_full = midi.synthesize_tracks_to_wav(None).unwrap();
 
         assert!(wav_solo0.len() > 44);
         assert!(wav_solo1.len() > 44);

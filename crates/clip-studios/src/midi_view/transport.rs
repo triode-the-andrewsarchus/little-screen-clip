@@ -18,9 +18,10 @@ impl MidiViewerState {
                 self.is_synthesizing = true;
                 let data = self.data.clone();
                 let solo = self.solo_track;
-                let (ticket, rx) = BackgroundJobs::global()
-                    .submit(Duration::from_secs(120), move || {
-                        (solo, Arc::<[u8]>::from(data.synthesize_tracks_to_wav(solo)))
+                let (ticket, rx) =
+                    BackgroundJobs::global().submit(Duration::from_secs(120), move || {
+                        data.synthesize_tracks_to_wav(solo)
+                            .map(|wav| (solo, Arc::<[u8]>::from(wav)))
                     });
                 self.synth_rx = Some(rx);
                 self.synth_ticket = Some(ticket);
@@ -178,7 +179,11 @@ impl MidiViewerState {
     pub fn update_playback(&mut self) {
         let synth_result = self.synth_rx.as_ref().map(|rx| rx.try_recv());
         if let Some(result) = synth_result {
-            match result {
+            match result.map(|result| {
+                result
+                    .map_err(|error| error.to_string())
+                    .and_then(std::convert::identity)
+            }) {
                 Ok(Ok((solo, wav))) => {
                     self.is_synthesizing = false;
                     self.synth_rx = None;

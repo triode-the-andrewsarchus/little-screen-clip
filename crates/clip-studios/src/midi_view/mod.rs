@@ -229,7 +229,7 @@ pub struct MidiViewerState {
     pub play_stop_time: Option<f32>,
     pub is_synthesizing: bool,
     pub pending_play: bool,
-    synth_rx: Option<little_clip_core::jobs::JobReceiver<SynthesizedTrack>>,
+    synth_rx: Option<little_clip_core::jobs::JobReceiver<Result<SynthesizedTrack, String>>>,
     synth_ticket: Option<JobTicket>,
     export_job: Option<MidiExportJob>,
 }
