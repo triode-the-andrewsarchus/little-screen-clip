@@ -294,6 +294,13 @@ fn parabolic_peak(index: usize, left: f64, center: f64, right: f64) -> (f64, f64
 mod tests {
     use super::*;
 
+    #[test]
+    fn flat_and_convex_peak_neighborhoods_keep_the_center_bin() {
+        assert_eq!(parabolic_peak(7, 0.25, 0.25, 0.25), (7.0, 0.25));
+        assert_eq!(parabolic_peak(7, 0.5, 0.25, 0.5), (7.0, 0.25));
+        assert_eq!(parabolic_peak(7, 0.0, 1.0, 0.0), (7.0, 1.0));
+    }
+
     fn sampled(count: usize, sample: impl Fn(f64) -> f64) -> Vec<f32> {
         (0..count)
             .map(|index| sample(index as f64) as f32)
