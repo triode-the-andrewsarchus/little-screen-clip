@@ -5,7 +5,7 @@ use super::{
 use crate::file_manager::scope_view::plot;
 use egui::{Align2, Button, Color32, FontId, Label, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use little_clip_core::engineering::{
-    analysis::{Clock, SpectralSurvey, SpectrumWindow},
+    analysis::{Clock, SpectralSurvey, Spectrum, SpectrumWindow},
     waveforms::{Peak, display_value},
 };
 use std::ops::Range;
@@ -46,6 +46,12 @@ pub(in crate::file_manager) struct Display<'a> {
     pub color: Color32,
 }
 
+fn frequency_domain(spectrum: &Spectrum) -> Option<Range<f64>> {
+    let last = spectrum.peak_amplitude.len().checked_sub(1)?;
+    let end = last as f64 * spectrum.bin_hz;
+    (spectrum.bin_hz > 0.0 && end.is_finite()).then_some(0.0..end)
+}
+
 impl Display<'_> {
     pub fn navigate(
         &mut self,
@@ -56,18 +62,17 @@ impl Display<'_> {
         linked: bool,
     ) -> Range<f64> {
         let spectrum = &survey.spectrum;
-        if spectrum.peak_amplitude.is_empty()
-            || !spectrum.bin_hz.is_finite()
-            || spectrum.bin_hz <= 0.0
-        {
+        let Some(domain) = frequency_domain(spectrum) else {
             return 0.0..0.0;
-        }
-        let last = spectrum.peak_amplitude.len().saturating_sub(1);
-        let domain = 0.0..last as f64 * spectrum.bin_hz;
-        let mut span = self.span.clone().map_or_else(
-            || domain.clone(),
-            |range| timeline::fit(&domain, range, spectrum.bin_hz * 0.25),
-        );
+        };
+        let mut span = self
+            .span
+            .as_ref()
+            .filter(|range| range.start.is_finite() && range.end.is_finite())
+            .map_or_else(
+                || domain.clone(),
+                |range| timeline::fit(&domain, range.clone(), spectrum.bin_hz * 0.25),
+            );
         if let Some(next) = timeline::navigate(ui.ctx(), rect, response, &span, linked) {
             span = timeline::fit(&domain, next, spectrum.bin_hz * 0.25);
             *self.span = Some(span.clone());
@@ -90,10 +95,8 @@ impl Display<'_> {
         unit: &str,
     ) -> Option<usize> {
         let spectrum = &survey.spectrum;
-        if spectrum.peak_amplitude.is_empty()
-            || !spectrum.bin_hz.is_finite()
-            || spectrum.bin_hz <= 0.0
-        {
+        frequency_domain(spectrum)?;
+        if !span.start.is_finite() || !span.end.is_finite() || span.start > span.end {
             return None;
         }
         let last = spectrum.peak_amplitude.len().saturating_sub(1);
@@ -105,7 +108,7 @@ impl Display<'_> {
         };
         let first = bin(span.start);
         let stop = bin(span.end).saturating_add(1);
-        let values = &spectrum.peak_amplitude[first..stop];
+        let values = spectrum.peak_amplitude.get(first..stop)?;
         let stride = values.len().div_ceil((rect.width() as usize).max(8)).max(1);
         let (peaks, bounds) = display_peaks(values, stride, self.db);
         let painter = ui.painter();
@@ -151,7 +154,7 @@ pub(in crate::file_manager) fn peak_reading(
     let measured = survey.peak_interval(bin)?;
     let interval = channel.time_at(measured.start)..channel.time_at(measured.end);
     let hz = bin as f64 * survey.spectrum.bin_hz;
-    let amplitude = survey.spectrum.peak_amplitude[bin];
+    let amplitude = *survey.spectrum.peak_amplitude.get(bin)?;
     let gain = if db {
         format!("{:.2} dB", amplitude_value(amplitude, true))
     } else {
@@ -622,5 +625,52 @@ fn peak_window_readout(
         Some(peak.interval)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use little_clip_core::engineering::analysis::spectral_survey;
+
+    #[test]
+    fn invalid_spectrum_domains_cannot_navigate_or_paint() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let (rect, response) = ui.allocate_exact_size(vec2(200.0, 100.0), Sense::click());
+            let mut survey = spectral_survey(0..4, 48_000.0, SpectrumWindow::Rectangular, |_| {
+                Ok::<_, ()>(vec![0.0, 1.0, 0.0, -1.0])
+            })
+            .unwrap()
+            .unwrap();
+            let mut span = None;
+            let mut marker = None;
+            let mut display = Display {
+                span: &mut span,
+                marker: &mut marker,
+                db: false,
+                color: Color32::WHITE,
+            };
+            let reversed = Range {
+                start: 2.0,
+                end: 1.0,
+            };
+            assert_eq!(display.paint(ui, rect, &survey, &reversed, "V"), None);
+            let mut assert_unplottable = |survey: &SpectralSurvey| {
+                assert_eq!(
+                    display.navigate(ui, rect, &response, survey, true),
+                    0.0..0.0
+                );
+                assert_eq!(display.paint(ui, rect, survey, &(0.0..1.0), "V"), None);
+            };
+            for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX] {
+                survey.spectrum.bin_hz = invalid;
+                assert_unplottable(&survey);
+            }
+            survey.spectrum.bin_hz = 1.0;
+            survey.spectrum.peak_amplitude.clear();
+            assert_unplottable(&survey);
+        });
+        output.textures_delta.clear();
     }
 }
