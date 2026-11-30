@@ -907,8 +907,15 @@ fn eda_cards_render_stage3_spice_and_ltspice_files() {
     let hpgl_plt = dir.path().join("plot.plt");
     std::fs::write(&hpgl_plt, "IN;SP1;PU0,0;PD1000,1000;SP0;").unwrap();
 
+    let asc = dir.path().join("rc.asc");
+    std::fs::write(
+        &asc,
+        "Version 4\nSHEET 1 880 680\nWIRE 0 0 120 0\nWIRE 120 0 120 60\n",
+    )
+    .unwrap();
+
     let renderer = ScreenRenderer::fallback(AppConfig::default());
-    for path in [&cir, &raw, &lt_plt, &hpgl_plt] {
+    for path in [&cir, &raw, &lt_plt, &hpgl_plt, &asc] {
         let item = ClipItem::from_single_file(path);
         let preview = renderer
             .file_preview(&item)

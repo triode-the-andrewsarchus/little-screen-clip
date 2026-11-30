@@ -340,20 +340,6 @@ impl Viewers {
         self.video_start_seconds = 0.0;
         self.document_start = None;
         let source = path.clone();
-        self.start_loading(path, system, related, move |worker| load(&source, worker));
-    }
-
-    fn start_loading(
-        &mut self,
-        path: PathBuf,
-        system: bool,
-        related: bool,
-        load: impl FnOnce(
-            &std::sync::atomic::AtomicBool,
-        ) -> Result<(Loaded, Option<FileSource>), String>
-        + Send
-        + 'static,
-    ) {
         let executor = if system {
             super::system::jobs()
         } else {
@@ -361,7 +347,8 @@ impl Viewers {
         };
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker = cancelled.clone();
-        let (ticket, receiver) = executor.submit(Duration::from_secs(120), move || load(&worker));
+        let (ticket, receiver) =
+            executor.submit(Duration::from_secs(120), move || load(&source, &worker));
         self.loading = Some(Loading {
             related,
             response_deadline: system
