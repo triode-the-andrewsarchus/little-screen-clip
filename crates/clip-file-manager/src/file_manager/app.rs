@@ -926,10 +926,9 @@ impl eframe::App for FileManagerApp {
                     egui::Id::unique(egui_winit::CLIPBOARD_SHORTCUTS_AS_KEYS),
                     false,
                 );
-                data.insert_temp(
-                    egui::Id::unique(egui_winit::CLIPBOARD_TEXT_FOCUS_SHORTCUTS),
-                    Vec::<egui::KeyboardShortcut>::new(),
-                );
+                data.remove_temp::<Vec<egui::KeyboardShortcut>>(egui::Id::unique(
+                    egui_winit::CLIPBOARD_TEXT_FOCUS_SHORTCUTS,
+                ));
             });
             self.browser.drop_targets.clear();
             self.browser.bookmark_drop_rect = None;
