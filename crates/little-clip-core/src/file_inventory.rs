@@ -460,6 +460,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pinned_directory_classification_uses_its_original_mount() {
+        let scratch = tempfile::tempdir().unwrap();
+        let original = scratch.path().join("content");
+        std::fs::create_dir(&original).unwrap();
+        std::fs::write(original.join("original.txt"), "fixture").unwrap();
+        let pinned = std::fs::File::open(&original).unwrap();
+        std::fs::rename(&original, scratch.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink("/proc", &original).unwrap();
+        let observed =
+            read_pinned_directory(&original, &pinned, &AtomicBool::new(false), 10).unwrap();
+        assert!(!observed.system);
+        assert_eq!(observed.entries.len(), 1);
+        assert_eq!(observed.entries[0].path, original.join("original.txt"));
+    }
+
+    #[test]
     fn changing_sigmf_dataset_changes_listing_pair_but_not_metadata_revision() {
         let folder = tempfile::tempdir().unwrap();
         let metadata = folder.path().join("radio.sigmf-meta");
