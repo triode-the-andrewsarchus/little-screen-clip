@@ -1177,7 +1177,7 @@ impl Worker {
         let model_resident = self
             .model
             .as_ref()
-            .is_some_and(|model| model.role == Role::Embedding);
+            .is_some_and(|model| model.role == Role::Embedding && model.usable());
         tracing::debug!(target: "little_clip_search_timing",
             request_id = id, model_resident, preliminary_lexical = !model_resident,
             "semantic search scheduling");
@@ -1215,8 +1215,6 @@ impl Worker {
                 self.ranked_results(path, query, text, hidden, &vectors.remove(0), cancel)
             }
             Err(error) if !cancel.load(Ordering::Relaxed) => {
-                self.model = None;
-                self.snapshot.lock().unwrap().backend = None;
                 // Model loading may have outlived a source edit. Refresh the
                 // fallback instead of returning the pre-load verification.
                 let mut lexical = self.ranked_results(path, query, text, hidden, &[], cancel)?;

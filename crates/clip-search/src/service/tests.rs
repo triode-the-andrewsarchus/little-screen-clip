@@ -1502,6 +1502,31 @@ for line in sys.stdin:
 }
 
 #[test]
+fn unrelated_search_errors_preserve_the_resident_model() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut worker = test_worker(directory.path(), None);
+    model_preemption_fixture(&mut worker, "unused");
+    let cancel = Arc::new(AtomicBool::new(false));
+    let model = worker.model(Role::Embedding, &cancel).unwrap();
+    let resident = model.info["pid"].clone();
+    let backend = model.backend_status();
+    worker
+        .command(Command::Search {
+            id: 1,
+            path: directory.path().to_owned(),
+            query: Query::parse(r#":q:"Find a date?""#).unwrap(),
+            here: None,
+            hidden: false,
+            cancel,
+        })
+        .unwrap();
+    assert_eq!(worker.model.as_ref().unwrap().info["pid"], resident);
+    let snapshot = worker.snapshot.lock().unwrap();
+    assert_eq!(snapshot.backend, backend);
+    assert!(snapshot.result.as_ref().unwrap().result.is_err());
+}
+
+#[test]
 fn changed_embedding_pipeline_retires_work_and_aborts_before_new_inference() {
     let (fixture, mut worker, mut inventory) = inventory_fixture(3);
     let root = SourceRoot::from_root(&fixture.root);

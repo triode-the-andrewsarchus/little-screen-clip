@@ -1105,7 +1105,7 @@ impl Worker {
                 cancel,
             } => {
                 let result = self.search(id, &path, &query, hidden, &cancel, here);
-                if result.is_err() {
+                if self.model.as_ref().is_some_and(|model| !model.usable()) {
                     self.model = None;
                     self.snapshot.lock().unwrap().backend = None;
                 }

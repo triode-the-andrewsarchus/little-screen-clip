@@ -13,6 +13,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use little_clip_core::file_inventory::{self as filesystem, Directory, Entry};
 use little_clip_core::process::CommandRequest;
+use rustix::process::{
+    DumpableBehavior, Resource, Rlimit, getrlimit, set_dumpable_behavior, setrlimit,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     io::Read,
@@ -277,7 +280,7 @@ fn call_with(
 
 /// Runs one request in the disposable, explicitly dispatched reader process.
 ///
-/// Installs the existing address-space/CPU limits before executing the request.
+/// Restricts the process before reading stdin and applies an operation-specific CPU budget.
 /// Never call this in a GUI or coordinator process. Hosts must dispatch
 /// `--internal-file-search-reader` before ordinary CLI/application startup.
 ///
@@ -285,6 +288,10 @@ fn call_with(
 /// Returns invalid/oversized input, limit installation or response I/O failures.
 /// Operation failures retain the existing serialized result protocol.
 pub fn run() -> Result<(), String> {
+    lower_reader_limit(Resource::As, 2 * 1024 * 1024 * 1024, 2 * 1024 * 1024 * 1024)?;
+    lower_reader_limit(Resource::Core, 0, 0)?;
+    lower_reader_limit(Resource::Cpu, 240, 250)?;
+    set_dumpable_behavior(DumpableBehavior::NotDumpable).map_err(|error| error.to_string())?;
     let mut bytes = Vec::new();
     std::io::stdin()
         .take(16 * 1024 * 1024 + 1)
@@ -294,34 +301,31 @@ pub fn run() -> Result<(), String> {
         return Err("Search reader request exceeds limit".into());
     }
     let request = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    reader_limits(&request)?;
-    let result = execute(request);
-    serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|e| e.to_string())
-}
-
-// Called only in the disposable helper, never by in-process test execution.
-fn reader_limits(request: &Request) -> Result<(), String> {
-    let (cpu, hard) = match request {
+    let (cpu, hard) = match &request {
         Request::Restore { .. } => (240, 250),
         Request::Extract { entry, .. } if little_clip_core::document::is_rtf(&entry.path) => {
             (20, 25)
         }
         _ => (60, 70),
     };
-    for (resource, soft, hard) in [
-        (rustix::process::Resource::As, 2_147_483_648, 2_147_483_648),
-        (rustix::process::Resource::Cpu, cpu, hard),
-    ] {
-        rustix::process::setrlimit(
-            resource,
-            rustix::process::Rlimit {
-                current: Some(soft),
-                maximum: Some(hard),
-            },
-        )
-        .map_err(|error| error.to_string())?;
-    }
-    Ok(())
+    lower_reader_limit(Resource::Cpu, cpu, hard)?;
+    let result = execute(request);
+    serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|e| e.to_string())
+}
+
+// Called only by the disposable reader entry point.
+fn lower_reader_limit(resource: Resource, soft: u64, hard: u64) -> Result<(), String> {
+    let inherited = getrlimit(resource);
+    let maximum = hard.min(inherited.maximum.unwrap_or(hard));
+    let current = soft.min(maximum).min(inherited.current.unwrap_or(soft));
+    setrlimit(
+        resource,
+        Rlimit {
+            current: Some(current),
+            maximum: Some(maximum),
+        },
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn execute(request: Request) -> Result<Reply, String> {
@@ -794,15 +798,22 @@ fn pdf(path: &Path, cursor: usize, text_only: bool) -> Result<Prepared, String> 
 fn photo(entry: &Entry, file: &mut std::fs::File) -> Result<Prepared, String> {
     use image::ImageDecoder;
     const EDGE: u32 = 1024;
+    const MAX_PHOTO_BYTES: u64 = 256 * 1024 * 1024;
     let image = if little_clip_core::raw_image::is_raw_image_path(&entry.path) {
         let cancelled = AtomicBool::new(false);
         little_clip_core::raw_image::decode_embedded_preview(file, EDGE, 1, &cancelled)
             .ok_or("RAW embedded preview unavailable")?
     } else {
+        if file.metadata().map_err(|error| error.to_string())?.len() > MAX_PHOTO_BYTES {
+            return Err("Photo exceeds the 256 MiB input limit".into());
+        }
         let mut bytes = Vec::new();
-        file.take(256 * 1024 * 1024 + 1)
+        file.take(MAX_PHOTO_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_PHOTO_BYTES {
+            return Err("Photo exceeds the 256 MiB input limit".into());
+        }
         if little_clip_core::item::is_svg_bytes(&bytes) {
             return svg::prepare(&bytes);
         }
@@ -911,6 +922,22 @@ mod tests {
         let image = image::load_from_memory(&bytes).unwrap().into_rgb8();
         assert_eq!(image.dimensions(), (6, 12));
         assert_eq!(image.get_pixel(0, 0).0, [20, 40, 200]);
+    }
+
+    #[test]
+    fn oversized_photo_is_rejected_before_reading_decoder_input() {
+        use std::io::Seek;
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("oversized.png");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(256 * 1024 * 1024 + 1)
+            .unwrap();
+        let (_, entry) = only_source(folder.path());
+        let mut source = std::fs::File::open(path).unwrap();
+        assert!(matches!(photo(&entry, &mut source), Err(error) if error.contains("input limit")));
+        assert_eq!(source.stream_position().unwrap(), 0);
     }
 
     #[test]
