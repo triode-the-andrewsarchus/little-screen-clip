@@ -335,6 +335,14 @@ pub(super) struct Capture {
     error: Option<String>,
 }
 impl Capture {
+    #[cfg(test)]
+    pub(super) fn with_test_snapshot(bytes: &[u8]) -> Self {
+        Self {
+            snapshot: Some(decode(bytes, Format::Glyphs).unwrap()),
+            ..Self::default()
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,

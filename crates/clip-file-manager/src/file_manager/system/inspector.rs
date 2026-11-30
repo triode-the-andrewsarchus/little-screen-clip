@@ -122,7 +122,6 @@ impl Inspector {
         );
     }
     fn browse(&mut self, relation: Relation) {
-        self.console = Default::default();
         self.pending = None;
         let namespace = self.document.namespace.clone();
         self.browsing = Some(
@@ -246,11 +245,7 @@ impl Inspector {
                 self.console = Default::default();
                 (self.document, self.error) = self.history.pop().unwrap();
                 self.refreshed = std::time::Instant::now();
-                self.next_delay = if self.error.is_some() {
-                    Duration::from_secs(2)
-                } else {
-                    Duration::from_secs(1)
-                };
+                self.next_delay = Duration::from_secs(1);
             }
             if ui
                 .add(ButtonRole::Secondary.button("Refresh", palette))
@@ -445,6 +440,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn failed_browser_handoff_keeps_the_console_capture_visible() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("related-file");
+        std::fs::write(&path, "fixture").unwrap();
+        let relation = Relation::new("Browse fixture", path.clone());
+        let mut document = super::super::worker::interface(&path).unwrap();
+        document.kind = little_clip_core::kernel_interface::Kind::Character { major: 7, minor: 1 };
+        std::fs::remove_file(path).unwrap();
+        let mut inspector = Inspector::new(document);
+        let capture = "Captured fixture screen";
+        inspector.console = super::super::console::Capture::with_test_snapshot(capture.as_bytes());
+        inspector.next_delay = Duration::from_secs(30);
+        inspector.browse(relation);
+
+        let context = egui::Context::default();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while inspector.browsing.is_some() {
+            inspector.poll(&context);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(inspector.error.is_some());
+        assert!(inspector.take_browser_target().is_none());
+        let output = clip_ui::test_support::run_frame(&context, Default::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    inspector
+                        .console
+                        .show(ui, &inspector.document, &AppPalette::default());
+                })
+            });
+        });
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == capture
+        )));
+    }
+
+    #[test]
     fn refresh_completion_preserves_original_generation_of_retained_observations() {
         let previous = super::super::retained_provenance_fixture();
         let mut current = previous.clone();
@@ -593,6 +627,7 @@ mod tests {
             current.path = "/proc/version".into();
             current.last_error = Some("Different object's error".into());
             let mut inspector = Inspector::new(current);
+            inspector.next_delay = Duration::from_secs(30);
             inspector
                 .history
                 .push((previous.clone(), previous_error.clone()));
@@ -649,6 +684,7 @@ mod tests {
             assert_eq!(inspector.document.facts[0].observed_generation, Some(40));
             assert!(inspector.document.facts[0].retained);
             assert!(inspector.history.is_empty());
+            assert_eq!(inspector.next_delay, Duration::from_secs(1));
             assert!(inspector.pending.is_none());
             assert!(inspector.take_browser_target().is_none());
             assert!(!close);
