@@ -14,6 +14,7 @@ use little_clip_core::{
     BackgroundJobs,
     eda::{EdaFormat, is_gerber_gbr_path, is_spice_raw_path, ltspice, read_document_with_source},
     engineering::{
+        scope::Channel,
         tags::{Document, Memory},
         waveforms::{Peak, display_value, time_span},
     },
@@ -99,12 +100,8 @@ impl Viewer {
         let waveform_end = sources
             .iter()
             .filter_map(|input| input.waveform.as_ref())
-            .map(|wave| {
-                let span = time_span(&wave.overview().channels);
-                span.end - span.start
-            })
-            .fold(0.0_f64, f64::max)
-            .max(1e-12);
+            .map(|wave| waveform_duration(&wave.overview().channels))
+            .fold(1e-12_f64, f64::max);
         let keys = diff_keys(&sources[0].facts, &sources[1].facts, false);
         let tags = tag_memory::View::compare([sources[0].memory(), sources[1].memory()]);
         let mode = match (sources[0].eda, sources[1].eda) {
@@ -436,12 +433,13 @@ impl Viewer {
             .unwrap_or(0);
         if channels > 0 {
             ui.horizontal(|ui| {
-                ui.label("Channel");
+                let channel_label = ui.label("Channel");
                 ui.add(
                     egui::DragValue::new(&mut self.channel)
                         .range(0..=channels - 1)
                         .custom_formatter(|n, _| format!("{}", n as usize + 1)),
-                );
+                )
+                .labelled_by(channel_label.id);
                 if ui.button("Fit waveforms").clicked() {
                     self.waveform = 0.0..self.waveform_end;
                 }
@@ -466,8 +464,7 @@ impl Viewer {
                         if let Some(wave) = &source.waveform
                             && ui.small_button("Fit recording").clicked()
                         {
-                            let domain = time_span(&wave.overview().channels);
-                            zoom = Some(0.0..(domain.end - domain.start).max(1e-12));
+                            zoom = Some(0.0..waveform_duration(&wave.overview().channels));
                         }
                     });
                     if let Some(wave) = &source.waveform {
@@ -483,15 +480,15 @@ impl Viewer {
                             );
                             let painter = ui.painter_at(area);
                             painter.rect_filled(plot, 3.0, ui.visuals().extreme_bg_color);
-                            let start = time_span(&overview.channels).start;
-                            let span = start + self.waveform.start..start + self.waveform.end;
                             let bounds = self.common_scale(&channel.unit);
+                            let mut relative_channel = channel.clone();
+                            relative_channel.start_seconds -= time_span(&overview.channels).start;
                             let envelope = &overview.envelopes[self.channel];
                             scope_view::plot::draw_envelope(
                                 &painter.with_clip_rect(plot),
                                 plot,
-                                &span,
-                                channel,
+                                &self.waveform,
+                                &relative_channel,
                                 envelope,
                                 bounds,
                                 scope_view::plot::color(index),
@@ -562,6 +559,20 @@ impl Viewer {
         }
         bounds
     }
+}
+
+fn waveform_duration(channels: &[Channel]) -> f64 {
+    let origin = time_span(channels).start;
+    // Compute duration on the relative axis so a short span isn't rounded
+    // away when the capture uses a large absolute time origin.
+    channels
+        .iter()
+        .map(|channel| {
+            (channel.sample_count as f64)
+                .mul_add(channel.interval_seconds, channel.start_seconds - origin)
+        })
+        .filter(|end| end.is_finite())
+        .fold(1e-12, f64::max)
 }
 
 fn select_source(ui: &mut Ui, side: &str, sources: &[Input], selected: &mut usize, exclude: usize) {
@@ -766,6 +777,35 @@ mod tests {
         Harness,
         kittest::{NodeT, Queryable},
     };
+
+    #[test]
+    fn one_sample_at_a_large_time_origin_stays_visible_when_fitting() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = ["before.csv", "after.csv"].map(|name| folder.path().join(name));
+        for path in &paths {
+            std::fs::write(
+                path,
+                b"X,CH2,Start,Increment,\nSequence,Volt,1e12,1e-9,\n0,2,,,",
+            )
+            .unwrap();
+        }
+        let viewer = Viewer::load(paths.into(), &AtomicBool::new(false)).unwrap();
+        assert!(
+            viewer
+                .sources
+                .iter()
+                .all(|source| source.waveform.is_some())
+        );
+        assert_eq!(viewer.waveform, 0.0..1e-9);
+
+        let mut harness = Harness::builder()
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, viewer: &mut Viewer| viewer.summaries(ui), viewer);
+        harness.state_mut().waveform = 0.0..1e-12;
+        harness.get_by_label("Fit waveforms").click();
+        harness.run();
+        assert_eq!(harness.state().waveform, 0.0..1e-9);
+    }
 
     #[test]
     fn artwork_pair_keeps_the_physical_cursor_when_switching_sides() {
