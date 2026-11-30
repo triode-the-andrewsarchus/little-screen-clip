@@ -200,9 +200,13 @@ pub(super) struct Viewer {
 
 impl Viewer {
     pub(super) fn load(path: &Path, cancel: &AtomicBool) -> Result<Self, String> {
-        let world = Arc::new(World::open(path, cancel)?);
+        World::open(path, cancel).map(Self::from_world)
+    }
+
+    pub(super) fn from_world(world: World) -> Self {
+        let world = Arc::new(world);
         let overviews = world.dimensions.iter().map(Overview::new).collect();
-        Ok(Self {
+        Self {
             world,
             overviews,
             check: ReadCheck::default(),
@@ -210,7 +214,7 @@ impl Viewer {
             camera: None,
             tiles: BTreeMap::new(),
             frame: 0,
-        })
+        }
     }
 
     pub(super) fn set_check(&mut self, check: ReadCheck) {

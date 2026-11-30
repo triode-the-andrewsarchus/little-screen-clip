@@ -140,11 +140,15 @@ impl FileManagerApp {
         match initial {
             Startup::Browse(Some(path)) => browser.navigate(path, Navigation::New),
             Startup::Browse(None) => {}
-            Startup::File(path) => {
+            Startup::File(path, pinned) => {
                 if let Some(parent) = path.parent() {
                     browser.navigate(parent.to_owned(), Navigation::New);
                 }
-                viewers.open(path);
+                if let Some(file) = pinned {
+                    viewers.open_pinned_map(path, file);
+                } else {
+                    viewers.open(path);
+                }
             }
             Startup::Location(location) => viewers.open_location(&location),
         }
@@ -961,7 +965,7 @@ impl eframe::App for FileManagerApp {
 
 enum Startup {
     Browse(Option<PathBuf>),
-    File(PathBuf),
+    File(PathBuf, Option<std::fs::File>),
     Location(little_clip_core::geography::places::Location),
 }
 
@@ -974,7 +978,14 @@ pub fn run(initial: Option<PathBuf>) -> Result<(), eframe::Error> {
 }
 
 pub fn run_file(path: PathBuf) -> Result<(), eframe::Error> {
-    run_with(Startup::File(std::path::absolute(&path).unwrap_or(path)))
+    run_with(Startup::File(
+        std::path::absolute(&path).unwrap_or(path),
+        None,
+    ))
+}
+
+pub fn run_pinned_map(path: PathBuf, file: std::fs::File) -> Result<(), eframe::Error> {
+    run_with(Startup::File(path, Some(file)))
 }
 
 pub fn run_location(

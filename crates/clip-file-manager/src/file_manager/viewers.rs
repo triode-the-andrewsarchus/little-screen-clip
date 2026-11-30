@@ -235,6 +235,12 @@ impl Viewers {
         self.open_on(path, false);
     }
 
+    pub(super) fn open_pinned_map(&mut self, path: PathBuf, file: std::fs::File) {
+        self.open_job(path, false, move |name, cancelled| {
+            load_pinned_map(name, file, cancelled)
+        });
+    }
+
     pub fn open_poi_folder(&mut self, path: PathBuf) {
         self.open_job(path, false, |source, cancelled| {
             super::geography::Viewer::load_poi_folder(source, cancelled)
@@ -966,6 +972,42 @@ fn kind(path: &Path) -> Kind {
     } else {
         Kind::External
     }
+}
+
+fn load_pinned_map(
+    name: &Path,
+    mut file: std::fs::File,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<(Loaded, Option<FileSource>), String> {
+    use little_clip_core::{
+        geography::{Document, trajectory::Trajectory},
+        minecraft,
+    };
+
+    if file.metadata().map_err(|error| error.to_string())?.is_dir() || minecraft::is_map_file(name)
+    {
+        let world = minecraft::World::open_pinned(name, file, cancelled)?;
+        return Ok((
+            Loaded::Minecraft(Box::new(super::minecraft::Viewer::from_world(world))),
+            None,
+        ));
+    }
+    let identity = FileSource::capture_file(&file)?;
+    let viewer = if Format::for_path(name) == Some(Format::Geography) {
+        let document = Document::from_open_file(name, &mut file)?;
+        super::geography::Viewer::from_named_document(name, document)
+    } else {
+        let trajectory = Trajectory::read_open_file(name, &mut file, cancelled)?
+            .ok_or("Unsupported map or trajectory file")?;
+        super::geography::Viewer::from_trajectory(trajectory)?
+    };
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Map opening cancelled".into());
+    }
+    if FileSource::capture_file(&file)? != identity {
+        return Err("Map source changed during opening".into());
+    }
+    Ok((Loaded::Geography(Box::new(viewer)), Some(identity)))
 }
 
 // Separate ordinary-file identity admission/publication from job orchestration.
@@ -2017,6 +2059,21 @@ internal events logged
     }
 
     #[test]
+    fn pinned_geography_uses_the_original_format_and_never_reads_a_replacement() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("track.geojson");
+        std::fs::write(&path, br#"{"type":"Point","coordinates":[-90.0,40.0]}"#).unwrap();
+        let file = little_clip_core::kernel_interface::open_content(&path, true).unwrap();
+        let moved = scratch.path().join("original");
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::write(&path, b"invalid replacement").unwrap();
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let (loaded, identity) = load_pinned_map(&path, file, &cancelled).unwrap();
+        assert!(matches!(loaded, Loaded::Geography(_)));
+        assert_eq!(identity.unwrap().path(), moved);
+    }
+
+    #[test]
     fn trajectory_files_open_as_geography() {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples");
         let config = AppConfig::default();
@@ -2031,6 +2088,15 @@ internal events logged
         ] {
             assert!(
                 matches!(open(&examples.join(file)), Loaded::Geography(_)),
+                "{file}"
+            );
+            let path = examples.join(file);
+            let handle = little_clip_core::kernel_interface::open_content(&path, true).unwrap();
+            assert!(
+                matches!(
+                    load_pinned_map(&path, handle, &cancelled),
+                    Ok((Loaded::Geography(_), Some(_)))
+                ),
                 "{file}"
             );
         }

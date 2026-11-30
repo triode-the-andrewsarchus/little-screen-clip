@@ -346,11 +346,15 @@ impl SkyState {
 impl Viewer {
     pub fn load(path: &Path) -> Result<Self, String> {
         let document = read(path, &AtomicBool::new(false))?;
+        Ok(Self::from_named_document(path, document))
+    }
+
+    pub(super) fn from_named_document(path: &Path, document: Document) -> Self {
         let interpolate_gpx = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("gpx"));
         let timeline = timeline::Timeline::new(&document);
-        Ok(Self::from_document(document, timeline, interpolate_gpx))
+        Self::from_document(document, timeline, interpolate_gpx)
     }
 
     pub fn load_poi_folder(path: &Path, cancelled: &AtomicBool) -> Result<Self, String> {

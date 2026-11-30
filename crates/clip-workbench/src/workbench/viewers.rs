@@ -12,14 +12,66 @@ fn geographic_path(path: &std::path::Path) -> bool {
     Format::for_path(path) == Some(Format::Geography)
 }
 
-fn file_manager_command() -> std::process::Command {
-    const NAME: &str = "clip-file-manager";
-    let binary = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|parent| parent.join(NAME)))
-        .filter(|path| path.is_file())
-        .unwrap_or_else(|| PathBuf::from(NAME));
-    std::process::Command::new(binary)
+fn file_manager_request(target: MapTarget) -> std::io::Result<little_clip_core::CommandRequest> {
+    use little_clip_core::{CommandRequest, kernel_interface};
+    use std::os::fd::AsRawFd;
+
+    let binary = std::env::current_exe()?.with_file_name("clip-file-manager");
+    let request = CommandRequest::new(binary);
+    match target {
+        MapTarget::Location(text) => Ok(request.arg("--map-location").arg(text)),
+        MapTarget::File(path) => {
+            let path = std::path::absolute(path)?;
+            let pinned = kernel_interface::pin(&path, true)?;
+            if kernel_interface::classify_handle(&pinned)?.protected() {
+                return Err(std::io::Error::other("Map source is not ordinary content"));
+            }
+            let file = if pinned.metadata()?.is_dir() {
+                pinned
+            } else {
+                kernel_interface::open_content(
+                    std::path::Path::new(&format!("/proc/self/fd/{}", pinned.as_raw_fd())),
+                    true,
+                )?
+            };
+            let (request, descriptor) = request.inherit_handle(&file)?;
+            Ok(request
+                .arg("--internal-map-file-fd")
+                .arg(descriptor.to_string())
+                .arg(path))
+        }
+    }
+}
+
+#[cfg(test)]
+mod map_handoff_tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn map_launch_preserves_the_original_name_and_pins_the_open_file() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("map.gpx");
+        std::fs::write(&path, b"original").unwrap();
+        let request = file_manager_request(MapTarget::File(path.clone())).unwrap();
+        let command = request.build_command();
+        assert_eq!(
+            command.get_program(),
+            std::env::current_exe()
+                .unwrap()
+                .with_file_name("clip-file-manager")
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args[0], "--internal-map-file-fd");
+        assert_eq!(args[2], path.as_os_str());
+        let fd = args[1].to_str().unwrap().parse().unwrap();
+        std::fs::rename(&path, scratch.path().join("old")).unwrap();
+        std::fs::write(&path, b"replacement").unwrap();
+        let mut opened = little_clip_core::process::duplicate_inherited_handle(fd).unwrap();
+        let mut contents = String::new();
+        opened.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "original");
+    }
 }
 
 impl WorkbenchApp {
@@ -481,21 +533,8 @@ impl WorkbenchApp {
     }
 
     fn open_map(&mut self, target: MapTarget) -> bool {
-        let mut command = file_manager_command();
-        match target {
-            MapTarget::File(path) => {
-                let absolute = std::path::absolute(&path).unwrap_or(path);
-                command.arg("--map-file").arg(absolute);
-            }
-            MapTarget::Location(text) => {
-                command.arg("--map-location").arg(text);
-            }
-        }
-        match command.spawn() {
-            Ok(mut child) => {
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
+        match file_manager_request(target).and_then(|request| request.launch_handoff()) {
+            Ok(()) => {
                 self.clear_status_message();
                 true
             }

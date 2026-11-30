@@ -32,6 +32,12 @@ fn main() -> Result<(), eframe::Error> {
         eprintln!("Expected a coordinate pair or a recognizable place name");
         std::process::exit(2);
     }
+    if first
+        .as_deref()
+        .is_some_and(|arg| arg == "--internal-map-file-fd")
+    {
+        return run_pinned_map(args);
+    }
     if first.as_deref().is_some_and(|arg| arg == "--map-file") {
         if let Some(path) = args.next().filter(|_| args.next().is_none()) {
             return clip_file_manager::file_manager::run_file(PathBuf::from(path));
@@ -44,4 +50,30 @@ fn main() -> Result<(), eframe::Error> {
         std::process::exit(2);
     }
     clip_file_manager::file_manager::run(first.map(PathBuf::from))
+}
+
+fn run_pinned_map(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<(), eframe::Error> {
+    let descriptor = args
+        .next()
+        .and_then(|arg| arg.to_str()?.parse::<i32>().ok());
+    let path = args.next().map(PathBuf::from);
+    let (Some(descriptor), Some(path), None) = (descriptor, path, args.next()) else {
+        eprintln!("Expected an inherited descriptor and original map path");
+        std::process::exit(2);
+    };
+    if descriptor < 3 || !path.is_absolute() {
+        eprintln!("Invalid inherited map source");
+        std::process::exit(2);
+    }
+    let file = match little_clip_core::process::duplicate_inherited_handle(descriptor) {
+        Ok(file) => file,
+        Err(error) => {
+            eprintln!("Could not receive map file: {error}");
+            std::process::exit(2);
+        }
+    };
+    // SAFETY: this startup protocol transfers the inherited descriptor before
+    // creating the application. The duplicate owns a separate descriptor.
+    unsafe { libc::close(descriptor) };
+    clip_file_manager::file_manager::run_pinned_map(path, file)
 }

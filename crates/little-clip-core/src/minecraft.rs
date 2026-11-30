@@ -228,6 +228,12 @@ impl World {
     pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Self, String> {
         check_cancelled(cancel)?;
         let source = pin(path, true).map_err(|e| e.to_string())?;
+        Self::open_pinned(path, source, cancel)
+    }
+
+    /// Opens a retained Minecraft source, using the original name for region coordinates.
+    pub fn open_pinned(path: &Path, source: File, cancel: &AtomicBool) -> Result<Self, String> {
+        check_cancelled(cancel)?;
         if classify_handle(&source)
             .map_err(|e| e.to_string())?
             .protected()
@@ -254,7 +260,8 @@ impl World {
             return Err("Minecraft source changed during opening".into());
         }
         if is_level_file(path) {
-            return Self::open_save(parent, directory, Some(name), cancel);
+            let file = open_content(&descriptor_path(&source), true).map_err(|e| e.to_string())?;
+            return Self::open_save(parent, directory, read_spawn_file(file), cancel);
         }
 
         let position = parse_region_name(name).unwrap_or([0, 0]);
@@ -277,14 +284,15 @@ impl World {
     fn open_save(
         path: &Path,
         root: File,
-        level_name: Option<&OsStr>,
+        spawn: Option<Position>,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
-        let preferred = level_name
-            .into_iter()
-            .chain(["level.dat", "level.dat_old"].map(OsStr::new))
-            .find_map(|name| read_spawn(&root, name))
-            .unwrap_or_default();
+        let preferred = spawn.unwrap_or_else(|| {
+            ["level.dat", "level.dat_old"]
+                .into_iter()
+                .find_map(|name| read_spawn(&root, OsStr::new(name)))
+                .unwrap_or_default()
+        });
         let mut dimensions = Vec::new();
         let mut first_error = None;
         for (name, directory) in region_directories(&root) {
@@ -382,8 +390,12 @@ fn add_preview_tile(
 }
 
 fn read_spawn(root: &File, name: &OsStr) -> Option<Position> {
-    use minedmap_render::{LevelDat, LevelDatData};
     let file = open_content(&descriptor_path(root).join(name), false).ok()?;
+    read_spawn_file(file)
+}
+
+fn read_spawn_file(file: File) -> Option<Position> {
+    use minedmap_render::{LevelDat, LevelDatData};
     let level: LevelDat = minedmap_render::data::from_reader(file).ok()?;
     let position = match level.data {
         LevelDatData::V0 { spawn_x, spawn_z } => [spawn_x, spawn_z],
@@ -450,9 +462,12 @@ mod tests {
         assert_eq!([preview.width, preview.height], [260, 260]);
         assert!(is_world_directory(&fixture));
         assert_eq!(world.dimensions[0].focus, [-1, 2]);
-        for source in [fixture.join("level.dat"), region] {
+        for source in [fixture.clone(), fixture.join("level.dat"), region] {
             let opened = World::open(&source, &cancel).unwrap();
             assert_eq!(opened.thumbnail(&cancel).unwrap(), preview);
+            let handle = pin(&source, true).unwrap();
+            let opened = World::open_pinned(&source, handle, &cancel).unwrap();
+            assert_eq!(opened.dimensions[0].focus, [-1, 2]);
         }
         // A damaged chunk leaves one quadrant transparent while nearby terrain
         // retains the colors of its three block types.
@@ -482,9 +497,15 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let world = World::open(root, &cancel).unwrap();
         assert_eq!(world.dimensions.len(), 1);
+        let pinned = pin(&path, true).unwrap();
         let replacement = root.join("replacement");
         std::fs::write(&replacement, REGION).unwrap();
         std::fs::rename(&replacement, &path).unwrap();
+        assert!(
+            World::open_pinned(&path, pinned, &cancel)
+                .unwrap_err()
+                .contains("changed")
+        );
         assert!(
             world.dimensions[0]
                 .render([-1, 2], &cancel)
