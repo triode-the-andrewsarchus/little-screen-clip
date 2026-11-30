@@ -278,10 +278,12 @@ def main():
     hard = resource.getrlimit(resource.RLIMIT_AS)[1]
     memory = min(memory, hard) if hard != resource.RLIM_INFINITY else memory
     resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
-    cpu_hard = resource.getrlimit(resource.RLIMIT_CPU)[1]
-    cpu_soft = min(20, cpu_hard) if cpu_hard != resource.RLIMIT_INFINITY else 20
-    cpu_max = min(25, cpu_hard) if cpu_hard != resource.RLIMIT_INFINITY else 25
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu_soft, cpu_max))
+    inherited_soft, inherited_hard = resource.getrlimit(resource.RLIMIT_CPU)
+    cpu_hard = min(25, inherited_hard) if inherited_hard != resource.RLIM_INFINITY else 25
+    cpu_soft = min(20, cpu_hard)
+    if inherited_soft != resource.RLIM_INFINITY:
+        cpu_soft = min(cpu_soft, inherited_soft)
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu_soft, cpu_hard))
     try:
         if not re.fullmatch(r"/proc/self/fd/\d+", args.source):
             raise ValueError("Expected an inherited source descriptor")
