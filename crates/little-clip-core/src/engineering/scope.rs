@@ -10,13 +10,7 @@ mod tektronix;
 
 use binary::Lane;
 
-use std::{
-    fs::File,
-    ops::Range,
-    os::unix::fs::FileExt,
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::{fs::File, ops::Range, os::unix::fs::FileExt, path::Path, sync::atomic::AtomicBool};
 
 /// Maximum header prefix needed to recognize a supported scope capture.
 pub const HEADER_BYTES: usize = tektronix::HEADER_BYTES;
@@ -210,17 +204,14 @@ impl Capture {
 }
 
 fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        Err("Scope sample read cancelled.".into())
-    } else {
-        Ok(())
-    }
+    crate::engineering::support::check_cancelled(cancel, || "Scope sample read cancelled.".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Seek, SeekFrom, Write};
+    use std::sync::atomic::Ordering;
 
     const RIGOL_HEADER_BYTES: usize = rigol::HEADER_BYTES;
 

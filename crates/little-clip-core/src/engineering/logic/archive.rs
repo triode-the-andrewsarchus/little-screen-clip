@@ -1,6 +1,7 @@
 //! Seekable logic archive members backed by a retained regular file.
 
 use super::check_cancel;
+use crate::engineering::support::{le_u16, le_u32, le_u64};
 use flate2::read::DeflateDecoder;
 use std::{
     collections::BTreeMap,
@@ -394,18 +395,6 @@ fn read_zip64(file: &File, eocd: u64) -> Result<(u64, u64, u64, u64), String> {
         le_u64(&record, 32),
         at,
     ))
-}
-
-fn le_u16(bytes: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap())
-}
-
-fn le_u32(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
-}
-
-fn le_u64(bytes: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 
 fn io_error(error: io::Error) -> String {

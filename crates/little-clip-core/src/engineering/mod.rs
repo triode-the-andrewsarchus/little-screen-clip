@@ -12,6 +12,7 @@ pub mod packets;
 pub mod pulses;
 pub mod radio;
 pub mod scope;
+mod support;
 pub mod tags;
 pub mod touchstone;
 pub mod waveforms;

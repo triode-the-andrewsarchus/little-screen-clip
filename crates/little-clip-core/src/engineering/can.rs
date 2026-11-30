@@ -15,7 +15,7 @@ use std::{
     io::{self, Read},
     ops::Range,
     os::unix::fs::{FileExt, MetadataExt},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::AtomicBool,
 };
 
 pub use index::{ActivityBin, ChannelSummary, Filter, Filtered, IdentifierSummary, Index, Summary};
@@ -388,10 +388,7 @@ impl Read for Positioned<'_> {
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err("CAN capture read canceled".into());
-    }
-    Ok(())
+    crate::engineering::support::check_cancelled(cancel, || "CAN capture read canceled".into())
 }
 
 fn dlc_bytes(dlc: u16) -> Option<u16> {

@@ -31,23 +31,36 @@ pub struct MidiNote {
     pub duration_sec: f32,
 }
 
+const NOTE_NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+fn pitch_class(key: u8) -> &'static str {
+    NOTE_NAMES[usize::from(key % 12)]
+}
+
+fn scientific_octave(key: u8) -> i32 {
+    i32::from(key / 12) - 1
+}
+
+pub(crate) fn midi_note_name(key: u8) -> String {
+    format!("{}{}", pitch_class(key), scientific_octave(key))
+}
+
 impl MidiNote {
     /// Returns the pitch class name without octave (e.g. "C", "F#").
     pub fn note_name(&self) -> &'static str {
-        const NOTE_NAMES: [&str; 12] = [
-            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-        ];
-        NOTE_NAMES[(self.key % 12) as usize]
+        pitch_class(self.key)
     }
 
     /// Returns the scientific octave number (e.g. 4 for Middle C).
     pub fn octave(&self) -> i32 {
-        (self.key as i32 / 12) - 1
+        scientific_octave(self.key)
     }
 
     /// Returns the full scientific note name with octave (e.g. "C4", "A#3").
     pub fn full_name(&self) -> String {
-        format!("{}{}", self.note_name(), self.octave())
+        midi_note_name(self.key)
     }
 
     /// Computes the fundamental frequency in Hertz (based on A4 = 440 Hz equal temperament).

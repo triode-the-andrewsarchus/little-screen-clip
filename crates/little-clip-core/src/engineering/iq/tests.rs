@@ -1,5 +1,6 @@
 use super::*;
 use std::io::{Seek, SeekFrom, Write};
+use std::sync::atomic::Ordering;
 
 fn source(bytes: &[u8]) -> File {
     let mut file = tempfile::tempfile().unwrap();

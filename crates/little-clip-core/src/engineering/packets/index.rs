@@ -1,9 +1,8 @@
 use super::*;
-use std::collections::BTreeMap;
+use crate::engineering::support::ActivityBuckets;
 
 const MAX_CHECKPOINTS: usize = 65_536;
 const INITIAL_STRIDE: u64 = 256;
-const MAX_BUCKETS: i128 = 1024;
 
 #[derive(Clone, Copy, Debug)]
 struct Checkpoint {
@@ -142,7 +141,7 @@ pub(super) fn build<R: BufRead + Seek>(
         Container::Legacy(legacy) => (Vec::new(), Some(legacy.interface.clone())),
         Container::Ng(ng) => (ng.sections().cloned().collect(), None),
     };
-    let time_bounds = activity.bounds;
+    let time_bounds = activity.buckets.bounds();
     let untimed = activity.untimed;
     Ok(Index {
         format: reader.format(),
@@ -196,10 +195,8 @@ pub(super) fn window<R: BufRead + Seek>(
 
 #[derive(Default)]
 struct Activity {
-    bounds: Option<[i128; 2]>,
     untimed: u64,
-    buckets: BTreeMap<i128, Count>,
-    shift: u32,
+    buckets: ActivityBuckets<Count>,
 }
 
 pub(super) fn activity(headers: impl Iterator<Item = PacketHeader>) -> Vec<ActivityBin> {
@@ -237,45 +234,24 @@ impl Activity {
             self.untimed += 1;
             return;
         };
-        let ns = time.unix_nanoseconds();
-        let [mut first, mut end] = self.bounds.unwrap_or([ns, ns]);
-        first = first.min(ns);
-        end = end.max(ns);
-        self.bounds = Some([first, end]);
-        self.fit(first, end);
-        self.buckets
-            .entry(ns >> self.shift)
-            .or_default()
-            .merge(Count {
+        self.buckets.push(
+            time.unix_nanoseconds(),
+            Count {
                 packets: 1,
                 bytes: u64::from(header.captured_len),
                 first: header.row,
                 last: header.row,
-            });
-    }
-
-    fn fit(&mut self, first: i128, end: i128) {
-        let mut shift = self.shift;
-        while (end >> shift) - (first >> shift) >= MAX_BUCKETS {
-            shift += 1;
-        }
-        let delta = shift - self.shift;
-        if delta != 0 {
-            self.shift = shift;
-            let prior = std::mem::take(&mut self.buckets);
-            for (key, count) in prior {
-                self.buckets.entry(key >> delta).or_default().merge(count);
-            }
-        }
+            },
+            Count::merge,
+        );
     }
 
     fn finish(self) -> Vec<ActivityBin> {
-        let shift = self.shift;
         self.buckets
-            .into_iter()
-            .map(|(key, count)| ActivityBin {
-                start_ns: key << shift,
-                end_ns: (key + 1) << shift,
+            .bins()
+            .map(|(time, count)| ActivityBin {
+                start_ns: time.start,
+                end_ns: time.end,
                 packets: count.packets,
                 captured_bytes: count.bytes,
                 first_row: count.first,

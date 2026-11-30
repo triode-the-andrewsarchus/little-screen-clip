@@ -2,6 +2,7 @@
 //! ported from `ModularPatchTools.Core.Catalog` and `ModularPatchTools.Diagram.Analysis`.
 
 use super::archive::PatchModule;
+use crate::presentation::midi::midi_note_name;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -719,7 +720,7 @@ pub fn resolve_midi_learn_name(
         && let Some(&note) = module.learned_notes.get(idx)
         && (0..128).contains(&note)
     {
-        return format!("{port} · {}", midi_note_name(note));
+        return format!("{port} · {}", midi_note_name(note as u8));
     }
     if port.starts_with("Cell ")
         && let Some(&cc) = module.learned_ccs.get(idx)
@@ -738,18 +739,9 @@ pub fn resolve_midi_learn_name(
         && let Some(&note) = module.learned_notes.get(idx)
         && (0..128).contains(&note)
     {
-        return format!("{port} · {}", midi_note_name(note));
+        return format!("{port} · {}", midi_note_name(note as u8));
     }
     port
-}
-
-fn midi_note_name(note: i32) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    let octave = (note / 12) - 1;
-    let pitch = NAMES[(note % 12) as usize];
-    format!("{pitch}{octave}")
 }
 
 fn general_midi_cc_name(cc: i32) -> Option<&'static str> {

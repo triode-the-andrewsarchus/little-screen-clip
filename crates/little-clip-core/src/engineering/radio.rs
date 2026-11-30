@@ -4,11 +4,7 @@ mod icf;
 mod tones;
 
 use crate::file_source::ReadCheck;
-use std::{
-    io::Read,
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::{io::Read, path::Path, sync::atomic::AtomicBool};
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CHANNELS: usize = 32_768;
@@ -379,11 +375,9 @@ fn check_channel_count(count: usize) -> Result<(), String> {
 }
 
 pub(super) fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        Err("Radio programming read cancelled".into())
-    } else {
-        Ok(())
-    }
+    crate::engineering::support::check_cancelled(cancel, || {
+        "Radio programming read cancelled".into()
+    })
 }
 
 #[cfg(test)]

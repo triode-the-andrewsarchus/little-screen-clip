@@ -11,10 +11,7 @@ use std::{
     fs::File,
     ops::Range,
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::AtomicBool},
 };
 
 const MAX_LANES: usize = 256;
@@ -482,11 +479,7 @@ fn has_extension(path: &Path, extension: &str) -> bool {
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        Err("Logic capture read cancelled.".into())
-    } else {
-        Ok(())
-    }
+    crate::engineering::support::check_cancelled(cancel, || "Logic capture read cancelled.".into())
 }
 
 #[cfg(test)]

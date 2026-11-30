@@ -3,12 +3,8 @@
 mod v1;
 mod v2;
 
-use std::{
-    fs::File,
-    ops::Range,
-    os::unix::fs::FileExt,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use crate::engineering::support::{le_u16 as u16_at, le_u32 as u32_at, le_u64 as u64_at};
+use std::{fs::File, ops::Range, os::unix::fs::FileExt, sync::atomic::AtomicBool};
 
 use super::{
     scope::{Channel, MAX_SAMPLES_PER_READ},
@@ -232,10 +228,7 @@ impl Reader {
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Joulescope read canceled".into());
-    }
-    Ok(())
+    crate::engineering::support::check_cancelled(cancel, || "Joulescope read canceled".into())
 }
 
 fn new_envelope(start: u64, end: u64, step: u64) -> Envelope {
@@ -309,16 +302,4 @@ fn add_samples(envelope: &mut Envelope, start: u64, samples: &[f32]) {
         envelope.peaks[(at / envelope.step) as usize].add(&samples[used..end]);
         used = end;
     }
-}
-
-fn u16_at(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
-}
-
-fn u32_at(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-}
-
-fn u64_at(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
 }

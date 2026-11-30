@@ -4,6 +4,7 @@
 //! and MIT/Apache-2.0 ablf crate. The scanner keeps physical container
 //! checkpoints so frame lookups need neither a full replay nor a temp file.
 
+use crate::engineering::support::{le_u16 as u16_at, le_u32 as u32_at};
 use std::{
     collections::VecDeque, io::Read, ops::Range, os::unix::fs::FileExt, sync::atomic::AtomicBool,
 };
@@ -470,12 +471,4 @@ fn identifier(raw: u32) -> Option<Identifier> {
 
 fn direction(tx: bool) -> Direction {
     if tx { Direction::Tx } else { Direction::Rx }
-}
-
-fn u16_at(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
-}
-
-fn u32_at(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
 }

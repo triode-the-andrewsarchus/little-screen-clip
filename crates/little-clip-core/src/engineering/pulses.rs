@@ -1,12 +1,7 @@
 //! Offline inspection of Flipper infrared banks and Sub-GHz records.
 
 use crate::file_source::{FileSource, ReadCheck};
-use std::{
-    io::Read,
-    ops::Range,
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::{io::Read, ops::Range, path::Path, sync::atomic::AtomicBool};
 
 pub const HEADER_BYTES: usize = 512;
 const MAX_PREVIEW_BYTES: usize = 48 * 1024;
@@ -299,11 +294,7 @@ fn add_pulses(
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        Err("Pulse capture read cancelled".into())
-    } else {
-        Ok(())
-    }
+    crate::engineering::support::check_cancelled(cancel, || "Pulse capture read cancelled".into())
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ use super::{
     Channel,
     binary::{ByteOrder, Encoding, Lane},
 };
+use crate::engineering::support::{le_f64, le_u32 as u32_at};
 
 const V1_HEADER_BYTES: usize = 0x11c;
 const V1_DATA_START: u64 = 0x800;
@@ -133,15 +134,11 @@ fn scaled(prefix: &[u8], offset: usize, unit: u32) -> Result<f64, &'static str> 
     let multiplier = MAGNITUDES
         .get(magnitude)
         .ok_or("Siglent waveform has an invalid magnitude.")?;
-    let value = f64::from_le_bytes(prefix[offset..offset + 8].try_into().unwrap()) * multiplier;
+    let value = le_f64(prefix, offset) * multiplier;
     if u32_at(prefix, offset + 12) != unit || !value.is_finite() {
         return Err("Siglent waveform has an invalid scaled field.");
     }
     Ok(value)
-}
-
-fn u32_at(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
 }
 
 #[cfg(test)]
