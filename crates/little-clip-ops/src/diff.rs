@@ -9,36 +9,15 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::ThemeSet;
-use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::parsing::SyntaxReference;
 #[cfg(test)]
 use uuid::Uuid;
 
-static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
-    let mut builder = SyntaxSet::load_defaults_nonewlines().into_builder();
-    for definition in [
-        little_clip_core::syntax::CONFIG_SUBLIME_SYNTAX,
-        little_clip_core::syntax::TYPESCRIPT_SUBLIME_SYNTAX,
-    ] {
-        match syntect::parsing::SyntaxDefinition::load_from_str(definition, false, None) {
-            Ok(syntax) => builder.add(syntax),
-            Err(error) => tracing::warn!(%error, "Could not load bundled syntax definition"),
-        }
-    }
-    builder.build()
-});
+use little_clip_core::syntax::SYNTAX_WITHOUT_NEWLINES as SYNTAX_SET;
 static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
 fn find_syntax(lang: &str) -> &'static SyntaxReference {
-    SYNTAX_SET
-        .find_syntax_by_token(lang)
-        .or_else(|| SYNTAX_SET.find_syntax_by_extension(lang))
-        .or_else(|| {
-            let fallback = little_clip_core::syntax::syntect_fallback(lang);
-            SYNTAX_SET
-                .find_syntax_by_token(fallback)
-                .or_else(|| SYNTAX_SET.find_syntax_by_extension(fallback))
-        })
-        .unwrap_or_else(|| SYNTAX_SET.find_syntax_plain_text())
+    little_clip_core::syntax::highlight_syntax(lang, false)
 }
 
 /// Visual display format for rendering textual diffs.
@@ -270,15 +249,7 @@ pub fn guess_extension_from_content(content: &str) -> Option<&'static str> {
     None
 }
 
-/// Returns `true` if the path has a known image file extension.
-pub fn is_image_path(p: &Path) -> bool {
-    little_clip_core::item::is_image_path(p)
-}
-
-/// Infers the MIME type for an image file path based on its extension.
-pub fn guess_image_mime(p: &Path) -> String {
-    little_clip_core::item::guess_image_mime(p)
-}
+pub use little_clip_core::item::{guess_image_mime, is_image_path};
 
 /// Constructs a `DiffTarget` from a filesystem path if the file exists.
 pub fn resolve_diff_target_from_path(p: &Path) -> Option<DiffTarget> {
@@ -1375,6 +1346,13 @@ cat "$2" "$5"
         };
         assert_eq!(target.line_count(), 3);
         assert!(!target.is_file());
+    }
+
+    #[test]
+    fn diff_syntax_includes_the_shared_json5_and_diagram_grammars() {
+        for (language, name) in [("json5", "JSON5"), ("mermaid", "Mermaid")] {
+            assert_eq!(find_syntax(language).name, name);
+        }
     }
 
     #[test]

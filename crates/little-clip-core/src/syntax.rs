@@ -7,6 +7,11 @@ use std::path::Path;
 
 #[path = "syntax/classifier.rs"]
 mod classifier;
+mod highlight;
+
+pub use highlight::{
+    SYNTAX_WITH_NEWLINES, SYNTAX_WITHOUT_NEWLINES, build_syntax_set, highlight_syntax,
+};
 
 pub use classifier::classify_snippet;
 
