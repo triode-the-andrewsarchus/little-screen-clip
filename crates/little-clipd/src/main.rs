@@ -426,7 +426,8 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
 
     // Start background rolling audio capture thread
     let capture_audio = Arc::clone(&rolling_audio);
-    rolling_capture::start_rolling_capture_thread(capture_audio, rolling_capture_config);
+    let _capture_worker =
+        rolling_capture::start_rolling_capture_thread(capture_audio, rolling_capture_config)?;
 
     // Push initial blank state to screen
     ctx.refresh_display().await;
