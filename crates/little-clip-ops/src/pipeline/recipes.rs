@@ -553,10 +553,28 @@ printf "%s" "$output_data"
     Ok(filename)
 }
 
-fn create_script_file(directory: &fs::File, filename: &str, content: &str) -> io::Result<()> {
+/// Publishes an inline editor draft as a new recipe script in the given directory.
+pub fn create_recipe_script_from_draft(
+    recipe_name: &str,
+    is_python: bool,
+    dir: &Path,
+    content: &str,
+) -> io::Result<(String, FileSource)> {
+    let dir = ensure_recipes_dir_and_defaults_in(dir)?;
+    let directory = pin_content_directory(&dir)?;
+    let filename = script_filename(recipe_name, is_python);
+    let file = create_script_file(&directory, &filename, content)?;
+    let source = FileSource::capture_file(&file).map_err(io::Error::other)?;
+    Ok((filename, source))
+}
+
+fn create_script_file(directory: &fs::File, filename: &str, content: &str) -> io::Result<fs::File> {
     let file = create_file_in(Path::new(filename), content.as_bytes(), directory)
         .map_err(io::Error::other)?;
-    file.set_permissions(fs::Permissions::from_mode(0o755))
+    if let Err(error) = file.set_permissions(fs::Permissions::from_mode(0o755)) {
+        warn!(%error, filename, "Could not set executable permissions on recipe script");
+    }
+    Ok(file)
 }
 
 /// Updates the `# Recipe: <new_recipe_name>` comment on line 1 of script files

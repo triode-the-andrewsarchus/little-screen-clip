@@ -414,7 +414,7 @@ impl eframe::App for WorkbenchApp {
 
                 }
                 WorkbenchView::NodeMachine => {
-                    let action = ui.add_enabled_ui(self.daemon_mutation.is_none(), |ui| self.canvas_state.ui(ui, &self.ui_palette)).inner;
+                    let action = ui.add_enabled_ui(self.daemon_mutation.is_none(), |ui| self.canvas_state.ui(ui, &self.ui_palette, &self.config.workbench)).inner;
                     if let Some(CanvasAction::RunPipeline { yaml }) = action {
                         self.submit_daemon_mutation(
                             IpcRequest::ExecuteGraphYaml { yaml }, DaemonMutationKind::Pipeline,

@@ -1,5 +1,13 @@
 use super::*;
 
+fn draw_canvas(ctx: &egui::Context, canvas: &mut NodeCanvasState, palette: &AppPalette) {
+    ctx.root_ui(|ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            canvas.ui(ui, palette, &Default::default());
+        })
+    });
+}
+
 #[test]
 fn pipeline_run_saves_drafts_for_unselected_script_nodes() {
     let mut canvas = NodeCanvasState::new();
@@ -332,30 +340,30 @@ fn node_machine_history_and_delete_shortcuts_yield_to_focused_text_input() {
         (egui::Key::Delete, false, "Deleted node"),
     ];
 
+    let render = |ctx: &egui::Context,
+                  canvas: &mut NodeCanvasState,
+                  events: Vec<egui::Event>,
+                  expected_focus: Option<bool>| {
+        clip_ui::test_support::run_frame(ctx, input(events), |ctx| {
+            if let Some(expected) = expected_focus {
+                assert_eq!(ctx.egui_wants_keyboard_input(), expected);
+            }
+            draw_canvas(ctx, canvas, &palette);
+        });
+    };
+
     for (shortcut, command, unfocused_title) in cases {
         let ctx = egui::Context::default();
         let mut focused_canvas = test_canvas();
         focused_canvas.catalog_open = true;
-        let _ = clip_ui::test_support::run_frame(&ctx, input(Vec::new()), |ctx| {
-            ctx.root_ui(|ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    focused_canvas.ui(ui, &palette);
-                })
-            });
-        });
+        render(&ctx, &mut focused_canvas, Vec::new(), None);
         let node_id = focused_canvas.selected_node.unwrap();
-        let _ =
-            clip_ui::test_support::run_frame(&ctx, input(vec![key(shortcut, command)]), |ctx| {
-                assert!(
-                    ctx.egui_wants_keyboard_input(),
-                    "catalog search owns keyboard focus"
-                );
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        focused_canvas.ui(ui, &palette);
-                    })
-                });
-            });
+        render(
+            &ctx,
+            &mut focused_canvas,
+            vec![key(shortcut, command)],
+            Some(true),
+        );
         assert!(
             focused_canvas
                 .graph
@@ -372,22 +380,13 @@ fn node_machine_history_and_delete_shortcuts_yield_to_focused_text_input() {
 
         let ctx = egui::Context::default();
         let mut unfocused_canvas = test_canvas();
-        let _ = clip_ui::test_support::run_frame(&ctx, input(Vec::new()), |ctx| {
-            ctx.root_ui(|ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    unfocused_canvas.ui(ui, &palette);
-                })
-            });
-        });
-        let _ =
-            clip_ui::test_support::run_frame(&ctx, input(vec![key(shortcut, command)]), |ctx| {
-                assert!(!ctx.egui_wants_keyboard_input());
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        unfocused_canvas.ui(ui, &palette);
-                    })
-                });
-            });
+        render(&ctx, &mut unfocused_canvas, Vec::new(), None);
+        render(
+            &ctx,
+            &mut unfocused_canvas,
+            vec![key(shortcut, command)],
+            Some(false),
+        );
         if shortcut == egui::Key::Delete {
             assert!(unfocused_canvas.graph.nodes.is_empty());
         } else {
@@ -518,7 +517,7 @@ fn compact_canvas_keeps_complete_python_script_controls_inside_its_viewport() {
                 egui::CentralPanel::default().show(ui, |ui| {
                     // Exercise a constrained internal canvas without resizing the host window.
                     let allocated = ui.allocate_ui(Vec2::new(ui.available_width(), 270.0), |ui| {
-                        canvas.ui(ui, &palette);
+                        canvas.ui(ui, &palette, &Default::default());
                     });
                     canvas_bounds = Some(allocated.response.rect);
                 })
@@ -829,13 +828,7 @@ fn inline_property_typing_is_one_undoable_graph_edit() {
 
                 ..Default::default()
             },
-            |ctx| {
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        canvas.ui(ui, &palette);
-                    })
-                });
-            },
+            |ctx| draw_canvas(ctx, canvas, &palette),
         )
     };
     let output = frame(&mut canvas, vec![], egui::Modifiers::NONE);

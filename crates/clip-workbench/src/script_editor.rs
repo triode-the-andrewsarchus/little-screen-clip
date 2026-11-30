@@ -4,11 +4,11 @@ use crate::text_preview::{build_highlighted_layout_job, find_syntax};
 use clip_ui::buttons::ButtonRole;
 use egui::text::{CCursor, CCursorRange};
 use egui::{self, Id};
-use little_clip_core::config::AppConfig;
+use little_clip_core::config::WorkbenchConfig;
 use little_clip_core::file_source::{FileSource, create_file_in};
 use little_clip_core::palette::AppPalette;
 use little_clip_ops::pipeline::recipes::{
-    create_script_file_scaffold_in_dir, get_recipes_dir, read_recipe_script, recipe_script_path,
+    create_recipe_script_from_draft, get_recipes_dir, read_recipe_script, recipe_script_path,
 };
 use little_clip_ops::pipeline::types::{NodeInstance, NodeKind};
 use std::os::fd::AsRawFd;
@@ -181,7 +181,6 @@ impl ScriptEditor {
     fn open_external_with(
         &mut self,
         node: &mut NodeInstance,
-        recipes_dir: &Path,
         editor: &str,
         launch: impl FnOnce(&str, &Path) -> Result<String, String>,
     ) -> Result<String, String> {
@@ -189,23 +188,19 @@ impl ScriptEditor {
             return Err(error.clone());
         }
         if self.path.is_none() {
-            let filename = create_script_file_scaffold_in_dir(
+            let (filename, source) = create_recipe_script_from_draft(
                 &node.title,
                 node.kind == NodeKind::PythonScript,
-                recipes_dir,
+                &self.directory,
+                &self.text,
             )
-            .map_err(|e| format!("Could not create script file: {e}"))?;
-            let path = recipe_script_path(recipes_dir, &filename).map_err(|e| e.to_string())?;
-            let (_, source) = read_recipe_script(recipes_dir, &filename)
-                .map_err(|error| format!("Could not read created script: {error}"))?;
-            let installed = write_script_file(&path, &self.text, Some(&source))?;
+            .map_err(|error| format!("Could not create script file: {error}"))?;
             node.props
                 .insert("script_file".to_owned(), filename.clone());
             node.props.remove(Self::inline_key(node));
-            self.path = Some(path);
+            self.path = Some(source.path().to_path_buf());
             self.filename = Some(filename);
-            self.directory = recipes_dir.to_path_buf();
-            self.source = Some(installed);
+            self.source = Some(source);
             self.saved.clone_from(&self.text);
         } else if self.dirty() || self.source.is_none() {
             self.save(node)?;
@@ -218,7 +213,13 @@ impl ScriptEditor {
             .map(|message| format!("{message}. Use Reload to bring external edits back."))
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, node: &mut NodeInstance, palette: &AppPalette) {
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: &mut NodeInstance,
+        palette: &AppPalette,
+        config: &WorkbenchConfig,
+    ) {
         let id = Id::unique(("script-code", node.id));
         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
         ui.heading(if node.kind == NodeKind::PythonScript {
@@ -235,7 +236,7 @@ impl ScriptEditor {
         commands.extend(self.shortcuts(ui, id));
         let mut state_changed = false;
         for command in commands {
-            state_changed |= self.apply_command(command, node, &mut state);
+            state_changed |= self.apply_command(command, node, &mut state, config);
         }
         let search = self.render_search(ui, id, palette);
         if search != SearchAction::None {
@@ -350,6 +351,7 @@ impl ScriptEditor {
         command: EditorCommand,
         node: &mut NodeInstance,
         state: &mut egui::text_edit::TextEditState,
+        config: &WorkbenchConfig,
     ) -> bool {
         match command {
             EditorCommand::Save => {
@@ -357,9 +359,9 @@ impl ScriptEditor {
                 false
             }
             EditorCommand::ExternalEditor => {
-                let editor = AppConfig::load().workbench.resolve_editor();
+                let editor = config.resolve_editor();
                 self.status = Some(
-                    self.open_external_with(node, &get_recipes_dir(), &editor, |editor, path| {
+                    self.open_external_with(node, &editor, |editor, path| {
                         EscapeHatchLauncher::spawn_with_fallback(editor, editor, path)
                     })
                     .unwrap_or_else(|error| error),
@@ -716,19 +718,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for kind in [NodeKind::PythonScript, NodeKind::BashCommand] {
             let mut node = script_node(kind);
-            let mut editor = ScriptEditor::load(&node);
+            let mut editor = ScriptEditor::load_in(&node, dir.path());
             editor.text = "# current draft\n".to_owned();
             let result = editor
-                .open_external_with(
-                    &mut node,
-                    dir.path(),
-                    "preferred-editor",
-                    |command, path| {
-                        assert_eq!(command, "preferred-editor");
-                        assert_eq!(std::fs::read_to_string(path).unwrap(), "# current draft\n");
-                        Ok("Opened".to_owned())
-                    },
-                )
+                .open_external_with(&mut node, "preferred-editor", |command, path| {
+                    assert_eq!(command, "preferred-editor");
+                    assert_eq!(std::fs::read_to_string(path).unwrap(), "# current draft\n");
+                    Ok("Opened".to_owned())
+                })
                 .unwrap();
             assert!(result.contains("Reload"));
             assert_eq!(
@@ -744,7 +741,7 @@ mod tests {
             assert!(!editor.dirty());
             editor.text.push_str("# more edits\n");
             editor
-                .open_external_with(&mut node, dir.path(), "preferred-editor", |_, path| {
+                .open_external_with(&mut node, "preferred-editor", |_, path| {
                     assert!(
                         std::fs::read_to_string(path)
                             .unwrap()
@@ -757,6 +754,28 @@ mod tests {
     }
 
     #[test]
+    fn external_editor_creation_failure_leaves_the_inline_draft_unchanged() {
+        let temp = tempfile::tempdir().unwrap();
+        let blocked = temp.path().join("not-a-directory");
+        std::fs::write(&blocked, b"fixture").unwrap();
+        let mut node = script_node(NodeKind::PythonScript);
+        let mut editor = ScriptEditor::load_in(&node, &blocked);
+        editor.text = "# draft".into();
+        let error = editor.open_external_with(&mut node, "preferred-editor", |_, _| {
+            panic!("must not launch without a saved script")
+        });
+        assert!(
+            error
+                .unwrap_err()
+                .starts_with("Could not create script file:")
+        );
+        assert!(!node.props.contains_key("script_file"));
+        assert_eq!(editor.text, "# draft");
+        assert!(editor.dirty());
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn external_editor_does_not_launch_when_saving_conflicts_with_disk() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("script.py");
@@ -766,7 +785,7 @@ mod tests {
         std::fs::write(&path, "external edit").unwrap();
         assert!(
             editor
-                .open_external_with(&mut node, dir.path(), "preferred-editor", |_, _| panic!(
+                .open_external_with(&mut node, "preferred-editor", |_, _| panic!(
                     "must not launch after a failed save"
                 ))
                 .is_err()
@@ -859,8 +878,9 @@ mod tests {
                 },
                 |ctx| {
                     ctx.root_ui(|ui| {
-                        egui::CentralPanel::default()
-                            .show(ui, |ui| editor.ui(ui, &mut node, &palette))
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            editor.ui(ui, &mut node, &palette, &Default::default())
+                        })
                     });
                 },
             )

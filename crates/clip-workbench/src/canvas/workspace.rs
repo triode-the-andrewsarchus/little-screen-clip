@@ -1,7 +1,13 @@
 use super::*;
+use little_clip_core::config::WorkbenchConfig;
 
 impl NodeCanvasState {
-    pub fn ui(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> Option<CanvasAction> {
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        config: &WorkbenchConfig,
+    ) -> Option<CanvasAction> {
         let mut action = None;
 
         // Undo / Redo & Node Delete shortcuts (when not typing in a text field)
@@ -29,7 +35,7 @@ impl NodeCanvasState {
 
         ui.separator();
 
-        let canvas_size = self.render_script_editor(ui, palette);
+        let canvas_size = self.render_script_editor(ui, palette, config);
         // Main Canvas Interactive Area
         let (canvas_rect, response) =
             ui.allocate_exact_size(canvas_size, egui::Sense::click_and_drag());
@@ -347,7 +353,12 @@ impl NodeCanvasState {
     }
 
     /// Render the selected script beside the graph and return the remaining canvas size.
-    pub(super) fn render_script_editor(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> Vec2 {
+    fn render_script_editor(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        config: &WorkbenchConfig,
+    ) -> Vec2 {
         // Reserve a side editor only for a selected script node.
         let editor_node = self.selected_node.and_then(|id| {
             self.graph.nodes.iter().position(|node| {
@@ -383,7 +394,7 @@ impl NodeCanvasState {
                 .script_editors
                 .entry(node.id)
                 .or_insert_with(|| crate::script_editor::ScriptEditor::load(node));
-            editor.ui(&mut editor_ui, node, palette);
+            editor.ui(&mut editor_ui, node, palette, config);
         }
         canvas_size
     }
