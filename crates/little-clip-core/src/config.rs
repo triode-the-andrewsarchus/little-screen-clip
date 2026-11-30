@@ -598,25 +598,7 @@ pub struct WorkbenchConfig {
 impl WorkbenchConfig {
     /// Resolves the command to launch the user's preferred text editor.
     pub fn resolve_editor(&self) -> String {
-        if let Some(ref ed) = self.editor {
-            let trimmed = ed.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
-        if let Ok(vis) = std::env::var("VISUAL") {
-            let trimmed = vis.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
-        if let Ok(ed) = std::env::var("EDITOR") {
-            let trimmed = ed.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
-        "xdg-open".to_string()
+        resolve_editor_command(self.editor.as_deref(), "xdg-open")
     }
 }
 
@@ -644,24 +626,19 @@ impl Default for TextConfig {
 impl TextConfig {
     /// Resolves the command to launch the user's preferred text editor.
     pub fn resolve_editor(&self) -> String {
-        let trimmed = self.editor.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_string();
-        }
-        if let Ok(vis) = std::env::var("VISUAL") {
-            let trimmed = vis.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
-        if let Ok(ed) = std::env::var("EDITOR") {
-            let trimmed = ed.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
-        "code".to_string()
+        resolve_editor_command(Some(&self.editor), "code")
     }
+}
+
+fn resolve_editor_command(configured: Option<&str>, fallback: &str) -> String {
+    if let Some(command) = configured.and_then(trim_nonempty) {
+        return command.to_owned();
+    }
+    ["VISUAL", "EDITOR"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find_map(|command| trim_nonempty(&command).map(str::to_owned))
+        .unwrap_or_else(|| fallback.to_owned())
 }
 
 /// 3D model loading, turntable preview, and workbench rendering configuration.
@@ -967,13 +944,8 @@ impl AppConfig {
         self.ai_models
             .lama_url
             .as_deref()
-            .and_then(nonempty_model_url)
-            .or_else(|| {
-                self.image
-                    .lama_model_url
-                    .as_deref()
-                    .and_then(nonempty_model_url)
-            })
+            .and_then(trim_nonempty)
+            .or_else(|| self.image.lama_model_url.as_deref().and_then(trim_nonempty))
             .unwrap_or(DEFAULT_BIG_LAMA_MODEL_URL)
     }
 
@@ -1108,13 +1080,8 @@ impl AppConfig {
         self.ai_models
             .rmbg_url
             .as_deref()
-            .and_then(nonempty_model_url)
-            .or_else(|| {
-                self.image
-                    .rmbg_model_url
-                    .as_deref()
-                    .and_then(nonempty_model_url)
-            })
+            .and_then(trim_nonempty)
+            .or_else(|| self.image.rmbg_model_url.as_deref().and_then(trim_nonempty))
             .unwrap_or(DEFAULT_FEYNOBG_FP16_MODEL_URL)
     }
 
@@ -1128,12 +1095,12 @@ impl AppConfig {
         self.ai_models
             .depth_url
             .as_deref()
-            .and_then(nonempty_model_url)
+            .and_then(trim_nonempty)
             .or_else(|| {
                 self.image
                     .depth_model_url
                     .as_deref()
-                    .and_then(nonempty_model_url)
+                    .and_then(trim_nonempty)
             })
             .unwrap_or(DEFAULT_DEPTH_ANYTHING_V2_MODEL_URL)
     }
@@ -1143,12 +1110,12 @@ impl AppConfig {
         self.ai_models
             .sam_encoder_url
             .as_deref()
-            .and_then(nonempty_model_url)
+            .and_then(trim_nonempty)
             .or_else(|| {
                 self.image
                     .sam_encoder_model_url
                     .as_deref()
-                    .and_then(nonempty_model_url)
+                    .and_then(trim_nonempty)
             })
             .unwrap_or(DEFAULT_MOBILE_SAM_ENCODER_MODEL_URL)
     }
@@ -1158,12 +1125,12 @@ impl AppConfig {
         self.ai_models
             .sam_decoder_url
             .as_deref()
-            .and_then(nonempty_model_url)
+            .and_then(trim_nonempty)
             .or_else(|| {
                 self.image
                     .sam_decoder_model_url
                     .as_deref()
-                    .and_then(nonempty_model_url)
+                    .and_then(trim_nonempty)
             })
             .unwrap_or(DEFAULT_MOBILE_SAM_DECODER_MODEL_URL)
     }
@@ -1173,7 +1140,7 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_url
             .as_deref()
-            .and_then(nonempty_model_url)
+            .and_then(trim_nonempty)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_MODEL_URL)
     }
 
@@ -1182,7 +1149,7 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_data_url
             .as_deref()
-            .and_then(nonempty_model_url)
+            .and_then(trim_nonempty)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_MODEL_DATA_URL)
     }
 
@@ -1191,7 +1158,7 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_text_url
             .as_deref()
-            .and_then(nonempty_model_url)
+            .and_then(trim_nonempty)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_TEXT_MODEL_URL)
     }
 
@@ -1200,12 +1167,12 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_tokenizer_url
             .as_deref()
-            .and_then(nonempty_model_url)
+            .and_then(trim_nonempty)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_TOKENIZER_URL)
     }
 }
 
-fn nonempty_model_url(value: &str) -> Option<&str> {
+fn trim_nonempty(value: &str) -> Option<&str> {
     let value = value.trim();
     (!value.is_empty()).then_some(value)
 }
@@ -1301,6 +1268,52 @@ pub(crate) fn absolute_env_dir(name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_resolution_preserves_precedence_and_per_caller_defaults() {
+        const CHILD: &str = "LITTLE_CLIP_TEST_EDITOR_EXPECTED";
+        if let Ok(expected) = std::env::var(CHILD) {
+            let configured = WorkbenchConfig {
+                editor: Some("  custom editor  ".into()),
+                ..Default::default()
+            };
+            assert_eq!(configured.resolve_editor(), "custom editor");
+            let workbench = WorkbenchConfig::default().resolve_editor();
+            let text = TextConfig {
+                editor: "  ".into(),
+            }
+            .resolve_editor();
+            if expected.is_empty() {
+                assert_eq!((workbench.as_str(), text.as_str()), ("xdg-open", "code"));
+            } else {
+                assert_eq!(workbench, expected);
+                assert_eq!(text, expected);
+            }
+            assert_eq!(TextConfig::default().resolve_editor(), "code");
+            return;
+        }
+        for (visual, editor, expected) in [
+            (" visual ", " second ", "visual"),
+            (" ", " second ", "second"),
+            ("", " ", ""),
+        ] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "config::tests::editor_resolution_preserves_precedence_and_per_caller_defaults",
+                ])
+                .env(CHILD, expected)
+                .env("VISUAL", visual)
+                .env("EDITOR", editor)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+        }
+    }
 
     #[test]
     fn empty_and_relative_xdg_paths_use_the_absolute_home_configuration() {

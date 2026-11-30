@@ -1610,15 +1610,7 @@ fn parse_raw_path_string(clean: &str, home: Option<&str>) -> Option<String> {
 }
 
 fn format_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{} B", bytes)
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else if bytes < 1024 * 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    } else {
-        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
-    }
+    crate::file_inventory::format_binary_size(bytes, &[("KB", 1), ("MB", 1), ("GB", 2)])
 }
 
 fn current_unix_timestamp() -> u64 {
@@ -1631,6 +1623,20 @@ fn current_unix_timestamp() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_byte_size_formatting_preserves_each_display_convention() {
+        for (bytes, item, inventory) in [
+            (1023, "1023 B", "1023 B"),
+            (1024, "1.0 KB", "1.0 KiB"),
+            (1024 * 1024, "1.0 MB", "1.0 MiB"),
+            (1024 * 1024 * 1024, "1.00 GB", "1.0 GiB"),
+            (1024_u64.pow(4), "1024.00 GB", "1.0 TiB"),
+        ] {
+            assert_eq!(format_bytes(bytes), item);
+            assert_eq!(crate::file_inventory::format_size(bytes), inventory);
+        }
+    }
 
     #[test]
     fn empty_multi_image_uses_empty_file_batch() {

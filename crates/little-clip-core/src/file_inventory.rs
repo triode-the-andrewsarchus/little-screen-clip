@@ -385,18 +385,21 @@ pub fn read_entry(child: std::fs::DirEntry, inspect_content_hints: bool) -> Entr
 
 /// Formats the existing inventory byte-size label in binary units.
 pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-    let mut value = bytes as f64;
+    format_binary_size(bytes, &[("KiB", 1), ("MiB", 1), ("GiB", 1), ("TiB", 1)])
+}
+
+pub(crate) fn format_binary_size(bytes: u64, units: &[(&str, usize)]) -> String {
+    if bytes < 1024 || units.is_empty() {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.0;
     let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
+    while value >= 1024.0 && unit < units.len() - 1 {
         value /= 1024.0;
         unit += 1;
     }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
+    let (label, precision) = units[unit];
+    format!("{value:.precision$} {label}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
