@@ -143,8 +143,9 @@ impl Measurement {
             return;
         }
         self.groups[group].contribute(seconds, value);
-        let spacing = (self.span.end - self.span.start) / BANDS as f64;
-        let index = |time: f64| ((time - self.span.start) / spacing).clamp(0.0, BANDS as f64);
+        let span_width = self.span.end - self.span.start;
+        let index =
+            |time: f64| ((time - self.span.start) / span_width).clamp(0.0, 1.0) * BANDS as f64;
         let start = index(cell.start);
         let end = index(cell.end);
         for bin in (start.floor() as usize)..(end.ceil() as usize) {
@@ -158,6 +159,22 @@ impl Measurement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subnormal_time_span_still_reports_full_band_coverage() {
+        let step = f64::from_bits(1);
+        let grid = MeasurementGrid {
+            start: 0.0,
+            step,
+            signal: &[1.0; 4],
+            condition: None,
+        };
+        let result = grid
+            .measure(0.0..4.0 * step, &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(result.groups[1].measured_seconds, 4.0 * step);
+        assert!(result.bands.iter().all(|band| *band == [0.0, 1.0]));
+    }
 
     #[test]
     fn measures_each_condition_state_without_inventing_missing_samples() {
