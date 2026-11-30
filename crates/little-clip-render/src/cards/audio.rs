@@ -267,7 +267,7 @@ impl ScreenRenderer {
             let start_secs = (wf.snippet_start_ms % 60_000) / 1000;
             let start_str = format!("{:02}:{:02}", start_mins, start_secs);
 
-            let end_ms = wf.snippet_start_ms + wf.snippet_duration_ms;
+            let end_ms = wf.snippet_start_ms.saturating_add(wf.snippet_duration_ms);
             let end_mins = end_ms / 60_000;
             let end_secs = (end_ms % 60_000) / 1000;
             let end_str = format!("{:02}:{:02}", end_mins, end_secs);

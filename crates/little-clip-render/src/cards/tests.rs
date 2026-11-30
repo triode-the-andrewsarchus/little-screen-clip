@@ -449,6 +449,38 @@ fn failed_clipboard_diagrams_remain_readable_highlighted_text() {
 }
 
 #[test]
+fn audio_card_renders_a_snippet_that_overruns_the_timestamp_range() {
+    let waveform = little_clip_core::AudioWaveform {
+        channels: 1,
+        sample_rate: 48_000,
+        duration_ms: u64::MAX,
+        ch1_peaks: vec![0.5; 16],
+        ch2_peaks: None,
+        spectral_colors: None,
+        dadaspec: None,
+        is_snippet: true,
+        snippet_start_ms: u64::MAX - 100,
+        snippet_duration_ms: 200,
+    };
+    let renderer = ScreenRenderer::fallback(AppConfig::default());
+    let mut raster = Pixmap::new(600, 400).unwrap();
+    renderer.draw_audio_waveform(
+        &mut raster,
+        waveform.duration_ms,
+        waveform.sample_rate,
+        waveform.channels,
+        "WAV",
+        Some(&waveform),
+        0.0,
+        0.0,
+        600.0,
+        400.0,
+        true,
+    );
+    assert!(raster.pixels().iter().any(|pixel| pixel.alpha() != 0));
+}
+
+#[test]
 fn dadaspec_display_choice_renders_prepared_stereo_without_source_io() {
     let left: Vec<_> = (0..32000)
         .map(|i| (std::f32::consts::TAU * 80.0 * i as f32 / 32000.0).sin() * 0.5)
