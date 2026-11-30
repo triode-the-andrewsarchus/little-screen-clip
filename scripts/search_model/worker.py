@@ -76,8 +76,9 @@ def validate_media(op, data):
                     raise ValueError("Submit prepared 16 kHz mono PCM16 WAV")
                 if not 0 < audio.getnframes() <= 480000:
                     raise ValueError("Submit a nonempty audio window of at most 30 seconds")
-        except wave.Error as error:
-            raise ValueError(f"Submit prepared 16 kHz mono PCM16 WAV: {error}") from error
+        except (wave.Error, EOFError) as error:
+            detail = str(error) or "Truncated WAV header"
+            raise ValueError(f"Submit prepared 16 kHz mono PCM16 WAV: {detail}") from error
 
 
 def media_embedding(library, model, request, error):
