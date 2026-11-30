@@ -272,7 +272,7 @@ impl ScreenRenderer {
                                     ((cg * a_norm + data[idx + 1] as u32 * inv_a) / 255) as u8;
                                 data[idx + 2] =
                                     ((cb * a_norm + data[idx + 2] as u32 * inv_a) / 255) as u8;
-                                data[idx + 3] = 255;
+                                data[idx + 3] = (a_norm + data[idx + 3] as u32 * inv_a / 255) as u8;
                             }
                         }
                     }
@@ -497,6 +497,32 @@ impl ScreenRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn translucent_glyphs_preserve_premultiplied_alpha() {
+        let renderer = ScreenRenderer::new(little_clip_core::config::AppConfig::default()).unwrap();
+        let mut pixmap = Pixmap::new(80, 64).unwrap();
+        renderer.draw_text_clipped(
+            &mut pixmap,
+            "M",
+            8.0,
+            8.0,
+            32.0,
+            Color::from_rgba8(255, 0, 0, 96),
+            false,
+            80.0,
+        );
+        let ink: Vec<_> = pixmap
+            .pixels()
+            .iter()
+            .filter(|pixel| pixel.alpha() != 0)
+            .collect();
+        assert!(!ink.is_empty());
+        assert!(
+            ink.iter()
+                .all(|pixel| pixel.alpha() <= 96 && pixel.red() == pixel.alpha())
+        );
+    }
+
     #[test]
     fn half_pixel_checkerboard_origin_keeps_one_pixel_remainder_opaque() {
         let renderer = ScreenRenderer::new(little_clip_core::config::AppConfig::default()).unwrap();

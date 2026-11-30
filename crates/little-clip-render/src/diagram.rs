@@ -741,6 +741,20 @@ mod tests {
                 .iter()
                 .any(|p| p.alpha() > 150 && p.green() > 150 && p.red() < 60)
         );
+
+        let mut clipped = tiny_skia::Pixmap::new(80, 64).unwrap();
+        renderer.draw_markdown_spans(
+            &mut clipped,
+            &parse_markdown_spans(&format!("${source}$")),
+            10.0,
+            10.0,
+            20.0,
+            color,
+            70.0,
+            -1.0,
+            None,
+        );
+        assert!(clipped.pixels().iter().all(|pixel| pixel.alpha() == 0));
     }
 
     #[test]
