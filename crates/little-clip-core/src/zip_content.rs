@@ -141,6 +141,10 @@ mod tests {
             entry(&mut zip, "mimetype", 64).unwrap(),
             b"application/epub+zip"
         );
+        assert_eq!(
+            entry(&mut zip, "mimetype", usize::MAX).unwrap(),
+            b"application/epub+zip"
+        );
         assert!(entry(&mut zip, "Books/main.opf", 10).is_err());
         assert!(archive_file(file, bytes.len() as u64 - 1).is_err());
     }

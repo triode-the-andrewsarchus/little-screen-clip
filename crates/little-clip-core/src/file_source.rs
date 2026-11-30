@@ -660,6 +660,14 @@ mod tests {
         std::fs::write(&source, b"abcdef").unwrap();
         std::os::unix::fs::symlink(&source, &alias).unwrap();
         assert_eq!(read_file_bytes(&source, 3, false, false).unwrap(), b"abc");
+        assert_eq!(
+            read_file_bytes(&source, usize::MAX, true, false).unwrap(),
+            b"abcdef"
+        );
+        assert_eq!(
+            crate::kernel_interface::read_content_bounded(&source, usize::MAX).unwrap(),
+            b"abcdef"
+        );
         assert!(read_file_bytes(&source, 3, true, false).is_err());
         assert!(read_file_bytes(&alias, 6, true, false).is_err());
         assert_eq!(read_file_bytes(&alias, 6, true, true).unwrap(), b"abcdef");
