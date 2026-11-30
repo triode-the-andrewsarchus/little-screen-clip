@@ -1,50 +1,5 @@
 use super::super::*;
 
-struct OcrChildGuard {
-    child: std::process::Child,
-    control: std::sync::Arc<ImageToolProcessControl>,
-    reaped: bool,
-}
-
-impl OcrChildGuard {
-    fn new(child: std::process::Child, control: std::sync::Arc<ImageToolProcessControl>) -> Self {
-        Self {
-            child,
-            control,
-            reaped: false,
-        }
-    }
-
-    fn reap(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        let status = self.child.wait()?;
-        self.reaped = true;
-        Ok(status)
-    }
-}
-
-impl std::ops::Deref for OcrChildGuard {
-    type Target = std::process::Child;
-
-    fn deref(&self) -> &Self::Target {
-        &self.child
-    }
-}
-
-impl std::ops::DerefMut for OcrChildGuard {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.child
-    }
-}
-
-impl Drop for OcrChildGuard {
-    fn drop(&mut self) {
-        if !self.reaped {
-            self.control.cancel();
-            let _ = self.child.wait();
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OcrEngine {
     #[default]
@@ -782,111 +737,73 @@ pub(crate) fn run_png_ocr(
         engine_arg
     )));
 
-    let mut cmd = Command::new(&python_bin);
-    cmd.arg(&script_path);
-    cmd.arg("-").arg("-");
-    cmd.arg("--engine").arg(&engine_arg);
-    if let Some(ref p) = custom_prompt {
-        cmd.arg("--prompt").arg(p);
+    let mut request = little_clip_core::process::CommandRequest::new(python_bin)
+        .arg(script_path)
+        .args(["-", "-", "--engine", &engine_arg])
+        .own_process_group()
+        .die_with_parent()
+        .timeout(std::time::Duration::from_secs(30 * 60))
+        .max_output_bytes(8 * 1024 * 1024)
+        .max_stderr_bytes(256 * 1024)
+        .stdin_bytes(png_bytes);
+    if let Some(prompt) = custom_prompt {
+        request = request.arg("--prompt").arg(prompt);
     }
 
-    cmd.stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let mut child = match super::background_removal::spawn_image_tool_child(cmd, &control) {
-        Ok(c) => OcrChildGuard::new(c, control.clone()),
-        Err(e) => {
-            if !control.cancel.load(std::sync::atomic::Ordering::SeqCst) {
-                let _ = tx.send(OcrMsg::Error(format!(
-                    "Failed to spawn python3 {}: {}",
-                    script_path, e
-                )));
+    let progress = tx.clone();
+    let mut line = Vec::new();
+    let mut skipping = false;
+    let mut delivered = 0;
+    let output = request.run_cancellable_observing_stderr(&control.cancel, move |bytes| {
+        const PREFIX: &[u8] = b"[ocr:progress]";
+        for part in bytes.split_inclusive(|&byte| byte == b'\n') {
+            if !skipping && line.len() + part.len() <= 4096 {
+                line.extend_from_slice(part);
+            } else {
+                skipping = true;
             }
-            return;
-        }
-    };
-
-    let pid = child.id();
-
-    // Start both drainers before writing image input: either output pipe can fill while
-    // the parent is still feeding a large PNG to stdin.
-    let stdout_handle = child.stdout.take();
-    let stderr_handle = child.stderr.take();
-    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel::<Vec<u8>>();
-    if let Some(mut stdout) = stdout_handle {
-        std::thread::spawn(move || {
-            use std::io::Read;
-            let mut out = Vec::new();
-            let _ = stdout.read_to_end(&mut out);
-            let _ = stdout_tx.send(out);
-        });
-    }
-    let (stderr_tx, stderr_rx) = std::sync::mpsc::channel::<String>();
-    let tx_progress = tx.clone();
-    if let Some(stderr) = stderr_handle {
-        std::thread::spawn(move || {
-            use std::io::{BufRead, BufReader};
-            let reader = BufReader::new(stderr);
-            let mut all_stderr = Vec::new();
-            for line in reader.lines().map_while(Result::ok) {
-                if line.starts_with("[ocr:progress]") {
-                    let msg = line.trim_start_matches("[ocr:progress]").trim().to_string();
-                    let _ = tx_progress.send(OcrMsg::Progress(msg));
-                } else {
-                    all_stderr.push(line);
+            if part.ends_with(b"\n") {
+                if !skipping
+                    && delivered < 128
+                    && let Some(message) = line.strip_prefix(PREFIX)
+                {
+                    let _ = progress.send(OcrMsg::Progress(
+                        String::from_utf8_lossy(message).trim().to_owned(),
+                    ));
+                    delivered += 1;
                 }
+                line.clear();
+                skipping = false;
             }
-            let _ = stderr_tx.send(all_stderr.join("\n"));
-        });
-    }
-
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write;
-        if let Err(e) = stdin.write_all(&png_bytes) {
-            drop(stdin);
-            super::background_removal::terminate_image_tool_process(pid);
-            let _ = child.reap();
-            let _ = stdout_rx.recv();
-            let _ = stderr_rx.recv();
-            super::background_removal::clear_image_tool_pid_if_owned(&control.child_pid, pid);
-            if !control.cancel.load(std::sync::atomic::Ordering::SeqCst) {
-                let _ = tx.send(OcrMsg::Error(format!(
-                    "Failed to pipe image to OCR worker: {}",
-                    e
-                )));
-            }
-            return;
         }
-    }
-
-    let status = match child.reap() {
-        Ok(status) => status,
-        Err(e) => {
-            if super::background_removal::clear_image_tool_pid_if_owned(&control.child_pid, pid) {
-                super::background_removal::terminate_image_tool_process(pid);
-            }
-            let _ = child.reap();
-            let _ = stdout_rx.recv();
-            let _ = stderr_rx.recv();
-            if !control.cancel.load(std::sync::atomic::Ordering::SeqCst) {
-                let _ = tx.send(OcrMsg::Error(format!(
-                    "Error waiting for OCR worker: {}",
-                    e
-                )));
-            }
-            return;
-        }
-    };
-    super::background_removal::clear_image_tool_pid_if_owned(&control.child_pid, pid);
-    let stdout_bytes = stdout_rx.recv().unwrap_or_default();
-    let stderr_text = stderr_rx.recv().unwrap_or_default();
-    if control.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+    });
+    if control.cancel.load(std::sync::atomic::Ordering::Acquire) {
         return;
     }
+    let output = match output {
+        Ok(output) => output,
+        Err(error) => {
+            let _ = tx.send(OcrMsg::Error(format!("OCR worker failed: {error}")));
+            return;
+        }
+    };
+    if output.stdout_truncated {
+        let _ = tx.send(OcrMsg::Error(
+            "OCR worker exceeded its text output limit".into(),
+        ));
+        return;
+    }
+    let status = output.status;
+    let stderr_text = output
+        .stderr_lossy()
+        .lines()
+        .filter(|line| !line.starts_with("[ocr:progress]"))
+        .collect::<Vec<_>>()
+        .join("\n");
 
     let duration_ms = start.elapsed().as_millis();
     if status.success() {
-        let text = String::from_utf8_lossy(&stdout_bytes).to_string();
+        let text = output.stdout_lossy();
         if text.trim().is_empty() && !allow_empty {
             let err_msg = if !stderr_text.trim().is_empty() {
                 format!(
@@ -1215,39 +1132,18 @@ mod input_stamp_tests {
         let script = write_script(
             directory.path(),
             "running-ocr.py",
-            "import sys,time\nsys.stdin.buffer.read()\ntime.sleep(30)",
+            super::super::background_removal::SLEEPING_PYTHON_FIXTURE,
         );
         let jobs = BackgroundJobs::new(1, 1);
         let mut state = state();
         state.run_ocr_with_command_on("python3".into(), script.display().to_string(), &jobs);
-        let pid = wait_for_ocr_pid(&state);
+        let pid = super::super::background_removal::wait_for_fixture_pid(&script);
         let control = state.ocr_process_control.as_ref().unwrap().clone();
         state.cancel_ocr_with_feedback(false);
         assert!(control.cancel.load(std::sync::atomic::Ordering::SeqCst));
         assert_ocr_child_exited(pid);
         assert!(!state.ocr_state.in_progress);
         let _ = std::fs::remove_file(script);
-    }
-
-    #[cfg(unix)]
-    fn wait_for_ocr_pid(state: &ImagePreviewState) -> u32 {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        loop {
-            let pid = state
-                .ocr_process_control
-                .as_ref()
-                .unwrap()
-                .child_pid
-                .load(std::sync::atomic::Ordering::SeqCst);
-            if pid != 0 {
-                return pid;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "OCR child PID was not published"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
     }
 
     #[cfg(unix)]
@@ -1266,15 +1162,16 @@ mod input_stamp_tests {
     #[cfg(unix)]
     #[test]
     fn stale_ocr_input_terminates_child_without_manual_cancel_toast() {
-        let script = std::env::temp_dir().join(format!("clip-ocr-stale-{}.py", std::process::id()));
+        let scratch = tempfile::tempdir().unwrap();
+        let script = scratch.path().join("running-ocr.py");
         std::fs::write(
             &script,
-            "import sys,time\nsys.stdin.buffer.read()\ntime.sleep(30)\n",
+            super::super::background_removal::SLEEPING_PYTHON_FIXTURE,
         )
         .unwrap();
         let mut state = state();
         state.run_ocr_with_command("python3".into(), script.display().to_string());
-        let pid = wait_for_ocr_pid(&state);
+        let pid = super::super::background_removal::wait_for_fixture_pid(&script);
         let control = state.ocr_process_control.as_ref().unwrap().clone();
         state.markup_state.items.push(MarkupShape::Text {
             pos: Pos2::ZERO,
@@ -1291,67 +1188,6 @@ mod input_stamp_tests {
         assert!(state.ocr_state.error.is_none());
         assert!(state.status_toast.is_none());
         let _ = std::fs::remove_file(script);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn ocr_cancel_before_pid_publication_terminates_spawned_child() {
-        let script = std::env::temp_dir().join(format!("clip-ocr-race-{}.py", std::process::id()));
-        let pid_file =
-            std::env::temp_dir().join(format!("clip-ocr-race-{}.pid", std::process::id()));
-        std::fs::write(
-            &script,
-            "import sys,time\nsys.stdin.buffer.read()\ntime.sleep(30)\n",
-        )
-        .unwrap();
-        let mut command = Command::new("python3");
-        command
-            .arg(&script)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        let pid_file_c =
-            std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(pid_file.as_os_str()))
-                .unwrap();
-        unsafe {
-            use std::os::unix::process::CommandExt;
-            command.pre_exec(move || {
-                let fd = libc::open(
-                    pid_file_c.as_ptr(),
-                    libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
-                    0o600,
-                );
-                if fd < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                let pid = libc::getpid() as u32;
-                let wrote =
-                    libc::write(fd, (&pid as *const u32).cast(), std::mem::size_of::<u32>());
-                libc::close(fd);
-                if wrote != std::mem::size_of::<u32>() as isize {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let control = ImageToolProcessControl::new();
-        control
-            .cancel
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        let start = std::time::Instant::now();
-
-        let result = super::super::background_removal::spawn_image_tool_child(command, &control);
-
-        assert_eq!(result.unwrap_err(), "Image tool process cancelled");
-        assert!(start.elapsed() < std::time::Duration::from_secs(2));
-        assert_eq!(
-            control.child_pid.load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
-        let pid_bytes: [u8; 4] = std::fs::read(&pid_file).unwrap().try_into().unwrap();
-        assert_ocr_child_exited(u32::from_ne_bytes(pid_bytes));
-        let _ = std::fs::remove_file(script);
-        let _ = std::fs::remove_file(pid_file);
     }
 
     #[cfg(unix)]

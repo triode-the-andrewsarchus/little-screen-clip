@@ -17,10 +17,7 @@ use graphics::*;
 mod save;
 mod tools;
 use tools::*;
-pub(crate) use tools::{
-    ImageToolProcessControl, OcrMsg, clear_image_tool_pid_if_owned, run_image_tool_status_command,
-    spawn_image_tool_child,
-};
+pub(crate) use tools::{ImageToolProcessControl, OcrMsg};
 
 use crate::icons::Icon;
 use crate::{contrast_text_c32, hex_to_c32, hex_to_c32_alpha};
@@ -48,7 +45,6 @@ use little_clip_ops::decorrelation_stretch::{
 use little_clip_ops::metadata::{ImageMetadataSummary, extract_image_metadata, strip_metadata};
 use little_clip_ops::perspective::{DeskewCropMode, QuadCorners, rectify_perspective_with_mode};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -211,7 +207,6 @@ pub struct ImagePreviewState {
     pub lama_model_url: Option<String>,
     pub rmbg_model_url: Option<String>,
     pub depth_model_url: Option<String>,
-    pub(crate) image_tool_child_pid: std::sync::Arc<std::sync::atomic::AtomicU32>,
     pub(crate) image_tool_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub multimatte_prompt: String,
 
@@ -718,7 +713,6 @@ impl ImagePreviewState {
             lama_model_url: Some(config.lama_model_url().to_string()),
             rmbg_model_url: Some(config.rmbg_model_url().to_string()),
             depth_model_url: Some(config.depth_model_url().to_string()),
-            image_tool_child_pid: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
             image_tool_cancel: None,
             multimatte_prompt: String::new(),
             inpaint_cmd: config.image.lama_inpaint_cmd.clone(),

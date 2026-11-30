@@ -36,7 +36,7 @@ impl StemWorkerCommand {
         &self,
         source: &Path,
         directory: &std::fs::File,
-    ) -> Result<std::process::Command, String> {
+    ) -> Result<little_clip_core::process::CommandRequest, String> {
         let request = little_clip_core::process::CommandRequest::new(self.program.as_os_str())
             .args(self.prefix_args.iter().cloned())
             .arg_content_file(source)
@@ -46,7 +46,10 @@ impl StemWorkerCommand {
             .map_err(|error| error.to_string())?;
         Ok(request
             .arg(format!("/proc/self/fd/{output_fd}"))
-            .build_command())
+            .own_process_group()
+            .die_with_parent()
+            .timeout(std::time::Duration::from_secs(60 * 60))
+            .max_output_bytes(256 * 1024))
     }
 }
 
@@ -86,23 +89,15 @@ pub(super) fn run_stem_worker(
         "/proc/self/fd/{}",
         rendered.staging.as_file().as_raw_fd()
     ));
-    let mut command = worker.command(&input, &files.directory)?;
     // The helper receives two inherited descriptors. Its manifest names only
     // direct children of this private job, never arbitrary paths to read later.
-    command
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let child = crate::image_preview::spawn_image_tool_child(command, control)
-        .map_err(|error| format!("Could not launch Python stem worker: {error}"))?;
-    let pid = child.id();
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("Could not wait for Python stem worker: {error}"));
-    crate::image_preview::clear_image_tool_pid_if_owned(&control.child_pid, pid);
+    let output = worker
+        .command(&input, &files.directory)?
+        .run_cancellable(&control.cancel)
+        .map_err(|error| format!("Python stem worker failed: {error}"))?;
     if control.cancel.load(Ordering::Acquire) {
         return Err("Stem separation cancelled".into());
     }
-    let output = output?;
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(if message.is_empty() {
@@ -113,6 +108,9 @@ pub(super) fn run_stem_worker(
     }
     source.read_check.validate(&control.cancel)?;
     rendered.observed.check()?;
+    if output.stdout_truncated {
+        return Err("Stem worker exceeded its manifest output limit".into());
+    }
     let stems = parse_stem_manifest(&output.stdout)?;
     stems
         .into_iter()

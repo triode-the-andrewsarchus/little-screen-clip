@@ -777,6 +777,26 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
         state
     }
 
+    const CANCELLABLE_WORKER: &str = r#"
+(sleep 1; touch "$2/descendant-finished") &
+echo $$ > "$2/descendant.worker.tmp"
+mv "$2/descendant.worker.tmp" "$2/descendant.worker.pid"
+wait
+"#;
+
+    fn wait_for_fake_worker_pid(workspace: &Path) -> u32 {
+        let marker = workspace.join("descendant.worker.pid");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !marker.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::fs::read_to_string(marker)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
     fn wait_for_process_exit(pid: u32) {
         for _ in 0..200 {
             let running = unsafe { libc::kill(pid as i32, 0) == 0 };
@@ -1286,33 +1306,17 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
     fn leaving_stem_tab_cancels_worker_process_group() {
         let directory = test_dir("cancel");
         let jobs = BackgroundJobs::new(1, 1);
-        let script =
-            "(sleep 1; touch \"$2/descendant-finished\") &\necho $! > \"$2/descendant.pid\"\nwait"
-                .to_string();
         let mut state = test_state(&directory.join("input.wav"));
         state.active_mode = AudioToolMode::StemSeparation;
-        state.start_stem_separation_on(&jobs, fake_worker(&directory, &script));
+        state.start_stem_separation_on(&jobs, fake_worker(&directory, CANCELLABLE_WORKER));
         let control = state
             .stem_separation
             .process_control
             .as_ref()
             .unwrap()
             .clone();
-        let descendant_pid_path = state
-            .stem_separation
-            .workspace
-            .as_ref()
-            .unwrap()
-            .join("descendant.pid");
-        for _ in 0..200 {
-            if descendant_pid_path.exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(descendant_pid_path.exists());
-        let direct_pid = control.child_pid.load(Ordering::Acquire);
-        assert_ne!(direct_pid, 0);
+        let workspace = state.stem_separation.workspace.as_ref().unwrap();
+        let direct_pid = wait_for_fake_worker_pid(workspace);
         let ctx = egui::Context::default();
         let palette =
             crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
@@ -1384,10 +1388,8 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
     fn dropping_audio_viewer_cancels_stem_worker_and_descendants() {
         let directory = test_dir("drop");
         let jobs = BackgroundJobs::new(1, 1);
-        let script =
-            "(sleep 1; touch \"$2/descendant-finished\") &\necho $! > \"$2/descendant.pid\"\nwait";
         let mut state = test_state(&directory.join("input.wav"));
-        state.start_stem_separation_on(&jobs, fake_worker(&directory, script));
+        state.start_stem_separation_on(&jobs, fake_worker(&directory, CANCELLABLE_WORKER));
         let control = state
             .stem_separation
             .process_control
@@ -1395,15 +1397,7 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
             .unwrap()
             .clone();
         let workspace = state.stem_separation.workspace.as_ref().unwrap().clone();
-        for _ in 0..200 {
-            if workspace.join("descendant.pid").exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(workspace.join("descendant.pid").exists());
-        let direct_pid = control.child_pid.load(Ordering::Acquire);
-        assert_ne!(direct_pid, 0);
+        let direct_pid = wait_for_fake_worker_pid(&workspace);
         drop(state);
         assert!(control.cancel.load(Ordering::Acquire));
         wait_for_process_exit(direct_pid);
@@ -1424,11 +1418,9 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
         );
         let original_bytes = std::fs::read(&source).unwrap();
         let jobs = BackgroundJobs::new(1, 1);
-        let script =
-            "(sleep 1; touch \"$2/descendant-finished\") &\necho $! > \"$2/descendant.pid\"\nwait";
         let mut state = test_state(&source);
         state.active_mode = AudioToolMode::StemSeparation;
-        state.start_stem_separation_on(&jobs, fake_worker(&directory, script));
+        state.start_stem_separation_on(&jobs, fake_worker(&directory, CANCELLABLE_WORKER));
         let control = state
             .stem_separation
             .process_control
@@ -1436,15 +1428,7 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
             .unwrap()
             .clone();
         let workspace = state.stem_separation.workspace.as_ref().unwrap().clone();
-        for _ in 0..200 {
-            if workspace.join("descendant.pid").exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(workspace.join("descendant.pid").exists());
-        let direct_pid = control.child_pid.load(Ordering::Acquire);
-        assert_ne!(direct_pid, 0);
+        let direct_pid = wait_for_fake_worker_pid(&workspace);
 
         let ctx = egui::Context::default();
         let palette =

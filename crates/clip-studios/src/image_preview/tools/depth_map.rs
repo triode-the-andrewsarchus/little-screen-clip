@@ -37,7 +37,7 @@ mod cancellation_tests {
             std::env::temp_dir().join(format!("clip-depth-{label}-{}.py", std::process::id()));
         std::fs::write(
             &script,
-            "import sys,time\nsys.stdin.buffer.read()\ntime.sleep(30)\n",
+            super::super::background_removal::SLEEPING_PYTHON_FIXTURE,
         )
         .unwrap();
         state.set_tool_mode(ImageToolMode::DepthMap);
@@ -46,19 +46,7 @@ mod cancellation_tests {
             vec![script.display().to_string()],
         );
         let cancel = state.image_tool_cancel.as_ref().unwrap().clone();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while state
-            .image_tool_child_pid
-            .load(std::sync::atomic::Ordering::SeqCst)
-            == 0
-            && std::time::Instant::now() < deadline
-        {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        let pid = state
-            .image_tool_child_pid
-            .load(std::sync::atomic::Ordering::SeqCst);
-        assert_ne!(pid, 0, "depth child PID was not published");
+        let pid = super::super::background_removal::wait_for_fixture_pid(&script);
         (pid, cancel, script)
     }
 
@@ -245,39 +233,7 @@ mod cancellation_tests {
         assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
         state.cancel_image_tool_process();
         assert_exited(pid as u32);
-        assert_eq!(
-            state
-                .image_tool_child_pid
-                .load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
-    }
-
-    #[test]
-    fn depth_cancel_before_pid_publication_stops_spawned_child() {
-        let script =
-            std::env::temp_dir().join(format!("clip-depth-start-race-{}.py", std::process::id()));
-        std::fs::write(
-            &script,
-            "import sys,time\nsys.stdin.buffer.read()\ntime.sleep(30)\n",
-        )
-        .unwrap();
-        let mut cmd = Command::new("python3");
-        cmd.arg(&script);
-        let cancelled = std::sync::atomic::AtomicBool::new(true);
-        let pid = std::sync::atomic::AtomicU32::new(0);
-        let result = super::super::background_removal::run_image_tool_subprocess(
-            cmd,
-            b"input",
-            None,
-            Some(&cancelled),
-            Some(&pid),
-            BgRemovalOperation::DepthMap,
-            "python3",
-        );
-        assert_eq!(result.unwrap_err(), "Depth estimation cancelled");
-        assert_eq!(pid.load(std::sync::atomic::Ordering::SeqCst), 0);
-        let _ = std::fs::remove_file(script);
+        assert!(state.image_tool_cancel.is_none());
     }
 
     #[test]

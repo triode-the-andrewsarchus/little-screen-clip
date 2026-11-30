@@ -1051,32 +1051,10 @@ fn sleeping_command(label: &str) -> (String, Vec<String>, std::path::PathBuf) {
     ));
     std::fs::write(
         &script,
-        "import sys,time\nsys.stdin.buffer.read()\ntime.sleep(30)\n",
+        super::super::background_removal::SLEEPING_PYTHON_FIXTURE,
     )
     .unwrap();
     ("python3".into(), vec![script.display().to_string()], script)
-}
-
-#[cfg(unix)]
-fn wait_for_process(state: &ImagePreviewState, alpha: bool) -> u32 {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    loop {
-        let control = if alpha {
-            state.creative_fx_state.alpha_process_control.as_ref()
-        } else {
-            state.creative_fx_state.depth_process_control.as_ref()
-        }
-        .expect("Creative FX process control should be installed");
-        let pid = control.child_pid.load(std::sync::atomic::Ordering::SeqCst);
-        if pid != 0 {
-            return pid;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "child PID was not published"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
 }
 
 #[cfg(unix)]
@@ -1098,7 +1076,7 @@ fn creative_fx_depth_and_alpha_processes_stop_on_stale_source_and_viewer_drop() 
     let mut depth_stale = state();
     let (bin, args, script) = sleeping_command("depth-stale");
     depth_stale.run_depth_estimation_for_fx_with_command(bin, args);
-    let pid = wait_for_process(&depth_stale, false);
+    let pid = super::super::background_removal::wait_for_fixture_pid(&script);
     let control = depth_stale
         .creative_fx_state
         .depth_process_control
@@ -1115,7 +1093,7 @@ fn creative_fx_depth_and_alpha_processes_stop_on_stale_source_and_viewer_drop() 
     let (bin, args, script) = sleeping_command("alpha-stale");
     alpha_stale.bg_removal_cmd = Some(format!("{bin} {}", args[0]));
     alpha_stale.run_alpha_mask_for_fx();
-    let pid = wait_for_process(&alpha_stale, true);
+    let pid = super::super::background_removal::wait_for_fixture_pid(&script);
     let control = alpha_stale
         .creative_fx_state
         .alpha_process_control
@@ -1131,7 +1109,7 @@ fn creative_fx_depth_and_alpha_processes_stop_on_stale_source_and_viewer_drop() 
     let mut depth_drop = state();
     let (bin, args, script) = sleeping_command("depth-drop");
     depth_drop.run_depth_estimation_for_fx_with_command(bin, args);
-    let pid = wait_for_process(&depth_drop, false);
+    let pid = super::super::background_removal::wait_for_fixture_pid(&script);
     let control = depth_drop
         .creative_fx_state
         .depth_process_control
@@ -1147,7 +1125,7 @@ fn creative_fx_depth_and_alpha_processes_stop_on_stale_source_and_viewer_drop() 
     let (bin, args, script) = sleeping_command("alpha-drop");
     alpha_drop.bg_removal_cmd = Some(format!("{bin} {}", args[0]));
     alpha_drop.run_alpha_mask_for_fx();
-    let pid = wait_for_process(&alpha_drop, true);
+    let pid = super::super::background_removal::wait_for_fixture_pid(&script);
     let control = alpha_drop
         .creative_fx_state
         .alpha_process_control

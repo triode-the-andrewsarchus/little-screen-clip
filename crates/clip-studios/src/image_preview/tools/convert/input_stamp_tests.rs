@@ -90,19 +90,24 @@ fn start_sleeping_optipng(
 ) {
     let script =
         std::env::temp_dir().join(format!("clip-optipng-{label}-{}.py", std::process::id()));
-    std::fs::write(&script, "import time\ntime.sleep(30)\n").unwrap();
+    std::fs::write(
+        &script,
+        super::super::background_removal::SLEEPING_PYTHON_FIXTURE,
+    )
+    .unwrap();
     let command_script = script.clone();
     state.run_optipng_conversion_with(move |_, control| {
-        let mut command = Command::new("python3");
-        command
-            .arg(&command_script)
-            .arg("-o2")
-            .arg("-quiet")
-            .arg("fixture.png");
-        let status =
-            super::super::background_removal::run_image_tool_status_command(command, control)?;
-        if !status.success() {
-            return Err(format!("fake optipng exited with {:?}", status.code()));
+        let result = little_clip_core::CommandRequest::new("python3")
+            .arg(command_script.as_os_str())
+            .own_process_group()
+            .die_with_parent()
+            .run_cancellable(&control.cancel)
+            .map_err(|error| error.to_string())?;
+        if !result.status.success() {
+            return Err(format!(
+                "fake optipng exited with {:?}",
+                result.status.code()
+            ));
         }
         Ok(Vec::new())
     });
@@ -112,14 +117,7 @@ fn start_sleeping_optipng(
         .as_ref()
         .unwrap()
         .clone();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while control.child_pid.load(std::sync::atomic::Ordering::SeqCst) == 0
-        && std::time::Instant::now() < deadline
-    {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    let pid = control.child_pid.load(std::sync::atomic::Ordering::SeqCst);
-    assert_ne!(pid, 0, "OptiPNG child PID was not published");
+    let pid = super::super::background_removal::wait_for_fixture_pid(&script);
     (pid, control, script)
 }
 

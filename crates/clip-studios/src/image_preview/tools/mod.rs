@@ -156,9 +156,8 @@ impl ImageToolMode {
 mod background_removal;
 pub(super) use background_removal::BgRemovalMsg;
 pub(crate) use background_removal::ImageToolProcessControl;
-pub(crate) use background_removal::{
-    clear_image_tool_pid_if_owned, spawn_image_tool_child, terminate_image_tool_process,
-};
+#[cfg(test)]
+pub(super) use background_removal::{SLEEPING_PYTHON_FIXTURE, wait_for_fixture_pid};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum BgRemovalOperation {
@@ -218,5 +217,3 @@ pub(super) use resize::{
 pub(super) use resize::{optimize_to_target_size, optimize_to_target_size_with_progress};
 mod transform;
 mod view;
-
-pub(crate) use background_removal::run_image_tool_status_command;
