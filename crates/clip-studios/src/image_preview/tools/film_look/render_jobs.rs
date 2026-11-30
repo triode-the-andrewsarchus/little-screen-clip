@@ -177,8 +177,16 @@ impl ImagePreviewState {
                     self.film_sim_state.render_retry_at =
                         Some(std::time::Instant::now() + std::time::Duration::from_millis(500));
                 }
-                Ok(Err(little_clip_core::JobError::TimedOut)) => {
-                    self.film_sim_state.render_error = Some("Film simulation timed out".to_owned());
+                Ok(Err(
+                    error @ (little_clip_core::JobError::TimedOut
+                    | little_clip_core::JobError::Panicked),
+                )) => {
+                    let message = if error == little_clip_core::JobError::TimedOut {
+                        "Film simulation timed out"
+                    } else {
+                        "Film simulation worker failed"
+                    };
+                    self.film_sim_state.render_error = Some(message.to_owned());
                     self.film_sim_state.is_rendering = false;
                     self.film_sim_state.render_stamp = None;
                     self.film_sim_state.render_cancel = None;

@@ -224,6 +224,10 @@ impl Mounts {
             Ok(Err(err)) => Some(MountEvent::Error(err)),
             Err(JobError::QueueFull) => Some(MountEvent::Error("Mount worker queue full".into())),
             Err(JobError::TimedOut) => Some(MountEvent::Error("Mount operation timed out".into())),
+            Err(JobError::Panicked) => Some(MountEvent::Error(
+                "Mount operation did not report completion. Check the mount before retrying."
+                    .into(),
+            )),
             Err(JobError::Cancelled) => None,
         }
     }

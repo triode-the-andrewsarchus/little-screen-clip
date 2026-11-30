@@ -2,6 +2,7 @@
 
 pub mod task;
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -29,6 +30,9 @@ pub enum JobError {
     /// The shared queue is saturated.
     #[error("background job queue is full")]
     QueueFull,
+    /// The operation unwound before it could report completion.
+    #[error("background job panicked")]
+    Panicked,
 }
 
 /// A cancellable revision identifier for work that may become stale.
@@ -116,14 +120,19 @@ impl BackgroundJobs {
                 return;
             }
             let started = Instant::now();
-            let value = operation();
-            let result = if cancelled.load(Ordering::Acquire) {
-                Err(JobError::Cancelled)
-            } else if started.elapsed() > timeout {
-                Err(JobError::TimedOut)
-            } else {
-                Ok(value)
-            };
+            // This job owns its work. A panic leaves its result unknown and
+            // does not consume the worker that services the rest of the queue.
+            let result = catch_unwind(AssertUnwindSafe(operation))
+                .map_err(|_| JobError::Panicked)
+                .and_then(|value| {
+                    if cancelled.load(Ordering::Acquire) {
+                        Err(JobError::Cancelled)
+                    } else if started.elapsed() > timeout {
+                        Err(JobError::TimedOut)
+                    } else {
+                        Ok(value)
+                    }
+                });
             let _ = worker_sender.send(result);
         });
         if self.sender.try_send(job).is_err() {
@@ -139,6 +148,21 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
+
+    #[test]
+    fn panicking_job_reports_failure_and_the_worker_runs_another_job() {
+        let jobs = BackgroundJobs::new(1, 1);
+        let (_, failed) = jobs.submit(Duration::MAX, || -> () { panic!("test job unwind") });
+        assert_eq!(
+            failed.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Err(JobError::Panicked)
+        );
+        let (_, after_failure) = jobs.submit(Duration::MAX, || 42);
+        assert_eq!(
+            after_failure.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Ok(42)
+        );
+    }
 
     #[test]
     fn bounded_queue_rejects_excess_work_and_skips_cancelled_queued_work() {
