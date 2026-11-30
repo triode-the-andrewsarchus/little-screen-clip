@@ -4,8 +4,8 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use ndarray::{Array2, Array4};
-use ort::value::Tensor;
+use ndarray::{Array2, Array4, ArrayViewMut3, Axis};
+use ort::{session::SessionOutputs, value::Tensor};
 
 use super::embedding::FeatureVector;
 use crate::{
@@ -92,42 +92,8 @@ impl SiglipEmbedder {
             let thumb = thumbnail::load(path, SIGLIP_INPUT_SIZE, 1, cancelled)
                 .ok_or_else(|| format!("Failed to load thumbnail for {}", path.display()))?;
 
-            let src_w = thumb.width as usize;
-            let src_h = thumb.height as usize;
-            let target_size = SIGLIP_INPUT_SIZE as usize;
-
-            for y in 0..target_size {
-                let sy = (y * src_h) / target_size;
-                let row_offset = sy * src_w * 4;
-                for x in 0..target_size {
-                    let sx = (x * src_w) / target_size;
-                    let p_idx = row_offset + sx * 4;
-                    if p_idx + 2 < thumb.premultiplied_rgba.len() {
-                        let a = thumb
-                            .premultiplied_rgba
-                            .get(p_idx + 3)
-                            .copied()
-                            .unwrap_or(255) as u32;
-                        let (r, g, b_val) = if let Some(a_val) = std::num::NonZeroU32::new(a) {
-                            (
-                                ((thumb.premultiplied_rgba[p_idx] as u32 * 255) / a_val.get())
-                                    .min(255) as f32,
-                                ((thumb.premultiplied_rgba[p_idx + 1] as u32 * 255) / a_val.get())
-                                    .min(255) as f32,
-                                ((thumb.premultiplied_rgba[p_idx + 2] as u32 * 255) / a_val.get())
-                                    .min(255) as f32,
-                            )
-                        } else {
-                            (0.0, 0.0, 0.0)
-                        };
-
-                        // SigLIP normalization: (pixel / PIXEL_SCALE) - 1.0 -> range [-1.0, 1.0]
-                        batch_arr[[idx, 0, y, x]] = (r / PIXEL_SCALE) - 1.0;
-                        batch_arr[[idx, 1, y, x]] = (g / PIXEL_SCALE) - 1.0;
-                        batch_arr[[idx, 2, y, x]] = (b_val / PIXEL_SCALE) - 1.0;
-                    }
-                }
-            }
+            write_image_input(batch_arr.index_axis_mut(Axis(0), idx), &thumb)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
         }
 
         if cancelled.load(Ordering::Relaxed) {
@@ -143,15 +109,8 @@ impl SiglipEmbedder {
             .run(ort::inputs![input_tensor])
             .map_err(|e| format!("SigLIP 2 inference failed: {e}"))?;
 
-        let out_tensor = if let Some(v) = outputs.get("pooler_output") {
-            v.try_extract_array::<f32>()
-        } else {
-            outputs[0].try_extract_array::<f32>()
-        }
-        .map_err(|e| format!("Failed to extract output tensor: {e}"))?;
-
         // 3. Extract and L2-normalize embeddings for each image in batch
-        let embeddings = extract_normalized_embeddings(&out_tensor, b)?;
+        let embeddings = extract_normalized_embeddings(&output_tensor(&outputs)?, b)?;
         Ok(embeddings
             .into_iter()
             .map(|embedding| FeatureVector::Dense(embedding.into()))
@@ -181,51 +140,85 @@ fn embed_with_isolation(
     }
 }
 
+fn write_image_input(
+    mut input: ArrayViewMut3<'_, f32>,
+    thumbnail: &little_clip_core::ImageThumbnail,
+) -> Result<(), &'static str> {
+    let (width, height) = (thumbnail.width as usize, thumbnail.height as usize);
+    let (pixels, remainder) = thumbnail.premultiplied_rgba.as_chunks::<4>();
+    if width == 0
+        || height == 0
+        || !remainder.is_empty()
+        || width.checked_mul(height) != Some(pixels.len())
+    {
+        return Err("Invalid SigLIP thumbnail dimensions or pixel data");
+    }
+
+    let target = SIGLIP_INPUT_SIZE as usize;
+    for y in 0..target {
+        let row = (y * height / target) * width;
+        for x in 0..target {
+            let [red, green, blue, alpha] = pixels[row + x * width / target];
+            for (channel, pixel) in [red, green, blue].into_iter().enumerate() {
+                let straight = (u32::from(pixel) * 255)
+                    .checked_div(u32::from(alpha))
+                    .unwrap_or(0)
+                    .min(255);
+                input[[channel, y, x]] = straight as f32 / PIXEL_SCALE - 1.0;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn output_tensor<'a>(
+    outputs: &'a SessionOutputs<'_>,
+) -> Result<ndarray::ArrayViewD<'a, f32>, String> {
+    outputs
+        .get("pooler_output")
+        .or_else(|| outputs.keys().next().and_then(|name| outputs.get(name)))
+        .ok_or("SigLIP returned no output tensor")?
+        .try_extract_array::<f32>()
+        .map_err(|error| format!("Failed to extract output tensor: {error}"))
+}
+
 /// Extracts embeddings from a 2D `[B, D]` or 3D `[B, Tokens, D]` output tensor and normalizes them.
 fn extract_normalized_embeddings(
     out_tensor: &ndarray::ArrayViewD<'_, f32>,
     batch_size: usize,
 ) -> Result<Vec<Vec<f32>>, String> {
-    let mut results = Vec::with_capacity(batch_size);
-
-    if out_tensor.ndim() == 2 {
-        // Shape: [B, D]
-        let dim = out_tensor.shape()[1];
-        for i in 0..batch_size {
-            let mut vec = Vec::with_capacity(dim);
-            for d in 0..dim {
-                vec.push(out_tensor[[i, d]]);
-            }
-            normalize_l2(&mut vec);
-            results.push(vec);
-        }
-    } else if out_tensor.ndim() == 3 {
-        // Shape: [B, Tokens, D] -> Mean pool over tokens
-        let tokens = out_tensor.shape()[1];
-        let dim = out_tensor.shape()[2];
-        let inv_tokens = 1.0 / (tokens as f32);
-
-        for i in 0..batch_size {
-            let mut vec = vec![0.0f32; dim];
-            for t in 0..tokens {
-                for d in 0..dim {
-                    vec[d] += out_tensor[[i, t, d]];
-                }
-            }
-            for val in &mut vec {
-                *val *= inv_tokens;
-            }
-            normalize_l2(&mut vec);
-            results.push(vec);
-        }
-    } else {
+    let shape = out_tensor.shape();
+    let valid = match shape {
+        [rows, dim] => *rows >= batch_size && *dim > 0,
+        [rows, tokens, dim] => *rows >= batch_size && *tokens > 0 && *dim > 0,
+        _ => false,
+    };
+    if !valid {
         return Err(format!(
-            "Unexpected output tensor ndim: {}",
-            out_tensor.ndim()
+            "Unexpected SigLIP output shape {shape:?} for batch size {batch_size}"
         ));
     }
 
-    Ok(results)
+    out_tensor
+        .axis_iter(Axis(0))
+        .take(batch_size)
+        .map(|row| {
+            let mut vector = match row.ndim() {
+                1 => row.iter().copied().collect::<Vec<_>>(),
+                _ => row
+                    .mean_axis(Axis(0))
+                    .ok_or("SigLIP returned no tokens")?
+                    .iter()
+                    .copied()
+                    .collect(),
+            };
+            if vector.iter().any(|value| !value.is_finite()) {
+                return Err("SigLIP returned non-finite embeddings".into());
+            }
+            normalize_l2(&mut vector);
+            Ok(vector)
+        })
+        .collect()
 }
 
 /// Normalizes a floating-point slice to unit L2 length in-place.
@@ -314,14 +307,7 @@ impl SiglipTextEmbedder {
                 .map_err(|e| format!("SigLIP 2 text inference failed: {e}"))?
         };
 
-        let out_tensor = if let Some(v) = outputs.get("pooler_output") {
-            v.try_extract_array::<f32>()
-        } else {
-            outputs[0].try_extract_array::<f32>()
-        }
-        .map_err(|e| format!("Failed to extract output tensor: {e}"))?;
-
-        let mut embeddings = extract_normalized_embeddings(&out_tensor, 1)?;
+        let mut embeddings = extract_normalized_embeddings(&output_tensor(&outputs)?, 1)?;
         embeddings
             .pop()
             .ok_or_else(|| "Failed to extract text embedding".into())
@@ -331,6 +317,46 @@ impl SiglipTextEmbedder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_invalid_thumbnails_and_preserves_premultiplied_color_conversion() {
+        let mut batch = zero_pixel_batch(1);
+        for (width, height, pixel_count) in [(0, 1, 0), (1, 0, 0), (2, 1, 7), (1, 1, 8)] {
+            let thumbnail = little_clip_core::ImageThumbnail {
+                width,
+                height,
+                premultiplied_rgba: vec![0; pixel_count],
+            };
+            assert!(write_image_input(batch.index_axis_mut(Axis(0), 0), &thumbnail).is_err());
+        }
+        let thumbnail = little_clip_core::ImageThumbnail {
+            width: 1,
+            height: 1,
+            premultiplied_rgba: vec![128, 0, 0, 128],
+        };
+        write_image_input(batch.index_axis_mut(Axis(0), 0), &thumbnail).unwrap();
+        assert_eq!(batch[[0, 0, 255, 255]], 1.0);
+        assert_eq!(batch[[0, 1, 255, 255]], -1.0);
+    }
+
+    #[test]
+    fn malformed_embedding_shapes_report_errors_without_indexing() {
+        for shape in [
+            &[1, 4][..],
+            &[1, 3, 4],
+            &[2, 0, 4],
+            &[2, 0],
+            &[2, 3, 0],
+            &[2],
+        ] {
+            let tensor = ndarray::ArrayD::zeros(ndarray::IxDyn(shape));
+            assert!(extract_normalized_embeddings(&tensor.view(), 2).is_err());
+        }
+        let tokens = ndarray::arr3(&[[[2.0, 0.0], [0.0, 2.0]], [[0.0, 4.0], [0.0, 2.0]]]);
+        let normalized = extract_normalized_embeddings(&tokens.view().into_dyn(), 2).unwrap();
+        assert_eq!(normalized[0], vec![std::f32::consts::FRAC_1_SQRT_2; 2]);
+        assert_eq!(normalized[1], vec![0.0, 1.0]);
+    }
 
     fn zero_pixel_batch(batch_size: usize) -> Array4<f32> {
         Array4::zeros((
