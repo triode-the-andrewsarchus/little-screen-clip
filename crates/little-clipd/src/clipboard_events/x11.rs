@@ -103,6 +103,7 @@ struct X11State {
     name_atoms: HashMap<String, Atom>,
     selection: watch::Sender<Option<Arc<Incoming>>>,
     serial: Arc<AtomicU64>,
+    selection_timestamp: u32,
     incoming: Option<InProgressIncoming>,
     publication: Option<Publication>,
     outgoing_incr: Vec<OutgoingIncr>,
@@ -142,6 +143,7 @@ fn run(
         name_atoms: HashMap::new(),
         selection,
         serial,
+        selection_timestamp: CURRENT_TIME,
         incoming: None,
         publication: None,
         outgoing_incr: Vec::new(),
@@ -247,7 +249,15 @@ impl X11State {
             return Ok(());
         }
         match request.command {
-            Command::Publish { bytes, mime } => self.publish(bytes, mime)?,
+            Command::Publish {
+                bytes,
+                mime,
+                expected_selection,
+            } => {
+                if !self.publish(bytes, mime, expected_selection, &request.reply)? {
+                    return Ok(());
+                }
+            }
             Command::Barrier => {
                 self.conn.sync()?;
             }
@@ -274,7 +284,9 @@ impl X11State {
         &mut self,
         bytes: Arc<[u8]>,
         mime: String,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+        expected_selection: Option<u64>,
+        reply: &oneshot::Sender<()>,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
         let mut targets = vec![self.atoms.TARGETS, self.atoms.TIMESTAMP];
         let mut data_targets = Vec::new();
         for name in build_offered_target_names(&mime) {
@@ -282,14 +294,20 @@ impl X11State {
             targets.push(atom);
             data_targets.push(atom);
         }
-        self.publication = Some(Publication {
-            bytes,
-            targets,
-            data_targets,
-            timestamp: CURRENT_TIME,
-        });
+        let timestamp = if let Some(serial) = expected_selection {
+            self.conn.sync()?;
+            self.pump_events()?;
+            if reply.is_closed() || self.serial.load(Ordering::Acquire) != serial {
+                return Ok(false);
+            }
+            self.selection_timestamp
+        } else {
+            CURRENT_TIME
+        };
+        // For a known owner, the X server rejects a timestamp older than its
+        // last ownership change, including one that raced the synchronization.
         self.conn
-            .set_selection_owner(self.helper_win, self.atoms.CLIPBOARD, CURRENT_TIME)?
+            .set_selection_owner(self.helper_win, self.atoms.CLIPBOARD, timestamp)?
             .check()?;
         if self
             .conn
@@ -298,9 +316,18 @@ impl X11State {
             .owner
             != self.helper_win
         {
+            if expected_selection.is_some() {
+                return Ok(false);
+            }
             return Err("X11 clipboard ownership changed during publication".into());
         }
-        Ok(())
+        self.publication = Some(Publication {
+            bytes,
+            targets,
+            data_targets,
+            timestamp,
+        });
+        Ok(true)
     }
 
     fn intern(&mut self, name: &str) -> Result<Atom, Box<dyn std::error::Error>> {
@@ -382,6 +409,7 @@ impl X11State {
             return Ok(());
         }
         self.serial.fetch_add(1, Ordering::AcqRel);
+        self.selection_timestamp = ev.selection_timestamp;
         self.abort_pending("Selection replaced before transfer completed");
         self.selection.send_replace(None);
         if ev.owner == self.helper_win {

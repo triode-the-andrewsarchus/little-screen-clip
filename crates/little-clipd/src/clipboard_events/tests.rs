@@ -307,6 +307,135 @@ async fn identical_external_offers_are_distinct_and_tagged_publications_do_not_e
 }
 
 #[tokio::test]
+async fn delayed_restore_requires_the_same_external_selection_and_left_item() {
+    use little_clip_core::{ClipItem, HandSide, SlotManager};
+
+    let (clipboard, mut selections, server) = fixture();
+    selections.changed().await.unwrap();
+    selections.borrow_and_update();
+    let left = ClipItem::from_text("old left");
+    let mut manager = SlotManager::default();
+    manager.push_to_hand(left.clone(), HandSide::Left);
+    let mut ctx = super::super::tests::test_context(manager);
+    Arc::get_mut(&mut ctx).unwrap().clipboard = Some(clipboard);
+
+    let mut serials = Vec::new();
+    for bytes in [b"routed".as_slice(), b"new desktop selection".as_slice()] {
+        server
+            .changes
+            .send(Change::Copy(bytes.to_vec(), "text/plain".into()))
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), selections.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        let incoming = selections.borrow_and_update().clone().unwrap();
+        assert_eq!(incoming.read().await.unwrap().0, bytes);
+        serials.push(incoming.serial);
+    }
+
+    ctx.restore_os_clipboard_after_route(left.clone(), serials[0])
+        .await;
+    assert_eq!(server.publications.load(Ordering::Acquire), 0);
+
+    let new_left = ClipItem::from_text("new left");
+    ctx.manager
+        .write()
+        .await
+        .push_to_hand(new_left.clone(), HandSide::Left);
+    ctx.restore_os_clipboard_after_route(left, serials[1]).await;
+    assert_eq!(server.publications.load(Ordering::Acquire), 0);
+
+    ctx.restore_os_clipboard_after_route(new_left, serials[1])
+        .await;
+    assert_eq!(server.publications.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+#[ignore = "use an isolated X server; this test changes its clipboard owner"]
+async fn x11_guarded_publication_rejects_superseded_selection() {
+    use x11rb::{
+        connection::Connection as _,
+        protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass},
+    };
+
+    let (connection, screen) = x11rb::connect(None).unwrap();
+    let root = connection.setup().roots[screen].root;
+    let selection = connection
+        .intern_atom(false, b"CLIPBOARD")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    let (clipboard, _selections) = Clipboard::spawn_x11().unwrap();
+    assert!(clipboard.barrier().await.unwrap());
+    let mut previous = clipboard.serial.load(Ordering::Acquire);
+    let mut owners = Vec::new();
+    for _ in 0..2 {
+        let owner = connection.generate_id().unwrap();
+        connection
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                owner,
+                root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_ONLY,
+                x11rb::COPY_FROM_PARENT,
+                &CreateWindowAux::new(),
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+        connection
+            .set_selection_owner(owner, selection, x11rb::CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
+        wait_for(|| !clipboard.is_current(previous)).await;
+        previous = clipboard.serial.load(Ordering::Acquire);
+        owners.push((owner, previous));
+    }
+
+    let mime = "text/plain".to_string();
+    let bytes: Arc<[u8]> = Arc::from(b"guarded".as_slice());
+    let (current_owner, current_serial) = owners[1];
+    assert!(
+        !clipboard
+            .publish_if_current(Arc::clone(&bytes), mime.clone(), owners[0].1)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        connection
+            .get_selection_owner(selection)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .owner,
+        current_owner
+    );
+    assert!(
+        clipboard
+            .publish_if_current(bytes, mime, current_serial)
+            .await
+            .unwrap()
+    );
+    assert_ne!(
+        connection
+            .get_selection_owner(selection)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .owner,
+        current_owner
+    );
+}
+
+#[tokio::test]
 async fn repeated_identical_text_and_images_claim_only_new_routes() {
     use little_clip_core::{ClipPayload, HandSide, SlotManager, ipc::ClipboardRouteStatus};
     let (clipboard, selections, server) = fixture();

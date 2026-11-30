@@ -11,7 +11,7 @@ use std::{
     },
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
 };
@@ -28,7 +28,20 @@ use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_offer_v1 as offer, zwlr_data_control_source_v1 as source,
 };
 
-type Reply = Mutex<Option<oneshot::Sender<()>>>;
+enum Sync {
+    Acknowledge(oneshot::Sender<()>),
+    MarkSelectionChecked(Arc<AtomicBool>),
+}
+
+type SyncData = Mutex<Option<Sync>>;
+
+struct PendingPublication {
+    serial: u64,
+    bytes: Arc<[u8]>,
+    mime: String,
+    reply: oneshot::Sender<()>,
+    checked: Arc<AtomicBool>,
+}
 
 pub(super) fn spawn_on(
     connect: impl FnOnce() -> Result<Connection, String> + Send + 'static,
@@ -51,6 +64,8 @@ pub(super) fn spawn_on(
 }
 
 struct State {
+    manager: manager::ZwlrDataControlManagerV1,
+    device: device::ZwlrDataControlDeviceV1,
     selection: watch::Sender<Option<Arc<Incoming>>>,
     serial: Arc<AtomicU64>,
     own_markers: HashMap<ObjectId, String>,
@@ -60,6 +75,7 @@ struct State {
     finished: bool,
     runtime: tokio::runtime::Handle,
     writes: Arc<Semaphore>,
+    pending_publication: Option<PendingPublication>,
 }
 
 fn run(
@@ -75,6 +91,8 @@ fn run(
     let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=1, ())?;
     let device = manager.get_data_device(&seat, &qh, ());
     let mut state = State {
+        manager,
+        device,
         selection,
         serial,
         own_markers: HashMap::new(),
@@ -84,35 +102,15 @@ fn run(
         finished: false,
         runtime,
         writes: Arc::new(Semaphore::new(8)),
+        pending_publication: None,
     };
     loop {
         queue.dispatch_pending(&mut state)?;
         if state.finished {
             return Err("Clipboard seat retired".into());
         }
-        loop {
-            match requests.try_recv() {
-                Ok(request) => {
-                    if let Command::Publish { bytes, mime } = request.command {
-                        let source = manager.create_data_source(&qh, bytes);
-                        source.offer(mime.clone());
-                        if mime == "text/plain;charset=utf-8" {
-                            source.offer("text/plain".into());
-                            source.offer("UTF8_STRING".into());
-                        }
-                        let marker =
-                            format!("application/x-little-screen-clip-{}", uuid::Uuid::new_v4());
-                        source.offer(marker.clone());
-                        state.own_markers.insert(source.id(), marker);
-                        device.set_selection(Some(&source));
-                    }
-                    connection
-                        .display()
-                        .sync(&qh, Mutex::new(Some(request.reply)));
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
-            }
+        if !state.process_requests(&requests, &connection, &qh) {
+            return Ok(());
         }
         connection.flush()?;
         let Some(read) = queue.prepare_read() else {
@@ -139,6 +137,83 @@ fn run(
             }
             Err(error) => return Err(error.into()),
         }
+    }
+}
+
+impl State {
+    fn process_requests(
+        &mut self,
+        requests: &mpsc::Receiver<Request>,
+        connection: &Connection,
+        qh: &QueueHandle<Self>,
+    ) -> bool {
+        if let Some(request) = self.pending_publication.take()
+            && !request.reply.is_closed()
+        {
+            if !request.checked.load(Ordering::Relaxed) {
+                self.pending_publication = Some(request);
+                return true;
+            }
+            // The protocol has no conditional set. Drain the events queued by
+            // the round trip before checking the selection and publishing.
+            if self.serial.load(Ordering::Acquire) == request.serial {
+                self.publish(qh, request.bytes, request.mime);
+                let sync = Sync::Acknowledge(request.reply);
+                connection.display().sync(qh, Mutex::new(Some(sync)));
+            }
+        }
+        while self.pending_publication.is_none() {
+            let request = match requests.try_recv() {
+                Ok(request) => request,
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Err(mpsc::TryRecvError::Disconnected) => return false,
+            };
+            if request.reply.is_closed() {
+                continue;
+            }
+            let sync = match request.command {
+                Command::Publish {
+                    bytes,
+                    mime,
+                    expected_selection: Some(serial),
+                } => {
+                    let checked = Arc::new(AtomicBool::new(false));
+                    self.pending_publication = Some(PendingPublication {
+                        serial,
+                        bytes,
+                        mime,
+                        reply: request.reply,
+                        checked: Arc::clone(&checked),
+                    });
+                    Sync::MarkSelectionChecked(checked)
+                }
+                Command::Publish {
+                    bytes,
+                    mime,
+                    expected_selection: None,
+                } => {
+                    self.publish(qh, bytes, mime);
+                    Sync::Acknowledge(request.reply)
+                }
+                Command::Barrier => Sync::Acknowledge(request.reply),
+            };
+            connection.display().sync(qh, Mutex::new(Some(sync)));
+        }
+        true
+    }
+
+    fn publish(&mut self, qh: &QueueHandle<Self>, bytes: Arc<[u8]>, mime: String) {
+        let source = self.manager.create_data_source(qh, bytes);
+        let utf8 = mime == "text/plain;charset=utf-8";
+        source.offer(mime);
+        if utf8 {
+            source.offer("text/plain".into());
+            source.offer("UTF8_STRING".into());
+        }
+        let marker = format!("application/x-little-screen-clip-{}", uuid::Uuid::new_v4());
+        source.offer(marker.clone());
+        self.own_markers.insert(source.id(), marker);
+        self.device.set_selection(Some(&source));
     }
 }
 
@@ -260,23 +335,27 @@ async fn write_selection(fd: OwnedFd, mut bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-impl Dispatch<wl_callback::WlCallback, Reply> for State {
+impl Dispatch<wl_callback::WlCallback, SyncData> for State {
     fn event(
         _: &mut Self,
         _: &wl_callback::WlCallback,
         _: wl_callback::Event,
-        reply: &Reply,
+        sync: &SyncData,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        // The option only owns a one-shot acknowledgement, so taking it is
+        // The option only owns pending work, so taking it is
         // safe even if an earlier callback panicked while holding the guard.
-        if let Some(reply) = reply
+        let sync = sync
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .take()
-        {
-            let _ = reply.send(());
+            .take();
+        match sync {
+            Some(Sync::Acknowledge(reply)) => {
+                let _ = reply.send(());
+            }
+            Some(Sync::MarkSelectionChecked(checked)) => checked.store(true, Ordering::Relaxed),
+            None => {}
         }
     }
 }

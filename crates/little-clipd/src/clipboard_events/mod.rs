@@ -100,7 +100,11 @@ impl Incoming {
 }
 
 enum Command {
-    Publish { bytes: Arc<[u8]>, mime: String },
+    Publish {
+        bytes: Arc<[u8]>,
+        mime: String,
+        expected_selection: Option<u64>,
+    },
     Barrier,
 }
 
@@ -168,7 +172,28 @@ impl Clipboard {
     }
 
     pub async fn publish(&self, bytes: Arc<[u8]>, mime: String) -> Result<bool, String> {
-        self.request(Command::Publish { bytes, mime }).await
+        self.request(Command::Publish {
+            bytes,
+            mime,
+            expected_selection: None,
+        })
+        .await
+    }
+
+    // False means that the selection changed or the native connection was lost.
+    // The caller must never retry this write through an unguarded adapter.
+    pub async fn publish_if_current(
+        &self,
+        bytes: Arc<[u8]>,
+        mime: String,
+        serial: u64,
+    ) -> Result<bool, String> {
+        self.request(Command::Publish {
+            bytes,
+            mime,
+            expected_selection: Some(serial),
+        })
+        .await
     }
 
     pub async fn barrier(&self) -> Result<bool, String> {

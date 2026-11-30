@@ -302,22 +302,13 @@ impl DaemonContext {
     }
 
     /// Restores the previously active OS clipboard item if a route-with-restore operation was performed.
-    pub fn maybe_restore_os_clipboard_after_route(
-        self: &Arc<Self>,
-        restore_os: bool,
-        target_hand: little_clip_core::HandSide,
-        prior_left: Option<ClipItem>,
-    ) {
-        if restore_os
-            && target_hand == little_clip_core::HandSide::Right
-            && let Some(left_item) = prior_left
-        {
-            let restore_ctx = Arc::clone(self);
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(80)).await;
-                copy_to_os_clipboard(&left_item, &restore_ctx).await;
-            });
-        }
+    async fn restore_os_clipboard_after_route(&self, left_item: ClipItem, serial: u64) {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let guard = ClipboardSelectionGuard {
+            serial,
+            left_item_id: Some(left_item.id),
+        };
+        publish_clipboard_item(&left_item, self, Some(guard)).await;
     }
 }
 
@@ -1497,7 +1488,11 @@ async fn capture_clipboard_selection(
         }) {
             return;
         }
-        let prior = manager.left_hand().cloned();
+        let prior = if restore_os && target_hand == HandSide::Right && serial.is_some() {
+            manager.left_hand().cloned()
+        } else {
+            None
+        };
         if let Some(original) = original_untracked {
             manager.undo = Some(original);
         }
@@ -1505,11 +1500,22 @@ async fn capture_clipboard_selection(
         prior
     };
     schedule_async_previews(&item, Arc::clone(ctx));
-    if was_cleaned && let Some(text) = item.to_clipboard_text() {
-        copy_cleaned_clipboard_text(text, ctx).await;
+    if let Some((left_item, serial)) = prior_left.zip(serial) {
+        // One selection change is sufficient. Publishing the cleaned text first
+        // would replace the very selection the restoration must compare against.
+        let ctx = Arc::clone(ctx);
+        tokio::spawn(async move {
+            ctx.restore_os_clipboard_after_route(left_item, serial)
+                .await;
+        });
+    } else if was_cleaned && let Some(text) = item.to_clipboard_text() {
+        let guard = serial.map(|serial| ClipboardSelectionGuard {
+            serial,
+            left_item_id: None,
+        });
+        copy_text(&text, "cleaned text", ctx, guard).await;
     }
     ctx.refresh_display().await;
-    ctx.maybe_restore_os_clipboard_after_route(restore_os, target_hand, prior_left);
 }
 
 async fn poll_clipboard_image() -> Option<(Vec<u8>, String)> {
@@ -1570,6 +1576,7 @@ async fn run_clipboard_poller(ctx: Arc<DaemonContext>) {
     loop {
         interval.tick().await;
 
+        let observed = tokio::time::Instant::now();
         if let Some((bytes, image_mime)) = poll_clipboard_image().await {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             bytes.hash(&mut hasher);
@@ -1586,7 +1593,7 @@ async fn run_clipboard_poller(ctx: Arc<DaemonContext>) {
                     &ctx,
                     bytes,
                     image_mime,
-                    claim_clipboard_route(&ctx, tokio::time::Instant::now()).await,
+                    claim_clipboard_route(&ctx, observed).await,
                     None,
                 )
                 .await;
@@ -1594,6 +1601,7 @@ async fn run_clipboard_poller(ctx: Arc<DaemonContext>) {
             continue;
         }
 
+        let observed = tokio::time::Instant::now();
         if let Some(text) = poll_clipboard_text().await {
             if ctx.is_self_copied_text(&text).await {
                 last_clipboard_text = text;
@@ -1644,7 +1652,7 @@ async fn run_clipboard_poller(ctx: Arc<DaemonContext>) {
                     &ctx,
                     text.into_bytes(),
                     "text/plain;charset=utf-8".into(),
-                    claim_clipboard_route(&ctx, tokio::time::Instant::now()).await,
+                    claim_clipboard_route(&ctx, observed).await,
                     None,
                 )
                 .await;
@@ -1680,17 +1688,6 @@ fn extract_clipboard_text(item: &ClipItem) -> Option<String> {
     }
 }
 
-async fn copy_cleaned_clipboard_text(text: String, ctx: &DaemonContext) {
-    ctx.add_self_copied_text(text.clone()).await;
-    write_os_clipboard(
-        text.into_bytes(),
-        "text/plain;charset=utf-8",
-        "cleaned text",
-        ctx,
-    )
-    .await;
-}
-
 fn is_image_file_path(p: &std::path::Path) -> bool {
     little_clip_core::item::is_image_path(p)
 }
@@ -1703,24 +1700,49 @@ async fn publish_pushed_clipboard(item: &ClipItem, hand: HandSide, ctx: &DaemonC
 }
 
 async fn copy_to_os_clipboard(item: &ClipItem, ctx: &DaemonContext) {
+    publish_clipboard_item(item, ctx, None).await;
+}
+
+#[derive(Clone, Copy)]
+struct ClipboardSelectionGuard {
+    serial: u64,
+    left_item_id: Option<uuid::Uuid>,
+}
+
+async fn publish_clipboard_item(
+    item: &ClipItem,
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
     match &item.payload {
         little_clip_core::ClipPayload::Image { bytes, mime, .. } => {
-            copy_image(bytes.clone(), mime.clone(), ctx).await
+            copy_image(bytes.clone(), mime.clone(), ctx, guard).await
         }
         little_clip_core::ClipPayload::FileBatch(files)
             if files.len() == 1 && is_image_file_path(&files[0]) =>
         {
-            copy_image_file(&files[0], ctx).await
+            copy_image_file(&files[0], ctx, guard).await
         }
-        little_clip_core::ClipPayload::Text(text) => copy_text(text, "text", ctx).await,
-        little_clip_core::ClipPayload::Markdown(text) => copy_text(text, "Markdown", ctx).await,
-        little_clip_core::ClipPayload::Url(url) => copy_text(url.as_str(), "URL", ctx).await,
-        little_clip_core::ClipPayload::Color { hex, .. } => copy_text(hex, "color", ctx).await,
+        little_clip_core::ClipPayload::Text(text) => copy_text(text, "text", ctx, guard).await,
+        little_clip_core::ClipPayload::Markdown(text) => {
+            copy_text(text, "Markdown", ctx, guard).await
+        }
+        little_clip_core::ClipPayload::Url(url) => copy_text(url.as_str(), "URL", ctx, guard).await,
+        little_clip_core::ClipPayload::Color { hex, .. } => {
+            copy_text(hex, "color", ctx, guard).await
+        }
         little_clip_core::ClipPayload::MultiImage { paths, .. } => {
-            copy_path_text(paths, "image paths", ctx).await
+            let text = paths
+                .iter()
+                .map(|path| path.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("\n");
+            copy_text(&text, "image paths", ctx, guard).await
         }
-        little_clip_core::ClipPayload::FileBatch(files) => copy_file_batch(files, ctx).await,
-        little_clip_core::ClipPayload::AudioRef { path, .. } => copy_audio_path(path, ctx).await,
+        little_clip_core::ClipPayload::FileBatch(files) => copy_file_batch(files, ctx, guard).await,
+        little_clip_core::ClipPayload::AudioRef { path, .. } => {
+            copy_audio_path(path, ctx, guard).await
+        }
         _ => {}
     }
 }
@@ -1730,9 +1752,32 @@ async fn write_os_clipboard(
     mime: impl Into<String>,
     description: &str,
     ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
 ) {
     let mime = mime.into();
     let bytes: Arc<[u8]> = bytes.into();
+    if let Some(guard) = guard {
+        let Some(clipboard) = &ctx.clipboard else {
+            return;
+        };
+        if let Some(id) = guard.left_item_id
+            && ctx
+                .manager
+                .read()
+                .await
+                .left_hand()
+                .is_none_or(|item| item.id != id)
+        {
+            return;
+        }
+        if let Err(error) = clipboard
+            .publish_if_current(bytes, mime, guard.serial)
+            .await
+        {
+            warn!(%error, %description, "failed to publish guarded clipboard selection");
+        }
+        return;
+    }
     if let Some(clipboard) = &ctx.clipboard {
         match clipboard.publish(bytes.clone(), mime.clone()).await {
             Ok(true) => return,
@@ -1750,71 +1795,93 @@ async fn write_os_clipboard(
     }
 }
 
-async fn copy_image(bytes: Vec<u8>, mime: String, ctx: &DaemonContext) {
+async fn copy_image(
+    bytes: Vec<u8>,
+    mime: String,
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
     use std::hash::{Hash, Hasher};
 
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    *ctx.self_copied_image_hash.write().await = Some(hasher.finish());
-    write_os_clipboard(bytes, mime, "image", ctx).await;
+    if guard.is_none() {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        *ctx.self_copied_image_hash.write().await = Some(hasher.finish());
+    }
+    write_os_clipboard(bytes, mime, "image", ctx, guard).await;
 }
 
-async fn copy_image_file(path: &std::path::Path, ctx: &DaemonContext) {
+async fn copy_image_file(
+    path: &std::path::Path,
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
     let mime = little_clip_core::item::guess_image_mime(path);
     let path = path.to_owned();
     match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
-        Ok(Ok(bytes)) => copy_image(bytes, mime, ctx).await,
+        Ok(Ok(bytes)) => copy_image(bytes, mime, ctx, guard).await,
         Ok(Err(error)) => warn!(%error, "failed to read image file for clipboard copy"),
         Err(error) => warn!(%error, "clipboard image read worker failed"),
     }
 }
 
-async fn copy_text(text: &str, description: &str, ctx: &DaemonContext) {
-    ctx.add_self_copied_text(text.to_owned()).await;
+async fn copy_text(
+    text: &str,
+    description: &str,
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
+    if guard.is_none() {
+        ctx.add_self_copied_text(text.to_owned()).await;
+    }
     write_os_clipboard(
         text.as_bytes().to_vec(),
         "text/plain;charset=utf-8",
         description,
         ctx,
+        guard,
     )
     .await;
 }
 
-async fn copy_path_text(paths: &[PathBuf], description: &str, ctx: &DaemonContext) {
-    let text = paths
-        .iter()
-        .map(|path| path.to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("\n");
-    copy_text(&text, description, ctx).await;
-}
-
-async fn copy_file_batch(files: &[PathBuf], ctx: &DaemonContext) {
+async fn copy_file_batch(
+    files: &[PathBuf],
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
     let Ok(uri_list) = file_uri_list(files) else {
         warn!("failed to encode file paths as clipboard URIs");
         return;
     };
-    ctx.add_self_copied_text(uri_list.clone()).await;
-    ctx.add_self_copied_text(
-        files
-            .iter()
-            .map(|path| path.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
-    .await;
-    write_os_clipboard(uri_list.into_bytes(), "text/uri-list", "files", ctx).await;
+    if guard.is_none() {
+        ctx.add_self_copied_text(uri_list.clone()).await;
+        ctx.add_self_copied_text(
+            files
+                .iter()
+                .map(|path| path.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .await;
+    }
+    write_os_clipboard(uri_list.into_bytes(), "text/uri-list", "files", ctx, guard).await;
 }
 
-async fn copy_audio_path(path: &std::path::Path, ctx: &DaemonContext) {
+async fn copy_audio_path(
+    path: &std::path::Path,
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
     let Ok(uri) = file_uri_list(&[path]) else {
         warn!(path = %path.display(), "failed to encode audio path as clipboard URI");
         return;
     };
-    ctx.add_self_copied_text(uri.clone()).await;
-    ctx.add_self_copied_text(path.to_string_lossy().into_owned())
-        .await;
-    write_os_clipboard(uri.into_bytes(), "text/uri-list", "audio path", ctx).await;
+    if guard.is_none() {
+        ctx.add_self_copied_text(uri.clone()).await;
+        ctx.add_self_copied_text(path.to_string_lossy().into_owned())
+            .await;
+    }
+    write_os_clipboard(uri.into_bytes(), "text/uri-list", "audio path", ctx, guard).await;
 }
 
 /// Returns the Unix domain socket path used for IPC communication (`$XDG_RUNTIME_DIR/little-screen-clip.sock`).
@@ -2202,7 +2269,7 @@ printf '%s' "$2" > "$CLIPD_TEST_CLIPBOARD/mime"
         }
         let directory = PathBuf::from(std::env::var_os("CLIPD_TEST_CLIPBOARD").unwrap());
         let ctx = test_context(SlotManager::default());
-        copy_cleaned_clipboard_text(CLEAN_URL.to_owned(), &ctx).await;
+        copy_text(CLEAN_URL, "cleaned text", &ctx, None).await;
         assert_eq!(
             std::fs::read(directory.join("bytes")).unwrap(),
             CLEAN_URL.as_bytes()
@@ -2225,7 +2292,12 @@ printf '%s' "$2" > "$CLIPD_TEST_CLIPBOARD/mime"
             &adapter,
             r#"#!/bin/sh
 [ "$1" = "--list-types" ] && exit 1
-/bin/cat "$CLIPD_TEST_CLIPBOARD/selection"
+value=$(/bin/cat "$CLIPD_TEST_CLIPBOARD/selection")
+if [ "$value" = "in-flight selection" ]; then
+    : > "$CLIPD_TEST_CLIPBOARD/read-started"
+    until [ -f "$CLIPD_TEST_CLIPBOARD/release-read" ]; do /bin/sleep 0.01; done
+fi
+printf '%s' "$value"
 echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
 "#,
         )
@@ -2253,6 +2325,15 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
         .await
         .unwrap();
 
+        std::fs::write(&selection, "in-flight selection").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !directory.join("read-started").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
         let request_id = uuid::Uuid::new_v4();
         let now = tokio::time::Instant::now();
         ctx.route_next_clipboard.write().await.install(
@@ -2261,6 +2342,23 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
             now + Duration::from_secs(10),
             false,
         );
+        std::fs::write(directory.join("release-read"), "").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let left = ctx
+                    .manager
+                    .read()
+                    .await
+                    .left_hand()
+                    .and_then(extract_clipboard_text);
+                if left.as_deref() == Some("in-flight selection") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
         let reads = directory.join("reads");
         let previous = std::fs::metadata(&reads).unwrap().len();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -2355,7 +2453,7 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
         let directory = PathBuf::from(std::env::var_os("CLIPD_TEST_CLIPBOARD").unwrap());
         std::fs::write(directory.join("wait-for-runtime"), b"").unwrap();
         let ctx = test_context(SlotManager::default());
-        tokio::join!(copy_text("test clipboard", "test", &ctx), async {
+        tokio::join!(copy_text("test clipboard", "test", &ctx, None), async {
             std::fs::write(directory.join("runtime-progress"), b"").unwrap();
         });
         assert_eq!(
