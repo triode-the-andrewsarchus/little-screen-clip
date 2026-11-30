@@ -1302,7 +1302,10 @@ fn session(
         }
         Loaded::Notebook(viewer) => ViewerSession::Notebook(viewer),
         Loaded::Book(viewer) => ViewerSession::Book(viewer),
-        Loaded::Multisample(viewer) => ViewerSession::Multisample(*viewer),
+        Loaded::Multisample(mut viewer) => {
+            viewer.set_check(check);
+            ViewerSession::Multisample(*viewer)
+        }
         Loaded::Embroidery(viewer) => ViewerSession::Embroidery(viewer),
         Loaded::Signals(mut viewer) => {
             viewer.set_check(check);

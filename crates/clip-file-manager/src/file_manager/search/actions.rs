@@ -68,16 +68,18 @@ impl PreviewContext {
         cancel: &AtomicBool,
         read: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
-        let guard = if self.active() {
-            Some(
-                self.guards
-                    .get(path)
-                    .ok_or("Preview is outside the published search results")?,
-            )
+        self.read_check(path)?.read(cancel, read)
+    }
+
+    pub fn read_check(&self, path: &Path) -> Result<crate::file_source::ReadCheck, String> {
+        if self.active() {
+            self.guards
+                .get(path)
+                .map(SourceGuard::read_check)
+                .ok_or_else(|| "Preview is outside the published search results".into())
         } else {
-            None
-        };
-        SourceGuard::read_checked(guard, cancel, read)
+            Ok(Default::default())
+        }
     }
 }
 

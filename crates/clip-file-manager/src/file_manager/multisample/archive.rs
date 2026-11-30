@@ -1,4 +1,5 @@
 //! Retained sampler archives: read mappings first, decode only a chosen member.
+use super::local_reference;
 use crate::file_source::{FileSource, open_regular_file};
 use little_clip_core::{
     multisample::{Document, EmbeddedSample},
@@ -101,7 +102,7 @@ fn merge(
             return Err("Archive has more than 8,192 sample regions".into());
         }
         for region in &mut instrument.regions {
-            let path = local_member(manifest, &region.sample)?;
+            let path = local_reference(manifest, &region.sample)?;
             region.embedded = Some(EmbeddedSample::Archive { path });
         }
     }
@@ -139,7 +140,7 @@ fn manifests(zip: &zip::ZipArchive<File>, path: &Path) -> Result<Vec<String>, St
     }
     entries.sort();
     for entry in &entries {
-        if local_member("", entry)? != *entry {
+        if local_reference("", entry)? != *entry {
             return Err("Nonlocal preset archive entry".into());
         }
     }
@@ -159,38 +160,10 @@ fn renoise_members(zip: &zip::ZipArchive<File>) -> Result<Vec<(usize, String)>, 
         let index = suffix[..digits]
             .parse::<usize>()
             .map_err(|_| "Invalid Renoise sample index")?;
-        let path = local_member("", &name)?;
+        let path = local_reference("", &name)?;
         members.push((index, path));
     }
     Ok(members)
-}
-fn local_member(manifest: &str, sample: &str) -> Result<String, String> {
-    let normalized = sample.replace('\\', "/");
-    if normalized.starts_with('/') || normalized.contains('\0') || normalized.len() > 4096 {
-        return Err("Invalid archive-local sample path".into());
-    }
-    let mut parts: Vec<&str> = manifest
-        .rsplit_once('/')
-        .map(|(p, _)| p.split('/').collect())
-        .unwrap_or_default();
-    for part in normalized.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop().ok_or("Sample path escapes its archive")?;
-            }
-            part if part.contains(':') => {
-                return Err(
-                    "External sample references are not allowed in an instrument archive".into(),
-                );
-            }
-            part => parts.push(part),
-        }
-    }
-    if parts.is_empty() {
-        return Err("Empty archive sample path".into());
-    }
-    Ok(parts.join("/"))
 }
 fn cancelled(token: &AtomicBool) -> Result<(), String> {
     if token.load(Ordering::Relaxed) {
@@ -250,7 +223,7 @@ mod tests {
     #[test]
     fn archive_paths_remain_local_and_plain_xml_is_not_a_library() {
         assert_eq!(
-            local_member("Presets/Keys.dspreset", "../Samples/A.wav").unwrap(),
+            local_reference("Presets/Keys.dspreset", "../Samples/A.wav").unwrap(),
             "Samples/A.wav"
         );
         for path in [
@@ -259,7 +232,7 @@ mod tests {
             "https://example.org/x.wav",
             "C:\\Samples\\A.wav",
         ] {
-            assert!(local_member("Presets/Keys.dspreset", path).is_err());
+            assert!(local_reference("Presets/Keys.dspreset", path).is_err());
         }
         assert!(read(Path::new("/dev/zero"), &AtomicBool::new(false)).is_err());
         let dir = tempfile::tempdir().unwrap();

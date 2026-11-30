@@ -43,7 +43,12 @@ impl Preview {
             self.task = Some(Task::start(
                 BackgroundJobs::global(),
                 Duration::from_secs(35),
-                move |token| context.read(&path, token, || Viewer::load(&path, token)),
+                move |token| {
+                    let check = context.read_check(&path)?;
+                    let mut viewer = check.read(token, || Viewer::load(&path, token))?;
+                    viewer.set_check(check);
+                    Ok(viewer)
+                },
             ));
         }
         self.focused = true;

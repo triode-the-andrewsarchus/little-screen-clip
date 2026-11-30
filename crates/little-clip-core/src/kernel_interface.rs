@@ -321,7 +321,8 @@ fn require_regular_content(file: &File) -> io::Result<()> {
 
 /// Resolves untrusted resource names beneath a document's held parent directory.
 #[derive(Debug)]
-pub(crate) struct DocumentResources(File);
+/// Ordinary document directory retained for resolution of relative resource names.
+pub struct DocumentResources(File);
 
 impl DocumentResources {
     pub(crate) fn new(source: &Path) -> io::Result<Self> {
@@ -329,7 +330,31 @@ impl DocumentResources {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        pin_content_directory(parent).map(Self)
+        Self::in_directory(parent)
+    }
+
+    /// Pins the ordinary directory that owns a document's resources.
+    ///
+    /// # Errors
+    /// Returns an error if the directory cannot be pinned as ordinary content.
+    pub fn in_directory(directory: &Path) -> io::Result<Self> {
+        pin_content_directory(directory).map(Self)
+    }
+
+    /// Opens a relative resource while confining lookup to the retained directory.
+    ///
+    /// # Errors
+    /// Returns an error for invalid names, escaped paths, or non-regular resources.
+    pub fn open_reference(&self, name: &str) -> io::Result<File> {
+        self.open(Self::relative(name)?)
+    }
+
+    /// Reads a relative resource without exceeding the supplied byte limit.
+    ///
+    /// # Errors
+    /// Returns resource lookup errors or an error if the resource is too large.
+    pub fn read_reference_bounded(&self, name: &str, limit: usize) -> io::Result<Vec<u8>> {
+        read_bounded(self.open_reference(name)?, limit)
     }
 
     pub(crate) fn relative(name: &str) -> io::Result<&Path> {

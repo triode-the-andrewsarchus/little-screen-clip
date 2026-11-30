@@ -33,6 +33,34 @@ fn extension(path: &Path) -> Option<String> {
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
 }
+fn local_reference(manifest: &str, reference: &str) -> Result<String, String> {
+    let normalized = reference.replace('\\', "/");
+    if normalized.starts_with('/') || normalized.contains('\0') || normalized.len() > 4096 {
+        return Err("Invalid instrument resource path".into());
+    }
+    let mut parts: Vec<&str> = manifest
+        .rsplit_once('/')
+        .map(|(p, _)| p.split('/').collect())
+        .unwrap_or_default();
+    for part in normalized.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts
+                    .pop()
+                    .ok_or("Resource path leaves the instrument directory")?;
+            }
+            part if part.contains(':') => {
+                return Err("Instrument resource paths must be relative".into());
+            }
+            part => parts.push(part),
+        }
+    }
+    if parts.is_empty() {
+        return Err("Empty instrument resource path".into());
+    }
+    Ok(parts.join("/"))
+}
 struct Mapping {
     document: Document,
     archive: Option<archive::Archive>,
@@ -130,10 +158,15 @@ pub(super) fn preview(mut document: Document) -> PreviewData {
     data.multisample = Some(Arc::new(document));
     data
 }
-pub(super) struct Viewer {
-    document: Arc<Document>,
+#[derive(Clone)]
+struct SampleSources {
     base: PathBuf,
     archive: Option<archive::Archive>,
+    check: crate::file_source::ReadCheck,
+}
+pub(super) struct Viewer {
+    document: Arc<Document>,
+    sources: SampleSources,
     instrument: usize,
     selected: usize,
     task: Option<Task<Result<audition::Audio, String>>>,
@@ -175,8 +208,15 @@ impl Viewer {
             chord: Vec::new(),
             chord_regions: Vec::new(),
             document: Arc::new(mapping.document),
-            archive: mapping.archive,
-            base: path.parent().unwrap_or(Path::new(".")).into(),
+            sources: SampleSources {
+                archive: mapping.archive,
+                base: path
+                    .parent()
+                    .filter(|directory| !directory.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."))
+                    .into(),
+                check: Default::default(),
+            },
             instrument: 0,
             selected: 0,
             task: None,
@@ -189,11 +229,14 @@ impl Viewer {
         }
     }
     pub fn relocate_file(&mut self, source: crate::file_source::FileSource) {
-        if let Some(archive) = &mut self.archive {
+        if let Some(archive) = &mut self.sources.archive {
             self.task = None;
             self.error = None;
             archive.relocate(source);
         }
+    }
+    pub fn set_check(&mut self, check: crate::file_source::ReadCheck) {
+        self.sources.check = check;
     }
     pub fn select(&mut self, instrument: usize, region: usize) {
         if self
@@ -269,8 +312,7 @@ impl Viewer {
             }
         } else if let Some(region) = self.current().cloned() {
             let document = self.document.clone();
-            let base = self.base.clone();
-            let archive = self.archive.clone();
+            let sources = self.sources.clone();
             let chord = self.chord.clone();
             let instrument = self.instrument;
             let indices = self.chord_regions.clone();
@@ -278,19 +320,27 @@ impl Viewer {
                 BackgroundJobs::global(),
                 Duration::from_secs(35),
                 move |token| {
-                    if chord.len() > 1 {
-                        audition::prepare_chord(
-                            &document,
-                            instrument,
-                            &indices,
-                            &chord,
-                            &base,
-                            archive.as_ref(),
-                            token,
-                        )
-                    } else {
-                        audition::prepare(&document, &region, &base, archive.as_ref(), token)
-                    }
+                    sources.check.read(token, || {
+                        if chord.len() > 1 {
+                            audition::prepare_chord(
+                                &document,
+                                instrument,
+                                &indices,
+                                &chord,
+                                &sources.base,
+                                sources.archive.as_ref(),
+                                token,
+                            )
+                        } else {
+                            audition::prepare(
+                                &document,
+                                &region,
+                                &sources.base,
+                                sources.archive.as_ref(),
+                                token,
+                            )
+                        }
+                    })
                 },
             ));
         }
@@ -417,13 +467,8 @@ impl Viewer {
     }
 
     fn poll_midi(&mut self, ctx: &egui::Context) {
-        self.midi.poll(
-            ctx,
-            &self.document,
-            self.instrument,
-            &self.base,
-            self.archive.as_ref(),
-        );
+        self.midi
+            .poll(ctx, &self.document, self.instrument, &self.sources);
         if let Some((strike, index)) = self.midi.latest.take() {
             if index != self.selected || !self.chord.is_empty() {
                 self.audio = None;

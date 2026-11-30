@@ -1,5 +1,8 @@
 //! One explicitly selected raw sample, decoded on a cancellable worker.
-use little_clip_core::multisample::{Document, EmbeddedSample, Region};
+use little_clip_core::{
+    kernel_interface::DocumentResources,
+    multisample::{Document, EmbeddedSample, Region},
+};
 use rodio::Source;
 use std::{
     path::Path,
@@ -53,8 +56,10 @@ fn external(region: &Region, base: &Path, token: &AtomicBool) -> Result<Audio, S
     if region.sample.is_empty() || region.sample.starts_with(['*', '[']) {
         return Err("This region references an embedded, generated or library sample; raw external audition is unavailable".into());
     }
-    let path = base.join(&region.sample);
-    let file = crate::file_source::open_regular_file(&path, true).map_err(|e| e.to_string())?;
+    let relative = super::local_reference("", &region.sample)?;
+    let file = DocumentResources::in_directory(base)
+        .and_then(|directory| directory.open_reference(&relative))
+        .map_err(|error| format!("Cannot open local sample: {error}"))?;
     let held = file.try_clone().map_err(|e| e.to_string())?;
     let identity = crate::file_source::FileSource::capture_file(&file)?;
     let input = little_clip_core::audio::audio_input_from_file(file, token)?;

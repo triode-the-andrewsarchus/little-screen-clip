@@ -147,8 +147,7 @@ impl Performance {
         ctx: &egui::Context,
         document: &Arc<little_clip_core::multisample::Document>,
         instrument: usize,
-        base: &std::path::Path,
-        archive: Option<&super::archive::Archive>,
+        sources: &super::SampleSources,
     ) {
         if self.input.is_none() {
             match Input::new(ctx.clone()) {
@@ -172,8 +171,7 @@ impl Performance {
                         Strike { key, velocity },
                         document,
                         instrument,
-                        base,
-                        archive,
+                        sources,
                     );
                 } else {
                     self.release(event);
@@ -220,8 +218,7 @@ impl Performance {
         strike: Strike,
         document: &Arc<little_clip_core::multisample::Document>,
         instrument: usize,
-        base: &std::path::Path,
-        archive: Option<&super::archive::Archive>,
+        sources: &super::SampleSources,
     ) {
         self.error = None;
         self.voices.remove(&(channel, strike.key));
@@ -247,12 +244,21 @@ impl Performance {
         } else {
             let document = document.clone();
             let region = preset.regions[index].clone();
-            let base = base.to_owned();
-            let archive = archive.cloned();
+            let sources = sources.clone();
             voice.task = Some(Task::start(
                 little_clip_core::BackgroundJobs::global(),
                 Duration::from_secs(35),
-                move |token| audition::prepare(&document, &region, &base, archive.as_ref(), token),
+                move |token| {
+                    sources.check.read(token, || {
+                        audition::prepare(
+                            &document,
+                            &region,
+                            &sources.base,
+                            sources.archive.as_ref(),
+                            token,
+                        )
+                    })
+                },
             ));
         }
         self.voices.insert((channel, strike.key), voice);
