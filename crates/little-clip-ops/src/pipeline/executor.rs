@@ -12,6 +12,7 @@ use little_clip_core::item::{ClipItem, ClipPayload};
 use little_clip_core::slot::SlotManager;
 use little_clip_core::{CommandRequest, media_backend::AudioFilter};
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
@@ -664,12 +665,8 @@ else:
             // --- Audio transforms ---
             NodeKind::AudioNormalize => {
                 let in_path = self.get_input_file(inputs, &["Audio In", "In"])?;
-                let target = node
-                    .props
-                    .get("target_lufs")
-                    .map(|s| s.as_str())
-                    .unwrap_or("-14");
-                let tp = node.props.get("tp").map(|s| s.as_str()).unwrap_or("-1.5");
+                let target = audio_property(node, "target_lufs", -14.0, -70.0..=-5.0)?;
+                let tp = audio_property(node, "tp", -1.5, -9.0..=0.0)?;
                 let out_path = temp_dir.join(format!("norm_{}.wav", Uuid::new_v4()));
 
                 let filter = format!("loudnorm=I={}:LRA=11:TP={}", target, tp);
@@ -686,11 +683,8 @@ else:
             }
             NodeKind::AudioTrimSilence => {
                 let in_path = self.get_input_file(inputs, &["Audio In", "In"])?;
-                let db = node
-                    .props
-                    .get("threshold_db")
-                    .map(|s| s.as_str())
-                    .unwrap_or("-50");
+                // Covers the entire amplitude range of floating-point PCM.
+                let db = audio_property(node, "threshold_db", -50.0, -1000.0..=1000.0)?;
                 let out_path = temp_dir.join(format!("trimmed_{}.wav", Uuid::new_v4()));
 
                 let filter = format!(
@@ -1052,11 +1046,56 @@ fn run_python_snippet(code: &str, stdin_data: &str) -> Result<String, String> {
     run_command_with_stdin("python3", &["-c", code], stdin_data)
 }
 
+fn audio_property(
+    node: &NodeInstance,
+    name: &str,
+    default: f32,
+    allowed: RangeInclusive<f32>,
+) -> Result<f32, PipelineError> {
+    let Some(raw) = node.props.get(name) else {
+        return Ok(default);
+    };
+    raw.trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|value| allowed.contains(value))
+        .ok_or_else(|| {
+            PipelineError::NodeFailed(
+                node.title.clone(),
+                format!(
+                    "{name} must be a number between {} and {}",
+                    allowed.start(),
+                    allowed.end()
+                ),
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pipeline::catalog::{find_template, instantiate_template};
     use crate::pipeline::recipes::{make_clean_and_slugify_recipe, make_pad_and_caption_recipe};
+
+    #[test]
+    fn audio_filter_properties_require_bounded_numbers() {
+        let mut node = instantiate_template(find_template("audio_normalize").unwrap(), [0.0, 0.0]);
+        for (key, range, valid, rejected) in [
+            ("target_lufs", -70.0..=-5.0, " -23.5 ", "-4"),
+            ("tp", -9.0..=0.0, "-0.5", "1"),
+            ("threshold_db", -1000.0..=1000.0, "-50.5", "-1001"),
+        ] {
+            for raw in ["NaN", "inf", "unknown", rejected] {
+                node.props.insert(key.into(), raw.into());
+                assert!(matches!(
+                    audio_property(&node, key, 0.0, range.clone()),
+                    Err(PipelineError::NodeFailed(_, _))
+                ));
+            }
+            node.props.insert(key.into(), valid.into());
+            assert!(audio_property(&node, key, 0.0, range).unwrap() < 0.0);
+        }
+    }
 
     #[test]
     fn text_case_preserves_supported_modes_and_passes_through_unknown_modes() {
