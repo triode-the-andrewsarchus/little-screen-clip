@@ -62,7 +62,7 @@ sys.exit(0)
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--binary", type=Path, default=Path("target/release/clip-file-manager"))
+    parser.add_argument("--binary", type=Path, default=private.REPO_ROOT / "target/release/clip-file-manager")
     args = parser.parse_args()
     output = args.output_dir.resolve()
     output.mkdir(mode=0o700, parents=True, exist_ok=False)

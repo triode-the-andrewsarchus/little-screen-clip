@@ -8,7 +8,7 @@ import time
 import subprocess
 from pathlib import Path
 import ui_acceptance_capture as private
-from file_manager_acceptance import Session, wait_for, isolated_runner, finish_run
+from file_manager_acceptance import Session, capture_failure, wait_for, isolated_runner, finish_run
 
 
 OUTPUT_SIZE = (1280, 1200)
@@ -74,7 +74,7 @@ def main():
             folder = left / name
             folder.mkdir()
         (left / "TREE/data").write_text("tree payload")
-        binary = Path(__file__).resolve().parent.parent / "target/debug/clip-file-manager"
+        binary = private.REPO_ROOT / "target/debug/clip-file-manager"
         config, env, apps = start_two_clients(output, args.appearance, binary, [left, right], children)
         session = Session(output, env, config["niri_bin"], apps[0], logical_size=OUTPUT_SIZE)
         left_drop, right_drop = (300, 690), (920, 690)
@@ -116,9 +116,7 @@ def main():
         session.observe("11-tree-moved", ["Nested", "TREE"])
         report.update(status="passed", observations=session.observations, private_runtime=str(config["runtime"]))
     except Exception as error:
-        if "session" in locals():
-            session.observe("failure-state", [])
-        report.update(status="failed", error=str(error))
+        capture_failure(report, error, locals().get("session"))
     finally:
         result = finish_run(output, children, report)
     return result

@@ -3,8 +3,7 @@
 from pathlib import Path
 import json
 import re
-import subprocess
-from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance
+from file_manager_acceptance import compile_preload, application_arguments, media_fixture_directory, run_application_acceptance
 
 
 def exercise(session, root):
@@ -51,7 +50,7 @@ def main():
     (root / 'notes.txt').write_text('Ordinary preview survives event monitor faults.\n')
     library = output / 'udev-fault.so'
     source = Path(__file__).resolve().parent / 'fixtures/system_udev_fault.c'
-    subprocess.run(['cc', '-shared', '-fPIC', '-std=c11', '-Wall', '-Wextra', '-Werror', '-o', str(library), str(source), '-ldl'], check=True)
+    compile_preload(source, library)
     def environment(env, _children):
         env['LD_PRELOAD'] = str(library)
         env['VEYLAR_UDEV_FAULT_LOG'] = str(output / 'faults.log')

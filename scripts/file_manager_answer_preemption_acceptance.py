@@ -9,7 +9,7 @@ import os
 from PIL import Image, ImageOps
 import ui_acceptance_capture as private
 
-from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance, wait_for
+from file_manager_acceptance import compile_preload, application_arguments, media_fixture_directory, run_application_acceptance, wait_for
 from file_manager_frontmatter_acceptance import environment
 from file_manager_search_acceptance import pause_indexing, submit
 
@@ -203,7 +203,7 @@ def main():
     if args.close_while_pending:
         (root/'payload.bin').write_bytes(b'Original destination.\n')
     library = output/'answer-stall.so'
-    subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-Wall', '-Wextra', '-Werror', str(repo/'scripts/fixtures/search_reader_stall.c'), '-ldl', '-o', str(library)], check=True)
+    compile_preload(repo / 'scripts/fixtures/search_reader_stall.c', library)
     def prepare(env, children):
         environment(env, children)
         env.update(LD_PRELOAD=str(library), CLIP_TEST_STALL_MODEL_TEXT=CANARY,

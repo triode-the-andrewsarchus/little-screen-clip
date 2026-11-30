@@ -31,6 +31,7 @@ from typing import Any
 from ui_acceptance_fixtures import pdf_fixture
 
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_ID = "little-clip-workbench"
 STARTUP_SECONDS = 20.0
 FALLBACK_WINDOW_SIZE = (960, 540)
@@ -68,6 +69,26 @@ KEY_ACTIONS = {
     "ctrl-f": ["-M", "ctrl", "-k", "f", "-m", "ctrl"],
     "ctrl-c": ["-M", "ctrl", "-k", "c", "-m", "ctrl"],
 }
+
+
+def read_daemon_request(connection: socket.socket) -> Any:
+    """Read one bounded newline-delimited IPC request with a total deadline."""
+    maximum = 1024 * 1024
+    deadline = time.monotonic() + 0.5
+    data = bytearray()
+    while len(data) <= maximum:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("fake daemon request timed out")
+        connection.settimeout(remaining)
+        block = connection.recv(min(8192, maximum + 1 - len(data)))
+        if not block:
+            raise ValueError("fake daemon request ended before its newline")
+        line, newline, _ = block.partition(b"\n")
+        data.extend(line)
+        if newline:
+            return json.loads(data)
+    raise ValueError("fake daemon request exceeds 1 MiB")
 
 
 class FakeAudioTransitionDaemon:
@@ -192,8 +213,7 @@ class FakeAudioTransitionDaemon:
                 break
             with connection:
                 try:
-                    request_line = connection.makefile("rb").readline(1_048_577)
-                    request = json.loads(request_line)
+                    request = read_daemon_request(connection)
                     response, event = self._response(request)
                     event.update({"request": request, "elapsed_ms": round((time.monotonic() - self.started_at) * 1000)})
                     with self.lock:
@@ -619,7 +639,7 @@ class FakeTextPreviewDaemon:
                 break
             with connection:
                 try:
-                    request = json.loads(connection.makefile("rb").readline(1_048_577))
+                    request = read_daemon_request(connection)
                     response, kind = self._response(request)
                     self.events.append({"kind": kind, "request": request})
                     connection.sendall((json.dumps(response, separators=(",", ":")) + "\n").encode())
@@ -1604,7 +1624,8 @@ def create_parser() -> argparse.ArgumentParser:
         "--fail-startup-output-query", action="store_true",
         help="privately fail the workbench's focused-output query to verify its fixed-size startup fallback",
     )
-    parser.add_argument("--component-gallery", action="store_true", help="open the workbench component gallery directly")
+    route = parser.add_mutually_exclusive_group()
+    route.add_argument("--component-gallery", action="store_true", help="open the workbench component gallery directly")
     parser.add_argument(
         "--image-tool",
         choices=tuple(IMAGE_TOOL_KEYS),
@@ -1627,8 +1648,8 @@ def create_parser() -> argparse.ArgumentParser:
         "--type-text",
         help="type literal text into the focused control through private Wayland",
     )
-    parser.add_argument("--image", type=Path, help="optional existing image fixture")
-    parser.add_argument("--scene", type=Path, help="optional existing 3D scene fixture")
+    route.add_argument("--image", type=Path, help="optional existing image fixture")
+    route.add_argument("--scene", type=Path, help="optional existing 3D scene fixture")
     parser.add_argument(
         "--click", nargs=2, type=int, metavar=("X", "Y"), action="append",
         help="send a left click at logical screen coordinates through private Niri; repeat to perform ordered UI interactions",
@@ -1670,57 +1691,58 @@ def create_parser() -> argparse.ArgumentParser:
         "--scroll-after-click", type=int,
         help="place --scroll after this one-based --click number (default: after all clicks)",
     )
-    parser.add_argument("--audio", type=Path, help="optional existing audio fixture")
+    route.add_argument("--audio", type=Path, help="optional existing audio fixture")
     parser.add_argument("--right-click", nargs=2, type=int, metavar=("X", "Y"), help="right-click a PDF image or frozen rolling-audio strip through the private pointer")
     parser.add_argument("--clipboard-mime", choices=("text/plain", "image/png"), help="capture the private PDF clipboard after actions")
     parser.add_argument("--expect-clipboard-text", help="require an exact private clipboard text payload")
-    parser.add_argument("--pdf", type=Path, help="optional existing PDF fixture")
-    parser.add_argument("--midi", type=Path, help="optional existing MIDI fixture")
+    route.add_argument("--pdf", type=Path, help="optional existing PDF fixture")
+    route.add_argument("--midi", type=Path, help="optional existing MIDI fixture")
     parser.add_argument(
         "--verify-midi-copy-pointer", action="store_true",
         help="accept one private pointer click on Copy MIDI through a fake Left Hand IPC receiver",
     )
-    parser.add_argument(
+    route.add_argument(
         "--fake-audio-transition",
         action="store_true",
         help="serve a private pending-to-ready audio slot over IPC while the workbench stays open",
     )
-    parser.add_argument(
+    route.add_argument(
         "--fake-text-preview", action="store_true",
         help="serve a private Markdown clipboard item through IPC for isolated viewer acceptance",
     )
-    parser.add_argument(
+    route.add_argument(
         "--fake-pdf-preview", action="store_true",
         help="serve a private PDF path item and deterministic PDF fixture through IPC",
     )
-    parser.add_argument(
+    route.add_argument(
         "--fake-csv-preview", action="store_true",
         help="serve private CSV clipboard text through IPC for spreadsheet viewer acceptance",
     )
-    parser.add_argument(
+    route.add_argument(
         "--fake-multisheet-xlsx", action="store_true",
         help="serve a private text item pointing to a generated two-sheet XLSX for acceptance",
     )
-    parser.add_argument(
+    route.add_argument(
         "--fake-model3d", choices=("valid", "error", "loading"),
         help="serve a private STL fixture for 3D viewer acceptance",
     )
-    parser.add_argument(
+    route.add_argument(
         "--fake-node-machine", action="store_true",
         help="load a deterministic script-node recipe from this run's private config and open Node Machine",
     )
-    parser.add_argument("--fake-binary-diff", action="store_true",
+    route.add_argument("--fake-binary-diff", action="store_true",
                         help="serve private byte fixtures for binary-diff viewer acceptance")
-    parser.add_argument("--fake-diff-preview", action="store_true",
+    route.add_argument("--fake-diff-preview", action="store_true",
                         help="serve two private text items for regular Diff route acceptance")
-    parser.add_argument("--fake-image-diff-preview", action="store_true",
+    route.add_argument("--fake-image-diff-preview", action="store_true",
                         help="serve two deterministic private PNG items for image Diff route acceptance")
-    parser.add_argument("--fake-reload-error", action="store_true",
+    route.add_argument("--fake-reload-error", action="store_true",
                         help="return a deterministic error to ReloadConfig over private IPC")
     parser.add_argument("--binary-diff-view", action="store_true",
                         help="open binary diff directly (requires --fake-binary-diff)")
-    parser.add_argument("--verify-return", action="store_true", help="send Escape and verify the popup closes while private Niri remains responsive")
-    parser.add_argument("--verify-viewer-return", action="store_true",
+    dismissal = parser.add_mutually_exclusive_group()
+    dismissal.add_argument("--verify-return", action="store_true", help="send Escape and verify the popup closes while private Niri remains responsive")
+    dismissal.add_argument("--verify-viewer-return", action="store_true",
                         help="send Escape and verify a directly opened viewer returns to the existing popup")
     parser.add_argument("--binary", type=Path, help="workbench binary (default: target/debug/clip-workbench)")
     parser.add_argument("--settle-ms", type=int, default=500, help="settling delay before second capture (default: 500)")
@@ -1740,186 +1762,106 @@ def validate_pdf_clipboard(args: argparse.Namespace) -> None:
         raise SystemExit("--expect-clipboard-text requires --clipboard-mime text/plain")
 
 
-def validate_cli(args: argparse.Namespace, repo: Path) -> Path:
-    if (
-        min(args.width, args.height, args.scale) <= 0
-        or not math.isfinite(args.scale)
-        or args.settle_ms < 0
-        or args.post_tool_delay_ms < 0
-        or args.click_delay_ms < 0
-        or args.post_key_delay_ms < 0
-    ):
-        raise SystemExit("width, height, and scale must be positive; delay values cannot be negative")
-    for fixture in (args.image, args.audio, args.pdf, args.midi, args.scene):
+def validate_fixture_actions(args: argparse.Namespace) -> None:
+    fixtures = (args.image, args.audio, args.pdf, args.midi, args.scene)
+    for fixture in fixtures:
         if fixture is not None and not fixture.is_file():
             raise SystemExit(f"fixture does not exist: {fixture}")
     if args.verify_midi_copy_pointer and (
-        args.midi is None or not args.click or len(args.click) != 1
-        or args.key_action or args.click_after_key_action or args.type_text
-        or args.verify_return or args.verify_viewer_return
-        or args.image_tool or args.image_action or args.drag or args.scroll
-        or any((args.fake_audio_transition, args.fake_text_preview, args.fake_pdf_preview,
-                args.fake_csv_preview, args.fake_multisheet_xlsx, args.fake_model3d,
-                args.fake_binary_diff, args.fake_diff_preview, args.fake_image_diff_preview,
-                args.fake_node_machine, args.fake_reload_error))
+        args.midi is None or len(args.click or []) != 1
+        or any((args.key_action, args.click_after_key_action, args.type_text, args.verify_return,
+                args.verify_viewer_return, args.image_tool, args.image_action, args.drag, args.scroll))
     ):
         raise SystemExit(
             "--verify-midi-copy-pointer requires --midi and one --click, with no keyboard or return actions"
         )
-    if args.fake_audio_transition and any((args.image, args.audio, args.pdf, args.midi, args.scene)):
-        raise SystemExit("--fake-audio-transition cannot be combined with file-entry fixtures")
-    if args.fake_text_preview and (
-        args.fake_audio_transition or any((args.image, args.audio, args.pdf, args.midi, args.scene))
-    ):
-        raise SystemExit("--fake-text-preview cannot be combined with other fixture routes")
-    if args.fake_pdf_preview and (
-        args.fake_text_preview or args.fake_csv_preview or args.fake_multisheet_xlsx
-        or args.fake_model3d or args.fake_binary_diff or args.fake_diff_preview
-        or args.fake_image_diff_preview or args.fake_audio_transition
-        or args.fake_node_machine or args.fake_reload_error
-        or any((args.image, args.audio, args.pdf, args.midi, args.scene))
-    ):
-        raise SystemExit("--fake-pdf-preview cannot be combined with other fixture routes")
-    if args.fake_csv_preview and (
-        args.fake_text_preview or args.fake_audio_transition
-        or any((args.image, args.audio, args.pdf, args.midi, args.scene))
-    ):
-        raise SystemExit("--fake-csv-preview cannot be combined with other fixture routes")
-    if args.fake_multisheet_xlsx and (
-        args.fake_text_preview or args.fake_csv_preview or args.fake_audio_transition
-        or any((args.image, args.audio, args.pdf, args.midi, args.scene))
-    ):
-        raise SystemExit("--fake-multisheet-xlsx cannot be combined with other fixture routes")
-    if args.fake_model3d and (
-        args.fake_text_preview or args.fake_csv_preview or args.fake_multisheet_xlsx
-        or args.fake_audio_transition or any((args.image, args.audio, args.pdf, args.midi, args.scene))
-    ):
-        raise SystemExit("--fake-model3d cannot be combined with other fixture routes")
-    if args.fake_binary_diff and (
-        args.fake_text_preview or args.fake_csv_preview or args.fake_multisheet_xlsx
-        or args.fake_model3d or args.fake_audio_transition
-        or any((args.image, args.audio, args.pdf, args.midi, args.scene))
-    ):
-        raise SystemExit("--fake-binary-diff cannot be combined with other fixture routes")
-    if args.fake_diff_preview and (
-        args.fake_text_preview or args.fake_csv_preview or args.fake_multisheet_xlsx
-        or args.fake_model3d or args.fake_binary_diff or args.fake_audio_transition
-        or any((args.image, args.audio, args.pdf, args.midi, args.scene))
-    ):
-        raise SystemExit("--fake-diff-preview cannot be combined with other fixture routes")
-    if args.fake_image_diff_preview and (
-        args.fake_text_preview or args.fake_csv_preview or args.fake_multisheet_xlsx
-        or args.fake_model3d or args.fake_binary_diff or args.fake_diff_preview
-        or args.fake_audio_transition or args.fake_node_machine
-        or any((args.image, args.audio, args.pdf, args.midi, args.scene))
-    ):
-        raise SystemExit("--fake-image-diff-preview cannot be combined with other fixture routes")
-    fake_fixture_flags = (
-        args.fake_audio_transition, args.fake_text_preview, args.fake_pdf_preview, args.fake_csv_preview,
-        args.fake_multisheet_xlsx, bool(args.fake_model3d), args.fake_binary_diff,
-        args.fake_diff_preview, args.fake_image_diff_preview, args.fake_node_machine,
-    )
-    if args.fake_reload_error and (
-        any(fake_fixture_flags) or any((args.image, args.audio, args.pdf, args.midi, args.scene))
-        or not args.key_action or any(action != "f6" for action in args.key_action)
-    ):
-        raise SystemExit("--fake-reload-error requires only --key-action f6 and no other fixture route")
-    if args.fake_node_machine and (
-        args.fake_text_preview or args.fake_csv_preview or args.fake_multisheet_xlsx
-        or args.fake_model3d or args.fake_audio_transition or args.fake_binary_diff
-        or args.fake_diff_preview or args.fake_image_diff_preview
-        or any((args.image, args.audio, args.pdf, args.midi, args.scene))
-    ):
-        raise SystemExit("--fake-node-machine cannot be combined with other fixture routes")
+    if args.fake_reload_error and set(args.key_action or []) != {"f6"}:
+        raise SystemExit("--fake-reload-error requires only --key-action f6")
     if args.binary_diff_view and not args.fake_binary_diff:
         raise SystemExit("--binary-diff-view requires --fake-binary-diff")
-    direct_fixture_count = sum(
-        fixture is not None for fixture in (args.image, args.audio, args.pdf, args.midi, args.scene)
-    )
-    direct_viewer_route = direct_fixture_count == 1 and not any(fake_fixture_flags)
-    palette_diff_route = (
-        (args.fake_diff_preview or args.fake_image_diff_preview) and args.type_text == "diff"
-        and args.key_action and "enter" in args.key_action
-    )
-    if args.verify_viewer_return and not (
-        direct_viewer_route or palette_diff_route or args.fake_pdf_preview
-    ):
-        raise SystemExit(
-            "--verify-viewer-return requires one direct file fixture, fake Diff route, or fake PDF route"
+    if args.verify_viewer_return:
+        palette_diff = (
+            (args.fake_diff_preview or args.fake_image_diff_preview)
+            and args.type_text == "diff" and "enter" in (args.key_action or [])
         )
-    if args.verify_viewer_return and args.verify_return:
-        raise SystemExit("--verify-viewer-return cannot be combined with --verify-return")
-    if args.fake_pdf_preview and args.verify_viewer_return and (
-        not args.click or "r" not in (args.key_action or [])
-    ):
-        raise SystemExit(
-            "--fake-pdf-preview with --verify-viewer-return requires a Palette click and --key-action r"
-        )
+        if not (any(fixtures) or palette_diff or args.fake_pdf_preview):
+            raise SystemExit(
+                "--verify-viewer-return requires a direct file fixture, fake Diff route, or fake PDF route"
+            )
+        if args.fake_pdf_preview and (not args.click or "r" not in (args.key_action or [])):
+            raise SystemExit(
+                "--fake-pdf-preview with --verify-viewer-return requires a Palette click and --key-action r"
+            )
     if args.image_tool and not args.image:
         raise SystemExit("--image-tool requires --image")
-    validate_pdf_clipboard(args)
-    if args.click is not None and any(
-        not (0 <= x < args.width) or not (0 <= y < args.height) for x, y in args.click
-    ):
-        raise SystemExit("--click coordinates must be inside the requested logical output")
-    if args.click_after_key_action is not None and any(
-        not (0 <= x < args.width) or not (0 <= y < args.height)
-        for x, y in args.click_after_key_action
-    ):
-        raise SystemExit("--click-after-key-action coordinates must be inside the requested logical output")
+    if args.image_action and not args.image_tool:
+        raise SystemExit("--image-action requires --image-tool")
+
+
+def validate_pointer_actions(args: argparse.Namespace) -> None:
+    points = {
+        "--click": args.click or [],
+        "--click-after-key-action": args.click_after_key_action or [],
+        "--move": [args.move] if args.move is not None else [],
+        "--drag": [point for x, y, end_x, end_y in args.drag or [] for point in ((x, y), (end_x, end_y))],
+        "--scroll": [args.scroll[:2]] if args.scroll is not None else [],
+    }
+    for option, coordinates in points.items():
+        if any(not (0 <= x < args.width and 0 <= y < args.height) for x, y in coordinates):
+            raise SystemExit(f"{option} coordinates must be inside the requested logical output")
+    if args.scroll is not None:
+        if not 1 <= abs(args.scroll[2]) <= 1000:
+            raise SystemExit("--scroll DELTA must be 1..1000 in magnitude")
+        if args.click is None and not args.fake_node_machine:
+            raise SystemExit("--scroll requires --click for an explicit post-selection interaction")
+    if args.scroll_after_click is not None:
+        if args.scroll is None:
+            raise SystemExit("--scroll-after-click requires --scroll")
+        if not 1 <= args.scroll_after_click <= len(args.click or []):
+            raise SystemExit("--scroll-after-click must identify an existing one-based --click")
+
+
+def validate_keyboard_actions(args: argparse.Namespace) -> None:
     if args.click_after_key_action and not args.key_action:
         raise SystemExit("--click-after-key-action requires --key-action")
     if args.capture_after_key_actions and not args.key_action:
         raise SystemExit("--capture-after-key-actions requires --key-action")
-    if args.move is not None and (
-        not (0 <= args.move[0] < args.width) or not (0 <= args.move[1] < args.height)
-    ):
-        raise SystemExit("--move coordinates must be inside the requested logical output")
-    if args.drag is not None and any(
-        not (0 <= x < args.width) or not (0 <= y < args.height)
-        for start_x, start_y, end_x, end_y in args.drag
-        for x, y in ((start_x, start_y), (end_x, end_y))
-    ):
-        raise SystemExit("--drag coordinates must be inside the requested logical output")
-    if args.scroll is not None and (
-        not (0 <= args.scroll[0] < args.width) or not (0 <= args.scroll[1] < args.height)
-        or args.scroll[2] == 0 or abs(args.scroll[2]) > 1000
-    ):
-        raise SystemExit("--scroll coordinates must be inside the requested output and DELTA must be 1..1000 in magnitude")
-    if args.scroll is not None and args.click is None and not args.fake_node_machine:
-        raise SystemExit("--scroll requires --click so the pointer action remains an explicit post-selection interaction")
-    if args.scroll_after_click is not None and args.scroll is None:
-        raise SystemExit("--scroll-after-click requires --scroll")
-    if args.scroll_after_click is not None and (
-        args.click is None or not (1 <= args.scroll_after_click <= len(args.click))
-    ):
-        raise SystemExit("--scroll-after-click must identify an existing one-based --click")
-    if args.image_action and not args.image_tool:
-        raise SystemExit("--image-action requires --image-tool")
-    if args.key_action and not args.image and any(action != "f3" for action in args.key_action):
-        if not (
-            (all(action in {"f3", "f6"} for action in args.key_action))
-            or (args.audio and all(action in {"c", "ctrl-z", "ctrl-y", "ctrl-s", *map(str, range(10))} for action in args.key_action))
-            or (args.fake_text_preview and all(action in {"f3", "ctrl-f"} for action in args.key_action))
-            or (args.fake_node_machine and all(action in {"ctrl-f", "ctrl-s", "ctrl-z", "ctrl-y", "ctrl-shift-z", "enter"} for action in args.key_action))
-            or ((args.fake_pdf_preview or args.pdf) and all(action in {"r", "t", "ctrl-f", "ctrl-c", "enter", "escape", "down"} for action in args.key_action))
-            or ((args.fake_diff_preview or args.fake_image_diff_preview)
-                and all(action == "enter" for action in args.key_action))
-        ):
-            raise SystemExit(
-                "only --key-action f3 may be used without an image fixture, "
-                "except for supported fake fixture actions"
-            )
-    if args.type_text and not (
-        args.fake_text_preview or args.fake_pdf_preview or args.pdf or args.fake_csv_preview or args.fake_multisheet_xlsx
-        or args.fake_diff_preview or args.fake_image_diff_preview or args.fake_model3d or args.fake_node_machine
-    ):
-        raise SystemExit("--type-text requires a fake text preview route")
-    if (
-        args.verify_return or args.verify_viewer_return or args.image_tool or args.key_action or args.type_text
-        or args.fake_node_machine
-    ) and shutil.which("wtype") is None:
+    keys = set(args.key_action or [])
+    if keys and not args.image and not keys <= {"f3", "f6"}:
+        supported = (
+            (args.audio, {"c", "ctrl-z", "ctrl-y", "ctrl-s", *map(str, range(10))}),
+            (args.fake_text_preview, {"f3", "ctrl-f"}),
+            (args.fake_node_machine, {"ctrl-f", "ctrl-s", "ctrl-z", "ctrl-y", "ctrl-shift-z", "enter"}),
+            (args.fake_pdf_preview or args.pdf, {"r", "t", "ctrl-f", "ctrl-c", "enter", "escape", "down"}),
+            (args.fake_diff_preview or args.fake_image_diff_preview, {"enter"}),
+        )
+        if not any(route and keys <= allowed for route, allowed in supported):
+            raise SystemExit("--key-action is unsupported for the selected fixture route")
+    if args.type_text and not any((
+        args.fake_text_preview, args.fake_pdf_preview, args.pdf, args.fake_csv_preview,
+        args.fake_multisheet_xlsx, args.fake_diff_preview, args.fake_image_diff_preview,
+        args.fake_model3d, args.fake_node_machine,
+    )):
+        raise SystemExit("--type-text requires a route with a text input")
+    needs_keyboard = any((
+        args.verify_return, args.verify_viewer_return, args.image_tool, keys,
+        args.type_text, args.fake_node_machine,
+    ))
+    if needs_keyboard and shutil.which("wtype") is None:
         raise SystemExit("keyboard input requires wtype")
+
+
+def validate_cli(args: argparse.Namespace, repo: Path) -> Path:
+    if (
+        min(args.width, args.height, args.scale) <= 0
+        or not math.isfinite(args.scale)
+        or min(args.settle_ms, args.post_tool_delay_ms, args.click_delay_ms, args.post_key_delay_ms) < 0
+    ):
+        raise SystemExit("width, height, and scale must be positive; delay values cannot be negative")
+    validate_fixture_actions(args)
+    validate_pdf_clipboard(args)
+    validate_pointer_actions(args)
+    validate_keyboard_actions(args)
     binary = (args.binary or (repo / "target/debug/clip-workbench")).resolve()
     if not binary.is_file():
         raise SystemExit(f"workbench binary does not exist: {binary}")
@@ -1928,7 +1870,7 @@ def validate_cli(args: argparse.Namespace, repo: Path) -> Path:
 
 def main(*, fake_text_factory=FakeTextPreviewDaemon) -> int:
     args = create_parser().parse_args()
-    repo = Path(__file__).resolve().parent.parent
+    repo = REPO_ROOT
     binary = validate_cli(args, repo)
     output = args.output_dir.expanduser().resolve()
     try:

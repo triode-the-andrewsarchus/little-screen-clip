@@ -4,9 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
-import subprocess
 
-from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance
+from file_manager_acceptance import compile_preload, application_arguments, media_fixture_directory, run_application_acceptance
 from file_manager_frontmatter_acceptance import environment
 from file_manager_maintenance_acceptance import enroll_folder
 from file_manager_quality_acceptance import measure_ui_queries
@@ -69,7 +68,7 @@ def main():
     (root/'Indexed/Search.txt').write_text('An ordinary owned document about rivers and forests.\n')
     (root/'Questions/Record.txt').write_text('A validation record explicitly states a numeric score of 42 points.\n')
     library = output/'backend-failure.so'
-    subprocess.run(['cc','-shared','-fPIC','-O2','-Wall','-Wextra','-Werror',str(repo/'scripts/fixtures/search_backend_failure.c'),'-ldl','-o',str(library)],check=True)
+    compile_preload(repo / 'scripts/fixtures/search_backend_failure.c', library)
     def prepare(env, children):
         environment(env, children)
         env.update(LD_PRELOAD=str(library), CLIP_TEST_BACKEND_FAILURE_DIR=str(output),

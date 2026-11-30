@@ -7,6 +7,7 @@ interface. Does not open devices for content, change attributes or require root.
 import argparse
 import json
 from pathlib import Path
+from ui_acceptance_capture import REPO_ROOT
 import re
 import subprocess
 import tempfile
@@ -14,7 +15,7 @@ import tempfile
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=Path("target/release/clip-file-manager"))
+    parser.add_argument("--binary", type=Path, default=REPO_ROOT / "target/release/clip-file-manager")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     output = args.output_dir.resolve()
