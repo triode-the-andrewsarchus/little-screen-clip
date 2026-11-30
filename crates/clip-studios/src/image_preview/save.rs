@@ -594,7 +594,6 @@ impl ImagePreviewState {
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        close: &mut bool,
         palette: &little_clip_core::palette::AppPalette,
     ) {
         let Some(job) = self.copy_job.as_ref() else {
@@ -617,18 +616,8 @@ impl ImagePreviewState {
             {
                 job.cancel();
             }
-            if blocked
-                && ui
-                    .add(clip_ui::buttons::ButtonRole::Secondary.button("Close (Esc)", palette))
-                    .clicked()
-            {
-                *close = true;
-            }
         });
         if blocked {
-            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                *close = true;
-            }
             if let Some(texture) = &self.texture {
                 let size = texture.size_vec2();
                 let available = ui.available_size();
@@ -801,7 +790,6 @@ impl ImagePreviewState {
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        close: &mut bool,
         palette: &little_clip_core::palette::AppPalette,
     ) -> bool {
         let Some(job) = self.save_job.as_ref() else {
@@ -831,18 +819,8 @@ impl ImagePreviewState {
             {
                 job.cancel();
             }
-            if blocked
-                && ui
-                    .add(clip_ui::buttons::ButtonRole::Secondary.button("Close (Esc)", palette))
-                    .clicked()
-            {
-                *close = true;
-            }
         });
         if blocked {
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                *close = true;
-            }
             if let Some(texture) = &self.texture {
                 let size = texture.size_vec2();
                 let available = ui.available_size();
@@ -1508,6 +1486,69 @@ mod tests {
     }
 
     #[test]
+    fn pending_image_writes_cancel_window_close_and_discard_the_escape_request() {
+        let jobs = BackgroundJobs::new(1, 1);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (_ticket, _rx) = jobs.submit(SAVE_TIMEOUT, move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+        started_rx.recv().unwrap();
+
+        let mut state = state();
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("blocked.png");
+        std::fs::create_dir(&destination).unwrap();
+        state.start_save(&destination, &jobs);
+        let ctx = egui::Context::default();
+        let mut close = false;
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        state.render_ui(
+                            ui,
+                            ctx,
+                            &little_clip_core::palette::AppPalette::default(),
+                            &mut close,
+                        );
+                    });
+                });
+            },
+        );
+        assert!(!close);
+        assert!(output.viewport_output.values().any(|output| {
+            output
+                .commands
+                .iter()
+                .any(|command| matches!(command, egui::ViewportCommand::CancelClose))
+        }));
+        release_tx.send(()).unwrap();
+        wait_for_save(&mut state);
+        assert!(
+            state
+                .status_toast
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("Failed to save")
+        );
+        assert!(!state.current_rgba.is_empty());
+    }
+
+    #[test]
     fn rendered_background_removal_copy_left_targets_current_cutout_payload() {
         let cutout = RgbaImage::from_fn(3, 2, |x, y| {
             image::Rgba([
@@ -1999,7 +2040,6 @@ mod tests {
                         assert!(state.render_save_progress(
                             ui,
                             ctx,
-                            &mut false,
                             &little_clip_core::palette::AppPalette::default()
                         ));
                     })
