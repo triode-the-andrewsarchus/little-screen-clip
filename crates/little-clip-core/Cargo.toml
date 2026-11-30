@@ -34,7 +34,6 @@ uuid.workspace = true
 url.workspace = true
 tracing.workspace = true
 sha2 = "0.10"
-mime_guess = "2.0"
 image.workspace = true
 flashraw.workspace = true
 tiff = "0.11"
