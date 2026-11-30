@@ -103,18 +103,18 @@ impl RollingAudioStripState {
         crate::audio_preview::prepare_audio_slice(source, start_sec, end_sec, true, cancelled)
     }
     /// Creates a new rolling audio strip state and loads the latest daemon snapshot.
-    pub fn new() -> Self {
-        let mut state = Self::unloaded();
+    pub fn new(use_dadaspec: bool) -> Self {
+        let mut state = Self::unloaded(use_dadaspec);
         state.start_snapshot_load();
         state
     }
 
     #[cfg(test)]
     pub(crate) fn empty_test_strip() -> Self {
-        Self::unloaded()
+        Self::unloaded(little_clip_core::AppConfig::default().audio.dadaspec)
     }
 
-    fn unloaded() -> Self {
+    fn unloaded(use_dadaspec: bool) -> Self {
         Self {
             path: None,
             duration_sec: 0.0,
@@ -122,7 +122,7 @@ impl RollingAudioStripState {
             channels: 2,
             mono_samples: Vec::new(),
             dadaspec_texture: None,
-            use_dadaspec: little_clip_core::AppConfig::load().audio.dadaspec,
+            use_dadaspec,
             peaks_lvl0: Vec::new(),
             peaks_lvl1: Vec::new(),
             peaks_lvl2: Vec::new(),

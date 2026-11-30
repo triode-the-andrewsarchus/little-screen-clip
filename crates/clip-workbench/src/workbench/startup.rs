@@ -46,7 +46,7 @@ impl WorkbenchApp {
             AudioPreviewState::new(p, title).with_editor(config.audio.editor.clone())
         });
 
-        let rolling_audio_strip = Some(RollingAudioStripState::new());
+        let rolling_audio_strip = Some(RollingAudioStripState::new(config.audio.dadaspec));
         let mut startup_viewers = VecDeque::new();
         if let Some(audio) = audio_preview {
             startup_viewers.push_back(ViewerSession::Audio(Box::new(audio)));

@@ -325,28 +325,7 @@ fn gallery_request_to_viewer_session(
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ImageSessionKey {
     ClipboardItem(uuid::Uuid),
-    File {
-        path: PathBuf,
-        len: u64,
-        modified_ns: u128,
-    },
-}
-
-impl ImageSessionKey {
-    fn file(path: &std::path::Path) -> Option<Self> {
-        let metadata = std::fs::metadata(path).ok()?;
-        let modified_ns = metadata
-            .modified()
-            .ok()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_nanos();
-        Some(Self::File {
-            path: path.to_path_buf(),
-            len: metadata.len(),
-            modified_ns,
-        })
-    }
+    File { path: PathBuf, revision: Vec<u8> },
 }
 
 fn show_viewer_panel(root: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
@@ -466,29 +445,19 @@ impl ImageLoadSource {
             .ok_or_else(|| "Item payload does not contain a recognizable image".to_string())
     }
 
-    fn decode(self) -> Result<ImageLoadResult, String> {
+    fn decode(
+        self,
+        item_key: Option<ImageSessionKey>,
+        reusable: &[ImageSessionKey],
+    ) -> Result<ImageLoadResult, String> {
         match self {
             Self::File(path) => {
                 let title = image_title_for_path(&path);
-                let data = DecodedImageData::from_path(&path)?;
-                Ok(ImageLoadResult {
-                    data,
-                    path: Some(path),
-                    title,
-                })
+                let mime = little_clip_core::item::guess_image_mime(&path);
+                decode_image_file(path, mime, title, item_key, reusable)
             }
             Self::ItemFile { path, mime, title } => {
-                let bytes = little_clip_core::kernel_interface::read_content_bounded(
-                    &path,
-                    128 * 1024 * 1024,
-                )
-                .map_err(|error| format!("Failed to read file {}: {error}", path.display()))?;
-                let data = DecodedImageData::from_bytes(bytes, mime, Some(path.clone()))?;
-                Ok(ImageLoadResult {
-                    data,
-                    path: Some(path),
-                    title,
-                })
+                decode_image_file(path, mime, title, item_key, reusable)
             }
             Self::Bytes {
                 bytes,
@@ -497,16 +466,77 @@ impl ImageLoadSource {
                 title,
             } => {
                 let data = DecodedImageData::from_bytes(bytes, mime, path.clone())?;
-                Ok(ImageLoadResult { data, path, title })
+                Ok(ImageLoadResult::Decoded {
+                    data: Box::new(data),
+                    path,
+                    title,
+                    key: item_key,
+                })
             }
         }
     }
 }
 
-struct ImageLoadResult {
-    data: DecodedImageData,
-    path: Option<PathBuf>,
+fn decode_image_file(
+    path: PathBuf,
+    mime: String,
     title: String,
+    item_key: Option<ImageSessionKey>,
+    reusable: &[ImageSessionKey],
+) -> Result<ImageLoadResult, String> {
+    use little_clip_core::{file_source::FileSource, kernel_interface, raw_image};
+    use std::io::Read;
+
+    let input = kernel_interface::open_content(&path, true)
+        .map_err(|error| format!("Failed to read file {}: {error}", path.display()))?;
+    let observed = FileSource::capture_file(&input)?;
+    let key = item_key.unwrap_or_else(|| ImageSessionKey::File {
+        path: path.clone(),
+        revision: observed.revision_key(),
+    });
+    let validate_name = || {
+        if FileSource::capture(&path)? != observed {
+            Err("Image source changed during loading".to_owned())
+        } else {
+            Ok(())
+        }
+    };
+    if reusable.contains(&key) {
+        validate_name()?;
+        return Ok(ImageLoadResult::Reuse(key));
+    }
+
+    let mut limit = 128 * 1024 * 1024;
+    if raw_image::is_raw_image_path(&path) {
+        limit = limit.min(raw_image::DEVELOP_MAX_BYTES);
+    }
+    let mut bytes = Vec::new();
+    (&input)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Failed to read file {}: {error}", path.display()))?;
+    if bytes.len() > limit {
+        return Err(format!("Image source exceeds the {limit}-byte read limit"));
+    }
+    let data = DecodedImageData::from_bytes(bytes, mime, Some(path.clone()))?;
+    observed.check_file(&input)?;
+    validate_name()?;
+    Ok(ImageLoadResult::Decoded {
+        data: Box::new(data),
+        path: Some(path),
+        title,
+        key: Some(key),
+    })
+}
+
+enum ImageLoadResult {
+    Reuse(ImageSessionKey),
+    Decoded {
+        data: Box<DecodedImageData>,
+        path: Option<PathBuf>,
+        title: String,
+        key: Option<ImageSessionKey>,
+    },
 }
 
 fn image_title_for_path(path: &std::path::Path) -> String {
@@ -516,7 +546,6 @@ fn image_title_for_path(path: &std::path::Path) -> String {
 }
 
 struct ImageLoadJob {
-    key: Option<ImageSessionKey>,
     ticket: JobTicket,
     receiver: little_clip_core::jobs::JobReceiver<Result<ImageLoadResult, String>>,
 }
@@ -558,27 +587,19 @@ struct RollingEditorLoadJob {
 
 impl ImageLoadJob {
     fn new(source: ImageLoadSource) -> Self {
-        let key = source.session_key();
-        Self::new_with_key(source, key)
+        Self::new_with_key(source, None, Vec::new())
     }
 
-    fn new_with_key(source: ImageLoadSource, key: Option<ImageSessionKey>) -> Self {
-        let (ticket, receiver) =
-            BackgroundJobs::global().submit(Duration::from_secs(30), move || source.decode());
-        Self {
-            key,
-            ticket,
-            receiver,
-        }
-    }
-}
-
-impl ImageLoadSource {
-    fn session_key(&self) -> Option<ImageSessionKey> {
-        match self {
-            Self::File(path) | Self::ItemFile { path, .. } => ImageSessionKey::file(path),
-            Self::Bytes { path, .. } => path.as_deref().and_then(ImageSessionKey::file),
-        }
+    fn new_with_key(
+        source: ImageLoadSource,
+        key: Option<ImageSessionKey>,
+        reusable: Vec<ImageSessionKey>,
+    ) -> Self {
+        let (ticket, receiver) = BackgroundJobs::global()
+            .submit(Duration::from_secs(30), move || {
+                source.decode(key, &reusable)
+            });
+        Self { ticket, receiver }
     }
 }
 

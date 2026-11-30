@@ -42,14 +42,7 @@ impl WorkbenchApp {
     }
 
     pub(crate) fn start_image_load(&mut self, source: ImageLoadSource) {
-        let key = source.session_key();
-        if key
-            .as_ref()
-            .is_some_and(|key| self.restore_image_session(key))
-        {
-            return;
-        }
-        self.start_image_load_with_key(source, key);
+        self.start_image_load_with_key(source, None);
     }
 
     pub(crate) fn start_image_load_with_key(
@@ -57,9 +50,19 @@ impl WorkbenchApp {
         source: ImageLoadSource,
         key: Option<ImageSessionKey>,
     ) {
-        self.retained_image_session = None;
+        let reusable = if key.is_none() {
+            self.active_image_key
+                .iter()
+                .filter(|_| matches!(self.viewer, Some(ViewerSession::Image(_))))
+                .chain(self.retained_image_session.iter().map(|(key, _)| key))
+                .cloned()
+                .collect()
+        } else {
+            self.retained_image_session = None;
+            Vec::new()
+        };
         self.prepare_preview_load();
-        self.image_load_job = Some(ImageLoadJob::new_with_key(source, key));
+        self.image_load_job = Some(ImageLoadJob::new_with_key(source, key, reusable));
         self.clear_status_message();
     }
 
@@ -96,7 +99,6 @@ impl WorkbenchApp {
         } else {
             return;
         };
-        let key = job.key.clone();
         let result = match job.receiver.try_recv() {
             Ok(result) => result,
             Err(std::sync::mpsc::TryRecvError::Empty) => {
@@ -107,17 +109,22 @@ impl WorkbenchApp {
         };
         self.image_load_job = None;
         match result {
-            Ok(Ok(loaded)) => {
+            Ok(Ok(ImageLoadResult::Reuse(key))) => {
+                if !self.restore_image_session(&key) {
+                    self.set_status_message("Image session expired before it could be reopened");
+                }
+            }
+            Ok(Ok(ImageLoadResult::Decoded {
+                data,
+                path,
+                title,
+                key,
+            })) => {
                 self.viewer = None;
                 self.active_image_key = None;
                 self.retained_image_session = None;
                 self.viewer = Some(ViewerSession::Image(Box::new(
-                    ImagePreviewState::from_decoded(
-                        loaded.data,
-                        loaded.path,
-                        loaded.title,
-                        &self.config,
-                    ),
+                    ImagePreviewState::from_decoded(*data, path, title, &self.config),
                 )));
                 self.active_image_key = key;
                 self.status_msg = None;

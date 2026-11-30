@@ -103,11 +103,35 @@ fn image_session_retention_skips_unmodified_image_state() {
 fn file_image_session_key_changes_when_file_version_changes() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().join("image.png");
-    std::fs::write(&path, b"first version").unwrap();
-    let first = ImageSessionKey::file(&path).unwrap();
-    std::fs::write(&path, b"a different file version").unwrap();
-    let second = ImageSessionKey::file(&path).unwrap();
-    assert_ne!(first, second);
+    write_test_image(&path, 2);
+    let mut app = test_workbench_app(None, VecDeque::new());
+    app.start_image_load(ImageLoadSource::File(path.clone()));
+    wait_for_image_load(&mut app);
+    let first = app.active_image_key.clone().unwrap();
+    let Some(ViewerSession::Image(state)) = app.viewer.as_mut() else {
+        panic!("expected file-backed image viewer");
+    };
+    state.undo_stack.push(state.current_rgba.clone());
+    assert!(app.retain_current_image_session());
+    app.start_image_load(ImageLoadSource::File(path.clone()));
+    wait_for_image_load(&mut app);
+    let Some(ViewerSession::Image(state)) = app.viewer.as_ref() else {
+        panic!("expected restored image viewer");
+    };
+    assert_eq!(state.undo_stack.len(), 1);
+    assert_eq!(app.active_image_key.as_ref(), Some(&first));
+
+    assert!(app.retain_current_image_session());
+    let replacement = temp_dir.path().join("replacement.png");
+    std::fs::copy(&path, &replacement).unwrap();
+    std::fs::rename(replacement, &path).unwrap();
+    app.start_image_load(ImageLoadSource::File(path));
+    wait_for_image_load(&mut app);
+    let Some(ViewerSession::Image(state)) = app.viewer.as_ref() else {
+        panic!("expected viewer for the replacement image");
+    };
+    assert!(state.undo_stack.is_empty());
+    assert_ne!(app.active_image_key.as_ref(), Some(&first));
 }
 
 #[test]

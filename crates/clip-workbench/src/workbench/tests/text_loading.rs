@@ -262,11 +262,7 @@ fn dropping_workbench_cancels_queued_image_load() {
         Err::<ImageLoadResult, String>("obsolete image load".into())
     });
     let mut app = test_workbench_app(None, VecDeque::new());
-    app.image_load_job = Some(ImageLoadJob {
-        key: None,
-        ticket,
-        receiver,
-    });
+    app.image_load_job = Some(ImageLoadJob { ticket, receiver });
 
     drop(app);
     release_blocker_and_wait_for_queue_to_drain(&jobs, release);
