@@ -312,15 +312,14 @@ sys.stdout.write(slug)
             }
             NodeKind::TextCase => {
                 let text = self.get_input_text(inputs, &["In"])?;
-                let target_case = node
-                    .props
-                    .get("target_case")
-                    .map(|s| s.as_str())
-                    .unwrap_or("snake");
-                let script = format!(
-                    r#"import re, sys
+                let target_case = match node.props.get("target_case").map(String::as_str) {
+                    Some(case @ ("upper" | "lower" | "snake" | "camel")) => case,
+                    Some(_) => "",
+                    None => "snake",
+                };
+                let script = r#"import re, sys
 text = sys.stdin.read()
-case = "{}"
+case = sys.argv[1]
 if case == "upper":
     sys.stdout.write(text.upper())
 elif case == "lower":
@@ -338,10 +337,8 @@ elif case == "camel":
         sys.stdout.write(text)
 else:
     sys.stdout.write(text)
-"#,
-                    target_case
-                );
-                let cased = run_python_snippet(&script, &text)
+"#;
+                let cased = run_command_with_stdin("python3", &["-c", script, target_case], &text)
                     .map_err(|e| PipelineError::NodeFailed(node.title.clone(), e))?;
                 preview = Some(cased.clone());
                 out.push(("Out".to_string(), PortValue::Text(cased)));
@@ -1060,6 +1057,35 @@ mod tests {
     use super::*;
     use crate::pipeline::catalog::{find_template, instantiate_template};
     use crate::pipeline::recipes::{make_clean_and_slugify_recipe, make_pad_and_caption_recipe};
+
+    #[test]
+    fn text_case_preserves_supported_modes_and_passes_through_unknown_modes() {
+        let mut node = instantiate_template(find_template("text_case").unwrap(), [0.0, 0.0]);
+        let graph = NodeGraph::default();
+        let slots = SlotManager::default();
+        let executor = PipelineExecutor::new(&graph, &slots);
+        let workspace = Workspace::new().unwrap();
+        let original = "ÉLAN. déjà VU";
+        let inputs = HashMap::from([("In".into(), PortValue::Text(original.into()))]);
+        for (case, expected) in [
+            ("upper", "ÉLAN. DÉJÀ VU"),
+            ("lower", "élan. déjà vu"),
+            ("snake", "élan_déjà_vu"),
+            ("camel", "élanDéjàVu"),
+            (r#"unknown"case"#, original),
+        ] {
+            node.props.insert("target_case".into(), case.into());
+            let (values, _) = executor
+                .execute_node(
+                    &node,
+                    &inputs,
+                    &mut PipelineExecutionResult::default(),
+                    &workspace,
+                )
+                .unwrap();
+            assert!(matches!(&values[0].1, PortValue::Text(text) if text == expected));
+        }
+    }
 
     #[test]
     fn checksum_batch_reports_protected_input_instead_of_an_empty_digest() {
