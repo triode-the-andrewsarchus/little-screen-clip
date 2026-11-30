@@ -813,6 +813,52 @@ mod tests {
     }
 
     #[test]
+    fn restore_rebuilds_filename_hints_for_the_replaced_catalog() {
+        let mut fixture = Fixture::new();
+        let backup = fixture.backup();
+        let prepared = fixture.prepare(&backup, 1).unwrap();
+        let original = fixture.root.join("sample.txt");
+        let renamed = fixture.root.join("renamed.txt");
+        std::fs::hard_link(&original, &renamed).unwrap();
+        let tx = fixture.store.connection.transaction().unwrap();
+        tx.execute_batch("PRAGMA defer_foreign_keys=ON").unwrap();
+        tx.execute(
+            "UPDATE paths SET path=?1 WHERE path=?2",
+            params![
+                renamed.as_os_str().as_bytes(),
+                original.as_os_str().as_bytes()
+            ],
+        )
+        .unwrap();
+        tx.execute(
+            "UPDATE memberships SET path=?1 WHERE path=?2",
+            params![
+                renamed.as_os_str().as_bytes(),
+                original.as_os_str().as_bytes()
+            ],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let (_, cached) = fixture.store.prepare_lexical_names(&cancel).unwrap();
+        assert_eq!(
+            cached.values().map(AsRef::as_ref).collect::<Vec<&str>>(),
+            ["renamed.txt"]
+        );
+        fixture
+            .store
+            .apply_restore(prepared, &[fixture.root.clone()], &cancel)
+            .unwrap();
+        assert!(fixture.store.lexical.borrow().used.is_none());
+        let (_, restored) = fixture.store.prepare_lexical_names(&cancel).unwrap();
+        assert_eq!(
+            restored.values().map(AsRef::as_ref).collect::<Vec<&str>>(),
+            ["sample.txt"]
+        );
+    }
+
+    #[test]
     fn mismatched_decoder_representation_is_rejected_before_restore() {
         let fixture = Fixture::new();
         let backup = fixture.backup();
