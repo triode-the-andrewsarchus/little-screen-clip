@@ -1,9 +1,17 @@
 //! Save As snapshots pixels on the bounded executor before allowing further edits.
 use super::*;
-use little_clip_core::jobs::{BackgroundJobs, JobError, JobTicket};
+use little_clip_core::{
+    jobs::{BackgroundJobs, JobError, JobTicket, task::Task},
+    kernel_interface,
+};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
+use std::{
+    fs::{File, OpenOptions},
+    io::{ErrorKind, Write},
+    os::fd::AsRawFd,
+};
 
 const SAVE_TIMEOUT: Duration = Duration::from_secs(300);
 const CANCELLABLE: u8 = 0;
@@ -65,11 +73,75 @@ struct SaveOptions {
     source: Option<crate::file_source::FileSource>,
     path: PathBuf,
     new_destination_only: bool,
+    clipboard_destination: Option<ClipboardDestination>,
     stamp: ImageInputStamp,
     converted: bool,
     quality: u8,
     lossless: bool,
     conversion_format: Option<ConvertTargetFormat>,
+}
+
+pub(super) type DestinationProbe = Task<Result<ClipboardDestination, String>>;
+
+pub(super) struct ClipboardDestination {
+    path: PathBuf,
+    directory: File,
+    existing: Option<crate::file_source::FileSource>,
+}
+
+impl ClipboardDestination {
+    fn prepare(path: PathBuf) -> Result<Self, String> {
+        let directory = destination_directory(&path)?;
+        let target = descriptor_path(&directory).join(path.file_name().ok_or("Missing filename")?);
+        let existing = match kernel_interface::pin(&target, true) {
+            Ok(file) => Some(crate::file_source::FileSource::capture_file(&file)?),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(error.to_string()),
+        };
+        Ok(Self {
+            path,
+            directory,
+            existing,
+        })
+    }
+
+    fn write(&self, bytes: &[u8]) -> Result<(), String> {
+        let Some(source) = &self.existing else {
+            return crate::file_source::create_ordinary_file_in(&self.path, bytes, &self.directory)
+                .map(|_| ());
+        };
+        let target =
+            descriptor_path(&self.directory).join(self.path.file_name().ok_or("Missing filename")?);
+        let held = kernel_interface::pin(&target, true).map_err(|error| error.to_string())?;
+        source.check_file(&held)?;
+        let mut writer = OpenOptions::new()
+            .write(true)
+            .open(descriptor_path(&held))
+            .map_err(|error| error.to_string())?;
+        writer.set_len(0).map_err(|error| error.to_string())?;
+        writer.write_all(bytes).map_err(|error| error.to_string())
+    }
+}
+
+fn descriptor_path(handle: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()))
+}
+
+fn destination_directory(path: &Path) -> Result<File, String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    kernel_interface::create_content_directory(parent)
+        .map_err(|error| format!("Failed to create destination directory: {error}"))
+}
+
+fn save_path(path: &Path) -> PathBuf {
+    let mut path = path.to_path_buf();
+    if path.extension().is_none() {
+        path.set_extension("png");
+    }
+    path
 }
 
 impl ImageSaveJob {
@@ -432,25 +504,19 @@ fn write_save(
         }
     };
     check_cancelled(phase, started)?;
-    let parent = options
-        .path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let directory = if options.new_destination_only {
-        Some(
-            little_clip_core::kernel_interface::create_content_directory(parent)
-                .map_err(|e| format!("Failed to create destination directory: {e}"))?,
-        )
+    let source = if options.new_destination_only || options.source.is_some() {
+        let directory = destination_directory(&options.path)?;
+        begin_write(phase, started)?;
+        write_guarded_bytes(&options, &bytes, &directory)?
     } else {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create destination directory: {e}"))?;
+        let destination = match options.clipboard_destination {
+            Some(destination) => destination,
+            None => ClipboardDestination::prepare(options.path.clone())?,
+        };
+        begin_write(phase, started)?;
+        destination.write(&bytes)?;
         None
     };
-    // Cancellation is checked before the write. An already-started filesystem
-    // write finishes normally, including atomic installation of a RAW export.
-    begin_write(phase, started)?;
-    let source = write_bytes(&options, &bytes, directory.as_ref())?;
 
     Ok(SaveResult {
         source,
@@ -459,25 +525,25 @@ fn write_save(
     })
 }
 
-fn write_bytes(
+fn write_guarded_bytes(
     options: &SaveOptions,
     bytes: &[u8],
-    directory: Option<&std::fs::File>,
+    directory: &File,
 ) -> Result<Option<crate::file_source::FileSource>, String> {
-    if let Some(directory) = directory {
-        let installed = crate::file_source::create_file_in(&options.path, bytes, directory)?;
-        return options
-            .source
-            .as_ref()
-            .map(|_| crate::file_source::FileSource::capture_file(&installed))
-            .transpose();
+    if !options.new_destination_only
+        && let Some(source) = &options.source
+    {
+        let parent =
+            std::fs::read_link(descriptor_path(directory)).map_err(|error| error.to_string())?;
+        let path = parent.join(options.path.file_name().ok_or("Missing filename")?);
+        return source.write_in(&path, bytes, directory).map(Some);
     }
-    if let Some(source) = &options.source {
-        source.write(&options.path, bytes).map(Some)
-    } else {
-        std::fs::write(&options.path, bytes).map_err(|e| e.to_string())?;
-        Ok(None)
-    }
+    let installed = crate::file_source::create_file_in(&options.path, bytes, directory)?;
+    options
+        .source
+        .as_ref()
+        .map(|_| crate::file_source::FileSource::capture_file(&installed))
+        .transpose()
 }
 
 impl ImagePreviewState {
@@ -657,18 +723,84 @@ impl ImagePreviewState {
     }
 
     pub fn save_image_to_path(&mut self, path: &Path) {
-        self.start_save(path, BackgroundJobs::global());
+        self.start_save_to(path, None, BackgroundJobs::global());
     }
 
+    #[cfg(test)]
     fn start_save(&mut self, path: &Path, jobs: &BackgroundJobs) {
+        self.start_save_to(path, None, jobs);
+    }
+
+    pub(super) fn request_save_as(&mut self) {
+        self.fallback_save_error = None;
+        let path = save_path(Path::new(&self.fallback_save_path));
+        if self.file_source.is_some() || self.save_requires_unused_destination() {
+            self.save_image_to_path(&path);
+            self.dismiss_save_as();
+        } else if let Some(destination) = self.fallback_save_destination.take()
+            && destination.path == path
+        {
+            self.start_save_to(&path, Some(destination), BackgroundJobs::global());
+            self.dismiss_save_as();
+        } else {
+            self.fallback_save_probe = Some(Task::start(
+                BackgroundJobs::global(),
+                SAVE_TIMEOUT,
+                move |_| ClipboardDestination::prepare(path),
+            ));
+        }
+    }
+
+    pub(super) fn poll_save_destination(&mut self, ctx: &egui::Context) {
+        let Some(probe) = self.fallback_save_probe.as_ref() else {
+            return;
+        };
+        let Some(result) = probe.poll() else {
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
+        };
+        self.fallback_save_probe = None;
+        match result
+            .map_err(|error| error.to_string())
+            .and_then(|result| result)
+        {
+            Ok(destination)
+                if destination.path != save_path(Path::new(&self.fallback_save_path)) => {}
+            Ok(destination) if destination.existing.is_some() => {
+                self.fallback_save_destination = Some(destination);
+            }
+            Ok(destination) => {
+                let path = destination.path.clone();
+                self.start_save_to(&path, Some(destination), BackgroundJobs::global());
+                self.dismiss_save_as();
+            }
+            Err(error) => self.fallback_save_error = Some(error),
+        }
+    }
+
+    pub(super) fn reset_save_destination(&mut self) {
+        self.fallback_save_probe = None;
+        self.fallback_save_destination = None;
+        self.fallback_save_error = None;
+    }
+
+    pub(super) fn dismiss_save_as(&mut self) {
+        self.reset_save_destination();
+        self.show_fallback_save_modal = false;
+        self.fallback_save_needs_focus = false;
+    }
+
+    fn start_save_to(
+        &mut self,
+        path: &Path,
+        clipboard_destination: Option<ClipboardDestination>,
+        jobs: &BackgroundJobs,
+    ) {
         if self.save_job.is_some() {
             self.show_toast("An image save is already in progress");
             return;
         }
-        let mut path = path.to_path_buf();
-        if path.extension().is_none() {
-            path.set_extension("png");
-        }
+        let path = save_path(path);
         let stamp = self.input_stamp();
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png");
         let conversion_format = (self.active_mode == ImageToolMode::Convert
@@ -691,6 +823,7 @@ impl ImagePreviewState {
                 path,
                 source: self.file_source.clone(),
                 new_destination_only: self.save_requires_unused_destination(),
+                clipboard_destination,
                 stamp,
                 converted,
                 quality: self.convert_state.quality,
@@ -1483,6 +1616,68 @@ mod tests {
             &AppConfig::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn clipboard_save_as_checks_the_destination_again_after_confirmation() {
+        let mut state = state();
+        let ctx = egui::Context::default();
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join("destination.png");
+        std::fs::write(&target, b"original").unwrap();
+        state.show_fallback_save_modal = true;
+        state.fallback_save_path = target.to_string_lossy().into_owned();
+        state.request_save_as();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while state.fallback_save_probe.is_some() {
+            state.poll_save_destination(&ctx);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(state.fallback_save_destination.is_some());
+        assert!(state.show_fallback_save_modal);
+        assert!(!state.file_write_pending());
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
+
+        std::fs::rename(&target, folder.path().join("retired.png")).unwrap();
+        std::fs::write(&target, b"replacement").unwrap();
+        state.request_save_as();
+        wait_for_save(&mut state);
+        assert_eq!(std::fs::read(&target).unwrap(), b"replacement");
+        assert!(
+            state
+                .status_toast
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("Failed to save")
+        );
+    }
+
+    #[test]
+    fn file_backed_save_as_rejects_an_occupied_sibling_without_overwrite_confirmation() {
+        let folder = tempfile::tempdir().unwrap();
+        let original = folder.path().join("original.png");
+        let target = folder.path().join("destination.png");
+        std::fs::write(&original, b"source").unwrap();
+        std::fs::write(&target, b"existing file").unwrap();
+        let source = crate::file_source::FileSource::capture(&original).unwrap();
+        let mut state = state().with_file_source(source);
+        state.show_fallback_save_modal = true;
+        state.fallback_save_path = target.to_string_lossy().into_owned();
+        state.request_save_as();
+        assert!(state.fallback_save_probe.is_none());
+        assert!(state.fallback_save_destination.is_none());
+        wait_for_save(&mut state);
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing file");
+        assert!(
+            state
+                .status_toast
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("Choose an unused filename")
+        );
     }
 
     #[test]

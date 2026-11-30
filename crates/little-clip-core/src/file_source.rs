@@ -333,9 +333,30 @@ impl FileSource {
 /// Returns an error for protected/non-directory handles, existing destinations,
 /// missing filenames, or staging/installation failures.
 pub fn create_file_in(destination: &Path, bytes: &[u8], directory: &File) -> Result<File, String> {
+    install_new_file_in(destination, bytes, directory, None)
+}
+
+/// Atomically creates a file with ordinary permissions subject to the umask.
+///
+/// # Errors
+/// Returns an error for invalid destinations, existing files or I/O failures.
+pub fn create_ordinary_file_in(
+    destination: &Path,
+    bytes: &[u8],
+    directory: &File,
+) -> Result<File, String> {
+    install_new_file_in(destination, bytes, directory, Some(0o666))
+}
+
+fn install_new_file_in(
+    destination: &Path,
+    bytes: &[u8],
+    directory: &File,
+    initial_mode: Option<u32>,
+) -> Result<File, String> {
     let parent = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     let target = parent.join(destination.file_name().ok_or("Missing filename")?);
-    let temporary = stage_file_in(directory, bytes, None)?;
+    let temporary = stage_file_in_with_modes(directory, bytes, None, initial_mode)?;
     crate::kernel_interface::pin_content_directory(&parent).map_err(|e| e.to_string())?;
     let installed = temporary
         .persist_noclobber(&target)
@@ -348,14 +369,28 @@ fn stage_file_in(
     bytes: &[u8],
     mode: Option<u32>,
 ) -> Result<tempfile::NamedTempFile, String> {
+    stage_file_in_with_modes(directory, bytes, mode, None)
+}
+
+fn stage_file_in_with_modes(
+    directory: &File,
+    bytes: &[u8],
+    final_mode: Option<u32>,
+    initial_mode: Option<u32>,
+) -> Result<tempfile::NamedTempFile, String> {
     let parent = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     crate::kernel_interface::pin_content_directory(&parent).map_err(|error| error.to_string())?;
-    let mut temporary =
-        tempfile::NamedTempFile::new_in(&parent).map_err(|error| error.to_string())?;
+    let mut builder = tempfile::Builder::new();
+    if let Some(mode) = initial_mode {
+        builder.permissions(std::fs::Permissions::from_mode(mode));
+    }
+    let mut temporary = builder
+        .tempfile_in(&parent)
+        .map_err(|error| error.to_string())?;
     temporary
         .write_all(bytes)
         .map_err(|error| error.to_string())?;
-    if let Some(mode) = mode {
+    if let Some(mode) = final_mode {
         temporary
             .as_file()
             .set_permissions(std::fs::Permissions::from_mode(mode))

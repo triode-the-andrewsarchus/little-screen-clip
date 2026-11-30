@@ -177,7 +177,9 @@ pub struct ImagePreviewState {
     rendering_frame: bool,
     pub show_fallback_save_modal: bool,
     fallback_save_needs_focus: bool,
-    fallback_save_confirm_overwrite: bool,
+    fallback_save_probe: Option<save::DestinationProbe>,
+    fallback_save_destination: Option<save::ClipboardDestination>,
+    fallback_save_error: Option<String>,
     pub fallback_save_path: String,
 
     // File Size Optimizer Async Worker
@@ -686,7 +688,9 @@ impl ImagePreviewState {
             rendering_frame: false,
             show_fallback_save_modal: false,
             fallback_save_needs_focus: false,
-            fallback_save_confirm_overwrite: false,
+            fallback_save_probe: None,
+            fallback_save_destination: None,
+            fallback_save_error: None,
             fallback_save_path: String::new(),
             optimizer_rx: None,
             optimizer_job_rx: None,
@@ -927,7 +931,7 @@ impl ImagePreviewState {
         self.fallback_save_path = default_target.to_string_lossy().to_string();
         self.show_fallback_save_modal = true;
         self.fallback_save_needs_focus = true;
-        self.fallback_save_confirm_overwrite = false;
+        self.reset_save_destination();
     }
 
     /// Opens a save dialog targeting a specific extension (e.g. "png", "jpg", "webp").
@@ -949,7 +953,7 @@ impl ImagePreviewState {
         self.fallback_save_path = default_target.to_string_lossy().to_string();
         self.show_fallback_save_modal = true;
         self.fallback_save_needs_focus = true;
-        self.fallback_save_confirm_overwrite = false;
+        self.reset_save_destination();
     }
 }
 

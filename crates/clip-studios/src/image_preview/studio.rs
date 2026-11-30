@@ -2,6 +2,7 @@ use super::*;
 
 impl ImagePreviewState {
     pub fn tick(&mut self, ctx: &egui::Context) {
+        self.poll_save_destination(ctx);
         self.poll_image_handoff_with(ctx, crate::shell::EscapeHatchLauncher::spawn_with_fallback);
         if self.poll_cached_jobs() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
@@ -251,8 +252,7 @@ impl ImagePreviewState {
         }
 
         if save_modal_active && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.show_fallback_save_modal = false;
-            self.fallback_save_needs_focus = false;
+            self.dismiss_save_as();
             ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         }
         let image_shortcuts_enabled =
@@ -928,57 +928,49 @@ impl ImagePreviewState {
                         path_field.request_focus();
                         self.fallback_save_needs_focus = false;
                     }
-                    let new_destination_only = self.save_requires_unused_destination();
-                    let confirm_overwrite =
-                        self.fallback_save_confirm_overwrite && !new_destination_only;
-                    if self.fallback_save_confirm_overwrite {
-                        let message = if new_destination_only {
-                            "Choose an unused filename for this RAW export."
-                        } else {
-                            "A file at this path already exists. Replace it?"
-                        };
+                    if path_field.changed() {
+                        self.reset_save_destination();
+                    }
+                    let confirm_overwrite = self.fallback_save_destination.is_some();
+                    let checking = self.fallback_save_probe.is_some();
+                    if confirm_overwrite {
+                        ui.label("A file at this path already exists. Replace it?");
+                    } else if checking {
+                        ui.label("Checking destination…");
+                    } else if let Some(error) = &self.fallback_save_error {
                         ui.label(
-                            egui::RichText::new(message)
+                            egui::RichText::new(error)
                                 .color(hex_to_c32(&palette.harmonies.warm_attention)),
                         );
+                    } else if self.save_requires_unused_destination() {
+                        ui.label("Choose an unused filename for this RAW export.");
+                    } else if self.file_source.is_some() {
+                        ui.label("Choose an unused filename to save a copy.");
                     }
                     ui.add_space(crate::ui_ext::SPACE_SM);
                     ui.horizontal(|ui| {
-                        let save_label = if confirm_overwrite { "Replace" } else { "Save" };
+                        let (role, label) = if confirm_overwrite {
+                            (clip_ui::buttons::ButtonRole::Destructive, "Replace")
+                        } else {
+                            (clip_ui::buttons::ButtonRole::Primary, "Save")
+                        };
                         if ui
-                            .add(
-                                (if confirm_overwrite {
-                                    clip_ui::buttons::ButtonRole::Destructive
-                                } else {
-                                    clip_ui::buttons::ButtonRole::Primary
-                                })
-                                .button_with_icon(
-                                    Some(Icon::Save),
-                                    save_label,
-                                    palette,
-                                ),
+                            .add_enabled(
+                                !checking,
+                                role.button_with_icon(Some(Icon::Save), label, palette),
                             )
                             .clicked()
                         {
-                            let p = PathBuf::from(&self.fallback_save_path);
-                            if p.exists() && !confirm_overwrite {
-                                self.fallback_save_confirm_overwrite = true;
-                            } else {
-                                self.save_image_to_path(&p);
-                                self.show_fallback_save_modal = false;
-                                self.fallback_save_needs_focus = false;
-                                self.fallback_save_confirm_overwrite = false;
-                            }
+                            self.request_save_as();
                         }
                         if ui
                             .add(clip_ui::buttons::ButtonRole::Secondary.button("Cancel", palette))
                             .clicked()
                         {
-                            if self.fallback_save_confirm_overwrite {
-                                self.fallback_save_confirm_overwrite = false;
+                            if confirm_overwrite {
+                                self.reset_save_destination();
                             } else {
-                                self.show_fallback_save_modal = false;
-                                self.fallback_save_needs_focus = false;
+                                self.dismiss_save_as();
                             }
                         }
                     });
