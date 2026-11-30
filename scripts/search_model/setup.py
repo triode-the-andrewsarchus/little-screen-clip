@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -58,16 +59,17 @@ def download(folder, files=FILES, repository="ggml-org/embeddinggemma-2-GGUF", r
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     for name, size, checksum in files:
         target = folder / name
-        if target.is_file() and target.stat().st_size == size and digest(target) == checksum:
+        if not target.is_symlink() and target.is_file() and target.stat().st_size == size and digest(target) == checksum:
             continue
         # Keep the old final file until an authenticated replacement is complete.
-        partial = folder / (name + ".part")
+        partial = None
         emit("download", file=name, bytes=size)
         url = f"https://huggingface.co/{repository}/resolve/{revision}/{name}"
         value, total, reported = hashlib.sha256(), 0, time.monotonic()
         try:
-            with urllib.request.urlopen(url, timeout=60) as response, partial.open("wb") as output:
-                os.chmod(partial, 0o600)
+            with urllib.request.urlopen(url, timeout=60) as response, \
+                 tempfile.NamedTemporaryFile(dir=folder, prefix=f".{name}.", suffix=".part", delete=False) as output:
+                partial = Path(output.name)
                 while block := response.read(1024 * 1024):
                     total += len(block)
                     if total > size:
@@ -83,7 +85,8 @@ def download(folder, files=FILES, repository="ggml-org/embeddinggemma-2-GGUF", r
                 raise ValueError(f"Pinned model checksum/size mismatch: {name}")
             partial.replace(target)
         finally:
-            partial.unlink(missing_ok=True)
+            if partial is not None:
+                partial.unlink(missing_ok=True)
     emit("models_ready", revision=revision)
 
 
@@ -112,13 +115,42 @@ def build_backends(prebuilt=None):
     return backends
 
 
-def build_prefix(folder, backends):
+def prepare_source(folder):
     source = folder / "llama.cpp"
-    if not (source / ".git").is_dir():
-        run(["git", "clone", "--depth", "1", "--branch", "b11461", "https://github.com/ggml-org/llama.cpp", source])
-    actual = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
-    if actual != LLAMA_REVISION:
-        raise ValueError("llama.cpp source differs from the pinned commit")
+    git_dir = source / ".git"
+    if source.is_symlink() or git_dir.is_symlink():
+        raise ValueError("llama.cpp checkout must be a local directory")
+    if git_dir.is_dir():
+        head = subprocess.run(
+            ["git", "--git-dir", str(git_dir), "rev-parse", "--verify", "HEAD^{commit}"],
+            capture_output=True, text=True,
+        )
+        if head.returncode == 0:
+            if head.stdout.strip() != LLAMA_REVISION:
+                raise ValueError("llama.cpp source differs from the pinned commit")
+            return source
+    elif source.exists() and (not source.is_dir() or any(source.iterdir())):
+        raise ValueError("llama.cpp checkout path already contains unrelated files")
+
+    with tempfile.TemporaryDirectory(prefix="clone-", dir=folder / ".runtime-staging") as temporary:
+        staging = Path(temporary)
+        clone = staging / "checkout"
+        run(["git", "clone", "--depth", "1", "--branch", "b11461", "https://github.com/ggml-org/llama.cpp", clone])
+        actual = subprocess.check_output(
+            ["git", "--git-dir", str(clone / ".git"), "rev-parse", "--verify", "HEAD^{commit}"], text=True,
+        ).strip()
+        if actual != LLAMA_REVISION:
+            raise ValueError("llama.cpp source differs from the pinned commit")
+        if git_dir.is_dir():
+            source.rename(staging / "incomplete")
+        elif source.exists():
+            source.rmdir()
+        clone.rename(source)
+    return source
+
+
+def build_prefix(folder, backends):
+    source = prepare_source(folder)
     clean_patch = subprocess.run(["git", "-C", str(source), "apply", "--check", str(HERE / "llama-no-logits.patch")], capture_output=True)
     if clean_patch.returncode == 0:
         run(["git", "-C", source, "apply", HERE / "llama-no-logits.patch"])
@@ -152,10 +184,10 @@ def build(folder, prebuilt):
     # a unique child path, so an old dying compiler cannot write into a new one.
     staging = folder / ".runtime-staging"
     if os.path.lexists(staging):
-        if staging.is_symlink():
-            staging.unlink()
-        else:
+        if not staging.is_symlink() and staging.is_dir():
             shutil.rmtree(staging)
+        else:
+            staging.unlink()
     interrupted = any(os.path.lexists(folder / name) for name in (".runtime-incomplete", "lib.previous"))
     backends = build_backends(prebuilt)
     stamp = hashlib.sha256((HERE / "llama_shim.c").read_bytes() + (HERE / "llama-no-logits.patch").read_bytes()).hexdigest()
@@ -166,18 +198,15 @@ def build(folder, prebuilt):
     if not interrupted and manifest.is_file() and all((folder / "lib" / name).is_file() for name in ("libclip-search.so", "libclip-answer.so")):
         try:
             installed = json.loads(manifest.read_text())
-        except (OSError, json.JSONDecodeError):
-            installed = {}
-        if all(installed.get(key) == value for key, value in data.items()):
+        except (OSError, ValueError):
+            installed = None
+        if isinstance(installed, dict) and all(installed.get(key) == value for key, value in data.items()):
             return
     emit("build", revision=LLAMA_REVISION, backends=backends)
-    if prebuilt:
-        # An explicit developer-only shortcut for a reviewed, already built b11461 prefix.
-        prefix = prebuilt.resolve()
-    else:
-        prefix = build_prefix(folder, backends)
     staging.mkdir(mode=0o700)
     try:
+        # A prebuilt prefix is an explicit developer-only shortcut.
+        prefix = prebuilt.resolve() if prebuilt else build_prefix(folder, backends)
         with tempfile.TemporaryDirectory(prefix="attempt-", dir=staging) as temporary:
             staged = Path(temporary)
             lib = staged / "lib"
@@ -229,6 +258,14 @@ def install_runtime(folder, staged, data):
     incomplete.unlink()
 
 
+def lock_file(path):
+    lock = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), "r+")
+    if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+        lock.close()
+        raise ValueError(f"Setup lock must be an ordinary file: {path}")
+    return lock
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", type=Path, required=True)
@@ -240,14 +277,17 @@ def main():
     if args.parent is not None:
         attach_parent(args.parent)
     args.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (args.runtime / "setup.lock").open("w") as lock:
+    with lock_file(args.runtime / "setup.lock") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         build(args.runtime, args.llama_prefix)
         for name in ["llama_shim.c", "answer_shim.c", "llama-no-logits.patch", "LICENSE.recall", "LICENSE.llama.cpp", "MODEL_NOTICES.md", "LICENSE.models.apache-2.0", "LICENSE.models.qwen", "worker.py", "inference_errors.py", "answers.py", "applicability.py", "vision_answers.py", "answer_models.json", "documents.py"]:
             shutil.copy2(HERE / name, args.runtime / name)
-        download(args.models)
-        if args.answers:
-            download_answer(args.models, args.answers)
+        args.models.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with lock_file(args.models / "download.lock") as models_lock:
+            fcntl.flock(models_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            download(args.models)
+            if args.answers:
+                download_answer(args.models, args.answers)
         emit("ready")
 
 

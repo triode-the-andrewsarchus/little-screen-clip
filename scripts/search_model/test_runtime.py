@@ -74,7 +74,7 @@ class Provisioning(unittest.TestCase):
                                      cwd=root, capture_output=True, text=True, timeout=10)
             self.assertEqual(process.returncode, 0, process.stderr)
             self.assertIn("--role", process.stdout)
-            self.assertFalse((root / "models").exists())
+            self.assertEqual([path.name for path in (root / "models").iterdir()], ["download.lock"])
 
     def test_backend_changes_rebuild_and_success_retires_old_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
