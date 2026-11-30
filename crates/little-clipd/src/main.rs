@@ -664,6 +664,27 @@ fn build_file_item(paths: Vec<PathBuf>, references_only: bool) -> ClipItem {
     }
 }
 
+async fn push_file_items(
+    ctx: &Arc<DaemonContext>,
+    paths: Vec<PathBuf>,
+    hand: HandSide,
+    references_only: bool,
+    message: String,
+) -> IpcResponse {
+    let Ok(item) =
+        tokio::task::spawn_blocking(move || build_file_item(paths, references_only)).await
+    else {
+        return IpcResponse::Error {
+            error: "File preparation worker failed".into(),
+        };
+    };
+    schedule_async_previews(&item, Arc::clone(ctx));
+    ctx.manager.write().await.push_to_hand(item.clone(), hand);
+    publish_pushed_clipboard(&item, hand, ctx).await;
+    ctx.refresh_display().await;
+    IpcResponse::Success { message }
+}
+
 async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
     info!("Client connected to IPC socket");
     let (reader, mut writer) = stream.into_split();
@@ -753,22 +774,8 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                 }
             }
             Ok(IpcRequest::PushFile { path, hand }) => {
-                let path_clone = path.clone();
-                let item =
-                    tokio::task::spawn_blocking(move || ClipItem::from_single_file(&path_clone))
-                        .await
-                        .unwrap_or_else(|_| ClipItem::from_single_file(&path));
-
-                schedule_async_previews(&item, Arc::clone(&ctx));
-                {
-                    let mut mgr = ctx.manager.write().await;
-                    mgr.push_to_hand(item.clone(), hand);
-                }
-                publish_pushed_clipboard(&item, hand, &ctx).await;
-                ctx.refresh_display().await;
-                IpcResponse::Success {
-                    message: format!("Pushed file {:?} to {:?}", path, hand),
-                }
+                let message = format!("Pushed file {path:?} to {hand:?}");
+                push_file_items(&ctx, vec![path], hand, false, message).await
             }
             Ok(IpcRequest::PushFiles { paths, hand })
             | Ok(IpcRequest::PushFileReferences { paths, hand }) => {
@@ -777,23 +784,8 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                         error: "No files provided".to_string(),
                     }
                 } else {
-                    let paths_clone = paths.clone();
-                    let item = tokio::task::spawn_blocking(move || {
-                        build_file_item(paths_clone, references_only)
-                    })
-                    .await
-                    .unwrap_or_else(|_| build_file_item(paths.clone(), references_only));
-
-                    schedule_async_previews(&item, Arc::clone(&ctx));
-                    {
-                        let mut mgr = ctx.manager.write().await;
-                        mgr.push_to_hand(item.clone(), hand);
-                    }
-                    publish_pushed_clipboard(&item, hand, &ctx).await;
-                    ctx.refresh_display().await;
-                    IpcResponse::Success {
-                        message: format!("Pushed {} file(s) to {:?}", paths.len(), hand),
-                    }
+                    let message = format!("Pushed {} file(s) to {hand:?}", paths.len());
+                    push_file_items(&ctx, paths, hand, references_only, message).await
                 }
             }
             Ok(IpcRequest::SwapSlots(a, b)) => {
@@ -1348,14 +1340,15 @@ fn schedule_multi_image_thumbnail_generation(item: &ClipItem, ctx: Arc<DaemonCon
         tokio::task::spawn_blocking(move || {
             let mut thumbs = Vec::with_capacity(paths_subset.len());
             for path in paths_subset {
-                if let Ok(bytes) = std::fs::read(&path)
-                    && let Some(thumb) = little_clip_core::item::ImageThumbnail::generate_with_mime(
-                        &bytes,
-                        Some(&little_clip_core::item::guess_image_mime(&path)),
-                        200,
-                        160,
-                    )
-                {
+                if let Ok(bytes) = little_clip_core::kernel_interface::read_content_bounded(
+                    &path,
+                    clipboard_events::TRANSFER_LIMIT as usize,
+                ) && let Some(thumb) = little_clip_core::item::ImageThumbnail::generate_with_mime(
+                    &bytes,
+                    Some(&little_clip_core::item::guess_image_mime(&path)),
+                    200,
+                    160,
+                ) {
                     thumbs.push(thumb);
                 }
             }
@@ -1818,7 +1811,14 @@ async fn copy_image_file(
 ) {
     let mime = little_clip_core::item::guess_image_mime(path);
     let path = path.to_owned();
-    match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
+    match tokio::task::spawn_blocking(move || {
+        little_clip_core::kernel_interface::read_content_bounded(
+            &path,
+            clipboard_events::TRANSFER_LIMIT as usize,
+        )
+    })
+    .await
+    {
         Ok(Ok(bytes)) => copy_image(bytes, mime, ctx, guard).await,
         Ok(Err(error)) => warn!(%error, "failed to read image file for clipboard copy"),
         Err(error) => warn!(%error, "clipboard image read worker failed"),
@@ -2543,6 +2543,34 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
         drop(writer);
         drop(lines);
         handler.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn clipboard_image_file_copy_rejects_pipes_without_waiting_for_eof() {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        if isolated_clipboard_test(
+            "tests::clipboard_image_file_copy_rejects_pipes_without_waiting_for_eof",
+        ) {
+            return;
+        }
+        let directory = PathBuf::from(std::env::var_os("CLIPD_TEST_CLIPBOARD").unwrap());
+        let path = directory.join("not-an-image.png");
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: name is a terminated path in the private test directory.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let pipe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&path)
+            .unwrap();
+        let ctx = test_context(SlotManager::default());
+        let completion =
+            tokio::time::timeout(Duration::from_secs(2), copy_image_file(&path, &ctx, None)).await;
+        drop(pipe);
+        completion.expect("clipboard image publication must reject the pipe before reading it");
+        assert!(!directory.join("bytes").exists());
     }
 
     #[tokio::test]
