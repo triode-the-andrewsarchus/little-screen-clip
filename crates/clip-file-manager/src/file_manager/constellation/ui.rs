@@ -173,21 +173,7 @@ impl ConstellationState {
         if ui.is_enabled() {
             self.handle_explore_escape(ui.ctx());
         }
-        if ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx()) {
-            self.handle_shelf_keyboard_shortcuts(ui.ctx());
-        }
-        let text_focused = ui
-            .ctx()
-            .memory(|memory| memory.focused())
-            .is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
-        if ui.is_enabled()
-            && !egui::Popup::is_any_open(ui.ctx())
-            && !text_focused
-            && !self.focus_search
-            && !self.browser_open
-            && !self.pad_keys.contains(&'n')
-            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::N))
-        {
+        if self.take_audition_shortcuts(ui) {
             self.playback.lock().unwrap().show_midi_notes = false;
             self.play_nearest_neighbor(on_play_sample);
         }
@@ -358,6 +344,26 @@ impl ConstellationState {
             .is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
         self.checkpoint_bank(ui.input(|input| input.pointer.any_down()) || text_focused);
         self.playback.lock().unwrap().sync(&self.pack_bank);
+    }
+
+    /// Handles pad and history keys, returning whether to audition a neighbor.
+    fn take_audition_shortcuts(&mut self, ui: &egui::Ui) -> bool {
+        let ctx = ui.ctx();
+        if !ui.is_enabled()
+            || crate::file_manager::ui::popup_open(ctx)
+            || !ctx.memory(|memory| memory.is_above_modal_layer(ui.layer_id()))
+        {
+            return false;
+        }
+        let text_focused = ctx
+            .memory(|memory| memory.focused())
+            .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
+        if text_focused || self.focus_search || self.browser_open {
+            return false;
+        }
+        self.handle_shelf_keyboard_shortcuts(ctx);
+        !self.pad_keys.contains(&'n')
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::N))
     }
 
     /// Distinguishes a sample-reference drag from empty-canvas panning.

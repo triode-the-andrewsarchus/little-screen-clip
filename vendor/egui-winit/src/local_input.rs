@@ -50,7 +50,7 @@ pub struct LogicalKeyPress {
 const LOGICAL_KEY_PRESSES: &str = "egui_winit_logical_key_presses";
 const LOGICAL_KEY_CONSUMER: &str = "egui_winit_logical_key_consumer";
 
-/// Drains recent logical presses and registers interest for the next frame.
+/// Drains this frame's logical presses and registers interest for the next frame.
 ///
 /// Input collection expires when this is not called for a frame. Events from a
 /// hidden view are never replayed on return. The queue holds at most 128 presses.
@@ -61,7 +61,7 @@ pub fn take_logical_key_presses(ctx: &egui::Context) -> Vec<LogicalKeyPress> {
         data.remove_temp::<Vec<(u64, LogicalKeyPress)>>(egui::Id::unique(LOGICAL_KEY_PRESSES))
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|(observed, event)| (observed.saturating_add(1) >= frame).then_some(event))
+            .filter_map(|(observed, event)| (observed == frame).then_some(event))
             .collect()
     })
 }
@@ -87,7 +87,7 @@ pub(crate) fn record_logical_key_press(
                     let presses = data.get_temp_mut_or_default::<Vec<(u64, LogicalKeyPress)>>(
                         egui::Id::unique(LOGICAL_KEY_PRESSES),
                     );
-                    presses.retain(|(observed, _)| observed.saturating_add(1) >= frame);
+                    presses.retain(|(observed, _)| *observed == frame);
                     if presses.len() < 128 {
                         presses.push((
                             frame,
@@ -100,6 +100,40 @@ pub(crate) fn record_logical_key_press(
                     }
                 }
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logical_keys_from_a_skipped_frame_are_not_replayed() {
+        let ctx = egui::Context::default();
+        for character in ['a', 'b'] {
+            let frame = ctx.cumulative_frame_nr();
+            ctx.data_mut(|data| {
+                data.get_temp_mut_or_default::<Vec<(u64, LogicalKeyPress)>>(egui::Id::unique(
+                    LOGICAL_KEY_PRESSES,
+                ))
+                .push((
+                    frame,
+                    LogicalKeyPress {
+                        character,
+                        modifiers: egui::Modifiers::NONE,
+                        egui_key: None,
+                    },
+                ));
+            });
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                if character == 'b' {
+                    let presses = take_logical_key_presses(ui.ctx());
+                    assert_eq!(presses.len(), 1);
+                    assert_eq!(presses[0].character, 'b');
+                }
+            });
+            output.textures_delta.clear();
         }
     }
 }
