@@ -10,8 +10,8 @@ use rustchord::cc_to_rgb;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use symphonia::core::audio::{SampleBuffer, SignalSpec};
-use symphonia::core::codecs::{CodecParameters, DecoderOptions};
-use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
+use symphonia::core::codecs::{CodecParameters, Decoder, DecoderOptions};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
@@ -300,6 +300,74 @@ where
     )
 }
 
+struct AnalysisSamples {
+    spec: SignalSpec,
+    left: Vec<f32>,
+    right: Option<Vec<f32>>,
+}
+
+fn decode_analysis_samples(
+    format: &mut dyn FormatReader,
+    decoder: &mut dyn Decoder,
+    track: u32,
+    capacity: usize,
+    max_frames: usize,
+    cancelled: &AtomicBool,
+) -> Result<Option<AnalysisSamples>, &'static str> {
+    let mut samples: Option<AnalysisSamples> = None;
+    let mut sample_buf = None;
+    while let Ok(packet) = format.next_packet() {
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        if packet.track_id() != track {
+            continue;
+        }
+        let Ok(decoded) = decoder.decode(&packet) else {
+            continue;
+        };
+        let spec = *decoded.spec();
+        let channels = spec.channels.count();
+        if channels == 0 || decoded.frames() == 0 {
+            continue;
+        }
+        if spec.rate == 0
+            || samples
+                .as_ref()
+                .is_some_and(|initial| spec.rate != initial.spec.rate)
+        {
+            return Err("Decoded audio has an invalid or changing sample rate");
+        }
+        let output = samples.get_or_insert_with(|| AnalysisSamples {
+            spec,
+            left: Vec::with_capacity(capacity),
+            right: (channels >= 2).then(|| Vec::with_capacity(capacity)),
+        });
+        let buffer = conversion_buffer(&mut sample_buf, decoded.capacity(), spec);
+        buffer.copy_interleaved_ref(decoded);
+        let remaining = max_frames - output.left.len();
+
+        for (index, frame) in buffer
+            .samples()
+            .chunks_exact(channels)
+            .take(remaining)
+            .enumerate()
+        {
+            if index.is_multiple_of(4096) && cancelled.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            output.left.push(frame[0]);
+            if let Some(right) = &mut output.right {
+                right.push(frame.get(1).copied().unwrap_or(frame[0]));
+            }
+        }
+        if output.left.len() >= max_frames {
+            break;
+        }
+    }
+    samples.map(Some).ok_or("Decoded 0 audio frames")
+}
+
 fn compute_audio_analysis_inner<F>(
     path: &Path,
     num_cols: usize,
@@ -387,88 +455,50 @@ where
         }
     };
 
-    let channels = track
-        .codec_params
-        .channels
-        .map(|c| c.count() as u16)
-        .unwrap_or(2);
-    let sample_rate = track.codec_params.sample_rate.unwrap_or(44100);
-    let is_stereo = channels >= 2;
+    let estimated_rate = track.codec_params.sample_rate.unwrap_or(44_100);
 
     // Estimate capacity to avoid reallocations
-    let est_frames = ((meta.duration_ms as f64 / 1000.0) * sample_rate as f64) as usize;
+    let est_frames = ((meta.duration_ms as f64 / 1000.0) * estimated_rate as f64) as usize;
     // Cap at 30 minutes to safeguard memory
     let max_frames = 86_400_000usize;
     let alloc_cap = est_frames.min(max_frames).max(44100);
 
-    let mut ch1_samples: Vec<f32> = Vec::with_capacity(alloc_cap);
-    let mut ch2_samples: Option<Vec<f32>> = if is_stereo {
-        Some(Vec::with_capacity(alloc_cap))
-    } else {
-        None
-    };
-
-    let mut sample_buf: Option<SampleBuffer<f32>> = None;
-
     let t_decode_start = std::time::Instant::now();
-    let mut decoded_packets = 0usize;
-    while let Ok(packet) = format.next_packet() {
-        decoded_packets += 1;
-        if decoded_packets.is_multiple_of(16) && is_cancelled() {
+    let decoded = decode_analysis_samples(
+        format.as_mut(),
+        decoder.as_mut(),
+        track.id,
+        alloc_cap,
+        max_frames,
+        cancelled,
+    );
+    if is_cancelled() {
+        return None;
+    }
+    let AnalysisSamples {
+        spec: output_spec,
+        left: mut ch1_samples,
+        right: mut ch2_samples,
+    } = match decoded {
+        Ok(samples) => samples?,
+        Err(error) => {
+            on_progress(AudioAnalysisProgress::Failed(error.into()));
             return None;
         }
-        if packet.track_id() != track.id {
-            continue;
-        }
-
-        if let Ok(decoded) = decoder.decode(&packet) {
-            let sb = conversion_buffer(&mut sample_buf, decoded.capacity(), *decoded.spec());
-            sb.copy_interleaved_ref(decoded);
-            let samples = sb.samples();
-            let n_ch = channels as usize;
-            if n_ch == 0 {
-                continue;
-            }
-            let frames = samples.len() / n_ch;
-
-            for f in 0..frames {
-                if f.is_multiple_of(4096) && is_cancelled() {
-                    return None;
-                }
-                if ch1_samples.len() >= max_frames {
-                    break;
-                }
-                let s1 = samples[f * n_ch];
-                ch1_samples.push(s1);
-                if is_stereo {
-                    let s2 = if n_ch > 1 { samples[f * n_ch + 1] } else { s1 };
-                    ch2_samples.as_mut().unwrap().push(s2);
-                }
-            }
-        }
-        if ch1_samples.len() >= max_frames {
-            break;
-        }
-    }
-    let is_truncated = ch1_samples.len() >= max_frames;
+    };
+    let t_decode_elapsed = t_decode_start.elapsed();
+    let total_frames = ch1_samples.len();
+    let is_truncated = total_frames >= max_frames;
     if is_truncated {
         tracing::warn!(
             "Audio decoding truncated at max frame cap of {} frames",
             max_frames
         );
     }
-    let t_decode_elapsed = t_decode_start.elapsed();
 
-    let total_frames = ch1_samples.len();
-    if is_cancelled() {
-        return None;
-    }
-    if total_frames == 0 {
-        on_progress(AudioAnalysisProgress::Failed(
-            "Decoded 0 audio frames".to_string(),
-        ));
-        return None;
-    }
+    let sample_rate = output_spec.rate;
+    let channels = output_spec.channels.count() as u16;
+    let is_stereo = ch2_samples.is_some();
     let duration_sec = total_frames as f64 / sample_rate as f64;
     // Default to higher-quality 1024-point FFT (512 frequency bins),
     // dropping down to standard 512-point FFT (256 frequency bins) if 10 minutes or longer.
@@ -1158,9 +1188,6 @@ pub fn compute_spectral_colors(
         .make(&track.codec_params, &DecoderOptions::default())
         .ok()?;
 
-    let channels = track.codec_params.channels.map(|c| c.count()).unwrap_or(2);
-    let sample_rate = (track.codec_params.sample_rate.unwrap_or(44100) as f32).max(8000.0);
-
     // If sampling a snippet from the middle, attempt coarse seek
     if is_snippet && snippet_start_ms > 0 {
         let start_sec = snippet_start_ms as f64 / 1000.0;
@@ -1174,14 +1201,6 @@ pub fn compute_spectral_colors(
         decoder.reset();
     }
 
-    // 3-Band Filter:
-    let dt = 1.0 / sample_rate;
-    let rc_low = 1.0 / (2.0 * std::f32::consts::PI * 250.0);
-    let alpha_low = (dt / (rc_low + dt)).clamp(0.001, 0.999);
-
-    let rc_high = 1.0 / (2.0 * std::f32::consts::PI * 3200.0);
-    let alpha_high = (rc_high / (rc_high + dt)).clamp(0.001, 0.999);
-
     let mut y_low = 0.0f32;
     let mut y_high = 0.0f32;
     let mut prev_x = 0.0f32;
@@ -1193,12 +1212,7 @@ pub fn compute_spectral_colors(
     let mut chunk_samples = 0;
     let mut total_frames = 0u64;
 
-    let max_frames_to_decode = if is_snippet {
-        (target_duration_ms as f64 / 1000.0 * sample_rate as f64) as u64
-    } else {
-        u64::MAX
-    };
-
+    let mut filters = None;
     let mut chunk_energies: Vec<[f32; 3]> = Vec::new();
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
 
@@ -1206,58 +1220,72 @@ pub fn compute_spectral_colors(
         if packet.track_id() != track.id {
             continue;
         }
+        let Ok(decoded) = decoder.decode(&packet) else {
+            continue;
+        };
+        let spec = *decoded.spec();
+        let channels = spec.channels.count();
+        if channels == 0 || decoded.frames() == 0 {
+            continue;
+        }
+        if spec.rate == 0 {
+            return None;
+        }
+        let (sample_rate, alpha_low, alpha_high, max_frames_to_decode) = *filters
+            .get_or_insert_with(|| {
+                let dt = 1.0 / (spec.rate as f32).max(8_000.0);
+                let rc_low = 1.0 / (2.0 * std::f32::consts::PI * 250.0);
+                let rc_high = 1.0 / (2.0 * std::f32::consts::PI * 3200.0);
+                let max_frames = if is_snippet {
+                    (target_duration_ms as f64 / 1000.0 * f64::from(spec.rate)) as u64
+                } else {
+                    u64::MAX
+                };
+                (
+                    spec.rate,
+                    (dt / (rc_low + dt)).clamp(0.001, 0.999),
+                    (rc_high / (rc_high + dt)).clamp(0.001, 0.999),
+                    max_frames,
+                )
+            });
+        if spec.rate != sample_rate {
+            return None;
+        }
 
-        if let Ok(decoded) = decoder.decode(&packet) {
-            if sample_buf.is_none() {
-                let spec = *decoded.spec();
-                let duration = decoded.capacity() as u64;
-                sample_buf = Some(SampleBuffer::<f32>::new(duration, spec));
+        let sb = conversion_buffer(&mut sample_buf, decoded.capacity(), spec);
+        sb.copy_interleaved_ref(decoded);
+        let remaining = usize::try_from(max_frames_to_decode - total_frames).unwrap_or(usize::MAX);
+        for frame in sb.samples().chunks_exact(channels).take(remaining) {
+            let x = if channels > 1 {
+                (frame[0] + frame[1]) * 0.5
+            } else {
+                frame[0]
+            };
+            y_low += alpha_low * (x - y_low);
+            y_high = alpha_high * (y_high + x - prev_x);
+            prev_x = x;
+            let y_mid = x - y_low - y_high;
+
+            e_low += y_low * y_low;
+            e_mid += y_mid * y_mid;
+            e_high += y_high * y_high;
+            chunk_samples += 1;
+            total_frames += 1;
+
+            if chunk_samples >= chunk_size {
+                chunk_energies.push([
+                    (e_low / chunk_samples as f32).sqrt(),
+                    (e_mid / chunk_samples as f32).sqrt(),
+                    (e_high / chunk_samples as f32).sqrt(),
+                ]);
+                e_low = 0.0;
+                e_mid = 0.0;
+                e_high = 0.0;
+                chunk_samples = 0;
             }
-
-            if let Some(ref mut sb) = sample_buf {
-                sb.copy_interleaved_ref(decoded);
-                let samples = sb.samples();
-                let n_ch = channels;
-                if n_ch == 0 {
-                    continue;
-                }
-                let frames = samples.len() / n_ch;
-                total_frames += frames as u64;
-
-                for f in 0..frames {
-                    let x = if n_ch > 1 {
-                        (samples[f * n_ch] + samples[f * n_ch + 1]) * 0.5
-                    } else {
-                        samples[f * n_ch]
-                    };
-
-                    y_low += alpha_low * (x - y_low);
-                    y_high = alpha_high * (y_high + x - prev_x);
-                    prev_x = x;
-                    let y_mid = x - y_low - y_high;
-
-                    e_low += y_low * y_low;
-                    e_mid += y_mid * y_mid;
-                    e_high += y_high * y_high;
-                    chunk_samples += 1;
-
-                    if chunk_samples >= chunk_size {
-                        chunk_energies.push([
-                            (e_low / chunk_samples as f32).sqrt(),
-                            (e_mid / chunk_samples as f32).sqrt(),
-                            (e_high / chunk_samples as f32).sqrt(),
-                        ]);
-                        e_low = 0.0;
-                        e_mid = 0.0;
-                        e_high = 0.0;
-                        chunk_samples = 0;
-                    }
-                }
-
-                if is_snippet && total_frames >= max_frames_to_decode {
-                    break;
-                }
-            }
+        }
+        if total_frames >= max_frames_to_decode {
+            break;
         }
     }
 
