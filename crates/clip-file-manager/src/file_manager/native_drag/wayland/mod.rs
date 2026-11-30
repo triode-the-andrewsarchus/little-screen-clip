@@ -31,7 +31,6 @@ struct Incoming {
     offer: wl_data_offer::WlDataOffer,
     point: egui::Pos2,
     action: Action,
-    dropped: bool,
 }
 struct Reading {
     receiver: ResultReceiver<Vec<PathBuf>>,
@@ -137,11 +136,7 @@ impl WaylandDrag {
         self.state.reference_targets = rects;
     }
     pub(super) fn drag_position(&self) -> Option<egui::Pos2> {
-        self.state
-            .incoming
-            .as_ref()
-            .filter(|incoming| !incoming.dropped)
-            .map(|incoming| incoming.point)
+        self.state.incoming.as_ref().map(|incoming| incoming.point)
     }
 
     pub(super) fn tick(&mut self) -> Vec<Event> {
@@ -179,7 +174,7 @@ impl WaylandDrag {
                         .push(Event::Files(id, paths, read.moving, guards));
                 }
                 Err(error) => {
-                    read.offer.destroy();
+                    self.state.destroy_offer(&read.offer);
                     self.state.events.push(Event::Failed(id, error));
                 }
             }
@@ -255,12 +250,10 @@ impl WaylandDrag {
 
     pub(super) fn finish(&mut self, token: u64, success: bool) {
         if let Some(offer) = self.state.awaiting.remove(&token) {
-            self.state.uri_offers.retain(|id| id != &offer.id());
-            self.state.copy_offers.retain(|id| id != &offer.id());
             if success {
                 offer.finish();
             }
-            offer.destroy();
+            self.state.destroy_offer(&offer);
             let _ = self.connection.flush();
         }
     }

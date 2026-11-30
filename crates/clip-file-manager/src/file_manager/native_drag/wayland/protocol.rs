@@ -108,11 +108,15 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
                     state.destroy_offer(&offer);
                     return;
                 }
+                if let Some(previous) = state.incoming.take()
+                    && previous.offer != offer
+                {
+                    state.destroy_offer(&previous.offer);
+                }
                 state.incoming = Some(Incoming {
                     offer: offer.clone(),
                     point: egui::pos2(x as f32, y as f32),
                     action: Action::Copy,
-                    dropped: false,
                 });
                 offer.accept(serial, Some(MIME.into()));
                 state.update_drop_action();
@@ -124,9 +128,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
                 state.update_drop_action();
             }
             wl_data_device::Event::Leave => {
-                if let Some(incoming) = state.incoming.take()
-                    && !incoming.dropped
-                {
+                if let Some(incoming) = state.incoming.take() {
                     state.destroy_offer(&incoming.offer);
                 }
             }
@@ -152,12 +154,9 @@ impl State {
         }
     }
     fn read_drop(&mut self) {
-        let Some(incoming) = &mut self.incoming else {
+        let Some(incoming) = self.incoming.take() else {
             return;
         };
-        if incoming.dropped {
-            return;
-        }
         let reference = self
             .reference_targets
             .iter()
@@ -166,6 +165,7 @@ impl State {
             || (reference && !self.copy_offers.contains(&incoming.offer.id()))
             || (!reference && !matches!(incoming.action, Action::Copy | Action::Move))
         {
+            self.destroy_offer(&incoming.offer);
             return;
         }
         if reference {
@@ -174,17 +174,16 @@ impl State {
             // The source explicitly offers Copy and receives these requests in order.
             incoming.offer.set_actions(Action::Copy, Action::Copy);
         }
-        incoming.dropped = true;
         self.next += 1;
         let token = self.next;
         self.events.push(Event::Drop(token, incoming.point));
-        let offer = incoming.offer.clone();
+        let offer = incoming.offer;
         self.offers.retain(|existing| existing != &offer);
         let result = UnixStream::pair().map_err(|e| e.to_string());
         let (reader, writer) = match result {
             Ok(pair) => pair,
             Err(error) => {
-                offer.destroy();
+                self.destroy_offer(&offer);
                 self.events.push(Event::Failed(token, error));
                 return;
             }
