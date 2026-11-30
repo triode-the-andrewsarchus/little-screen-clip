@@ -2338,6 +2338,19 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_list_pass_preserves_the_pending_external_open() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("photo.jpg");
+        let mut browser = FileManager::new(temp.path().into());
+        browser.apply_list_actions(ListActions {
+            external: Some(path.clone()),
+            ..Default::default()
+        });
+        browser.apply_list_actions(ListActions::default());
+        assert_eq!(browser.external_file.take(), Some(path));
+    }
+
+    #[test]
     fn explicit_inspection_preserves_request_mode_for_ordinary_file() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("image.img");
