@@ -926,3 +926,55 @@ fn eda_cards_render_stage3_spice_and_ltspice_files() {
         ));
     }
 }
+
+#[test]
+fn ltspice_card_refreshes_when_local_symbol_candidates_change() {
+    use crate::file_preview::Preview;
+
+    let dir = tempfile::tempdir().unwrap();
+    let asc = dir.path().join("circuit.asc");
+    std::fs::write(
+        &asc,
+        "Version 4\nSHEET 1 880 680\nWIRE 0 0 120 0\nSYMBOL part 60 40 R0\n",
+    )
+    .unwrap();
+    let library = dir.path().join("lib/sym");
+    std::fs::create_dir_all(&library).unwrap();
+    let fallback = library.join("part.asy");
+    let preferred = dir.path().join("part.asy");
+    let fallback_symbol = "Version 4\nSymbolType CELL\nLINE Normal 0 0 20 10\n";
+    let preferred_symbol = "Version 4\nSymbolType CELL\nLINE Normal 0 0 20 30\n";
+
+    let renderer = ScreenRenderer::fallback(AppConfig::default());
+    let item = ClipItem::from_single_file(&asc);
+    let preview = || {
+        let card = renderer.file_preview(&item).unwrap();
+        assert!(matches!(card.as_ref(), Preview::Page(_)));
+        card
+    };
+
+    let missing = preview();
+    assert!(std::sync::Arc::ptr_eq(&missing, &preview()));
+    std::fs::write(&fallback, fallback_symbol).unwrap();
+    let from_library = preview();
+    assert!(!std::sync::Arc::ptr_eq(&missing, &from_library));
+    assert!(std::sync::Arc::ptr_eq(&from_library, &preview()));
+
+    std::fs::write(&preferred, preferred_symbol).unwrap();
+    let from_local = preview();
+    assert!(!std::sync::Arc::ptr_eq(&from_library, &from_local));
+
+    std::fs::write(&preferred, fallback_symbol).unwrap();
+    let edited = preview();
+    let pixels = |card: &Preview| match card {
+        Preview::Page(page) => page.thumbnail.premultiplied_rgba.clone(),
+        _ => unreachable!(),
+    };
+    assert_ne!(pixels(&from_local), pixels(&edited));
+    assert_eq!(pixels(&from_library), pixels(&edited));
+
+    std::fs::remove_file(preferred).unwrap();
+    let back_to_library = preview();
+    assert!(!std::sync::Arc::ptr_eq(&edited, &back_to_library));
+    assert_eq!(pixels(&from_library), pixels(&back_to_library));
+}

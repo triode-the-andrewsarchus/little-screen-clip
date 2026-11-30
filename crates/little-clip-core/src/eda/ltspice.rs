@@ -5,7 +5,10 @@ use super::{
     kicad::scene_render::{render_scene_region, render_scene_thumbnail},
     spice::decode_ltspice_drawing,
 };
-use crate::{ImageThumbnail, file_source};
+use crate::{
+    ImageThumbnail,
+    file_source::{self, FileSource},
+};
 use eda_view::{
     strokes::{HJustify, TextSpec, VJustify, to_strokes},
     vector::{
@@ -60,6 +63,20 @@ pub struct Schematic {
     pub unresolved: Vec<String>,
     pub limited: bool,
     pub source_excerpt: String,
+    symbol_sources: SymbolSources,
+}
+
+/// Revisions of the local symbol candidates consulted in lookup order.
+#[derive(Clone, Debug, Default)]
+pub struct SymbolSources(Vec<(PathBuf, Option<FileSource>)>);
+
+impl SymbolSources {
+    /// Includes absent candidates so newly installed symbols invalidate cached drawings.
+    pub fn is_current(&self) -> bool {
+        self.0
+            .iter()
+            .all(|(path, source)| symbol_source(path).as_ref() == source.as_ref())
+    }
 }
 
 impl Schematic {
@@ -78,7 +95,14 @@ impl Schematic {
             wire_count,
             symbol_count,
         } = read_sheet(&text, cancel)?;
-        let unresolved = resolve_symbols(&mut drawing, symbols, companion_dir, cancel)?;
+        let mut symbol_sources = SymbolSources::default();
+        let unresolved = resolve_symbols(
+            &mut drawing,
+            symbols,
+            companion_dir,
+            &mut symbol_sources,
+            cancel,
+        )?;
         drawing.scene.recompute_bbox();
         let bbox = drawing.scene.bbox;
         let bounds = if bbox.is_empty() {
@@ -95,7 +119,12 @@ impl Schematic {
             unresolved,
             limited: drawing.limited,
             source_excerpt: super::bounded_source_excerpt(&text),
+            symbol_sources,
         })
+    }
+
+    pub fn into_symbol_sources(self) -> SymbolSources {
+        self.symbol_sources
     }
 
     pub fn summary_line(&self) -> String {
@@ -255,6 +284,7 @@ fn resolve_symbols(
     drawing: &mut Drawing,
     symbols: Vec<Option<Placement<'_>>>,
     companion_dir: Option<&Path>,
+    sources: &mut SymbolSources,
     cancel: &AtomicBool,
 ) -> Result<Vec<String>, String> {
     let mut definitions = BTreeMap::new();
@@ -265,8 +295,8 @@ fn resolve_symbols(
         }
         if !definitions.contains_key(&placement.name) && definitions.len() < MAX_DEFINITIONS {
             let definition = companion_dir.and_then(|dir| {
-                read_symbol(dir, &placement.name, cancel)
-                    .or_else(|| read_symbol(&dir.join("lib/sym"), &placement.name, cancel))
+                read_symbol(dir, &placement.name, sources, cancel)
+                    .or_else(|| read_symbol(&dir.join("lib/sym"), &placement.name, sources, cancel))
             });
             definitions.insert(placement.name.clone(), definition);
         }
@@ -649,7 +679,18 @@ fn transform([x, y]: Point, [tx, ty]: Point, orientation: &str) -> Point {
     [tx + if mirror == "M" { -x } else { x }, ty + y]
 }
 
-fn read_symbol(dir: &Path, name: &str, cancel: &AtomicBool) -> Option<Definition> {
+fn symbol_source(path: &Path) -> Option<FileSource> {
+    FileSource::capture(path)
+        .ok()
+        .filter(|source| source.path() == path)
+}
+
+fn read_symbol(
+    dir: &Path,
+    name: &str,
+    sources: &mut SymbolSources,
+    cancel: &AtomicBool,
+) -> Option<Definition> {
     check_cancelled(cancel, "LTspice symbol read cancelled").ok()?;
     let name = name.replace('\\', "/");
     let relative = Path::new(&name);
@@ -663,12 +704,18 @@ fn read_symbol(dir: &Path, name: &str, cancel: &AtomicBool) -> Option<Definition
     }
     let mut path = PathBuf::from(dir).join(relative);
     path.as_mut_os_string().push(".asy");
+    let observed = symbol_source(&path);
+    sources.0.push((path.clone(), observed.clone()));
+    let observed = observed?;
     let mut file = file_source::open_regular_file(&path, false).ok()?;
-    // Check the held object's resolved path before reading any symbol bytes.
-    if file_source::FileSource::capture_file(&file).ok()?.path() != path {
+    // Check the held object's resolved path and revision before reading any symbol bytes.
+    if FileSource::capture_file(&file).ok()? != observed {
         return None;
     }
     let (bytes, source) = file_source::read_held_snapshot(&mut file, MAX_SYMBOL_BYTES).ok()?;
+    if source != observed {
+        return None;
+    }
     source.check().ok()?;
     parse_symbol(&decode_ltspice_drawing(&bytes))
 }

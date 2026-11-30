@@ -3,6 +3,7 @@ mod engineering;
 use little_clip_core::{
     ClipItem, ClipPayload, ImageThumbnail,
     brushes::BrushLibrary,
+    eda::{self, Document as EdaDocument, ltspice::SymbolSources},
     file_format::Format,
     file_inventory::Identity,
     file_source::FileSource,
@@ -25,6 +26,7 @@ pub(crate) struct Page {
     pub width: u32,
     pub height: u32,
     pub thumbnail: ImageThumbnail,
+    symbol_sources: SymbolSources,
 }
 
 pub(crate) struct Iq {
@@ -58,6 +60,16 @@ pub(crate) enum Preview {
         contents: String,
         extension: Option<String>,
     },
+}
+
+impl Preview {
+    fn companion_sources_current(&self) -> bool {
+        match self {
+            Self::Page(page) => page.symbol_sources.is_current(),
+            Self::Iq(iq) => iq.peer.as_ref().is_none_or(|peer| peer.check().is_ok()),
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -161,13 +173,10 @@ impl crate::ScreenRenderer {
                     && entry.extension.as_deref() == extension
             }) {
                 let entry = cache.files.remove(index).expect("cache entry exists");
-                let peer_changed = matches!(
-                    entry.preview.as_deref(),
-                    Some(Preview::Iq(iq)) if iq.peer.as_ref().is_some_and(|peer| peer.check().is_err())
-                );
-                if !peer_changed
-                    && (entry.preview.is_some() || entry.prepared.elapsed() < RETRY_AFTER)
-                {
+                if entry.preview.as_deref().map_or_else(
+                    || entry.prepared.elapsed() < RETRY_AFTER,
+                    Preview::companion_sources_current,
+                ) {
                     let preview = entry.preview.clone();
                     cache.files.push_back(entry);
                     return preview;
@@ -175,7 +184,11 @@ impl crate::ScreenRenderer {
             }
         }
         let preview = self.load_path_preview(path, kind, extension).map(Arc::new);
-        if FileSource::capture(path).ok().as_ref() != Some(&source) {
+        if FileSource::capture(path).ok().as_ref() != Some(&source)
+            || preview
+                .as_deref()
+                .is_some_and(|preview| !preview.companion_sources_current())
+        {
             return None;
         }
         let mut cache = self
@@ -357,6 +370,7 @@ fn load(path: &Path, kind: Kind, extension: Option<&str>) -> Option<Preview> {
                 width: 0,
                 height: 0,
                 thumbnail,
+                symbol_sources: SymbolSources::default(),
             }))
         }
         Kind::Eda => load_eda_page(path),
@@ -405,11 +419,17 @@ fn load(path: &Path, kind: Kind, extension: Option<&str>) -> Option<Preview> {
 
 fn load_eda_page(path: &Path) -> Option<Preview> {
     let cancelled = AtomicBool::new(false);
-    let thumbnail = little_clip_core::eda::render_thumbnail(path, [320, 220], &cancelled).ok()?;
+    let document = eda::read_document(path, &cancelled).ok()?;
+    let thumbnail = document.render_thumbnail([320, 220], &cancelled).ok()?;
+    let symbol_sources = match document {
+        EdaDocument::LtspiceSchematic(schematic) => schematic.into_symbol_sources(),
+        _ => SymbolSources::default(),
+    };
     Some(Preview::Page(Page {
         width: 0,
         height: 0,
         thumbnail,
+        symbol_sources,
     }))
 }
 
@@ -440,6 +460,7 @@ fn load_page(path: &Path, office: bool) -> Option<Page> {
         width,
         height,
         thumbnail,
+        symbol_sources: SymbolSources::default(),
     })
 }
 
