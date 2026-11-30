@@ -326,7 +326,8 @@ impl Worker {
             Ok(true) => {}
             Err(error) => {
                 self.cancel_reads(Some(id));
-                self.monitor.failed(id);
+                // A refused watch does not invalidate a completed inventory.
+                // Monitor handles actual coverage gaps independently.
                 self.snapshot.lock().unwrap().error = Some(format!(
                     "Change monitoring incomplete: {error}; periodic reconciliation remains enabled"
                 ));

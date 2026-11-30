@@ -55,6 +55,31 @@ impl Default for Readers {
 }
 impl Readers {
     #[cfg(test)]
+    pub(super) fn refused_watch(
+        &mut self,
+        id: i64,
+        generation: i64,
+        source: reader::SourceRoot,
+        handle: Arc<File>,
+    ) {
+        let path = source.path.clone();
+        self.completed(
+            id,
+            generation,
+            &path,
+            Request::Watch {
+                root: source,
+                path: path.clone(),
+                fd: handle.as_raw_fd(),
+            },
+            Reply::Watch(reader::WatchRegistration::Unavailable(
+                "Watch refused".into(),
+            )),
+        );
+        self.pending.get_mut(&id).unwrap().watch = Some(handle);
+    }
+
+    #[cfg(test)]
     pub(super) fn completed(
         &mut self,
         root: i64,

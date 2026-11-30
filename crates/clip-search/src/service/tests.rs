@@ -488,6 +488,37 @@ fn inventory_application_yields_without_completing_or_retiring_partial_coverage(
 }
 
 #[test]
+fn refused_watch_keeps_successful_inventory_on_the_periodic_cadence() {
+    let fixture = TestFixture::new();
+    let root = SourceRoot::from_root(&fixture.root);
+    let id = fixture.store.roots().unwrap()[0].id;
+    let mut worker = test_worker(&root.path, Some(fixture.store));
+    worker.monitor.started(id, root.clone());
+    let inotify = worker.monitor.prepare_watch(0).unwrap();
+    worker.readers.refused_watch(id, 1, root.clone(), inotify);
+    assert!(
+        worker
+            .read_inventory(&root, id, 1, &root.path)
+            .unwrap()
+            .is_none()
+    );
+    worker.monitor.succeeded(id);
+    let now = Instant::now();
+    assert!(
+        worker
+            .monitor
+            .due(&HashSet::new(), now + Duration::from_secs(60))
+            .is_empty()
+    );
+    let backstop = worker
+        .monitor
+        .due(&HashSet::new(), now + Duration::from_secs(301));
+    assert_eq!(backstop.len(), 1);
+    assert!(backstop[0].directories.is_none());
+    worker.cancel_reads(Some(id));
+}
+
+#[test]
 fn delta_inventory_visits_new_children_and_checks_absence_only_for_missing_children() {
     let (mut fixture, mut worker, mut inventory) = inventory_fixture(0);
     let existing = inventory.path.join("existing");
