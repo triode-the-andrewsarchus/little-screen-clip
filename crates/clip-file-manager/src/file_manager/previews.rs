@@ -22,6 +22,21 @@ pub(super) fn strip_slots(count: usize, capacity: usize) -> Vec<Option<usize>> {
 }
 type EntryRevision = (u64, Option<u64>, Option<u64>);
 
+pub(super) fn with_listing_revision(
+    path: &std::path::Path,
+    revision: u64,
+    icon: crate::icons::Icon,
+    load: impl FnOnce() -> super::media::PreviewData,
+) -> super::media::PreviewData {
+    let check = || super::filesystem::check_revision(path, revision);
+    check()
+        .and_then(|()| {
+            let preview = load();
+            check().map(|()| preview)
+        })
+        .unwrap_or_else(|error| super::media::PreviewData::new(String::new(), error, icon))
+}
+
 fn entry_revision(entry: &Entry) -> EntryRevision {
     (
         entry.revision,
@@ -396,6 +411,8 @@ impl EntryPreviews {
                 })
                 .checked(&entry.path, &self.context),
             );
+        } else {
+            self.cache.request_spice_artwork(id, entry, &self.context);
         }
         self.cache.get(id)
     }
@@ -470,6 +487,9 @@ impl EntryPreviews {
             None
         } else if entry.document_format() == Some(super::document_format::Format::Embroidery) {
             super::embroidery::show_strip(ui, row, entry, columns, self.listing(entry), colors);
+            None
+        } else if entry.is_eda() {
+            super::eda::show_list(ui, row, entry, Some(columns), self.listing(entry), colors);
             None
         } else if entry.is_toolpath() {
             super::gcode::show_list(ui, row, entry, columns, self.listing(entry), colors)
@@ -637,11 +657,18 @@ impl EntryPreviews {
         } else if entry.is_blend() {
             super::blend_preview::show(ui, row, entry, columns, self.cache.get(id), colors);
         } else if entry.is_brush() {
-            self.brushes
-                .show(ui, row, entry, columns, id, self.cache.get(id), colors);
+            let ready = self.cache.get(id);
+            if ready.is_some_and(|r| r.data.eda.is_some()) {
+                super::eda::show_list(ui, row, entry, columns, ready, colors);
+            } else {
+                self.brushes
+                    .show(ui, row, entry, columns, id, ready, colors);
+            }
         } else if entry.is_material() {
             self.materials
                 .show(ui, row, entry, columns, id, self.cache.get(id), colors);
+        } else if self.cache.get(id).is_some_and(|r| r.data.eda.is_some()) {
+            super::eda::show_list(ui, row, entry, columns, self.cache.get(id), colors);
         } else {
             super::image_strip::show(
                 ui,
@@ -1381,6 +1408,72 @@ mod tests {
         );
         previews.retain(&BTreeSet::new());
         assert!(previews.cached(&revised).is_none());
+    }
+
+    #[test]
+    fn spice_strip_keeps_counts_while_its_circuit_artwork_loads() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("divider.sp");
+        std::fs::write(
+            &path,
+            "Divider\nV1 vin 0 5\nR1 vin out 1k\nC1 out 0 1u\n.end\n",
+        )
+        .unwrap();
+        let entry = single_entry(root.path());
+        let ctx = egui::Context::default();
+        let mut previews = EntryPreviews::default();
+        let ready = await_listing(&mut previews, &ctx, &entry);
+        assert!(ready.data.detail.contains("3 nodes"));
+        assert!(ready.texture.is_none());
+        wait_for_preview(|| {
+            previews.poll(&ctx);
+            previews
+                .listing(&entry)
+                .is_some_and(|ready| ready.texture.is_some())
+        });
+        let ready = previews.cached(&entry).unwrap();
+        let image = ready.data.image.as_ref().unwrap();
+        assert!(
+            image
+                .premultiplied_rgba
+                .chunks_exact(4)
+                .any(|pixel| pixel[1] > 100 && pixel[1] > pixel[2])
+        );
+        assert!(ready.data.spice_layout.is_none());
+        let texture = ready.texture.as_ref().unwrap().id();
+        let row = paint_document_row(&ctx, &mut previews, &entry, None);
+        assert!(row.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == texture)
+        }));
+        previews.retain(&BTreeSet::new());
+        assert!(previews.cached(&entry).is_none());
+    }
+
+    #[test]
+    fn positively_identified_ltspice_drawing_uses_the_eda_strip() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            folder.path().join("circuit.asc"),
+            "Version 4\nSHEET 1 880 680\nWIRE 0 0 120 0\nWIRE 120 0 120 60\n",
+        )
+        .unwrap();
+        let entry = single_entry(folder.path());
+        assert!(entry.is_eda());
+        assert!(entry.has_content_strip());
+        let ctx = egui::Context::default();
+        let mut previews = EntryPreviews::default();
+        let texture = await_listing(&mut previews, &ctx, &entry)
+            .texture
+            .as_ref()
+            .unwrap()
+            .id();
+        let frame = paint_document_row(&ctx, &mut previews, &entry, None);
+        assert!(frame.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == texture)
+        }));
+        assert!(frame.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("2 wires"))
+        }));
     }
 
     #[test]

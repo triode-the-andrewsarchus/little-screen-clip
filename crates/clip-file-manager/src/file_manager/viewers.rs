@@ -43,6 +43,7 @@ enum Loaded {
     Minecraft(Box<super::minecraft::Viewer>),
     Toolpath(super::gcode::Viewer),
     Embroidery(Box<super::embroidery::Viewer>),
+    Eda(Box<super::eda::Viewer>),
     VcvPatch(Box<super::vcv_strip::Viewer>),
     Multisample(Box<super::multisample::Viewer>),
     Image(DecodedImageData, FileSource),
@@ -86,6 +87,7 @@ enum ViewerSession {
     Minecraft(Box<super::minecraft::Viewer>),
     Toolpath(super::gcode::Viewer),
     Embroidery(Box<super::embroidery::Viewer>),
+    Eda(Box<super::eda::Viewer>),
     VcvPatch(Box<super::vcv_strip::Viewer>),
     Multisample(super::multisample::Viewer),
     Image(Box<ImagePreviewState>),
@@ -109,6 +111,7 @@ enum ViewerSession {
     Video(video::Video),
 }
 struct Loading {
+    related: bool,
     response_deadline: Option<std::time::Instant>,
     ticket: JobTicket,
     path: PathBuf,
@@ -233,11 +236,8 @@ impl Viewers {
     }
 
     pub fn open_poi_folder(&mut self, path: PathBuf) {
-        if self.active() {
-            return;
-        }
-        self.start_loading(path.clone(), false, move |cancelled| {
-            super::geography::Viewer::load_poi_folder(&path, cancelled)
+        self.open_job(path, false, |source, cancelled| {
+            super::geography::Viewer::load_poi_folder(source, cancelled)
                 .map(|viewer| (Loaded::Geography(Box::new(viewer)), None))
         });
     }
@@ -257,15 +257,24 @@ impl Viewers {
         system: bool,
         position: Option<super::DocumentPosition>,
     ) {
+        use little_clip_core::eda::CompanionScope;
         let config = self.config.clone();
         let guard = self.source_guard.clone();
+        let scope = if guard.is_none()
+            && self.archive_location.is_none()
+            && self.archive_export_directory.is_none()
+        {
+            CompanionScope::Local
+        } else {
+            CompanionScope::SourceOnly
+        };
         self.open_job(path, system, move |source, cancel| {
             super::search::SourceGuard::read_checked(guard.as_ref(), cancel, || {
                 if system {
                     super::system::collect(source, cancel)
                         .map(|document| (Loaded::System(Box::new(document)), None))
                 } else {
-                    load_file_session(source, &config, position, cancel)
+                    load_file_session(source, &config, position, scope, cancel)
                 }
             })
         });
@@ -313,22 +322,24 @@ impl Viewers {
         if self.active() {
             return;
         }
-        self.video_start_seconds = 0.0;
-        self.document_start = None;
-        let source = path.clone();
-        self.start_loading(path, system, move |worker| load(&source, worker));
+        self.start_job(path, system, false, load);
     }
 
-    fn start_loading(
+    fn start_job(
         &mut self,
         path: PathBuf,
         system: bool,
+        related: bool,
         load: impl FnOnce(
+            &Path,
             &std::sync::atomic::AtomicBool,
         ) -> Result<(Loaded, Option<FileSource>), String>
         + Send
         + 'static,
     ) {
+        self.video_start_seconds = 0.0;
+        self.document_start = None;
+        let source = path.clone();
         let executor = if system {
             super::system::jobs()
         } else {
@@ -336,8 +347,10 @@ impl Viewers {
         };
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker = cancelled.clone();
-        let (ticket, receiver) = executor.submit(Duration::from_secs(120), move || load(&worker));
+        let (ticket, receiver) =
+            executor.submit(Duration::from_secs(120), move || load(&source, &worker));
         self.loading = Some(Loading {
+            related,
             response_deadline: system
                 .then(|| std::time::Instant::now() + super::system::RESPONSE_DEADLINE),
             cancelled,
@@ -345,6 +358,29 @@ impl Viewers {
             path,
             receiver,
         });
+    }
+
+    fn open_requested_companion_link(&mut self) {
+        if self.loading.is_some() || self.source_guard.is_some() || self.archive_location.is_some()
+        {
+            return;
+        }
+        let Some(ViewerSession::Eda(viewer)) = &mut self.session else {
+            return;
+        };
+        let Some((origin, link)) = viewer.take_companion_link() else {
+            return;
+        };
+        self.error = None;
+        self.start_job(
+            link.source.path().to_path_buf(),
+            false,
+            true,
+            move |_, cancel| {
+                super::eda::Viewer::follow_companion_link(origin, link, cancel)
+                    .map(|(viewer, source)| (Loaded::Eda(Box::new(viewer)), Some(source)))
+            },
+        );
     }
     pub fn open_video_at(&mut self, path: PathBuf, seconds: f64) {
         if self.active() {
@@ -372,7 +408,14 @@ impl Viewers {
             ctx.request_repaint_after(Duration::from_millis(40));
             return;
         };
-        let path = self.loading.take().unwrap().path.clone();
+        let loading = self.loading.take().unwrap();
+        if loading.related
+            && let Err(error) = result
+        {
+            self.error = Some(error);
+            return;
+        }
+        let path = loading.path.clone();
         self.path = Some(path.clone());
         let result = result.map(|(loaded, source)| {
             self.source = source;
@@ -416,6 +459,13 @@ impl Viewers {
                         }
                         _ => {}
                     }
+                }
+                if let ViewerSession::Eda(viewer) = &mut opened {
+                    let ordinary = self.source_guard.is_none()
+                        && self.archive_location.is_none()
+                        && self.archive_export_directory.is_none();
+                    viewer.enable_companion_links(ordinary);
+                    viewer.enable_simulation(ordinary);
                 }
                 self.session = Some(opened);
             }
@@ -531,6 +581,7 @@ impl Viewers {
 
     pub(super) fn tick(&mut self, ctx: &Context) {
         self.poll(ctx);
+        self.open_requested_companion_link();
         match self.session.as_mut() {
             Some(ViewerSession::Comparison(state)) => state.tick(ctx),
             Some(ViewerSession::Archive(state)) => state.tick(ctx),
@@ -567,6 +618,7 @@ impl Viewers {
                 | ViewerSession::RadioProgramming(_)
                 | ViewerSession::Flowgraph(_)
                 | ViewerSession::IqCapture(_)
+                | ViewerSession::Eda(_)
                 | ViewerSession::Sheet(_),
             )
             | None => {}
@@ -921,6 +973,7 @@ fn load_file_session(
     source: &Path,
     config: &AppConfig,
     position: Option<super::DocumentPosition>,
+    scope: little_clip_core::eda::CompanionScope,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<(Loaded, Option<FileSource>), String> {
     use super::DocumentPosition::{self, IqSamples, RawIq, VideoAudioRange, VideoAudioTrack};
@@ -945,7 +998,7 @@ fn load_file_session(
         Some(RawIq { .. }) => super::iq_view::Viewer::load_raw(source, cancelled)
             .map(Box::new)
             .map(Loaded::IqCapture)?,
-        _ => load(source, config, cancelled)?,
+        _ => load_scoped(source, config, scope, cancelled)?,
     };
     let identity = if matches!(&loaded, Loaded::System(_) | Loaded::Minecraft(_)) {
         None
@@ -980,9 +1033,24 @@ fn check_navigation_revision(
     Ok(())
 }
 
+#[cfg(test)]
 fn load(
     path: &Path,
     config: &AppConfig,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Loaded, String> {
+    load_scoped(
+        path,
+        config,
+        little_clip_core::eda::CompanionScope::Local,
+        cancelled,
+    )
+}
+
+fn load_scoped(
+    path: &Path,
+    config: &AppConfig,
+    scope: little_clip_core::eda::CompanionScope,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Loaded, String> {
     if little_clip_core::kernel_interface::classify(path)
@@ -1004,7 +1072,7 @@ fn load(
     if !metadata.is_file() {
         return Err("Only regular files can be inspected".into());
     }
-    if let Some(preview) = identify_special_file(path, cancelled)? {
+    if let Some(preview) = identify_special_file(path, scope, cancelled)? {
         return Ok(preview);
     }
     let kind = little_clip_core::file_format::recognize_engineering(path, cancelled)
@@ -1067,6 +1135,9 @@ fn load(
         Kind::Document(Format::IqCapture) => super::iq_view::Viewer::load(path, cancelled)
             .map(Box::new)
             .map(Loaded::IqCapture),
+        Kind::Document(Format::Eda) => super::eda::Viewer::load_scoped(path, scope, cancelled)
+            .map(Box::new)
+            .map(Loaded::Eda),
         Kind::Document(Format::Toolpath) => super::gcode::Viewer::load(path).map(Loaded::Toolpath),
         Kind::Document(Format::VcvPatch) => super::vcv_strip::Viewer::load(path, cancelled)
             .map(|viewer| Loaded::VcvPatch(Box::new(viewer))),
@@ -1132,6 +1203,7 @@ fn load(
 }
 fn identify_special_file(
     path: &Path,
+    scope: little_clip_core::eda::CompanionScope,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Option<Loaded>, String> {
     if let Some(document) = super::multisample::read_if_identified(path, cancelled) {
@@ -1150,6 +1222,15 @@ fn identify_special_file(
     {
         return super::geography::Viewer::from_trajectory(trajectory)
             .map(|viewer| Some(Loaded::Geography(Box::new(viewer))));
+    }
+    if super::eda::is_gerber_gbr_file(path)
+        || super::eda::is_spice_raw_file(path)
+        || little_clip_core::eda::ltspice::is_schematic_path(path)
+    {
+        return super::eda::Viewer::load_scoped(path, scope, cancelled)
+            .map(Box::new)
+            .map(Loaded::Eda)
+            .map(Some);
     }
     Ok(None)
 }
@@ -1212,6 +1293,7 @@ fn session(
             viewer.set_check(check);
             ViewerSession::IqCapture(viewer)
         }
+        Loaded::Eda(viewer) => ViewerSession::Eda(viewer),
         Loaded::Toolpath(viewer) => ViewerSession::Toolpath(viewer),
         Loaded::VcvPatch(viewer) => ViewerSession::VcvPatch(viewer),
         Loaded::Geography(viewer) => ViewerSession::Geography(*viewer),
@@ -1295,6 +1377,7 @@ fn render(
         ViewerSession::Book(state) => state.ui(ui, close, palette),
         ViewerSession::Multisample(state) => state.ui(ui, close, palette),
         ViewerSession::Embroidery(state) => state.ui(ui, close, palette),
+        ViewerSession::Eda(state) => state.ui(ui, close, palette),
         ViewerSession::Toolpath(state) => state.ui(ui, close, palette),
         ViewerSession::VcvPatch(state) => state.ui(ui, close, palette),
         ViewerSession::Geography(state) => state.ui(ui, close, palette),
@@ -1337,6 +1420,369 @@ mod tests {
         while viewers.loading.is_some() {
             viewers.poll(ctx);
             assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn files_compare_opens_kicad_sheet_changes() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let paths = ["before.kicad_sch", "after.kicad_sch"].map(|name| folder.path().join(name));
+        for (path, end_y) in paths.iter().zip([0, 3]) {
+            std::fs::write(path, format!(
+                "(kicad_sch (version 20231120) (generator eeschema) (wire (pts (xy 0 0) (xy 10 {end_y}))))"
+            )).unwrap();
+        }
+        let harness = files_comparison(paths, "Changed source objects");
+        assert!(harness.query_by_label("Changes only").is_some());
+    }
+
+    #[test]
+    fn files_compare_opens_fabrication_pairs_including_empty_eagle_paste() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let pairs = [
+            (
+                ["soldermask_bottom.gbr", "soldermask_top.gbr"],
+                ["Soldermask,Bot,1", "Soldermask,Top,1"],
+                false,
+            ),
+            (
+                ["solderpaste_bottom.gbr", "solderpaste_top.gbr"],
+                ["Paste,Bot", "Paste,Top"],
+                true,
+            ),
+            (
+                ["before-copper.gbr", "after-copper.gbr"],
+                ["Copper,L2,Bot,Mixed"; 2],
+                false,
+            ),
+        ];
+        for (names, roles, empty) in pairs {
+            let paths = names.map(|name| folder.path().join(name));
+            for (index, (path, role)) in paths.iter().zip(roles).enumerate() {
+                let artwork = if empty {
+                    String::new()
+                } else {
+                    format!("%ADD10R,2X2*%\nD10*\nX{}Y0D03*\n", index * 10000)
+                };
+                std::fs::write(path, format!(
+                    "G04 EAGLE Gerber X2 export*\nG04 #@! %TF.Part,Single*\nG04 #@! %TF.FileFunction,{role}*\nG04 #@! %TF.FilePolarity,Positive*\nG04 #@! %TF.GenerationSoftware,Autodesk,EAGLE,9.0.0*\nG04 #@! %TF.CreationDate,2019-08-08T19:20:38Z*\n%MOMM*%\n%FSLAX34Y34*%\n{artwork}M02*\n"
+                )).unwrap();
+            }
+            let label = if empty {
+                "Both layers are empty"
+            } else {
+                "Added 2.0000 mm²"
+            };
+            let harness = files_comparison(paths, label);
+            assert!(harness.query_by_label("Hold B").is_some());
+        }
+        let paths = ["before.xln", "after.drl"].map(|name| folder.path().join(name));
+        for path in &paths {
+            std::fs::write(path, "M48\nMETRIC,TZ\nT01C1\n%\nT01\nX1.0Y1.0\nM30\n").unwrap();
+        }
+        let harness = files_comparison(paths, "Added 0 mm²");
+        assert!(harness.query_by_label("Changes only").is_some());
+    }
+
+    #[test]
+    fn files_compare_opens_kicad_board_tracks() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let paths = ["before.kicad_pcb", "after.kicad_pcb"].map(|name| folder.path().join(name));
+        for (path, width) in paths.iter().zip([0.25, 0.30]) {
+            std::fs::write(
+                path,
+                format!(
+                    r#"(kicad_pcb (version 20240108)
+                (segment (start 0 0) (end 10 0) (width {width}) (layer "F.Cu") (net 0))
+                (segment (start 0 5) (end 10 5) (width 0.25) (layer "B.Cu") (net 0)))"#
+                ),
+            )
+            .unwrap();
+        }
+        let mut harness = files_comparison(paths, "Added 1 objects");
+        assert!(harness.query_by_label("Layers · A and B").is_some());
+        assert!(harness.query_by_label("B.Cu").is_some());
+        harness.get_by_label("F.Cu").click();
+        wait_for_files(&mut harness, "Added 0 objects");
+        harness.get_by_label("Show all").click();
+        wait_for_files(&mut harness, "Added 1 objects");
+    }
+
+    #[test]
+    fn files_compare_opens_spice_waveforms_and_selects_residual() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let paths = ["before.raw", "after.raw"].map(|name| folder.path().join(name));
+        for (path, middle) in paths.iter().zip([1, 2]) {
+            std::fs::write(path, format!(
+                "Title: Compare\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points: 3\nVariables:\n0 time time\n1 v(out) voltage\nValues:\n0 0 0\n1 1 {middle}\n2 3 0\n"
+            )).unwrap();
+        }
+        let mut harness = files_comparison(paths, "Overlay");
+        assert!(harness.query_by_label("Waveforms").is_some());
+        harness.get_by_label("B − A").click();
+        harness.run();
+        assert!(
+            harness
+                .query_by_label_contains("linear interpolation in the shared domain")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn files_compare_shows_changed_inner_gerber_job_rules() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let paths = ["before.gbrjob", "after.gbrjob"].map(|name| folder.path().join(name));
+        for (path, width) in paths.iter().zip([0.2, 0.3]) {
+            std::fs::write(path, format!(
+                r#"{{"DesignRules":[{{"Layers":"Outer","MinLineWidth":0.15}},{{"Layers":"Inner","MinLineWidth":{width}}}]}}"#
+            )).unwrap();
+        }
+        let harness = files_comparison(paths, "Rule · Inner · MinLineWidth");
+        assert!(
+            harness
+                .query_by_label("Rule · Outer · MinLineWidth")
+                .is_none()
+        );
+        assert!(harness.query_by_label("0.2").is_some());
+        assert!(harness.query_by_label("0.3").is_some());
+    }
+
+    #[test]
+    fn files_waveform_strip_opens_another_positively_identified_waveform() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let folder = tempfile::tempdir().unwrap();
+        let [before, after, camera] =
+            ["first.raw", "second.raw", "camera.raw"].map(|name| folder.path().join(name));
+        for (path, signal) in [(&before, "v(in)"), (&after, "v(out)")] {
+            std::fs::write(path, format!(
+                "Title: Strip\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points: 2\nVariables:\n0 time time\n1 {signal} voltage\nValues:\n0 0 0\n1 1 2\n"
+            )).unwrap();
+        }
+        std::fs::write(&camera, b"II\0\0").unwrap();
+        let mut viewers = Viewers::default();
+        viewers.open_collection(
+            before.clone(),
+            vec![before, after.clone(), camera],
+            Default::default(),
+        );
+        let mut harness = files_harness(viewers);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(card) = harness.query_by_label("second.raw")
+                && !card.accesskit_node().is_disabled()
+            {
+                card.click();
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            harness.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        wait_for_files(&mut harness, "v(out) [0.0000..2.0000]");
+        assert_eq!(harness.state().path.as_ref(), Some(&after));
+        assert!(harness.query_by_label("camera.raw").is_none());
+    }
+
+    #[test]
+    fn files_compare_opens_ltspice_schematics_with_source_units() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let paths = ["before.asc", "after.asc"].map(|name| folder.path().join(name));
+        for (path, angle) in paths.iter().zip(["R90", "M90"]) {
+            std::fs::write(path, format!(
+                "Version 4\nSHEET 1 880 680\nWIRE 0 0 60 0\nSYMBOL missing 60 0 {angle}\nSYMATTR InstName X1\n"
+            )).unwrap();
+        }
+        let harness = files_comparison(paths, "Changed source objects");
+        assert!(harness.query_by_label_contains("sheet units/px").is_some());
+        for side in ["A", "B"] {
+            assert!(
+                harness
+                    .query_by_label_contains(&format!("{side}: 1 missing or unreadable local .asy"))
+                    .is_some()
+            );
+        }
+        assert!(harness.query_by_label("Edge tolerance").is_none());
+    }
+
+    fn files_comparison(
+        paths: [PathBuf; 2],
+        ready_label: &str,
+    ) -> egui_kittest::Harness<'static, Viewers> {
+        let mut viewers = Viewers::default();
+        viewers.open_comparison(paths, std::collections::HashMap::new());
+        let mut harness = files_harness(viewers);
+        wait_for_files(&mut harness, ready_label);
+        harness
+    }
+
+    #[test]
+    fn files_plot_settings_open_the_verified_sibling_with_matched_traces() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let plt = folder.path().join("filter.plt");
+        let raw = folder.path().join("filter.raw");
+        std::fs::write(&plt, "[Transient Analysis]\n{\nNpanes: 1\n{\ntraces: 2 {1,0,\"V(out)\"} {2,0,\"V(missing)\"}\nLog: 0 0 0\n}\n}\n").unwrap();
+        std::fs::write(&raw, "Title: Filter\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 3\nNo. Points: 2\nVariables:\n0 time time\n1 v(in) voltage\n2 v(out) voltage\nValues:\n0 0 0 0\n1 1 2 1\n").unwrap();
+        let mut viewers = Viewers::default();
+        viewers.open(plt);
+        let mut harness = files_harness(viewers);
+        let link = "Waveform · filter.raw";
+        wait_for_files(&mut harness, link);
+        harness.get_by_label(link).click();
+        wait_for_files(
+            &mut harness,
+            "Matched 1 of 2 saved traces · View fitted to visible traces",
+        );
+        assert_eq!(harness.state().path.as_ref(), Some(&raw));
+    }
+
+    #[test]
+    fn external_library_deck_explains_before_running_and_links_the_card() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("external.cir");
+        std::fs::write(
+            &path,
+            "External circuit\n.lib \"model.lib\" tt\nV1 in 0 1\n.op\n.end\n",
+        )
+        .unwrap();
+        let mut viewers = Viewers::default();
+        viewers.open(path);
+        let mut harness = files_harness(viewers);
+        wait_for_files(&mut harness, "Run Simulation");
+        assert!(
+            harness
+                .get_by_label("Run Simulation")
+                .accesskit_node()
+                .is_disabled()
+        );
+        harness
+            .get_by_label_contains("Line 2 · External libraries")
+            .click();
+        harness.run();
+        assert!(harness.query_by_label("Simulation results").is_none());
+    }
+
+    #[test]
+    fn files_opens_generated_schematic_and_prefers_a_saved_drawing() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        for saved in [false, true] {
+            let deck = folder
+                .path()
+                .join(if saved { "saved.cir" } else { "generated.cir" });
+            std::fs::write(
+                &deck,
+                "Circuit\nV1 in 0 1\nR1 in out 1k\nC1 out 0 1u\n.op\n.end\n",
+            )
+            .unwrap();
+            if saved {
+                std::fs::write(deck.with_extension("asc"), "Version 4\nSHEET 1 400 200\nWIRE 0 0 150 0\nSYMBOL missing 150 0 R0\nSYMATTR InstName R1\n").unwrap();
+            }
+            let mut viewers = Viewers::default();
+            viewers.open(deck);
+            let mut harness = files_harness(viewers);
+            wait_for_files(&mut harness, "Circuit drawing");
+            let label = if saved {
+                "Saved drawing"
+            } else {
+                "Generated from netlist"
+            };
+            assert!(harness.query_by_label(label).is_some());
+            if saved {
+                assert!(harness.query_by_label("Missing local symbols").is_some());
+            } else {
+                harness.get_by_label("R1").click();
+                harness.run();
+                harness.get_by_label("Source line 3").click();
+                harness.run();
+                assert!(harness.query_by_label("Find next").is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn files_runs_simulation_only_after_explicit_action_and_opens_raw_results() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use little_clip_core::eda::spice::simulation::check_support;
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("trusted_rc.cir");
+        std::fs::write(
+            &path,
+            include_bytes!("../../../little-clip-core/tests/fixtures/eda/trusted_rc.cir"),
+        )
+        .unwrap();
+        let mut viewers = Viewers::default();
+        viewers.open(path);
+        let mut harness = files_harness(viewers);
+        wait_for_files(&mut harness, "Run Simulation");
+        assert!(harness.query_by_label("Simulation results").is_none());
+        let run = harness.get_by_label("Run Simulation");
+        if run.accesskit_node().is_disabled() {
+            assert!(check_support(&std::sync::atomic::AtomicBool::new(false)).is_err());
+            return;
+        }
+        run.click();
+        if let Err(reason) = check_support(&std::sync::atomic::AtomicBool::new(false)) {
+            wait_for_files(&mut harness, &reason);
+            assert!(harness.query_by_label("Simulation results").is_none());
+            return;
+        }
+        wait_for_files(&mut harness, "Simulation results");
+        assert!(harness.query_by_label("Analysis: Transient").is_some());
+        harness.get_by_label("Back to deck").click();
+        harness.run();
+        assert!(harness.query_by_label("View results").is_some());
+    }
+
+    fn files_harness(viewers: Viewers) -> egui_kittest::Harness<'static, Viewers> {
+        let palette =
+            crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
+        let mut copies = super::super::preview_copy::Copies::default();
+        egui_kittest::Harness::builder()
+            .allow_missing_glyphs()
+            .with_size(egui::vec2(880.0, 550.0))
+            .build_ui_state(
+                move |ui, viewers: &mut Viewers| {
+                    viewers.tick(ui.ctx());
+                    viewers.ui(ui, &palette, &mut copies);
+                },
+                viewers,
+            )
+    }
+
+    #[test]
+    fn archive_ltspice_viewer_leaves_adjacent_symbol_definitions_unresolved() {
+        use egui_kittest::kittest::Queryable;
+        let folder = tempfile::tempdir().unwrap();
+        let path = super::super::eda::ltspice_companion_fixture(folder.path());
+        let mut viewers = Viewers {
+            archive_location: Some((folder.path().into(), folder.path().join("source.zip"))),
+            ..Default::default()
+        };
+        viewers.open(path);
+        let mut harness = files_harness(viewers);
+        wait_for_files(&mut harness, "Unresolved local symbol definitions");
+        assert!(harness.query_by_label("local").is_some());
+    }
+
+    fn wait_for_files(harness: &mut egui_kittest::Harness<'_, Viewers>, ready_label: &str) {
+        use egui_kittest::kittest::Queryable;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while harness.query_by_label(ready_label).is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Files did not render {ready_label}"
+            );
+            harness.step();
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -1406,6 +1852,21 @@ mod tests {
             ("missing.VCV", Format::VcvPatch),
             ("missing.VCVSS", Format::VcvPatch),
             ("missing.OTF", Format::Font),
+            ("missing.GER", Format::Eda),
+            ("missing.DRL", Format::Eda),
+            ("missing.XLN", Format::Eda),
+            ("missing.POS", Format::Eda),
+            ("missing.PLT", Format::Eda),
+            ("missing.HPGL", Format::Eda),
+            ("missing.KICAD_PCB", Format::Eda),
+            ("missing.KICAD_SCH", Format::Eda),
+            ("missing.KICAD_PRO", Format::Eda),
+            ("missing.KICAD_MOD", Format::Eda),
+            ("missing.KICAD_SYM", Format::Eda),
+            ("missing.GBRJOB", Format::Eda),
+            ("missing.CIR", Format::Eda),
+            ("missing.SP", Format::Eda),
+            ("missing.SPICE", Format::Eda),
         ] {
             let path = Path::new(name);
             assert_eq!(Format::for_path(path), Some(format));
@@ -1427,6 +1888,71 @@ mod tests {
         assert!(matches!(
             load(&path, &AppConfig::default(), &cancelled).unwrap(),
             Loaded::Text(_)
+        ));
+    }
+
+    #[test]
+    fn ltspice_asc_viewer_requires_a_schematic_header() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("sample.asc");
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        std::fs::write(
+            &path,
+            "Version 4
+SHEET 1 880 680
+WIRE 0 0 32 32
+",
+        )
+        .unwrap();
+        assert!(matches!(
+            load(&path, &AppConfig::default(), &cancel).unwrap(),
+            Loaded::Eda(_)
+        ));
+        std::fs::write(
+            &path,
+            "-----BEGIN PGP SIGNATURE-----
+Version: GnuPG
+",
+        )
+        .unwrap();
+        assert!(!matches!(
+            load(&path, &AppConfig::default(), &cancel),
+            Ok(Loaded::Eda(_))
+        ));
+        std::fs::write(
+            &path,
+            "date Fri Sep 15 12:50:18.871 2023
+base hex timestamps absolute
+internal events logged
+ 0.001000 1 123 Rx d 2 01 02
+",
+        )
+        .unwrap();
+        assert!(matches!(
+            load(&path, &AppConfig::default(), &cancel).unwrap(),
+            Loaded::CanCapture(_)
+        ));
+    }
+
+    #[test]
+    fn spice_raw_opens_in_eda_viewer_while_camera_raw_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let spice_raw = dir.path().join("wave.raw");
+        std::fs::write(
+            &spice_raw,
+            "Title: Demo\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points: 2\nVariables:\n\t0\ttime\ttime\n\t1\tV(out)\tvoltage\nValues:\n 0\t0.0\n\t0.0\n 1\t1.0\n\t5.0\n",
+        )
+        .unwrap();
+        let camera_raw = dir.path().join("photo.raw");
+        std::fs::write(&camera_raw, b"II*\0\x08\0\0\0fake tiff").unwrap();
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        assert!(matches!(
+            load(&spice_raw, &AppConfig::default(), &cancelled).unwrap(),
+            Loaded::Eda(_)
+        ));
+        assert!(!matches!(
+            load(&camera_raw, &AppConfig::default(), &cancelled),
+            Ok(Loaded::Eda(_))
         ));
     }
 

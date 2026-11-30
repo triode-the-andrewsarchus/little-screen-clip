@@ -3,6 +3,7 @@
 use super::super::content::Payload;
 use super::super::display_path;
 use crate::icons::Icon;
+use little_clip_core::eda::CompanionScope;
 use little_clip_core::ipc::{IpcRequest, IpcResponse};
 use little_clip_core::{
     BackgroundJobs, ClipItem, ClipPayload, ImageThumbnail, JobError, JobTicket, SlotId,
@@ -64,6 +65,13 @@ pub(in crate::file_manager) enum Source {
     Toolpath(PathBuf),
     Engineering(super::super::document_format::Format, PathBuf),
     Embroidery(PathBuf),
+    Eda(PathBuf, u64),
+    SpiceArtwork {
+        path: PathBuf,
+        revision: u64,
+        document: Arc<little_clip_core::eda::spice::SpiceNetlistDocument>,
+    },
+    SpiceWaveform(PathBuf),
     VcvPatch(PathBuf),
     VcvRaster(super::super::vcv_strip::RasterRequest),
     Multisample(PathBuf),
@@ -170,6 +178,7 @@ impl Source {
             Format::VcvPatch => Source::VcvPatch(path),
             Format::Multisample => Source::Multisample(path),
             Format::Subtitle => Source::Subtitle(path),
+            Format::Eda => Source::Eda(path, revision),
             format => Source::Engineering(format, path),
         }
     }
@@ -184,6 +193,14 @@ impl Source {
             }
             Self::VcvPatch(_) | Self::VcvRaster(_) => {
                 (&super::super::vcv_strip::PREVIEW_JOBS, 2, 20)
+            }
+            Self::SpiceArtwork { document, .. } => {
+                use super::super::eda::{LARGE_SPICE_JOBS, SPICE_LAYOUT_SECONDS};
+                if document.expensive_schematic(document.initial_schematic_scope()) {
+                    (&LARGE_SPICE_JOBS, 1, SPICE_LAYOUT_SECONDS)
+                } else {
+                    (text_preview_jobs(), 4, SPICE_LAYOUT_SECONDS)
+                }
             }
             Self::Gallery { .. }
             | Self::Handwritten(_)
@@ -206,6 +223,8 @@ impl Source {
             | Self::Toolpath(_)
             | Self::Engineering(..)
             | Self::Embroidery(_)
+            | Self::Eda(..)
+            | Self::SpiceWaveform(..)
             | Self::Multisample(_)
             | Self::Mail(_)
             | Self::FontRaster { .. }
@@ -218,14 +237,32 @@ impl Source {
             _ => (BackgroundJobs::global(), 1, 15),
         }
     }
+
+    fn response_timeout(&self, execution_seconds: u64) -> Option<Duration> {
+        match self {
+            Self::System(_) => Some(super::super::system::RESPONSE_DEADLINE),
+            Self::SpiceArtwork { .. } => Some(Duration::from_secs(execution_seconds)),
+            Self::Checked { source, .. } if !matches!(source.as_ref(), Self::System(_)) => {
+                source.response_timeout(execution_seconds)
+            }
+            _ => None,
+        }
+    }
+
     fn load(self, token: &AtomicBool) -> Data {
+        self.load_scoped(CompanionScope::Local, token)
+    }
+
+    fn load_scoped(self, scope: CompanionScope, token: &AtomicBool) -> Data {
         match self {
             Self::Checked {
                 source,
                 path,
                 context,
             } => context
-                .read(&path, token, || Ok(source.load(token)))
+                .read(&path, token, || {
+                    Ok(source.load_scoped(CompanionScope::SourceOnly, token))
+                })
                 .unwrap_or_else(|error| {
                     Data::new("Preview unavailable".into(), error, Icon::Alert)
                 }),
@@ -249,7 +286,7 @@ impl Source {
                 };
                 data
             }
-            Source::Payload(payload) => payload_preview(&payload),
+            Source::Payload(payload) => payload_preview(&payload, scope),
             Source::ArchiveMember(request) => {
                 super::super::container_preview::archive::preview(&request, token)
             }
@@ -330,6 +367,15 @@ impl Source {
             Source::Multisample(path) => super::super::multisample::load(&path, token),
             Source::Toolpath(path) => super::super::gcode::load(&path, token),
             Source::Embroidery(path) => super::super::embroidery::load_strip(&path, token),
+            Source::Eda(path, revision) => {
+                super::super::eda::load_listing_scoped(&path, revision, scope, token)
+            }
+            Source::SpiceArtwork {
+                path,
+                revision,
+                document,
+            } => super::super::eda::load_spice_artwork(&path, revision, &document, token),
+            Source::SpiceWaveform(path) => super::super::eda::load_scoped(&path, scope, token),
             Source::VcvPatch(path) => super::super::vcv_strip::load(&path, token),
             Source::VcvRaster(request) => request.load(token),
             Source::Minecraft(path, revision) => {
@@ -596,6 +642,27 @@ impl Previews {
     pub fn refresh(&mut self, id: uuid::Uuid, source: Source) -> bool {
         self.start(id, source, true)
     }
+
+    pub fn request_spice_artwork(
+        &mut self,
+        id: uuid::Uuid,
+        entry: &super::super::filesystem::Entry,
+        context: &super::super::search::PreviewContext,
+    ) {
+        if !self.pending.contains_key(&id)
+            && let Some(document) = self
+                .ready
+                .get(&id)
+                .and_then(|r| r.data.spice_layout.clone())
+        {
+            let source = Source::SpiceArtwork {
+                path: entry.path.clone(),
+                revision: entry.revision,
+                document,
+            };
+            self.refresh(id, source.checked(&entry.path, context));
+        }
+    }
     fn start(&mut self, id: uuid::Uuid, source: Source, refresh: bool) -> bool {
         let (executor, limit, deadline) = source.execution();
         if self.pending.contains_key(&id)
@@ -611,8 +678,9 @@ impl Previews {
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         let token = cancelled.clone();
-        let response_deadline = matches!(&source, Source::System(_))
-            .then(|| std::time::Instant::now() + super::super::system::RESPONSE_DEADLINE);
+        let response_deadline = source
+            .response_timeout(deadline)
+            .map(|timeout| std::time::Instant::now() + timeout);
         let (ticket, receiver) =
             executor.submit(Duration::from_secs(deadline), move || source.load(&token));
         self.pending.insert(
@@ -655,6 +723,12 @@ impl Previews {
     }
 
     fn complete(&mut self, ctx: &egui::Context, id: uuid::Uuid, result: Result<Data, JobError>) {
+        if let Err(error) = &result
+            && self.keep_spice_summary(id, error)
+        {
+            ctx.request_repaint();
+            return;
+        }
         let mut data = result.unwrap_or_else(|error| {
             let mut data = Data::new(
                 "Preview unavailable".into(),
@@ -736,11 +810,27 @@ impl Previews {
         );
         ctx.request_repaint();
     }
+
+    fn keep_spice_summary(&mut self, id: uuid::Uuid, error: &JobError) -> bool {
+        let Some(ready) = self.ready.get_mut(&id) else {
+            return false;
+        };
+        if ready.data.spice_layout.take().is_none() {
+            return false;
+        }
+        let label = if matches!(error, JobError::TimedOut) {
+            "Schematic timed out"
+        } else {
+            "Schematic unavailable"
+        };
+        super::super::eda::spice_artwork_notice(&mut ready.data, label, &error.to_string());
+        true
+    }
 }
 
-fn upload_texture(
+pub(in crate::file_manager) fn upload_texture(
     ctx: &egui::Context,
-    name: String,
+    name: impl Into<String>,
     image: &ImageThumbnail,
     options: egui::TextureOptions,
 ) -> egui::TextureHandle {
@@ -899,9 +989,9 @@ fn valid_thumbnail(image: &ImageThumbnail) -> bool {
         && image.premultiplied_rgba.len() == image.width as usize * image.height as usize * 4
 }
 
-fn payload_preview(payload: &Payload) -> Data {
+fn payload_preview(payload: &Payload, scope: CompanionScope) -> Data {
     match payload {
-        Payload::Files { paths, .. } => file_preview(paths),
+        Payload::Files { paths, .. } => file_preview_scoped(paths, scope),
         Payload::Content(content) if content.mime.starts_with("image/") => {
             let mut data = Data::new(content.default_name(), content.mime.clone(), Icon::Image);
             data.image = thumbnail(&content.bytes, Some(&content.mime));
@@ -937,6 +1027,10 @@ fn text_preview(bytes: &[u8], kind: &str) -> Data {
 }
 
 fn file_preview(paths: &[PathBuf]) -> Data {
+    file_preview_scoped(paths, CompanionScope::Local)
+}
+
+fn file_preview_scoped(paths: &[PathBuf], scope: CompanionScope) -> Data {
     let Some(path) = paths.first() else {
         return Data::new("Empty group".into(), String::new(), Icon::Folder);
     };
@@ -974,12 +1068,12 @@ fn file_preview(paths: &[PathBuf]) -> Data {
                 .join("\n");
         }
     } else if metadata.is_file() {
-        preview_regular_file(path, &mut data);
+        preview_regular_file(path, scope, &mut data);
     }
     data
 }
 
-fn preview_regular_file(path: &Path, data: &mut Data) {
+fn preview_regular_file(path: &Path, scope: CompanionScope, data: &mut Data) {
     if little_clip_core::kernel_interface::require_content(path).is_err() {
         data.detail = "Kernel interface reference; contents not captured".into();
         return;
@@ -987,7 +1081,16 @@ fn preview_regular_file(path: &Path, data: &mut Data) {
     data.icon = Icon::Text;
     if little_clip_core::brushes::is_brush_file(path) {
         let loaded = super::super::brush_strip::load(path, &AtomicBool::new(false));
-        data.icon = Icon::Brush;
+        data.icon = loaded.icon;
+        data.detail = loaded.detail;
+        data.image = loaded.image;
+    } else if super::super::document_format::Format::for_path(path)
+        == Some(super::super::document_format::Format::Eda)
+        || super::super::eda::is_spice_raw_file(path)
+        || little_clip_core::eda::ltspice::is_schematic_path(path)
+    {
+        let loaded = super::super::eda::load_scoped(path, scope, &AtomicBool::new(false));
+        data.icon = loaded.icon;
         data.detail = loaded.detail;
         data.image = loaded.image;
     } else if little_clip_core::item::is_image_path(path) {
@@ -1339,6 +1442,60 @@ mod tests {
 #[cfg(test)]
 mod gallery_completion_tests {
     use super::*;
+
+    #[test]
+    fn spice_artwork_timeout_preserves_counts_and_cancels_late_artwork() {
+        use little_clip_core::eda::spice::SpiceNetlistDocument;
+        let ctx = egui::Context::default();
+        let mut previews = Previews::default();
+        let id = uuid::Uuid::new_v4();
+        let path = PathBuf::from("divider.cir");
+        let document = Arc::new(
+            SpiceNetlistDocument::parse(
+                &path,
+                b"Divider\nR1 out 0 1k\n.end\n",
+                &AtomicBool::new(false),
+            )
+            .unwrap(),
+        );
+        let summary = document.strip_summary();
+        let mut data = Data::new(String::new(), summary.detail.clone(), Icon::Code);
+        data.spice_layout = Some(document.clone());
+        data.eda = Some(Arc::new(summary));
+        previews.complete(&ctx, id, Ok(data));
+        assert!(previews.refresh(
+            id,
+            Source::SpiceArtwork {
+                path,
+                revision: 0,
+                document,
+            }
+        ));
+        let pending = previews.pending.get_mut(&id).unwrap();
+        let cancelled = pending.cancelled.clone();
+        let deadline = pending.response_deadline.as_mut().unwrap();
+        assert!(
+            deadline.saturating_duration_since(std::time::Instant::now())
+                <= Duration::from_secs(10)
+        );
+        *deadline = std::time::Instant::now();
+        previews.poll(&ctx);
+        let ready = previews.get(id).unwrap();
+        assert!(ready.data.detail.contains("2 nodes"));
+        assert!(
+            ready
+                .data
+                .eda
+                .as_ref()
+                .unwrap()
+                .specs
+                .contains("Schematic timed out")
+        );
+        assert!(ready.data.spice_layout.is_none());
+        assert!(cancelled.load(Ordering::Relaxed));
+        assert!(ready.texture.is_none());
+    }
+
     #[test]
     fn parallel_thumbnail_completions_keep_identity_and_retirement_changes_priority() {
         let ctx = egui::Context::default();
@@ -1414,7 +1571,7 @@ fn document_preview(path: &Path, token: &AtomicBool) -> Data {
     }
     if little_clip_core::document::is_office_document(path) {
         let mut data = Data::new(display_path(path), "Document".into(), Icon::Pdf);
-        preview_regular_file(path, &mut data);
+        preview_regular_file(path, CompanionScope::Local, &mut data);
         return data;
     }
     if let Ok(prefix) = crate::file_source::read_file_bytes(path, 8192, false, true) {
@@ -1444,6 +1601,30 @@ fn document_preview(path: &Path, token: &AtomicBool) -> Data {
 #[cfg(test)]
 mod guarded_gallery_tests {
     use super::*;
+
+    #[test]
+    fn source_only_ltspice_listing_omits_local_symbol_geometry() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = super::super::super::eda::ltspice_companion_fixture(folder.path());
+        let cancel = AtomicBool::new(false);
+        let revision = super::super::super::filesystem::read_directory(folder.path(), &cancel)
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|entry| entry.path == path)
+            .unwrap()
+            .revision;
+        let source = Source::Eda(path, revision);
+        assert_eq!(
+            source.clone().load(&cancel).eda.unwrap().specs,
+            "LTspice drawing"
+        );
+        let restricted = source.load_scoped(CompanionScope::SourceOnly, &cancel);
+        assert_eq!(
+            restricted.eda.unwrap().specs,
+            "1 unresolved symbol definitions"
+        );
+    }
 
     #[test]
     fn unknown_orientation_uses_source_exif_for_embedded_previews_and_studio() {

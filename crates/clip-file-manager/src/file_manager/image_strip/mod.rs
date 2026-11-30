@@ -28,6 +28,9 @@ pub(super) struct Analysis {
 }
 
 pub(super) fn load(path: &Path, revision: u64, cancelled: &AtomicBool) -> PreviewData {
+    if super::eda::is_spice_raw_file(path) {
+        return super::eda::load_listing(path, revision, cancelled);
+    }
     let mut data = PreviewData::new(
         super::display_path(path),
         "Image preview unavailable".into(),

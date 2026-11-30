@@ -767,3 +767,214 @@ fn engineering_fixture_cards() {
         );
     }
 }
+
+#[test]
+fn eda_cards_render_stage1_pcb_files_and_preserve_gimp_brushes() {
+    let dir = tempfile::tempdir().unwrap();
+    let gerber_path = dir.path().join("top-F_Cu.gbr");
+    std::fs::write(
+        &gerber_path,
+        "%TF.FileFunction,Copper,L1,Top*%\n%MOMM*%\n%FSLAX46Y46*%\n%ADD10C,0.500000*%\nD10*\nX0Y0D02*\nX10000000Y10000000D01*\nM02*\n",
+    )
+    .unwrap();
+    let drl_path = dir.path().join("holes.drl");
+    std::fs::write(
+        &drl_path,
+        "M48\nMETRIC,TZ\nT1C1.000\n%\nT1\nX10.0Y10.0\nM30\n",
+    )
+    .unwrap();
+    let pos_path = dir.path().join("board.pos");
+    std::fs::write(
+        &pos_path,
+        "Ref,Val,Package,PosX,PosY,Rot,Side\nU1,MCU,QFN-32,12.5,8.0,90.0,top\n",
+    )
+    .unwrap();
+    let plt_path = dir.path().join("outline.plt");
+    std::fs::write(&plt_path, "IN;SP1;PU0,0;PD1000,0,1000,1000,0,1000,0,0;").unwrap();
+
+    let mut gimp = Vec::new();
+    gimp.extend_from_slice(&34_u32.to_be_bytes());
+    gimp.extend_from_slice(&2_u32.to_be_bytes());
+    gimp.extend_from_slice(&4_u32.to_be_bytes());
+    gimp.extend_from_slice(&4_u32.to_be_bytes());
+    gimp.extend_from_slice(&1_u32.to_be_bytes());
+    gimp.extend_from_slice(b"GIMP");
+    gimp.extend_from_slice(&20_u32.to_be_bytes());
+    gimp.extend_from_slice(b"Tip\0\0\0");
+    gimp.extend_from_slice(&[240_u8; 16]);
+    let brush_path = dir.path().join("stamp.gbr");
+    std::fs::write(&brush_path, gimp).unwrap();
+
+    let renderer = ScreenRenderer::fallback(AppConfig::default());
+    for eda_path in [&gerber_path, &drl_path, &pos_path, &plt_path] {
+        let item = ClipItem::from_single_file(eda_path);
+        let preview = renderer
+            .file_preview(&item)
+            .unwrap_or_else(|| panic!("missing preview for {}", eda_path.display()));
+        assert!(matches!(
+            preview.as_ref(),
+            Preview::Page(page) if page.width == 0 && page.height == 0
+        ));
+        let mut state = SlotManager::default();
+        state.push_left(item);
+        let image = renderer.render_pixmap(&state).unwrap();
+        assert!(image.pixels().iter().any(|p| p.alpha() > 0));
+    }
+
+    let brush_item = ClipItem::from_single_file(&brush_path);
+    let brush_preview = renderer.file_preview(&brush_item).expect("gimp brush card");
+    assert!(matches!(brush_preview.as_ref(), Preview::Brush(_)));
+}
+
+#[test]
+fn eda_cards_render_stage2_kicad_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let pcb = dir.path().join("board.kicad_pcb");
+    std::fs::write(
+        &pcb,
+        "(kicad_pcb (version 20240108) (layers (0 \"F.Cu\" signal) (44 \"Edge.Cuts\" user)) (gr_rect (start 0 0) (end 20 15) (layer \"Edge.Cuts\")) (segment (start 2 2) (end 18 12) (width 0.4) (layer \"F.Cu\")))",
+    )
+    .unwrap();
+    let sch = dir.path().join("sheet.kicad_sch");
+    std::fs::write(
+        &sch,
+        "(kicad_sch (version 20231120) (paper \"A4\") (wire (pts (xy 10 10) (xy 50 10))) (label \"VIN\" (at 20 10 0)))",
+    )
+    .unwrap();
+    let pro = dir.path().join("proj.kicad_pro");
+    std::fs::write(
+        &pro,
+        r#"{"meta":{"filename":"proj.kicad_pro","version":1},"net_settings":{"classes":[{"name":"Default","track_width":0.25}]}}"#,
+    )
+    .unwrap();
+    let fp = dir.path().join("part.kicad_mod");
+    std::fs::write(
+        &fp,
+        "(footprint \"Test:R\" (layer \"F.Cu\") (pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\")))",
+    )
+    .unwrap();
+    let sym = dir.path().join("lib.kicad_sym");
+    std::fs::write(
+        &sym,
+        "(kicad_symbol_lib (version 20231120) (symbol \"R\" (symbol \"R_0_1\" (rectangle (start -1 -2) (end 1 2)))))",
+    )
+    .unwrap();
+    let gbrjob = dir.path().join("fab.gbrjob");
+    std::fs::write(
+        &gbrjob,
+        r#"{"GeneralSpecs":{"Size":{"X":50,"Y":30},"LayerNumber":2},"MaterialStackup":[{"Type":"Copper","Name":"F.Cu","Thickness":0.035},{"Type":"Dielectric","Name":"Core","Thickness":1.5}]}"#,
+    )
+    .unwrap();
+
+    let renderer = ScreenRenderer::fallback(AppConfig::default());
+    for path in [&pcb, &sch, &pro, &fp, &sym, &gbrjob] {
+        let item = ClipItem::from_single_file(path);
+        let preview = renderer
+            .file_preview(&item)
+            .unwrap_or_else(|| panic!("missing card preview for {}", path.display()));
+        assert!(matches!(
+            preview.as_ref(),
+            Preview::Page(page) if page.width == 0 && page.height == 0
+        ));
+        let mut state = SlotManager::default();
+        state.push_left(item);
+        let image = renderer.render_pixmap(&state).unwrap();
+        assert!(image.pixels().iter().any(|p| p.alpha() > 0));
+    }
+}
+
+#[test]
+fn eda_cards_render_stage3_spice_and_ltspice_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let cir = dir.path().join("rc.cir");
+    std::fs::write(
+        &cir,
+        "* RC\nV1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n.tran 1u 1m\n.end\n",
+    )
+    .unwrap();
+    let raw = dir.path().join("wave.raw");
+    std::fs::write(
+        &raw,
+        "Title: RC\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points: 2\nVariables:\n\t0\ttime\ttime\n\t1\tV(out)\tvoltage\nValues:\n 0\t0.0\n\t0.0\n 1\t1.0e-3\n\t5.0\n",
+    )
+    .unwrap();
+    let lt_plt = dir.path().join("wave.plt");
+    std::fs::write(
+        &lt_plt,
+        "[Transient Analysis]\n{\n   Npanes: 1\n   {\n      traces: 1 { (524290,0,\"V(out)\") }\n   }\n}\n",
+    )
+    .unwrap();
+    let hpgl_plt = dir.path().join("plot.plt");
+    std::fs::write(&hpgl_plt, "IN;SP1;PU0,0;PD1000,1000;SP0;").unwrap();
+
+    let asc = dir.path().join("rc.asc");
+    std::fs::write(
+        &asc,
+        "Version 4\nSHEET 1 880 680\nWIRE 0 0 120 0\nWIRE 120 0 120 60\n",
+    )
+    .unwrap();
+
+    let renderer = ScreenRenderer::fallback(AppConfig::default());
+    for path in [&cir, &raw, &lt_plt, &hpgl_plt, &asc] {
+        let item = ClipItem::from_single_file(path);
+        let preview = renderer
+            .file_preview(&item)
+            .unwrap_or_else(|| panic!("missing card preview for {}", path.display()));
+        assert!(matches!(
+            preview.as_ref(),
+            Preview::Page(page) if page.width == 0 && page.height == 0
+        ));
+    }
+}
+
+#[test]
+fn ltspice_card_refreshes_when_local_symbol_candidates_change() {
+    use crate::file_preview::Preview;
+
+    let dir = tempfile::tempdir().unwrap();
+    let asc = dir.path().join("circuit.asc");
+    std::fs::write(
+        &asc,
+        "Version 4\nSHEET 1 880 680\nWIRE 0 0 120 0\nSYMBOL part 60 40 R0\n",
+    )
+    .unwrap();
+    let library = dir.path().join("lib/sym");
+    std::fs::create_dir_all(&library).unwrap();
+    let fallback = library.join("part.asy");
+    let preferred = dir.path().join("part.asy");
+    let fallback_symbol = "Version 4\nSymbolType CELL\nLINE Normal 0 0 20 10\n";
+    let preferred_symbol = "Version 4\nSymbolType CELL\nLINE Normal 0 0 20 30\n";
+
+    let renderer = ScreenRenderer::fallback(AppConfig::default());
+    let item = ClipItem::from_single_file(&asc);
+    let preview = || {
+        let card = renderer.file_preview(&item).unwrap();
+        assert!(matches!(card.as_ref(), Preview::Page(_)));
+        card
+    };
+
+    let missing = preview();
+    assert!(std::sync::Arc::ptr_eq(&missing, &preview()));
+    std::fs::write(&fallback, fallback_symbol).unwrap();
+    let from_library = preview();
+    assert!(!std::sync::Arc::ptr_eq(&missing, &from_library));
+    assert!(std::sync::Arc::ptr_eq(&from_library, &preview()));
+
+    std::fs::write(&preferred, preferred_symbol).unwrap();
+    let from_local = preview();
+    assert!(!std::sync::Arc::ptr_eq(&from_library, &from_local));
+
+    std::fs::write(&preferred, fallback_symbol).unwrap();
+    let edited = preview();
+    let pixels = |card: &Preview| match card {
+        Preview::Page(page) => page.thumbnail.premultiplied_rgba.clone(),
+        _ => unreachable!(),
+    };
+    assert_ne!(pixels(&from_local), pixels(&edited));
+    assert_eq!(pixels(&from_library), pixels(&edited));
+
+    std::fs::remove_file(preferred).unwrap();
+    let back_to_library = preview();
+    assert!(!std::sync::Arc::ptr_eq(&edited, &back_to_library));
+    assert_eq!(pixels(&from_library), pixels(&back_to_library));
+}

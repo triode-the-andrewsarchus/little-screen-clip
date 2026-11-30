@@ -40,6 +40,7 @@ pub enum Format {
     RadioProgramming,
     Flowgraph,
     IqCapture,
+    Eda,
 }
 impl Format {
     /// Returns the shared filename hint without reading or admitting the source.
@@ -71,6 +72,7 @@ impl Format {
                 Some(Self::Multisample)
             }
             "vcv" | "vcvss" => Some(Self::VcvPatch),
+            ext if crate::eda::supports_extension(ext) => Some(Self::Eda),
             "csv" | "tsv" | "xlsx" | "xls" | "xlsb" | "ods" => Some(Self::Spreadsheet),
             _ => crate::subtitles::is_subtitle_path(path).then_some(Self::Subtitle),
         }
@@ -402,6 +404,21 @@ mod tests {
             ("a.VTT", Format::Subtitle),
             ("a.VCV", Format::VcvPatch),
             ("a.VCVSS", Format::VcvPatch),
+            ("layer.GER", Format::Eda),
+            ("drill.DRL", Format::Eda),
+            ("drill.XLN", Format::Eda),
+            ("pick.POS", Format::Eda),
+            ("plot.PLT", Format::Eda),
+            ("plot.HPGL", Format::Eda),
+            ("board.KICAD_PCB", Format::Eda),
+            ("sheet.KICAD_SCH", Format::Eda),
+            ("proj.KICAD_PRO", Format::Eda),
+            ("pad.KICAD_MOD", Format::Eda),
+            ("lib.KICAD_SYM", Format::Eda),
+            ("fab.GBRJOB", Format::Eda),
+            ("net.CIR", Format::Eda),
+            ("ckt.SP", Format::Eda),
+            ("sim.SPICE", Format::Eda),
             ("budget.CSV", Format::Spreadsheet),
             ("budget.TSV", Format::Spreadsheet),
             ("budget.XLS", Format::Spreadsheet),

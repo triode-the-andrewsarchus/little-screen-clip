@@ -92,6 +92,9 @@ impl Entry {
         self.regular_file
             && file_format::Format::for_path(&self.path) == Some(file_format::Format::Toolpath)
     }
+    pub fn is_eda(&self) -> bool {
+        self.document_format() == Some(file_format::Format::Eda)
+    }
     pub fn is_minecraft(&self) -> bool {
         self.minecraft_world.is_some()
             || (self.regular_file && crate::minecraft::is_map_file(&self.path))
@@ -303,7 +306,8 @@ fn format_hint(path: &Path, cancelled: &AtomicBool) -> Option<FormatHint> {
             sigmf_pair_revision: crate::engineering::iq::pair_revision(path, cancelled).ok(),
         });
     }
-    let format = file_format::recognize_engineering(path, cancelled)?;
+    let format = file_format::recognize_engineering(path, cancelled)
+        .or_else(|| crate::eda::ltspice::is_schematic_path(path).then_some(Format::Eda))?;
     Some(FormatHint {
         format,
         sigmf_pair_revision: None,

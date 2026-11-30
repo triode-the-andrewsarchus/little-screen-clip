@@ -574,8 +574,12 @@ impl ClipItem {
         if path.is_dir() {
             return Self::from_directory(path.to_path_buf());
         }
-        if crate::file_format::Format::for_path(path)
-            == Some(crate::file_format::Format::Embroidery)
+        if matches!(
+            crate::file_format::Format::for_path(path),
+            Some(crate::file_format::Format::Embroidery | crate::file_format::Format::Eda)
+        ) || crate::eda::is_gerber_gbr_path(path)
+            || crate::eda::is_spice_raw_path(path)
+            || crate::eda::ltspice::is_schematic_path(path)
         {
             // Keep the original file reference for clipboard restoration.
             return Self::from_single_file(path);

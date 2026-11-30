@@ -463,18 +463,25 @@ impl FileManagerApp {
         }
     }
     fn comparison_menu(&mut self, ui: &mut egui::Ui) {
-        if self.viewers.active() || !self.browser.can_compare_selection() {
+        if self.viewers.active() {
             return;
         }
-        if ui.button("Compare selected files").clicked() {
-            self.browser.engineering_selection = Some(super::EngineeringAction::Compare);
+        let pair = self.browser.comparable_selection();
+        if (pair.is_some() || self.browser.can_compare_selection())
+            && ui.button("Compare selected files").clicked()
+        {
+            if let Some(paths) = pair {
+                self.browser.compare_files = Some(paths);
+            } else {
+                self.browser.engineering_selection = Some(super::EngineeringAction::Compare);
+            }
             ui.close();
         }
     }
 
     fn try_open_selection(&mut self, ctx: &egui::Context) -> bool {
         let Some(action) = self.browser.engineering_selection.take() else {
-            return false;
+            return self.open_requested_comparison();
         };
         match self.browser.comparison_paths() {
             Ok(paths) => {
@@ -485,7 +492,7 @@ impl FileManagerApp {
             }
             Err(error) => {
                 self.browser.error = Some(error);
-                false
+                self.open_requested_comparison()
             }
         }
     }
@@ -507,10 +514,6 @@ impl FileManagerApp {
             } else {
                 self.browser.ui(ui, &self.palette);
                 if self.try_open_selection(ctx) {
-                    return;
-                }
-                self.open_requested_comparison();
-                if self.viewers.active() {
                     return;
                 }
                 if let Some(request) = self.browser.constellation.studio_request.take() {
@@ -576,18 +579,19 @@ impl FileManagerApp {
             }
         });
     }
-    fn open_requested_comparison(&mut self) {
+    fn open_requested_comparison(&mut self) -> bool {
         let Some(paths) = self.browser.compare_files.take() else {
-            return;
+            return false;
         };
         let guards = self.browser.search_source_guards(&paths);
         if self.browser.search.has_result_sources() && guards.len() != paths.len() {
             self.browser.error = Some("Refresh the search before comparing these files.".into());
-            return;
+            return false;
         }
         self.browser.containers.retire();
         self.browser.stop_previews();
         self.viewers.open_comparison(paths, guards);
+        true
     }
 
     fn preview_keys(&mut self, ctx: &egui::Context) {

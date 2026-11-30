@@ -96,8 +96,9 @@ impl DiffViewerState {
 
                 // Zone 3: Main comparison viewport
                 let footer_h = 28.0;
-                let avail = ui.available_size();
-                let viewport_h = (avail.y - footer_h - 6.0).max(100.0);
+                let viewport = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+                let avail = viewport.size().max(Vec2::ZERO);
+                let viewport_h = (avail.y - footer_h - 6.0).max(1.0);
 
                 ui.allocate_ui_with_layout(
                     Vec2::new(avail.x, viewport_h),
@@ -173,17 +174,17 @@ impl DiffViewerState {
         let (title, hints) = if self.is_svg() {
             (
                 "SVG Comparison",
-                "Navigation: [Esc] Close • [Tab/C] Toggle View • [S] Swap Operands • [Ctrl+C] Copy Summary",
+                "Esc Close · Tab/C View · S Swap · Ctrl+C Copy summary",
             )
         } else if self.is_image() {
             (
                 "Picture Diff Comparison",
-                "Navigation: [Esc] Close • [Tab/C] Toggle View • [S] Swap Operands • [Ctrl+C] Copy Mask",
+                "Esc Close · Tab/C View · S Swap · Ctrl+C Copy mask",
             )
         } else {
             (
                 "Diff Comparison",
-                "Navigation: [Esc] Close • [Tab/C] Toggle View • [S] Swap Operands • [Ctrl+C] Copy Diff",
+                "Esc Close · Tab/C View · S Swap · Ctrl+C Copy diff",
             )
         };
         let hatch = EscapeHatch::new("Meld", "meld", "Open comparison in external Meld tool")

@@ -1,5 +1,8 @@
 //! Read-only comparison of guarded file snapshots and captured waveform summaries.
+mod artwork;
+mod eda_fields;
 mod facts;
+mod raw;
 mod tag_memory;
 use super::{preview_job::Task, scope_view, shelf::preview, tags_view};
 use crate::file_source::{FileSource, ReadCheck};
@@ -9,6 +12,7 @@ use egui_extras::{Column, TableBuilder};
 use facts::Facts;
 use little_clip_core::{
     BackgroundJobs,
+    eda::{EdaFormat, is_gerber_gbr_path, is_spice_raw_path, ltspice, read_document_with_source},
     engineering::{
         tags::{Document, Memory},
         waveforms::{Peak, display_value, time_span},
@@ -21,7 +25,7 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     ops::Range,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -41,10 +45,12 @@ struct Input {
     waveform: Option<Arc<scope_view::strip::Preview>>,
     tag: Option<Arc<tags_view::strip::Preview>>,
     facts: Facts,
+    eda: Option<little_clip_core::eda::EdaFormat>,
 }
 
 pub(super) struct Viewer {
     sources: Arc<Vec<Input>>,
+    base: usize,
     other: usize,
     offset: u64,
     scanned_to: u64,
@@ -58,6 +64,8 @@ pub(super) struct Viewer {
     show_matches: bool,
     keys: Vec<String>,
     tags: Option<tag_memory::View>,
+    artwork: artwork::View,
+    raw: raw::View,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,6 +73,8 @@ enum Mode {
     Sources,
     Fields,
     Memory,
+    Artwork,
+    Waveforms,
 }
 
 enum Action {
@@ -96,8 +106,19 @@ impl Viewer {
             .fold(0.0_f64, f64::max);
         let keys = diff_keys(&sources[0].facts, &sources[1].facts, false);
         let tags = tag_memory::View::compare([sources[0].memory(), sources[1].memory()]);
+        let mode = match (sources[0].eda, sources[1].eda) {
+            (Some(a), Some(b)) if a == b => preview_mode(a).unwrap_or_else(|| {
+                if eda_fields::supported(a) {
+                    Mode::Fields
+                } else {
+                    Mode::Sources
+                }
+            }),
+            _ => Mode::Sources,
+        };
         Ok(Self {
             sources: Arc::new(sources),
+            base: 0,
             other: 1,
             offset: 0,
             scanned_to: 0,
@@ -107,10 +128,12 @@ impl Viewer {
             waveform: 0.0..waveform_end,
             waveform_end,
             channel: 0,
-            mode: Mode::Sources,
+            mode,
             show_matches: false,
             keys,
             tags,
+            artwork: artwork::View::new(),
+            raw: raw::View::default(),
         })
     }
 
@@ -136,6 +159,8 @@ impl Viewer {
             return;
         }
         self.toolbar(ui);
+        let format = self.pair_format();
+        let preview = format.and_then(preview_mode);
         if let Some(note) = &self.note {
             ui.label(note);
         }
@@ -143,6 +168,12 @@ impl Viewer {
         ui.horizontal(|ui| {
             clip_ui::buttons::choice(ui, &mut self.mode, Mode::Sources, "Sources");
             clip_ui::buttons::choice(ui, &mut self.mode, Mode::Fields, "Decoded fields");
+            if preview == Some(Mode::Artwork) {
+                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Artwork, "Artwork");
+            }
+            if preview == Some(Mode::Waveforms) {
+                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Waveforms, "Waveforms");
+            }
             if self.tags.is_some() {
                 clip_ui::buttons::choice(ui, &mut self.mode, Mode::Memory, "Memory map");
             }
@@ -154,12 +185,38 @@ impl Viewer {
                 self.refresh_fields();
             }
         });
+        if self.mode != Mode::Artwork {
+            self.artwork.cancel_pending();
+        }
+        if self.mode != Mode::Waveforms {
+            self.raw.cancel_pending();
+        }
+        let pair = [&self.sources[self.base], &self.sources[self.other]];
         match self.mode {
             Mode::Sources => self.summaries(ui),
             Mode::Fields => self.fields(ui),
+            Mode::Artwork => {
+                if let Some(format) = format {
+                    self.artwork.ui(
+                        ui,
+                        [self.base, self.other],
+                        pair.map(|input| &input.file),
+                        pair.map(|input| input.title.as_str()),
+                        format,
+                    );
+                }
+            }
+            Mode::Waveforms => self.raw.ui(
+                ui,
+                [self.base, self.other],
+                pair.map(|input| &input.file),
+                pair.map(|input| input.title.as_str()),
+                crate::ui_appearance::WorkbenchColors::from_palette(palette),
+            ),
             Mode::Memory => {
                 if let Some(tags) = &mut self.tags {
-                    let names = [0, self.other].map(|index| self.sources[index].title.as_str());
+                    let names =
+                        [self.base, self.other].map(|index| self.sources[index].title.as_str());
                     tags.ui(
                         ui,
                         names,
@@ -174,33 +231,21 @@ impl Viewer {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Compare files");
             if self.sources.len() > 2 && self.task.is_none() {
-                let before = self.other;
-                egui::ComboBox::from_id_salt("comparison pair")
-                    .selected_text(&self.sources[self.other].title)
-                    .show_ui(ui, |ui| {
-                        for (index, source) in self.sources.iter().enumerate().skip(1) {
-                            ui.selectable_value(&mut self.other, index, &source.title);
-                        }
-                    });
-                if self.other != before {
-                    self.offset = 0;
-                    self.scanned_to = 0;
-                    self.note = None;
-                    self.refresh_fields();
-                    let pair = [0, self.other].map(|index| self.sources[index].memory());
-                    self.tags = tag_memory::View::compare(pair);
-                    if self.tags.is_none() && self.mode == Mode::Memory {
-                        self.mode = Mode::Sources;
-                    }
-                }
+                self.select_pair(ui);
             }
-            let max = self.sources[0].size.max(self.sources[self.other].size);
-            ui.label("Byte offset");
+            if matches!(self.mode, Mode::Artwork | Mode::Waveforms) {
+                return;
+            }
+            let max = self.sources[self.base]
+                .size
+                .max(self.sources[self.other].size);
+            let offset_label = ui.label("Byte offset");
             if ui
                 .add_enabled(
                     self.task.is_none(),
                     egui::DragValue::new(&mut self.offset).range(0..=max.saturating_sub(1)),
                 )
+                .labelled_by(offset_label.id)
                 .changed()
             {
                 self.scanned_to = self.offset;
@@ -236,6 +281,44 @@ impl Viewer {
         });
     }
 
+    fn select_pair(&mut self, ui: &mut Ui) {
+        let before = [self.base, self.other];
+        let graphical = self
+            .sources
+            .iter()
+            .all(|source| source.eda.and_then(preview_mode).is_some());
+        if graphical {
+            select_source(ui, "A", &self.sources, &mut self.base, self.other);
+        }
+        select_source(ui, "B", &self.sources, &mut self.other, self.base);
+        if before == [self.base, self.other] {
+            return;
+        }
+        self.offset = 0;
+        self.scanned_to = 0;
+        self.note = None;
+        self.refresh_fields();
+        let pair = [self.base, self.other].map(|index| &self.sources[index]);
+        self.tags = tag_memory::View::compare(pair.map(Input::memory));
+        if self.mode == Mode::Memory && self.tags.is_none() {
+            self.mode = Mode::Sources;
+        }
+        if matches!(self.mode, Mode::Artwork | Mode::Waveforms)
+            || graphical && self.mode == Mode::Sources
+        {
+            self.mode = self
+                .pair_format()
+                .and_then(preview_mode)
+                .unwrap_or(Mode::Sources);
+        }
+    }
+
+    fn pair_format(&self) -> Option<EdaFormat> {
+        self.sources[self.base]
+            .eda
+            .filter(|format| Some(*format) == self.sources[self.other].eda)
+    }
+
     fn poll(&mut self, ui: &Ui) {
         if let Some(result) = self.task.as_ref().and_then(Task::poll) {
             self.task = None;
@@ -244,7 +327,7 @@ impl Viewer {
                 .and_then(|value| value)
             {
                 Ok(Action::Bytes { offset, pair }) => {
-                    let labels = [0, self.other]
+                    let labels = [self.base, self.other]
                         .map(|index| format!("{} · from 0x{offset:X}", self.sources[index].title));
                     let [a, b] = *pair;
                     let [left, right] = labels;
@@ -270,7 +353,7 @@ impl Viewer {
 
     fn start(&mut self, ui: &Ui, find: bool) {
         let sources = self.sources.clone();
-        let other = self.other;
+        let [base, other] = [self.base, self.other];
         let start = if find {
             self.scanned_to.max(self.offset)
         } else {
@@ -281,7 +364,7 @@ impl Viewer {
             BackgroundJobs::global(),
             Duration::from_secs(45),
             move |cancel| {
-                let result = compare(&sources[0], &sources[other], start, find, cancel);
+                let result = compare(&sources[base], &sources[other], start, find, cancel);
                 repaint.request_repaint();
                 result
             },
@@ -290,18 +373,23 @@ impl Viewer {
 
     fn refresh_fields(&mut self) {
         self.keys = diff_keys(
-            &self.sources[0].facts,
+            &self.sources[self.base].facts,
             &self.sources[self.other].facts,
             self.show_matches,
         );
     }
 
     fn fields(&self, ui: &mut Ui) {
+        if self.sources[self.base].eda == Some(little_clip_core::eda::EdaFormat::SpiceRaw)
+            && self.sources[self.other].eda == self.sources[self.base].eda
+        {
+            ui.weak("Sweeps are matched by source order within each analysis and signal. Values summarize retained samples.");
+        }
         if self.keys.is_empty() {
             ui.weak("No differences in the decoded fields shown here.");
             return;
         }
-        let a = &self.sources[0];
+        let a = &self.sources[self.base];
         let b = &self.sources[self.other];
         let row_height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
         let width = ui.available_width();
@@ -475,21 +563,63 @@ impl Viewer {
     }
 }
 
+fn select_source(ui: &mut Ui, side: &str, sources: &[Input], selected: &mut usize, exclude: usize) {
+    egui::ComboBox::from_label(side)
+        .selected_text(&sources[*selected].title)
+        .show_ui(ui, |ui| {
+            for (index, source) in sources
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != exclude)
+            {
+                ui.selectable_value(selected, index, &source.title)
+                    .on_hover_text(super::display_path(source.file.path()));
+            }
+        });
+}
+
+fn engineering_format(path: &Path, cancel: &AtomicBool) -> Option<Format> {
+    recognize_engineering(path, cancel)
+        .or_else(|| Format::for_path(path))
+        .filter(|format| format.is_engineering())
+}
+
+fn is_eda_candidate(path: &Path) -> bool {
+    EdaFormat::extension_hint(path).is_some()
+        || is_gerber_gbr_path(path)
+        || is_spice_raw_path(path)
+        || ltspice::is_schematic_path(path)
+}
+
+pub(super) fn supports_semantic_comparison(path: &Path, cancel: &AtomicBool) -> bool {
+    engineering_format(path, cancel).is_some() || is_eda_candidate(path)
+}
+
 impl Input {
     fn load(path: PathBuf, cancel: &AtomicBool) -> Result<Self, String> {
         let (handle, file) = ReadCheck::default().open(&path, None, cancel)?;
         let size = handle.metadata().map_err(error)?.len();
-        let format = recognize_engineering(&path, cancel)
-            .or_else(|| Format::for_path(&path))
-            .filter(|format| format.is_engineering());
+        let format = engineering_format(&path, cancel);
         let data = format.map(|format| preview::load_engineering(format, &path, cancel));
         let mut facts = data
             .as_ref()
             .map(|data| Facts::prepare(data, &path, cancel))
             .unwrap_or_default();
-        facts
-            .0
-            .insert("File size (bytes)".to_owned(), size.to_string());
+        let mut eda = None;
+        if format.is_none() && is_eda_candidate(&path) {
+            match read_document_with_source(&path, cancel) {
+                Ok((document, observed)) => {
+                    if observed != file {
+                        return Err("Comparison source changed".into());
+                    }
+                    eda = Some(document.format());
+                    facts.eda(&document);
+                    eda_fields::prepare(&mut facts, &document);
+                }
+                Err(error) => facts.add("EDA preview unavailable", error),
+            }
+        }
+        facts.add("File size (bytes)", size);
         let (detail, waveform, tag) = data.map_or_else(
             || (String::new(), None, None),
             |data| (data.detail, data.scope, data.tags),
@@ -507,6 +637,7 @@ impl Input {
             waveform,
             tag,
             facts,
+            eda,
         })
     }
 
@@ -529,6 +660,18 @@ impl Input {
     fn check(&self, handle: &File) -> Result<(), String> {
         self.file.check_file(handle)?;
         self.file.check()
+    }
+}
+
+fn preview_mode(format: EdaFormat) -> Option<Mode> {
+    match format {
+        EdaFormat::Gerber
+        | EdaFormat::Excellon
+        | EdaFormat::KicadPcb
+        | EdaFormat::KicadSchematic
+        | EdaFormat::LtspiceSchematic => Some(Mode::Artwork),
+        EdaFormat::SpiceRaw => Some(Mode::Waveforms),
+        _ => None,
     }
 }
 
@@ -613,4 +756,88 @@ fn diff_keys(a: &Facts, b: &Facts, same: bool) -> Vec<String> {
             .collect();
     keys.sort_by(|a, b| little_clip_core::natural_sort::natural_cmp(a, b));
     keys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
+
+    #[test]
+    fn artwork_pair_keeps_the_physical_cursor_when_switching_sides() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = ["before.gbr", "after.gbr"].map(|name| folder.path().join(name));
+        for (path, coordinate) in paths.iter().zip([4_000_000, 8_000_000]) {
+            std::fs::write(
+                path,
+                format!("%FSLAX46Y46*%\n%MOMM*%\n%TF.FileFunction,Copper,L1,Top*%\n%ADD10C,1*%\nD10*\nX{coordinate:010}Y0000000000D03*\nM02*\n"),
+            ).unwrap();
+        }
+        let viewer = Viewer::load(paths.into(), &AtomicBool::new(false)).unwrap();
+        assert!(viewer.mode == Mode::Artwork);
+        let palette =
+            crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
+        let mut harness = Harness::builder()
+            .allow_missing_glyphs()
+            .with_size(vec2(880.0, 550.0))
+            .build_ui_state(
+                move |ui, viewer: &mut Viewer| viewer.ui(ui, &mut false, &palette),
+                viewer,
+            );
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        while harness.query_by_label_contains("Added ").is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "artwork worker did not publish"
+            );
+            harness.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(harness.query_by_label("Added 0 mm²").is_none());
+        assert!(harness.query_by_label("Removed 0 mm²").is_none());
+        let totals = ["Added ", "Removed "].map(|label| {
+            harness
+                .get_by_label_contains(label)
+                .accesskit_node()
+                .value()
+                .unwrap()
+                .to_owned()
+        });
+        harness.get_by_label("A").click();
+        harness.hover_at(pos2(420.0, 310.0));
+        harness.run();
+        let coord = harness
+            .get_by_label_contains("X ")
+            .accesskit_node()
+            .value()
+            .unwrap()
+            .to_owned();
+        harness.get_by_label("B").click();
+        harness.hover_at(pos2(420.0, 310.0));
+        harness.run();
+        assert!(harness.query_by_label(&coord).is_some(), "{coord}");
+
+        harness.event(clip_ui::test_support::scroll(vec2(0.0, 1500.0)));
+        harness.step();
+        assert!(harness.query_by_label_contains("Overview ").is_some());
+        assert!(harness.query_by_label_contains("Added ").is_some());
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        while harness.query_by_label_contains("Detail 0.").is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "detail worker did not publish"
+            );
+            harness.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(harness.query_by_label_contains("Overview ").is_some());
+        assert!(
+            totals
+                .iter()
+                .all(|label| harness.query_by_label(label).is_some())
+        );
+    }
 }

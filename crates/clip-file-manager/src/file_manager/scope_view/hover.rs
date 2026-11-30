@@ -451,6 +451,38 @@ pub(in crate::file_manager) fn paint_point_readout(
     }
 }
 
+pub(in crate::file_manager) fn paint_intersections(
+    painter: &Painter,
+    rect: Rect,
+    x: f32,
+    readings: impl IntoIterator<Item = (f32, String, Color32)>,
+) {
+    let Some(layout) = ProbeLayout::new(painter, rect, x) else {
+        return;
+    };
+    let painter = painter.with_clip_rect(layout.visible);
+    let visuals = &painter.ctx().global_style().visuals;
+    painter.vline(
+        x,
+        layout.visible.y_range(),
+        Stroke::new(1.0, visuals.text_color()),
+    );
+    let mut labels: Vec<_> = readings
+        .into_iter()
+        .filter_map(|(y, caption, color)| {
+            layout.label_at(
+                &painter,
+                Some(y),
+                y,
+                || caption,
+                color,
+                visuals.text_color(),
+            )
+        })
+        .collect();
+    layout.paint(&painter, visuals.window_fill(), &mut labels);
+}
+
 struct ProbeLayout {
     visible: Rect,
     x: f32,
