@@ -1372,36 +1372,77 @@ fn schedule_async_previews(item: &ClipItem, ctx: Arc<DaemonContext>) {
 
 async fn watch_clipboard_events(
     ctx: Arc<DaemonContext>,
-    mut selections: watch::Receiver<Option<Arc<clipboard_events::Incoming>>>,
+    selections: watch::Receiver<Option<Arc<clipboard_events::Incoming>>>,
 ) {
-    while selections.changed().await.is_ok() {
-        let Some(incoming) = selections.borrow_and_update().clone() else {
-            continue;
-        };
-        match incoming.read().await {
-            Ok((bytes, mime)) => {
-                capture_clipboard_selection(
-                    &ctx,
-                    bytes,
-                    mime,
-                    (!incoming.initial).then_some(incoming.observed),
-                    Some(incoming.serial),
-                )
-                .await;
-            }
-            Err(error) => warn!(%error, "failed to read clipboard selection"),
-        }
-    }
-    ctx.route_next_clipboard.write().await.retire();
+    capture_native_clipboard_events(&ctx, selections).await;
     warn!("Clipboard selection events unavailable; using external clipboard adapter");
     run_clipboard_poller(ctx).await;
+}
+
+async fn claim_clipboard_route(
+    ctx: &DaemonContext,
+    observed: tokio::time::Instant,
+) -> (HandSide, bool) {
+    ctx.route_next_clipboard
+        .write()
+        .await
+        .take_observed(observed, tokio::time::Instant::now())
+}
+
+async fn capture_native_clipboard_events(
+    ctx: &Arc<DaemonContext>,
+    mut selections: watch::Receiver<Option<Arc<clipboard_events::Incoming>>>,
+) {
+    let (pending, mut captures) =
+        watch::channel::<Option<(Arc<clipboard_events::Incoming>, (HandSide, bool))>>(None);
+    let observe = async move {
+        while selections.changed().await.is_ok() {
+            let Some(incoming) = selections.borrow_and_update().clone() else {
+                continue;
+            };
+            let route = {
+                let mut routes = ctx.route_next_clipboard.write().await;
+                if ctx
+                    .clipboard
+                    .as_ref()
+                    .is_none_or(|clipboard| !clipboard.is_current(incoming.serial))
+                {
+                    continue;
+                }
+                if incoming.initial {
+                    (HandSide::Left, false)
+                } else {
+                    routes.take_observed(incoming.observed, tokio::time::Instant::now())
+                }
+            };
+            pending.send_replace(Some((incoming, route)));
+        }
+        ctx.route_next_clipboard.write().await.retire();
+    };
+    // Claim offers while the previous transfer or decoder is still running.
+    // Keep one capture in flight and coalesce waiting offers to the latest.
+    let capture = async {
+        while captures.changed().await.is_ok() {
+            let Some((incoming, route)) = captures.borrow_and_update().clone() else {
+                continue;
+            };
+            match incoming.read().await {
+                Ok((bytes, mime)) => {
+                    capture_clipboard_selection(ctx, bytes, mime, route, Some(incoming.serial))
+                        .await;
+                }
+                Err(error) => warn!(%error, "failed to read clipboard selection"),
+            }
+        }
+    };
+    tokio::join!(observe, capture);
 }
 
 async fn capture_clipboard_selection(
     ctx: &Arc<DaemonContext>,
     bytes: Vec<u8>,
     mime: String,
-    observed: Option<tokio::time::Instant>,
+    (target_hand, restore_os): (HandSide, bool),
     serial: Option<u64>,
 ) {
     let trim_tracking = ctx.config.read().await.auto_actions.trim_link_tracking;
@@ -1426,7 +1467,7 @@ async fn capture_clipboard_selection(
         return;
     };
     let was_cleaned = original_untracked.is_some();
-    let (prior_left, target_hand, restore_os) = {
+    let prior_left = {
         let mut manager = ctx.manager.write().await;
         // Decoder completion cannot publish an offer superseded in the meantime.
         if serial.is_some_and(|serial| {
@@ -1436,20 +1477,12 @@ async fn capture_clipboard_selection(
         }) {
             return;
         }
-        let (hand, restore) = match observed {
-            Some(observed) => ctx
-                .route_next_clipboard
-                .write()
-                .await
-                .take_observed(observed, tokio::time::Instant::now()),
-            None => (HandSide::Left, false),
-        };
         let prior = manager.left_hand().cloned();
         if let Some(original) = original_untracked {
             manager.undo = Some(original);
         }
-        manager.push_to_hand(item.clone(), hand);
-        (prior, hand, restore)
+        manager.push_to_hand(item.clone(), target_hand);
+        prior
     };
     schedule_async_previews(&item, Arc::clone(ctx));
     if was_cleaned && let Some(text) = item.to_clipboard_text() {
@@ -1533,7 +1566,7 @@ async fn run_clipboard_poller(ctx: Arc<DaemonContext>) {
                     &ctx,
                     bytes,
                     image_mime,
-                    Some(tokio::time::Instant::now()),
+                    claim_clipboard_route(&ctx, tokio::time::Instant::now()).await,
                     None,
                 )
                 .await;
@@ -1591,7 +1624,7 @@ async fn run_clipboard_poller(ctx: Arc<DaemonContext>) {
                     &ctx,
                     text.into_bytes(),
                     "text/plain;charset=utf-8".into(),
-                    Some(tokio::time::Instant::now()),
+                    claim_clipboard_route(&ctx, tokio::time::Instant::now()).await,
                     None,
                 )
                 .await;

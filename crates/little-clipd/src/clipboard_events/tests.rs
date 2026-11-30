@@ -388,8 +388,16 @@ async fn repeated_identical_text_and_images_claim_only_new_routes() {
         })
         .await
         .unwrap();
-        let manager = ctx.manager.read().await;
-        assert!(manager.right_hand().is_some_and(matches));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if ctx.manager.read().await.right_hand().is_some_and(&matches) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
     }
     watcher.abort();
     let _ = watcher.await;
@@ -428,6 +436,96 @@ async fn a_lost_selection_connection_rejects_new_routes() {
         .arm_clipboard_route(Some(uuid::Uuid::new_v4()), HandSide::Right, 2000, false)
         .await;
     assert!(matches!(response, IpcResponse::Error { .. }));
+}
+
+#[tokio::test]
+async fn routes_are_claimed_while_a_native_transfer_is_still_waiting() {
+    use little_clip_core::{HandSide, SlotManager, ipc::ClipboardRouteStatus};
+    use tokio::time::{Instant, timeout};
+    let (commands, _) = mpsc::sync_channel(1);
+    let serial = Arc::new(AtomicU64::new(1));
+    let mut ctx = super::super::tests::test_context(SlotManager::default());
+    Arc::get_mut(&mut ctx).unwrap().clipboard = Some(Clipboard {
+        commands,
+        wakeup: None,
+        serial: Arc::clone(&serial),
+    });
+    let (selection, incoming) = watch::channel(None);
+    let watcher_ctx = Arc::clone(&ctx);
+    let watcher = tokio::spawn(async move {
+        super::super::capture_native_clipboard_events(&watcher_ctx, incoming).await;
+    });
+    let publish = |serial| {
+        let ctx = &ctx;
+        let selection = &selection;
+        let request = uuid::Uuid::new_v4();
+        async move {
+            ctx.route_next_clipboard.write().await.install(
+                Some(request),
+                HandSide::Right,
+                Instant::now() + Duration::from_secs(4),
+                false,
+            );
+            let (send, receive) = oneshot::channel();
+            let offer = Arc::new(Incoming {
+                serial,
+                observed: Instant::now(),
+                initial: false,
+                mime: "text/plain".into(),
+                reader: Mutex::new(Some(IncomingReader::X11(receive))),
+            });
+            selection.send_replace(Some(Arc::clone(&offer)));
+            (request, send, offer)
+        }
+    };
+    let (first_id, first, first_offer) = publish(1).await;
+    timeout(Duration::from_secs(2), async {
+        while first_offer.reader.lock().unwrap().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        ctx.route_next_clipboard
+            .write()
+            .await
+            .cancel(first_id, Instant::now()),
+        ClipboardRouteStatus::Claimed
+    );
+
+    serial.store(2, Ordering::Release);
+    let (second_id, second, _) = publish(2).await;
+    timeout(Duration::from_secs(2), async {
+        while ctx
+            .route_next_clipboard
+            .read()
+            .await
+            .status(second_id, Instant::now())
+            != ClipboardRouteStatus::Claimed
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(ctx.manager.read().await.right_hand().is_none());
+    first.send(Ok(b"superseded clipboard".to_vec())).unwrap();
+    second.send(Ok(b"current clipboard".to_vec())).unwrap();
+    drop(selection);
+    timeout(Duration::from_secs(2), watcher)
+        .await
+        .unwrap()
+        .unwrap();
+    let manager = ctx.manager.read().await;
+    assert!(manager.left_hand().is_none());
+    assert_eq!(
+        manager
+            .right_hand()
+            .and_then(little_clip_core::ClipItem::to_clipboard_text)
+            .as_deref(),
+        Some("current clipboard")
+    );
 }
 
 #[tokio::test]
