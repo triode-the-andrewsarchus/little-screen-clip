@@ -95,6 +95,51 @@ fn find_shortcut_focuses_search_and_escape_dismisses_only_find() {
 }
 
 #[test]
+fn markdown_find_switches_to_source_view() {
+    let ctx = egui::Context::default();
+    crate::ui_ext::configure_workbench_style(&ctx);
+    let palette = AppPalette::default();
+    let mut state = TextPreviewState::from_text(
+        "# Searchable heading\n\n- match me\n".into(),
+        None,
+        &AppConfig::default(),
+    );
+    assert_eq!(state.view_mode, TextViewMode::RenderedMarkdown);
+    let modifiers = egui::Modifiers::COMMAND;
+    let mut close = false;
+    let _ = clip_ui::test_support::run_frame(
+        &ctx,
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            events: vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::Key {
+                    key: egui::Key::F,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ],
+            ..Default::default()
+        },
+        |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    state.render_ui(ui, ctx, &palette, &mut close);
+                })
+            });
+        },
+    );
+    assert_eq!(state.view_mode, TextViewMode::Raw);
+    assert!(state.show_find);
+    assert!(!close);
+}
+
+#[test]
 fn syntax_and_markdown_custom_labels_meet_contrast_in_both_appearances() {
     let syntax_colors = [
         [255, 0, 0],
