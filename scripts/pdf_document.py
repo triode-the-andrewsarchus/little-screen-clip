@@ -8,6 +8,8 @@ import argparse
 import hashlib
 import io
 import json
+import math
+import os
 import re
 from pathlib import Path
 import tempfile
@@ -30,14 +32,23 @@ def ocr_source_hash(document):
     return value if kind == "string" and re.fullmatch(r"[0-9a-f]{64}", value) else None
 
 
-def normalized_rect(page, bounds):
-    rect = pdf.Rect(bounds) * page.rotation_matrix
-    return [rect.x0 / page.rect.width, rect.y0 / page.rect.height,
-            rect.x1 / page.rect.width, rect.y1 / page.rect.height]
+def page_dimensions(page):
+    width, height = page.rect.width, page.rect.height
+    if not (math.isfinite(width) and math.isfinite(height) and width > 0 and height > 0):
+        raise ValueError("PDF page has invalid dimensions")
+    return width, height
+
+
+def normalized_rect(bounds, rotation, dimensions):
+    width, height = dimensions
+    rect = pdf.Rect(bounds) * rotation
+    return [rect.x0 / width, rect.y0 / height, rect.x1 / width, rect.y1 / height]
 
 
 def page_layout(page):
     """Keep character offsets in UTF-8 source bytes and boxes in visible page space."""
+    dimensions = page_dimensions(page)
+    rotation = page.rotation_matrix
     pieces, glyphs, offset = [], [], 0
     raw = page.get_text("rawdict", flags=pdf.TEXTFLAGS_RAWDICT & ~pdf.TEXT_PRESERVE_IMAGES, sort=True)
     for block in raw["blocks"]:
@@ -47,12 +58,12 @@ def page_layout(page):
                     text = char["c"]
                     end = offset + len(text.encode("utf-8"))
                     glyphs.append({"start": offset, "end": end,
-                                   "rect": normalized_rect(page, char["bbox"])})
+                                   "rect": normalized_rect(char["bbox"], rotation, dimensions)})
                     pieces.append(text)
                     offset = end
             pieces.append("\n")
             offset += 1
-    images = [{"index": index, "rect": normalized_rect(page, image["bbox"])}
+    images = [{"index": index, "rect": normalized_rect(image["bbox"], rotation, dimensions)}
               for index, image in enumerate(page.get_image_info())]
     return {"text": "".join(pieces), "glyphs": glyphs, "images": images,
             "ocr_complete": ocr_source_hash(page.parent) is not None}
@@ -87,7 +98,7 @@ def add_ocr_layer(page, workspace, language):
     rotation = page.rotation
     page.set_rotation(0)
     try:
-        scale = min(300 / 72, 4096 / max(page.rect.width, page.rect.height))
+        scale = min(300 / 72, 4096 / max(page_dimensions(page)))
         pixmap = page.get_pixmap(matrix=pdf.Matrix(scale, scale), alpha=False, colorspace=pdf.csRGB)
         image = Image.frombytes("RGB", [pixmap.width, pixmap.height], pixmap.samples)
         # Existing text (including a previous OCR layer) must not be duplicated.
@@ -123,7 +134,9 @@ def searchable_pdf(source, output, language):
             document.update_object(info_xref, info if kind == "dict" else "<< >>")
             document.xref_set_key(-1, "Info", f"{info_xref} 0 R")
         document.xref_set_key(info_xref, OCR_SOURCE_HASH_KEY, pdf.get_pdf_str(original_hash))
-        document.save(output, garbage=3, deflate=True)
+        staged = Path(directory) / "searchable.pdf"
+        document.save(staged, garbage=3, deflate=True)
+        os.replace(staged, output)
 
 
 def matching_ocr_copy(source, candidate):
@@ -149,18 +162,25 @@ def main():
     if args.operation == "compare":
         if args.candidate is None:
             parser.error("compare requires --candidate")
-        args.output.write_text(json.dumps(matching_ocr_copy(args.source, args.candidate)))
+        payload = json.dumps(matching_ocr_copy(args.source, args.candidate)).encode()
     elif args.operation == "ocr":
         searchable_pdf(args.source, args.output, args.language)
+        return
     else:
         with pdf.open(args.source) as document:
             if args.page < 1 or args.page > len(document):
                 parser.error(f"--page must be between 1 and {len(document)}")
             page = document[args.page - 1]
             if args.operation == "layout":
-                args.output.write_text(json.dumps(page_layout(page), ensure_ascii=False), encoding="utf-8")
+                payload = json.dumps(page_layout(page), ensure_ascii=False).encode()
             else:
-                args.output.write_bytes(image_png(document, page, args.image))
+                if args.image < 0:
+                    parser.error("--image must be nonnegative")
+                payload = image_png(document, page, args.image)
+    with tempfile.TemporaryDirectory(prefix="pdf-output-", dir=args.output.parent) as directory:
+        staged = Path(directory) / "result"
+        staged.write_bytes(payload)
+        os.replace(staged, args.output)
 
 
 if __name__ == "__main__":
