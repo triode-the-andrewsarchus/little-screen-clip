@@ -3093,6 +3093,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shoreline_parser_retains_a_valid_record_before_an_invalid_header() {
+        let mut valid = [0u8; 44].to_vec();
+        valid[4..8].copy_from_slice(&3_i32.to_be_bytes());
+        valid.extend_from_slice(&[0; 24]);
+        assert_eq!(parse_gshhg_b(&valid, 1).len(), 1);
+        for point_count in [-1_i32, i32::MAX, 3] {
+            let mut header = [0u8; 44];
+            header[4..8].copy_from_slice(&point_count.to_be_bytes());
+            assert!(parse_gshhg_b(&header, 2).is_empty());
+            let mut records = valid.clone();
+            records.extend_from_slice(&header);
+            assert_eq!(parse_gshhg_b(&records, 2).len(), 1);
+        }
+    }
+
+    #[test]
     fn surface_preview_loads_ground_color_without_loading_elevation() {
         let root = tempfile::tempdir().unwrap();
         let mut cover = [1u32.to_le_bytes(); 2].concat();
