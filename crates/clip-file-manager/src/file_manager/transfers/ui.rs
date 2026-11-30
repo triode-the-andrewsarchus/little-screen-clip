@@ -181,7 +181,7 @@ impl Transfers {
 
     fn conflict_ui(&mut self, ctx: &egui::Context, palette: &AppPalette) {
         let colors = WorkbenchColors::from_palette(palette);
-        let Some(running) = &self.running else {
+        let Some(running) = &mut self.running else {
             return;
         };
         let conflict = running
@@ -202,7 +202,7 @@ impl Transfers {
                 ui.label(format!("Source: {}", display_path(&conflict.source)));
                 ui.label(format!("Destination: {}", display_path(&conflict.destination)));
                 ui.colored_label(colors.warning, "Replace discards the previous destination, including its contents if it is a folder. It cannot be undone here.");
-                ui.checkbox(&mut self.apply_all, "Apply Replace or Skip to remaining conflicts in this batch");
+                ui.checkbox(&mut running.apply_all, "Apply Replace or Skip to remaining conflicts in this batch");
                 ui.horizontal(|ui| {
                     if ui.add(ButtonRole::Destructive.button("Replace", palette)).clicked() { decision = Some(Decision::Replace); }
                     if ui.add(ButtonRole::Secondary.button("Skip", palette)).clicked() { decision = Some(Decision::Skip); }
@@ -231,7 +231,7 @@ impl Transfers {
                 .progress
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .decision = Some((decision, self.apply_all));
+                .decision = Some((decision, running.apply_all));
             self.conflict_name.clear();
             self.conflict_error = None;
         }

@@ -531,6 +531,7 @@ fn unadmitted_copy(source: PathBuf, destination: PathBuf) -> Running {
         control: Arc::new(Control::default()),
         receiver: None,
         admission: Admission::Unchecked,
+        apply_all: false,
     }
 }
 
@@ -655,6 +656,26 @@ fn transfer_tick_admits_then_completes_ordinary_copy() {
         fs::read(fixture.destination.join("ordinary")).unwrap(),
         b"copied"
     );
+}
+
+#[test]
+fn queued_batch_starts_with_apply_all_unchecked() {
+    let fixture = Fixture::new();
+    let first = fixture.file("first", b"one");
+    let second = fixture.file("second", b"two");
+    let mut running = unadmitted_copy(first, fixture.destination.clone());
+    running.apply_all = true;
+    running.control.cancelled.store(true, Ordering::Relaxed);
+    let mut transfers = Transfers {
+        running: Some(running),
+        ..Transfers::default()
+    };
+    assert!(transfers.enqueue(Kind::Copy(fixture.destination), vec![second]));
+    let pool = super::super::system_route::tests::BlockedJobs::new();
+
+    assert!(transfers.tick(&pool.jobs, false).unwrap().cancelled);
+    assert!(transfers.tick(&pool.jobs, false).is_none());
+    assert!(!transfers.running.as_ref().unwrap().apply_all);
 }
 
 fn trash_item(fixture: &Fixture, name: &str) -> (trash::TrashItem, PathBuf, PathBuf) {
