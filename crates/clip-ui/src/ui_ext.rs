@@ -709,22 +709,6 @@ pub fn themed_button<'a>(
     )
 }
 
-/// Applies contrast-guaranteed text color to an existing `RichText` for a given `fill`.
-pub fn themed_button_rich<'a>(
-    rich: RichText,
-    fill: Color32,
-    preferred_fg: Option<Color32>,
-    palette: &AppPalette,
-) -> StyledButton<'a> {
-    let fg = contrast_text_c32(fill, preferred_fg, palette);
-    StyledButton::new(
-        egui::Button::new(rich.color(fg)),
-        fill,
-        fg,
-        WorkbenchColors::from_palette(palette).accent,
-    )
-}
-
 /// Standard mode/tab toggle button with guaranteed WCAG contrast in both active and inactive states.
 pub fn mode_tab_button<'a>(
     label: impl Into<String>,
@@ -822,26 +806,6 @@ pub fn secondary_button_icon<'a>(
         .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
 }
 
-/// Compact toolbar control with the same contrast and minimum hit target as the
-/// rest of the workbench buttons. Use this instead of ad-hoc tiny buttons.
-pub fn compact_toolbar_button<'a>(
-    label: impl Into<String>,
-    fill: Color32,
-    palette: &AppPalette,
-) -> StyledButton<'a> {
-    compact_toolbar_button_icon(None, label, fill, palette)
-}
-
-/// Compact toolbar control with an optional SVG icon.
-pub fn compact_toolbar_button_icon<'a>(
-    icon: Option<Icon>,
-    label: impl Into<String>,
-    fill: Color32,
-    palette: &AppPalette,
-) -> StyledButton<'a> {
-    secondary_button_icon(icon, label, fill, palette)
-}
-
 /// Standard danger / escape / dismiss button (e.g. Close, Delete, Burn) with guaranteed WCAG contrast.
 pub fn danger_button<'a>(
     label: impl Into<String>,
@@ -890,176 +854,6 @@ pub fn icon_button<'a>(
         colors.accent,
     )
     .min_size(Vec2::splat(CONTROL_HEIGHT))
-}
-
-/// Trait providing high-level, contrast-safe button widgets directly on `egui::Ui`.
-pub trait UiThemedExt {
-    fn mode_tab(
-        &mut self,
-        label: impl Into<String>,
-        is_active: bool,
-        palette: &AppPalette,
-    ) -> Response;
-    fn mode_tab_icon(
-        &mut self,
-        icon: Option<Icon>,
-        label: impl Into<String>,
-        is_active: bool,
-        palette: &AppPalette,
-    ) -> Response;
-    fn action_btn(
-        &mut self,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response;
-    fn action_btn_icon(
-        &mut self,
-        icon: Option<Icon>,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response;
-    fn secondary_btn(
-        &mut self,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response;
-    fn secondary_btn_icon(
-        &mut self,
-        icon: Option<Icon>,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response;
-    fn danger_btn(
-        &mut self,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response;
-    fn danger_btn_icon(
-        &mut self,
-        icon: Option<Icon>,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response;
-    fn icon_btn(
-        &mut self,
-        icon: Icon,
-        size: f32,
-        fill: Color32,
-        preferred_fg: Option<Color32>,
-        palette: &AppPalette,
-    ) -> Response;
-    fn contrast_btn(
-        &mut self,
-        label: impl Into<String>,
-        fill: Color32,
-        preferred_fg: Option<Color32>,
-        palette: &AppPalette,
-    ) -> Response;
-}
-
-impl UiThemedExt for Ui {
-    fn mode_tab(
-        &mut self,
-        label: impl Into<String>,
-        is_active: bool,
-        palette: &AppPalette,
-    ) -> Response {
-        self.add(mode_tab_button(label, is_active, palette))
-    }
-
-    fn mode_tab_icon(
-        &mut self,
-        icon: Option<Icon>,
-        label: impl Into<String>,
-        is_active: bool,
-        palette: &AppPalette,
-    ) -> Response {
-        self.add(mode_tab_button_icon(icon, label, is_active, palette))
-    }
-
-    fn action_btn(
-        &mut self,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response {
-        self.add(action_button(label, fill, palette))
-    }
-
-    fn action_btn_icon(
-        &mut self,
-        icon: Option<Icon>,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response {
-        self.add(action_button_icon(icon, label, fill, palette))
-    }
-
-    fn secondary_btn(
-        &mut self,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response {
-        self.add(secondary_button(label, fill, palette))
-    }
-
-    fn secondary_btn_icon(
-        &mut self,
-        icon: Option<Icon>,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response {
-        self.add(secondary_button_icon(icon, label, fill, palette))
-    }
-
-    fn danger_btn(
-        &mut self,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response {
-        self.add(danger_button(label, fill, palette))
-    }
-
-    fn danger_btn_icon(
-        &mut self,
-        icon: Option<Icon>,
-        label: impl Into<String>,
-        fill: Color32,
-        palette: &AppPalette,
-    ) -> Response {
-        self.add(danger_button_icon(icon, label, fill, palette))
-    }
-
-    fn icon_btn(
-        &mut self,
-        icon: Icon,
-        size: f32,
-        fill: Color32,
-        preferred_fg: Option<Color32>,
-        palette: &AppPalette,
-    ) -> Response {
-        self.add(icon_button(icon, size, fill, preferred_fg, palette))
-    }
-
-    fn contrast_btn(
-        &mut self,
-        label: impl Into<String>,
-        fill: Color32,
-        preferred_fg: Option<Color32>,
-        palette: &AppPalette,
-    ) -> Response {
-        self.add(themed_button(label, fill, preferred_fg, palette))
-    }
 }
 
 /// Returns a process-local monotonic clock for feedback without an egui context.
@@ -1236,31 +1030,6 @@ impl StatusToast {
                 .truncate(),
             )
             .on_hover_text(&msg.text);
-        }
-    }
-
-    pub fn render_pill(&self, ui: &mut egui::Ui, palette: &AppPalette, now: f64) {
-        if let Some((message, started)) = self.active(now) {
-            message.schedule_expiry(ui, *started, self.duration, now);
-            let colors = WorkbenchColors::from_palette(palette);
-            let bg = colors.recessed;
-            let stroke = if message.is_error {
-                colors.danger
-            } else {
-                colors.success
-            };
-            let fg = contrast_text_c32(bg, Some(stroke), palette);
-            egui::Frame::NONE
-                .fill(bg)
-                .stroke(Stroke::new(1.0_f32, stroke))
-                .corner_radius(CornerRadius::from(CONTROL_CORNER_RADIUS))
-                .inner_margin(egui::Margin::from(egui::vec2(SPACE_SM, SPACE_XS)))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        message.icon.ui(ui, CONTROL_ICON_SIZE, fg);
-                        ui.label(egui::RichText::new(&message.text).color(fg));
-                    });
-                });
         }
     }
 
@@ -2018,7 +1787,7 @@ mod tests {
 
     #[test]
     fn feedback_renderers_schedule_idle_expiry_without_polling_persistent_failures() {
-        for style in 0..3 {
+        for style in 0..2 {
             for failure in [false, true] {
                 let ctx = egui::Context::default();
                 let palette = AppPalette::default();
@@ -2045,7 +1814,6 @@ mod tests {
                             ctx.root_ui(|ui| {
                                 egui::CentralPanel::default().show(ui, |ui| match style {
                                     0 => toast.render(ui, 10.25, &palette),
-                                    1 => toast.render_pill(ui, &palette, 10.25),
                                     _ => StatusToast::render_opt(
                                         &toast.toast,
                                         4.0,

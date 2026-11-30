@@ -537,14 +537,15 @@ impl RollingAudioStripState {
                 } else {
                     let num_bars = (rect.width() as usize).clamp(50, 1000);
                     let bar_w = rect.width() / num_bars as f32;
+                    let duration_per_bar = total_dur / num_bars as f32;
                     let total_frames = self.mono_samples.len();
                     let sel_range = self.selected_region.map(|(a, b)| (a.min(b), a.max(b)));
 
                     let mut mesh = egui::Mesh::default();
                     for b in 0..num_bars {
                         let bar_x = rect.min.x + b as f32 * bar_w;
-                        let t_start = ((bar_x - rect.min.x) / rect.width()) * total_dur;
-                        let t_end = (((bar_x + bar_w) - rect.min.x) / rect.width()) * total_dur;
+                        let t_start = b as f32 * duration_per_bar;
+                        let t_end = (b + 1) as f32 * duration_per_bar;
                         let t_mid = (t_start + t_end) * 0.5;
 
                         let f_s = ((t_start * self.sample_rate as f32) as usize).min(total_frames);
