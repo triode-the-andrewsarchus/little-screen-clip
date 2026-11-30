@@ -2192,51 +2192,51 @@ impl Viewer {
             .auto_shrink([false, false])
             .min_scrolled_height(0.0)
             .show(ui, |ui| {
-                let Some(feature) = self.document.features.get(self.selected) else {
-                    ui.weak("No features");
-                    return;
-                };
-                ui.strong(&feature.name);
-                ui.label(format!(
-                    "{} positions · {} segments",
-                    feature.points,
-                    feature.paths.len()
-                ));
-                if matches!(feature.kind, Kind::Line | Kind::Polygon) {
+                if let Some(feature) = self.document.features.get(self.selected) {
+                    ui.strong(&feature.name);
                     ui.label(format!(
-                        "Spherical length {}",
-                        self.config.geography.units.distance(feature.distance_m)
+                        "{} positions · {} segments",
+                        feature.points,
+                        feature.paths.len()
                     ));
-                }
-                if let Some([low, high]) = feature.elevation {
-                    ui.label(format!(
-                        "Supplied elevation {}",
-                        self.config.geography.units.elevation_range(low, high)
-                    ));
-                }
-                if let Some(sample) = self.current.and_then(|hit| self.sample(hit)) {
-                    ui.separator();
-                    ui.strong("Selected position");
-                    ui.label(format!("Latitude {:.6}", sample.point.lat));
-                    ui.label(format!("Longitude {:.6}", sample.point.lon));
-                    if let Some(value) = sample.point.elevation {
+                    if matches!(feature.kind, Kind::Line | Kind::Polygon) {
                         ui.label(format!(
-                            "Elevation {}",
-                            self.config.geography.units.elevation(value)
+                            "Spherical length {}",
+                            self.config.geography.units.distance(feature.distance_m)
                         ));
                     }
-                    radiation::show_reading(ui, &sample.point);
-                    if !sample.point.time.is_empty() {
-                        ui.add(egui::Label::new(&sample.point.time).wrap());
+                    if let Some([low, high]) = feature.elevation {
+                        ui.label(format!(
+                            "Supplied elevation {}",
+                            self.config.geography.units.elevation_range(low, high)
+                        ));
                     }
-                    ui.label(format!(
-                        "Along feature {}",
-                        self.config.geography.units.distance(sample.distance_m)
-                    ));
-                }
-                for (name, value) in &feature.properties {
-                    ui.strong(name);
-                    ui.add(egui::Label::new(value).wrap());
+                    if let Some(sample) = self.current.and_then(|hit| self.sample(hit)) {
+                        ui.separator();
+                        ui.strong("Selected position");
+                        ui.label(format!("Latitude {:.6}", sample.point.lat));
+                        ui.label(format!("Longitude {:.6}", sample.point.lon));
+                        if let Some(value) = sample.point.elevation {
+                            ui.label(format!(
+                                "Elevation {}",
+                                self.config.geography.units.elevation(value)
+                            ));
+                        }
+                        radiation::show_reading(ui, &sample.point);
+                        if !sample.point.time.is_empty() {
+                            ui.add(egui::Label::new(&sample.point.time).wrap());
+                        }
+                        ui.label(format!(
+                            "Along feature {}",
+                            self.config.geography.units.distance(sample.distance_m)
+                        ));
+                    }
+                    for (name, value) in &feature.properties {
+                        ui.strong(name);
+                        ui.add(egui::Label::new(value).wrap());
+                    }
+                } else {
+                    ui.label("No feature selected");
                 }
                 for note in &self.document.notes {
                     ui.add(egui::Label::new(note).wrap());
@@ -2514,11 +2514,21 @@ fn paint_strip_map(
 }
 
 fn live_scene_time(ctx: &egui::Context) -> DateTime<Utc> {
-    let now = Utc::now();
-    ctx.request_repaint_after(std::time::Duration::from_nanos(
-        1_000_000_000_u64.saturating_sub(u64::from(now.timestamp_subsec_nanos())),
-    ));
-    DateTime::from_timestamp(now.timestamp(), 0).unwrap_or(now)
+    let (time, repaint_delay) = scene_second(Utc::now());
+    ctx.request_repaint_after(repaint_delay);
+    time
+}
+
+fn scene_second(now: DateTime<Utc>) -> (DateTime<Utc>, std::time::Duration) {
+    const NANOS_PER_SECOND: u32 = 1_000_000_000;
+    // Chrono represents a leap second with nanoseconds above one billion.
+    let fraction = now.timestamp_subsec_nanos() % NANOS_PER_SECOND;
+    let time = DateTime::from_timestamp(now.timestamp(), now.timestamp_subsec_nanos() - fraction)
+        .unwrap_or(now);
+    (
+        time,
+        std::time::Duration::from_nanos(u64::from(NANOS_PER_SECOND - fraction)),
+    )
 }
 
 fn show_sky_object(ui: &egui::Ui, rect: egui::Rect, frame: &gpu::Frame) {
@@ -2755,6 +2765,40 @@ pub(super) fn show_list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_documents_can_render_the_feature_details_panel() {
+        let mut viewer = Viewer::for_photos(AppConfig::default());
+        let palette = AppPalette::default();
+        let ctx = egui::Context::default();
+        let _ = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 480.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| viewer.details(ui, &palette));
+                })
+            },
+        );
+    }
+
+    #[test]
+    fn scene_ticks_preserve_leap_seconds_and_repaint_on_the_next_second() {
+        let normal = "2016-12-31T23:59:59.750Z".parse::<DateTime<Utc>>().unwrap();
+        let leap = "2016-12-31T23:59:60.750Z".parse::<DateTime<Utc>>().unwrap();
+        for (now, fraction) in [(normal, 0), (leap, 1_000_000_000)] {
+            let (scene_time, delay) = scene_second(now);
+            assert_eq!(scene_time.timestamp(), now.timestamp());
+            assert_eq!(scene_time.timestamp_subsec_nanos(), fraction);
+            assert_eq!(delay, std::time::Duration::from_millis(250));
+        }
+    }
 
     #[test]
     fn scene_transition_eases_through_real_instants_in_both_directions() {
