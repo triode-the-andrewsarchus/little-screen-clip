@@ -1,5 +1,7 @@
 //! EDA / PCB fabrication, Excellon drill, centroid, HPGL, and KiCad strips and viewers.
 
+pub(super) mod detail;
+mod hpgl_canvas;
 mod kicad;
 pub(super) mod raster_task;
 mod retained;
@@ -271,7 +273,8 @@ fn paint_strip_contents(
 struct ViewerState {
     drawing: Option<Result<retained::Drawing, String>>,
     raster: ViewerRaster,
-    detail: ViewerRaster,
+    detail: detail::TileCache<RasterRequest, egui::ColorImage, TextureHandle>,
+    hpgl: hpgl_canvas::PlotCache,
     source_lines: Vec<std::ops::Range<usize>>,
     selected_line: Option<usize>,
     source_scroll: bool,
@@ -895,19 +898,32 @@ fn render_center_panel(
 }
 
 fn update_detail(ui: &egui::Ui, rect: Rect, doc: &Arc<Document>, state: &mut ViewerState) {
-    if let Some((bounds, y_down)) = detail_geometry(doc)
-        && let Some(view) = RasterView::new(rect, state)
-        && let Some(mapping) = view.mapping(bounds, y_down)
-        && let Some(region) = detail_region(rect, &mapping, view.scale, ui.ctx().pixels_per_point())
-    {
-        let layers =
-            matches!(doc.as_ref(), Document::KicadPcb(_)).then(|| state.pcb_layers.clone());
-        state
-            .detail
-            .update(ui.ctx(), doc, RasterRequest::Detail(region, layers));
-    } else if state.detail.pending.is_some() || state.detail.display.is_some() {
-        state.detail.clear(ui.ctx());
-    }
+    let regions = detail_geometry(doc)
+        .and_then(|(bounds, y_down)| {
+            let view = RasterView::new(rect, state)?;
+            let mapping = view.mapping(bounds, y_down)?;
+            let visible = rect.intersect(view.drawn).intersect(ui.clip_rect());
+            Some(detail::detail_regions(
+                visible,
+                &mapping,
+                view.scale,
+                ui.ctx().pixels_per_point(),
+            ))
+        })
+        .unwrap_or_default();
+    let layers = matches!(doc.as_ref(), Document::KicadPcb(_)).then(|| state.pcb_layers.clone());
+    let wanted = regions
+        .into_iter()
+        .map(|region| RasterRequest::Detail(region, layers.clone()))
+        .collect();
+    let document = Arc::clone(doc);
+    state.detail.update(
+        ui.ctx(),
+        wanted,
+        RasterRequest::compatible,
+        move |request, cancel| request.render(&document, cancel),
+        |ctx, image| ctx.load_texture("eda-detail", image, egui::TextureOptions::NEAREST),
+    );
 }
 
 fn spice_tabs(ui: &mut egui::Ui, state: &mut ViewerState, primary: &str) {
@@ -1029,11 +1045,6 @@ impl ViewerRaster {
         ctx.request_repaint_after(REPAINT_INTERVAL);
     }
 
-    fn clear(&mut self, ctx: &egui::Context) {
-        self.display = None;
-        self.retire_pending(ctx);
-    }
-
     fn retire_pending(&mut self, ctx: &egui::Context) {
         if let Some((_, task)) = &self.pending {
             task.token.store(true, Ordering::Relaxed);
@@ -1135,11 +1146,16 @@ fn paint_raster(
     painter.image(view.texture.id(), view.drawn, uv, Color32::WHITE);
     let (bounds, y_down) = geometry?;
     let mapping = view.mapping(bounds, y_down)?;
-    if let Some((RasterRequest::Detail(region, _), Ok(texture))) = &state.detail.display {
-        let detail = mapping.region_rect(*region);
-        painter
-            .with_clip_rect(view.drawn.intersect(painter.clip_rect()))
-            .image(texture.id(), detail, uv, Color32::WHITE);
+    let detail_painter = painter.with_clip_rect(view.drawn.intersect(painter.clip_rect()));
+    for (request, texture) in state.detail.visible() {
+        if let (RasterRequest::Detail(region, _), Ok(texture)) = (request, texture) {
+            detail_painter.image(
+                texture.id(),
+                mapping.region_rect(*region),
+                uv,
+                Color32::WHITE,
+            );
+        }
     }
     Some(mapping)
 }
@@ -1195,40 +1211,6 @@ fn detail_geometry(doc: &Document) -> Option<([f64; 4], bool)> {
         )),
         _ => None,
     }
-}
-
-pub(super) fn detail_region(
-    rect: Rect,
-    mapping: &RasterMapping,
-    base_scale: f32,
-    dpr: f32,
-) -> Option<RasterRegion> {
-    if base_scale * dpr <= 1.0 {
-        return None;
-    }
-    // A quantized density and padded origin let nearby views share a tile.
-    let ppm = mapping.points_per_mm[0];
-    let side = f64::from(rect.width().max(rect.height())).max(1.0);
-    let cap = ppm * f64::from(RasterRegion::MAX_SIDE - 128) / side;
-    let pixels_per_mm = 2.0_f64.powf((ppm * f64::from(dpr)).log2().ceil()).min(cap);
-    if !pixels_per_mm.is_finite() || pixels_per_mm <= ppm / f64::from(base_scale) {
-        return None;
-    }
-    let y_down = mapping.points_per_mm[1] > 0.0;
-    let direction = if y_down { 1.0 } else { -1.0 };
-    let top = mapping.world(rect.left_top());
-    let origin = [top[0], top[1] * direction]
-        .map(|coord| ((coord * pixels_per_mm / 64.0).floor() - 1.0) * 64.0 / pixels_per_mm);
-    let size = [rect.width(), rect.height()].map(|side| {
-        ((f64::from(side) * pixels_per_mm / ppm / 64.0).ceil() as u32 * 64 + 128)
-            .min(RasterRegion::MAX_SIDE)
-    });
-    Some(RasterRegion {
-        origin: [origin[0], origin[1] * direction],
-        size,
-        pixels_per_mm,
-        y_down,
-    })
 }
 
 fn raster_cursor(ui: &egui::Ui, rect: Rect, mapping: &RasterMapping) -> Option<[f64; 2]> {
@@ -1398,10 +1380,10 @@ fn paint_hpgl_canvas(
     let bounds = hpgl.bounds_mm;
     paint_origin_crosshair(&painter, fit_rect, rect, bounds, state.zoom, state.pan);
 
-    let pointer = super::ui::preview_hovered(ui, rect)
-        .then(|| ui.input(|i| i.pointer.hover_pos()))
+    let pointer = (response.hovered() && super::ui::preview_hovered(ui, rect))
+        .then(|| response.hover_pos())
         .flatten();
-    let hit_line = paint_hpgl_segments(&painter, fit_rect, hpgl, state, pointer, colors);
+    let hit_line = hpgl_canvas::paint_segments(&painter, fit_rect, hpgl, state, pointer, colors);
     if state.zoom >= 1.4 {
         paint_hpgl_labels(&painter, fit_rect, hpgl, state);
     }
@@ -1411,59 +1393,6 @@ fn paint_hpgl_canvas(
         state.select_line(line);
     }
     cursor_coords(ui, fit_rect, bounds, state.zoom, state.pan, false)
-}
-
-fn paint_hpgl_segments(
-    painter: &egui::Painter,
-    rect: Rect,
-    hpgl: &HpglDocument,
-    state: &ViewerState,
-    pointer: Option<Pos2>,
-    colors: WorkbenchColors,
-) -> Option<usize> {
-    let bounds = hpgl.bounds_mm;
-    let step = hpgl.segments.len().div_ceil(30_000).max(1);
-    let mut nearest = 64.0_f32;
-    let mut hit_line = None;
-
-    for seg in hpgl.segments.iter().step_by(step) {
-        let visible = if seg.pen_down {
-            !state.hidden_pens.contains(&seg.pen)
-        } else {
-            state.show_rapid_moves
-        };
-        if !visible {
-            continue;
-        }
-        let from =
-            crate::ui_ext::fit_cartesian_point(rect, bounds, seg.from, state.zoom, state.pan);
-        let to = crate::ui_ext::fit_cartesian_point(rect, bounds, seg.to, state.zoom, state.pan);
-        let is_selected = state.selected_line == Some(seg.line);
-        let color = if is_selected {
-            colors.focus
-        } else if !seg.pen_down {
-            Color32::from_rgba_unmultiplied(128, 136, 148, 85)
-        } else {
-            let [r, g, b] = pen_rgb(seg.pen);
-            Color32::from_rgb(r, g, b)
-        };
-        let width = if is_selected {
-            2.6
-        } else if seg.pen_down {
-            1.6
-        } else {
-            0.8
-        };
-        painter.line_segment([from, to], Stroke::new(width, color));
-        if let Some(pointer) = pointer {
-            let (_, d2) = crate::ui_ext::segment_hit(pointer, from, to);
-            if d2 < nearest {
-                nearest = d2;
-                hit_line = Some(seg.line);
-            }
-        }
-    }
-    hit_line
 }
 
 fn paint_hpgl_labels(
@@ -1927,12 +1856,18 @@ mod tests {
         for y_down in [true, false] {
             let mapping =
                 RasterMapping::new(base, [1200, 600], [-40.0, -20.0, 40.0, 20.0], y_down).unwrap();
-            let tile = detail_region(viewport, &mapping, 5.0, 2.0).unwrap();
+            let tiles = detail::detail_regions(viewport, &mapping, 5.0, 2.0);
+            let coverage = tiles.iter().fold(Rect::NOTHING, |coverage, tile| {
+                coverage.union(mapping.region_rect(*tile))
+            });
+            assert!(coverage.expand(0.001).contains_rect(viewport));
+            assert!(tiles.len() > 1);
+            let tile = tiles[0];
+            assert!(tile.pixels_per_mm >= mapping.points_per_mm[0] * 2.0);
             let rect = Rect::from_two_pos(
                 mapping.screen(tile.origin),
                 mapping.screen(tile.far_corner()),
             );
-            assert!(rect.contains_rect(viewport));
             assert!(
                 tile.size
                     .into_iter()

@@ -11,10 +11,18 @@ pub(in crate::file_manager) fn poll_current<K: PartialEq, T: Send + 'static>(
     pending: &mut RasterTask<K, T>,
     wanted: &K,
 ) -> Poll<Option<Result<T, String>>> {
+    poll_matching(ctx, pending, |key| key == wanted)
+}
+
+pub(super) fn poll_matching<K, T: Send + 'static>(
+    ctx: &egui::Context,
+    pending: &mut RasterTask<K, T>,
+    matches: impl FnOnce(&K) -> bool,
+) -> Poll<Option<Result<T, String>>> {
     let Some((key, task)) = pending else {
         return Poll::Ready(None);
     };
-    let current = &*key == wanted && !task.token.load(Ordering::Relaxed);
+    let current = matches(key) && !task.token.load(Ordering::Relaxed);
     if !current {
         task.token.store(true, Ordering::Relaxed);
     }

@@ -1,6 +1,7 @@
 use crate::file_manager::{
     eda::{
         self,
+        detail::{TileCache, detail_regions},
         raster_task::{REPAINT_INTERVAL, RasterTask, poll_current},
     },
     preview_job::Task,
@@ -42,7 +43,7 @@ pub(super) struct View {
     pan: Vec2,
     pending: RasterTask<OverviewKey, Prepared>,
     display: Option<(OverviewKey, Result<Display, String>)>,
-    detail: RasterCache<RasterRegion>,
+    detail: TileCache<(RasterRegion, HiddenLayers), ArtworkRaster, Textures>,
     hidden_layers: HiddenLayers,
     layer_overview: RasterCache<HiddenLayers>,
 }
@@ -175,7 +176,7 @@ impl View {
                 .show(ui, |ui| board_layers(ui, result, &mut self.hidden_layers))
                 .inner
         {
-            self.detail = RasterCache::default();
+            self.detail = TileCache::default();
         }
         let overview = if self.hidden_layers.is_empty() {
             self.layer_overview = RasterCache::default();
@@ -245,39 +246,41 @@ impl View {
             return;
         };
 
-        let local = rect.intersect(drawn);
-        let wanted = local
-            .is_positive()
-            .then(|| eda::detail_region(local, &mapping, scale, ui.ctx().pixels_per_point()))
-            .flatten();
+        let local = rect.intersect(drawn).intersect(painter.clip_rect());
+        let wanted = detail_regions(local, &mapping, scale, ui.ctx().pixels_per_point())
+            .into_iter()
+            .map(|region| (region, self.hidden_layers.clone()))
+            .collect();
+        let comparison = Arc::clone(&display.comparison);
+        self.detail.update(
+            ui.ctx(),
+            wanted,
+            |(_, a), (_, b)| a == b,
+            move |(region, hidden), cancel| comparison.detail(region, &hidden, cancel),
+            |ctx, raster| Textures::upload_with_options(ctx, raster, egui::TextureOptions::NEAREST),
+        );
+
         let mut detail_text = String::new();
-        if let Some(region) = wanted {
-            let comparison = Arc::clone(&display.comparison);
-            let hidden = self.hidden_layers.clone();
-            self.detail.update(ui.ctx(), region, move |region, cancel| {
-                comparison.detail(region, &hidden, cancel)
-            });
-            if let Some((region, textures)) = &self.detail.display {
-                let detail_rect = mapping.region_rect(*region);
-                let clip = detail_rect.intersect(local);
-                if clip.is_positive() {
-                    let painter = painter.with_clip_rect(clip);
-                    painter.rect_filled(detail_rect, 0.0, background());
-                    canvas.paint(&painter, detail_rect, textures);
-                    detail_text = format!("Detail {:.4} {unit}/px", textures.pitch);
+        let detail_painter = painter.with_clip_rect(local);
+        for ((region, _), result) in self.detail.visible() {
+            match result {
+                Ok(textures) => {
+                    let detail_rect = mapping.region_rect(*region);
+                    detail_painter.rect_filled(detail_rect, 0.0, background());
+                    canvas.paint(&detail_painter, detail_rect, textures);
+                    if detail_text.is_empty() {
+                        detail_text = format!("Detail {:.4} {unit}/px", textures.pitch);
+                    }
                 }
+                Err(error) => detail_text = format!("Detail unavailable · {error}"),
             }
-            if let Some((_, error)) = &self.detail.failed {
-                detail_text = format!("Detail unavailable · {error}");
-            } else if self.detail.pending.is_some() {
-                detail_text.push_str(if detail_text.is_empty() {
-                    "Rendering detail…"
-                } else {
-                    " · Updating…"
-                });
-            }
-        } else {
-            self.detail = RasterCache::default();
+        }
+        if self.detail.pending.is_some() {
+            detail_text.push_str(if detail_text.is_empty() {
+                "Rendering detail…"
+            } else {
+                " · Updating…"
+            });
         }
         eda::paint_crosshair(&painter, rect, mapping.screen([0.0, 0.0]));
         if !detail_text.is_empty() {
@@ -350,7 +353,7 @@ impl View {
         self.display = None;
         self.hidden_layers.clear();
         self.layer_overview = RasterCache::default();
-        self.detail = RasterCache::default();
+        self.detail = TileCache::default();
         match poll_current(ctx, &mut self.pending, &wanted) {
             Poll::Pending => return,
             Poll::Ready(Some(result)) => {
@@ -409,6 +412,14 @@ impl Display {
 
 impl Textures {
     fn upload(ctx: &egui::Context, raster: ArtworkRaster) -> Self {
+        Self::upload_with_options(ctx, raster, egui::TextureOptions::LINEAR)
+    }
+
+    fn upload_with_options(
+        ctx: &egui::Context,
+        raster: ArtworkRaster,
+        options: egui::TextureOptions,
+    ) -> Self {
         let upload = |thumb: ImageThumbnail| {
             ctx.load_texture(
                 "artwork comparison",
@@ -416,7 +427,7 @@ impl Textures {
                     [thumb.width as usize, thumb.height as usize],
                     &thumb.premultiplied_rgba,
                 ),
-                egui::TextureOptions::LINEAR,
+                options,
             )
         };
         Self {
