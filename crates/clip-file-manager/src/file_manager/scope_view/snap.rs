@@ -112,11 +112,11 @@ impl CursorSnap {
         ));
     }
 
-    pub fn poll(&mut self, active: usize) -> Option<f64> {
+    pub fn poll(&mut self) -> Option<f64> {
         let result = self.job.as_ref()?.1.poll()?;
         let (requested, _) = self.job.take()?;
         if let Ok(Ok(raw)) = result {
-            return self.arrive(active, requested.channel, raw);
+            return self.arrive(requested.channel, raw);
         }
         if self.target.as_ref() == Some(&requested) {
             self.target = None;
@@ -124,10 +124,10 @@ impl CursorSnap {
         None
     }
 
-    fn arrive(&mut self, active: usize, channel: usize, raw: RawChannel) -> Option<f64> {
+    fn arrive(&mut self, channel: usize, raw: RawChannel) -> Option<f64> {
         self.window = Some((channel, raw));
         let target = self.target.as_ref()?;
-        if target.channel != active || channel != active {
+        if target.channel != channel {
             return None;
         }
         let resolved = target.resolve(&self.window.as_ref()?.1)?;
@@ -165,8 +165,48 @@ mod tests {
         let channel = channel();
         assert_eq!(snap.place(0, &channel, 1.7, 0.8, false, None), 1.7);
         assert_eq!(snap.place(0, &channel, 3.7, 0.8, false, None), 3.7);
-        assert_eq!(snap.arrive(0, 0, window()), Some(3.5));
+        assert_eq!(snap.arrive(0, window()), Some(3.5));
         assert_eq!(snap.place(0, &channel, 1.7, 0.8, false, None), 1.5);
+    }
+
+    #[test]
+    fn moving_a_shared_cursor_snaps_to_the_lane_where_it_was_grabbed() {
+        use super::super::{PlotData, Scope, ScopeTrace, Viewer};
+        use std::{sync::atomic::AtomicBool, time::Instant};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("two-crossings.csv");
+        std::fs::write(
+            &path,
+            b"X,CH1,CH2,Start,Increment,\nSequence,Volt,Volt,0,1e-3,\n0,1,1\n1,-1,1\n2,-1,-1\n3,-1,-1\n4,-1,-1\n",
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let ctx = Context::default();
+        let mut view = Viewer::load(&path, &cancel).unwrap();
+        let lanes = vec![ScopeTrace::Recorded(0), ScopeTrace::Recorded(1)];
+        for cached in [true, false] {
+            view.cursors = [Some(0.001), Some(0.003)];
+            view.cursor_scope = Scope::new(lanes.clone(), Some(2));
+            view.detail = cached.then(|| {
+                let span = view.span.clone();
+                let detail = reads::detail(&view.recording, span.clone(), &cancel).unwrap();
+                (span, PlotData::Raw(detail))
+            });
+            view.select_at(0.001, 0.0009, false, ScopeTrace::Recorded(1));
+            if !cached {
+                view.snaps[0].request(&view.recording, &ctx);
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while view.snaps[0].pending() {
+                    view.poll(&ctx);
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            assert_eq!(view.cursors, [Some(0.0015), Some(0.003)]);
+            assert_eq!(view.active, 0);
+            assert_eq!(view.cursor_scope.lanes.as_ref(), Some(&lanes));
+        }
     }
 
     #[test]
@@ -175,9 +215,9 @@ mod tests {
         let channel = channel();
         snap.place(0, &channel, 1.7, 0.8, false, None);
         assert_eq!(snap.place(0, &channel, 1.7, 0.8, true, None), 1.7);
-        assert_eq!(snap.arrive(0, 0, window()), None);
+        assert_eq!(snap.arrive(0, window()), None);
         assert_eq!(snap.place(1, &channel, 1.7, 0.8, false, None), 1.7);
-        assert_eq!(snap.arrive(1, 0, window()), None);
-        assert_eq!(snap.arrive(1, 1, window()), Some(1.5));
+        assert_eq!(snap.arrive(0, window()), None);
+        assert_eq!(snap.arrive(1, window()), Some(1.5));
     }
 }

@@ -1705,23 +1705,21 @@ impl Viewer {
     }
 
     fn place_cursor(&mut self, slot: usize, time: f64, radius: f64, free: bool, trace: ScopeTrace) {
-        if free || trace == ScopeTrace::Math {
-            self.snaps[slot].clear();
-            self.cursors[slot] = Some(time);
-            return;
-        }
-        if let ScopeTrace::Filtered(index) = trace {
-            self.snaps[slot].clear();
-            self.cursors[slot] = Some(self.filters.snap(index, time, radius).unwrap_or(time));
-            return;
-        }
-        let detail = self
-            .detail
-            .as_ref()
-            .and_then(|(_, data)| data.raw(self.active));
-        let meta = &self.overview.channels[self.active];
-        self.cursors[slot] =
-            Some(self.snaps[slot].place(self.active, meta, time, radius, free, detail));
+        self.cursors[slot] = Some(match trace {
+            ScopeTrace::Recorded(index) if !free => {
+                let detail = self.detail.as_ref().and_then(|(_, data)| data.raw(index));
+                let meta = &self.overview.channels[index];
+                self.snaps[slot].place(index, meta, time, radius, false, detail)
+            }
+            ScopeTrace::Filtered(index) if !free => {
+                self.snaps[slot].clear();
+                self.filters.snap(index, time, radius).unwrap_or(time)
+            }
+            _ => {
+                self.snaps[slot].clear();
+                time
+            }
+        });
     }
 
     fn poll(&mut self, ctx: &Context) {
@@ -1780,7 +1778,7 @@ impl Viewer {
         }
         self.math_state.poll();
         for (cursor, snap) in self.cursors.iter_mut().zip(&mut self.snaps) {
-            if let Some(time) = snap.poll(self.active) {
+            if let Some(time) = snap.poll() {
                 *cursor = Some(time);
             }
         }
