@@ -804,31 +804,35 @@ mod tests {
             total_frames,
             ch1_samples: ch1.into(),
             ch2_samples: if stereo { Some(ch2.into()) } else { None },
-            overview_peaks1: vec![1.0; 200],
-            overview_peaks2: if stereo { Some(vec![1.0; 200]) } else { None },
-            peaks_lvl0_ch1: peaks_lvl0.clone(),
-            peaks_lvl0_ch2: if stereo {
-                Some(peaks_lvl0.clone())
+            overview_peaks1: vec![1.0; 200].into(),
+            overview_peaks2: if stereo {
+                Some(vec![1.0; 200].into())
             } else {
                 None
             },
-            peaks_lvl1_ch1: Vec::new(),
+            peaks_lvl0_ch1: peaks_lvl0.clone().into(),
+            peaks_lvl0_ch2: if stereo {
+                Some(peaks_lvl0.into())
+            } else {
+                None
+            },
+            peaks_lvl1_ch1: Default::default(),
             peaks_lvl1_ch2: None,
-            peaks_lvl2_ch1: Vec::new(),
+            peaks_lvl2_ch1: Default::default(),
             peaks_lvl2_ch2: None,
             spectrogram_width: 100,
             spectrogram_height: 50,
-            spectrogram_rgba: vec![0u8; 100 * 50 * 4],
+            spectrogram_rgba: vec![0u8; 100 * 50 * 4].into(),
             note_strip_width: 100,
             note_strip_height: 20,
-            note_strip_rgba: vec![0u8; 100 * 20 * 4],
-            note_strip_info: Vec::new(),
-            spectral_colors: vec![[100, 100, 100]; 100],
-            transients: vec![0.1, 0.5],
+            note_strip_rgba: vec![0u8; 100 * 20 * 4].into(),
+            note_strip_info: Default::default(),
+            spectral_colors: vec![[100, 100, 100]; 100].into(),
+            transients: vec![0.1, 0.5].into(),
             is_transients_ready: true,
             is_spectrogram_ready: true,
-            ultrasonic_roi: Vec::new(),
-            ultrasonic_peak_times: Vec::new(),
+            ultrasonic_roi: Default::default(),
+            ultrasonic_peak_times: Default::default(),
             is_truncated: false,
             truncation_warning: None,
         }

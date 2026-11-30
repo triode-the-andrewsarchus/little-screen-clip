@@ -650,7 +650,7 @@ impl AudioPreviewState {
                 }
 
                 // Draw peak burst markers
-                for &peak_t in &analysis.ultrasonic_peak_times {
+                for &peak_t in analysis.ultrasonic_peak_times.iter() {
                     let px = time_to_roi_x(peak_t);
                     painter.line_segment(
                         [

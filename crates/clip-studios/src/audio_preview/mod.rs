@@ -910,7 +910,7 @@ impl AudioPreviewState {
             .or_else(|| {
                 self.analysis
                     .as_deref()
-                    .map(|analysis| analysis.transients.as_slice())
+                    .map(|analysis| analysis.transients.as_ref())
             })
             .unwrap_or_default()
     }

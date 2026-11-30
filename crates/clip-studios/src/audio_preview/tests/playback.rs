@@ -243,7 +243,7 @@ fn test_transient_toggle_and_snapping_integration() {
     let mut analysis = compute_full_audio_analysis(&p, 50).expect("analysis");
     // Add a synthetic transient if empty to verify snapping
     if analysis.transients.is_empty() {
-        analysis.transients.push(1.234);
+        analysis.transients = [1.234].into();
     }
     state.analysis = Some(Arc::new(analysis.clone()));
 
