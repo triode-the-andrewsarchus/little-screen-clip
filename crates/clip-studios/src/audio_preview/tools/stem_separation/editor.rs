@@ -1,5 +1,7 @@
 //! Batch editor handoffs use independent checked session copies.
 use super::*;
+use little_clip_core::{kernel_interface, process::CommandRequest};
+use rustix::fs::{AtFlags, CWD, linkat};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 
@@ -38,13 +40,10 @@ fn render_stem_handoff(
 }
 
 fn spawn_stem_editor(editor: &str, paths: &[PathBuf], names: &[String]) -> Result<String, String> {
-    let parent = little_clip_core::kernel_interface::pin_content_directory(
-        paths
-            .first()
-            .and_then(|path| path.parent())
-            .ok_or("No stem editor inputs")?,
-    )
-    .map_err(|error| error.to_string())?;
+    if paths.is_empty() || paths.len() != names.len() {
+        return Err("Missing stem editor inputs".into());
+    }
+    let parent = session_edit::audio_session_directory()?;
     let mut workspace = tempfile::Builder::new()
         .prefix("stem-editor-")
         .permissions(std::fs::Permissions::from_mode(0o700))
@@ -62,25 +61,31 @@ fn spawn_stem_editor(editor: &str, paths: &[PathBuf], names: &[String]) -> Resul
             if Path::new(&filename).file_name() != Some(std::ffi::OsStr::new(&filename)) {
                 return Err("Invalid stem name".to_owned());
             }
-            // Private aliases keep vocals/drums/bass/other track names, while the
-            // external editor sees only independent rendered copies.
-            std::os::unix::fs::symlink(path, anchor.join(&filename))
-                .map_err(|error| error.to_string())?;
+            // A retained link to each checked render keeps the editor workspace
+            // independent of the originals and of the temporary render names.
+            let rendered =
+                kernel_interface::open_content(path, false).map_err(|error| error.to_string())?;
+            let fd_path = format!("/proc/self/fd/{}", rendered.as_raw_fd());
+            linkat(
+                CWD,
+                fd_path.as_str(),
+                &directory,
+                filename.as_str(),
+                AtFlags::SYMLINK_FOLLOW,
+            )
+            .map_err(|error| error.to_string())?;
             Ok(physical.join(filename))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let mut command = std::process::Command::new(editor);
-    if editor_is_audacity(editor) {
-        prepare_isolated_audacity_command(&mut command, &physical, &aliases)?;
+    let command = CommandRequest::new(editor);
+    let command = if editor_is_audacity(editor) {
+        prepare_isolated_audacity_command(command, &physical, &aliases)?
     } else {
-        command.args(&aliases);
-    }
-    let mut child = command
-        .spawn()
+        command.args(&aliases)
+    };
+    command
+        .launch_handoff()
         .map_err(|error| format!("Could not launch {editor}: {error}"))?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
     // The receiver may forward the LOF/aliases to an existing process.
     workspace.disable_cleanup(true);
     Ok(format!("Opened stems in {editor}"))
@@ -119,6 +124,32 @@ impl AudioPreviewState {
 mod tests {
     use super::*;
     use crate::audio_preview::tests::{empty_audio_analysis, write_stereo_pcm_fixture};
+
+    #[test]
+    fn editor_workspace_keeps_tracks_after_the_original_stem_workspace_is_removed() {
+        let original = tempfile::tempdir().unwrap();
+        let control = tempfile::tempdir().unwrap();
+        let source = original.path().join("copy.wav");
+        std::fs::write(&source, b"independent rendered stem").unwrap();
+        let editor = control.path().join("editor");
+        std::fs::write(&editor, format!(
+            "#!/bin/sh\ncd '{}' || exit 2\nprintf '%s\\n' \"$1\" > alias.tmp\nmv alias.tmp alias\n",
+            control.path().display(),
+        )).unwrap();
+        std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
+        spawn_stem_editor(editor.to_str().unwrap(), &[source], &["vocals".into()]).unwrap();
+        let alias_file = control.path().join("alias");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !alias_file.exists() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let alias = PathBuf::from(std::fs::read_to_string(alias_file).unwrap().trim());
+        assert!(!alias.starts_with(original.path()));
+        drop(original);
+        assert_eq!(std::fs::read(&alias).unwrap(), b"independent rendered stem");
+        std::fs::remove_dir_all(alias.parent().unwrap()).unwrap();
+    }
 
     #[test]
     fn stem_editor_renders_all_edits_and_retains_independent_copies() {

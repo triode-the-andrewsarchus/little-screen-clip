@@ -91,8 +91,13 @@ fn audacity_stem_list_imports_each_file_as_a_track() {
 fn isolated_audacity_profile_is_writable_and_skips_effect_scanning() {
     let workspace = tempfile::tempdir().unwrap();
     let stems = vec![PathBuf::from("/tmp/stems/vocals.wav")];
-    let mut command = std::process::Command::new("audacity");
-    prepare_isolated_audacity_command(&mut command, workspace.path(), &stems).unwrap();
+    let command = prepare_isolated_audacity_command(
+        little_clip_core::process::CommandRequest::new("audacity"),
+        workspace.path(),
+        &stems,
+    )
+    .unwrap()
+    .build_command();
 
     let config = std::fs::read_to_string(
         workspace

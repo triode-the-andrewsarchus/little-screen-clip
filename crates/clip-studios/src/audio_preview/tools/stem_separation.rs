@@ -66,10 +66,10 @@ pub(crate) fn audacity_lof_contents(paths: &[PathBuf]) -> Result<String, String>
 }
 
 pub(crate) fn prepare_isolated_audacity_command(
-    command: &mut std::process::Command,
+    command: little_clip_core::process::CommandRequest,
     workspace: &Path,
     stem_paths: &[PathBuf],
-) -> Result<(), String> {
+) -> Result<little_clip_core::process::CommandRequest, String> {
     let profile_root = workspace.join("audacity-profile");
     let home_dir = profile_root.join("home");
     let config_home = profile_root.join("config");
@@ -99,7 +99,7 @@ pub(crate) fn prepare_isolated_audacity_command(
     std::fs::write(&lof_path, audacity_lof_contents(stem_paths)?)
         .map_err(|error| format!("Could not create Audacity stem project: {error}"))?;
 
-    command
+    let mut command = command
         .arg(lof_path)
         .env("HOME", &home_dir)
         .env("XDG_CONFIG_HOME", &config_home)
@@ -113,9 +113,9 @@ pub(crate) fn prepare_isolated_audacity_command(
         "VAMP_PATH",
         "CLAP_PATH",
     ] {
-        command.env(variable, &empty_plugins);
+        command = command.env(variable, &empty_plugins);
     }
-    Ok(())
+    Ok(command)
 }
 
 mod editor;

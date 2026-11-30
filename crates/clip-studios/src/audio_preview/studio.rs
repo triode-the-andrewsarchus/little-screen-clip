@@ -5,7 +5,6 @@ impl AudioPreviewState {
         let now = ctx.input(|input| input.time);
         self.poll_editor_jobs(ctx, now);
         self.poll_digital_decode(ctx);
-        self.tick_inspector(ctx);
         if self.active_mode == AudioToolMode::ChannelTools {
             self.poll_derived_signals(ctx);
         }
@@ -19,6 +18,7 @@ impl AudioPreviewState {
         self.poll_image_copy(ctx, now);
         self.poll_slice_copy_job(ctx, now);
         self.poll_save_job(ctx, now);
+        self.poll_browse_directory(ctx, now);
     }
 
     #[cfg(test)]

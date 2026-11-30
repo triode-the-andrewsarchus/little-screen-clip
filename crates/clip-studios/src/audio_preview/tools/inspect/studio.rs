@@ -1,24 +1,6 @@
 use super::*;
 
 impl AudioPreviewState {
-    pub(in crate::audio_preview) fn tick_inspector(&mut self, ctx: &egui::Context) {
-        // Poll asynchronous folder browsing dialog if running
-        if let Some(ref rx) = self.browse_rx {
-            match rx.try_recv() {
-                Ok(res) => {
-                    if let Some(dir) = res {
-                        self.save_destination_dir = dir;
-                    }
-                    self.browse_rx = None;
-                }
-                Err(TryRecvError::Empty) => {
-                    ctx.request_repaint_after(Duration::from_millis(50));
-                }
-                Err(TryRecvError::Disconnected) => self.browse_rx = None,
-            }
-        }
-    }
-
     pub(super) fn render_normalize_button(
         &mut self,
         ui: &mut egui::Ui,

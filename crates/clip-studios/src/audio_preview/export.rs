@@ -1,11 +1,95 @@
 mod artifact;
 use super::*;
 pub(super) use artifact::AudioSliceArtifact;
+use little_clip_core::{jobs::task::Task, process::CommandRequest};
 
 #[derive(Clone, Copy)]
 pub(super) enum AudioImageKind {
     Waveform,
     Spectrum,
+}
+
+fn directory_picker_job(
+    program: PathBuf,
+    start_dir: String,
+    workers: &BackgroundJobs,
+) -> Task<Result<Option<String>, String>> {
+    Task::start_unbounded(workers, move |cancelled| {
+        let mut request = CommandRequest::new(program)
+            .args([
+                "--file-selection",
+                "--directory",
+                "--title=Select Destination Folder",
+            ])
+            .own_process_group()
+            .timeout(Duration::MAX)
+            .max_output_bytes(32 * 1024);
+        if !start_dir.is_empty() && Path::new(&start_dir).is_dir() {
+            request = request.arg(format!("--filename={start_dir}/"));
+        }
+        let output = request
+            .run_cancellable(cancelled)
+            .map_err(|error| error.to_string())?;
+        if output.stdout_truncated {
+            return Err("Destination picker returned an oversized path".into());
+        }
+        if output.status.success() {
+            let picked = String::from_utf8_lossy(&output.stdout);
+            let picked = picked.trim_end_matches(['\r', '\n']);
+            Ok((!picked.is_empty()).then(|| picked.to_owned()))
+        } else if output.status.code() == Some(1) {
+            Ok(None)
+        } else {
+            Err(format!("Destination picker failed: {}", output.status))
+        }
+    })
+}
+
+#[cfg(test)]
+mod picker_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn closing_the_audio_save_dialog_cancels_and_reaps_its_picker() {
+        let directory = tempfile::tempdir().unwrap();
+        let picker = directory.path().join("picker");
+        let pid_file = directory.path().join("pid");
+        std::fs::write(
+            &picker,
+            format!("#!/bin/sh\ncd '{}' || exit 2\nprintf '%s\\n' \"$$\" > pid.tmp\nmv pid.tmp pid\nwhile :; do sleep 1; done\n",
+                directory.path().display()),
+        ).unwrap();
+        std::fs::set_permissions(&picker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let jobs = BackgroundJobs::new(1, 1);
+        let mut state = AudioPreviewState::new(PathBuf::from("/missing-input.wav"), "test".into());
+        state.save_dialog_open = true;
+        state.browse_job = Some(directory_picker_job(picker, String::new(), &jobs));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !pid_file.exists() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let pid: u32 = std::fs::read_to_string(pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let proc = PathBuf::from(format!("/proc/{pid}"));
+        assert!(proc.exists());
+
+        state.save_dialog_open = false;
+        state.poll_browse_directory(&egui::Context::default(), 0.0);
+        assert!(state.browse_job.is_none());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while proc.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "picker process survived dialog closure"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 impl AudioPreviewState {
@@ -480,6 +564,9 @@ impl AudioPreviewState {
     }
 
     pub fn start_browse_directory(&mut self, now: f64) {
+        if self.browse_job.is_some() {
+            return;
+        }
         if !crate::ui_ext::is_zenity_available() {
             self.status_toast = Some((
                 crate::ui_ext::StatusMessage::new(
@@ -490,28 +577,13 @@ impl AudioPreviewState {
             ));
             return;
         }
-        let (tx, rx) = channel();
-        self.browse_rx = Some(rx);
-        let start_dir = self.save_destination_dir.clone();
-        std::thread::spawn(move || {
-            let mut cmd = std::process::Command::new("zenity");
-            cmd.arg("--file-selection")
-                .arg("--directory")
-                .arg("--title=Select Destination Folder");
-            if !start_dir.is_empty() && std::path::Path::new(&start_dir).is_dir() {
-                cmd.arg(format!("--filename={}/", start_dir));
-            }
-            if let Ok(output) = cmd.output()
-                && output.status.success()
-            {
-                let picked = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !picked.is_empty() {
-                    let _ = tx.send(Some(picked));
-                    return;
-                }
-            }
-            let _ = tx.send(None);
-        });
+        static PICKER_WORKERS: std::sync::LazyLock<BackgroundJobs> =
+            std::sync::LazyLock::new(|| BackgroundJobs::new(1, 2));
+        self.browse_job = Some(directory_picker_job(
+            PathBuf::from("zenity"),
+            self.save_destination_dir.clone(),
+            &PICKER_WORKERS,
+        ));
     }
 
     /// Exports a single edited sample to a non-overwriting sibling of its source.
@@ -687,20 +759,38 @@ impl AudioPreviewState {
         let _ = self.execute_save(now);
     }
 
+    pub(super) fn poll_browse_directory(&mut self, ctx: &egui::Context, now: f64) {
+        if !self.save_dialog_open {
+            self.browse_job = None;
+            return;
+        }
+        if let Some(job) = &self.browse_job {
+            if let Some(result) = job.poll() {
+                self.browse_job = None;
+                match result
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result)
+                {
+                    Ok(Some(directory)) => self.save_destination_dir = directory,
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.status_toast = Some((crate::ui_ext::StatusMessage::error(error), now))
+                    }
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+        }
+    }
+
     pub fn render_save_dialog(&mut self, ctx: &egui::Context, palette: &AppPalette, now: f64) {
         self.poll_save_job(ctx, now);
         if !self.save_dialog_open {
+            self.browse_job = None;
             return;
         }
 
-        if let Some(rx) = &self.browse_rx
-            && let Ok(res) = rx.try_recv()
-        {
-            if let Some(dir) = res {
-                self.save_destination_dir = dir;
-            }
-            self.browse_rx = None;
-        }
+        self.poll_browse_directory(ctx, now);
 
         let mut close_dialog = false;
         let mut trigger_save = false;
@@ -815,8 +905,10 @@ impl AudioPreviewState {
             });
 
         if trigger_save {
+            self.browse_job = None;
             let _ = self.execute_save(now);
         } else if close_dialog {
+            self.browse_job = None;
             self.save_dialog_open = false;
         }
     }
@@ -1218,7 +1310,9 @@ pub(super) fn run_audio_save(plan: AudioSavePlan) -> Result<AudioSaveOutcome, St
             .first()
             .and_then(|path| path.parent())
             .unwrap_or(&plan.destination);
-        let _ = std::process::Command::new("xdg-open").arg(folder).spawn();
+        if let Ok(folder) = std::path::absolute(folder) {
+            let _ = CommandRequest::new("xdg-open").arg(folder).launch_handoff();
+        }
     }
     Ok(AudioSaveOutcome {
         saved_count: saved_paths.len(),

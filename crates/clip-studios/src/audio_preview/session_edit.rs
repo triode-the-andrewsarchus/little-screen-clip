@@ -157,6 +157,13 @@ pub(super) fn render_session_file(
     render_audio_file(source, expected, check, &region, mode, cancelled, None)
 }
 
+pub(super) fn audio_session_directory() -> Result<std::fs::File, String> {
+    little_clip_core::kernel_interface::create_content_directory(
+        &std::env::temp_dir().join("little_clip_audio_sessions"),
+    )
+    .map_err(|error| error.to_string())
+}
+
 pub(super) fn render_audio_file(
     source: &Path,
     expected: Option<&crate::file_source::FileSource>,
@@ -173,10 +180,7 @@ pub(super) fn render_audio_file(
     let (input, observed) = check.open(source, expected, cancelled)?;
     let directory = match directory {
         Some(directory) => directory,
-        None => little_clip_core::kernel_interface::create_content_directory(
-            &std::env::temp_dir().join("little_clip_audio_sessions"),
-        )
-        .map_err(|error| error.to_string())?,
+        None => audio_session_directory()?,
     };
     let anchor = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     let staging = tempfile::Builder::new()
