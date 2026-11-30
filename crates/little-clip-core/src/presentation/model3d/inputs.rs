@@ -1,19 +1,21 @@
 //! Descriptor-backed views for path-based asset parsers and their resources.
 use super::materials;
+use crate::kernel_interface::DocumentResources;
 use std::{
     borrow::Cow,
     collections::HashMap,
     fs::File,
-    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    io::{BufRead, BufReader, Seek, SeekFrom, Write},
     os::fd::AsRawFd,
     path::{Path, PathBuf},
 };
 
-const MAX_SOURCE: u64 = 512 * 1024 * 1024;
-const MAX_RESOURCES: usize = 4096;
+pub(super) const MAX_SOURCE: usize = 512 * 1024 * 1024;
+pub(super) const MAX_RESOURCES: usize = 4096;
 
 pub(super) struct Prepared {
     source: File,
+    directory: DocumentResources,
     resources: HashMap<PathBuf, File>,
     material_order: Vec<PathBuf>,
 }
@@ -23,21 +25,14 @@ fn descriptor(file: &File) -> PathBuf {
 fn error(error: impl ToString) -> String {
     error.to_string()
 }
-fn bounded(path: &Path) -> Result<Vec<u8>, String> {
-    let file = crate::kernel_interface::open_content(path, true).map_err(error)?;
-    let mut bytes = Vec::new();
-    file.take(MAX_SOURCE + 1)
-        .read_to_end(&mut bytes)
-        .map_err(error)?;
-    if bytes.len() as u64 > MAX_SOURCE {
-        return Err("Model source exceeds the 512 MiB import limit".into());
-    }
-    Ok(bytes)
+pub(super) fn bounded(path: &Path) -> Result<Vec<u8>, String> {
+    crate::kernel_interface::read_content_bounded(path, MAX_SOURCE).map_err(error)
 }
 impl Prepared {
-    fn new() -> Result<Self, String> {
+    fn new(path: &Path) -> Result<Self, String> {
         Ok(Self {
             source: tempfile::tempfile().map_err(error)?,
+            directory: DocumentResources::new(path).map_err(error)?,
             resources: HashMap::new(),
             material_order: Vec::new(),
         })
@@ -50,14 +45,14 @@ impl Prepared {
             if self.resources.len() >= MAX_RESOURCES {
                 return Err("Model exceeds the 4096-resource import limit".into());
             }
-            let file = match crate::kernel_interface::open_content(path, true) {
+            let file = match self.directory.open(path) {
                 Ok(file) => file,
                 Err(error) if missing_material && error.kind() == std::io::ErrorKind::NotFound => {
                     tempfile::tempfile().map_err(self::error)?
                 }
                 Err(error) => return Err(error.to_string()),
             };
-            if file.metadata().map_err(error)?.len() > MAX_SOURCE {
+            if file.metadata().map_err(error)?.len() > MAX_SOURCE as u64 {
                 return Err("Model resource exceeds the 512 MiB import limit".into());
             }
             self.resources.insert(path.into(), file);
@@ -65,22 +60,16 @@ impl Prepared {
         Ok(descriptor(&self.resources[path]))
     }
     pub fn obj(path: &Path) -> Result<Self, String> {
-        let mut prepared = Self::new()?;
+        let mut prepared = Self::new(path)?;
         let bytes = bounded(path)?;
-        let base = path.parent().unwrap_or_else(|| Path::new("."));
         for line in BufReader::new(bytes.as_slice()).lines() {
             let line = line.map_err(error)?;
-            let trimmed = line.trim();
-            if trimmed.split_whitespace().next() == Some("mtllib")
-                && !trimmed[6..].trim().is_empty()
-            {
-                // Match tobj's complete remainder, including spaces in filenames.
-                let library = base.join(trimmed[6..].trim());
-                let pinned = prepared.resource(&library, true)?;
+            if let Some(library) = materials::obj_library(&line)? {
+                let pinned = prepared.resource(library, true)?;
                 if prepared.material_order.len() >= MAX_RESOURCES {
                     return Err("OBJ exceeds the 4096-material-reference limit".into());
                 }
-                prepared.material_order.push(library);
+                prepared.material_order.push(library.into());
                 writeln!(prepared.source, "mtllib {}", pinned.display()).map_err(error)?;
             } else {
                 writeln!(prepared.source, "{line}").map_err(error)?;
@@ -93,29 +82,29 @@ impl Prepared {
         self.material_order
             .iter()
             .flat_map(|path| {
-                materials::load(&descriptor(&self.resources[path])).unwrap_or_default()
+                materials::load_with_resources(&descriptor(&self.resources[path]), None)
+                    .unwrap_or_default()
             })
             .map(|material| (material.name.clone(), material))
             .collect()
     }
     pub fn gltf(path: &Path) -> Result<Self, String> {
-        let mut prepared = Self::new()?;
+        let mut prepared = Self::new(path)?;
         let bytes = bounded(path)?;
         let binary = bytes.starts_with(b"glTF");
         if binary {
             let mut glb = gltf::binary::Glb::from_slice(&bytes).map_err(error)?;
-            glb.json = Cow::Owned(prepared.rewrite_json(path, &glb.json)?);
+            glb.json = Cow::Owned(prepared.rewrite_json(&glb.json)?);
             glb.to_writer(&mut prepared.source).map_err(error)?;
         } else {
-            let json = prepared.rewrite_json(path, &bytes)?;
+            let json = prepared.rewrite_json(&bytes)?;
             prepared.source.write_all(&json).map_err(error)?;
         }
         prepared.source.seek(SeekFrom::Start(0)).map_err(error)?;
         Ok(prepared)
     }
-    fn rewrite_json(&mut self, path: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    fn rewrite_json(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
         let mut document: serde_json::Value = serde_json::from_slice(bytes).map_err(error)?;
-        let base = path.parent().unwrap_or_else(|| Path::new("."));
         for group in ["buffers", "images"] {
             if let Some(entries) = document
                 .get_mut(group)
@@ -132,7 +121,7 @@ impl Prepared {
                     if uri.starts_with("data:") {
                         continue;
                     }
-                    let resource = resource_path(base, &uri)?;
+                    let resource = resource_path(&uri)?;
                     let pinned = self.resource(&resource, false)?;
                     if group == "images"
                         && entry.get("mimeType").is_none_or(serde_json::Value::is_null)
@@ -158,20 +147,13 @@ impl Prepared {
         serde_json::to_vec(&document).map_err(error)
     }
 }
-fn resource_path(base: &Path, uri: &str) -> Result<PathBuf, String> {
-    if let Some(path) = uri
-        .strip_prefix("file://")
-        .or_else(|| uri.strip_prefix("file:"))
-    {
-        return Ok(PathBuf::from(path));
-    }
-    if uri.contains(':') {
-        return Err("Unsupported model resource URI scheme".into());
-    }
+pub(super) fn resource_path(uri: &str) -> Result<PathBuf, String> {
     let decoded = percent_encoding::percent_decode_str(uri)
         .decode_utf8()
         .map_err(error)?;
-    Ok(base.join(decoded.as_ref()))
+    DocumentResources::relative(&decoded)
+        .map(Path::to_owned)
+        .map_err(error)
 }
 
 #[cfg(test)]
@@ -218,12 +200,9 @@ mod tests {
             b"original bytes"
         );
         assert!(Prepared::gltf(&path).is_err());
-        assert_eq!(
-            resource_path(temp.path(), "a?b#c.bin").unwrap(),
-            temp.path().join("a?b#c.bin")
-        );
-        assert!(resource_path(temp.path(), "https://example.com/x").is_err());
-        assert!(resource_path(temp.path(), "%FF.bin").is_err());
+        assert_eq!(resource_path("a?b#c.bin").unwrap(), Path::new("a?b#c.bin"));
+        assert!(resource_path("https://example.com/x").is_err());
+        assert!(resource_path("%FF.bin").is_err());
     }
     #[test]
     fn gltf_and_glb_vendor_imports_keep_external_buffers_and_images_pinned() {

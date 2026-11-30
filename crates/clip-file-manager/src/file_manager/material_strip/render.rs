@@ -55,17 +55,17 @@ fn details(material: &Material) -> (String, usize) {
         material.optical_density,
     );
     let mut missing = 0;
-    for (kind, path) in &material.textures {
-        let filename = path.file_name().unwrap_or_default().to_string_lossy();
-        let status = if path.is_file() {
+    for texture in &material.textures {
+        let status = if texture.available() {
             ""
         } else {
             missing += 1;
             " (missing)"
         };
         details.push_str(&format!(
-            "\n{kind}: {}{status}",
-            filename.chars().take(48).collect::<String>()
+            "\n{}: {}{status}",
+            texture.kind,
+            texture.name.chars().take(48).collect::<String>()
         ));
     }
     (details, missing)

@@ -142,6 +142,10 @@ fn file_revision(path: &Path) -> Option<FileRevision> {
     {
         return None;
     }
+    pinned_revision(&pinned)
+}
+
+fn pinned_revision(pinned: &std::fs::File) -> Option<FileRevision> {
     let metadata = pinned.metadata().ok()?;
     if !metadata.is_file() {
         return None;
@@ -163,11 +167,17 @@ fn model_cache_identity(path: &Path) -> Option<ModelCacheIdentity> {
     let dependencies = match extension.as_str() {
         // GLB may reference external assets in its JSON chunk: bypass caching.
         "glb" => return None,
-        "obj" => materials::obj_libraries(path)
-            .ok()?
-            .into_iter()
-            .map(|path| Some((path.clone(), file_revision(&path)?)))
-            .collect::<Option<Vec<_>>>()?,
+        "obj" => {
+            let directory = crate::kernel_interface::DocumentResources::new(path).ok()?;
+            materials::obj_libraries(path)
+                .ok()?
+                .into_iter()
+                .map(|path| {
+                    let revision = pinned_revision(&directory.pin(&path).ok()?)?;
+                    Some((path, revision))
+                })
+                .collect::<Option<Vec<_>>>()?
+        }
         "gltf" => gltf_dependencies(path)?,
         _ => Vec::new(),
     };
@@ -179,9 +189,9 @@ fn model_cache_identity(path: &Path) -> Option<ModelCacheIdentity> {
 
 fn gltf_dependencies(path: &Path) -> Option<Vec<(PathBuf, FileRevision)>> {
     let mut dependencies = Vec::new();
-    let source_bytes = crate::kernel_interface::read_content(path).ok()?;
+    let source_bytes = inputs::bounded(path).ok()?;
     let document: serde_json::Value = serde_json::from_slice(&source_bytes).ok()?;
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("./"));
+    let directory = crate::kernel_interface::DocumentResources::new(path).ok()?;
     for dependency_group in ["buffers", "images"] {
         let Some(entries) = document
             .get(dependency_group)
@@ -210,8 +220,11 @@ fn gltf_dependencies(path: &Path) -> Option<Vec<(PathBuf, FileRevision)>> {
             {
                 return None;
             }
-            let dependency_path = base_dir.join(uri);
-            let revision = file_revision(&dependency_path)?;
+            if dependencies.len() >= inputs::MAX_RESOURCES {
+                return None;
+            }
+            let dependency_path = inputs::resource_path(uri).ok()?;
+            let revision = pinned_revision(&directory.pin(&dependency_path).ok()?)?;
             dependencies.push((dependency_path, revision));
         }
     }
@@ -752,6 +765,90 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn model_import_and_cache_reject_resources_outside_the_source_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("local");
+        std::fs::create_dir(&base).unwrap();
+        let outside = temp.path().join("outside.dat");
+        std::fs::write(&outside, b"newmtl color\n").unwrap();
+        let absolute = outside.to_str().unwrap();
+        let file_uri = format!("file://{absolute}");
+        std::os::unix::fs::symlink("../outside.dat", base.join("alias.dat")).unwrap();
+        let obj = base.join("mesh.obj");
+        let gltf = base.join("mesh.gltf");
+        for name in [
+            absolute,
+            &file_uri,
+            "../outside.dat",
+            "alias.dat",
+            "..\\outside.dat",
+        ] {
+            std::fs::write(&obj, format!("mtllib {name}\nv 0 0 0\n")).unwrap();
+            assert!(inputs::Prepared::obj(&obj).is_err(), "{name}");
+            assert!(model_cache_identity(&obj).is_none(), "{name}");
+        }
+        for name in [
+            absolute,
+            &file_uri,
+            "%2e%2e%2foutside.dat",
+            "alias.dat",
+            "%5coutside.dat",
+        ] {
+            let json = serde_json::json!({"asset":{"version":"2.0"},"buffers":[{"uri":name,"byteLength":13}]});
+            std::fs::write(&gltf, serde_json::to_vec(&json).unwrap()).unwrap();
+            assert!(inputs::Prepared::gltf(&gltf).is_err(), "{name}");
+            assert!(model_cache_identity(&gltf).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn material_discovery_caps_source_lines_and_library_references() {
+        let temp = tempfile::tempdir().unwrap();
+        let obj = temp.path().join("mesh.obj");
+        std::fs::write(&obj, "mtllib local.mtl\n".repeat(inputs::MAX_RESOURCES)).unwrap();
+        assert_eq!(
+            materials::obj_libraries(&obj).unwrap().len(),
+            inputs::MAX_RESOURCES
+        );
+        std::fs::write(&obj, "mtllib local.mtl\n".repeat(inputs::MAX_RESOURCES + 1)).unwrap();
+        assert!(materials::obj_libraries(&obj).is_err());
+        std::fs::write(&obj, " ".repeat(2 * 1024 * 1024)).unwrap();
+        assert!(materials::obj_libraries(&obj).is_err());
+        std::fs::File::create(&obj)
+            .unwrap()
+            .set_len(inputs::MAX_SOURCE as u64 + 1)
+            .unwrap();
+        assert!(materials::obj_libraries(&obj).is_err());
+    }
+
+    #[test]
+    fn wavefront_texture_preview_checks_stay_in_the_original_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("local");
+        std::fs::create_dir(&base).unwrap();
+        let library = base.join("colors.mtl");
+        std::fs::write(
+            &library,
+            "newmtl red\nmap_Kd color.png\nmap_Ka ../secret.png\nmap_Ks alias.png\n",
+        )
+        .unwrap();
+        std::fs::write(base.join("color.png"), b"local").unwrap();
+        std::fs::write(temp.path().join("secret.png"), b"external").unwrap();
+        std::os::unix::fs::symlink("../secret.png", base.join("alias.png")).unwrap();
+        let materials = materials::load(&library).unwrap();
+        let textures = &materials[0].textures;
+        assert_eq!(
+            textures
+                .iter()
+                .map(materials::TextureReference::available)
+                .collect::<Vec<_>>(),
+            [true, false, false]
+        );
+        std::fs::remove_file(base.join("color.png")).unwrap();
+        assert!(!textures[0].available());
+    }
 
     #[test]
     fn replaced_model_inode_does_not_reuse_cache_with_same_size_and_timestamp() {
