@@ -34,7 +34,9 @@ fn write_script_file(
     source: Option<&FileSource>,
 ) -> Result<FileSource, String> {
     let directory = little_clip_core::kernel_interface::pin_content_directory(
-        path.parent().unwrap_or(Path::new(".")),
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
     )
     .map_err(|error| format!("Could not open script directory: {error}"))?;
     let parent = std::fs::read_link(format!("/proc/self/fd/{}", directory.as_raw_fd()))

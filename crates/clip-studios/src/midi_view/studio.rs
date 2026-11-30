@@ -43,8 +43,9 @@ impl MidiViewerState {
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     ui.ctx().request_repaint_after(Duration::from_millis(50));
+                } else {
+                    return;
                 }
-                return;
             }
         }
 
@@ -393,7 +394,9 @@ impl MidiViewerState {
                 );
 
                 let min_k = (self.data.min_key.min(self.data.max_key) as f32).max(12.0) - 2.0;
-                let max_k = (self.data.max_key.max(self.data.min_key + 1) as f32).min(115.0) + 2.0;
+                let max_k = (self.data.max_key.max(self.data.min_key.saturating_add(1)) as f32)
+                    .min(115.0)
+                    + 2.0;
                 let key_range = (max_k - min_k + 1.0).max(12.0);
 
                 let row_height = (grid_rect.height() / key_range).clamp(8.0, 32.0);

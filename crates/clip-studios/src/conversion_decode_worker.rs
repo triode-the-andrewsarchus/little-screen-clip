@@ -69,7 +69,10 @@ pub fn run_png_optimizer(input: &Path, output: &Path) -> Result<(), String> {
     } else {
         &encoded
     };
-    let parent = output.parent().unwrap_or(Path::new("."));
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let directory = little_clip_core::kernel_interface::pin_content_directory(parent)
         .map_err(|error| error.to_string())?;
     little_clip_core::file_source::create_file_in(output, result, &directory).map(drop)

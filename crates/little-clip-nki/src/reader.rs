@@ -85,7 +85,13 @@ pub(crate) fn fastlz(data: &[u8], expected: usize) -> Result<Vec<u8>> {
         } else {
             let len = match_length(&mut reader, control, level)?;
             let distance = match_distance(&mut reader, control, level)?;
-            if distance > out.len() || out.len() + len + 3 > expected {
+            if distance > out.len()
+                || out
+                    .len()
+                    .checked_add(len)
+                    .and_then(|n| n.checked_add(3))
+                    .is_none_or(|n| n > expected)
+            {
                 return Err("Invalid FastLZ match".into());
             }
             for _ in 0..len + 3 {
@@ -108,7 +114,9 @@ fn match_length(reader: &mut Reader<'_>, control: u8, level: u8) -> Result<usize
     if len == 6 {
         loop {
             let code = reader.u8()? as usize;
-            len += code;
+            len = len
+                .checked_add(code)
+                .ok_or("FastLZ match length overflow")?;
             if level == 1 || code != 255 {
                 break;
             }

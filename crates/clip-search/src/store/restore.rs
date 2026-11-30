@@ -116,6 +116,7 @@ impl Store {
         }
         // SQLite backup replaces pages without ordinary SQL change counters.
         self.invalidate_vectors()?;
+        self.lexical.borrow_mut().release();
         maintenance::copy_database(
             &staged,
             &mut self.connection,

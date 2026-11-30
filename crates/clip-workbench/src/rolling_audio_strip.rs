@@ -470,7 +470,7 @@ impl RollingAudioStripState {
         self.poll_playback(ctx);
         self.update_playback();
         if self.is_playing {
-            ctx.request_repaint();
+            ctx.request_repaint_after(Duration::from_millis(33));
         }
     }
 
@@ -681,7 +681,7 @@ impl RollingAudioStripState {
 
             // --- Mouse / Pointer Interaction ---
             let x_to_time = |x: f32| -> f32 {
-                let rel = ((x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
+                let rel = ((x - rect.min.x) / rect.width().max(1.0)).clamp(0.0, 1.0);
                 rel * total_dur
             };
 

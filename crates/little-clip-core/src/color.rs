@@ -19,6 +19,9 @@ pub fn parse_hex_color(s: &str) -> Option<(u8, u8, u8, String)> {
         return None;
     }
     let hex = &s[1..];
+    if !hex.is_ascii() {
+        return None;
+    }
     if hex.len() == 6 {
         let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
         let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
@@ -46,6 +49,9 @@ pub fn parse_hex_color(s: &str) -> Option<(u8, u8, u8, String)> {
 pub fn parse_hex_color_rgba_strict(s: &str) -> Option<(u8, u8, u8, u8)> {
     let s = s.trim();
     let s = s.strip_prefix('#').unwrap_or(s);
+    if !s.is_ascii() {
+        return None;
+    }
     if s.len() == 6 {
         Some((
             u8::from_str_radix(&s[0..2], 16).ok()?,

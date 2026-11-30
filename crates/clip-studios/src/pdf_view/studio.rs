@@ -234,7 +234,7 @@ impl PdfEditorState {
                         .corner_radius(CornerRadius::from(crate::ui_ext::CONTROL_CORNER_RADIUS))
                         .inner_margin(egui::Margin::from(crate::ui_ext::ITEM_SPACING_Y))
                         .show(ui, |ui| {
-                            let aspect = width as f32 / height.max(1) as f32;
+                            let aspect = width.max(1) as f32 / height.max(1) as f32;
                             let image_width =
                                 (130.0 * aspect).min((ui.available_width() - 10.0).max(20.0));
                             let size = Vec2::new(image_width, image_width / aspect);

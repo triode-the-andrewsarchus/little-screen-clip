@@ -2461,15 +2461,22 @@ pub fn parse_gshhg_b(bytes: &[u8], max_polygons: usize) -> Vec<WaterPolygon> {
     let mut pos = 0usize;
     while pos + 44 <= bytes.len() && out.len() < max_polygons {
         let _id = i32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap());
-        let n = i32::from_be_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        let Ok(n) = usize::try_from(i32::from_be_bytes(bytes[pos + 4..pos + 8].try_into().unwrap())) else {
+            break;
+        };
         let flag = i32::from_be_bytes(bytes[pos + 8..pos + 12].try_into().unwrap()) as u32;
         let west = i32::from_be_bytes(bytes[pos + 12..pos + 16].try_into().unwrap()) as f32 * 1e-6;
         let east = i32::from_be_bytes(bytes[pos + 16..pos + 20].try_into().unwrap()) as f32 * 1e-6;
         let south = i32::from_be_bytes(bytes[pos + 20..pos + 24].try_into().unwrap()) as f32 * 1e-6;
         let north = i32::from_be_bytes(bytes[pos + 24..pos + 28].try_into().unwrap()) as f32 * 1e-6;
         pos += 44;
-        let needed = n.saturating_mul(8);
-        if n == 0 || pos + needed > bytes.len() {
+        let Some(needed) = n.checked_mul(8) else {
+            break;
+        };
+        let Some(end) = pos.checked_add(needed) else {
+            break;
+        };
+        if n == 0 || end > bytes.len() {
             break;
         }
         let level = (flag & 0xff) as u8;

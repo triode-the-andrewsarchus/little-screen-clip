@@ -276,8 +276,14 @@ impl Oscillation {
 
 fn parabolic_peak(index: usize, left: f64, center: f64, right: f64) -> (f64, f64) {
     let curvature = left + right - 2.0 * center;
+    if !curvature.is_finite() || curvature >= 0.0 {
+        return (index as f64, center.min(1.0));
+    }
     let slope = (right - left) * 0.5;
     let delta = (-slope / curvature).clamp(-0.5, 0.5);
+    if !delta.is_finite() {
+        return (index as f64, center.min(1.0));
+    }
     (
         index as f64 + delta,
         (center + slope * delta + 0.5 * curvature * delta * delta).min(1.0),

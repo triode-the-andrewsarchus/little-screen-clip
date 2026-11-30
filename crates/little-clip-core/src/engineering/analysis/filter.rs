@@ -198,8 +198,8 @@ mod tests {
     #[test]
     fn four_shapes_respect_dc_center_and_nyquist() {
         for (kind, expected) in [
-            (FilterKind::LowPass, [1.0, 0.70710678, 0.0]),
-            (FilterKind::HighPass, [0.0, 0.70710678, 1.0]),
+            (FilterKind::LowPass, [1.0, std::f64::consts::FRAC_1_SQRT_2, 0.0]),
+            (FilterKind::HighPass, [0.0, std::f64::consts::FRAC_1_SQRT_2, 1.0]),
             (FilterKind::BandPass, [0.0, 1.0, 0.0]),
             (FilterKind::Notch, [1.0, 0.0, 1.0]),
         ] {

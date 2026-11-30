@@ -285,7 +285,8 @@ fn collect_directory(
     {
         return Err("Directory was replaced while reading".into());
     }
-    let system = !crate::kernel_interface::classify(&path).is_ok_and(|kind| !kind.protected());
+    let system = !crate::kernel_interface::classify(held.unwrap_or(&path))
+        .is_ok_and(|kind| !kind.protected());
     Ok(Directory {
         system,
         signature: hasher.finish(),

@@ -146,6 +146,9 @@ pub fn save_recipe_in_dir(recipe: &Recipe, dir: &Path) -> Result<PathBuf, std::i
 
 /// Looks up a recipe by name or slugified name match.
 pub fn find_recipe_by_name(name: &str) -> Option<Recipe> {
+    if name.trim().is_empty() {
+        return None;
+    }
     let recipes = load_all_recipes();
     recipes.into_iter().find(|r| {
         r.name.eq_ignore_ascii_case(name)

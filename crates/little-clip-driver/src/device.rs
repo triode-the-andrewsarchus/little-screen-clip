@@ -187,14 +187,20 @@ impl TrofeoDriver {
 
         let chunk_cmd = response[8];
         let (pm, sub) = if chunk_cmd == 2 {
-            let pm = 49 + response[20];
+            let pm = 49u8
+                .checked_add(response[20])
+                .ok_or_else(|| DriverError::HandshakeFailed("Handshake PM byte overflow".into()))?;
             let sub = response[22];
             (pm, sub)
         } else {
             let raw_pm = if response[20] <= 3 { 1 } else { response[20] };
-            let pm = 64 + raw_pm;
-            let raw_sub = response[22];
-            (pm, raw_sub + 1)
+            let pm = 64u8
+                .checked_add(raw_pm)
+                .ok_or_else(|| DriverError::HandshakeFailed("Handshake PM byte overflow".into()))?;
+            let sub = response[22].checked_add(1).ok_or_else(|| {
+                DriverError::HandshakeFailed("Handshake SUB byte overflow".into())
+            })?;
+            (pm, sub)
         };
 
         info!(

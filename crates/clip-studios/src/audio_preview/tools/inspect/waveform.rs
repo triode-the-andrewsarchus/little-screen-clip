@@ -129,7 +129,7 @@ impl AudioPreviewState {
             start + ((x - track_min_x) / track_width) * dur
         };
         let t_to_x = move |t: f32, start: f32, dur: f32| -> f32 {
-            track_min_x + ((t - start) / dur) * track_width
+            track_min_x + ((t - start) / dur.max(0.0001)) * track_width
         };
 
         let selection_hover_rect = Rect::from_min_max(

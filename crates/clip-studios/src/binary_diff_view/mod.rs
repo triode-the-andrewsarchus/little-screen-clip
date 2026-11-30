@@ -336,7 +336,7 @@ impl BinaryDiffViewState {
     }
 
     fn handle_global_shortcuts(&mut self, ctx: &egui::Context, close_requested: &mut bool) {
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             if self.search_query.is_empty() {
                 *close_requested = true;
             } else {

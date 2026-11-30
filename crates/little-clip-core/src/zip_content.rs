@@ -100,7 +100,7 @@ pub fn entry<R: Read + Seek>(
     }
     let mut bytes = Vec::new();
     file.by_ref()
-        .take(limit as u64 + 1)
+        .take((limit as u64).saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() > limit {

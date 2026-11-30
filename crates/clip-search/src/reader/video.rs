@@ -104,7 +104,7 @@ fn frame(path: &Path, track: &media::Track, offset: f64) -> Result<Prepared, Str
     let frame = little_clip_core::media_backend::decode_video_frame(&output, &settings)?
         .ok_or("Video frame decode produced no image")?;
     let timestamp = frame.info.seconds;
-    if timestamp < 0.0 || timestamp > track.start + track.duration + 1.0 {
+    if !timestamp.is_finite() || timestamp < 0.0 || timestamp > track.start + track.duration + 1.0 {
         return Err("Decoded video timestamp outside source duration".into());
     }
     Ok(Prepared {

@@ -3,6 +3,9 @@
 use image::{Rgba, RgbaImage};
 #[inline]
 pub fn sample_bilinear_channel(img: &RgbaImage, x: f32, y: f32, channel: usize) -> u8 {
+    if img.width() == 0 || img.height() == 0 {
+        return 0;
+    }
     let (w, h) = (img.width() as f32, img.height() as f32);
     let x_clamped = x.clamp(0.0, w - 1.0);
     let y_clamped = y.clamp(0.0, h - 1.0);

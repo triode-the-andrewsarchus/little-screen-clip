@@ -693,7 +693,9 @@ impl Editor {
                 source.write(&path, text.as_bytes())?
             } else {
                 let directory = little_clip_core::kernel_interface::pin_content_directory(
-                    path.parent().unwrap_or(Path::new(".")),
+                    path.parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or(Path::new(".")),
                 )
                 .map_err(|error| error.to_string())?;
                 let installed = little_clip_core::file_source::create_file_in(

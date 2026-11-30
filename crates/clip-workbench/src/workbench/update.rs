@@ -91,8 +91,6 @@ impl eframe::App for WorkbenchApp {
         if self.mirror_animated {
             self.dirty_mirror = true;
             ctx.request_repaint_after(Duration::from_millis(80));
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(120));
         }
 
         self.handle_global_shortcuts(ctx);
@@ -238,7 +236,7 @@ impl eframe::App for WorkbenchApp {
                                 Some(p)
                             } else if let Some(txt) = it.to_clipboard_text() {
                                 let p = std::path::Path::new(txt.trim());
-                                if p.is_file() && p.extension().and_then(|e| e.to_str()).map(|ext| ext.eq_ignore_ascii_case("mid") || ext.eq_ignore_ascii_case("midi")).unwrap_or(false) {
+                                if p.extension().and_then(|e| e.to_str()).map(|ext| ext.eq_ignore_ascii_case("mid") || ext.eq_ignore_ascii_case("midi")).unwrap_or(false) && p.is_file() {
                                     Some(p.to_path_buf())
                                 } else {
                                     None

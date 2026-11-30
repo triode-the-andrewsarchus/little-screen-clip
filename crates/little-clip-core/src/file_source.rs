@@ -284,7 +284,10 @@ impl FileSource {
     /// Returns an error for protected/invalid parents, changed sources, existing Save As
     /// destinations or filesystem failures.
     pub fn write(&self, destination: &Path, bytes: &[u8]) -> Result<Self, String> {
-        let parent = destination.parent().unwrap_or(Path::new("."));
+        let parent = destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         let directory =
             crate::kernel_interface::pin_content_directory(parent).map_err(|e| e.to_string())?;
         let parent = std::fs::read_link(format!("/proc/self/fd/{}", directory.as_raw_fd()))
@@ -379,7 +382,7 @@ pub fn read_file_bytes(
 ) -> Result<Vec<u8>, std::io::Error> {
     let file = open_regular_file(path, follow_symlinks)?;
     let mut bytes = Vec::new();
-    file.take(limit as u64 + u64::from(complete))
+    file.take((limit as u64).saturating_add(u64::from(complete)))
         .read_to_end(&mut bytes)?;
     if bytes.len() > limit {
         return Err(std::io::Error::other(

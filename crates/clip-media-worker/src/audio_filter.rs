@@ -38,6 +38,9 @@ pub(super) fn validate(graph: &mut ffmpeg::filter::Graph, spec: &str) -> Result<
                     return Err("Audio filter graph exceeds the filter budget".into());
                 }
                 let filter = &**chain.filters.add(index);
+                if filter.filter_name.is_null() {
+                    return Err("Missing audio filter name".into());
+                }
                 let name = CStr::from_ptr(filter.filter_name).to_bytes();
                 if !ALLOWED.contains(&name) {
                     return Err(format!(

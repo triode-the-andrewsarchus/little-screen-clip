@@ -175,7 +175,8 @@ impl AudioPreviewState {
                 .analysis
                 .as_ref()
                 .map(|a| a.sample_rate)
-                .unwrap_or(384_000);
+                .unwrap_or(384_000)
+                .max(1);
             let mode = self.hf_analysis.mode;
             let ratio = self.hf_analysis.ratio.max(1.0);
             let bandpass = self.hf_analysis.ultrasonic_bandpass;
@@ -229,8 +230,10 @@ impl AudioPreviewState {
             } else {
                 self.is_playing = false;
                 self.playback_start_instant = None;
-                self.status_toast =
-                    Some(("Waiting for audio analysis before HF playback".into(), 0.0));
+                self.status_toast = Some((
+                    "Waiting for audio analysis before HF playback".into(),
+                    crate::ui_ext::feedback_time(),
+                ));
             }
         }
     }

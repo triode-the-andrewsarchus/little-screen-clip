@@ -33,7 +33,7 @@ const TRACKING_PARAMS: &[&str] = &[
     // HubSpot
     "_hsenc",
     "_hsmi",
-    "hsCtaTracking",
+    "hsctatracking",
     // Twitter / X
     "twclid",
     // Instagram / Meta

@@ -52,6 +52,9 @@ impl ScreenRenderer {
         };
         p2.set_color(c2);
 
+        if !cell_size.is_finite() || cell_size <= 0.0 || w <= 0.0 || h <= 0.0 {
+            return;
+        }
         let cols = (w / cell_size).ceil() as usize;
         let rows = (h / cell_size).ceil() as usize;
 

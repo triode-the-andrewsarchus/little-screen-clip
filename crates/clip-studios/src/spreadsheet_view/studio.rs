@@ -14,10 +14,9 @@ impl SpreadsheetViewerState {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             if self.search_query.is_empty() {
                 *close = true;
-            } else {
-                self.search_query.clear();
+                return;
             }
-            return;
+            self.search_query.clear();
         }
 
         let sheet_count = self.data.sheets.len();
