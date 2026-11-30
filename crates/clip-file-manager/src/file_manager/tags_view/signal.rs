@@ -55,7 +55,10 @@ impl View {
     }
 
     pub fn focus(&mut self, row: u64) {
-        let total = self.samples().max(1);
+        let total = self.samples();
+        if total == 0 {
+            return;
+        }
         let row = row.min(total - 1);
         self.selected = Some(row);
         let width = (total / 5).clamp(1, 4096);
@@ -71,20 +74,24 @@ impl View {
         copies: &mut Copies,
     ) {
         self.poll();
-        self.controls(ui, source, copies);
-        let height = if self.show_samples {
-            (ui.available_height() * 0.64).max(116.0)
-        } else {
-            (ui.available_height() - 82.0).max(116.0)
-        };
-        self.graph(ui, height, colors);
-        self.overview(ui, colors);
-        self.readout(ui);
-        if self.show_samples {
-            self.table(ui);
-        }
         self.start_index(ui, source);
-        self.start_window(ui, source);
+        self.controls(ui, source, copies);
+        if self.samples() == 0 {
+            ui.weak("No samples available");
+        } else {
+            let height = if self.show_samples {
+                (ui.available_height() * 0.64).max(116.0)
+            } else {
+                (ui.available_height() - 82.0).max(116.0)
+            };
+            self.graph(ui, height, colors);
+            self.overview(ui, colors);
+            self.readout(ui);
+            if self.show_samples {
+                self.table(ui);
+            }
+            self.start_window(ui, source);
+        }
         if self.index_job.is_some() || self.window_job.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(20));
         }
@@ -491,4 +498,40 @@ fn copy_samples(
     }
     little_clip_core::copy_text_to_system_clipboard(&csv).map_err(error)?;
     Ok(format!("Copied {} samples", values.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn empty_capture_renders_without_selecting_an_imaginary_sample() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("empty.capture");
+        std::fs::write(&path, []).unwrap();
+        let source = Arc::new(Source {
+            revision: crate::file_source::FileSource::capture(&path).unwrap(),
+            path,
+            check: Default::default(),
+        });
+        let mut view = View::new(SignalPreview {
+            samples: Vec::new(),
+            complete: true,
+        });
+        view.index_failed = true;
+        view.focus(10);
+        assert!(view.selected.is_none());
+        assert_eq!(view.viewport, 0..0);
+
+        let palette =
+            crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
+        let colors = WorkbenchColors::from_palette(&palette);
+        let mut copies = Copies::default();
+        let harness = Harness::builder().allow_missing_glyphs().build_ui_state(
+            move |ui, view: &mut View| view.ui(ui, colors, &source, &mut copies),
+            view,
+        );
+        assert!(harness.query_by_label("No samples available").is_some());
+    }
 }

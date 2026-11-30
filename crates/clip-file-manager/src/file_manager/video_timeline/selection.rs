@@ -539,6 +539,17 @@ mod tests {
         assert_eq!(selection.window, original_window);
     }
 
+    #[test]
+    fn trimming_a_clip_shorter_than_one_frame_keeps_both_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = source(dir.path());
+        Arc::get_mut(&mut source.metadata).unwrap().duration_ms = 20;
+        let mut selection = Selection::new(Clip::new(source, (0.0, 1.0)).unwrap(), 1);
+        selection.set_edge(Edge::Start, u64::MAX);
+        selection.set_edge(Edge::End, 0);
+        assert_eq!(selection.clip.start_ms..selection.clip.end_ms, 0..20);
+    }
+
     fn source(directory: &Path) -> Source {
         let path = directory.join("movie.mp4");
         std::fs::write(&path, b"identity fixture").unwrap();
