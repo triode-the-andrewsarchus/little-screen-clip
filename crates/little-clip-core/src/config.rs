@@ -968,7 +968,13 @@ impl AppConfig {
         self.ai_models
             .lama_url
             .as_deref()
-            .or(self.image.lama_model_url.as_deref())
+            .and_then(nonempty_model_url)
+            .or_else(|| {
+                self.image
+                    .lama_model_url
+                    .as_deref()
+                    .and_then(nonempty_model_url)
+            })
             .unwrap_or(DEFAULT_BIG_LAMA_MODEL_URL)
     }
 
@@ -1103,7 +1109,13 @@ impl AppConfig {
         self.ai_models
             .rmbg_url
             .as_deref()
-            .or(self.image.rmbg_model_url.as_deref())
+            .and_then(nonempty_model_url)
+            .or_else(|| {
+                self.image
+                    .rmbg_model_url
+                    .as_deref()
+                    .and_then(nonempty_model_url)
+            })
             .unwrap_or(DEFAULT_FEYNOBG_FP16_MODEL_URL)
     }
 
@@ -1117,7 +1129,13 @@ impl AppConfig {
         self.ai_models
             .depth_url
             .as_deref()
-            .or(self.image.depth_model_url.as_deref())
+            .and_then(nonempty_model_url)
+            .or_else(|| {
+                self.image
+                    .depth_model_url
+                    .as_deref()
+                    .and_then(nonempty_model_url)
+            })
             .unwrap_or(DEFAULT_DEPTH_ANYTHING_V2_MODEL_URL)
     }
 
@@ -1126,7 +1144,13 @@ impl AppConfig {
         self.ai_models
             .sam_encoder_url
             .as_deref()
-            .or(self.image.sam_encoder_model_url.as_deref())
+            .and_then(nonempty_model_url)
+            .or_else(|| {
+                self.image
+                    .sam_encoder_model_url
+                    .as_deref()
+                    .and_then(nonempty_model_url)
+            })
             .unwrap_or(DEFAULT_MOBILE_SAM_ENCODER_MODEL_URL)
     }
 
@@ -1135,7 +1159,13 @@ impl AppConfig {
         self.ai_models
             .sam_decoder_url
             .as_deref()
-            .or(self.image.sam_decoder_model_url.as_deref())
+            .and_then(nonempty_model_url)
+            .or_else(|| {
+                self.image
+                    .sam_decoder_model_url
+                    .as_deref()
+                    .and_then(nonempty_model_url)
+            })
             .unwrap_or(DEFAULT_MOBILE_SAM_DECODER_MODEL_URL)
     }
 
@@ -1144,6 +1174,7 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_url
             .as_deref()
+            .and_then(nonempty_model_url)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_MODEL_URL)
     }
 
@@ -1152,7 +1183,7 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_data_url
             .as_deref()
-            .filter(|url| !url.trim().is_empty())
+            .and_then(nonempty_model_url)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_MODEL_DATA_URL)
     }
 
@@ -1161,6 +1192,7 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_text_url
             .as_deref()
+            .and_then(nonempty_model_url)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_TEXT_MODEL_URL)
     }
 
@@ -1169,8 +1201,14 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_tokenizer_url
             .as_deref()
+            .and_then(nonempty_model_url)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_TOKENIZER_URL)
     }
+}
+
+fn nonempty_model_url(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty()).then_some(value)
 }
 
 /// Finds the active config file path, prioritizing local `config.toml` if present.
@@ -1550,6 +1588,52 @@ triangle_limit = 2500
 "#;
         let alias_cfg: AppConfig = toml::from_str(alias_toml).unwrap();
         assert_eq!(alias_cfg.model3d.preview_triangle_limit, 2500);
+    }
+
+    #[test]
+    fn blank_model_urls_fall_back_through_legacy_settings_and_defaults() {
+        let cfg: AppConfig = toml::from_str(
+            r#"
+[image]
+rmbg_model_url = " https://example.com/model.onnx "
+depth_model_url = " "
+[ai_models]
+lama_url = ""
+rmbg_url = " "
+depth_url = ""
+sam_encoder_url = " "
+sam_decoder_url = ""
+siglip2_giant_url = " "
+siglip2_giant_data_url = ""
+siglip2_giant_text_url = " "
+siglip2_giant_tokenizer_url = ""
+"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.rmbg_model_url(), "https://example.com/model.onnx");
+        let defaults = AppConfig::default();
+        assert_eq!(
+            [
+                cfg.lama_model_url(),
+                cfg.depth_model_url(),
+                cfg.sam_encoder_model_url(),
+                cfg.sam_decoder_model_url(),
+                cfg.siglip2_giant_model_url(),
+                cfg.siglip2_giant_model_data_url(),
+                cfg.siglip2_giant_text_model_url(),
+                cfg.siglip2_giant_tokenizer_url(),
+            ],
+            [
+                defaults.lama_model_url(),
+                defaults.depth_model_url(),
+                defaults.sam_encoder_model_url(),
+                defaults.sam_decoder_model_url(),
+                defaults.siglip2_giant_model_url(),
+                defaults.siglip2_giant_model_data_url(),
+                defaults.siglip2_giant_text_model_url(),
+                defaults.siglip2_giant_tokenizer_url(),
+            ],
+        );
     }
 
     #[test]

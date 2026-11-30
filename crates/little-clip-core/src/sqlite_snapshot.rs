@@ -21,6 +21,9 @@ use std::{
 /// Returns an error if SQLite cannot allocate or open the snapshot or apply
 /// the connection settings.
 pub fn open(bytes: &[u8], max_value_bytes: i32) -> rusqlite::Result<Connection> {
+    if max_value_bytes < 0 {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     let mut connection = Connection::open_in_memory()?;
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
@@ -82,6 +85,19 @@ pub fn open(bytes: &[u8], max_value_bytes: i32) -> rusqlite::Result<Connection> 
         "PRAGMA query_only=ON; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-4096;",
     )?;
     Ok(connection)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negative_value_limit_is_rejected_before_opening_a_snapshot() {
+        assert!(matches!(
+            open(b"unused", -1),
+            Err(rusqlite::Error::InvalidQuery)
+        ));
+    }
 }
 
 /// Limits a connection to reads and selects that originate outside schema objects.
