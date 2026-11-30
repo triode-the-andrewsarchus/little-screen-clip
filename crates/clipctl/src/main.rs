@@ -7,7 +7,7 @@ mod copy;
 
 use clap::{Parser, Subcommand};
 use colored::*;
-use little_clip_core::ipc::{IpcRequest, IpcResponse, MAX_IPC_REQUEST_BYTES};
+use little_clip_core::ipc::{IpcRequest, IpcResponse, MAX_IPC_REQUEST_BYTES, RuntimeDirectory};
 use little_clip_core::{
     HandSide, SlotId, copy_bytes_to_system_clipboard, copy_text_to_system_clipboard,
 };
@@ -200,7 +200,11 @@ async fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let sock_path = get_socket_path();
 
-    let stream = match tokio::time::timeout(IPC_IO_TIMEOUT, UnixStream::connect(&sock_path))
+    let connect = async {
+        let runtime = RuntimeDirectory::open()?;
+        UnixStream::connect(runtime.socket_path()).await
+    };
+    let stream = match tokio::time::timeout(IPC_IO_TIMEOUT, connect)
         .await
         .map_err(|_| "Timed out connecting to daemon")?
     {

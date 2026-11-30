@@ -25,7 +25,7 @@ DAEMON_BIN=$(workspace_binary little-clipd)
 CLIPCTL_BIN=$(workspace_binary clipctl)
 WORKBENCH_BIN=$(workspace_binary clip-workbench)
 
-SOCKET_PATH="${XDG_RUNTIME_DIR:-/tmp}/little-screen-clip.sock"
+SOCKET_PATH="${XDG_RUNTIME_DIR:-/tmp/little-screen-clip-$EUID}/little-screen-clip.sock"
 SYSTEMD_SERVICE_NAME="little-screen-clip.service"
 
 # Colors
@@ -279,25 +279,30 @@ function start_daemon() {
     build_if_needed
 
     echo -e "${BLUE}Starting little-clipd in background...${NC}"
-    # Remove stale socket
-    rm -f "$SOCKET_PATH"
-
     setsid "$DAEMON_BIN" > "$LOG_FILE" 2>&1 < /dev/null &
     local daemon_pid=$!
     disown "$daemon_pid" 2>/dev/null || true
     echo "$daemon_pid" > "$PID_FILE"
 
-    # Wait up to 3 seconds for socket creation
+    # The daemon owns stale-socket cleanup. Wait for a response from the new listener.
     local waited=0
-    while [ ! -S "$SOCKET_PATH" ] && [ $waited -lt 15 ]; do
+    local ready=false
+    while [ $waited -lt 15 ] && kill -0 "$daemon_pid" 2>/dev/null; do
+        if [ -S "$SOCKET_PATH" ] && timeout 0.2s "$CLIPCTL_BIN" is-locked >/dev/null 2>&1; then
+            ready=true
+            break
+        fi
         sleep 0.2
         waited=$((waited + 1))
     done
 
-    if kill -0 "$daemon_pid" 2>/dev/null; then
+    if [ "$ready" = true ] && kill -0 "$daemon_pid" 2>/dev/null; then
         echo -e "${GREEN}little-clipd started successfully!${NC} (PID: $daemon_pid)"
         echo -e "  Logs: ${CYAN}$LOG_FILE${NC}"
         echo -e "  IPC:  ${CYAN}$SOCKET_PATH${NC}"
+    elif kill -0 "$daemon_pid" 2>/dev/null; then
+        echo -e "${YELLOW}little-clipd is running but has not answered IPC yet.${NC} Check $LOG_FILE"
+        return 1
     else
         echo -e "${RED}little-clipd failed to stay alive.${NC} Check logs:"
         tail -n 15 "$LOG_FILE"
@@ -338,7 +343,7 @@ function stop_daemon() {
         pkill -9 -x "little-clipd" 2>/dev/null || true
     fi
 
-    rm -f "$PID_FILE" "$SOCKET_PATH"
+    rm -f "$PID_FILE"
     echo -e "${GREEN}little-clipd stopped.${NC}"
 }
 

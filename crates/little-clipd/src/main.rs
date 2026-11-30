@@ -5,7 +5,7 @@
 
 use little_clip_core::{
     ClipItem, HandSide, SlotId, SlotManager, copy_bytes_to_system_clipboard, file_uri_list,
-    ipc::{IpcRequest, IpcResponse, MAX_IPC_REQUEST_BYTES},
+    ipc::{IpcRequest, IpcResponse, MAX_IPC_REQUEST_BYTES, RuntimeDirectory},
     rolling_audio::RollingAudioBuffer,
 };
 use little_clip_driver::TrofeoDriver;
@@ -312,25 +312,34 @@ impl DaemonContext {
     }
 }
 
-fn get_last_action_path() -> PathBuf {
-    if let Ok(config_home) = std::env::var("XDG_CONFIG_HOME") {
-        PathBuf::from(config_home)
-            .join("little-screen-clip")
-            .join("last_action.json")
-    } else if let Ok(home) = std::env::var("HOME") {
-        PathBuf::from(home)
-            .join(".config")
-            .join("little-screen-clip")
-            .join("last_action.json")
-    } else {
-        PathBuf::from("/tmp/little-clip-last-action.json")
+fn get_last_action_path() -> std::io::Result<(PathBuf, Option<RuntimeDirectory>)> {
+    let absolute_env_path = |key| {
+        std::env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let config_home = absolute_env_path("XDG_CONFIG_HOME")
+        .or_else(|| absolute_env_path("HOME").map(|home| home.join(".config")));
+    if let Some(config_home) = config_home {
+        return Ok((
+            config_home.join("little-screen-clip/last_action.json"),
+            None,
+        ));
     }
+    let runtime = RuntimeDirectory::open()?;
+    Ok((runtime.anchor().join("last_action.json"), Some(runtime)))
 }
 
 async fn save_last_action(action: &little_clip_core::ipc::LastAction, ctx: &DaemonContext) {
     let mut lock = ctx.last_action.write().await;
     *lock = Some(action.clone());
-    let path = get_last_action_path();
+    let (path, _runtime) = match get_last_action_path() {
+        Ok(location) => location,
+        Err(error) => {
+            warn!(%error, "Failed to locate private last action state");
+            return;
+        }
+    };
     if let Some(parent) = path.parent()
         && let Err(err) = std::fs::create_dir_all(parent)
     {
@@ -351,7 +360,7 @@ async fn save_last_action(action: &little_clip_core::ipc::LastAction, ctx: &Daem
 }
 
 fn load_last_action_from_disk() -> Option<little_clip_core::ipc::LastAction> {
-    let path = get_last_action_path();
+    let (path, _runtime) = get_last_action_path().ok()?;
     if let Ok(data) = std::fs::read_to_string(path) {
         serde_json::from_str(&data).ok()
     } else {
@@ -369,6 +378,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     run_daemon()
 }
 
+async fn bind_ipc_listener(
+    runtime: &RuntimeDirectory,
+) -> std::io::Result<(UnixListener, std::fs::File)> {
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    // Keep the lock for the listener's lifetime. Only its owner may retire a
+    // stale socket. An earlier daemon without the lock is detected by connect.
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(runtime.anchor().join("little-screen-clip.lock"))?;
+    if !lock.metadata()?.is_file() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "IPC lock must be a regular file",
+        ));
+    }
+    lock.try_lock()?;
+    let path = runtime.socket_path();
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) => {
+            if !metadata.file_type().is_socket()
+                || metadata.uid() != rustix::process::geteuid().as_raw()
+            {
+                return Err(Error::new(
+                    ErrorKind::PermissionDenied,
+                    "Refusing to replace a foreign IPC entry",
+                ));
+            }
+            match UnixStream::connect(&path).await {
+                Ok(_) => {
+                    return Err(Error::new(
+                        ErrorKind::AddrInUse,
+                        "Daemon IPC socket is active",
+                    ));
+                }
+                Err(error) if error.kind() == ErrorKind::ConnectionRefused => {
+                    std::fs::remove_file(&path)?
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let listener = UnixListener::bind(&path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok((listener, lock))
+}
+
 #[tokio::main]
 async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -379,6 +443,8 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     info!("Starting Little Screen Clip Daemon (little-clipd)...");
+    let runtime = RuntimeDirectory::create()?;
+    let (listener, _ipc_lock) = bind_ipc_listener(&runtime).await?;
 
     let config = little_clip_core::config::AppConfig::load();
     let renderer = ScreenRenderer::new(config.clone()).unwrap_or_else(|e| {
@@ -468,19 +534,20 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    // Bind UNIX socket
     let sock_path = get_socket_path();
-    let _ = std::fs::remove_file(&sock_path);
-    if let Some(parent) = sock_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-
-    let listener = UnixListener::bind(&sock_path)?;
     info!("IPC server listening on {}", sock_path.display());
 
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
+                if !rustix::net::sockopt::socket_peercred(&stream)
+                    .is_ok_and(|peer| peer.uid == rustix::process::geteuid())
+                {
+                    warn!(
+                        "Rejected IPC connection from another user or with unavailable credentials"
+                    );
+                    continue;
+                }
                 let client_ctx = Arc::clone(&ctx);
                 tokio::spawn(async move {
                     handle_client(stream, client_ctx).await;
@@ -1009,8 +1076,12 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                     let guard = rolling_audio.read().map_err(|_| {
                         std::io::Error::other("rolling audio buffer lock was poisoned")
                     })?;
+                    let runtime = RuntimeDirectory::open()?;
+                    let snapshot_dir = runtime
+                        .anchor()
+                        .join("little-screen-clip/rolling_snapshots");
                     let (duration, snapshot_path) =
-                        rolling_snapshots::publish(&get_rolling_snapshot_dir(), &guard)?;
+                        rolling_snapshots::publish(&snapshot_dir, &guard)?;
                     Ok::<_, std::io::Error>((
                         duration,
                         guard.sample_rate(),
@@ -1888,17 +1959,6 @@ async fn copy_audio_path(
 /// Returns the Unix domain socket path used for IPC communication (`$XDG_RUNTIME_DIR/little-screen-clip.sock`).
 pub use little_clip_core::ipc::socket_path as get_socket_path;
 
-/// Returns the filesystem directory for saving rolling audio buffer snapshots.
-pub fn get_rolling_snapshot_dir() -> PathBuf {
-    if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
-        PathBuf::from(runtime_dir)
-            .join("little-screen-clip")
-            .join("rolling_snapshots")
-    } else {
-        PathBuf::from("/tmp/little-screen-clip/rolling_snapshots")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1938,6 +1998,7 @@ mod tests {
             return false;
         }
         let directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let adapter = directory.path().join("wl-copy");
         std::fs::write(
             &adapter,
@@ -1961,6 +2022,7 @@ printf '%s' "$2" > "$CLIPD_TEST_CLIPBOARD/mime"
             .env("CLIPD_TEST_CLIPBOARD", directory.path())
             .env("PATH", directory.path())
             .env("XDG_CONFIG_HOME", directory.path().join("config-home"))
+            .env("XDG_RUNTIME_DIR", directory.path())
             .current_dir(directory.path())
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("DISPLAY")
@@ -2735,6 +2797,50 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
             .await
             .expect_err("oversized requests must be rejected");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn daemon_socket_preserves_foreign_entries_and_live_listeners() {
+        use std::os::unix::fs::PermissionsExt;
+
+        if isolated_clipboard_test(
+            "tests::daemon_socket_preserves_foreign_entries_and_live_listeners",
+        ) {
+            return;
+        }
+        let runtime = RuntimeDirectory::create().unwrap();
+        let path = runtime.socket_path();
+        std::fs::write(&path, "ordinary file").unwrap();
+        assert!(bind_ipc_listener(&runtime).await.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"ordinary file");
+        std::fs::remove_file(&path).unwrap();
+
+        let legacy = UnixListener::bind(&path).unwrap();
+        assert_eq!(
+            bind_ipc_listener(&runtime).await.err().unwrap().kind(),
+            std::io::ErrorKind::AddrInUse
+        );
+        drop(legacy);
+
+        let (listener, _lock) = bind_ipc_listener(&runtime).await.unwrap();
+        assert_eq!(
+            std::fs::symlink_metadata(path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert!(bind_ipc_listener(&runtime).await.is_err());
+        let client_runtime = RuntimeDirectory::open().unwrap();
+        let _client = UnixStream::connect(client_runtime.socket_path())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        assert_eq!(
+            rustix::net::sockopt::socket_peercred(&server).unwrap().uid,
+            rustix::process::geteuid()
+        );
     }
 
     #[tokio::test(start_paused = true)]

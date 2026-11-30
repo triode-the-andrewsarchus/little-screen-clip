@@ -1,22 +1,16 @@
 //! Inter-process communication (IPC) protocol messages for the daemon, CLI, and Workbench.
 //!
-//! Defines JSON-serializable request/response commands sent across the UNIX domain socket
-//! (`/tmp/little-clipd.sock`).
+//! Defines JSON-serializable requests and responses for the user's Unix socket.
 
 use crate::item::{ClipItem, ClipPayload, PayloadKind};
 use crate::slot::{HandSide, SlotId, SlotManager};
 use serde::{Deserialize, Serialize};
 
+mod runtime;
+pub use runtime::{RuntimeDirectory, socket_path};
+
 /// Maximum serialized request size, including the terminating newline.
 pub const MAX_IPC_REQUEST_BYTES: usize = 1024 * 1024;
-
-/// Returns the desktop IPC socket in the user's runtime directory, with a `/tmp` fallback.
-pub fn socket_path() -> std::path::PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR").map_or_else(
-        || std::path::PathBuf::from("/tmp/little-screen-clip.sock"),
-        |directory| std::path::PathBuf::from(directory).join("little-screen-clip.sock"),
-    )
-}
 
 /// Request command messages sent from clients (`clipctl`, `clip-workbench`) to `little-clipd`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
