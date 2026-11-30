@@ -63,6 +63,18 @@ impl Readers {
         request: Request,
         reply: Reply,
     ) {
+        self.completed_with(root, generation, path, request, Ok(reply));
+    }
+
+    #[cfg(test)]
+    pub(super) fn completed_with(
+        &mut self,
+        root: i64,
+        generation: i64,
+        path: &Path,
+        request: Request,
+        reply: Result<Reply, String>,
+    ) {
         let signature = Sha256::digest(serde_json::to_vec(&request).unwrap()).into();
         let task = Task::start_unbounded(&self.jobs, |_| Ok(Reply::Verified));
         self.pending.insert(
@@ -73,7 +85,7 @@ impl Readers {
                 signature,
                 watch: None,
                 task,
-                ready: Some(Ok(reply)),
+                ready: Some(reply),
             },
         );
     }
