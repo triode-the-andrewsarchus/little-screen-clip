@@ -305,8 +305,7 @@ impl Default for AutoActionsConfig {
     }
 }
 
-pub const DEFAULT_BIG_LAMA_MODEL_URL: &str =
-    "https://huggingface.co/smile-forge/big-lama-onnx/resolve/main/big-lama.onnx";
+pub const DEFAULT_BIG_LAMA_MODEL_URL: &str = "https://huggingface.co/smile-forge/big-lama-onnx/resolve/4211d2c742f0e3c1076f7e53fcea6cc374addbe8/inpainter/inpainter.onnx";
 pub const DEFAULT_FEYNOBG_FP16_MODEL_URL: &str =
     "https://huggingface.co/PinkPixel/fey-nobg-onnx/resolve/main/model_fp16.onnx";
 pub const DEFAULT_RMBG_14_MODEL_URL: &str = DEFAULT_FEYNOBG_FP16_MODEL_URL;
