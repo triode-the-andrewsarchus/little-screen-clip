@@ -37,6 +37,7 @@ impl NodeCanvasState {
                 let template = make_basic_template_recipe();
                 self.selected_recipe_name = template.name.clone();
                 self.graph = template.graph;
+                self.script_editors.clear();
                 self.current_recipe_file = None;
                 self.node_previews.clear();
                 self.status_message = Some(("Created new recipe from template".to_string(), false));
@@ -68,6 +69,7 @@ impl NodeCanvasState {
                 self.snapshot_undo();
                 self.selected_recipe_name = r.name.clone();
                 self.graph = r.graph.clone();
+                self.script_editors.clear();
                 let safe: String = r
                     .name
                     .chars()
@@ -95,35 +97,18 @@ impl NodeCanvasState {
                 .on_hover_text("Save changes to this recipe")
                 .clicked()
             {
-                if let Err(error) = self.save_script_drafts() {
-                    self.status_message = Some((error, true));
-                    return;
-                }
                 if self.current_recipe_file.is_some()
                     && self.selected_recipe_name != "Untitled Recipe"
                 {
-                    let _ = sync_recipe_script_headers(
-                        &mut self.graph,
-                        &self.selected_recipe_name,
+                    if let Err(error) = self.persist_recipe(
+                        self.selected_recipe_name.clone(),
                         false,
-                    );
-                    self.refresh_saved_script_editors();
-                    let recipe = Recipe {
-                        name: self.selected_recipe_name.clone(),
-                        description: "Custom user recipe".to_string(),
-                        input_type: little_clip_ops::pipeline::types::RecipeInputType::Any,
-                        tags: vec!["custom".to_string()],
-                        graph: self.graph.clone(),
-                    };
-                    if let Ok(path) = save_recipe(&recipe) {
-                        self.current_recipe_file = Some(path);
-                        self.reload_recipes();
-                        self.status_message = Some((
-                            format!("Saved recipe '{}'", self.selected_recipe_name),
-                            false,
-                        ));
+                        &get_recipes_dir(),
+                    ) {
+                        self.status_message = Some((error, true));
                     }
                 } else {
+                    self.save_error = None;
                     self.save_is_save_as = false;
                     self.save_name = if self.selected_recipe_name == "Untitled Recipe" {
                         String::new()
@@ -145,10 +130,7 @@ impl NodeCanvasState {
                 .on_hover_text("Save copy under a new recipe name")
                 .clicked()
             {
-                if let Err(error) = self.save_script_drafts() {
-                    self.status_message = Some((error, true));
-                    return;
-                }
+                self.save_error = None;
                 self.save_is_save_as = true;
                 self.save_name = format!("{} Copy", self.selected_recipe_name);
                 self.save_dialog_open = true;
@@ -198,6 +180,7 @@ impl NodeCanvasState {
             {
                 self.snapshot_undo();
                 self.graph.nodes.clear();
+                self.script_editors.clear();
                 self.graph.connections.clear();
                 self.node_previews.clear();
                 self.status_message = Some(("Canvas cleared".to_string(), false));
@@ -469,49 +452,28 @@ impl NodeCanvasState {
                         .add_enabled(!self.save_name.trim().is_empty(), save_btn)
                         .clicked()
                     {
-                        if let Err(error) = self.save_script_drafts() {
-                            self.status_message = Some((error, true));
-                            return;
-                        }
-                        let new_name = self.save_name.trim().to_string();
-                        let duplicate_scripts = self.save_is_save_as;
-                        let _ = sync_recipe_script_headers_in_dir(
-                            &mut self.graph,
-                            &new_name,
-                            duplicate_scripts,
+                        match self.persist_recipe(
+                            self.save_name.trim().to_owned(),
+                            self.save_is_save_as,
                             recipes_dir,
-                        );
-
-                        self.refresh_saved_script_editors();
-                        let recipe = Recipe {
-                            name: new_name,
-                            description: "Custom user recipe".to_string(),
-                            input_type: little_clip_ops::pipeline::types::RecipeInputType::Any,
-                            tags: vec!["custom".to_string()],
-                            graph: self.graph.clone(),
-                        };
-
-                        match save_recipe_in_dir(&recipe, recipes_dir) {
-                            Ok(path) => {
-                                self.status_message =
-                                    Some((format!("Saved recipe '{}'", recipe.name), false));
-                                self.current_recipe_file = Some(path);
-                                self.selected_recipe_name = recipe.name;
-                                self.reload_recipes_in_dir(recipes_dir);
+                        ) {
+                            Ok(()) => {
+                                self.save_error = None;
+                                self.save_dialog_open = false;
                             }
-                            Err(e) => {
-                                self.status_message =
-                                    Some((format!("Error saving recipe: {}", e), true));
-                            }
+                            Err(error) => self.save_error = Some(error),
                         }
-                        self.save_dialog_open = false;
                     }
                     let cancel_btn =
                         clip_ui::buttons::ButtonRole::Secondary.button("Cancel", palette);
                     if ui.add(cancel_btn).clicked() {
+                        self.save_error = None;
                         self.save_dialog_open = false;
                     }
                 });
+                if let Some(error) = &self.save_error {
+                    ui.colored_label(hex_to_c32(&palette.diff_del), error);
+                }
             });
     }
 }

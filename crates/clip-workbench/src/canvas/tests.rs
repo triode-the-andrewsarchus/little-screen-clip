@@ -27,6 +27,40 @@ fn pipeline_run_saves_drafts_for_unselected_script_nodes() {
 }
 
 #[test]
+fn deleting_and_redoing_a_node_removal_prunes_its_script_editor() {
+    let mut canvas = NodeCanvasState::new();
+    let template = little_clip_ops::pipeline::catalog::find_template("script_python").unwrap();
+    let node = instantiate_template(template, [0.0, 0.0]);
+    let other = instantiate_template(template, [0.0, 0.0]);
+    let id = node.id;
+    let other_id = other.id;
+    for node in [&node, &other] {
+        canvas
+            .script_editors
+            .insert(node.id, crate::script_editor::ScriptEditor::load(node));
+    }
+    canvas.graph.nodes = vec![node, other];
+    canvas.selected_node = Some(id);
+    canvas.delete_node(id);
+    assert!(canvas.selected_node.is_none());
+    assert!(!canvas.script_editors.contains_key(&id));
+    assert!(canvas.script_editors.contains_key(&other_id));
+    canvas.undo();
+    let restored = canvas
+        .graph
+        .nodes
+        .iter()
+        .find(|node| node.id == id)
+        .unwrap();
+    canvas
+        .script_editors
+        .insert(id, crate::script_editor::ScriptEditor::load(restored));
+    canvas.redo();
+    assert!(!canvas.script_editors.contains_key(&id));
+    assert!(canvas.script_editors.contains_key(&other_id));
+}
+
+#[test]
 fn run_pipeline_emits_graph_for_single_daemon_execution() {
     let mut canvas = NodeCanvasState::new();
     let source = instantiate_template(
@@ -88,7 +122,7 @@ fn run_pipeline_emits_graph_for_single_daemon_execution() {
 }
 
 #[test]
-fn rendered_save_as_dialog_writes_reloadable_recipe_in_private_directory() {
+fn rendered_save_as_dialog_shows_the_error_and_allows_retry() {
     let source = instantiate_template(
         little_clip_ops::pipeline::catalog::find_template("source_const_text").unwrap(),
         [0.0, 0.0],
@@ -121,6 +155,7 @@ fn rendered_save_as_dialog_writes_reloadable_recipe_in_private_directory() {
         save_dialog_open: true,
         save_name: "Private Save As Regression".to_owned(),
         save_is_save_as: true,
+        save_error: None,
         current_recipe_file: None,
         undo_stack: Vec::new(),
         redo_stack: Vec::new(),
@@ -131,11 +166,13 @@ fn rendered_save_as_dialog_writes_reloadable_recipe_in_private_directory() {
         last_run_duration_ms: None,
     };
     let recipes_dir = tempfile::tempdir().unwrap();
+    let blocked = recipes_dir.path().join("not-a-directory");
+    std::fs::write(&blocked, b"fixture").unwrap();
     let ctx = egui::Context::default();
     crate::ui_ext::configure_workbench_style(&ctx);
     let palette = AppPalette::default();
     let mut time = 0.0;
-    let mut render = |events: Vec<egui::Event>| {
+    let mut render = |dir: &Path, events: Vec<egui::Event>| {
         time += 0.1;
         clip_ui::test_support::run_frame(
             &ctx,
@@ -148,44 +185,48 @@ fn rendered_save_as_dialog_writes_reloadable_recipe_in_private_directory() {
             |ctx| {
                 ctx.root_ui(|ui| {
                     egui::CentralPanel::default().show(ui, |ui| {
-                        canvas.render_save_window_in_dir(ui, &palette, recipes_dir.path());
+                        canvas.render_save_window_in_dir(ui, &palette, dir);
                     })
                 });
             },
         )
     };
 
-    let _warmup = render(Vec::new());
-    let initial = render(Vec::new());
-    let save_position = initial
-        .shapes
-        .iter()
-        .find_map(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) if text.galley.text() == "Save" => {
-                Some(text.pos + text.galley.size() * 0.5)
+    let _warmup = render(&blocked, Vec::new());
+    for (dir, fails) in [(blocked.as_path(), true), (recipes_dir.path(), false)] {
+        let output = render(dir, Vec::new());
+        let position = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Save" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("rendered Save action in recipe dialog");
+        render(dir, vec![egui::Event::PointerMoved(position)]);
+        for pressed in [true, false] {
+            let output = render(
+                dir,
+                vec![
+                    egui::Event::PointerMoved(position),
+                    egui::Event::PointerButton {
+                        pos: position,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            if fails && !pressed {
+                assert!(output.shapes.iter().any(|clipped| matches!(
+                    &clipped.shape,
+                    egui::Shape::Text(text) if text.galley.text().starts_with("Could not update recipe scripts:")
+                )));
             }
-            _ => None,
-        })
-        .expect("rendered Save action in recipe dialog");
-    render(vec![egui::Event::PointerMoved(save_position)]);
-    render(vec![
-        egui::Event::PointerMoved(save_position),
-        egui::Event::PointerButton {
-            pos: save_position,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ]);
-    render(vec![
-        egui::Event::PointerMoved(save_position),
-        egui::Event::PointerButton {
-            pos: save_position,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ]);
+        }
+    }
 
     let saved_path = canvas
         .current_recipe_file

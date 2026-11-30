@@ -20,13 +20,7 @@ impl NodeCanvasState {
                 .input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace))
                 && let Some(sel_id) = self.selected_node
             {
-                self.snapshot_undo();
-                self.graph.nodes.retain(|n| n.id != sel_id);
-                self.graph
-                    .connections
-                    .retain(|c| c.from_node != sel_id && c.to_node != sel_id);
-                self.selected_node = None;
-                self.status_message = Some(("Deleted node".to_string(), false));
+                self.delete_node(sel_id);
             }
         }
 
@@ -317,14 +311,7 @@ impl NodeCanvasState {
         }
 
         if let Some(del_id) = node_to_delete {
-            self.snapshot_undo();
-            self.graph.nodes.retain(|n| n.id != del_id);
-            self.graph
-                .connections
-                .retain(|c| c.from_node != del_id && c.to_node != del_id);
-            if self.selected_node == Some(del_id) {
-                self.selected_node = None;
-            }
+            self.delete_node(del_id);
         }
 
         // Context Menu / Catalog on Right Click in empty space
