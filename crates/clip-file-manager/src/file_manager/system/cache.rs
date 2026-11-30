@@ -72,6 +72,10 @@ fn compose(mut interface: Document, observation: &Document) -> Arc<Document> {
             .cloned(),
     );
     interface.facts.sort_by_key(|fact| fact.interface);
+    interface
+        .kernel_identity
+        .clone_from(&observation.kernel_identity);
+    interface.kernel_context = observation.kernel_context;
     for relation in &observation.relations {
         if !interface
             .relations
@@ -742,12 +746,21 @@ mod tests {
             false,
         );
         node.identity[1] = 999;
+        node.kernel_identity = None;
+        node.kernel_context = None;
+        let interface_context = node.interface_context;
         let mut permissions = Fact::text("Permissions", "0600", node.path.clone());
         permissions.interface = true;
         node.facts.push(permissions);
         let combined = compose(node, &object);
         assert_eq!(combined.path, Path::new("/dev/fixture"));
         assert_eq!(combined.identity[1], 999);
+        assert_eq!(combined.interface_context, interface_context);
+        assert_eq!(combined.kernel_identity, object.kernel_identity);
+        assert_eq!(
+            combined.observation_context(),
+            object.kernel_context.as_ref()
+        );
         assert_eq!(
             combined
                 .facts
