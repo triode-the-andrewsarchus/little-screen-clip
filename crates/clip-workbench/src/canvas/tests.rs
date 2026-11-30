@@ -11,8 +11,8 @@ fn pipeline_run_saves_drafts_for_unselected_script_nodes() {
     let path = dir.path().join("run.py");
     std::fs::write(&path, "print('before')").unwrap();
     node.props
-        .insert("script_file".to_owned(), path.display().to_string());
-    let mut editor = crate::script_editor::ScriptEditor::load(&node);
+        .insert("script_file".to_owned(), "run.py".to_owned());
+    let mut editor = crate::script_editor::ScriptEditor::load_in(&node, dir.path());
     editor.text = "print('after')".to_owned();
     canvas.script_editors.insert(node.id, editor);
     canvas.graph.nodes = vec![node];

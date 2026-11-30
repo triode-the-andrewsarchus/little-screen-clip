@@ -5,19 +5,21 @@ use clip_ui::buttons::ButtonRole;
 use egui::text::{CCursor, CCursorRange};
 use egui::{self, Id};
 use little_clip_core::config::AppConfig;
-use little_clip_core::file_source::{FileSource, create_file_in, read_file_snapshot_with_source};
+use little_clip_core::file_source::{FileSource, create_file_in};
 use little_clip_core::palette::AppPalette;
-use little_clip_ops::pipeline::recipes::{create_script_file_scaffold_in_dir, get_recipes_dir};
+use little_clip_ops::pipeline::recipes::{
+    create_script_file_scaffold_in_dir, get_recipes_dir, read_recipe_script, recipe_script_path,
+};
 use little_clip_ops::pipeline::types::{NodeInstance, NodeKind};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
-
-const MAX_SCRIPT_BYTES: usize = 2 * 1024 * 1024;
 
 pub struct ScriptEditor {
     pub text: String,
     saved: String,
     path: Option<PathBuf>,
+    filename: Option<String>,
+    directory: PathBuf,
     source: Option<FileSource>,
     error: Option<String>,
     status: Option<String>,
@@ -73,22 +75,20 @@ enum SearchAction {
 
 impl ScriptEditor {
     pub fn load(node: &NodeInstance) -> Self {
-        let path = node
-            .props
-            .get("script_file")
-            .map(|name| get_recipes_dir().join(name));
+        Self::load_in(node, &get_recipes_dir())
+    }
+
+    pub(crate) fn load_in(node: &NodeInstance, directory: &Path) -> Self {
+        let filename = node.props.get("script_file").cloned();
+        let mut path = None;
         let mut error = None;
         let mut source = None;
-        let text = if let Some(path) = &path {
-            match read_file_snapshot_with_source(path, MAX_SCRIPT_BYTES).and_then(
-                |(bytes, observed)| {
-                    String::from_utf8(bytes)
-                        .map(|text| (text, observed))
-                        .map_err(|error| {
-                            std::io::Error::new(std::io::ErrorKind::InvalidData, error)
-                        })
-                },
-            ) {
+        let text = if let Some(filename) = &filename {
+            let read = recipe_script_path(directory, filename).and_then(|resolved| {
+                path = Some(resolved);
+                read_recipe_script(directory, filename)
+            });
+            match read {
                 Ok((text, observed)) => {
                     source = Some(observed);
                     text
@@ -115,6 +115,8 @@ impl ScriptEditor {
             saved: text.clone(),
             text,
             path,
+            filename,
+            directory: directory.to_path_buf(),
             source,
             error,
             status: None,
@@ -135,12 +137,8 @@ impl ScriptEditor {
     }
 
     pub fn matches_source(&self, node: &NodeInstance) -> bool {
-        self.path
-            == node
-                .props
-                .get("script_file")
-                .map(|name| get_recipes_dir().join(name))
-            && (self.path.is_some()
+        self.filename.as_ref() == node.props.get("script_file")
+            && (self.filename.is_some()
                 || self.dirty()
                 || node
                     .props
@@ -151,10 +149,11 @@ impl ScriptEditor {
     /// Accept header/path updates made by the recipe saver without discarding search state.
     pub fn refresh_after_recipe_save(&mut self, node: &NodeInstance) {
         if self.path.is_some() && !self.dirty() {
-            let refreshed = Self::load(node);
+            let refreshed = Self::load_in(node, &self.directory);
             self.text = refreshed.text;
             self.saved = refreshed.saved;
             self.path = refreshed.path;
+            self.filename = refreshed.filename;
             self.source = refreshed.source;
             self.error = refreshed.error;
             self.cached = None;
@@ -196,13 +195,16 @@ impl ScriptEditor {
                 recipes_dir,
             )
             .map_err(|e| format!("Could not create script file: {e}"))?;
-            let path = recipes_dir.join(&filename);
-            let (_, source) = read_file_snapshot_with_source(&path, MAX_SCRIPT_BYTES)
+            let path = recipe_script_path(recipes_dir, &filename).map_err(|e| e.to_string())?;
+            let (_, source) = read_recipe_script(recipes_dir, &filename)
                 .map_err(|error| format!("Could not read created script: {error}"))?;
             let installed = write_script_file(&path, &self.text, Some(&source))?;
-            node.props.insert("script_file".to_owned(), filename);
+            node.props
+                .insert("script_file".to_owned(), filename.clone());
             node.props.remove(Self::inline_key(node));
             self.path = Some(path);
+            self.filename = Some(filename);
+            self.directory = recipes_dir.to_path_buf();
             self.source = Some(installed);
             self.saved.clone_from(&self.text);
         } else if self.dirty() || self.source.is_none() {
@@ -365,7 +367,7 @@ impl ScriptEditor {
                 false
             }
             EditorCommand::Reload => {
-                *self = Self::load(node);
+                *self = Self::load_in(node, &self.directory);
                 *state = Default::default();
                 true
             }
@@ -600,6 +602,33 @@ mod tests {
         )
     }
 
+    fn file_editor(kind: NodeKind, path: &Path) -> (NodeInstance, ScriptEditor) {
+        let mut node = script_node(kind);
+        let filename = path.file_name().unwrap().to_str().unwrap();
+        node.props.insert("script_file".into(), filename.into());
+        let editor = ScriptEditor::load_in(&node, path.parent().unwrap());
+        (node, editor)
+    }
+
+    fn assert_script_rejected(node: &mut NodeInstance, editor: &mut ScriptEditor, reason: &str) {
+        assert!(editor.error.as_ref().unwrap().contains(reason));
+        assert!(editor.text.is_empty());
+        editor.text = "draft".into();
+        assert!(editor.save(node).is_err());
+    }
+
+    #[test]
+    fn invalid_recipe_filename_cannot_be_loaded_or_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut node = script_node(NodeKind::PythonScript);
+        node.props
+            .insert("script_file".into(), "../outside.py".into());
+        let mut editor = ScriptEditor::load_in(&node, dir.path());
+        assert!(editor.matches_source(&node));
+        assert_script_rejected(&mut node, &mut editor, "recipes directory");
+        assert_eq!(node.props["script_file"], "../outside.py");
+    }
+
     #[test]
     fn oversized_script_is_rejected_without_loading_or_replacing_it() {
         let directory = tempfile::tempdir().unwrap();
@@ -609,17 +638,8 @@ mod tests {
             .unwrap()
             .set_len(length)
             .unwrap();
-        let mut node = script_node(NodeKind::PythonScript);
-        node.props
-            .insert("script_file".to_owned(), path.display().to_string());
-        let mut editor = ScriptEditor::load(&node);
-        assert!(
-            editor.error.is_some(),
-            "oversized source entered the editor"
-        );
-        assert!(editor.text.is_empty());
-        editor.text = "draft".to_owned();
-        assert!(editor.save(&mut node).is_err());
+        let (mut node, mut editor) = file_editor(NodeKind::PythonScript, &path);
+        assert_script_rejected(&mut node, &mut editor, "2 MiB read limit");
         assert_eq!(std::fs::metadata(path).unwrap().len(), length);
     }
 
@@ -628,14 +648,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("alias.py");
         std::os::unix::fs::symlink("/proc/uptime", &path).unwrap();
-        let mut node = script_node(NodeKind::PythonScript);
-        node.props
-            .insert("script_file".to_owned(), path.display().to_string());
-        let mut editor = ScriptEditor::load(&node);
-        assert!(editor.error.as_ref().unwrap().contains("inspection-only"));
-        assert!(editor.text.is_empty());
-        editor.text = "draft".to_owned();
-        assert!(editor.save(&mut node).is_err());
+        let (mut node, mut editor) = file_editor(NodeKind::PythonScript, &path);
+        assert_script_rejected(&mut node, &mut editor, "inspection-only");
         assert_eq!(std::fs::read_link(path).unwrap(), Path::new("/proc/uptime"));
     }
 
@@ -644,10 +658,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("script.py");
         std::fs::write(&path, "original").unwrap();
-        let mut node = script_node(NodeKind::PythonScript);
-        node.props
-            .insert("script_file".to_owned(), path.display().to_string());
-        let mut editor = ScriptEditor::load(&node);
+        let (mut node, mut editor) = file_editor(NodeKind::PythonScript, &path);
         editor.text = "draft".to_owned();
         let replacement = directory.path().join("replacement.py");
         std::fs::write(&replacement, "original").unwrap();
@@ -669,10 +680,7 @@ mod tests {
         std::fs::write(&path, "original").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::hard_link(&path, &link).unwrap();
-        let mut node = script_node(NodeKind::BashCommand);
-        node.props
-            .insert("script_file".to_owned(), path.display().to_string());
-        let mut editor = ScriptEditor::load(&node);
+        let (mut node, mut editor) = file_editor(NodeKind::BashCommand, &path);
         editor.text = "changed".to_owned();
         editor.save(&mut node).unwrap();
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "original");
@@ -691,11 +699,8 @@ mod tests {
     fn new_script_save_does_not_clobber_a_competing_creation() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("new.py");
-        let mut node = script_node(NodeKind::PythonScript);
-        node.props
-            .insert("script_file".to_owned(), path.display().to_string());
-        let mut first = ScriptEditor::load(&node);
-        let mut second = ScriptEditor::load(&node);
+        let (mut node, mut first) = file_editor(NodeKind::PythonScript, &path);
+        let mut second = ScriptEditor::load_in(&node, directory.path());
         assert!(first.error.is_none());
         first.text = "first".to_owned();
         second.text = "second".to_owned();
@@ -756,10 +761,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("script.py");
         std::fs::write(&path, "original").unwrap();
-        let mut node = script_node(NodeKind::PythonScript);
-        node.props
-            .insert("script_file".to_owned(), path.display().to_string());
-        let mut editor = ScriptEditor::load(&node);
+        let (mut node, mut editor) = file_editor(NodeKind::PythonScript, &path);
         editor.text = "draft".to_owned();
         std::fs::write(&path, "external edit").unwrap();
         assert!(
@@ -813,16 +815,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.py");
         std::fs::write(&path, "original").unwrap();
-        let mut node = script_node(NodeKind::PythonScript);
-        node.props
-            .insert("script_file".to_owned(), path.display().to_string());
-        let mut editor = ScriptEditor::load(&node);
+        let (mut node, mut editor) = file_editor(NodeKind::PythonScript, &path);
         editor.text = "draft".to_owned();
         std::fs::write(&path, "external").unwrap();
         assert!(editor.save(&mut node).is_err());
         assert_eq!(editor.text, "draft");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "external");
-        editor = ScriptEditor::load(&node);
+        editor = ScriptEditor::load_in(&node, dir.path());
         editor.text = "saved".to_owned();
         editor.save(&mut node).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved");

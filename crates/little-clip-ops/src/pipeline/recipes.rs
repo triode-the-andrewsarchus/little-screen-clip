@@ -6,9 +6,63 @@
 
 use super::catalog::{find_template, instantiate_template};
 use super::types::{Connection, NodeGraph, NodeKind, Recipe, RecipeInputType};
+use little_clip_core::{
+    file_source::{FileSource, create_file_in, open_regular_file},
+    kernel_interface::pin_content_directory,
+};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::{self, Read};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
 use tracing::{info, warn};
+
+const MAX_SCRIPT_BYTES: usize = 2 * 1024 * 1024;
+
+/// Resolves a recipe script filename without accepting directory components.
+pub fn recipe_script_path(dir: &Path, filename: &str) -> io::Result<PathBuf> {
+    let mut components = Path::new(filename).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(name)), None) if name == std::ffi::OsStr::new(filename) => {
+            Ok(dir.join(name))
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Recipe script must be a filename within the recipes directory",
+        )),
+    }
+}
+
+fn open_script_in(directory: &fs::File, filename: &str) -> io::Result<fs::File> {
+    let parent = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+    let path = recipe_script_path(&parent, filename)?;
+    open_regular_file(&path, false)
+}
+
+pub(super) fn open_recipe_script(dir: &Path, filename: &str) -> io::Result<fs::File> {
+    let directory = pin_content_directory(dir)?;
+    open_script_in(&directory, filename)
+}
+
+/// Reads an ordinary recipe script without traversing symlinks at the filename.
+pub fn read_recipe_script(dir: &Path, filename: &str) -> io::Result<(String, FileSource)> {
+    read_script(open_recipe_script(dir, filename)?)
+}
+
+fn read_script(mut file: fs::File) -> io::Result<(String, FileSource)> {
+    let source = FileSource::capture_file(&file).map_err(io::Error::other)?;
+    let mut content = String::new();
+    (&mut file)
+        .take(MAX_SCRIPT_BYTES as u64 + 1)
+        .read_to_string(&mut content)?;
+    if content.len() > MAX_SCRIPT_BYTES {
+        return Err(io::Error::other(
+            "Recipe script exceeds the 2 MiB read limit",
+        ));
+    }
+    source.check_file(&file).map_err(io::Error::other)?;
+    Ok((content, source))
+}
 
 /// Returns the configuration directory path where custom recipes and scripts are stored.
 pub fn get_recipes_dir() -> PathBuf {
@@ -407,6 +461,11 @@ pub fn create_script_file_scaffold_in_dir(
     dir: &Path,
 ) -> Result<String, std::io::Error> {
     let dir = ensure_recipes_dir_and_defaults_in(dir)?;
+    let directory = pin_content_directory(&dir)?;
+    create_script_scaffold(recipe_name, is_python, &directory)
+}
+
+fn script_filename(recipe_name: &str, is_python: bool) -> String {
     let safe_recipe: String = recipe_name
         .chars()
         .filter_map(|c| {
@@ -426,9 +485,22 @@ pub fn create_script_file_scaffold_in_dir(
     };
 
     let short_id = &uuid::Uuid::new_v4().to_string()[..8];
-    let (filename, content) = if is_python {
-        let name = format!("{}_python_{}.py", safe_recipe, short_id);
-        let scaffold = format!(
+    if is_python {
+        format!("{safe_recipe}_python_{short_id}.py")
+    } else {
+        format!("{safe_recipe}_bash_{short_id}.sh")
+    }
+}
+
+fn create_script_scaffold(
+    recipe_name: &str,
+    is_python: bool,
+    directory: &fs::File,
+) -> io::Result<String> {
+    let filename = script_filename(recipe_name, is_python);
+    let recipe_name = recipe_name.replace(['\r', '\n'], " ");
+    let content = if is_python {
+        format!(
             r#"# Recipe: {}
 # Script Node: Python
 #
@@ -451,11 +523,9 @@ if __name__ == "__main__":
     main()
 "#,
             recipe_name
-        );
-        (name, scaffold)
+        )
     } else {
-        let name = format!("{}_bash_{}.sh", safe_recipe, short_id);
-        let scaffold = format!(
+        format!(
             r#"#!/usr/bin/env bash
 # Recipe: {}
 # Script Node: Bash Command
@@ -475,19 +545,18 @@ output_data="$input_data"
 printf "%s" "$output_data"
 "#,
             recipe_name
-        );
-        (name, scaffold)
+        )
     };
 
-    let path = dir.join(&filename);
-    fs::write(&path, content)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
-    }
-    info!("Created script scaffolding at {}", path.display());
+    create_script_file(directory, &filename, &content)?;
+    info!("Created recipe script scaffolding {filename}");
     Ok(filename)
+}
+
+fn create_script_file(directory: &fs::File, filename: &str, content: &str) -> io::Result<()> {
+    let file = create_file_in(Path::new(filename), content.as_bytes(), directory)
+        .map_err(io::Error::other)?;
+    file.set_permissions(fs::Permissions::from_mode(0o755))
 }
 
 /// Updates the `# Recipe: <new_recipe_name>` comment on line 1 of script files
@@ -508,91 +577,58 @@ pub fn sync_recipe_script_headers_in_dir(
     duplicate_files: bool,
     dir: &Path,
 ) -> Result<(), std::io::Error> {
+    let script_nodes = graph.nodes.iter_mut().filter(|node| {
+        matches!(node.kind, NodeKind::PythonScript | NodeKind::BashCommand)
+            && node.props.contains_key("script_file")
+    });
+    let mut script_nodes: Vec<_> = script_nodes.collect();
+    for node in &script_nodes {
+        recipe_script_path(dir, &node.props["script_file"])?;
+    }
     let dir = ensure_recipes_dir_and_defaults_in(dir)?;
+    let directory = pin_content_directory(&dir)?;
+    let header = format!("# Recipe: {}", new_recipe_name.replace(['\r', '\n'], " "));
 
-    for node in &mut graph.nodes {
-        let is_py = matches!(node.kind, NodeKind::PythonScript);
-        let is_sh = matches!(node.kind, NodeKind::BashCommand);
-        if !is_py && !is_sh {
-            continue;
-        }
-
-        if let Some(filename) = node.props.get("script_file").cloned() {
-            let src_path = dir.join(&filename);
-            if !src_path.exists() {
-                // If the script file doesn't exist, generate a fresh scaffolded file
-                if let Ok(new_fname) =
-                    create_script_file_scaffold_in_dir(new_recipe_name, is_py, &dir)
-                {
-                    node.props.insert("script_file".to_string(), new_fname);
-                }
+    for node in &mut script_nodes {
+        let filename = &node.props["script_file"];
+        let is_python = node.kind == NodeKind::PythonScript;
+        let file = match open_script_in(&directory, filename) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let filename = create_script_scaffold(new_recipe_name, is_python, &directory)?;
+                node.props.insert("script_file".into(), filename);
                 continue;
             }
-
-            let mut target_path = src_path.clone();
-
-            if duplicate_files {
-                let safe_recipe: String = new_recipe_name
-                    .chars()
-                    .filter_map(|c| {
-                        if c.is_alphanumeric() {
-                            Some(c.to_ascii_lowercase())
-                        } else if c == ' ' || c == '-' || c == '_' {
-                            Some('_')
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                let safe_recipe = if safe_recipe.trim_matches('_').is_empty() {
-                    "recipe".to_string()
-                } else {
-                    safe_recipe.trim_matches('_').to_string()
-                };
-
-                let short_id = &uuid::Uuid::new_v4().to_string()[..8];
-                let ext = if is_py { "py" } else { "sh" };
-                let kind_tag = if is_py { "python" } else { "bash" };
-                let target_filename = format!("{}_{}_{}.{}", safe_recipe, kind_tag, short_id, ext);
-                target_path = dir.join(&target_filename);
-                let _ = fs::copy(&src_path, &target_path);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(&target_path, fs::Permissions::from_mode(0o755));
-                }
-                node.props
-                    .insert("script_file".to_string(), target_filename);
-            }
-
-            // Update the `# Recipe:` header comment in target_path
-            if let Ok(content) = fs::read_to_string(&target_path) {
-                let mut lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
-                let recipe_line = format!("# Recipe: {}", new_recipe_name);
-
-                let mut updated = false;
-                for (idx, line) in lines.iter_mut().enumerate() {
-                    if idx <= 2 && line.starts_with("# Recipe:") {
-                        *line = recipe_line.clone();
-                        updated = true;
-                        break;
-                    }
-                }
-
-                if !updated {
-                    if !lines.is_empty() && lines[0].starts_with("#!") {
-                        lines.insert(1, recipe_line);
-                    } else {
-                        lines.insert(0, recipe_line);
-                    }
-                }
-
-                let new_content = lines.join("\n") + "\n";
-                let _ = fs::write(&target_path, new_content);
-            }
+            Err(error) => return Err(error),
+        };
+        let (content, source) = read_script(file)?;
+        let content = updated_script_header(&content, &header);
+        if duplicate_files {
+            let filename = script_filename(new_recipe_name, is_python);
+            create_script_file(&directory, &filename, &content)?;
+            node.props.insert("script_file".into(), filename);
+        } else {
+            source
+                .write_in(source.path(), content.as_bytes(), &directory)
+                .map_err(io::Error::other)?;
         }
     }
     Ok(())
+}
+
+fn updated_script_header(content: &str, header: &str) -> String {
+    let mut lines: Vec<&str> = content.lines().collect();
+    if let Some(line) = lines
+        .iter_mut()
+        .take(3)
+        .find(|line| line.starts_with("# Recipe:"))
+    {
+        *line = header;
+    } else {
+        let index = usize::from(content.starts_with("#!"));
+        lines.insert(index, header);
+    }
+    lines.join("\n") + "\n"
 }
 
 #[cfg(test)]
@@ -665,6 +701,40 @@ mod tests {
         // Clean up test files
         let _ = fs::remove_file(py_path);
         let _ = fs::remove_file(sh_path);
+    }
+
+    #[test]
+    fn script_sync_rejects_out_of_directory_references_without_changing_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("recipes");
+        fs::create_dir(&dir).unwrap();
+        let outside = temp.path().join("outside.py");
+        let original = "# Recipe: Before\nprint('unchanged')\n";
+        fs::write(&outside, original).unwrap();
+        fs::write(dir.join("local.py"), original).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("alias.py")).unwrap();
+
+        let mut node = instantiate_template(find_template("script_python").unwrap(), [0.0, 0.0]);
+        for filename in [outside.to_str().unwrap(), "../outside.py", "alias.py"] {
+            node.props.insert("script_file".into(), filename.into());
+            let mut graph = NodeGraph {
+                nodes: vec![node.clone()],
+                connections: vec![],
+                pan: [0.0, 0.0],
+                zoom: 1.0,
+            };
+            for copy in [false, true] {
+                assert!(
+                    sync_recipe_script_headers_in_dir(&mut graph, "After", copy, &dir).is_err()
+                );
+                assert_eq!(graph.nodes[0].props["script_file"], filename);
+            }
+        }
+        assert_eq!(fs::read_to_string(&outside).unwrap(), original);
+        assert_eq!(fs::read_to_string(dir.join("local.py")).unwrap(), original);
+        assert!(read_recipe_script(&dir, "alias.py").is_err());
+        assert!(open_recipe_script(&dir, "alias.py").is_err());
+        assert_eq!(read_recipe_script(&dir, "local.py").unwrap().0, original);
     }
 
     #[test]

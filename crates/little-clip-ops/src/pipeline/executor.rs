@@ -160,15 +160,6 @@ impl<'a> PipelineExecutor<'a> {
         }
     }
 
-    fn resolve_recipe_script_path(fname: &str) -> std::path::PathBuf {
-        let recipes_dir = super::recipes::get_recipes_dir();
-        if std::path::Path::new(fname).is_absolute() {
-            std::path::PathBuf::from(fname)
-        } else {
-            recipes_dir.join(fname)
-        }
-    }
-
     fn execute_node(
         &self,
         node: &'a NodeInstance,
@@ -180,17 +171,6 @@ impl<'a> PipelineExecutor<'a> {
         let mut out = Vec::new();
         #[allow(unused_assignments)]
         let mut preview = None;
-        macro_rules! path_arg {
-            ($path:expr) => {
-                $path.to_str().ok_or_else(|| {
-                    PipelineError::NodeFailed(
-                        node.title.clone(),
-                        format!("Path is not valid UTF-8: {}", $path.display()),
-                    )
-                })?
-            };
-        }
-
         match &node.kind {
             NodeKind::LeftHandSource => {
                 if let Some(item) = self.slot_mgr.left_hand() {
@@ -813,14 +793,7 @@ else:
                 let stdin_data = Self::extract_script_stdin(inputs);
                 let script_file = node.props.get("script_file");
                 let stdout = if let Some(fname) = script_file {
-                    let fpath = Self::resolve_recipe_script_path(fname);
-                    if !fpath.exists() {
-                        return Err(PipelineError::NodeFailed(
-                            node.title.clone(),
-                            format!("Script file not found: {}", fpath.display()),
-                        ));
-                    }
-                    run_command_with_stdin("python3", &[path_arg!(fpath)], &stdin_data)
+                    run_recipe_script("python3", fname, &stdin_data)
                         .map_err(|e| PipelineError::NodeFailed(node.title.clone(), e))?
                 } else {
                     let script = node
@@ -839,14 +812,7 @@ else:
                 let stdin_data = Self::extract_script_stdin(inputs);
                 let script_file = node.props.get("script_file");
                 let stdout = if let Some(fname) = script_file {
-                    let fpath = Self::resolve_recipe_script_path(fname);
-                    if !fpath.exists() {
-                        return Err(PipelineError::NodeFailed(
-                            node.title.clone(),
-                            format!("Script file not found: {}", fpath.display()),
-                        ));
-                    }
-                    run_command_with_stdin("bash", &[path_arg!(fpath)], &stdin_data)
+                    run_recipe_script("bash", fname, &stdin_data)
                         .map_err(|e| PipelineError::NodeFailed(node.title.clone(), e))?
                 } else {
                     let cmd = node
@@ -1033,6 +999,22 @@ fn run_command_with_stdin(cmd: &str, args: &[&str], stdin_data: &str) -> Result<
             .stdin_bytes(stdin_data.as_bytes()),
         |request, arg| request.arg(*arg),
     );
+    command_stdout(cmd, request)
+}
+
+fn run_recipe_script(cmd: &str, filename: &str, stdin_data: &str) -> Result<String, String> {
+    let directory = super::recipes::get_recipes_dir();
+    let file = super::recipes::open_recipe_script(&directory, filename)
+        .map_err(|error| format!("Could not open recipe script {filename:?}: {error}"))?;
+    let request = CommandRequest::new(cmd)
+        .timeout(EXTERNAL_COMMAND_TIMEOUT)
+        .stdin_bytes(stdin_data.as_bytes())
+        .arg_owned_content_file(file)
+        .map_err(|error| error.to_string())?;
+    command_stdout(cmd, request)
+}
+
+fn command_stdout(cmd: &str, request: CommandRequest) -> Result<String, String> {
     let output = request.run().map_err(|error| error.to_string())?;
 
     if !output.status.success() {
