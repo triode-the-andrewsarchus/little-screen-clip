@@ -1,6 +1,6 @@
 use super::{Document, Fact, Relation};
 use little_clip_core::{
-    BackgroundJobs,
+    BackgroundJobs, CommandRequest,
     kernel_interface::{self, Kind},
 };
 use std::{
@@ -21,6 +21,17 @@ struct ManagedChild {
     retired: bool,
     response: Vec<u8>,
 }
+
+impl ManagedChild {
+    fn retire(&mut self) {
+        self.retired = true;
+        let _ = self.child.kill();
+    }
+}
+
+const HELPER_ADDRESS_SPACE: u64 = 1024 * 1024 * 1024;
+const HELPER_CPU_SECONDS: u64 = 3;
+const HELPER_FILE_SIZE: u64 = 2 * 1024 * 1024;
 
 struct Checkpoint {
     path: PathBuf,
@@ -90,7 +101,15 @@ pub(in crate::file_manager) fn jobs() -> &'static BackgroundJobs {
     &JOBS
 }
 fn reap(children: &mut Vec<ManagedChild>) {
-    children.retain_mut(|entry| !entry.retired || !matches!(entry.child.try_wait(), Ok(Some(_))));
+    children.retain_mut(|entry| {
+        if !entry.retired {
+            return true;
+        }
+        match entry.child.try_wait() {
+            Ok(status) => status.is_none(),
+            Err(error) => error.raw_os_error() != Some(libc::ECHILD),
+        }
+    });
 }
 pub(super) fn collect(
     path: &Path,
@@ -158,19 +177,37 @@ fn collect_with(
     Ok(document)
 }
 fn spawn(path: &Path, output: &Path) -> Result<uuid::Uuid, String> {
+    let command = helper_command([
+        std::ffi::OsStr::new("--internal-system-inspector"),
+        path.as_os_str(),
+        output.as_os_str(),
+    ]);
+    spawn_command(command)
+}
+
+pub(super) fn helper_command(
+    args: impl IntoIterator<Item = impl Into<std::ffi::OsString>>,
+) -> Command {
     // Execute the running inode, including after a rebuild unlinks its old pathname.
     // This also keeps helper response types matched to their owning application.
-    let mut command = Command::new("/proc/self/exe");
+    let mut command =
+        bounded_helper(CommandRequest::new("/proc/self/exe").args(args)).build_command();
     command
-        .args([
-            std::ffi::OsStr::new("--internal-system-inspector"),
-            path.as_os_str(),
-            output.as_os_str(),
-        ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    spawn_command(command)
+    command
+}
+
+fn bounded_helper(request: CommandRequest) -> CommandRequest {
+    use rustix::process::Resource;
+
+    request
+        .clear_environment()
+        .resource_limit(Resource::As, HELPER_ADDRESS_SPACE)
+        .resource_limit(Resource::Cpu, HELPER_CPU_SECONDS)
+        .resource_limit(Resource::Fsize, HELPER_FILE_SIZE)
+        .resource_limit(Resource::Core, 0)
 }
 pub(super) fn spawn_command(command: Command) -> Result<uuid::Uuid, String> {
     spawn_in(Budget::Passive, command)
@@ -202,9 +239,7 @@ pub(super) fn spawn_in(budget: Budget, mut command: Command) -> Result<uuid::Uui
         if let Err(_error) = rustix::fs::fcntl_getfl(stdout)
             .and_then(|flags| rustix::fs::fcntl_setfl(stdout, flags | rustix::fs::OFlags::NONBLOCK))
         {
-            let entry = children.last_mut().unwrap();
-            entry.retired = true;
-            let _ = entry.child.kill();
+            children.last_mut().unwrap().retire();
             return Err("Cannot configure bounded helper response pipe".into());
         }
     }
@@ -228,18 +263,17 @@ pub(super) fn wait_in(
         // Reserve response time for parsing partial output and identity revalidation.
         let helper_limit = super::RESPONSE_DEADLINE.saturating_sub(Duration::from_millis(250));
         if token.load(Ordering::Relaxed) || started.elapsed() > helper_limit {
-            entry.retired = true;
-            let _ = entry.child.kill();
+            entry.retire();
             reap(&mut children);
             return Err("System observation cancelled or timed out".into());
         }
         if let Err(error) = drain_response(entry) {
-            entry.retired = true;
-            let _ = entry.child.kill();
+            entry.retire();
+            reap(&mut children);
             return Err(error);
         }
-        match entry.child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => {
+        match entry.child.try_wait() {
+            Ok(Some(status)) => {
                 // A final bounded drain handles bytes written immediately before exit.
                 let drained = drain_response(entry);
                 let response = children.swap_remove(index).response;
@@ -252,9 +286,20 @@ pub(super) fn wait_in(
                 drop(children);
                 return Ok(response);
             }
-            None => {
+            Ok(None) => {
                 drop(children);
                 std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                if error.raw_os_error() == Some(libc::ECHILD) {
+                    // No waitable child remains. Its numeric PID is no longer ours.
+                    children.swap_remove(index);
+                } else {
+                    entry.retire();
+                    reap(&mut children);
+                }
+                return Err(format!("Could not wait for system collector: {error}"));
             }
         }
     }
@@ -583,8 +628,7 @@ pub(super) fn shutdown() {
     for budget in [Budget::Passive, Budget::Optional] {
         let mut children = budget.children().lock().unwrap_or_else(|e| e.into_inner());
         for entry in &mut *children {
-            entry.retired = true;
-            let _ = entry.child.kill();
+            entry.retire();
         }
         reap(&mut children);
     }
@@ -711,6 +755,61 @@ mod tests {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         command
+    }
+
+    #[test]
+    fn semantic_helpers_clear_the_environment_and_limit_resources() {
+        let python = little_clip_core::command_available("python3").unwrap();
+        let output = bounded_helper(CommandRequest::new(python))
+            .args([
+                "-I",
+                "-c",
+                "import json,os,resource as r; print(json.dumps([list(os.environ), [r.getrlimit(k) for k in [r.RLIMIT_AS,r.RLIMIT_CPU,r.RLIMIT_FSIZE,r.RLIMIT_CORE]]]))",
+            ])
+            .run()
+            .unwrap();
+        assert!(output.status.success());
+        let (environment, limits): (Vec<String>, Vec<[u64; 2]>) =
+            serde_json::from_slice(&output.stdout).unwrap();
+        // CPython may add LC_CTYPE at startup when launched with an empty locale.
+        assert!(environment.iter().all(|name| name == "LC_CTYPE"));
+        assert_eq!(
+            limits,
+            [
+                HELPER_ADDRESS_SPACE,
+                HELPER_CPU_SECONDS,
+                HELPER_FILE_SIZE,
+                0
+            ]
+            .map(|limit| [limit; 2])
+        );
+    }
+
+    #[test]
+    fn a_helper_that_is_no_longer_waitable_releases_its_slot() {
+        use rustix::process::{Pid, WaitOptions, waitpid};
+
+        let _fixture = HELPER_FIXTURES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let id = spawn_in(Budget::Optional, fixture("pass")).unwrap();
+        let _owned = OwnedChildren(Budget::Optional, vec![id]);
+        let pid = {
+            let children = OPTIONAL_CHILDREN.lock().unwrap();
+            let entry = children.iter().find(|entry| entry.id == id).unwrap();
+            Pid::from_raw(entry.child.id() as i32).unwrap()
+        };
+        // Model ECHILD without installing a process-wide SIGCHLD handler.
+        waitpid(Some(pid), WaitOptions::empty()).unwrap().unwrap();
+        let error = wait_in(Budget::Optional, id, &AtomicBool::new(false)).unwrap_err();
+        assert!(error.contains("Could not wait"));
+        assert!(
+            OPTIONAL_CHILDREN
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|entry| entry.id != id)
+        );
     }
 
     #[test]

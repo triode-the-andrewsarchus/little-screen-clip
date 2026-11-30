@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{Arc, LazyLock, Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
@@ -182,13 +181,10 @@ fn collect(token: &AtomicBool) -> Result<Snapshot, String> {
         .tempdir()
         .map_err(|error| error.to_string())?;
     let output = directory.path().join("result.json");
-    let mut command = Command::new("/proc/self/exe");
-    command
-        .arg("--internal-system-processes")
-        .arg(&output)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    let command = worker::helper_command([
+        std::ffi::OsStr::new("--internal-system-processes"),
+        output.as_os_str(),
+    ]);
     let id = worker::spawn_command(command)?;
     worker::wait(id, token)?;
     let bytes = crate::file_source::read_file_bytes(&output, 1024 * 1024, true, false)
