@@ -103,27 +103,7 @@ impl WaylandDrag {
         let surface = wl_surface::WlSurface::from_id(&connection, id).ok()?;
         let queue = connection.new_event_queue();
         connection.display().get_registry(&queue.handle(), ());
-        let state = State {
-            surface,
-            manager: None,
-            seats: Vec::new(),
-            devices: Vec::new(),
-            pointers: Vec::new(),
-            pointer_surface: None,
-            grab: None,
-            offers: Vec::new(),
-            uri_offers: Vec::new(),
-            copy_offers: Vec::new(),
-            incoming: None,
-            reference_targets: Vec::new(),
-            reading: BTreeMap::new(),
-            awaiting: BTreeMap::new(),
-            source: None,
-            writes: Vec::new(),
-            events: Vec::new(),
-            next: 0,
-            release_pointer: false,
-        };
+        let state = State::new(surface);
         connection.flush().ok()?;
         Some(Self {
             connection,
@@ -274,6 +254,30 @@ impl WaylandDrag {
 }
 
 impl State {
+    fn new(surface: wl_surface::WlSurface) -> Self {
+        Self {
+            surface,
+            manager: None,
+            seats: Vec::new(),
+            devices: Vec::new(),
+            pointers: Vec::new(),
+            pointer_surface: None,
+            grab: None,
+            offers: Vec::new(),
+            uri_offers: Vec::new(),
+            copy_offers: Vec::new(),
+            incoming: None,
+            reference_targets: Vec::new(),
+            reading: BTreeMap::new(),
+            awaiting: BTreeMap::new(),
+            source: None,
+            writes: Vec::new(),
+            events: Vec::new(),
+            next: 0,
+            release_pointer: false,
+        }
+    }
+
     fn devices(&mut self, qh: &QueueHandle<Self>) {
         let Some(manager) = &self.manager else { return };
         for seat in &self.seats {

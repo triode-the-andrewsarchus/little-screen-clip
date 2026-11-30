@@ -320,3 +320,53 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for State {
     }
 }
 delegate_noop!(State: ignore wl_data_device_manager::WlDataDeviceManager);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drops_release_the_incoming_offer_without_a_leave_event() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let backend = connection.backend().downgrade();
+        let queue = connection.new_event_queue();
+        let state = State::new(wl_surface::WlSurface::inert(backend.clone()));
+        let mut drag = WaylandDrag {
+            connection,
+            queue,
+            state,
+        };
+
+        for advertised_uri in [false, true] {
+            let offer = wl_data_offer::WlDataOffer::inert(backend.clone());
+            drag.state.offers.push(offer.clone());
+            if advertised_uri {
+                drag.state.uri_offers.push(offer.id());
+            }
+            drag.state.incoming = Some(Incoming {
+                offer,
+                point: egui::pos2(12.0, 30.0),
+                action: Action::Copy,
+            });
+
+            assert!(drag.busy());
+            drag.state.read_drop();
+            assert!(drag.drag_position().is_none());
+            assert!(drag.state.offers.is_empty());
+            assert_eq!(drag.state.reading.len(), usize::from(advertised_uri));
+            drag.state.read_drop();
+            assert_eq!(drag.state.reading.len(), usize::from(advertised_uri));
+
+            // The inert source cannot send data. The failed read is retired
+            // independently of the old incoming slot, without any Leave event.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while drag.busy() {
+                assert!(Instant::now() < deadline);
+                drag.tick();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(drag.state.uri_offers.is_empty());
+        }
+    }
+}
