@@ -1,7 +1,10 @@
 //! SigLIP 2 Giant ONNX image & text feature embedder with batched inference.
 use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use ndarray::{Array2, Array4, ArrayViewMut3, Axis};
@@ -10,9 +13,10 @@ use ort::{session::SessionOutputs, value::Tensor};
 use super::embedding::FeatureVector;
 use crate::{
     file_manager::{gallery::thumbnail, search::PreviewContext},
+    file_source::FileSource,
     onnx_runtime::{
         SIGLIP2_GIANT_MODEL_NAME, SIGLIP2_GIANT_TEXT_MODEL_NAME, SIGLIP2_GIANT_TOKENIZER_NAME,
-        ensure_model, load_session,
+        ensure_model, load_session, models_cache_dir,
     },
 };
 
@@ -245,6 +249,63 @@ pub fn normalize_l2(vec: &mut [f32]) {
 pub struct SiglipTextEmbedder {
     session: ort::session::Session,
     tokenizer: tokenizers::Tokenizer,
+    revision: TextRevision,
+}
+
+type TextRevision = (Vec<u8>, Vec<u8>);
+
+fn text_revision(model: &Path, tokenizer: &Path) -> Option<TextRevision> {
+    Some((
+        FileSource::capture(model).ok()?.revision_key(),
+        FileSource::capture(tokenizer).ok()?.revision_key(),
+    ))
+}
+
+fn cached_text_revision() -> Option<TextRevision> {
+    let cache = models_cache_dir();
+    text_revision(
+        &cache.join(SIGLIP2_GIANT_TEXT_MODEL_NAME),
+        &cache.join(SIGLIP2_GIANT_TOKENIZER_NAME),
+    )
+}
+
+fn reuse_text_encoder<T>(
+    cached: &mut Option<(TextRevision, T)>,
+    revision: Option<TextRevision>,
+    load: impl FnOnce() -> Result<(TextRevision, T), String>,
+) -> Result<&mut (TextRevision, T), String> {
+    if !cached
+        .as_ref()
+        .is_some_and(|(key, _)| revision.as_ref() == Some(key))
+    {
+        *cached = None;
+        *cached = Some(load()?);
+    }
+    cached
+        .as_mut()
+        .ok_or_else(|| "Text encoder unavailable".into())
+}
+
+/// Reuses the serialized text worker's loaded session across concept searches.
+pub(super) fn embed_query(prompt: &str, cancelled: &AtomicBool) -> Result<Vec<f32>, String> {
+    static CACHE: Mutex<Option<(TextRevision, SiglipTextEmbedder)>> = Mutex::new(None);
+    let mut cached = CACHE.lock().map_err(|_| "Text encoder cache unavailable")?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("Search cancelled".into());
+    }
+    let (revision, encoder) = reuse_text_encoder(&mut cached, cached_text_revision(), || {
+        let encoder = SiglipTextEmbedder::try_new()?;
+        Ok((encoder.revision.clone(), encoder))
+    })?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("Search cancelled".into());
+    }
+    let result = encoder.embed_text(prompt);
+    if cached_text_revision().as_ref() != Some(revision) {
+        *cached = None;
+        return Err("SigLIP text encoder changed during search".into());
+    }
+    result
 }
 
 impl SiglipTextEmbedder {
@@ -258,6 +319,8 @@ impl SiglipTextEmbedder {
             .map_err(|e| format!("Failed to ensure SigLIP 2 text model: {e}"))?;
         let tokenizer_path = ensure_model(SIGLIP2_GIANT_TOKENIZER_NAME, None)
             .map_err(|e| format!("Failed to ensure SigLIP 2 tokenizer: {e}"))?;
+        let revision = text_revision(&model_path, &tokenizer_path)
+            .ok_or("Cannot identify SigLIP text model and tokenizer")?;
 
         let tokenizer = tokenizers::Tokenizer::from_file(&tokenizer_path)
             .map_err(|e| format!("Failed to load SigLIP 2 tokenizer: {e}"))?;
@@ -265,7 +328,14 @@ impl SiglipTextEmbedder {
         let session = load_session(&model_path)
             .map_err(|e| format!("ORT SigLIP 2 text model load failed: {e}"))?;
 
-        Ok(Self { session, tokenizer })
+        if text_revision(&model_path, &tokenizer_path).as_ref() != Some(&revision) {
+            return Err("SigLIP text encoder changed while loading".into());
+        }
+        Ok(Self {
+            session,
+            tokenizer,
+            revision,
+        })
     }
 
     /// Encodes a text query (e.g. "cat", "nature") into a normalized 1536-d feature vector.
@@ -323,6 +393,24 @@ impl SiglipTextEmbedder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_queries_reuse_the_same_text_session_until_either_asset_changes() {
+        let key = (vec![1], vec![2]);
+        let mut cache = None;
+        let (_, encoder) = reuse_text_encoder(&mut cache, None, || Ok((key.clone(), 1))).unwrap();
+        assert_eq!(*encoder, 1);
+        let (_, encoder) = reuse_text_encoder(&mut cache, Some(key), || {
+            panic!("Repeated queries must reuse the loaded session")
+        })
+        .unwrap();
+        assert_eq!(*encoder, 1);
+
+        let changed = (vec![1], vec![3]);
+        let (_, encoder) =
+            reuse_text_encoder(&mut cache, Some(changed.clone()), || Ok((changed, 2))).unwrap();
+        assert_eq!(*encoder, 2);
+    }
 
     #[test]
     fn rejects_invalid_thumbnails_and_preserves_premultiplied_color_conversion() {

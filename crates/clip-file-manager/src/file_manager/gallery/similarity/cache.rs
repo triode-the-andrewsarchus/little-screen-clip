@@ -20,6 +20,7 @@ use crate::{
 
 const VISION_DIMENSIONS: usize = 1536;
 const DHASH_REVISION: &[u8] = b"dhash-v1";
+const FALLBACK_REVISION_PREFIX: &[u8] = b"dhash-fallback-v1:";
 const MAX_FEATURES: usize = 24_000;
 const PRUNE_INTERVAL: usize = 128;
 
@@ -40,6 +41,16 @@ pub(super) struct FeatureCache {
     connection: Connection,
     limit: usize,
     writes_since_prune: Cell<usize>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct CachedFeature {
+    pub feature: FeatureVector,
+    pub neural_fallback: bool,
+}
+
+fn fallback_revision(model: &[u8]) -> Vec<u8> {
+    [FALLBACK_REVISION_PREFIX, model].concat()
 }
 
 impl FeatureCache {
@@ -102,24 +113,35 @@ impl FeatureCache {
         path: &Path,
         source: &FileSource,
         model: Option<&[u8]>,
-    ) -> Result<Option<FeatureVector>, String> {
+    ) -> Result<Option<CachedFeature>, String> {
         let encoder = model.unwrap_or(DHASH_REVISION);
-        let bytes: Option<Vec<u8>> = self
+        let fallback = model.map(fallback_revision);
+        let hit: Option<(Vec<u8>, bool)> = self
             .connection
             .query_row(
                 "UPDATE features SET last_used=?4
-                 WHERE path=?1 AND source=?2 AND encoder=?3 RETURNING vector",
+                 WHERE path=?1 AND source=?2 AND
+                    (encoder=?3 OR encoder=?5 OR (?5 IS NULL AND instr(encoder, ?6)=1))
+                 RETURNING vector, CASE WHEN encoder=?5 THEN 1 ELSE 0 END",
                 params![
                     path.as_os_str().as_bytes(),
                     source.revision_key(),
                     encoder,
-                    access_time()
+                    access_time(),
+                    fallback,
+                    FALLBACK_REVISION_PREFIX
                 ],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        Ok(bytes.and_then(|bytes| decode(&bytes, model.is_some())))
+        Ok(hit.and_then(|(bytes, neural_fallback)| {
+            let feature = decode(&bytes, model.is_some() && !neural_fallback)?;
+            Some(CachedFeature {
+                feature,
+                neural_fallback,
+            })
+        }))
     }
 
     pub(super) fn store(
@@ -133,8 +155,12 @@ impl FeatureCache {
         if FileSource::capture(path)? != *source {
             return Err("Image changed during feature extraction".into());
         }
+        let fallback = model.map(fallback_revision);
         let (encoder, bytes) = match feature {
-            FeatureVector::DHash(hash) => (DHASH_REVISION, hash.to_le_bytes().to_vec()),
+            FeatureVector::DHash(hash) => (
+                fallback.as_deref().unwrap_or(DHASH_REVISION),
+                hash.to_le_bytes().to_vec(),
+            ),
             FeatureVector::Dense(values) => {
                 let encoder = model.ok_or("Missing neural model revision")?;
                 let bytes: Vec<u8> = values
@@ -256,7 +282,12 @@ mod tests {
         }
         drop(legacy);
         let cache = FeatureCache::open_bounded(&db, 2).unwrap();
-        let load = |name| cache.load(&path(name), &source(name), None).unwrap();
+        let load = |name| {
+            cache
+                .load(&path(name), &source(name), None)
+                .unwrap()
+                .map(|hit| hit.feature)
+        };
         assert_eq!(load(files[0]), None);
         assert_eq!(load(files[1]), Some(FeatureVector::DHash(42)));
         assert!(load(files[2]).is_some());
@@ -290,7 +321,10 @@ mod tests {
         drop(cache);
         let cache = FeatureCache::open_path(&db).unwrap();
         assert_eq!(
-            cache.load(&path, &source, Some(b"model-v1")).unwrap(),
+            cache
+                .load(&path, &source, Some(b"model-v1"))
+                .unwrap()
+                .map(|hit| hit.feature),
             Some(vector())
         );
         assert_eq!(cache.load(&path, &source, Some(b"model-v2")).unwrap(), None);
@@ -331,6 +365,30 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn a_perceptual_fallback_only_suppresses_retries_for_its_attempted_model() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("image.png");
+        std::fs::write(&path, b"fixture").unwrap();
+        let source = FileSource::capture(&path).unwrap();
+        let db = folder.path().join("photos.sqlite");
+        let cache = FeatureCache::open_path(&db).unwrap();
+        let hash = FeatureVector::DHash(42);
+        cache.store(&path, &source, None, &hash).unwrap();
+        assert!(cache.load(&path, &source, Some(b"old")).unwrap().is_none());
+        cache.store(&path, &source, Some(b"old"), &hash).unwrap();
+        drop(cache);
+
+        let cache = FeatureCache::open_path(&db).unwrap();
+        let cached = cache.load(&path, &source, Some(b"old")).unwrap().unwrap();
+        assert_eq!(cached.feature, hash);
+        assert!(cached.neural_fallback);
+        assert!(cache.load(&path, &source, Some(b"new")).unwrap().is_none());
+        let hash_available_without_model = cache.load(&path, &source, None).unwrap().unwrap();
+        assert_eq!(hash_available_without_model.feature, hash);
+        assert!(!hash_available_without_model.neural_fallback);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{atomic::Ordering, mpsc},
+    sync::{Arc, mpsc},
     time::Duration,
 };
 
@@ -15,7 +15,7 @@ use super::{
     grid::{GridPlacement, grid_dimensions},
     layout::LayoutSnapshot,
     scanner::scan_recursive_photos,
-    siglip::SiglipTextEmbedder,
+    siglip::embed_query,
 };
 use crate::file_manager::filesystem::{Directory, Entry};
 
@@ -269,7 +269,7 @@ pub struct PendingSearchMeta {
 
 struct HashJob {
     task: Task<()>,
-    batch_rx: mpsc::Receiver<Vec<(PathBuf, u64, FeatureVector)>>,
+    batch_rx: mpsc::Receiver<super::index::Batch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,6 +296,7 @@ pub(in crate::file_manager) struct SimilarityCanvas {
     pub grid_cols: usize,
     pub grid_rows: usize,
     pub(in crate::file_manager) hashes: HashMap<PathBuf, (FeatureVector, u64)>, // path -> (feature, revision)
+    feature_models: HashMap<PathBuf, (u64, Arc<[u8]>)>,
     current_signature: Option<ScanSignature>,
     timeout_seconds: u64,
     scan_job: Option<Task<Vec<Entry>>>,
@@ -331,6 +332,7 @@ impl Default for SimilarityCanvas {
             grid_cols: 0,
             grid_rows: 0,
             hashes: HashMap::new(),
+            feature_models: HashMap::new(),
             current_signature: None,
             timeout_seconds: 3600,
             scan_job: None,
@@ -361,11 +363,18 @@ fn worker_pool() -> &'static BackgroundJobs {
     &JOBS
 }
 
+fn text_workers() -> &'static BackgroundJobs {
+    static JOBS: std::sync::LazyLock<BackgroundJobs> =
+        std::sync::LazyLock::new(|| BackgroundJobs::new(1, 4));
+    &JOBS
+}
+
 impl SimilarityCanvas {
     pub fn set_context(&mut self, context: &crate::file_manager::search::PreviewContext) {
         if self.context.replace(context) {
             self.invalidate();
             self.hashes.clear();
+            self.feature_models.clear();
             self.set_entries(Vec::new());
         }
     }
@@ -468,18 +477,13 @@ impl SimilarityCanvas {
             candidate_indices,
         });
 
-        self.schedule_hashing();
+        if self.hash_job.is_none() {
+            self.schedule_hashing();
+        }
         self.error = None;
         self.search_job = Some(
-            Task::start(worker_pool(), Duration::from_secs(60), move |cancelled| {
-                if cancelled.load(Ordering::Relaxed) {
-                    return Err("Search cancelled".into());
-                }
-                let mut embedder = SiglipTextEmbedder::try_new()?;
-                if cancelled.load(Ordering::Relaxed) {
-                    return Err("Search cancelled".into());
-                }
-                embedder.embed_text(&prompt)
+            Task::start(text_workers(), Duration::from_secs(60), move |cancelled| {
+                embed_query(&prompt, cancelled)
             })
             .with_response_deadline(Duration::from_secs(60)),
         );
@@ -584,7 +588,9 @@ impl SimilarityCanvas {
     pub fn search_from_photo(&mut self, entry_path: &std::path::Path) -> Option<usize> {
         let Some((feature, _)) = self.hashes.get(entry_path) else {
             self.pending_photo_search = Some(entry_path.to_path_buf());
-            self.schedule_hashing();
+            if self.hash_job.is_none() {
+                self.schedule_hashing();
+            }
             return None;
         };
         let vec = normalized_feature(feature);
@@ -756,6 +762,8 @@ impl SimilarityCanvas {
             .collect();
         self.hashes
             .retain(|path, (_, revision)| revisions.get(path) == Some(revision));
+        self.feature_models
+            .retain(|path, (revision, _)| revisions.get(path) == Some(revision));
         let n = self.entries.len();
         let (cols, rows) = grid_dimensions(n);
         self.grid_cols = cols;
@@ -801,18 +809,18 @@ impl SimilarityCanvas {
             return;
         }
 
-        let is_siglip_available =
-            crate::onnx_runtime::is_model_cached(crate::onnx_runtime::SIGLIP2_GIANT_MODEL_NAME);
-
+        let encoder = super::cache::model_revision();
+        if let Some(encoder) = encoder.as_deref() {
+            self.hashes.retain(|path, _| {
+                self.feature_models
+                    .get(path)
+                    .is_none_or(|(_, previous)| previous.as_ref() == encoder)
+            });
+        }
         let missing: Vec<(PathBuf, u64)> = self
             .entries
             .iter()
-            .filter(|e| {
-                self.hashes.get(&e.path).is_none_or(|(feat, rev)| {
-                    *rev != e.revision
-                        || (is_siglip_available && matches!(feat, FeatureVector::DHash(_)))
-                })
-            })
+            .filter(|entry| self.needs_feature(entry, encoder.as_deref()))
             .map(|e| (e.path.clone(), e.revision))
             .collect();
 
@@ -837,6 +845,25 @@ impl SimilarityCanvas {
             Task::start(worker_pool(), timeout, index).with_response_deadline(timeout)
         };
         self.hash_job = Some(HashJob { task, batch_rx });
+    }
+
+    fn needs_feature(&self, entry: &Entry, encoder: Option<&[u8]>) -> bool {
+        if let Some(encoder) = encoder
+            && self
+                .feature_models
+                .get(&entry.path)
+                .is_some_and(|(revision, model)| {
+                    *revision == entry.revision && model.as_ref() == encoder
+                })
+        {
+            return false;
+        }
+        self.hashes
+            .get(&entry.path)
+            .is_none_or(|(feature, revision)| {
+                *revision != entry.revision
+                    || (encoder.is_some() && matches!(feature, FeatureVector::DHash(_)))
+            })
     }
 
     pub fn invalidate(&mut self) {
@@ -888,8 +915,16 @@ impl SimilarityCanvas {
                     Ok(batch) => {
                         self.hashing_progress.0 =
                             (self.hashing_progress.0 + batch.len()).min(self.hashing_progress.1);
-                        for (path, rev, feat) in batch {
-                            self.hashes.insert(path, (feat, rev));
+                        for result in batch {
+                            if let Some(model) = result.model {
+                                self.feature_models
+                                    .insert(result.path.clone(), (result.revision, model));
+                            } else {
+                                self.feature_models.remove(&result.path);
+                            }
+                            if let Some(feature) = result.feature {
+                                self.hashes.insert(result.path, (feature, result.revision));
+                            }
                         }
                         received_any = true;
                     }
@@ -1339,6 +1374,35 @@ mod lifecycle_tests {
     }
 
     #[test]
+    fn attempted_image_is_retried_when_its_file_or_model_changes() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("image.png"), b"fixture").unwrap();
+        let mut entry = crate::file_manager::filesystem::read_directory(
+            root.path(),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap()
+        .entries
+        .remove(0);
+        let mut canvas = SimilarityCanvas::default();
+        canvas.hashes.insert(
+            entry.path.clone(),
+            (FeatureVector::DHash(1), entry.revision),
+        );
+        assert!(canvas.needs_feature(&entry, Some(b"vision-v1")));
+        canvas.feature_models.insert(
+            entry.path.clone(),
+            (entry.revision, Arc::from(&b"vision-v1"[..])),
+        );
+        assert!(!canvas.needs_feature(&entry, Some(b"vision-v1")));
+        assert!(canvas.needs_feature(&entry, Some(b"vision-v2")));
+        canvas.hashes.clear();
+        assert!(!canvas.needs_feature(&entry, Some(b"vision-v1")));
+        entry.revision = entry.revision.wrapping_add(1);
+        assert!(canvas.needs_feature(&entry, Some(b"vision-v1")));
+    }
+
+    #[test]
     fn inverse_search_includes_negative_cosines_but_not_missing_features() {
         let root = tempfile::tempdir().unwrap();
         let first = root.path().join("a.png");
@@ -1443,6 +1507,6 @@ mod lifecycle_tests {
         assert!(canvas.search_job.is_none());
         assert!(canvas.pending_search.is_none());
         assert!(canvas.pending_pan_to_grid.is_none());
-        assert!(cancelled.load(Ordering::Relaxed));
+        assert!(cancelled.load(std::sync::atomic::Ordering::Relaxed));
     }
 }

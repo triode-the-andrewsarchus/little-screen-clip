@@ -2,6 +2,7 @@
 use std::{
     path::PathBuf,
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::Sender,
     },
@@ -18,7 +19,15 @@ use crate::{
     file_source::FileSource,
 };
 
-type Batch = Vec<(PathBuf, u64, FeatureVector)>;
+#[derive(Debug, PartialEq)]
+pub(super) struct IndexedFeature {
+    pub path: PathBuf,
+    pub revision: u64,
+    pub feature: Option<FeatureVector>,
+    pub model: Option<Arc<[u8]>>,
+}
+
+pub(super) type Batch = Vec<IndexedFeature>;
 
 pub(super) fn index_images(
     entries: Vec<(PathBuf, u64)>,
@@ -46,20 +55,15 @@ fn index_with_cache(
     cache: Option<FeatureCache>,
     mut initialize: impl FnMut() -> Option<SiglipEmbedder>,
 ) {
-    let mut encoder = model_revision();
+    let mut encoder: Option<Arc<[u8]>> = model_revision().map(Arc::from);
     // The outer Option records whether initialization was attempted, including failure.
     let mut embedder: Option<Option<SiglipEmbedder>> = None;
     for chunk in entries.chunks(SIGLIP_BATCH_SIZE) {
         if cancelled.load(Ordering::Relaxed) {
             break;
         }
-        let (mut results, missing) = cached_features(
-            chunk,
-            cache.as_ref(),
-            encoder.as_deref(),
-            context,
-            cancelled,
-        );
+        let (mut results, missing) =
+            cached_features(chunk, cache.as_ref(), encoder.as_ref(), context, cancelled);
         if cancelled.load(Ordering::Relaxed) {
             return;
         }
@@ -77,7 +81,7 @@ fn index_with_cache(
             let result = initialize();
             // Model download may have completed during initialization.
             if let Some(model) = &result {
-                encoder = Some(model.encoder_revision.clone());
+                encoder = Some(Arc::from(model.encoder_revision.as_slice()));
             }
             result
         });
@@ -92,7 +96,7 @@ fn index_with_cache(
             missing,
             features,
             cache.as_ref(),
-            encoder.as_deref(),
+            encoder.as_ref(),
             context,
             cancelled,
         );
@@ -110,7 +114,7 @@ type PendingFeature = (PathBuf, u64, FileSource);
 fn cached_features(
     entries: &[(PathBuf, u64)],
     cache: Option<&FeatureCache>,
-    encoder: Option<&[u8]>,
+    encoder: Option<&Arc<[u8]>>,
     context: &PreviewContext,
     cancelled: &AtomicBool,
 ) -> (Batch, Vec<PendingFeature>) {
@@ -124,10 +128,12 @@ fn cached_features(
             let source = FileSource::capture(path)?;
             check_revision(path, *revision)?;
             let cached = cache.and_then(|cache| {
-                cache.load(path, &source, encoder).unwrap_or_else(|error| {
-                    tracing::warn!(%error, "Cannot read photo embedding cache");
-                    None
-                })
+                cache
+                    .load(path, &source, encoder.map(AsRef::as_ref))
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, "Cannot read photo embedding cache");
+                        None
+                    })
             });
             if cached.is_some() && FileSource::capture(path)? != source {
                 return Err("Photo changed while loading its cached feature".into());
@@ -136,8 +142,17 @@ fn cached_features(
         }) else {
             continue;
         };
-        if let Some(feature) = cached {
-            results.push((path.clone(), *revision, feature));
+        if let Some(cached) = cached {
+            let model = (cached.neural_fallback
+                || matches!(&cached.feature, FeatureVector::Dense(_)))
+            .then(|| encoder.cloned())
+            .flatten();
+            results.push(IndexedFeature {
+                path: path.clone(),
+                revision: *revision,
+                feature: Some(cached.feature),
+                model,
+            });
         } else {
             missing.push((path.clone(), *revision, source));
         }
@@ -149,18 +164,22 @@ fn complete_batch(
     missing: Vec<PendingFeature>,
     features: Option<Vec<Option<FeatureVector>>>,
     cache: Option<&FeatureCache>,
-    encoder: Option<&[u8]>,
+    encoder: Option<&Arc<[u8]>>,
     context: &PreviewContext,
     cancelled: &AtomicBool,
 ) -> Batch {
     let mut results = Vec::new();
-    let stable_model = model_revision().as_deref() == encoder;
+    let model = if features.is_some() {
+        if model_revision().as_deref() != encoder.map(AsRef::as_ref) {
+            return results;
+        }
+        encoder.cloned()
+    } else {
+        None
+    };
     for (index, (path, revision, source)) in missing.into_iter().enumerate() {
         if cancelled.load(Ordering::Relaxed) {
             break;
-        }
-        if features.is_some() && !stable_model {
-            break; // Model was replaced while inference was in flight.
         }
         let Ok(feature) = context.read(&path, cancelled, || {
             check_revision(&path, revision)?;
@@ -169,8 +188,7 @@ fn complete_batch(
                 .and_then(|features| features.get(index))
                 .cloned()
                 .flatten()
-                .or_else(|| compute_dhash_from_path(&path, cancelled).map(FeatureVector::DHash))
-                .ok_or("No photo feature available")?;
+                .or_else(|| compute_dhash_from_path(&path, cancelled).map(FeatureVector::DHash));
             if FileSource::capture(&path)? != source {
                 return Err("Photo changed while building its feature".into());
             }
@@ -178,12 +196,19 @@ fn complete_batch(
         }) else {
             continue;
         };
-        if let Some(cache) = cache
-            && let Err(error) = cache.store(&path, &source, encoder, &feature)
+        if let (Some(cache), Some(feature)) = (cache, &feature)
+            && let Err(error) = cache.store(&path, &source, model.as_deref(), feature)
         {
             tracing::warn!(%error, "Cannot persist photo embedding");
         }
-        results.push((path, revision, feature));
+        if feature.is_some() || model.is_some() {
+            results.push(IndexedFeature {
+                path,
+                revision,
+                feature,
+                model: model.clone(),
+            });
+        }
     }
     results
 }
@@ -265,7 +290,12 @@ mod tests {
         );
         assert_eq!(
             rx.into_iter().flatten().collect::<Vec<_>>(),
-            vec![(path, entry.revision, feature)]
+            vec![IndexedFeature {
+                path,
+                revision: entry.revision,
+                feature: Some(feature),
+                model: encoder.map(Arc::from),
+            }]
         );
     }
 
