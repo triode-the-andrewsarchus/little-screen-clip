@@ -141,6 +141,19 @@ fn glb_float_and_normalized_attributes_preserve_gaussians_and_all_sh_bands() {
 }
 
 #[test]
+fn glb_normalizes_near_unit_node_rotations_before_transforming_points() {
+    let (mut root, binary) = fixture(false, 0);
+    let rotation = Quat::from_rotation_y(0.7);
+    root["nodes"][0]["rotation"] = json!(rotation.to_array().map(|component| component * 1.0008));
+    let scene = decode_fixture(&root, &binary).unwrap();
+    let expected = rotation * Vec3::new(-0.5, 0.0, 0.0);
+    assert!(scene.gaussians[0].pos.abs_diff_eq(expected, 1e-6));
+
+    root["nodes"][0]["rotation"] = json!([f32::MAX, 0.0, 0.0, 1.0]);
+    assert!(decode_fixture(&root, &binary).is_err());
+}
+
+#[test]
 fn glb_node_instances_transform_covariance_positions_and_directional_color() {
     let (mut root, binary) = fixture(false, 3);
     let rotation = Quat::from_rotation_y(0.7);
