@@ -961,6 +961,57 @@ pub fn hold_clipboard_copy_for_test(session: &mut TextSession) -> mpsc::Sender<(
 mod tests {
     use super::*;
 
+    #[test]
+    fn studio_workers_can_save_bare_relative_output_names() {
+        const CHILD: &str = "LITTLE_CLIP_TEST_RELATIVE_STUDIO_SAVE";
+        if std::env::var_os(CHILD).is_none() {
+            let directory = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "text_editor::tests::studio_workers_can_save_bare_relative_output_names",
+                ])
+                .env(CHILD, "1")
+                .current_dir(directory.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        }
+        let text = "new clipboard content\n";
+        let mut editor = Editor::new(
+            text.into(),
+            None,
+            "clipboard.txt".into(),
+            "out.txt".into(),
+            &Default::default(),
+        );
+        editor.save("out.txt".into());
+        let saved = editor
+            .pending
+            .take()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(saved, Delivery::Saved(_)));
+        assert_eq!(std::fs::read_to_string("out.txt").unwrap(), text);
+
+        let image = image::RgbaImage::from_pixel(3, 2, image::Rgba([20, 40, 60, 255]));
+        image.save("in.png").unwrap();
+        crate::conversion_decode_worker::run_png_optimizer(
+            Path::new("in.png"),
+            Path::new("out.png"),
+        )
+        .unwrap();
+        assert_eq!(image::open("out.png").unwrap().into_rgba8(), image);
+    }
+
     fn drawing_gesture() -> little_clip_core::diagram::drawing::Change {
         use little_clip_core::diagram::drawing::{Bounds, Change, Kind, Style};
         Change::Create {
