@@ -267,6 +267,76 @@ fn map_callback_cleans_gl_state_on_success_and_error() {
 }
 
 #[test]
+#[ignore = "requires surfaceless EGL OpenGL 3.3"]
+fn sky_texture_upload_checks_gl_errors_and_restores_bindings() {
+    let context = Headless::new();
+    let gl = context.gl();
+    let source = super::super::sky::Texture {
+        size: [1, 1],
+        pixels: Arc::from([255, 0, 0]),
+    };
+    // SAFETY: this private context is current, unpacking uses client memory
+    // with default row and skip parameters, and the RGB slice fits the image.
+    unsafe {
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 8);
+        for inject_error in [false, true] {
+            if inject_error {
+                gl.enable(u32::MAX);
+            }
+            let result = sky::upload(&gl, &source);
+            assert_eq!(gl.get_parameter_i32(glow::UNPACK_ALIGNMENT), 8);
+            assert_eq!(
+                gl.get_parameter_i32(glow::ACTIVE_TEXTURE),
+                glow::TEXTURE0 as i32
+            );
+            gl.active_texture(glow::TEXTURE3);
+            assert_eq!(gl.get_parameter_i32(glow::TEXTURE_BINDING_2D), 0);
+            gl.active_texture(glow::TEXTURE0);
+            assert_eq!(gl.get_error(), glow::NO_ERROR);
+            if inject_error {
+                assert!(result.unwrap_err().contains("Sky texture upload failed"));
+            } else {
+                gl.delete_texture(result.unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires surfaceless EGL OpenGL 3.3"]
+fn vector_upload_checks_gl_errors_and_restores_bindings() {
+    let context = Headless::new();
+    let gl = context.gl();
+    let source = Batch {
+        tile: TileId {
+            level: 0,
+            x: 0,
+            y: 0,
+        },
+        layer: Layer::RoadMajor,
+        data: vec![0.0, 0.0, 0.001, 0.0, 1.0, 0.0],
+    };
+    // SAFETY: Headless keeps this private context current for the uploads,
+    // binding queries and object deletion.
+    unsafe {
+        for inject_error in [false, true] {
+            if inject_error {
+                gl.enable(u32::MAX);
+            }
+            let result = VectorBatch::upload(&gl, &source, 1);
+            assert_eq!(gl.get_parameter_i32(glow::VERTEX_ARRAY_BINDING), 0);
+            assert_eq!(gl.get_parameter_i32(glow::ARRAY_BUFFER_BINDING), 0);
+            assert_eq!(gl.get_error(), glow::NO_ERROR);
+            if inject_error {
+                assert!(matches!(result, Err(error) if error.contains("Map vector upload failed")));
+            } else {
+                result.unwrap().destroy(&gl);
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires surfaceless EGL OpenGL 3.3; run explicitly on hardware or Mesa llvmpipe"]
 fn native_renderer_reuses_tiles_on_camera_changes_and_retires_resources() {
     let context = Headless::new();

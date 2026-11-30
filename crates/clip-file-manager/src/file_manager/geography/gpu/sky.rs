@@ -817,15 +817,21 @@ pub(super) unsafe fn bind(
     }
 }
 
+/// # Safety
+/// The renderer's GL context must be current. Pixel unpacking must use client
+/// memory and default row length and skip parameters. The source must contain
+/// tightly packed RGB8 pixels matching its dimensions.
 pub(super) unsafe fn upload(
     gl: &glow::Context,
     source: &sky::Texture,
 ) -> Result<glow::Texture, String> {
-    // SAFETY: the decoded RGB buffer fits the validated texture dimensions.
+    // SAFETY: the caller supplies the current context and tight client pixels.
+    // Unpack alignment is set to 1 for the RGB rows and restored before return.
     unsafe {
-        gl.active_texture(glow::TEXTURE3);
         let texture = gl.create_texture()?;
+        gl.active_texture(glow::TEXTURE3);
         gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+        let alignment = gl.get_parameter_i32(glow::UNPACK_ALIGNMENT);
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
         gl.tex_image_2d(
             glow::TEXTURE_2D,
@@ -855,7 +861,14 @@ pub(super) unsafe fn upload(
             glow::LINEAR_MIPMAP_LINEAR as i32,
         );
         gl.generate_mipmap(glow::TEXTURE_2D);
-        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, alignment);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        gl.active_texture(glow::TEXTURE0);
+        let error = gl.get_error();
+        if error != glow::NO_ERROR {
+            gl.delete_texture(texture);
+            return Err(format!("Sky texture upload failed: OpenGL {error:#x}"));
+        }
         Ok(texture)
     }
 }

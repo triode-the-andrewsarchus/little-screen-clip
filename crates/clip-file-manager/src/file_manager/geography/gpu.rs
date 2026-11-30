@@ -1026,9 +1026,13 @@ struct VectorBatch {
     used: u64,
 }
 impl VectorBatch {
+    /// # Safety
+    /// The renderer's owning GL context must be current throughout upload and
+    /// remain current when the returned batch is used or destroyed.
     unsafe fn upload(gl: &glow::Context, batch: &Batch, used: u64) -> Result<Self, String> {
         let (data, ranges) = vector_ranges(batch);
-        // SAFETY: the instance buffer contains six initialized floats per record.
+        // SAFETY: the current context owns the new VAO and buffer, and the
+        // upload slice contains initialized floats for the instance records.
         unsafe {
             let vao = gl.create_vertex_array()?;
             let buffer = match gl.create_buffer() {
@@ -1042,6 +1046,14 @@ impl VectorBatch {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, float_bytes(&data), glow::STATIC_DRAW);
             Self::instance_attributes(gl, 0);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+            gl.bind_vertex_array(None);
+            let error = gl.get_error();
+            if error != glow::NO_ERROR {
+                gl.delete_vertex_array(vao);
+                gl.delete_buffer(buffer);
+                return Err(format!("Map vector upload failed: OpenGL {error:#x}"));
+            }
             Ok(Self {
                 vao,
                 buffer,
