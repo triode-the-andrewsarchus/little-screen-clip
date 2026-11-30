@@ -1,6 +1,52 @@
 //! Opt-in native renderer checks, isolated from the desktop/compositor.
 use super::*;
 use std::ffi::{CString, c_char, c_void};
+
+#[test]
+fn current_raster_tiles_are_never_eviction_candidates() {
+    let mut renderer = Renderer {
+        frame: 4,
+        ..Default::default()
+    };
+    let texture = glow::NativeTexture(std::num::NonZeroU32::new(1).unwrap());
+    let active = (
+        1,
+        TileId {
+            level: 0,
+            x: 0,
+            y: 0,
+        },
+    );
+    let stale = (
+        1,
+        TileId {
+            level: 0,
+            x: 1,
+            y: 0,
+        },
+    );
+    renderer.tiles.insert(
+        active,
+        TextureTile {
+            textures: [texture; 3],
+            bytes: GPU_BUDGET,
+            used: 4,
+        },
+    );
+    renderer.tiles.insert(
+        stale,
+        TextureTile {
+            textures: [texture; 3],
+            bytes: 1,
+            used: 3,
+        },
+    );
+    assert_eq!(renderer.active_raster_budget(), 0);
+    assert_eq!(renderer.eviction_candidate(), Some(stale));
+    renderer.tiles.remove(&stale);
+    assert_eq!(renderer.eviction_candidate(), None);
+}
+
 #[test]
 fn a_long_line_does_not_expand_the_draw_for_short_road_segments() {
     let short = [0.0, 0.0, 0.001, 0.0, 1.0, 0.0];
