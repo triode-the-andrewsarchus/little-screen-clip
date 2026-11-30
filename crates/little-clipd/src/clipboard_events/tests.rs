@@ -14,11 +14,13 @@ enum Change {
     Copy(Vec<u8>, String),
     Read(UnixStream),
     Replay(Vec<u8>),
+    SupersedeUnattachedOffers,
 }
 struct Server {
     device: Option<server_device::ZwlrDataControlDeviceV1>,
     source: Option<server_source::ZwlrDataControlSourceV1>,
     publications: Arc<AtomicU64>,
+    destroyed_offers: Arc<AtomicU64>,
 }
 #[derive(Clone)]
 enum Data {
@@ -27,6 +29,16 @@ enum Data {
 }
 impl Server {
     fn offer(&mut self, handle: &DisplayHandle, data: Data, types: Vec<String>) {
+        let offer = self.advertise(handle, data, types);
+        self.device.as_ref().unwrap().selection(Some(&offer));
+    }
+
+    fn advertise(
+        &self,
+        handle: &DisplayHandle,
+        data: Data,
+        types: Vec<String>,
+    ) -> server_offer::ZwlrDataControlOfferV1 {
         let device = self.device.as_ref().unwrap();
         let offer = device
             .client()
@@ -37,7 +49,7 @@ impl Server {
         for mime in types {
             offer.offer(mime);
         }
-        device.selection(Some(&offer));
+        offer
     }
 }
 // Both advertised globals initialize their resource with stateless user data.
@@ -137,7 +149,7 @@ impl ServerDispatch<server_source::ZwlrDataControlSourceV1, Mutex<Vec<String>>> 
 }
 impl ServerDispatch<server_offer::ZwlrDataControlOfferV1, Data> for Server {
     fn request(
-        _: &mut Self,
+        state: &mut Self,
         _: &Client,
         _: &server_offer::ZwlrDataControlOfferV1,
         request: server_offer::Request,
@@ -145,19 +157,24 @@ impl ServerDispatch<server_offer::ZwlrDataControlOfferV1, Data> for Server {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        if let server_offer::Request::Receive { mime_type, fd } = request {
-            match data {
+        match request {
+            server_offer::Request::Receive { mime_type, fd } => match data {
                 Data::External(bytes) => {
                     File::from(fd).write_all(bytes).unwrap();
                 }
                 Data::Daemon(source) => source.send(mime_type, fd.as_fd()),
+            },
+            server_offer::Request::Destroy => {
+                state.destroyed_offers.fetch_add(1, Ordering::Release);
             }
+            _ => {}
         }
     }
 }
 struct Fixture {
     changes: mpsc::Sender<Change>,
     publications: Arc<AtomicU64>,
+    destroyed_offers: Arc<AtomicU64>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 impl Drop for Fixture {
@@ -178,11 +195,14 @@ fn fixture() -> (Clipboard, watch::Receiver<Option<Arc<Incoming>>>, Fixture) {
     let (changes, receiver) = mpsc::channel();
     let publications = Arc::new(AtomicU64::new(0));
     let observed = publications.clone();
+    let destroyed_offers = Arc::new(AtomicU64::new(0));
+    let destroyed = Arc::clone(&destroyed_offers);
     let worker = std::thread::spawn(move || {
         let mut state = Server {
             device: None,
             source: None,
             publications: observed,
+            destroyed_offers: destroyed,
         };
         loop {
             display.dispatch_clients(&mut state).unwrap();
@@ -210,6 +230,19 @@ fn fixture() -> (Clipboard, watch::Receiver<Option<Arc<Incoming>>>, Fixture) {
                         .as_ref()
                         .unwrap()
                         .send("text/plain".into(), fd.as_fd()),
+                    Ok(Change::SupersedeUnattachedOffers) => {
+                        state.advertise(&handle, Data::External(Arc::new([])), Vec::new());
+                        state.advertise(
+                            &handle,
+                            Data::External(Arc::new([])),
+                            vec!["text/plain".into()],
+                        );
+                        let mut types: Vec<_> = (0..512)
+                            .map(|index| format!("application/x-other-{index}"))
+                            .collect();
+                        types.push("image/png".into());
+                        state.offer(&handle, Data::External(Arc::from(&b"new data"[..])), types);
+                    }
                     Err(mpsc::TryRecvError::Disconnected) => break,
                     Err(mpsc::TryRecvError::Empty) => {}
                 }
@@ -228,9 +261,31 @@ fn fixture() -> (Clipboard, watch::Receiver<Option<Arc<Incoming>>>, Fixture) {
         Fixture {
             changes,
             publications,
+            destroyed_offers,
             worker: Some(worker),
         },
     )
+}
+
+#[tokio::test]
+async fn abandoned_wayland_offers_are_destroyed_and_late_preferred_mime_is_used() {
+    let (clipboard, mut selections, server) = fixture();
+    selections.changed().await.unwrap();
+    selections.borrow_and_update();
+    server
+        .changes
+        .send(Change::SupersedeUnattachedOffers)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), selections.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let incoming = selections.borrow_and_update().clone().unwrap();
+    let (bytes, mime) = incoming.read().await.unwrap();
+    assert_eq!(bytes, b"new data");
+    assert_eq!(mime, "image/png");
+    assert!(clipboard.barrier().await.unwrap());
+    assert_eq!(server.destroyed_offers.load(Ordering::Acquire), 2);
 }
 async fn wait_for(mut condition: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(5), async {

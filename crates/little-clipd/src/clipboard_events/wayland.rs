@@ -1,6 +1,6 @@
 //! Wayland `wlr-data-control` clipboard event watcher and publisher.
 
-use super::{Command, Incoming, IncomingReader, Request, TRANSFER_TIMEOUT, preferred_mime};
+use super::{Command, Incoming, IncomingReader, Request, TRANSFER_TIMEOUT, mime_priority};
 use std::{
     collections::HashMap,
     fs::File,
@@ -43,6 +43,15 @@ struct PendingPublication {
     checked: Arc<AtomicBool>,
 }
 
+const MARKER_PREFIX: &str = "application/x-little-screen-clip-";
+const MAX_MIME_BYTES: usize = 1024;
+
+struct PendingOffer {
+    proxy: offer::ZwlrDataControlOfferV1,
+    preferred: Option<(u8, String)>,
+    own_source: Option<ObjectId>,
+}
+
 pub(super) fn spawn_on(
     connect: impl FnOnce() -> Result<Connection, String> + Send + 'static,
     requests: mpsc::Receiver<Request>,
@@ -69,7 +78,7 @@ struct State {
     selection: watch::Sender<Option<Arc<Incoming>>>,
     serial: Arc<AtomicU64>,
     own_markers: HashMap<ObjectId, String>,
-    offers: HashMap<ObjectId, Vec<String>>,
+    pending_offer: Option<PendingOffer>,
     current: Option<offer::ZwlrDataControlOfferV1>,
     initialized: bool,
     finished: bool,
@@ -96,7 +105,7 @@ fn run(
         selection,
         serial,
         own_markers: HashMap::new(),
-        offers: HashMap::new(),
+        pending_offer: None,
         current: None,
         initialized: false,
         finished: false,
@@ -141,6 +150,18 @@ fn run(
 }
 
 impl State {
+    fn take_offer(
+        &mut self,
+        expected: Option<&offer::ZwlrDataControlOfferV1>,
+    ) -> Option<PendingOffer> {
+        let pending = self.pending_offer.take()?;
+        if expected == Some(&pending.proxy) {
+            return Some(pending);
+        }
+        pending.proxy.destroy();
+        None
+    }
+
     fn process_requests(
         &mut self,
         requests: &mpsc::Receiver<Request>,
@@ -210,7 +231,7 @@ impl State {
             source.offer("text/plain".into());
             source.offer("UTF8_STRING".into());
         }
-        let marker = format!("application/x-little-screen-clip-{}", uuid::Uuid::new_v4());
+        let marker = format!("{MARKER_PREFIX}{}", uuid::Uuid::new_v4());
         source.offer(marker.clone());
         self.own_markers.insert(source.id(), marker);
         self.device.set_selection(Some(&source));
@@ -228,24 +249,33 @@ impl Dispatch<device::ZwlrDataControlDeviceV1, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         match event {
+            device::Event::DataOffer { id } => {
+                // The MIME events and the selection follow their data offer.
+                // Any earlier unattached object has been superseded.
+                state.take_offer(None);
+                state.pending_offer = Some(PendingOffer {
+                    proxy: id,
+                    preferred: None,
+                    own_source: None,
+                });
+            }
             device::Event::Selection { id } => {
                 if let Some(old) = state.current.take() {
                     old.destroy();
                 }
                 let serial = state.serial.fetch_add(1, Ordering::AcqRel) + 1;
                 let initial = !std::mem::replace(&mut state.initialized, true);
-                let incoming = id.as_ref().and_then(|offer| {
-                    let types = state.offers.remove(&offer.id()).unwrap_or_default();
-                    if state
-                        .own_markers
-                        .values()
-                        .any(|marker| types.contains(marker))
+                let pending = state.take_offer(id.as_ref());
+                let incoming = pending.and_then(|offer| {
+                    if offer
+                        .own_source
+                        .is_some_and(|source| state.own_markers.contains_key(&source))
                     {
                         return None;
                     }
-                    let mime = preferred_mime(&types)?;
+                    let (_, mime) = offer.preferred?;
                     let (reader, writer) = UnixStream::pair().ok()?;
-                    offer.receive(mime.clone(), writer.as_fd());
+                    offer.proxy.receive(mime.clone(), writer.as_fd());
                     Some(Arc::new(Incoming {
                         serial,
                         observed: tokio::time::Instant::now(),
@@ -257,9 +287,11 @@ impl Dispatch<device::ZwlrDataControlDeviceV1, ()> for State {
                 state.current = id;
                 state.selection.send_replace(incoming);
             }
-            device::Event::PrimarySelection { id: Some(offer) } => {
-                state.offers.remove(&offer.id());
-                offer.destroy();
+            device::Event::PrimarySelection { id } => {
+                state.take_offer(id.as_ref());
+                if let Some(offer) = id {
+                    offer.destroy();
+                }
             }
             device::Event::Finished => state.finished = true,
             _ => {}
@@ -276,8 +308,36 @@ impl Dispatch<offer::ZwlrDataControlOfferV1, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let offer::Event::Offer { mime_type } = event {
-            state.offers.entry(proxy.id()).or_default().push(mime_type);
+        let offer::Event::Offer { mime_type } = event else {
+            return;
+        };
+        let Some(pending) = state
+            .pending_offer
+            .as_mut()
+            .filter(|pending| &pending.proxy == proxy)
+        else {
+            return;
+        };
+        if mime_type.len() > MAX_MIME_BYTES {
+            return;
+        }
+        // Keep the best MIME across the whole announcement plus any active
+        // self-copy marker, even when either arrives after many other formats.
+        if mime_type.starts_with(MARKER_PREFIX)
+            && let Some((source, _)) = state
+                .own_markers
+                .iter()
+                .find(|(_, marker)| **marker == mime_type)
+        {
+            pending.own_source = Some(source.clone());
+        }
+        let priority = mime_priority(&mime_type);
+        if pending
+            .preferred
+            .as_ref()
+            .is_none_or(|(best, _)| priority < *best)
+        {
+            pending.preferred = Some((priority, mime_type));
         }
     }
 }
