@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
+mod persistence;
+
 /// Root application configuration holding all sub-configurations.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppConfig {
@@ -781,6 +783,7 @@ impl Default for AudioConfig {
 
 /// Display rendering preferences for the small USB screen and Workbench canvas.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DisplayConfig {
     /// Invert the display 180 degrees (true for standard Trofeo Vision mounting).
     pub rotate_180: bool,
@@ -857,26 +860,22 @@ impl AppConfig {
             } else {
                 // Auto-create default config template
                 let default_cfg = Self::default();
-                if let Some(parent) = user_path.parent()
-                    && let Err(err) = std::fs::create_dir_all(parent)
-                {
-                    warn!(
-                        "Failed to create directory for configuration template at {}: {err}",
-                        parent.display()
-                    );
-                }
                 match toml::to_string_pretty(&default_cfg) {
-                    Ok(toml_str) => match std::fs::write(&user_path, toml_str) {
-                        Ok(()) => info!(
+                    Ok(text) => match persistence::write_template(&user_path, &text) {
+                        Ok(true) => info!(
                             "Created default configuration file at {}",
                             user_path.display()
                         ),
-                        Err(err) => warn!(
-                            "Failed to write default configuration template to {}: {err}",
-                            user_path.display()
-                        ),
+                        Ok(false) => {
+                            if let Ok(config) = Self::load_from_path(&user_path) {
+                                return config;
+                            }
+                        }
+                        Err(error) => {
+                            warn!(%error, path = %user_path.display(), "Could not create configuration template")
+                        }
                     },
-                    Err(err) => warn!("Failed to serialize default configuration: {err}"),
+                    Err(error) => warn!(%error, "Failed to serialize default configuration"),
                 }
                 return default_cfg;
             }
@@ -1213,16 +1212,15 @@ fn nonempty_model_url(value: &str) -> Option<&str> {
 
 /// Finds the active config file path, prioritizing local `config.toml` if present.
 pub fn find_config_file_path() -> PathBuf {
-    if Path::new("config.toml").exists() {
-        PathBuf::from("config.toml")
-    } else if let Some(p) = get_user_config_path() {
-        if p.exists() {
-            p
-        } else {
-            PathBuf::from("config.toml")
-        }
+    active_config_path().unwrap_or_else(|| PathBuf::from("config.toml"))
+}
+
+fn active_config_path() -> Option<PathBuf> {
+    let local = PathBuf::from("config.toml");
+    if local.exists() {
+        Some(local)
     } else {
-        PathBuf::from("config.toml")
+        get_user_config_path()
     }
 }
 
@@ -1237,21 +1235,8 @@ fn save_setting_to_file(
 fn save_settings_to_file(
     settings: &[(&str, &str, toml::Value)],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let path = find_config_file_path();
-    let text = if path.exists() {
-        std::fs::read_to_string(&path)?
-    } else {
-        String::new()
-    };
-    let mut document = text.parse::<toml_edit::DocumentMut>()?;
-    for (table, setting, value) in settings {
-        update_setting(&mut document, table, setting, value)?;
-    }
-    let current = document.to_string();
-    // Validate combined edits before replacing the active configuration.
-    let _: toml::Value = toml::from_str(&current)?;
-    std::fs::write(&path, current)?;
-    Ok(())
+    let path = active_config_path().ok_or("No user configuration directory is available")?;
+    persistence::save_settings(&path, settings)
 }
 
 #[cfg(test)]
@@ -1302,18 +1287,54 @@ fn update_setting(
 
 /// Computes the default user configuration file path according to XDG base directory specifications.
 pub fn get_user_config_path() -> Option<PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        Some(PathBuf::from(xdg).join("little-screen-clip/config.toml"))
-    } else if let Ok(home) = std::env::var("HOME") {
-        Some(PathBuf::from(home).join(".config/little-screen-clip/config.toml"))
-    } else {
-        None
-    }
+    absolute_env_dir("XDG_CONFIG_HOME")
+        .or_else(|| absolute_env_dir("HOME").map(|home| home.join(".config")))
+        .map(|base| base.join("little-screen-clip/config.toml"))
+}
+
+pub(crate) fn absolute_env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_and_relative_xdg_paths_use_the_absolute_home_configuration() {
+        const CHILD: &str = "LITTLE_CLIP_TEST_XDG_FALLBACK";
+        if std::env::var_os(CHILD).is_none() {
+            let scratch = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "config::tests::empty_and_relative_xdg_paths_use_the_absolute_home_configuration"])
+                .env(CHILD, "1")
+                .env("HOME", scratch.path().join("home"))
+                .env("XDG_CONFIG_HOME", "")
+                .env("XDG_CACHE_HOME", "relative-cache")
+                .current_dir(scratch.path())
+                .output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(!scratch.path().join("config.toml").exists());
+            return;
+        }
+        let home = absolute_env_dir("HOME").unwrap();
+        assert_eq!(
+            get_user_config_path(),
+            Some(home.join(".config/little-screen-clip/config.toml"))
+        );
+        assert_eq!(
+            crate::staging::dirs_or_fallback_cache(),
+            home.join(".cache")
+        );
+        save_setting_to_file("display", "rotate_180", false).unwrap();
+        assert!(!AppConfig::load().display.rotate_180);
+    }
 
     #[test]
     fn earthdata_credentials_round_trip_without_debug_disclosure() {

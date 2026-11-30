@@ -1508,8 +1508,8 @@ pub fn guess_image_mime(p: &Path) -> String {
 
 /// Parses local file paths or `file://` URIs from clipboard text, expanding tildes and validating existence.
 pub fn extract_local_file_paths(text: &str) -> Vec<PathBuf> {
-    let home = std::env::var("HOME").ok();
-    let home_ref = home.as_deref();
+    let home = crate::config::absolute_env_dir("HOME");
+    let home_ref = home.as_deref().and_then(Path::to_str);
     let non_empty_lines: Vec<&str> = text
         .lines()
         .map(|l| l.trim())

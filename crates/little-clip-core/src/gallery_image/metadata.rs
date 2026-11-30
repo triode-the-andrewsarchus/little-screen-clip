@@ -250,9 +250,8 @@ fn raw_metadata(path: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<M
 }
 
 fn cache_path(path: &Path, revision: u64) -> Option<PathBuf> {
-    let root = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
+    let root = crate::config::absolute_env_dir("XDG_CACHE_HOME")
+        .or_else(|| crate::config::absolute_env_dir("HOME").map(|home| home.join(".cache")))?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut hash);
     revision.hash(&mut hash);
