@@ -14,7 +14,7 @@ use symphonia::core::codecs::{CodecParameters, Decoder, DecoderOptions};
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
+use symphonia::core::probe::{Hint, ProbeResult};
 use symphonia::core::units::{Time, TimeBase};
 
 pub fn is_audio_path(path: &Path) -> bool {
@@ -59,25 +59,38 @@ fn read_audio_metadata_cancellable(path: &Path, cancelled: &AtomicBool) -> Optio
     if super::source::needs_audio_preparation(path) {
         return super::source::read_prepared_audio_metadata(path, cancelled).ok();
     }
-    let file = crate::kernel_interface::open_content(path, true).ok()?;
-    let file_len = file.metadata().ok()?.len();
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let (probed, file_len) = probe_audio_header(path, &MetadataOptions::default()).ok()?;
+    metadata_from_header(path, &*probed.format, file_len)
+}
 
+pub(super) fn probe_audio_header(
+    path: &Path,
+    options: &MetadataOptions,
+) -> Result<(ProbeResult, u64), String> {
+    let file = crate::kernel_interface::open_content(path, true).map_err(|e| e.to_string())?;
+    let file_len = file.metadata().map_err(|e| e.to_string())?.len();
+    let probed = probe_audio(path, Box::new(file), options).map_err(|error| error.to_string())?;
+    Ok((probed, file_len))
+}
+
+fn probe_audio(
+    path: &Path,
+    source: super::source::SeekableAudio,
+    options: &MetadataOptions,
+) -> symphonia::core::errors::Result<ProbeResult> {
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
+    let stream = MediaSourceStream::new(source, Default::default());
+    symphonia::default::get_probe().format(&hint, stream, &FormatOptions::default(), options)
+}
 
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .ok()?;
-
-    let format = probed.format;
+pub(super) fn metadata_from_header(
+    path: &Path,
+    format: &dyn FormatReader,
+    file_len: u64,
+) -> Option<AudioMetadata> {
     let track = format.default_track().or_else(|| format.tracks().first())?;
 
     let sample_rate = track.codec_params.sample_rate.unwrap_or(44100);
@@ -456,19 +469,7 @@ where
         }
     };
     let decoded_source = input.decoded;
-    let mss = MediaSourceStream::new(input.stream, Default::default());
-
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-
-    let probed = match symphonia::default::get_probe().format(
-        &hint,
-        mss,
-        &FormatOptions::default(),
-        &MetadataOptions::default(),
-    ) {
+    let probed = match probe_audio(path, input.stream, &MetadataOptions::default()) {
         Ok(p) => p,
         Err(e) => {
             on_progress(AudioAnalysisProgress::Failed(format!(
@@ -1164,21 +1165,7 @@ pub fn compute_spectral_colors(
     };
 
     let input = super::source::open_audio_input(path, &AtomicBool::new(false)).ok()?;
-    let mss = MediaSourceStream::new(input.stream, Default::default());
-
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .ok()?;
+    let probed = probe_audio(path, input.stream, &MetadataOptions::default()).ok()?;
 
     let mut format = probed.format;
     let track = format

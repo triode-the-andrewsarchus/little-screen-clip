@@ -1,6 +1,7 @@
 //! Visible music cards retain small summaries, never a per-row Audio Studio or PCM buffer.
 use super::super::media::PreviewData as Data;
 use crate::icons::Icon;
+use little_clip_core::audio::{AudioHeader, AudioMetadata};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{path::Path, time::Duration};
 
@@ -34,19 +35,19 @@ fn load_visualization(
         }
         // Header probing is inexpensive; tag and cover extraction run
         // alongside audio decoding instead of delaying the waveform's start.
-        let duration = little_clip_core::audio::read_audio_metadata(path)
-            .map_or(0.0, |metadata| metadata.duration_ms as f32 / 1000.0);
+        let header = AudioHeader::read(path, cancelled)?;
+        let metadata = basic_metadata(path, header.metadata());
+        let duration = metadata.duration;
         let ((mut metadata, image), result) = std::thread::scope(|scope| {
-            let details = scope.spawn(|| {
-                let cover = little_clip_core::audio::read_audio_cover(path, cancelled)
-                    .unwrap_or_else(|_| {
-                        if cancelled.load(Ordering::Acquire) {
-                            None
-                        } else {
-                            super::super::media::media_frame(path, 0, 0)
-                        }
-                    });
-                (metadata(path, cancelled), cover)
+            let details = scope.spawn(move || {
+                let cover = header.into_cover(cancelled).unwrap_or_else(|_| {
+                    if cancelled.load(Ordering::Acquire) {
+                        None
+                    } else {
+                        super::super::media::media_frame(path, 0, 0)
+                    }
+                });
+                (probe_metadata(path, metadata, cancelled), cover)
             });
             let result = if let Some(width) = dadaspec {
                 super::audio_file(path)
@@ -74,7 +75,11 @@ fn load_visualization(
                 .map(|details| (details, result))
                 .map_err(|_| "Music details worker failed".to_owned())
         })?;
-        metadata.source = Some(source.clone());
+        source.check()?;
+        if crate::file_source::FileSource::capture(path)? != source {
+            return Err("Music path changed while preparing its preview".into());
+        }
+        metadata.source = Some(source);
         data.title = metadata.title.clone();
         data.detail = technical_details(path, &metadata);
         data.image = image;
@@ -83,10 +88,6 @@ fn load_visualization(
         data.spectrum = spectrum;
         data.waveform = waveform;
         data.waveform_colors = colors;
-        source.check()?;
-        if crate::file_source::FileSource::capture(path)? != source {
-            return Err("Music path changed while preparing its preview".into());
-        }
         Ok(())
     })();
     if let Err(error) = result {
@@ -96,17 +97,26 @@ fn load_visualization(
 }
 
 pub(in crate::file_manager) fn metadata(path: &Path, cancelled: &AtomicBool) -> Metadata {
+    let audio = little_clip_core::audio::read_audio_metadata(path);
+    probe_metadata(path, basic_metadata(path, audio.as_ref()), cancelled)
+}
+
+fn basic_metadata(path: &Path, audio: Option<&AudioMetadata>) -> Metadata {
     let mut metadata = Metadata {
         title: path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
         ..Default::default()
     };
-    if let Some(audio) = little_clip_core::audio::read_audio_metadata(path) {
+    if let Some(audio) = audio {
         metadata.duration = audio.duration_ms as f32 / 1000.0;
         metadata.sample_rate = (audio.sample_rate > 0).then_some(audio.sample_rate);
         metadata.channels = (audio.channels > 0).then_some(audio.channels);
     }
+    metadata
+}
+
+fn probe_metadata(path: &Path, mut metadata: Metadata, cancelled: &AtomicBool) -> Metadata {
     let probe = little_clip_core::media_backend::probe_request(
         little_clip_core::media_backend::AUDIO_FORMATS,
     )

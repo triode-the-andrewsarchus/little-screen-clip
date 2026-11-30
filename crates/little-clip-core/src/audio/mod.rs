@@ -10,7 +10,7 @@ pub mod test_support;
 pub mod analysis;
 mod cover;
 pub mod dadaspec;
-pub use cover::read_audio_cover;
+pub use cover::{AudioHeader, read_audio_cover};
 pub mod decode;
 mod render;
 pub use render::{WavEncoding, WavRenderOptions, render_wav};

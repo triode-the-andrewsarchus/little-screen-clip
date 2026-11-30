@@ -1,16 +1,68 @@
 //! Native embedded artwork extraction with bounded raster decoding.
 
+use super::{
+    AudioMetadata,
+    decode::{metadata_from_header, probe_audio_header},
+    source::{needs_audio_preparation, read_prepared_audio_metadata},
+};
 use crate::ImageThumbnail;
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 use symphonia::core::{
-    formats::FormatOptions,
-    io::MediaSourceStream,
     meta::{Limit, MetadataOptions, MetadataRevision, StandardVisualKey},
-    probe::Hint,
+    probe::ProbeResult,
 };
+
+const ARTWORK_OPTIONS: MetadataOptions = MetadataOptions {
+    limit_metadata_bytes: Limit::Maximum(64 * 1024),
+    limit_visual_bytes: Limit::Maximum(8 * 1024 * 1024),
+};
+
+/// One native probe for a track's basic metadata and deferred artwork extraction.
+pub struct AudioHeader {
+    metadata: Option<AudioMetadata>,
+    probed: Result<ProbeResult, String>,
+}
+
+impl AudioHeader {
+    /// Reads header information while keeping cover decoding deferred.
+    ///
+    /// # Errors
+    /// Returns an error on cancellation. A failed native probe can still supply
+    /// prepared metadata, and its error remains available during cover extraction.
+    pub fn read(path: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
+        check_cancelled(cancelled)?;
+        let probed = probe_audio_header(path, &ARTWORK_OPTIONS);
+        let metadata = if needs_audio_preparation(path) {
+            read_prepared_audio_metadata(path, cancelled).ok()
+        } else {
+            probed
+                .as_ref()
+                .ok()
+                .and_then(|(probe, size)| metadata_from_header(path, &*probe.format, *size))
+        };
+        check_cancelled(cancelled)?;
+        Ok(Self {
+            metadata,
+            probed: probed.map(|(probe, _)| probe),
+        })
+    }
+
+    /// Returns the basic metadata captured during the header read.
+    pub fn metadata(&self) -> Option<&AudioMetadata> {
+        self.metadata.as_ref()
+    }
+
+    /// Decodes an embedded thumbnail from the captured header.
+    ///
+    /// # Errors
+    /// Returns the native probe error or a cancellation error.
+    pub fn into_cover(self, cancelled: &AtomicBool) -> Result<Option<ImageThumbnail>, String> {
+        cover_from_probe(self.probed?, cancelled)
+    }
+}
 
 /// Reads embedded music artwork through the native format reader.
 ///
@@ -24,31 +76,24 @@ pub fn read_audio_cover(
     path: &Path,
     cancelled: &AtomicBool,
 ) -> Result<Option<ImageThumbnail>, String> {
-    let check = || {
-        if cancelled.load(Ordering::Acquire) {
-            Err("Audio cover cancelled".to_owned())
-        } else {
-            Ok(())
-        }
-    };
-    check()?;
-    let file = crate::kernel_interface::open_content(path, true).map_err(|e| e.to_string())?;
-    let mut hint = Hint::new();
-    if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
-        hint.with_extension(extension);
+    check_cancelled(cancelled)?;
+    let (probed, _) = probe_audio_header(path, &ARTWORK_OPTIONS)?;
+    cover_from_probe(probed, cancelled)
+}
+
+fn check_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
+    if cancelled.load(Ordering::Acquire) {
+        Err("Audio cover cancelled".to_owned())
+    } else {
+        Ok(())
     }
-    let mut probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            MediaSourceStream::new(Box::new(file), Default::default()),
-            &FormatOptions::default(),
-            &MetadataOptions {
-                limit_metadata_bytes: Limit::Maximum(64 * 1024),
-                limit_visual_bytes: Limit::Maximum(8 * 1024 * 1024),
-            },
-        )
-        .map_err(|error| error.to_string())?;
-    check()?;
+}
+
+fn cover_from_probe(
+    mut probed: ProbeResult,
+    cancelled: &AtomicBool,
+) -> Result<Option<ImageThumbnail>, String> {
+    check_cancelled(cancelled)?;
     let cover = probed
         .metadata
         .get()
@@ -60,7 +105,7 @@ pub fn read_audio_cover(
                 .skip_to_latest()
                 .and_then(thumbnail)
         });
-    check()?;
+    check_cancelled(cancelled)?;
     Ok(cover)
 }
 
@@ -157,10 +202,20 @@ mod tests {
         tagged.extend(frame);
         tagged.extend(wav);
         std::fs::write(&path, tagged).unwrap();
-        assert!(
-            read_audio_cover(&path, &AtomicBool::new(false))
-                .unwrap()
-                .is_some()
+        let cancel = AtomicBool::new(false);
+        let expected = read_audio_cover(&path, &cancel).unwrap().unwrap();
+        let header = AudioHeader::read(&path, &cancel).unwrap();
+        assert_eq!(
+            header.metadata().cloned(),
+            crate::audio::read_audio_metadata(&path)
         );
+        let moved = path.with_extension("old");
+        std::fs::rename(&path, moved).unwrap();
+        let cover = header.into_cover(&cancel).unwrap().unwrap();
+        assert_eq!(
+            (cover.width, cover.height),
+            (expected.width, expected.height)
+        );
+        assert_eq!(cover.premultiplied_rgba, expected.premultiplied_rgba);
     }
 }
