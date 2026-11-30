@@ -58,11 +58,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 // Shared decoder limits must be checked before sizes are derived from audio headers.
 pub(super) const MAX_SAMPLE_RATE: u32 = 384_000;
 pub(super) const MAX_SAMPLE_CHANNELS: u16 = 8;
+const HOVER_QUEUE_RETRY: Duration = Duration::from_millis(32);
+const HOVER_WORKER_RETRY: Duration = Duration::from_secs(1);
 
 pub struct IndexingJob {
     pub folder: PathBuf,
@@ -145,6 +147,7 @@ pub struct ConstellationState {
     pub hover_req_tx: Option<mpsc::SyncSender<HoverPreviewRequest>>,
     pub hover_res_rx: Option<mpsc::Receiver<ConstellationHoverPreview>>,
     pub pending_hover_path: Option<PathBuf>,
+    hover_retry_at: Option<Instant>,
     hover_cancelled: Arc<AtomicBool>,
     pub pack_bank: SamplePackBank,
     history: history::BankHistory,
@@ -229,6 +232,7 @@ impl Default for ConstellationState {
             hover_req_tx: None,
             hover_res_rx: None,
             pending_hover_path: None,
+            hover_retry_at: None,
             hover_cancelled: Arc::new(AtomicBool::new(false)),
             pack_bank,
             history,
@@ -482,10 +486,55 @@ impl ConstellationState {
         self.indexing_started = None;
     }
 
+    /// Queues the newest hover preview or returns the delay before retrying admission.
+    fn request_hover_preview(
+        &mut self,
+        sample: &ConstellationSample,
+        now: Instant,
+    ) -> Option<Duration> {
+        if self.pending_hover_path.as_ref() == Some(&sample.file_path) {
+            return None;
+        }
+        if let Some(retry_at) = self.hover_retry_at.filter(|&retry_at| retry_at > now) {
+            return Some(retry_at - now);
+        }
+        self.pending_hover_path = None;
+        self.hover_cancelled.store(true, Ordering::Relaxed);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let request = HoverPreviewRequest {
+            generation: self.folder_generation,
+            cancelled: cancelled.clone(),
+            file_path: sample.file_path.clone(),
+            duration: sample.duration_seconds,
+            sample_rate: (sample.sample_rate > 0).then_some(sample.sample_rate),
+            channels: (sample.channels > 0).then_some(sample.channels),
+            bit_depth: (sample.bit_depth > 0).then_some(sample.bit_depth),
+        };
+        let retry = match self
+            .ensure_hover_worker()
+            .map(|sender| sender.try_send(request))
+        {
+            Some(Ok(())) => {
+                self.pending_hover_path = Some(sample.file_path.clone());
+                self.hover_cancelled = cancelled;
+                self.hover_retry_at = None;
+                return None;
+            }
+            Some(Err(mpsc::TrySendError::Full(_))) => HOVER_QUEUE_RETRY,
+            Some(Err(mpsc::TrySendError::Disconnected(_))) | None => {
+                self.hover_req_tx = None;
+                self.hover_res_rx = None;
+                HOVER_WORKER_RETRY
+            }
+        };
+        self.hover_retry_at = Some(now + retry);
+        Some(retry)
+    }
+
     /// Starts a single hover worker with one queued request and one queued result.
     ///
     /// Returns `None` and records a status message if thread creation fails.
-    pub fn ensure_hover_worker(&mut self) -> Option<&mpsc::SyncSender<HoverPreviewRequest>> {
+    fn ensure_hover_worker(&mut self) -> Option<&mpsc::SyncSender<HoverPreviewRequest>> {
         if self.hover_req_tx.is_none() {
             let (req_tx, req_rx) = mpsc::sync_channel::<HoverPreviewRequest>(1);
             let (res_tx, res_rx) = mpsc::sync_channel::<ConstellationHoverPreview>(1);
@@ -580,19 +629,28 @@ impl ConstellationState {
 
     /// Drains any completed hover previews from the background worker.
     pub fn poll_hover_previews(&mut self) {
-        if let Some(ref rx) = self.hover_res_rx {
-            while let Ok(preview) = rx.try_recv() {
-                if preview.generation != self.folder_generation {
-                    continue;
+        while let Some(rx) = &self.hover_res_rx {
+            match rx.try_recv() {
+                Ok(preview) => {
+                    if preview.generation != self.folder_generation {
+                        continue;
+                    }
+                    if self.pending_hover_path.as_ref() == Some(&preview.file_path) {
+                        self.pending_hover_path = None;
+                    }
+                    if self.hover_previews.len() > 256 {
+                        self.hover_previews.clear();
+                    }
+                    self.hover_previews
+                        .insert(preview.file_path.clone(), Arc::new(preview));
                 }
-                if self.pending_hover_path.as_ref() == Some(&preview.file_path) {
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.hover_req_tx = None;
+                    self.hover_res_rx = None;
                     self.pending_hover_path = None;
+                    self.hover_retry_at = Some(Instant::now() + HOVER_WORKER_RETRY);
                 }
-                if self.hover_previews.len() > 256 {
-                    self.hover_previews.clear();
-                }
-                self.hover_previews
-                    .insert(preview.file_path.clone(), Arc::new(preview));
             }
         }
     }
@@ -836,6 +894,74 @@ impl Drop for ConstellationState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hover_preview_retries_full_and_disconnected_workers_at_bounded_intervals() {
+        let mut state = ConstellationState::new();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        state.hover_req_tx = Some(sender);
+        let mut sample = ConstellationSample {
+            file_path: PathBuf::from("/samples/first.wav"),
+            folder_path: PathBuf::from("/samples"),
+            filename: "first.wav".into(),
+            category: SampleCategory::Kick,
+            confidence: 1.0,
+            duration_seconds: 0.2,
+            pitch_hz: 0.0,
+            pitch_clarity: 0.0,
+            brightness: 0.0,
+            x: 0.0,
+            y: 0.0,
+            file_size: 0,
+            mtime: 0,
+            sample_rate: 44100,
+            channels: 1,
+            bit_depth: 16,
+            source_revision: None,
+        };
+        let now = Instant::now();
+        assert_eq!(state.request_hover_preview(&sample, now), None);
+
+        sample.file_path = PathBuf::from("/samples/latest.wav");
+        assert_eq!(
+            state.request_hover_preview(&sample, now),
+            Some(HOVER_QUEUE_RETRY)
+        );
+        assert!(state.pending_hover_path.is_none());
+        assert!(
+            receiver
+                .try_recv()
+                .unwrap()
+                .cancelled
+                .load(Ordering::Relaxed)
+        );
+        let early = Duration::from_millis(1);
+        assert_eq!(
+            state.request_hover_preview(&sample, now + early),
+            Some(HOVER_QUEUE_RETRY - early)
+        );
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        let retry = now + HOVER_QUEUE_RETRY;
+        assert_eq!(state.request_hover_preview(&sample, retry), None);
+        assert_eq!(receiver.try_recv().unwrap().file_path, sample.file_path);
+
+        drop(receiver);
+        sample.file_path = PathBuf::from("/samples/after_disconnect.wav");
+        assert_eq!(
+            state.request_hover_preview(&sample, retry),
+            Some(HOVER_WORKER_RETRY)
+        );
+        assert!(state.pending_hover_path.is_none());
+        assert!(state.hover_req_tx.is_none());
+        assert_eq!(
+            state.request_hover_preview(&sample, retry + early),
+            Some(HOVER_WORKER_RETRY - early)
+        );
+        assert!(state.hover_req_tx.is_none());
+    }
 
     #[test]
     fn retrigger_stops_only_its_slot_and_navigation_stops_every_voice() {

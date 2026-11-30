@@ -378,27 +378,10 @@ impl ConstellationState {
         self.poll_hover_previews();
 
         let cached_preview = self.hover_previews.get(&sample.file_path).cloned();
-        if cached_preview.is_none() && self.pending_hover_path.as_ref() != Some(&sample.file_path) {
-            self.pending_hover_path = Some(sample.file_path.clone());
-            self.hover_cancelled
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-            self.hover_cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let request = super::super::HoverPreviewRequest {
-                generation: self.folder_generation,
-                cancelled: self.hover_cancelled.clone(),
-                file_path: sample.file_path.clone(),
-                duration: sample.duration_seconds,
-                sample_rate: (sample.sample_rate > 0).then_some(sample.sample_rate),
-                channels: (sample.channels > 0).then_some(sample.channels),
-                bit_depth: (sample.bit_depth > 0).then_some(sample.bit_depth),
-            };
-            if self
-                .ensure_hover_worker()
-                .is_none_or(|sender| sender.try_send(request).is_err())
-            {
-                self.pending_hover_path = None;
-            }
-            ui.ctx().request_repaint();
+        if cached_preview.is_none()
+            && let Some(retry) = self.request_hover_preview(sample, std::time::Instant::now())
+        {
+            ui.ctx().request_repaint_after(retry);
         }
 
         let (sr, ch, bits) = if let Some(ref prev) = cached_preview {
