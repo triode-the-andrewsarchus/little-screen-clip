@@ -363,10 +363,10 @@ impl FileManager {
         {
             self.search.error = Some(error);
         }
-        if roots
-            .iter()
-            .any(|root| matches!(root.state.as_str(), "checking" | "building"))
-            || self.search.pending
+        if self.search.pending
+            || roots
+                .iter()
+                .any(|root| matches!(root.state.as_str(), "checking" | "building"))
         {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
