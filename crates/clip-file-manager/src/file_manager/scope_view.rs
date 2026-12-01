@@ -29,6 +29,7 @@ use super::signal_view::spectra as spectrum_input;
 use super::{
     preview_copy::Copies,
     preview_job::Task,
+    read_job::KeyedJob,
     signal_view::{
         frequency_plot::paint_window,
         lane_range::{self, Drag, Scope},
@@ -123,7 +124,7 @@ pub(super) struct Viewer {
     index_job: Option<Task<Result<Vec<Envelope>, String>>>,
     index_started: bool,
     detail: Option<(Range<f64>, PlotData)>,
-    detail_job: Option<(Range<f64>, Task<Result<PlotData, String>>)>,
+    detail_job: KeyedJob<Range<f64>, PlotData>,
     measurements: Option<Measurements>,
     measurement_key: Option<AnalysisKey>,
     analysis_job: Option<Task<Result<Measurements, String>>>,

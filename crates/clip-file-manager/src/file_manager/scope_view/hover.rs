@@ -1,5 +1,5 @@
 use super::{PlottedChannel, Viewer, plot};
-use crate::file_manager::{preview_job::Task, signal_view::take_query_result};
+use crate::file_manager::{preview_job::Task, read_job::KeyedJob, signal_view::take_query_result};
 use egui::{
     Align2, Color32, Context, FontId, Galley, Painter, Rangef, Rect, Stroke, pos2, text::LayoutJob,
     vec2,
@@ -54,7 +54,7 @@ impl Probe {
 pub(super) struct Hover {
     pub time: Option<f64>,
     samples: Samples,
-    job: Option<(BTreeSet<Address>, Task<Result<Samples, String>>)>,
+    job: KeyedJob<BTreeSet<Address>, Samples>,
 }
 
 impl Hover {

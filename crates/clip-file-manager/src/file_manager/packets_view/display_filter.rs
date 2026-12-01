@@ -382,7 +382,8 @@ impl<'a> Parser<'a> {
         let mut expr = self.term(depth + 1)?;
         loop {
             let op = self.tokens.get(self.cursor).copied().unwrap_or_default();
-            let (precedence, combine): (u8, fn(Box<Expr>, Box<Expr>) -> Expr) = match op {
+            type BinaryExpr = fn(Box<Expr>, Box<Expr>) -> Expr;
+            let (precedence, combine): (u8, BinaryExpr) = match op {
                 "and" | "&&" => (3, Expr::Both),
                 "xor" | "^^" => (2, Expr::Xor),
                 "or" | "||" => (1, Expr::Either),

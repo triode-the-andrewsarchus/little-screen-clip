@@ -10,6 +10,7 @@ pub(super) mod strip;
 use super::{
     preview_copy::Copies,
     preview_job::Task,
+    read_job::Job,
     scope_view::plot as timing,
     signal_view::{
         lane_range::{self, Draft, Drag, Marks, Scope},
@@ -56,7 +57,7 @@ pub(super) struct Viewer {
     frame: Option<Frame>,
     request: Option<WindowKey>,
     read_job: Option<Task<Result<Frame, String>>>,
-    refinement: Option<Task<Result<(bool, Option<Overview>), String>>>,
+    refinement: Option<Job<(bool, Option<Overview>)>>,
     refined: bool,
     followed_row: Option<usize>,
     request_after: f64,

@@ -11,6 +11,7 @@ use std::{
 
 pub(in crate::file_manager) type Job<T> = Task<Result<T, String>>;
 pub(in crate::file_manager) type KeyedJob<K, T> = Option<(K, Job<T>)>;
+type Completion<T> = Result<Result<T, String>, JobError>;
 pub(in crate::file_manager) const QUERY_REPAINT: Duration = Duration::from_millis(24);
 pub(in crate::file_manager) const RASTER_REPAINT: Duration = Duration::from_millis(20);
 const QUEUE_REPAINT: Duration = Duration::from_millis(50);
@@ -108,15 +109,13 @@ pub(in crate::file_manager) fn poll_matching<K, T: Send + 'static>(
     Poll::Ready(Some(flatten(result)))
 }
 
-fn take_result<K, T: Send + 'static>(
-    job: &mut KeyedJob<K, T>,
-) -> Option<(K, Result<Result<T, String>, JobError>)> {
+fn take_result<K, T: Send + 'static>(job: &mut KeyedJob<K, T>) -> Option<(K, Completion<T>)> {
     let result = job.as_ref()?.1.poll()?;
     let (key, _) = job.take()?;
     Some((key, result))
 }
 
-fn flatten<T>(result: Result<Result<T, String>, JobError>) -> Result<T, String> {
+fn flatten<T>(result: Completion<T>) -> Result<T, String> {
     result.map_err(|error| error.to_string())?
 }
 

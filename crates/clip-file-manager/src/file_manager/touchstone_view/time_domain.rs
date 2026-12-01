@@ -20,6 +20,7 @@ use std::{ops::Range, sync::Arc, time::Duration};
 
 pub(super) const GATE_COLOR: Color32 = Color32::from_rgb(231, 168, 88);
 const LIGHT_SPEED_METERS_PER_SECOND: f64 = 299_792_458.0;
+type GateResponse = Arc<Vec<TracePoint>>;
 
 pub(super) struct TimeDomain {
     band: Option<Band>,
@@ -34,8 +35,8 @@ pub(super) struct TimeDomain {
     echo: Option<usize>,
     gate: Option<Range<f64>>,
     gate_mode: GateMode,
-    gate_read: Option<(Gate, Job<Arc<Vec<TracePoint>>>)>,
-    gated: Option<(Gate, Result<Arc<Vec<TracePoint>>, String>)>,
+    gate_read: Option<(Gate, Job<GateResponse>)>,
+    gated: Option<(Gate, Result<GateResponse, String>)>,
 }
 
 #[derive(Clone, PartialEq)]

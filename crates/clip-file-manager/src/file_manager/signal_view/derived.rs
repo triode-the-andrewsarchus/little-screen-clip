@@ -11,7 +11,7 @@ use super::{
     lane_range::{Draft, Drag, Marks},
     take_query_result, timeline,
 };
-use crate::file_manager::{logic_view, preview_job::Task, scope_view::plot};
+use crate::file_manager::{logic_view, preview_job::Task, read_job::KeyedJob, scope_view::plot};
 use compute::{Frame, Lane};
 use display::{EquationDisplay, RangeLane, Trace, TracePlot};
 use egui::{Context, Rect, Sense, Ui, pos2, vec2};
@@ -33,7 +33,7 @@ pub(super) struct Derived {
     reveal_equation: Option<u64>,
     revision: u64,
     request_after: f64,
-    pending: Option<(Key, Task<Result<Arc<Frame>, String>>)>,
+    pending: KeyedJob<Key, Arc<Frame>>,
     accepted: Option<(Key, Result<Arc<Frame>, String>)>,
 }
 
