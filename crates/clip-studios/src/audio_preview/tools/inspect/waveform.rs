@@ -1,83 +1,10 @@
-use super::super::waveform_geometry::{
-    WaveformFrames, display_amplitude, valid_time_window, waveform_ticks,
-};
+use super::super::waveform_geometry::{WaveformFrames, valid_time_window};
 use super::*;
 
-impl AudioPreviewState {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn paint_hovered_region_crossfade(
-        &self,
-        painter: &egui::Painter,
-        response: &egui::Response,
-        fade_bar: Color32,
-        ruler_rect: Rect,
-        view_top_y: f32,
-        view_bot_y: f32,
-        track_min_x: f32,
-        track_max_x: f32,
-        track_width: f32,
-    ) {
-        let Some(position) = response
-            .hover_pos()
-            .filter(|position| position.y >= view_top_y && position.y <= view_bot_y)
-        else {
-            return;
-        };
-        let time = self.view_start_sec
-            + ((position.x - track_min_x) / track_width) * self.view_duration_sec;
-        let hovered = match self.selection_mode {
-            SelectionMode::Single => self.selection.and_then(|(start, end)| {
-                AudioSelectionModel::contains((start, end), time).then_some((
-                    start.min(end),
-                    start.max(end),
-                    self.single_crossfade_sec,
-                ))
-            }),
-            SelectionMode::Multi => self
-                .multi_selections
-                .iter()
-                .enumerate()
-                .find(|(_, range)| AudioSelectionModel::contains(**range, time))
-                .map(|(index, &(start, end))| {
-                    (
-                        start.min(end),
-                        start.max(end),
-                        self.region_crossfade_sec.get(index).copied().unwrap_or(0.0),
-                    )
-                }),
-        };
-        let Some((start, end, crossfade)) = hovered else {
-            return;
-        };
-        let crossfade = crossfade.min(Self::crossfade_limit((start, end), self.duration_sec));
-        if crossfade <= 0.0 {
-            return;
-        }
-        for time in [
-            (start > 0.0).then_some(start - crossfade),
-            (end < self.duration_sec).then_some(end + crossfade),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let x = track_min_x
-                + ((time - self.view_start_sec) / self.view_duration_sec.max(0.0001)) * track_width;
-            if x >= track_min_x && x <= track_max_x {
-                painter.line_segment(
-                    [Pos2::new(x, ruler_rect.min.y), Pos2::new(x, view_bot_y)],
-                    Stroke::new(2.0_f32, fade_bar),
-                );
-                painter.line_segment(
-                    [
-                        Pos2::new(x - 4.0, ruler_rect.min.y + 4.0),
-                        Pos2::new(x + 4.0, ruler_rect.min.y + 4.0),
-                    ],
-                    Stroke::new(2.0_f32, fade_bar),
-                );
-            }
-        }
-    }
+mod input;
+mod paint;
 
+impl AudioPreviewState {
     pub(in crate::audio_preview) fn render_waveform_canvas(
         &mut self,
         ui: &mut egui::Ui,
@@ -90,1446 +17,219 @@ impl AudioPreviewState {
             ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click_and_drag());
         let painter = ui.painter_at(rect);
 
-        let bg_frame = crate::hex_to_c32(&palette.colors.surface_recessed);
-        let border_frame = crate::hex_to_c32(&palette.colors.surface_panel);
-        let text_f_med = crate::hex_to_c32(&palette.colors.text_secondary);
-        let text_f_low = crate::hex_to_c32(&palette.colors.text_muted);
-        let accent_base = crate::hex_to_c32(&palette.harmonies.base);
-        let accent_playhead = crate::hex_to_c32(&palette.harmonies.complementary);
-        let transient_col = crate::hex_to_c32(&palette.diff_mod);
-
-        // Frame border & background
-        painter.rect_filled(rect, CornerRadius::same(8), bg_frame);
+        let colors = WaveformColors::from_palette(palette);
+        painter.rect_filled(rect, CornerRadius::same(8), colors.bg_frame);
         painter.rect_stroke(
             rect,
             CornerRadius::same(8),
-            Stroke::new(1.0_f32, border_frame),
+            Stroke::new(1.0, colors.border_frame),
             egui::StrokeKind::Middle,
         );
-
-        if self.paint_analysis_placeholder(&painter, rect, text_f_med) {
+        if self.paint_analysis_placeholder(&painter, rect, colors.text_f_med)
+            || !valid_time_window(
+                self.view_start_sec,
+                self.view_duration_sec,
+                self.duration_sec,
+            )
+            || self
+                .edited_waveform
+                .as_ref()
+                .or(self.analysis.as_ref())
+                .is_none_or(|analysis| {
+                    analysis.sample_rate == 0
+                        || analysis.total_frames == 0
+                        || analysis.ch1_samples.is_empty()
+                })
+        {
             return;
         }
 
-        let current_analysis = self.edited_waveform.as_ref().or(self.analysis.as_ref());
-        if !valid_time_window(
-            self.view_start_sec,
-            self.view_duration_sec,
-            self.duration_sec,
-        ) || current_analysis.is_none_or(|analysis| {
-            analysis.sample_rate == 0
-                || analysis.total_frames == 0
-                || analysis.ch1_samples.is_empty()
-        }) {
+        let canvas = WaveformCanvas::new(rect);
+        let channel_header_hovered = self.active_mode == AudioToolMode::ChannelTools
+            && self.render_channel_headers(ui, palette, canvas.track_rect);
+        self.handle_normalize_shortcut(
+            ui,
+            ctx,
+            &response,
+            canvas.selection_rect(),
+            canvas.track_min_x,
+            canvas.track_width,
+        );
+        self.interact_waveform(ui, &response, canvas, channel_header_hovered);
+        if self.active_mode == AudioToolMode::ChannelTools {
+            self.paint_channel_canvas(ctx, &painter, palette, canvas.track_rect);
             return;
         }
+        self.paint_waveform_tracks(
+            ui,
+            ctx,
+            &response,
+            WaveformPaint {
+                painter: &painter,
+                palette,
+                colors,
+                canvas,
+                start: self.view_start_sec,
+                duration: self.view_duration_sec.max(0.0001),
+            },
+        );
+    }
 
-        // Layout Partitioning:
-        let label_w = 48.0;
-        let track_min_x = rect.min.x + label_w;
+    fn paint_waveform_tracks(
+        &mut self,
+        ui: &egui::Ui,
+        ctx: &egui::Context,
+        response: &egui::Response,
+        frame: WaveformPaint<'_>,
+    ) {
+        if !valid_time_window(frame.start, self.view_duration_sec, self.duration_sec) {
+            return;
+        }
+        let Some(frames) = self.analysis.as_ref().and_then(|source| {
+            WaveformFrames::new(
+                self.edited_waveform.as_ref().unwrap_or(source),
+                frame.start,
+                frame.duration,
+            )
+        }) else {
+            return;
+        };
+        let regions = self.region_edits();
+        self.paint_waveform_ruler(&frame);
+        self.paint_waveform_samples(&frame, &frames, &regions);
+        self.paint_waveform_spectrum(ctx, &frame, &regions);
+        self.paint_waveform_chords(&frame, response);
+        self.paint_waveform_scrollbar(&frame);
+        self.paint_waveform_selection(&frame, response);
+        self.paint_waveform_playhead(&frame);
+        self.update_waveform_cursor(ui, &frame, response);
+    }
+
+    fn near_waveform_handle(&self, canvas: WaveformCanvas, x: f32, radius: f32) -> bool {
+        let nearby = |range| self.waveform_handle(canvas, x, range, radius).is_some();
+        match self.selection_mode {
+            SelectionMode::Single => self.selection.is_some_and(nearby),
+            SelectionMode::Multi => self.multi_selections.iter().copied().any(nearby),
+        }
+    }
+    fn waveform_handle(
+        &self,
+        canvas: WaveformCanvas,
+        x: f32,
+        range: (f32, f32),
+        radius: f32,
+    ) -> Option<bool> {
+        [range.0, range.1]
+            .into_iter()
+            .enumerate()
+            .find_map(|(index, time)| {
+                let screen = canvas.x_at(time, self.view_start_sec, self.view_duration_sec);
+                ((x - screen).abs() <= radius).then_some(index == 0)
+            })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct WaveformCanvas {
+    rect: Rect,
+    track_rect: Rect,
+    ruler_rect: Rect,
+    wave_rect: Rect,
+    spec_rect: Rect,
+    strip_rect: Rect,
+    scroll_rect: Rect,
+    track_min_x: f32,
+    track_max_x: f32,
+    track_width: f32,
+    wave_h: f32,
+}
+
+impl WaveformCanvas {
+    fn new(rect: Rect) -> Self {
+        let track_min_x = rect.min.x + 48.0;
         let track_max_x = rect.max.x - 6.0;
         let track_width = (track_max_x - track_min_x).max(10.0);
-
         let track_rect = Rect::from_min_max(
             Pos2::new(track_min_x, rect.min.y),
             Pos2::new(track_max_x, rect.max.y),
         );
         let [ruler_rect, wave_rect, spec_rect, strip_rect, scroll_rect] =
             layout::AudioWorkspace::inspect_timeline_rects(track_rect);
-        let channel_header_hovered = self.active_mode == AudioToolMode::ChannelTools
-            && self.render_channel_headers(ui, palette, track_rect);
-        let wave_h = wave_rect.height();
-
-        // Transform helpers parameterized by (start, dur) to avoid closures holding &self
-        let x_to_t = move |x: f32, start: f32, dur: f32| -> f32 {
-            start + ((x - track_min_x) / track_width) * dur
-        };
-        let t_to_x = move |t: f32, start: f32, dur: f32| -> f32 {
-            track_min_x + ((t - start) / dur.max(0.0001)) * track_width
-        };
-
-        let selection_hover_rect = Rect::from_min_max(
-            Pos2::new(track_min_x, ruler_rect.max.y),
-            Pos2::new(track_max_x, strip_rect.max.y),
-        );
-        self.handle_normalize_shortcut(
-            ui,
-            ctx,
-            &response,
-            selection_hover_rect,
-            track_min_x,
-            track_width,
-        );
-
-        // --- INTERACTIVE MOUSE / INPUT HANDLING (MUTATES SELF BEFORE PAINTING) ---
-        if response.hovered() && !channel_header_hovered {
-            if let Some(mouse_pos) = response.hover_pos() {
-                let handle_grab_radius_px = 10.0;
-                let mut near_handle = false;
-                match self.selection_mode {
-                    SelectionMode::Single => {
-                        if let Some((s, e)) = self.selection {
-                            let xs = t_to_x(s, self.view_start_sec, self.view_duration_sec);
-                            let xe = t_to_x(e, self.view_start_sec, self.view_duration_sec);
-                            if (mouse_pos.x - xs).abs() <= handle_grab_radius_px
-                                || (mouse_pos.x - xe).abs() <= handle_grab_radius_px
-                            {
-                                near_handle = true;
-                            }
-                        }
-                    }
-                    SelectionMode::Multi => {
-                        for &(s, e) in &self.multi_selections {
-                            let xs = t_to_x(s, self.view_start_sec, self.view_duration_sec);
-                            let xe = t_to_x(e, self.view_start_sec, self.view_duration_sec);
-                            if (mouse_pos.x - xs).abs() <= handle_grab_radius_px
-                                || (mouse_pos.x - xe).abs() <= handle_grab_radius_px
-                            {
-                                near_handle = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-                if near_handle {
-                    ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::ResizeHorizontal);
-                }
-            }
-
-            // Read raw_scroll_delta directly to avoid smooth_scroll_delta momentum lingering over multiple frames
-            let raw_scroll = clip_ui::ui_ext::wheel_delta(ui.ctx());
-            let combined_scroll = raw_scroll.x + raw_scroll.y;
-            // egui-winit emits Ctrl+wheel as MouseWheel + Zoom, not Scroll, so it never
-            // appears in raw_scroll_delta. Read the raw wheel event for this gesture.
-            let control_scroll =
-                ui.input(|i| control_wheel_delta(&i.raw.events, response.rect.height()));
-
-            let crossfade_handled =
-                self.handle_crossfade_scroll(ui, &response, control_scroll, wave_rect, spec_rect);
-            if !crossfade_handled {
-                if ui.input(|i| i.modifiers.shift) && combined_scroll.abs() > 0.1 {
-                    // egui-winit turns Shift+wheel into horizontal Scroll events.
-                    let shifted_scroll = combined_scroll;
-                    let hover_pos = response.hover_pos();
-                    let effect =
-                        hover_pos.and_then(|pos| effect_at_position(pos, wave_rect, spec_rect));
-                    let hovered_time = hover_pos
-                        .filter(|_| effect.is_some())
-                        .map(|pos| x_to_t(pos.x, self.view_start_sec, self.view_duration_sec));
-                    let has_selected_region =
-                        hovered_time.is_some_and(|time| self.focus_region_at_time(time));
-                    if has_selected_region {
-                        let steps = (shifted_scroll / 50.0).clamp(-4.0, 4.0);
-                        let edit_time = Instant::now();
-                        match effect {
-                            Some(CanvasEffect::Gain) => {
-                                self.adjust_active_region_gain(steps, edit_time)
-                            }
-                            Some(CanvasEffect::LowPass) => self.adjust_active_region_filter(
-                                SpectrumFilterKind::LowPass,
-                                steps,
-                                edit_time,
-                            ),
-                            Some(CanvasEffect::HighPass) => self.adjust_active_region_filter(
-                                SpectrumFilterKind::HighPass,
-                                steps,
-                                edit_time,
-                            ),
-                            None => {}
-                        }
-                        // The enclosing stem ScrollArea runs after this child UI.
-                        ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                        ui.ctx().request_repaint();
-                    } else {
-                        // Shift+Wheel pans horizontally when no region is active.
-                        let dt = -(shifted_scroll / 50.0) * self.view_duration_sec * 0.12;
-                        self.pan(dt);
-                    }
-                } else if raw_scroll.y.abs() > 0.1 {
-                    // Consistent, fine-grained exponential zoom curve:
-                    // Standard step is ~5.5% per wheel notch (50 pt in egui-winit).
-                    // Holding Ctrl or Alt enables ultra-fine zoom (~2.5% per notch).
-                    let is_fine = ui.input(|i| i.modifiers.alt || i.modifiers.ctrl);
-                    let step_ratio: f32 = if is_fine { 1.025 } else { 1.055 };
-                    let steps = (raw_scroll.y / 50.0).clamp(-4.0, 4.0);
-                    let factor = step_ratio.powf(-steps);
-
-                    let anchor = if let Some(pos) = response.hover_pos() {
-                        x_to_t(pos.x, self.view_start_sec, self.view_duration_sec)
-                            .clamp(0.0, self.duration_sec)
-                    } else {
-                        self.current_time_sec
-                    };
-                    self.zoom(factor, anchor);
-                } else if raw_scroll.x.abs() > 0.1 {
-                    // Horizontal wheel pans horizontally
-                    let dt = -(raw_scroll.x / 50.0) * self.view_duration_sec * 0.12;
-                    self.pan(dt);
-                }
-            }
-        }
-
-        let is_middle = ui.input(|i| i.pointer.button_down(egui::PointerButton::Middle));
-        let is_primary = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
-        let is_secondary_down = ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary));
-        let is_secondary_pressed =
-            ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
-        let is_secondary_released =
-            ui.input(|i| i.pointer.button_released(egui::PointerButton::Secondary));
-        let shift_down = ui.input(|i| i.modifiers.shift);
-        let now = ui.input(|i| i.time);
-
-        // Right-click press down on waveform canvas (when Shift is not held)
-        if is_secondary_pressed && !shift_down && !channel_header_hovered {
-            let pointer_pos = ui
-                .input(|i| i.pointer.interact_pos())
-                .or_else(|| response.interact_pointer_pos())
-                .or_else(|| response.hover_pos());
-            if let Some(pos) = pointer_pos.filter(|p| rect.contains(*p)) {
-                let is_in_ruler = pos.y <= ruler_rect.max.y;
-                if !is_in_ruler {
-                    let clicked_t = x_to_t(pos.x, self.view_start_sec, self.view_duration_sec)
-                        .clamp(0.0, self.duration_sec);
-                    let clicked_slice = match self.selection_mode {
-                        SelectionMode::Multi => self
-                            .multi_selections
-                            .iter()
-                            .enumerate()
-                            .find(|(_, (s, e))| clicked_t >= *s && clicked_t <= *e)
-                            .map(|(idx, &(s, e))| (Some(idx), s, e))
-                            .or_else(|| {
-                                self.active_multi_index.and_then(|idx| {
-                                    self.multi_selections
-                                        .get(idx)
-                                        .map(|&(s, e)| (Some(idx), s, e))
-                                })
-                            }),
-                        SelectionMode::Single => self.selection.map(|(s, e)| {
-                            let (s_min, s_max) = (s.min(e), s.max(e));
-                            (None, s_min, s_max)
-                        }),
-                    };
-                    if let Some((idx_opt, s, e)) = clicked_slice {
-                        self.right_click_hold = Some(crate::audio_preview::RightClickHoldState {
-                            start_instant: Instant::now(),
-                            target_range: (s, e),
-                            slice_index: idx_opt,
-                            started_looping: false,
-                        });
-                    }
-                }
-            }
-        }
-
-        // Advance right-click hold-to-loop
-        if let Some(ref mut hold) = self.right_click_hold {
-            ui.ctx().request_repaint();
-            if is_secondary_down
-                && !hold.started_looping
-                && hold.start_instant.elapsed() >= crate::audio_preview::RIGHT_CLICK_HOLD_TIMEOUT
-            {
-                hold.started_looping = true;
-                if let Some(idx) = hold.slice_index {
-                    self.active_multi_index = Some(idx);
-                }
-                let (s, e) = hold.target_range;
-                self.play_slice_preview_loop(s, e);
-                self.status_toast = Some((
-                    crate::ui_ext::StatusMessage::new(
-                        crate::icons::Icon::Repeat,
-                        format!(
-                            "Looping slice ({:02}:{:04.1} - {:02}:{:04.1}) [Hold]",
-                            (s / 60.0) as u32,
-                            s % 60.0,
-                            (e / 60.0) as u32,
-                            e % 60.0
-                        ),
-                    ),
-                    now,
-                ));
-            }
-        }
-
-        // Right-click release handling
-        if (is_secondary_released || (!is_secondary_down && self.right_click_hold.is_some()))
-            && let Some(hold) = self.right_click_hold.take()
-        {
-            if hold.started_looping {
-                self.pause();
-                self.status_toast = Some((
-                    crate::ui_ext::StatusMessage::new(
-                        crate::icons::Icon::Stop,
-                        "Stopped loop preview".to_string(),
-                    ),
-                    now,
-                ));
-            } else {
-                if let Some(idx) = hold.slice_index {
-                    self.active_multi_index = Some(idx);
-                }
-                let (s, e) = hold.target_range;
-                if self.loop_selection {
-                    self.play_slice_preview_loop(s, e);
-                    self.status_toast = Some((
-                        crate::ui_ext::StatusMessage::new(
-                            crate::icons::Icon::Repeat,
-                            format!(
-                                "Looping slice ({:02}:{:04.1} - {:02}:{:04.1})",
-                                (s / 60.0) as u32,
-                                s % 60.0,
-                                (e / 60.0) as u32,
-                                e % 60.0
-                            ),
-                        ),
-                        now,
-                    ));
-                } else {
-                    self.play_slice_preview(s, e);
-                    self.status_toast = Some((
-                        crate::ui_ext::StatusMessage::new(
-                            crate::icons::Icon::Play,
-                            format!(
-                                "Previewing slice ({:02}:{:04.1} - {:02}:{:04.1})",
-                                (s / 60.0) as u32,
-                                s % 60.0,
-                                (e / 60.0) as u32,
-                                e % 60.0
-                            ),
-                        ),
-                        now,
-                    ));
-                }
-            }
-        }
-
-        if ui.input(|i| i.key_pressed(egui::Key::Escape))
-            && self.right_click_hold.is_some()
-            && let Some(hold) = self.right_click_hold.take()
-            && hold.started_looping
-        {
-            self.stop();
-        }
-
-        if response.drag_started() && !channel_header_hovered {
-            if let Some(mouse_pos) = response.interact_pointer_pos() {
-                if is_middle {
-                    // Holding Middle Mouse Button pans the canvas!
-                    self.active_drag = Some(DragAction::PanMiddle {
-                        start_x: mouse_pos.x,
-                        initial_start_sec: self.view_start_sec,
-                    });
-                } else if is_primary {
-                    if scroll_rect.contains(mouse_pos) {
-                        self.active_drag = Some(DragAction::PanScrollbar {
-                            start_x: mouse_pos.x,
-                            initial_start_sec: self.view_start_sec,
-                        });
-                    } else {
-                        let mouse_t =
-                            x_to_t(mouse_pos.x, self.view_start_sec, self.view_duration_sec)
-                                .clamp(0.0, self.duration_sec);
-                        let is_in_ruler = mouse_pos.y <= ruler_rect.max.y;
-
-                        if is_in_ruler {
-                            self.active_drag = Some(DragAction::ScrubRuler);
-                            self.seek_to(mouse_t);
-                        } else {
-                            let handle_grab_radius_px = 10.0;
-                            let mut captured = false;
-
-                            match self.selection_mode {
-                                SelectionMode::Single => {
-                                    if let Some((s, e)) = self.selection {
-                                        let xs =
-                                            t_to_x(s, self.view_start_sec, self.view_duration_sec);
-                                        let xe =
-                                            t_to_x(e, self.view_start_sec, self.view_duration_sec);
-                                        if (mouse_pos.x - xs).abs() <= handle_grab_radius_px {
-                                            self.active_drag = Some(DragAction::DragLeftHandle {
-                                                other_anchor: e,
-                                            });
-                                            captured = true;
-                                        } else if (mouse_pos.x - xe).abs() <= handle_grab_radius_px
-                                        {
-                                            self.active_drag = Some(DragAction::DragRightHandle {
-                                                other_anchor: s,
-                                            });
-                                            captured = true;
-                                        }
-                                    }
-
-                                    if !captured {
-                                        self.active_drag = Some(DragAction::CreateSelection {
-                                            start_time: mouse_t,
-                                            start_pos_x: mouse_pos.x,
-                                            has_moved: false,
-                                        });
-                                        self.seek_to(mouse_t);
-                                    }
-                                }
-                                SelectionMode::Multi => {
-                                    // Check handles of existing multi-selections
-                                    for (idx, &(s, e)) in self.multi_selections.iter().enumerate() {
-                                        let xs =
-                                            t_to_x(s, self.view_start_sec, self.view_duration_sec);
-                                        let xe =
-                                            t_to_x(e, self.view_start_sec, self.view_duration_sec);
-                                        if (mouse_pos.x - xs).abs() <= handle_grab_radius_px {
-                                            self.active_drag =
-                                                Some(DragAction::DragMultiLeftHandle {
-                                                    index: idx,
-                                                    other_anchor: e,
-                                                });
-                                            self.active_multi_index = Some(idx);
-                                            captured = true;
-                                            break;
-                                        } else if (mouse_pos.x - xe).abs() <= handle_grab_radius_px
-                                        {
-                                            self.active_drag =
-                                                Some(DragAction::DragMultiRightHandle {
-                                                    index: idx,
-                                                    other_anchor: s,
-                                                });
-                                            self.active_multi_index = Some(idx);
-                                            captured = true;
-                                            break;
-                                        }
-                                    }
-
-                                    if !captured {
-                                        // Check if clicking inside an existing multi-selection slice to select it
-                                        for (idx, &(s, e)) in
-                                            self.multi_selections.iter().enumerate()
-                                        {
-                                            if mouse_t >= s && mouse_t <= e {
-                                                self.active_multi_index = Some(idx);
-                                                captured = true;
-                                                break;
-                                            }
-                                        }
-                                    }
-
-                                    if !captured {
-                                        let new_idx = self.multi_selections.len();
-                                        self.multi_selections.push((mouse_t, mouse_t));
-                                        self.region_gain_db
-                                            .resize(self.multi_selections.len(), 0.0);
-                                        self.region_crossfade_sec
-                                            .resize(self.multi_selections.len(), 0.0);
-                                        self.region_low_pass_hz
-                                            .resize(self.multi_selections.len(), None);
-                                        self.region_high_pass_hz
-                                            .resize(self.multi_selections.len(), None);
-                                        self.active_multi_index = Some(new_idx);
-                                        self.active_drag = Some(DragAction::CreateMultiSelection {
-                                            start_time: mouse_t,
-                                            start_pos_x: mouse_pos.x,
-                                            has_moved: false,
-                                            index: new_idx,
-                                        });
-                                        self.seek_to(mouse_t);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else if response.dragged() {
-            if let Some(mut drag) = self.active_drag
-                && let Some(mouse_pos) = response.interact_pointer_pos()
-            {
-                let cur_t = x_to_t(mouse_pos.x, self.view_start_sec, self.view_duration_sec)
-                    .clamp(0.0, self.duration_sec);
-                let bypass =
-                    ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
-                match drag {
-                    DragAction::PanMiddle {
-                        start_x,
-                        initial_start_sec,
-                    } => {
-                        let dx = mouse_pos.x - start_x;
-                        let dt = (dx / track_width) * self.view_duration_sec;
-                        let max_start = (self.duration_sec - self.view_duration_sec).max(0.0);
-                        self.view_start_sec = (initial_start_sec - dt).clamp(0.0, max_start);
-                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Grabbing);
-                    }
-                    DragAction::ScrubRuler => {
-                        self.seek_to(cur_t);
-                    }
-                    DragAction::PanScrollbar {
-                        start_x,
-                        initial_start_sec,
-                    } => {
-                        let dx = mouse_pos.x - start_x;
-                        let dt = (dx / scroll_rect.width()) * self.duration_sec;
-                        let max_start = (self.duration_sec - self.view_duration_sec).max(0.0);
-                        self.view_start_sec = (initial_start_sec + dt).clamp(0.0, max_start);
-                    }
-                    DragAction::DragLeftHandle { other_anchor } => {
-                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::ResizeHorizontal);
-                        let snapped_t = self.snap_time(cur_t, bypass);
-                        let t1 = snapped_t.min(other_anchor);
-                        let t2 = snapped_t.max(other_anchor);
-                        self.selection = Some((t1, t2));
-                        self.seek_to(snapped_t);
-                    }
-                    DragAction::DragRightHandle { other_anchor } => {
-                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::ResizeHorizontal);
-                        let snapped_t = self.snap_time(cur_t, bypass);
-                        let t1 = snapped_t.min(other_anchor);
-                        let t2 = snapped_t.max(other_anchor);
-                        self.selection = Some((t1, t2));
-                        self.seek_to(snapped_t);
-                    }
-                    DragAction::CreateSelection {
-                        start_time,
-                        start_pos_x,
-                        ref mut has_moved,
-                    } => {
-                        let dx = (mouse_pos.x - start_pos_x).abs();
-                        if *has_moved || dx >= 2.0 {
-                            if !*has_moved {
-                                self.clear_single_region_effects();
-                            }
-                            *has_moved = true;
-                            let s_snapped = self.snap_time(start_time, bypass);
-                            let cur_snapped = self.snap_time(cur_t, bypass);
-                            let t1 = s_snapped.min(cur_snapped);
-                            let t2 = s_snapped.max(cur_snapped);
-                            self.selection = Some((t1, t2));
-                            self.seek_to(cur_snapped);
-                        }
-                        self.active_drag = Some(drag);
-                    }
-                    DragAction::DragMultiLeftHandle {
-                        index,
-                        other_anchor,
-                    } => {
-                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::ResizeHorizontal);
-                        if index < self.multi_selections.len() {
-                            let snapped_t = self.snap_time(cur_t, bypass);
-                            let t1 = snapped_t.min(other_anchor);
-                            let t2 = snapped_t.max(other_anchor);
-                            self.multi_selections[index] = (t1, t2);
-                            self.seek_to(snapped_t);
-                        }
-                    }
-                    DragAction::DragMultiRightHandle {
-                        index,
-                        other_anchor,
-                    } => {
-                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::ResizeHorizontal);
-                        if index < self.multi_selections.len() {
-                            let snapped_t = self.snap_time(cur_t, bypass);
-                            let t1 = snapped_t.min(other_anchor);
-                            let t2 = snapped_t.max(other_anchor);
-                            self.multi_selections[index] = (t1, t2);
-                            self.seek_to(snapped_t);
-                        }
-                    }
-                    DragAction::CreateMultiSelection {
-                        start_time,
-                        start_pos_x,
-                        ref mut has_moved,
-                        index,
-                    } => {
-                        let dx = (mouse_pos.x - start_pos_x).abs();
-                        if *has_moved || dx >= 2.0 {
-                            *has_moved = true;
-                            let s_snapped = self.snap_time(start_time, bypass);
-                            let cur_snapped = self.snap_time(cur_t, bypass);
-                            let t1 = s_snapped.min(cur_snapped);
-                            let t2 = s_snapped.max(cur_snapped);
-                            if index < self.multi_selections.len() {
-                                self.multi_selections[index] = (t1, t2);
-                            }
-                            self.seek_to(cur_snapped);
-                        }
-                        self.active_drag = Some(drag);
-                    }
-                }
-            }
-        } else if response.drag_stopped() {
-            if let Some(drag) = self.active_drag {
-                match drag {
-                    DragAction::CreateSelection { has_moved, .. } => {
-                        if !has_moved {
-                            self.selection = None;
-                            self.clear_single_region_effects();
-                        }
-                    }
-                    DragAction::CreateMultiSelection {
-                        has_moved, index, ..
-                    } => {
-                        if !has_moved {
-                            self.remove_multi_region(index);
-                        } else if index < self.multi_selections.len() {
-                            let (s, e) = self.multi_selections[index];
-                            let (s_fix, e_fix) = (s.min(e), s.max(e));
-                            self.multi_selections[index] = (s_fix, e_fix);
-                            self.sort_multi_regions();
-                            self.active_multi_index = self
-                                .multi_selections
-                                .iter()
-                                .position(|r| *r == (s_fix, e_fix));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            self.active_drag = None;
-        } else if response.middle_clicked() {
-            if let Some(pos) = response
-                .interact_pointer_pos()
-                .filter(|pos| effect_at_position(*pos, wave_rect, spec_rect).is_some())
-            {
-                let time = x_to_t(pos.x, self.view_start_sec, self.view_duration_sec)
-                    .clamp(0.0, self.duration_sec);
-                if self.focus_region_at_time(time) {
-                    let changed = self.reset_canvas_effect(
-                        effect_at_position(pos, wave_rect, spec_rect),
-                        ui.input(|i| i.modifiers.ctrl),
-                    );
-                    if changed {
-                        ui.ctx().request_repaint();
-                    }
-                }
-            }
-        } else if response.secondary_clicked() {
-            // Shift+Right-click removes/clears selected slice
-            if let Some(pos) = response.interact_pointer_pos() {
-                let clicked_t = x_to_t(pos.x, self.view_start_sec, self.view_duration_sec)
-                    .clamp(0.0, self.duration_sec);
-                let shift_down = ui.input(|i| i.modifiers.shift);
-
-                if shift_down {
-                    match self.selection_mode {
-                        SelectionMode::Multi => {
-                            let clicked_slice = self
-                                .multi_selections
-                                .iter()
-                                .enumerate()
-                                .find(|(_, (s, e))| clicked_t >= *s && clicked_t <= *e)
-                                .map(|(idx, &(s, e))| (idx, s, e));
-
-                            if let Some((idx, _, _)) = clicked_slice {
-                                self.remove_multi_region(idx);
-                                self.status_toast =
-                                    Some((format!("Removed slice #{}", idx + 1).into(), now));
-                            }
-                        }
-                        SelectionMode::Single => {
-                            if let Some((s, e)) = self.selection {
-                                let (s_min, s_max) = (s.min(e), s.max(e));
-                                let is_inside = clicked_t >= s_min && clicked_t <= s_max;
-                                if is_inside {
-                                    self.selection = None;
-                                    self.clear_single_region_effects();
-                                    self.status_toast = Some(("Cleared selection".into(), now));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else if response.clicked_by(egui::PointerButton::Primary) && !channel_header_hovered {
-            if let Some(pos) = response.interact_pointer_pos() {
-                if scroll_rect.contains(pos) {
-                    let ratio = (pos.x - scroll_rect.min.x) / scroll_rect.width();
-                    let target_start = ratio * self.duration_sec - self.view_duration_sec * 0.5;
-                    let max_start = (self.duration_sec - self.view_duration_sec).max(0.0);
-                    self.view_start_sec = target_start.clamp(0.0, max_start);
-                } else {
-                    let clicked_t = x_to_t(pos.x, self.view_start_sec, self.view_duration_sec)
-                        .clamp(0.0, self.duration_sec);
-                    let is_in_ruler = pos.y <= ruler_rect.max.y;
-                    if !is_in_ruler {
-                        match self.selection_mode {
-                            SelectionMode::Single => {
-                                self.selection = None;
-                                self.clear_single_region_effects();
-                            }
-                            SelectionMode::Multi => {
-                                if let Some(idx) = self
-                                    .multi_selections
-                                    .iter()
-                                    .position(|(s, e)| clicked_t >= *s && clicked_t <= *e)
-                                {
-                                    self.active_multi_index = Some(idx);
-                                } else {
-                                    self.active_multi_index = None;
-                                }
-                            }
-                        }
-                    }
-                    self.seek_to(clicked_t);
-                }
-            }
-        } else if !channel_header_hovered && response.double_clicked() {
-            match self.selection_mode {
-                SelectionMode::Single => {
-                    if self.selection.is_some() {
-                        self.selection = None;
-                        self.clear_single_region_effects();
-                    } else {
-                        self.selection = Some((0.0, self.duration_sec));
-                        self.clear_single_region_effects();
-                    }
-                }
-                SelectionMode::Multi => {
-                    if self.multi_selections.is_empty() {
-                        self.multi_selections.push((0.0, self.duration_sec));
-                        self.region_gain_db = vec![0.0];
-                        self.region_crossfade_sec = vec![0.0];
-                        self.region_low_pass_hz = vec![None];
-                        self.region_high_pass_hz = vec![None];
-                        self.active_multi_index = Some(0);
-                    } else {
-                        self.clear_multi_regions();
-                    }
-                }
-            }
-        }
-
-        if self.active_mode == AudioToolMode::ChannelTools {
-            self.paint_channel_canvas(ctx, &painter, palette, track_rect);
-            return;
-        }
-
-        // --- PAINTING PHASE: ALL MUTATIONS COMPLETED ---
-        let v_start = self.view_start_sec;
-        let v_dur = self.view_duration_sec.max(0.0001);
-        let time_to_x =
-            move |t: f32| -> f32 { track_min_x + ((t - v_start) / v_dur) * track_width };
-        let x_to_time =
-            move |x: f32| -> f32 { v_start + ((x - track_min_x) / track_width) * v_dur };
-
-        let region_edits = self.region_edits();
-        let gain_at = |time: f32| {
-            region_edits.iter().find_map(|region| {
-                let mix = region.effect_mix(time, self.duration_sec);
-                (mix > 0.0).then_some((region, mix))
-            })
-        };
-        let waveform_is_edited = self.edited_waveform.is_some();
-        let source_analysis = self.analysis.as_ref().unwrap();
-        let analysis = self.edited_waveform.as_ref().unwrap_or(source_analysis);
-
-        if !valid_time_window(v_start, self.view_duration_sec, self.duration_sec) {
-            return;
-        }
-        let Some(frames) = WaveformFrames::new(analysis, v_start, v_dur) else {
-            return;
-        };
-
-        // 1. RULER
-        painter.rect_filled(
-            Rect::from_min_max(
-                Pos2::new(rect.min.x, rect.min.y),
-                Pos2::new(rect.max.x, ruler_rect.max.y),
-            ),
-            CornerRadius {
-                nw: 8,
-                ne: 8,
-                sw: 0,
-                se: 0,
-            },
-            bg_frame,
-        );
-        painter.line_segment(
-            [
-                Pos2::new(rect.min.x, ruler_rect.max.y),
-                Pos2::new(rect.max.x, ruler_rect.max.y),
-            ],
-            Stroke::new(1.0_f32, border_frame),
-        );
-
-        // Dynamic Time Ticks
-        let interval_sec = time_ruler_interval(v_dur).max(v_dur / 4094.0);
-
-        for t in waveform_ticks(v_start, v_dur, interval_sec) {
-            if t >= v_start {
-                let x = time_to_x(t);
-                if x >= track_min_x && x <= track_max_x {
-                    // Grid line down through all views
-                    painter.line_segment(
-                        [
-                            Pos2::new(x, ruler_rect.max.y),
-                            Pos2::new(x, strip_rect.max.y),
-                        ],
-                        Stroke::new(
-                            1.0_f32,
-                            crate::hex_to_c32_alpha(&palette.colors.text_muted, 20),
-                        ),
-                    );
-                    // Ruler tick
-                    painter.line_segment(
-                        [
-                            Pos2::new(x, ruler_rect.min.y + 14.0),
-                            Pos2::new(x, ruler_rect.max.y),
-                        ],
-                        Stroke::new(
-                            1.0_f32,
-                            crate::hex_to_c32_alpha(&palette.colors.text_secondary, 80),
-                        ),
-                    );
-                    // Label
-                    let label = format_time_label(t, interval_sec);
-                    painter.text(
-                        Pos2::new(x + 3.0, ruler_rect.min.y + 10.0),
-                        egui::Align2::LEFT_CENTER,
-                        label,
-                        egui::FontId::monospace(9.0),
-                        text_f_med,
-                    );
-                }
-            }
-        }
-
-        // 2. VIEW 1: WAVEFORM (Audacity-style Stems or Peak Bars)
-        painter.rect_filled(wave_rect, CornerRadius::ZERO, bg_frame);
-        painter.rect_stroke(
-            wave_rect,
-            CornerRadius::ZERO,
-            Stroke::new(1.0_f32, border_frame),
-            egui::StrokeKind::Middle,
-        );
-
-        let is_stereo = analysis.channels >= 2 && analysis.ch2_samples.is_some();
-        let total_frames = frames.total;
-        let sample_rate = frames.rate;
-        let start_frame = frames.start;
-        let end_frame = frames.end;
-        let visible_frames = end_frame.saturating_sub(start_frame);
-        let px_per_frame = track_width / visible_frames.max(1) as f32;
-
-        if is_stereo {
-            let half = wave_h / 2.0;
-            let y_c1 = wave_rect.min.y + half * 0.5;
-            let y_c2 = wave_rect.min.y + half * 1.5;
-
-            painter.line_segment(
-                [
-                    Pos2::new(track_min_x, wave_rect.min.y + half),
-                    Pos2::new(track_max_x, wave_rect.min.y + half),
-                ],
-                Stroke::new(1.0_f32, border_frame),
-            );
-
-            painter.text(
-                Pos2::new(track_min_x - 8.0, y_c1),
-                egui::Align2::RIGHT_CENTER,
-                "L",
-                egui::FontId::proportional(11.0),
-                accent_base,
-            );
-            painter.text(
-                Pos2::new(track_min_x - 8.0, y_c2),
-                egui::Align2::RIGHT_CENTER,
-                "R",
-                egui::FontId::proportional(11.0),
-                accent_base,
-            );
-        } else {
-            painter.text(
-                Pos2::new(track_min_x - 8.0, wave_rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                "Mono",
-                egui::FontId::proportional(11.0),
-                accent_base,
-            );
-        }
-
-        if px_per_frame >= 3.0 {
-            // --- AUDACITY STEM MODE ---
-            let ch_count = if is_stereo { 2 } else { 1 };
-            for ch_idx in 0..ch_count {
-                let (y_base, max_def, samples, _col) = if ch_idx == 0 {
-                    let half = if is_stereo { wave_h / 2.0 } else { wave_h };
-                    let base = if is_stereo {
-                        wave_rect.min.y + wave_h / 4.0
-                    } else {
-                        wave_rect.center().y
-                    };
-                    (base, half * 0.45, &analysis.ch1_samples, accent_base)
-                } else {
-                    let half = wave_h / 2.0;
-                    let base = wave_rect.min.y + 3.0 * wave_h / 4.0;
-                    let Some(ch2) = analysis.ch2_samples.as_ref() else {
-                        continue;
-                    };
-                    (base, half * 0.45, ch2, accent_base)
-                };
-
-                painter.line_segment(
-                    [
-                        Pos2::new(track_min_x, y_base),
-                        Pos2::new(track_max_x, y_base),
-                    ],
-                    Stroke::new(1.0_f32, border_frame),
-                );
-
-                let mut prev_pos: Option<Pos2> = None;
-                for (f, &sample) in samples.iter().enumerate().take(end_frame).skip(start_frame) {
-                    let t = f as f32 / sample_rate;
-                    let x = time_to_x(t);
-                    let val = if waveform_is_edited {
-                        sample
-                    } else {
-                        gain_at(t)
-                            .map(|(region, mix)| {
-                                let wet =
-                                    apply_audio_gain(sample, region.gain_db, region.soft_clip);
-                                sample + (wet - sample) * mix
-                            })
-                            .unwrap_or(sample)
-                    };
-                    let y = y_base - display_amplitude(val) * max_def;
-                    let pos = Pos2::new(x, y);
-
-                    let in_sel = self.is_time_selected(t);
-                    let point_col = if in_sel {
-                        accent_base
-                    } else {
-                        let c = source_analysis.query_sample_color(ch_idx, f);
-                        Color32::from_rgb(c[0], c[1], c[2])
-                    };
-
-                    if let Some(p_pos) = prev_pos {
-                        painter.line_segment([p_pos, pos], Stroke::new(1.5_f32, point_col));
-                    }
-
-                    painter.line_segment(
-                        [Pos2::new(x, y_base), pos],
-                        Stroke::new(
-                            1.0_f32,
-                            Color32::from_rgba_unmultiplied(
-                                point_col.r(),
-                                point_col.g(),
-                                point_col.b(),
-                                120,
-                            ),
-                        ),
-                    );
-
-                    painter.circle_filled(pos, 3.0, point_col);
-                    painter.circle_stroke(pos, 3.0, Stroke::new(1.0_f32, border_frame));
-
-                    prev_pos = Some(pos);
-                }
-            }
-        } else {
-            // --- OVERVIEW / PEAK ENVELOPE MODE (INSTANTANEOUS VIA PYRAMID + MESH) ---
-            let num_bars = (track_width as usize).clamp(100, 1400);
-            let bar_w = (track_width / num_bars as f32).max(1.0);
-
-            let ch_count = if is_stereo { 2 } else { 1 };
-            for ch_idx in 0..ch_count {
-                let (y_base, max_def, _col) = if ch_idx == 0 {
-                    let half = if is_stereo { wave_h / 2.0 } else { wave_h };
-                    let base = if is_stereo {
-                        wave_rect.min.y + wave_h / 4.0
-                    } else {
-                        wave_rect.center().y
-                    };
-                    (base, half * 0.45, accent_base)
-                } else {
-                    let half = wave_h / 2.0;
-                    let base = wave_rect.min.y + 3.0 * wave_h / 4.0;
-                    (base, half * 0.45, accent_base)
-                };
-
-                painter.line_segment(
-                    [
-                        Pos2::new(track_min_x, y_base),
-                        Pos2::new(track_max_x, y_base),
-                    ],
-                    Stroke::new(1.0_f32, border_frame),
-                );
-
-                let mut mesh = egui::Mesh::default();
-                for b in 0..num_bars {
-                    let bar_x = track_min_x + b as f32 * bar_w;
-                    let t_start = x_to_time(bar_x);
-                    let t_end = x_to_time(bar_x + bar_w);
-                    let t_mid = (t_start + t_end) * 0.5;
-
-                    let f_s = ((t_start * sample_rate) as usize).min(total_frames);
-                    let f_e = ((t_end * sample_rate) as usize)
-                        .saturating_add(1)
-                        .min(total_frames);
-
-                    let (min_s, max_s, block_col) = analysis.query_peaks(ch_idx, f_s, f_e);
-                    let (min_s, max_s) = if waveform_is_edited {
-                        (min_s, max_s)
-                    } else {
-                        gain_at(t_mid)
-                            .map(|(region, mix)| {
-                                let wet_min =
-                                    apply_audio_gain(min_s, region.gain_db, region.soft_clip);
-                                let wet_max =
-                                    apply_audio_gain(max_s, region.gain_db, region.soft_clip);
-                                (
-                                    min_s + (wet_min - min_s) * mix,
-                                    max_s + (wet_max - max_s) * mix,
-                                )
-                            })
-                            .unwrap_or((min_s, max_s))
-                    };
-
-                    let in_sel = self.is_time_selected(t_mid);
-                    let bar_col = if in_sel {
-                        accent_base
-                    } else {
-                        Color32::from_rgb(block_col[0], block_col[1], block_col[2])
-                    };
-
-                    let y_top = y_base - display_amplitude(max_s) * max_def;
-                    let y_bot = y_base - display_amplitude(min_s) * max_def;
-                    let h = (y_bot - y_top).max(1.0);
-
-                    mesh.add_colored_rect(
-                        Rect::from_min_size(Pos2::new(bar_x, y_top), Vec2::new(bar_w.max(1.0), h)),
-                        bar_col,
-                    );
-                }
-                painter.add(egui::Shape::mesh(mesh));
-            }
-        }
-
-        // Render transient marks across waveform when enabled
-        if self.show_transients {
-            for &t_trans in self.current_transient_markers() {
-                if t_trans >= v_start && t_trans <= v_start + v_dur {
-                    let tx = time_to_x(t_trans);
-                    // Draw vertical transient marker line
-                    painter.line_segment(
-                        [
-                            Pos2::new(tx, wave_rect.min.y),
-                            Pos2::new(tx, wave_rect.max.y),
-                        ],
-                        Stroke::new(1.0_f32, transient_col),
-                    );
-                    // Draw transient marker pip/diamond at top of waveform
-                    let pip_top = Pos2::new(tx, wave_rect.min.y + 1.0);
-                    let pip_left = Pos2::new(tx - 3.5, wave_rect.min.y + 5.5);
-                    let pip_right = Pos2::new(tx + 3.5, wave_rect.min.y + 5.5);
-                    let pip_bot = Pos2::new(tx, wave_rect.min.y + 10.0);
-                    painter.add(egui::Shape::convex_polygon(
-                        vec![pip_top, pip_right, pip_bot, pip_left],
-                        transient_col,
-                        Stroke::new(0.5_f32, border_frame),
-                    ));
-                }
-            }
-        }
-
-        // 3. VIEW 2: SPECTROGRAM (Spectral Energy Heatmap Over Time)
-        let total_dur = self.duration_sec.max(0.01);
-        let fft_size = if total_dur >= 600.0 { 512 } else { 1024 };
-        let nyquist = analysis.sample_rate as f32 * 0.5;
-        let cfg = HfSpectrogramConfig {
-            fft_size,
-            gain_db: 0.0,
-            range_db: 80.0,
-            contrast: 1.0,
-        };
-
-        render_and_paint_spectrogram(
-            &mut self.inspect_viewport_cache,
-            ctx,
-            &painter,
-            format!("inspect_vp:{}", self.path.display()),
-            spec_rect,
-            track_min_x,
-            track_max_x,
-            track_min_x - 8.0,
-            v_start,
-            v_dur,
-            total_dur,
-            analysis.sample_rate,
-            &analysis.ch1_samples,
-            self.spectrogram_texture.as_ref(),
-            cfg,
-            bg_frame,
-            text_f_med,
-            Stroke::new(1.0_f32, border_frame),
-            12.0,
-        );
-        let cutoff_painter = painter.with_clip_rect(spec_rect);
-        for region in &region_edits {
-            let x_start = time_to_x(region.start_sec).clamp(track_min_x, track_max_x);
-            let x_end = time_to_x(region.end_sec).clamp(track_min_x, track_max_x);
-            if x_end <= x_start {
-                continue;
-            }
-            for (kind, cutoff, color) in [
-                ("LP", region.low_pass_hz, hex_to_c32(&palette.diff_add)),
-                ("HP", region.high_pass_hz, hex_to_c32(&palette.diff_mod)),
-            ] {
-                if let Some(hz) = cutoff {
-                    let y = spec_rect.max.y - (hz / nyquist).clamp(0.0, 1.0) * spec_rect.height();
-                    cutoff_painter.line_segment(
-                        [Pos2::new(x_start, y), Pos2::new(x_end, y)],
-                        Stroke::new(2.0_f32, color),
-                    );
-                    cutoff_painter.text(
-                        Pos2::new(x_start + 4.0, y - 4.0),
-                        egui::Align2::LEFT_BOTTOM,
-                        format!("{kind} {hz:.0} Hz"),
-                        egui::FontId::monospace(10.0),
-                        color,
-                    );
-                }
-            }
-        }
-        painter.rect_stroke(
-            spec_rect,
-            CornerRadius::ZERO,
-            Stroke::new(1.0_f32, border_frame),
-            egui::StrokeKind::Middle,
-        );
-
-        // 4. VIEW 3: COLORCHORD 2-D MULTI-NOTE CHROMATIC RIBBON
-        crate::icons::Icon::Audio.paint_text(
-            &painter,
-            Pos2::new(track_min_x - 8.0, strip_rect.center().y),
-            egui::Align2::RIGHT_CENTER,
-            "Chord",
-            egui::FontId::proportional(10.0),
-            text_f_med,
-        );
-
-        if let Some(ref tex) = self.note_strip_texture {
-            let total_dur = self.duration_sec.max(0.01);
-            let u_start = (v_start / total_dur).clamp(0.0, 1.0);
-            let u_end = ((v_start + v_dur) / total_dur).clamp(0.0, 1.0);
-            let uv = Rect::from_min_max(Pos2::new(u_start, 0.0), Pos2::new(u_end, 1.0));
-            // Paint theme background under texture so silent/empty note regions match active theme
-            painter.rect_filled(strip_rect, CornerRadius::ZERO, bg_frame);
-            painter.image(tex.id(), strip_rect, uv, Color32::WHITE);
-        } else {
-            painter.rect_filled(strip_rect, CornerRadius::ZERO, bg_frame);
-            crate::icons::Icon::Hourglass.paint_text(
-                &painter,
-                strip_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "Analyzing Multi-Note Chords...",
-                egui::FontId::proportional(12.0),
-                text_f_low,
-            );
-        }
-        painter.rect_stroke(
-            strip_rect,
-            CornerRadius::ZERO,
-            Stroke::new(1.0_f32, border_frame),
-            egui::StrokeKind::Middle,
-        );
-
-        // Hover tooltip over ColorChord note strip (multi-note chord display)
-        if let Some(mouse_pos) = response.hover_pos()
-            && strip_rect.contains(mouse_pos)
-        {
-            let mouse_t = x_to_time(mouse_pos.x);
-            let total_dur = self.duration_sec.max(0.01);
-            let col_idx = (((mouse_t / total_dur) * (source_analysis.note_strip_width as f32))
-                .floor() as usize)
-                .min(source_analysis.note_strip_info.len().saturating_sub(1));
-            if let Some(info) = source_analysis.note_strip_info.get(col_idx) {
-                let text = if !info.chord_notes.is_empty() {
-                    if info.chord_notes.len() > 1 {
-                        let names = info
-                            .chord_notes
-                            .iter()
-                            .map(|n| n.note_name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" + ");
-                        format!(
-                            "Detected Chord: {} • Energy: {:.0}%",
-                            names,
-                            info.amplitude * 100.0
-                        )
-                    } else {
-                        format!(
-                            "Musical Note: {} ({:.1} Hz) • Energy: {:.0}%",
-                            info.note_name,
-                            info.frequency_hz,
-                            info.amplitude * 100.0
-                        )
-                    }
-                } else if info.active {
-                    format!(
-                        "Musical Note: {} ({:.1} Hz) • Energy: {:.0}%",
-                        info.note_name,
-                        info.frequency_hz,
-                        info.amplitude * 100.0
-                    )
-                } else {
-                    "Musical Note: — (Silence / Below Threshold)".to_string()
-                };
-                egui::Tooltip::for_widget(&response).show(|ui| {
-                    ui.add(
-                        crate::icons::Icon::Audio.label(
-                            egui::RichText::new(text)
-                                .strong()
-                                .color(crate::hex_to_c32(&palette.colors.text_primary)),
-                        ),
-                    );
-                });
-            }
-        }
-
-        // 5. HORIZONTAL VIEWPORT SCROLLBAR / PAN TRACK
-        painter.rect_filled(scroll_rect, CornerRadius::same(3), bg_frame);
-        painter.rect_stroke(
-            scroll_rect,
-            CornerRadius::same(3),
-            Stroke::new(1.0_f32, border_frame),
-            egui::StrokeKind::Middle,
-        );
-
-        let total_dur = self.duration_sec.max(0.01);
-        let thumb_x = scroll_rect.min.x + (v_start / total_dur) * scroll_rect.width();
-        let thumb_w = ((v_dur / total_dur) * scroll_rect.width()).clamp(16.0, scroll_rect.width());
-        let thumb_rect = Rect::from_min_size(
-            Pos2::new(thumb_x, scroll_rect.min.y),
-            Vec2::new(thumb_w, scroll_rect.height()),
-        );
-
-        painter.rect_filled(thumb_rect, CornerRadius::same(3), border_frame);
-        painter.rect_stroke(
-            thumb_rect,
-            CornerRadius::same(3),
-            Stroke::new(1.0_f32, text_f_med),
-            egui::StrokeKind::Middle,
-        );
-
-        // 6. UNIFIED SELECTION OVERLAY ACROSS ALL 3 VIEWS
-        let view_top_y = ruler_rect.max.y;
-        let view_bot_y = strip_rect.max.y;
-
-        match self.selection_mode {
-            SelectionMode::Single => {
-                if let Some((start, end)) = self.selection {
-                    let x_start = time_to_x(start);
-                    let x_end = time_to_x(end);
-
-                    if x_end > x_start {
-                        let sel_rect = Rect::from_min_max(
-                            Pos2::new(x_start.max(track_min_x), view_top_y),
-                            Pos2::new(x_end.min(track_max_x), view_bot_y),
-                        );
-                        painter.rect_filled(
-                            sel_rect,
-                            CornerRadius::ZERO,
-                            crate::hex_to_c32_alpha(&palette.harmonies.base, 40),
-                        );
-
-                        if x_start >= track_min_x && x_start <= track_max_x {
-                            painter.line_segment(
-                                [
-                                    Pos2::new(x_start, ruler_rect.min.y),
-                                    Pos2::new(x_start, view_bot_y),
-                                ],
-                                Stroke::new(2.5_f32, accent_base),
-                            );
-                            painter.circle_filled(
-                                Pos2::new(x_start, ruler_rect.center().y),
-                                5.0,
-                                accent_base,
-                            );
-                        }
-                        if x_end >= track_min_x && x_end <= track_max_x {
-                            painter.line_segment(
-                                [
-                                    Pos2::new(x_end, ruler_rect.min.y),
-                                    Pos2::new(x_end, view_bot_y),
-                                ],
-                                Stroke::new(2.5_f32, accent_base),
-                            );
-                            painter.circle_filled(
-                                Pos2::new(x_end, ruler_rect.center().y),
-                                5.0,
-                                accent_base,
-                            );
-                        }
-                    }
-                }
-            }
-            SelectionMode::Multi => {
-                for (idx, &(start, end)) in self.multi_selections.iter().enumerate() {
-                    let is_active = self.active_multi_index == Some(idx);
-                    let x_start = time_to_x(start);
-                    let x_end = time_to_x(end);
-
-                    if x_end > x_start {
-                        let sel_rect = Rect::from_min_max(
-                            Pos2::new(x_start.max(track_min_x), view_top_y),
-                            Pos2::new(x_end.min(track_max_x), view_bot_y),
-                        );
-                        let alpha = if is_active { 55 } else { 30 };
-                        painter.rect_filled(
-                            sel_rect,
-                            CornerRadius::ZERO,
-                            crate::hex_to_c32_alpha(&palette.harmonies.base, alpha),
-                        );
-
-                        let handle_color = accent_base;
-                        let stroke_width = if is_active { 2.5_f32 } else { 1.5_f32 };
-
-                        if x_start >= track_min_x && x_start <= track_max_x {
-                            painter.line_segment(
-                                [
-                                    Pos2::new(x_start, ruler_rect.min.y),
-                                    Pos2::new(x_start, view_bot_y),
-                                ],
-                                Stroke::new(stroke_width, handle_color),
-                            );
-                            painter.circle_filled(
-                                Pos2::new(x_start, ruler_rect.center().y),
-                                if is_active { 5.0 } else { 3.5 },
-                                handle_color,
-                            );
-                        }
-                        if x_end >= track_min_x && x_end <= track_max_x {
-                            painter.line_segment(
-                                [
-                                    Pos2::new(x_end, ruler_rect.min.y),
-                                    Pos2::new(x_end, view_bot_y),
-                                ],
-                                Stroke::new(stroke_width, handle_color),
-                            );
-                            painter.circle_filled(
-                                Pos2::new(x_end, ruler_rect.center().y),
-                                if is_active { 5.0 } else { 3.5 },
-                                handle_color,
-                            );
-                        }
-
-                        // Badge on ruler top showing slice index "#1", "#2"
-                        if x_start <= track_max_x && x_end >= track_min_x {
-                            let badge_x = (x_start + 4.0)
-                                .max(track_min_x + 2.0)
-                                .min(track_max_x - 30.0);
-                            let badge_rect = Rect::from_min_size(
-                                Pos2::new(badge_x, ruler_rect.min.y + 3.0),
-                                Vec2::new(26.0, 14.0),
-                            );
-                            let badge_bg = if is_active { border_frame } else { bg_frame };
-                            painter.rect_filled(badge_rect, CornerRadius::same(3), badge_bg);
-                            painter.text(
-                                badge_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                format!("#{}", idx + 1),
-                                egui::FontId::monospace(9.0),
-                                if is_active { accent_base } else { text_f_med },
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        // Show the outward crossfade extent only for the region under the pointer.
-        self.paint_hovered_region_crossfade(
-            &painter,
-            &response,
-            hex_to_c32(&palette.diff_mod),
+        Self {
+            rect,
+            track_rect,
             ruler_rect,
-            view_top_y,
-            view_bot_y,
+            wave_rect,
+            spec_rect,
+            strip_rect,
+            scroll_rect,
             track_min_x,
             track_max_x,
             track_width,
-        );
-
-        // 7. UNIFIED PLAYHEAD CURSOR ACROSS ALL 3 VIEWS
-        let playhead_x = time_to_x(self.current_time_sec);
-        if playhead_x >= track_min_x && playhead_x <= track_max_x {
-            painter.line_segment(
-                [
-                    Pos2::new(playhead_x, ruler_rect.min.y),
-                    Pos2::new(playhead_x, view_bot_y),
-                ],
-                Stroke::new(2.0_f32, accent_playhead),
-            );
-            let head_top = Pos2::new(playhead_x, ruler_rect.min.y);
-            let diamond = [
-                Pos2::new(head_top.x - 5.0, head_top.y),
-                Pos2::new(head_top.x, head_top.y + 12.0),
-                Pos2::new(head_top.x + 5.0, head_top.y),
-                Pos2::new(head_top.x, head_top.y - 4.0),
-            ];
-            painter.add(egui::Shape::convex_polygon(
-                diamond.to_vec(),
-                accent_playhead,
-                Stroke::NONE,
-            ));
+            wave_h: wave_rect.height(),
         }
+    }
 
-        // Precise Scrub Time Badge during ruler drag
-        if matches!(self.active_drag, Some(DragAction::ScrubRuler)) {
-            let badge_pos = Pos2::new(
-                (playhead_x + 8.0).min(track_max_x - 65.0),
-                ruler_rect.min.y + 26.0,
-            );
-            let cur_m = (self.current_time_sec / 60.0) as u32;
-            let cur_s = self.current_time_sec % 60.0;
-            let badge_text = format!("{:02}:{:05.2}", cur_m, cur_s);
-            painter.rect_filled(
-                Rect::from_min_size(badge_pos, Vec2::new(65.0, 18.0)),
-                CornerRadius::same(4),
-                crate::hex_to_c32_alpha(&palette.colors.surface_recessed, 220),
-            );
-            painter.text(
-                Pos2::new(badge_pos.x + 4.0, badge_pos.y + 9.0),
-                egui::Align2::LEFT_CENTER,
-                badge_text,
-                egui::FontId::monospace(10.0),
-                crate::hex_to_c32(&palette.diff_del),
-            );
+    fn selection_rect(self) -> Rect {
+        Rect::from_min_max(
+            Pos2::new(self.track_min_x, self.ruler_rect.max.y),
+            Pos2::new(self.track_max_x, self.strip_rect.max.y),
+        )
+    }
+
+    fn time_at(self, x: f32, start: f32, duration: f32) -> f32 {
+        start + ((x - self.track_min_x) / self.track_width) * duration
+    }
+
+    fn x_at(self, time: f32, start: f32, duration: f32) -> f32 {
+        AudioViewport {
+            start_sec: start,
+            duration_sec: duration.max(0.0001),
         }
+        .time_to_x(time, self.track_min_x, self.track_width)
+    }
+}
 
-        // Dynamic Cursor Feedback
-        let is_middle_down = ui.input(|i| i.pointer.button_down(egui::PointerButton::Middle));
-        if is_middle_down || matches!(self.active_drag, Some(DragAction::PanMiddle { .. })) {
-            ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Grabbing);
-        } else if let Some(hover_pos) = response.hover_pos() {
-            let is_in_ruler = hover_pos.y <= ruler_rect.max.y;
-            let is_in_scroll = scroll_rect.contains(hover_pos);
-            if is_in_ruler || is_in_scroll {
-                ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::ResizeHorizontal);
-            } else {
-                let mut near_handle = false;
-                match self.selection_mode {
-                    SelectionMode::Single => {
-                        if let Some((s, e)) = self.selection {
-                            let xs = time_to_x(s);
-                            let xe = time_to_x(e);
-                            if (hover_pos.x - xs).abs() <= 6.0 || (hover_pos.x - xe).abs() <= 6.0 {
-                                near_handle = true;
-                            }
-                        }
-                    }
-                    SelectionMode::Multi => {
-                        for &(s, e) in &self.multi_selections {
-                            let xs = time_to_x(s);
-                            let xe = time_to_x(e);
-                            if (hover_pos.x - xs).abs() <= 6.0 || (hover_pos.x - xe).abs() <= 6.0 {
-                                near_handle = true;
-                                break;
-                            }
-                        }
-                    }
-                }
+#[derive(Clone, Copy)]
+struct WaveformColors {
+    bg_frame: Color32,
+    border_frame: Color32,
+    text_f_med: Color32,
+    text_f_low: Color32,
+    accent_base: Color32,
+    accent_playhead: Color32,
+    transient_col: Color32,
+}
 
-                if near_handle {
-                    ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::ResizeHorizontal);
-                } else {
-                    ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Crosshair);
-                }
-            }
+impl WaveformColors {
+    fn from_palette(palette: &AppPalette) -> Self {
+        Self {
+            bg_frame: crate::hex_to_c32(&palette.colors.surface_recessed),
+            border_frame: crate::hex_to_c32(&palette.colors.surface_panel),
+            text_f_med: crate::hex_to_c32(&palette.colors.text_secondary),
+            text_f_low: crate::hex_to_c32(&palette.colors.text_muted),
+            accent_base: crate::hex_to_c32(&palette.harmonies.base),
+            accent_playhead: crate::hex_to_c32(&palette.harmonies.complementary),
+            transient_col: crate::hex_to_c32(&palette.diff_mod),
         }
+    }
+}
+
+struct WaveformPaint<'a> {
+    painter: &'a egui::Painter,
+    palette: &'a AppPalette,
+    colors: WaveformColors,
+    canvas: WaveformCanvas,
+    start: f32,
+    duration: f32,
+}
+
+impl WaveformPaint<'_> {
+    fn x_at(&self, time: f32) -> f32 {
+        self.canvas.x_at(time, self.start, self.duration)
+    }
+
+    fn time_at(&self, x: f32) -> f32 {
+        self.canvas.time_at(x, self.start, self.duration)
     }
 }

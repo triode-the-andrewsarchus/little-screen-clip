@@ -289,6 +289,17 @@ fn save_dialog_owns_image_shortcuts_until_dismissed() {
         egui::Modifiers::NONE
     ));
     assert_eq!(state.active_mode, ImageToolMode::View);
+    assert!(key_frame(
+        &mut state,
+        &ctx,
+        &palette,
+        egui::Key::Escape,
+        egui::Modifiers::NONE
+    ));
+    assert!(
+        !state.rendering_frame,
+        "closing must release frame deferral"
+    );
 }
 
 #[test]
