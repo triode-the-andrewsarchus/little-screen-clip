@@ -460,18 +460,18 @@ impl Renderer {
             }
             self.sky.paint_frame(gl, frame, earth, planet_maps);
 
-            if frame.moon_view && frame.terrain.is_none() {
-                if frame.sky.is_none()
-                    && let Some(moon) = super::solar::body(super::solar::MOON)
-                {
-                    let world = super::solar::world::Frame::new(
-                        moon,
-                        frame.camera,
-                        frame.size,
-                        frame.lunar_albedo.clone(),
-                    );
-                    self.world.draw(gl, info, &world, world::FULL_REGION)?;
-                }
+            if frame.moon_view
+                && frame.terrain.is_none()
+                && frame.sky.is_none()
+                && let Some(moon) = super::solar::body(super::solar::MOON)
+            {
+                let world = super::solar::world::Frame::new(
+                    moon,
+                    frame.camera,
+                    frame.size,
+                    frame.lunar_albedo.clone(),
+                );
+                self.world.draw(gl, info, &world, world::FULL_REGION)?;
             }
         }
         Ok(())
@@ -969,7 +969,7 @@ fn vector_ranges(batch: &Batch) -> (Cow<'_, [f32]>, Vec<VectorRange>) {
         dx.abs().max((line[3] - line[1]).abs())
     };
     let bucket = |span: f32| ((span / BASE).log2().ceil().max(0.0) as usize).min(BINS - 1);
-    let records = data.chunks_exact(6);
+    let (records, _) = data.as_chunks::<6>();
     if batch.layer == Layer::Lake {
         return (
             Cow::Borrowed(data),
@@ -981,7 +981,7 @@ fn vector_ranges(batch: &Batch) -> (Cow<'_, [f32]>, Vec<VectorRange>) {
         );
     }
     let mut bins = [(0usize, 0.0_f32); BINS];
-    for line in records.clone() {
+    for line in records {
         let length = span(line);
         let (count, longest) = &mut bins[bucket(length)];
         *count += 1;

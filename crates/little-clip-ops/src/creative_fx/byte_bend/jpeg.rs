@@ -111,7 +111,8 @@ fn add_block_delta(band: &mut [u8], stride: usize, left: usize, delta: [i32; COE
     let width = (stride / 4 - left).min(SIDE);
     let start = left * 4;
     for (row, wave_y) in band.chunks_exact_mut(stride).zip(WAVE) {
-        for (pixel, wave_x) in row[start..start + width * 4].chunks_exact_mut(4).zip(WAVE) {
+        let (pixels, _) = row[start..start + width * 4].as_chunks_mut::<4>();
+        for (pixel, wave_x) in pixels.iter_mut().zip(WAVE) {
             let y = luma + (horizontal * wave_x + vertical * wave_y) / 16;
             let channels = [y + 2 * cr, y - (154 * cr + 58 * cb) / 150, y + 2 * cb];
             for (byte, change) in pixel.iter_mut().zip(channels) {

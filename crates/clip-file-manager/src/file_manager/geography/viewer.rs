@@ -763,19 +763,17 @@ impl Viewer {
             show_sky_object(ui, rect, &frame);
             if response.clicked()
                 && let Some(pointer) = response.interact_pointer_pos()
+                && let Some(gpu::SkyObject::Body(name)) = gpu::sky_object_at(&frame, rect, pointer)
             {
-                if let Some(gpu::SkyObject::Body(name)) = gpu::sky_object_at(&frame, rect, pointer)
-                {
-                    match name {
-                        "Sun" => self.open_solar_system(solar::SUN, ui.ctx()),
-                        "Earth" => self.select_solar_target(solar::EARTH, ui.ctx()),
-                        "Moon" => self.select_solar_target(solar::MOON, ui.ctx()),
-                        _ => {
-                            if let Some(body) =
-                                solar::satellites(solar::SUN).find(|body| body.name == name)
-                            {
-                                self.select_solar_target(body.id, ui.ctx());
-                            }
+                match name {
+                    "Sun" => self.open_solar_system(solar::SUN, ui.ctx()),
+                    "Earth" => self.select_solar_target(solar::EARTH, ui.ctx()),
+                    "Moon" => self.select_solar_target(solar::MOON, ui.ctx()),
+                    _ => {
+                        if let Some(body) =
+                            solar::satellites(solar::SUN).find(|body| body.name == name)
+                        {
+                            self.select_solar_target(body.id, ui.ctx());
                         }
                     }
                 }

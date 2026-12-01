@@ -52,7 +52,7 @@ pub(super) fn rasterize(
                     }
                 }
                 crossings.sort_unstable_by(f64::total_cmp);
-                for pair in crossings.chunks_exact(2) {
+                for pair in crossings.as_chunks::<2>().0 {
                     let cols = texels((pair[0] - west) / pixel, (pair[1] - west) / pixel);
                     for col in cols {
                         water[(row * PADDED_EDGE + col) * 2 + 1] = 255;

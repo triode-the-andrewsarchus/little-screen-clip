@@ -87,19 +87,6 @@ pub fn open(bytes: &[u8], max_value_bytes: i32) -> rusqlite::Result<Connection> 
     Ok(connection)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn negative_value_limit_is_rejected_before_opening_a_snapshot() {
-        assert!(matches!(
-            open(b"unused", -1),
-            Err(rusqlite::Error::InvalidQuery)
-        ));
-    }
-}
-
 /// Limits a connection to reads and selects that originate outside schema objects.
 pub fn authorize_reads(connection: &mut Connection) -> rusqlite::Result<()> {
     connection.authorizer(Some(|context: AuthContext<'_>| {
@@ -111,4 +98,17 @@ pub fn authorize_reads(connection: &mut Connection) -> rusqlite::Result<()> {
             _ => Authorization::Deny,
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negative_value_limit_is_rejected_before_opening_a_snapshot() {
+        assert!(matches!(
+            open(b"unused", -1),
+            Err(rusqlite::Error::InvalidQuery)
+        ));
+    }
 }

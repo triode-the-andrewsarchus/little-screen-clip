@@ -25,28 +25,6 @@ fn main() {
     }
 }
 
-#[cfg(test)]
-mod time_base_tests {
-    use super::*;
-    use ffmpeg_next::Rational;
-
-    #[test]
-    fn rescale_only_accepts_positive_time_base_terms() {
-        for base in [
-            Rational(0, 1),
-            Rational(1, 0),
-            Rational(-1, 1000),
-            Rational(1, -1000),
-        ] {
-            assert!(checked_time_base(base, "fixture").is_err());
-        }
-        assert_eq!(
-            checked_time_base(Rational(1, 48_000), "fixture").unwrap(),
-            Rational(1, 48_000)
-        );
-    }
-}
-
 fn run() -> Result<(), String> {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
@@ -165,4 +143,26 @@ fn duplicate_descriptor(descriptor: i32) -> Result<File, String> {
     }
     // SAFETY: the successful fcntl returned a descriptor owned only by us.
     Ok(unsafe { File::from_raw_fd(duplicate) })
+}
+
+#[cfg(test)]
+mod time_base_tests {
+    use super::*;
+    use ffmpeg_next::Rational;
+
+    #[test]
+    fn rescale_only_accepts_positive_time_base_terms() {
+        for base in [
+            Rational(0, 1),
+            Rational(1, 0),
+            Rational(-1, 1000),
+            Rational(1, -1000),
+        ] {
+            assert!(checked_time_base(base, "fixture").is_err());
+        }
+        assert_eq!(
+            checked_time_base(Rational(1, 48_000), "fixture").unwrap(),
+            Rational(1, 48_000)
+        );
+    }
 }

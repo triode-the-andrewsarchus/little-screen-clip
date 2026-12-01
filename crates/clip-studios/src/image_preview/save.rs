@@ -683,37 +683,32 @@ impl ImagePreviewState {
                 job.cancel();
             }
         });
-        if blocked {
-            if let Some(texture) = &self.texture {
-                let size = texture.size_vec2();
-                let available = ui.available_size();
-                let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
-                ui.centered_and_justified(|ui| {
-                    let response = ui.image((texture.id(), size * scale));
-                    let image_rect = Rect::from_center_size(response.rect.center(), size * scale);
-                    for redaction in &job.stamp.as_ref().unwrap().redactions {
-                        let norm = redaction.normalized_rect;
-                        let to_screen = |point: Pos2| {
-                            image_rect.min
-                                + Vec2::new(
-                                    point.x * image_rect.width(),
-                                    point.y * image_rect.height(),
-                                )
-                        };
-                        let fill = match redaction.style {
-                            RedactionStyle::Black => Color32::BLACK,
-                            RedactionStyle::AverageColor => {
-                                compute_box_average_color(&self.current_rgba, norm)
-                            }
-                        };
-                        ui.painter().rect_filled(
-                            Rect::from_min_max(to_screen(norm.min), to_screen(norm.max)),
-                            0.0,
-                            fill,
-                        );
-                    }
-                });
-            }
+        if blocked && let Some(texture) = &self.texture {
+            let size = texture.size_vec2();
+            let available = ui.available_size();
+            let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
+            ui.centered_and_justified(|ui| {
+                let response = ui.image((texture.id(), size * scale));
+                let image_rect = Rect::from_center_size(response.rect.center(), size * scale);
+                for redaction in &job.stamp.as_ref().unwrap().redactions {
+                    let norm = redaction.normalized_rect;
+                    let to_screen = |point: Pos2| {
+                        image_rect.min
+                            + Vec2::new(point.x * image_rect.width(), point.y * image_rect.height())
+                    };
+                    let fill = match redaction.style {
+                        RedactionStyle::Black => Color32::BLACK,
+                        RedactionStyle::AverageColor => {
+                            compute_box_average_color(&self.current_rgba, norm)
+                        }
+                    };
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(to_screen(norm.min), to_screen(norm.max)),
+                        0.0,
+                        fill,
+                    );
+                }
+            });
         }
         ctx.request_repaint_after(Duration::from_millis(16));
     }
@@ -953,38 +948,36 @@ impl ImagePreviewState {
                 job.cancel();
             }
         });
-        if blocked {
-            if let Some(texture) = &self.texture {
-                let size = texture.size_vec2();
-                let available = ui.available_size();
-                let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
-                ui.centered_and_justified(|ui| {
-                    let response = ui.image((texture.id(), size * scale));
-                    // Justified layout expands Response::rect to the container; the
-                    // image itself remains centered at its requested texture size.
-                    let image_rect = Rect::from_center_size(response.rect.center(), size * scale);
-                    // The retained texture contains raw pixels; keep pending redactions
-                    // visible while the normal interactive overlay is suspended.
-                    for redaction in &job.stamp.redactions {
-                        let norm = redaction.normalized_rect;
-                        let to_screen = |p: Pos2| {
-                            image_rect.min
-                                + Vec2::new(p.x * image_rect.width(), p.y * image_rect.height())
-                        };
-                        let fill = match redaction.style {
-                            RedactionStyle::Black => Color32::BLACK,
-                            RedactionStyle::AverageColor => {
-                                compute_box_average_color(&self.current_rgba, norm)
-                            }
-                        };
-                        ui.painter().rect_filled(
-                            Rect::from_min_max(to_screen(norm.min), to_screen(norm.max)),
-                            0.0,
-                            fill,
-                        );
-                    }
-                });
-            }
+        if blocked && let Some(texture) = &self.texture {
+            let size = texture.size_vec2();
+            let available = ui.available_size();
+            let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
+            ui.centered_and_justified(|ui| {
+                let response = ui.image((texture.id(), size * scale));
+                // Justified layout expands Response::rect to the container; the
+                // image itself remains centered at its requested texture size.
+                let image_rect = Rect::from_center_size(response.rect.center(), size * scale);
+                // The retained texture contains raw pixels; keep pending redactions
+                // visible while the normal interactive overlay is suspended.
+                for redaction in &job.stamp.redactions {
+                    let norm = redaction.normalized_rect;
+                    let to_screen = |p: Pos2| {
+                        image_rect.min
+                            + Vec2::new(p.x * image_rect.width(), p.y * image_rect.height())
+                    };
+                    let fill = match redaction.style {
+                        RedactionStyle::Black => Color32::BLACK,
+                        RedactionStyle::AverageColor => {
+                            compute_box_average_color(&self.current_rgba, norm)
+                        }
+                    };
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(to_screen(norm.min), to_screen(norm.max)),
+                        0.0,
+                        fill,
+                    );
+                }
+            });
         }
         ctx.request_repaint_after(Duration::from_millis(16));
         blocked

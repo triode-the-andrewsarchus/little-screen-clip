@@ -762,37 +762,6 @@ fn sample_span(samples: &Range<u64>, rate: Option<f64>) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn empty_measurements_have_neither_a_sample_label_nor_a_peak_bin() {
-        let mut measurement = Measurement {
-            frame: Spectrum {
-                samples: 0..0,
-                sample_rate_hz: Some(0.0),
-                center_hz: None,
-                crosses_tuning: false,
-                finite_samples: 0,
-                noise_bandwidth_hz: Some(0.0),
-                bins_dbfs: Vec::new(),
-            },
-            coverage: None,
-            strongest: Some(0),
-        };
-        assert_eq!(
-            sample_span(&measurement.frame.samples, Some(0.0)),
-            "No samples"
-        );
-        assert_eq!(spectrum_bin(&measurement, Some(1.0)), None);
-        assert_eq!(spectrum_bin(&measurement, None), None);
-        measurement.frame.bins_dbfs = vec![f32::NAN, -45.0];
-        assert_eq!(spectrum_bin(&measurement, None), None);
-        assert_eq!(spectrum_bin(&measurement, Some(1.0)), Some(1));
-    }
-}
-
 fn annotation_details(annotation: &little_clip_core::engineering::iq::Annotation) -> String {
     let mut detail = annotation.comment.clone().unwrap_or_default();
     if let Some(frequency) = &annotation.frequency_hz {
@@ -965,4 +934,35 @@ fn waterfall_labels(paint: &egui::Painter, rect: Rect, frame: &WaterfallFrame, i
 
 fn inset_has_labels(outer: Rect, rect: Rect) -> bool {
     rect.left() - outer.left() >= 60.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_measurements_have_neither_a_sample_label_nor_a_peak_bin() {
+        let mut measurement = Measurement {
+            frame: Spectrum {
+                samples: 0..0,
+                sample_rate_hz: Some(0.0),
+                center_hz: None,
+                crosses_tuning: false,
+                finite_samples: 0,
+                noise_bandwidth_hz: Some(0.0),
+                bins_dbfs: Vec::new(),
+            },
+            coverage: None,
+            strongest: Some(0),
+        };
+        assert_eq!(
+            sample_span(&measurement.frame.samples, Some(0.0)),
+            "No samples"
+        );
+        assert_eq!(spectrum_bin(&measurement, Some(1.0)), None);
+        assert_eq!(spectrum_bin(&measurement, None), None);
+        measurement.frame.bins_dbfs = vec![f32::NAN, -45.0];
+        assert_eq!(spectrum_bin(&measurement, None), None);
+        assert_eq!(spectrum_bin(&measurement, Some(1.0)), Some(1));
+    }
 }

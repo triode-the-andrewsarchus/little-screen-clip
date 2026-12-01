@@ -184,9 +184,7 @@ fn arp(bytes: &[u8], data: &mut ProtocolFields) {
 }
 
 fn ipv4(bytes: &[u8], data: &mut ProtocolFields) -> Option<(u8, Range<usize>)> {
-    let Some(head) = bytes.first_chunk::<20>() else {
-        return None;
-    };
+    let head = bytes.first_chunk::<20>()?;
     let header = usize::from(head[0] & 0x0f) * 4;
     if head[0] >> 4 != 4 || header < 20 {
         return None;
@@ -210,9 +208,7 @@ fn ipv4(bytes: &[u8], data: &mut ProtocolFields) -> Option<(u8, Range<usize>)> {
 }
 
 fn ipv6(bytes: &[u8], data: &mut ProtocolFields) -> Option<(u8, Range<usize>)> {
-    let Some(head) = bytes.first_chunk::<40>() else {
-        return None;
-    };
+    let head = bytes.first_chunk::<40>()?;
     if head[0] >> 4 != 6 {
         return None;
     }
@@ -246,13 +242,10 @@ fn ipv6(bytes: &[u8], data: &mut ProtocolFields) -> Option<(u8, Range<usize>)> {
                 return Some((kind, start..end));
             }
         };
-        let Some((next, tail)) = rest
+        let (next, tail) = rest
             .first()
             .copied()
-            .zip(length.and_then(|length| rest.get(length..)))
-        else {
-            return None;
-        };
+            .zip(length.and_then(|length| rest.get(length..)))?;
         kind = next;
         rest = tail;
     }

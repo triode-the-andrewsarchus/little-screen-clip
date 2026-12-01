@@ -497,7 +497,9 @@ fn coordinates(row: &Row, kind: u32) -> Result<impl Iterator<Item = Point>, Stri
         }
     };
     let points = wkb[start..]
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .map(move |p| [read(&p[..8]), read(&p[8..])]);
     if !points.clone().all(valid_position) {
         return Err("Out-of-range Overture position".into());

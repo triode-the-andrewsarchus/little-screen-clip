@@ -79,7 +79,7 @@ impl RecordData {
             .max_by_key(|(_, prefix)| prefix.len())
             .unwrap_or((0, &""));
         let mut payload = vec![code as u8];
-        payload.extend(uri[prefix.len()..].as_bytes());
+        payload.extend_from_slice(&uri.as_bytes()[prefix.len()..]);
         Ok(Self::new(1, b"U", payload))
     }
 

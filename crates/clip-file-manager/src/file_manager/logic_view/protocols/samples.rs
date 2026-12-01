@@ -34,23 +34,21 @@ impl Pins {
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
         let mut pins = Self::default();
-        if let Some(recipe) = saved.pcm {
-            if !matches!(recipe.inputs, Inputs::I2s(_))
+        if let Some(recipe) = saved.pcm
+            && (!matches!(recipe.inputs, Inputs::I2s(_))
                 || !pins
                     .pcm
-                    .pin(&recipe.read(recording, cancel)?.events, &recipe)
-            {
-                return Err("The saved I²S interval no longer produces PCM pins".into());
-            }
+                    .pin(&recipe.read(recording, cancel)?.events, &recipe))
+        {
+            return Err("The saved I²S interval no longer produces PCM pins".into());
         }
-        if let Some(recipe) = saved.pwm {
-            if !matches!(recipe.inputs, Inputs::Pwm { .. })
+        if let Some(recipe) = saved.pwm
+            && (!matches!(recipe.inputs, Inputs::Pwm { .. })
                 || !pins
                     .pwm
-                    .pin(&recipe.read(recording, cancel)?.events, &recipe)
-            {
-                return Err("The saved PWM interval no longer produces pins".into());
-            }
+                    .pin(&recipe.read(recording, cancel)?.events, &recipe))
+        {
+            return Err("The saved PWM interval no longer produces pins".into());
         }
         Ok(pins)
     }

@@ -514,7 +514,7 @@ impl Pick {
     pub(super) fn precedes(self, other: Option<Self>) -> bool {
         self.distance < 64.0
             && other.is_none_or(|other| {
-                self.snapped > other.snapped
+                (self.snapped && !other.snapped)
                     || (self.snapped == other.snapped && self.distance < other.distance)
             })
     }

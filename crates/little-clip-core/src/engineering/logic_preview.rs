@@ -175,6 +175,22 @@ impl Recording {
     }
 }
 
+fn label(path: &Path) -> &'static str {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default();
+    if extension.eq_ignore_ascii_case("sr") {
+        "Sigrok"
+    } else if extension.eq_ignore_ascii_case("dsl") {
+        "DSView"
+    } else if extension.eq_ignore_ascii_case("vcd") {
+        "VCD"
+    } else {
+        "Saleae Logic"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,21 +213,5 @@ mod tests {
         for (edge, time) in trace.edges.iter().zip([17e-9, 18e-9]) {
             assert!((edge.time_seconds - time).abs() < 1e-15);
         }
-    }
-}
-
-fn label(path: &Path) -> &'static str {
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default();
-    if extension.eq_ignore_ascii_case("sr") {
-        "Sigrok"
-    } else if extension.eq_ignore_ascii_case("dsl") {
-        "DSView"
-    } else if extension.eq_ignore_ascii_case("vcd") {
-        "VCD"
-    } else {
-        "Saleae Logic"
     }
 }

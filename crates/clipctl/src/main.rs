@@ -261,10 +261,9 @@ async fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
                     let left_req = IpcRequest::GetSlotItem(SlotId::LeftHand);
                     if let Ok(IpcResponse::SlotItem(Some(left_item))) =
                         send_ipc_req(&mut writer, &mut reader, &left_req).await
+                        && let Err(error) = copy_item_to_os_clipboard(left_item).await
                     {
-                        if let Err(error) = copy_item_to_os_clipboard(left_item).await {
-                            eprintln!("Could not restore the desktop clipboard: {error}");
-                        }
+                        eprintln!("Could not restore the desktop clipboard: {error}");
                     }
                 }
 

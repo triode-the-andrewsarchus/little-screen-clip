@@ -133,8 +133,6 @@ pub(super) fn find_first_with_ext(dir: &Path, exts: &[&str]) -> Option<PathBuf> 
     None
 }
 
-/// Prefer the most detailed source, including when a preview remains installed.
-
 #[cfg(test)]
 mod tests {
     use super::*;

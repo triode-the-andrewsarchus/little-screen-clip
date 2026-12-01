@@ -31,7 +31,9 @@ pub(super) fn read(
     let width = samples / segments;
     let mut result = Vec::new();
     for (index, record) in timing
-        .chunks_exact(TRIGGER_RECORD_BYTES as usize)
+        .as_chunks::<{ TRIGGER_RECORD_BYTES as usize }>()
+        .0
+        .iter()
         .enumerate()
     {
         let index = index as u64;

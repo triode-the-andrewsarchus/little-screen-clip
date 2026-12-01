@@ -43,37 +43,6 @@ fn file_manager_request(target: MapTarget) -> std::io::Result<little_clip_core::
     }
 }
 
-#[cfg(test)]
-mod map_handoff_tests {
-    use super::*;
-    use std::io::Read;
-
-    #[test]
-    fn map_launch_preserves_the_original_name_and_pins_the_open_file() {
-        let scratch = tempfile::tempdir().unwrap();
-        let path = scratch.path().join("map.gpx");
-        std::fs::write(&path, b"original").unwrap();
-        let request = file_manager_request(MapTarget::File(path.clone())).unwrap();
-        let command = request.build_command();
-        assert_eq!(
-            command.get_program(),
-            std::env::current_exe()
-                .unwrap()
-                .with_file_name("clip-file-manager")
-        );
-        let args: Vec<_> = command.get_args().collect();
-        assert_eq!(args[0], "--internal-map-file-fd");
-        assert_eq!(args[2], path.as_os_str());
-        let fd = args[1].to_str().unwrap().parse().unwrap();
-        std::fs::rename(&path, scratch.path().join("old")).unwrap();
-        std::fs::write(&path, b"replacement").unwrap();
-        let mut opened = little_clip_core::process::duplicate_inherited_handle(fd).unwrap();
-        let mut contents = String::new();
-        opened.read_to_string(&mut contents).unwrap();
-        assert_eq!(contents, "original");
-    }
-}
-
 impl WorkbenchApp {
     pub(crate) fn retire_hidden_rolling_audio(&mut self) {
         let hidden = self.view != WorkbenchView::Palette
@@ -477,10 +446,9 @@ impl WorkbenchApp {
                     &self.ui_palette,
                 ))
                 .clicked()
+            && self.open_map(target)
         {
-            if self.open_map(target) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
@@ -702,5 +670,36 @@ impl WorkbenchApp {
             spreadsheet_slot,
         });
         text_preview
+    }
+}
+
+#[cfg(test)]
+mod map_handoff_tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn map_launch_preserves_the_original_name_and_pins_the_open_file() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("map.gpx");
+        std::fs::write(&path, b"original").unwrap();
+        let request = file_manager_request(MapTarget::File(path.clone())).unwrap();
+        let command = request.build_command();
+        assert_eq!(
+            command.get_program(),
+            std::env::current_exe()
+                .unwrap()
+                .with_file_name("clip-file-manager")
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args[0], "--internal-map-file-fd");
+        assert_eq!(args[2], path.as_os_str());
+        let fd = args[1].to_str().unwrap().parse().unwrap();
+        std::fs::rename(&path, scratch.path().join("old")).unwrap();
+        std::fs::write(&path, b"replacement").unwrap();
+        let mut opened = little_clip_core::process::duplicate_inherited_handle(fd).unwrap();
+        let mut contents = String::new();
+        opened.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "original");
     }
 }

@@ -650,7 +650,12 @@ fn embroidery_cards_render_embedded_thread_colors_and_follow_replacements() {
     let image = renderer.render_pixmap(&state).unwrap();
     for rgb in [[34, 118, 90], [174, 64, 94], [227, 166, 50]] {
         assert!(
-            image.data().chunks_exact(4).any(|pixel| pixel[..3] == rgb),
+            image
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[..3] == rgb),
             "missing embroidery thread color {rgb:?} on the display card"
         );
     }

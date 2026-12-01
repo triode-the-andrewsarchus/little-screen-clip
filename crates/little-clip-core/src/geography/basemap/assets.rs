@@ -372,6 +372,7 @@ impl BasemapAssets {
         if stopped() {
             return Self::default();
         }
+        // Prefer the most detailed source, including when a preview remains installed.
         let ne2_full = find_first_with_ext(assets_dir, &["tif", "tiff"])
             .and_then(|p| Ne2FullSampler::open(&p));
         if stopped() {

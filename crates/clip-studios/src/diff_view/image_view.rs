@@ -125,7 +125,7 @@ impl DiffViewerState {
             let is_current = (self.image_options.threshold - value).abs() < 0.005;
             if ui
                 .add(crate::mode_tab_button(
-                    &format!("{value:.2}"),
+                    format!("{value:.2}"),
                     is_current,
                     palette,
                 ))

@@ -304,20 +304,19 @@ impl Viewer {
 
     fn time_buttons(&mut self, ui: &mut Ui) {
         let has_time = self.current_filter().and_then(Filter::time).is_some();
-        if let Some((rows, [first, last])) = self.range.clone().zip(self.selection_time()) {
-            if ui
+        if let Some((rows, [first, last])) = self.range.clone().zip(self.selection_time())
+            && ui
                 .add_enabled(
                     self.index.is_some(),
                     Button::new("Filter to selected time").small(),
                 )
                 .clicked()
-            {
-                let bounds = [first.min(last), first.max(last)];
-                let query = self
-                    .filter_basis()
-                    .with_time(Some(TimeRestriction { bounds, rows }));
-                self.request_filter(ui.ctx(), query);
-            }
+        {
+            let bounds = [first.min(last), first.max(last)];
+            let query = self
+                .filter_basis()
+                .with_time(Some(TimeRestriction { bounds, rows }));
+            self.request_filter(ui.ctx(), query);
         }
         if has_time && ui.small_button("Remove time filter").clicked() {
             let query = self.filter_basis().with_time(None);

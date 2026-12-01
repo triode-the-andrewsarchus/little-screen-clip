@@ -84,11 +84,10 @@ fn match_named<T>(
         b.iter()
             .zip(used)
             .enumerate()
-            .filter_map(|(index, (item, used))| {
-                (!used).then(|| Selection {
-                    name: name(item).to_owned(),
-                    indices: [None, Some(index)],
-                })
+            .filter(|(_, (_, used))| !used)
+            .map(|(index, (item, _))| Selection {
+                name: name(item).to_owned(),
+                indices: [None, Some(index)],
             }),
     );
     choices.sort_by_key(|choice| choice.indices.contains(&None));

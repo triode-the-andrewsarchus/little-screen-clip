@@ -257,7 +257,9 @@ fn read_pgx(file: impl Read, bounds: Bounds, reduction: u8) -> std::io::Result<W
         ));
     }
     let samples = data
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|n| i16::from_be_bytes([n[0], n[1]]))
         .collect();
     Ok(Window {

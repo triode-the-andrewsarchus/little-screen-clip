@@ -270,22 +270,6 @@ impl AudioPreviewState {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn invalid_samples_leave_a_gap_instead_of_emitting_nonfinite_waveform_geometry() {
-        assert!(channel_peak_segment(2.0, 10.0, 5.0, [0.1, f32::NAN]).is_none());
-        assert!(channel_peak_segment(2.0, 10.0, 5.0, [f32::NEG_INFINITY, 0.2]).is_none());
-        assert!(channel_peak_segment(2.0, 10.0, 5.0, [f32::MAX, 0.2]).is_none());
-        assert_eq!(
-            channel_peak_segment(2.0, 10.0, -5.0, [-1.0, 1.0]),
-            Some([Pos2::new(2.0, 5.0), Pos2::new(2.0, 15.0)])
-        );
-    }
-}
-
 fn channel_header_rect(plots: Rect, index: usize) -> Rect {
     let row_height = plots.height() / 4.0;
     let header_height = crate::ui_ext::CONTROL_HEIGHT.min(row_height * 0.5);
@@ -371,5 +355,21 @@ impl AudioPreviewState {
         }
         self.sync_channel_monitor();
         hovered
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_samples_leave_a_gap_instead_of_emitting_nonfinite_waveform_geometry() {
+        assert!(channel_peak_segment(2.0, 10.0, 5.0, [0.1, f32::NAN]).is_none());
+        assert!(channel_peak_segment(2.0, 10.0, 5.0, [f32::NEG_INFINITY, 0.2]).is_none());
+        assert!(channel_peak_segment(2.0, 10.0, 5.0, [f32::MAX, 0.2]).is_none());
+        assert_eq!(
+            channel_peak_segment(2.0, 10.0, -5.0, [-1.0, 1.0]),
+            Some([Pos2::new(2.0, 5.0), Pos2::new(2.0, 15.0)])
+        );
     }
 }

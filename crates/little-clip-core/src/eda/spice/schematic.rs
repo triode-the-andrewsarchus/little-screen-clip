@@ -77,7 +77,11 @@ pub fn generate(
     cancel: &AtomicBool,
 ) -> Result<Sheet, String> {
     check_cancelled(cancel, "Schematic layout cancelled")?;
-    let (devices, omitted, limited) = read_scope(netlist, scope, cancel)?;
+    let ScopeCards {
+        devices,
+        omitted,
+        limited,
+    } = read_scope(netlist, scope, cancel)?;
     let mut world = Circuit::new(&devices);
     let mut options = LayoutOptions::layered_default();
     options.effort = Effort::Fast;
@@ -138,11 +142,17 @@ pub fn generate(
     })
 }
 
+struct ScopeCards {
+    devices: Vec<Device>,
+    omitted: Vec<(usize, String)>,
+    limited: bool,
+}
+
 fn read_scope(
     netlist: &SpiceNetlistDocument,
     scope: Option<usize>,
     cancel: &AtomicBool,
-) -> Result<(Vec<Device>, Vec<(usize, String)>, bool), String> {
+) -> Result<ScopeCards, String> {
     let source_prefix = netlist
         .source_excerpt
         .strip_suffix(super::super::SOURCE_TRUNCATION);
@@ -247,7 +257,11 @@ fn read_scope(
             });
         return Err(reason.into());
     }
-    Ok((devices, omitted, layout_full || source_prefix.is_some()))
+    Ok(ScopeCards {
+        devices,
+        omitted,
+        limited: layout_full || source_prefix.is_some(),
+    })
 }
 
 fn device_from_card(netlist: &SpiceNetlistDocument, line: usize, card: &str) -> Option<Device> {
@@ -1090,7 +1104,9 @@ mod tests {
         assert!(
             thumbnail
                 .premultiplied_rgba
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|pixel| pixel[2] > 90)
         );
     }

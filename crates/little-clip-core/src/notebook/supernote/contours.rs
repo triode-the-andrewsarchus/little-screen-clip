@@ -100,7 +100,7 @@ fn append_contour(svg: &mut String, mut trail: TrailBytes<'_>) -> Result<(), Str
         if points.len() < 24 {
             return Err("Invalid Supernote contour length".into());
         }
-        for (index, point) in points.chunks_exact(8).enumerate() {
+        for (index, point) in points.as_chunks::<8>().0.iter().enumerate() {
             let x = f32::from_bits(word(point, 0)?);
             let y = f32::from_bits(word(point, 4)?);
             if ![x, y]

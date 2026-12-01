@@ -648,6 +648,29 @@ fn label_panels(labels: impl Iterator<Item = (f32, f32)>, area: Rangef) -> Vec<L
     panels
 }
 
+pub(super) fn selection_label(
+    painter: &Painter,
+    rect: Rect,
+    x: f32,
+    y: f32,
+    label: &str,
+    ink: Color32,
+    fill: Color32,
+) {
+    let galley = painter.layout_no_wrap(label.to_owned(), FontId::monospace(11.0), ink);
+    let size = galley.size() + vec2(10.0, 4.0);
+    let left = (x + 4.0).min(rect.right() - size.x).max(rect.left());
+    let panel = Rect::from_min_size(pos2(left, y), size);
+    painter.rect_filled(panel, 3.0, fill);
+    painter.galley(
+        Align2::CENTER_CENTER
+            .align_size_within_rect(galley.size(), panel)
+            .min,
+        galley,
+        ink,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -726,27 +749,4 @@ mod tests {
         assert_eq!(panels[1].top + panels[1].height, 100.0);
         assert!(panels[0].top + panels[0].height < panels[1].top);
     }
-}
-
-pub(super) fn selection_label(
-    painter: &Painter,
-    rect: Rect,
-    x: f32,
-    y: f32,
-    label: &str,
-    ink: Color32,
-    fill: Color32,
-) {
-    let galley = painter.layout_no_wrap(label.to_owned(), FontId::monospace(11.0), ink);
-    let size = galley.size() + vec2(10.0, 4.0);
-    let left = (x + 4.0).min(rect.right() - size.x).max(rect.left());
-    let panel = Rect::from_min_size(pos2(left, y), size);
-    painter.rect_filled(panel, 3.0, fill);
-    painter.galley(
-        Align2::CENTER_CENTER
-            .align_size_within_rect(galley.size(), panel)
-            .min,
-        galley,
-        ink,
-    );
 }

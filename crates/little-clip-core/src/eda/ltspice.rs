@@ -962,8 +962,9 @@ mod tests {
         let img = doc.render_thumbnail([320, 200], &cancel).unwrap();
         assert!(
             img.premultiplied_rgba
-                .chunks_exact(4)
-                .any(|p| p == [158, 206, 106, 255])
+                .as_chunks::<4>()
+                .0
+                .contains(&[158, 206, 106, 255])
         );
     }
 

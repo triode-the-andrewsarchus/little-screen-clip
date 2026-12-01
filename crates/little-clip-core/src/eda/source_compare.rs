@@ -606,7 +606,9 @@ mod tests {
             raster
                 .changes
                 .premultiplied_rgba
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|color| color[3] > 0)
         );
     }

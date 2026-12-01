@@ -587,46 +587,6 @@ fn hold_space(ctx: &egui::Context) -> bool {
         })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use egui_kittest::{Harness, kittest::Queryable};
-
-    #[test]
-    fn space_shows_b_only_while_held_and_outside_text_editing() {
-        let mut harness = Harness::builder().build_ui_state(
-            |ui, (text, focus): &mut (String, bool)| {
-                let edit = ui.add(egui::TextEdit::singleline(text).hint_text("Filter"));
-                if *focus {
-                    edit.request_focus();
-                }
-                ui.label(if hold_space(ui.ctx()) { "B" } else { "Changes" });
-            },
-            (String::new(), false),
-        );
-        let space = |pressed| egui::Event::Key {
-            key: egui::Key::Space,
-            physical_key: Some(egui::Key::Space),
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        harness.event(space(true));
-        harness.step();
-        assert!(harness.query_by_label("B").is_some());
-        harness.step();
-        assert!(harness.query_by_label("B").is_some());
-        harness.event(space(false));
-        harness.step();
-        assert!(harness.query_by_label("Changes").is_some());
-        harness.state_mut().1 = true;
-        harness.step();
-        harness.event(space(true));
-        harness.step();
-        assert!(harness.query_by_label("Changes").is_some());
-    }
-}
-
 fn board_layers(ui: &mut Ui, result: &SourceComparison, hidden: &mut HiddenLayers) -> bool {
     ui.strong("Layers · A and B");
     let mut changed = false;
@@ -723,4 +683,44 @@ fn area(mm2: f64) -> String {
 
 fn background() -> Color32 {
     Color32::from_rgb(18, 22, 26)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn space_shows_b_only_while_held_and_outside_text_editing() {
+        let mut harness = Harness::builder().build_ui_state(
+            |ui, (text, focus): &mut (String, bool)| {
+                let edit = ui.add(egui::TextEdit::singleline(text).hint_text("Filter"));
+                if *focus {
+                    edit.request_focus();
+                }
+                ui.label(if hold_space(ui.ctx()) { "B" } else { "Changes" });
+            },
+            (String::new(), false),
+        );
+        let space = |pressed| egui::Event::Key {
+            key: egui::Key::Space,
+            physical_key: Some(egui::Key::Space),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        harness.event(space(true));
+        harness.step();
+        assert!(harness.query_by_label("B").is_some());
+        harness.step();
+        assert!(harness.query_by_label("B").is_some());
+        harness.event(space(false));
+        harness.step();
+        assert!(harness.query_by_label("Changes").is_some());
+        harness.state_mut().1 = true;
+        harness.step();
+        harness.event(space(true));
+        harness.step();
+        assert!(harness.query_by_label("Changes").is_some());
+    }
 }

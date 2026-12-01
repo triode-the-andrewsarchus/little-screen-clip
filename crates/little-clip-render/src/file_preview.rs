@@ -524,16 +524,8 @@ mod tests {
             panic!("Expected a map preview")
         };
         let pixels = &map.thumbnail.premultiplied_rgba;
-        assert!(
-            pixels
-                .chunks_exact(4)
-                .any(|rgba| rgba == [115, 241, 211, 255])
-        );
-        assert!(
-            pixels
-                .chunks_exact(4)
-                .any(|rgba| rgba == [255, 255, 255, 255])
-        );
+        assert!(pixels.as_chunks::<4>().0.contains(&[115, 241, 211, 255]));
+        assert!(pixels.as_chunks::<4>().0.contains(&[255, 255, 255, 255]));
     }
 
     #[test]
@@ -549,8 +541,9 @@ mod tests {
         assert!(
             map.thumbnail
                 .premultiplied_rgba
-                .chunks_exact(4)
-                .any(|rgba| rgba == [115, 241, 211, 255])
+                .as_chunks::<4>()
+                .0
+                .contains(&[115, 241, 211, 255])
         );
 
         for text in ["41.8781, -87.6298", "Chicago"] {

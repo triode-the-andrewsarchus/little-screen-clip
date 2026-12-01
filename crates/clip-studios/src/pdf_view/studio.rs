@@ -342,16 +342,16 @@ impl PdfEditorState {
                     backend: self.source,
                 },
             );
-            if let Some(layout) = layout {
-                if let Some(image) = self.document_tools.interaction.show(
+            if let Some(layout) = layout
+                && let Some(image) = self.document_tools.interaction.show(
                     ui,
                     &response,
                     page_rect,
                     &layout,
                     &self.navigation.query,
-                ) {
-                    self.copy_pdf_image(image);
-                }
+                )
+            {
+                self.copy_pdf_image(image);
             }
         } else {
             let error = page.and_then(|page| page.error.as_ref());

@@ -169,10 +169,9 @@ impl Sight {
                     .project(*a)
                     .zip(projection.project(*b))
                     .map(|(a, b)| [a, b])
+                    && projection.rect.intersects(Rect::from_two_pos(a, b))
                 {
-                    if projection.rect.intersects(Rect::from_two_pos(a, b)) {
-                        painter.line_segment([a, b], Stroke::new(1.0, color));
-                    }
+                    painter.line_segment([a, b], Stroke::new(1.0, color));
                 }
             }
         }

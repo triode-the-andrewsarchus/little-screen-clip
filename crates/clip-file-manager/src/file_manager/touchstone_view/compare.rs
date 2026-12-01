@@ -349,13 +349,12 @@ impl Viewer {
         let has_antenna = self.has_antenna();
         let db_label = self.decibel_label(has_antenna);
         ui.horizontal_wrapped(|ui| {
-            if self.selected.parameter == Parameter::S {
-                if ui
+            if self.selected.parameter == Parameter::S
+                && ui
                     .add(Button::new(db_label).selected(self.projection == Projection::Decibels))
                     .clicked()
-                {
-                    self.projection = Projection::Decibels;
-                }
+            {
+                self.projection = Projection::Decibels;
             }
             for projection in [Projection::Magnitude, Projection::Phase] {
                 if ui
