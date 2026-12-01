@@ -120,8 +120,10 @@ fn load_reference(
     if packaged && attached {
         return archives::member(input, name, 128 * 1024 * 1024, cancel).map(|bytes| (bytes, None));
     }
-    let relative = companion(source, name, attached)?;
-    let directory = DocumentResources::new(source).map_err(|error| error.to_string())?;
+    let relative = companion(source, name, attached)
+        .map_err(|error| format!("Xournal background unavailable: {error}"))?;
+    let directory = DocumentResources::new(source)
+        .map_err(|error| format!("Xournal background unavailable: {error}"))?;
     let mut file = directory
         .open(&relative)
         .map_err(|error| format!("Xournal background unavailable: {error}"))?;
