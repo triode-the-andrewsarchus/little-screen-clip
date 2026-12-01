@@ -57,7 +57,7 @@ impl WorkbenchApp {
             )));
         }
         if let Some(path) = initial_pdf {
-            startup_viewers.push_back(ViewerSession::Pdf(PdfEditorState::new(path)));
+            startup_viewers.push_back(ViewerSession::Pdf(PdfEditorState::new(path).into()));
         }
         if let Some(path) = initial_scene {
             startup_viewers.push_back(scene_file_viewer(path, &config));

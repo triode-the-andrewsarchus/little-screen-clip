@@ -452,7 +452,7 @@ fn midi_escape_after_region_clear_returns_to_source_view_and_preserves_slots() {
 
 #[test]
 fn startup_pdf_queue_precedes_background_midi_entry() {
-    let queued_pdf = ViewerSession::Pdf(PdfEditorState::new(PathBuf::from("queued.pdf")));
+    let queued_pdf = ViewerSession::Pdf(PdfEditorState::new(PathBuf::from("queued.pdf")).into());
     let mut app = test_workbench_app(None, VecDeque::from([queued_pdf]));
     app.startup_file_loads
         .push_back(StartupFileLoad::Midi(PathBuf::from("dense.mid")));
@@ -473,7 +473,7 @@ fn startup_pdf_queue_precedes_background_midi_entry() {
 fn closing_dirty_pdf_requests_workbench_mirror_redraw() {
     let mut pdf = PdfEditorState::new(PathBuf::from("edited.pdf"));
     pdf.dirty = true;
-    let mut app = test_workbench_app(Some(ViewerSession::Pdf(pdf)), VecDeque::new());
+    let mut app = test_workbench_app(Some(ViewerSession::Pdf(pdf.into())), VecDeque::new());
     let ctx = egui::Context::default();
     let escape = egui::Event::Key {
         key: egui::Key::Escape,

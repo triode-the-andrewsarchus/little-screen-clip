@@ -253,13 +253,13 @@ enum SpreadsheetLoadSource {
 }
 
 enum ViewerSession {
-    Diff(DiffViewerState),
+    Diff(Box<DiffViewerState>),
     BinaryDiff(BinaryDiffViewState),
     Audio(Box<AudioPreviewState>),
     Image(Box<ImagePreviewState>),
     ImageLoading(ImageLoadJob),
     Spreadsheet(SpreadsheetViewerState),
-    Pdf(PdfEditorState),
+    Pdf(Box<PdfEditorState>),
     Midi(MidiViewerState),
     Model3d(Model3dViewerState),
     Splat(Box<splat_view::SplatViewerState>),
@@ -317,7 +317,7 @@ fn gallery_request_to_viewer_session(
             ))
         }
         component_gallery::GalleryOpenRequest::Pdf(path, raster) => {
-            ViewerSession::Pdf(PdfEditorState::from_shared_page_raster(path, raster))
+            ViewerSession::Pdf(PdfEditorState::from_shared_page_raster(path, raster).into())
         }
     }
 }

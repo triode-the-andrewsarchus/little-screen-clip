@@ -412,12 +412,13 @@ impl WorkbenchApp {
                 PdfEditorState::new_notebook_checked(
                     fp.to_path_buf(),
                     crate::file_source::ReadCheck::default(),
-                ),
+                )
+                .into(),
             )));
         } else if little_clip_core::pdf::is_pdf_path(fp) {
-            self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(
-                fp.to_path_buf(),
-            ))));
+            self.replace_viewer(Some(ViewerSession::Pdf(
+                PdfEditorState::new(fp.to_path_buf()).into(),
+            )));
         } else if little_clip_core::document::is_office_document(fp) {
             self.start_office_document_load(fp.to_path_buf());
         } else if is_spreadsheet_file(fp) {
@@ -564,7 +565,7 @@ impl WorkbenchApp {
         let path = bounded_item_file_path(item);
         if is_pdf_clip_item(item, path.as_deref()) {
             if let Some(path) = path {
-                self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(path))));
+                self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(path).into())));
             } else {
                 self.status_msg = Some("PDF preview requires a local file path".to_owned());
             }

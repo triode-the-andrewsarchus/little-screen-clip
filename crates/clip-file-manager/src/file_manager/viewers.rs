@@ -76,14 +76,14 @@ enum ViewerSession {
     Comparison(Box<DiffViewerState>),
     EngineeringComparison(Box<super::engineering_compare::Viewer>),
     Archive(super::container_preview::archive::Viewer),
-    System(super::system::Inspector),
+    System(Box<super::system::Inspector>),
     Font(super::font_strip::viewer::Viewer),
     Notebook(super::notebook::viewer::Viewer),
     Book(super::ebook::Viewer),
     Mail(super::mail::Viewer),
     Calendar(super::calendar::Viewer),
     Database(super::database::Viewer),
-    Geography(super::geography::Viewer),
+    Geography(Box<super::geography::Viewer>),
     Minecraft(Box<super::minecraft::Viewer>),
     Toolpath(super::gcode::Viewer),
     Embroidery(Box<super::embroidery::Viewer>),
@@ -91,13 +91,13 @@ enum ViewerSession {
     VcvPatch(Box<super::vcv_strip::Viewer>),
     Multisample(super::multisample::Viewer),
     Image(Box<ImagePreviewState>),
-    Text(super::text_editor::TextSession),
+    Text(Box<super::text_editor::TextSession>),
     Audio(Box<AudioPreviewState>),
     Pdf(PdfEditorState),
     Sheet(SpreadsheetViewerState),
     Midi(MidiViewerState),
     Model(Model3dViewerState),
-    Scene(SplatViewerState),
+    Scene(Box<SplatViewerState>),
     Signals(Box<super::signal_view::Viewer>),
     Touchstone(Box<super::touchstone_view::Viewer>),
     RfComparison(Box<super::touchstone_view::compare::Viewer>),
@@ -250,7 +250,7 @@ impl Viewers {
 
     pub fn open_location(&mut self, location: &little_clip_core::geography::places::Location) {
         match super::geography::Viewer::from_location(location) {
-            Ok(viewer) => self.session = Some(ViewerSession::Geography(viewer)),
+            Ok(viewer) => self.session = Some(ViewerSession::Geography(Box::new(viewer))),
             Err(error) => self.error = Some(error),
         }
     }
@@ -1341,7 +1341,7 @@ fn session(
         Loaded::Eda(viewer) => ViewerSession::Eda(viewer),
         Loaded::Toolpath(viewer) => ViewerSession::Toolpath(viewer),
         Loaded::VcvPatch(viewer) => ViewerSession::VcvPatch(viewer),
-        Loaded::Geography(viewer) => ViewerSession::Geography(*viewer),
+        Loaded::Geography(viewer) => ViewerSession::Geography(viewer),
         Loaded::Minecraft(mut viewer) => {
             viewer.set_check(check);
             ViewerSession::Minecraft(viewer)
@@ -1350,7 +1350,9 @@ fn session(
         Loaded::Calendar(viewer) => ViewerSession::Calendar(viewer),
         Loaded::Mail(viewer) => ViewerSession::Mail(viewer),
         Loaded::Font(viewer) => ViewerSession::Font(viewer),
-        Loaded::System(document) => ViewerSession::System(super::system::Inspector::new(*document)),
+        Loaded::System(document) => {
+            ViewerSession::System(super::system::Inspector::new(*document).into())
+        }
         Loaded::Image(data, source) => ViewerSession::Image(Box::new(
             ImagePreviewState::from_decoded(
                 data,
@@ -1368,7 +1370,7 @@ fn session(
             check,
         )),
         Loaded::VideoAudio(prepared) => ViewerSession::Audio(Box::new(prepared.studio(config))),
-        Loaded::Text(state) => ViewerSession::Text(*state),
+        Loaded::Text(state) => ViewerSession::Text(state),
         Loaded::Sheet(data) => ViewerSession::Sheet(SpreadsheetViewerState::new(data, Some(path))),
         Loaded::Midi(data) => ViewerSession::Midi(MidiViewerState::from_parsed_file(path, data)),
         Loaded::OfficePdf {
@@ -1401,7 +1403,9 @@ fn session(
             ViewerSession::Pdf(PdfEditorState::new_checked(path, check).with_protected_outputs())
         }
         _ if little_clip_scene::is_splat_file(&path) => ViewerSession::Scene(
-            SplatViewerState::from_file_checked(path, check).with_config(config.model3d.clone()),
+            SplatViewerState::from_file_checked(path, check)
+                .with_config(config.model3d.clone())
+                .into(),
         ),
         _ => ViewerSession::Model(
             Model3dViewerState::from_file_checked(path, check).with_config(config.model3d.clone()),

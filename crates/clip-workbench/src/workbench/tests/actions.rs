@@ -6,7 +6,7 @@ fn idle_pdf_escape_returns_to_source_route_and_preserves_slots() {
     let path = temp_dir.path().join("missing-idle.pdf");
     assert!(!path.exists());
     let pdf = PdfEditorState::new(path.clone());
-    let mut app = test_workbench_app(Some(ViewerSession::Pdf(pdf)), VecDeque::new());
+    let mut app = test_workbench_app(Some(ViewerSession::Pdf(pdf.into())), VecDeque::new());
     app.view = WorkbenchView::Palette;
     app.selected_slots = vec![SlotId::RightHand, SlotId::LeftPrior1];
     let original_slots = app.selected_slots.clone();

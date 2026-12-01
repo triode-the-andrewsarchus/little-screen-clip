@@ -241,7 +241,7 @@ impl eframe::App for WorkbenchApp {
                                 &self.ui_palette,
                             );
                             if ui.add(pdf_btn).on_hover_text("Open PDF Page Editor (Delete / Rotate pages)").clicked() {
-                                self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(pdf_path))));
+                                self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(pdf_path).into())));
                             }
                         }
 

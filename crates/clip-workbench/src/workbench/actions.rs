@@ -148,11 +148,9 @@ impl WorkbenchApp {
                             .to_string(),
                     );
                 } else {
-                    self.replace_viewer(Some(ViewerSession::Diff(DiffViewerState::new(
-                        lhs,
-                        rhs,
-                        DiffDisplayMode::SideBySide,
-                    ))));
+                    self.replace_viewer(Some(ViewerSession::Diff(
+                        DiffViewerState::new(lhs, rhs, DiffDisplayMode::SideBySide).into(),
+                    )));
                 }
             }
             (Some(_), None) => {

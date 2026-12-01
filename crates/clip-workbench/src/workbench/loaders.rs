@@ -295,7 +295,7 @@ impl WorkbenchApp {
                     .with_title(title)
                     .with_office_workspace(workspace)
                     .with_protected_outputs();
-                self.replace_viewer(Some(ViewerSession::Pdf(state)));
+                self.replace_viewer(Some(ViewerSession::Pdf(state.into())));
                 ctx.request_repaint();
             }
             Ok(Ok(OfficeLoadResult::Markdown {
