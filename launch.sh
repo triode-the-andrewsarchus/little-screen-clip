@@ -277,7 +277,8 @@ function start_daemon() {
     local waited=0
     local ready=false
     while [ $waited -lt 15 ] && kill -0 "$daemon_pid" 2>/dev/null; do
-        if [ -S "$SOCKET_PATH" ] && timeout 0.2s "$CLIPCTL_BIN" is-locked >/dev/null 2>&1; then
+        if [ -S "$SOCKET_PATH" ] &&
+            LITTLE_CLIP_EXPECT_DAEMON_PID="$daemon_pid" timeout 0.2s "$CLIPCTL_BIN" is-locked >/dev/null 2>&1; then
             ready=true
             break
         fi

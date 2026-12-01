@@ -195,6 +195,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     run_cli()
 }
 
+fn check_daemon_pid(stream: &UnixStream, expected: i32) -> std::io::Result<()> {
+    let peer = stream.peer_cred()?;
+    if peer.pid() != Some(expected) {
+        return Err(std::io::Error::other(format!(
+            "Daemon socket is not owned by the expected process (PID {expected})"
+        )));
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
@@ -221,6 +231,9 @@ async fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    if let Ok(expected) = std::env::var("LITTLE_CLIP_EXPECT_DAEMON_PID") {
+        check_daemon_pid(&stream, expected.parse()?)?;
+    }
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
 
@@ -499,6 +512,14 @@ use little_clip_core::ipc::socket_path as get_socket_path;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn startup_probe_requires_the_socket_peer_to_match_the_daemon_pid() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let daemon_pid = i32::try_from(std::process::id()).unwrap();
+        assert!(check_daemon_pid(&client, daemon_pid).is_ok());
+        assert!(check_daemon_pid(&client, daemon_pid + 1).is_err());
+    }
 
     #[test]
     fn op_accepts_ordered_slots_and_rejects_ambiguous_operands() {
