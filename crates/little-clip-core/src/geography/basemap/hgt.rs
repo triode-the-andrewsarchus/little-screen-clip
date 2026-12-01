@@ -1,6 +1,6 @@
 //! Lossless, bounded terrain storage. New tiles use checksummed Zstandard frames;
 //! ordinary HGT files remain readable throughout an interrupted migration.
-use super::{hgt_samples, storage::AssetDirectory};
+use super::storage::AssetDirectory;
 use std::{
     ffi::OsStr,
     io::{self, Read, Write},
@@ -10,6 +10,11 @@ use std::{
 
 pub const MAX_BYTES: usize = 3601 * 3601 * 2;
 pub const MAX_STORED_BYTES: usize = MAX_BYTES + 65_536;
+
+pub(super) fn hgt_samples(bytes: usize) -> Option<usize> {
+    let samples = ((bytes / 2) as f64).sqrt() as usize;
+    ((2..=3601).contains(&samples) && samples * samples * 2 == bytes).then_some(samples)
+}
 
 pub fn compressed_name(name: &OsStr) -> std::ffi::OsString {
     let mut name = name.to_owned();

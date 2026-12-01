@@ -1,5 +1,5 @@
 //! One-time, bounded conversion of the Copernicus NetCDF categorical layer.
-use super::{LandCoverClass, storage::AssetDirectory, tiff_limits};
+use super::{LandCoverClass, rasters::tiff_limits, storage::AssetDirectory};
 use crate::{CommandRequest, file_source::FileSource};
 use std::{
     ffi::OsStr,
@@ -157,7 +157,7 @@ mod tests {
             &AtomicBool::new(false),
         )
         .unwrap();
-        let grid = super::super::load_land_cover(root.path()).unwrap();
+        let grid = super::super::rasters::load_land_cover(root.path()).unwrap();
         assert_eq!(grid.sample(45.0, -90.0), LandCoverClass::Forest);
         assert_eq!(grid.sample(45.0, 90.0), LandCoverClass::GrassCrops);
         assert_eq!(grid.sample(-45.0, -90.0), LandCoverClass::SnowIce);

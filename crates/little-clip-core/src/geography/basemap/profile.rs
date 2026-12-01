@@ -3,7 +3,11 @@ use super::*;
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    path::Path,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
