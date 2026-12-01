@@ -613,15 +613,17 @@ impl Viewer {
             rect,
             self.assets.as_ref(),
             self.downloader.transport.source.as_ref(),
-            self.labels,
-            self.camera,
-            self.style,
-            self.show_contours,
-            geometry::Layers {
-                countries: self.show_country_borders,
-                states: self.show_state_borders,
-                rivers: self.show_rivers,
-                roads: self.show_roads,
+            super::tiles::FrameOptions {
+                labels: self.labels,
+                camera: self.camera,
+                style: self.style,
+                contours: self.show_contours,
+                layers: geometry::Layers {
+                    countries: self.show_country_borders,
+                    states: self.show_state_borders,
+                    rivers: self.show_rivers,
+                    roads: self.show_roads,
+                },
             },
         );
         map_camera::follow_ground(&mut self.camera, &self.tiles, size);
@@ -717,7 +719,6 @@ impl Viewer {
         let moon = self.moon_camera.is_some();
         let camera = self.moon_camera.as_ref().unwrap_or(&self.camera);
         paint_scale_and_contour_overlay(
-            ui,
             &painter,
             rect,
             camera,
@@ -824,7 +825,6 @@ impl Viewer {
             let offset = (copy as f64 * period) as f32;
             if let Some(assets) = cities {
                 paint_cities(
-                    ui,
                     &painter,
                     rect,
                     camera,

@@ -10,7 +10,6 @@ use little_clip_core::geography::{
 use std::sync::Arc;
 
 pub(super) fn paint_cities(
-    ui: &egui::Ui,
     painter: &egui::Painter,
     rect: egui::Rect,
     camera: &GlobeCamera,
@@ -64,13 +63,11 @@ pub(super) fn paint_cities(
         } else {
             12.0
         };
-        let galley = ui.fonts_mut(|f| {
-            f.layout_no_wrap(
-                city.name.clone(),
-                egui::FontId::proportional(font_size),
-                egui::Color32::from_rgb(248, 250, 252),
-            )
-        });
+        let galley = painter.layout_no_wrap(
+            city.name.clone(),
+            egui::FontId::proportional(font_size),
+            egui::Color32::from_rgb(248, 250, 252),
+        );
         let label_pos = pos + egui::vec2(6.0, -galley.size().y * 0.5);
         let pill_rect =
             egui::Rect::from_min_size(label_pos, galley.size()).expand2(egui::vec2(4.0, 1.5));
@@ -94,7 +91,6 @@ pub(super) fn paint_cities(
 }
 
 pub(super) fn paint_scale_and_contour_overlay(
-    ui: &egui::Ui,
     painter: &egui::Painter,
     rect: egui::Rect,
     camera: &GlobeCamera,
@@ -129,7 +125,11 @@ pub(super) fn paint_scale_and_contour_overlay(
             units.elevation_range(local_elev_range[0] as f64, local_elev_range[1] as f64)
         ));
     }
-    let galley = map_badge_text(ui, text);
+    let galley = painter.layout_no_wrap(
+        text,
+        egui::FontId::proportional(11.5),
+        egui::Color32::from_rgb(244, 246, 250),
+    );
     let box_w = (bar_w + galley.size().x + 26.0).min(rect.width() - 20.0);
     let box_rect = egui::Rect::from_min_size(
         egui::pos2(rect.left() + 10.0, rect.bottom() - 32.0),
@@ -163,16 +163,6 @@ pub(super) fn paint_scale_and_contour_overlay(
         galley,
         egui::Color32::from_rgb(244, 246, 250),
     );
-}
-
-fn map_badge_text(ui: &egui::Ui, text: String) -> Arc<egui::Galley> {
-    ui.fonts_mut(|fonts| {
-        fonts.layout_no_wrap(
-            text,
-            egui::FontId::proportional(11.5),
-            egui::Color32::from_rgb(244, 246, 250),
-        )
-    })
 }
 
 pub(super) fn paint_oilslick_legend(ui: &mut egui::Ui, colors: WorkbenchColors, units: Units) {

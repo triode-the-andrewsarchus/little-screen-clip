@@ -121,7 +121,6 @@ impl Strips {
         );
         if gpu::paint(ui, rect, frame).is_ok() && show_city_labels {
             paint_cities(
-                ui,
                 &ui.painter_at(rect),
                 rect,
                 &camera,

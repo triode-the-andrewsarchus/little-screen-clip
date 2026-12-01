@@ -206,18 +206,19 @@ impl World {
                     .map(|item| item.body.id),
             );
         }
-        let pose = frame.pose;
-        let clock = frame.clock;
+        let view = NearbyView {
+            pose: frame.pose,
+            canvas: rect,
+            viewport: rect,
+            clock: frame.clock,
+            directional_light: frame.directional_light,
+        };
         gpu::paint_space(ui, rect, lights.clone())?;
         for planet in &distant {
             planet.paint(
                 ui,
-                pose,
-                rect,
-                rect,
+                &view,
                 sunlight(planet.body, day).0,
-                clock,
-                frame.directional_light,
                 cache.preview(planet.body.id).as_ref(),
             )?;
         }
@@ -243,20 +244,20 @@ fn paint_local_bodies(
     neighbors: &[Nearby],
     cache: &assets::MapCache,
 ) -> Result<(), String> {
-    let pose = frame.pose;
-    let clock = frame.clock;
+    let view = NearbyView {
+        pose: frame.pose,
+        canvas,
+        viewport,
+        clock: frame.clock,
+        directional_light: frame.directional_light,
+    };
     let sun = frame.sun;
-    let directional_light = frame.directional_light;
     let paint_side = |behind| {
         for moon in neighbors.iter().filter(|moon| moon.behind == behind) {
             moon.paint(
                 ui,
-                pose,
-                canvas,
-                viewport,
+                &view,
                 sun,
-                clock,
-                directional_light,
                 cache
                     .map(moon.body.id, primary.parent != Some(moon.body.id))
                     .or_else(|| cache.preview(moon.body.id))
@@ -362,18 +363,29 @@ struct Nearby {
     occluded: bool,
 }
 
+struct NearbyView {
+    pose: Perspective,
+    canvas: Rect,
+    viewport: Rect,
+    clock: [f32; 2],
+    directional_light: f32,
+}
+
 impl Nearby {
     fn paint(
         &self,
         ui: &egui::Ui,
-        pose: Perspective,
-        canvas: Rect,
-        viewport: Rect,
+        view: &NearbyView,
         sun: [f32; 3],
-        clock: [f32; 2],
-        directional_light: f32,
         texture: Option<&sky::Texture>,
     ) -> Result<(), String> {
+        let NearbyView {
+            pose,
+            canvas,
+            viewport,
+            clock,
+            directional_light,
+        } = *view;
         if self.display_radius / self.depth * pose.focal < 2.0 && bands(self.body.id).is_empty() {
             ui.painter_at(canvas.intersect(viewport)).circle_filled(
                 self.point,
