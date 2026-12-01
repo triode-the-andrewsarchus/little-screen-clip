@@ -104,6 +104,19 @@ The remaining direct Rust constructors under `crates/` are the shared `CommandRe
   - Largest god-files: `little-clip-core/src/geography/basemap.rs` (3,975 LOC), `clip-file-manager/src/file_manager/constellation/generated_model.rs` (3,012 LOC), `clip-file-manager/src/file_manager/geography.rs` (2,919 LOC), `little-clip-core/src/vcv/layout.rs` (2,742 LOC), `little-clipd/src/main.rs` (2,559 LOC), `clip-file-manager/src/file_manager/ui.rs` (2,489 LOC), `viewers.rs` (2,440 LOC), `eda/mod.rs` (2,366 LOC), `little-clip-core/src/eda/spice.rs` (2,329 LOC).
 - **Fix direction**: Break up UI render monoliths (`render_waveform_canvas`, `render_ui`) and dispatch tables (`syntax.rs`) as covered in crate-specific sections.
 
+**Verification on Antigravity-Review**
+
+The named render and dispatch hotspots were addressed in `2285de38`, `894875e8`, and `acb2a454`. Lizard 1.24 measured the following changes against the upstream review commit `f6e3c219`.
+
+| Entry point | Before | After |
+| --- | ---: | ---: |
+| `render_waveform_canvas` cyclomatic complexity | 195 | 8 |
+| Image Studio `render_ui` cyclomatic complexity | 133 | 11 |
+| `validate_cli` cyclomatic complexity | 195 | 6 |
+| `map_extension_to_language` non-comment lines | 149 | 10 |
+
+The waveform now uses separate gesture and paint layers. Image Studio separates shortcuts, texture updates, and workspace rendering. CLI checks are grouped by action, and the language mapping uses the shared descriptor table. The basemap and geography entry files are now 34 and 25 lines after their respective module splits. The broader size inventory still includes the generated classifier and several large application modules.
+
 ### S0-3 (`P2` / `perf` & `safety` surface) — Automated Scan Volume Signals
 - **`unsafe` blocks/fns/impls (non-test)**: 200 occurrences across `crates/` (heavily concentrated in `clip-file-manager/src/file_manager/geography/gpu.rs`, `embroidery/gpu.rs`, `gl_mesh.rs`, `app.rs`, and `little-clip-scene`). Audited per section.
 - **`std::fs::{read,read_to_string,write}` (non-test)**: 299 occurrences across `crates/`. Must distinguish safe cache/config/bundled-asset access from user-supplied content paths requiring `FileSource` / `kernel_interface::open_content`.
