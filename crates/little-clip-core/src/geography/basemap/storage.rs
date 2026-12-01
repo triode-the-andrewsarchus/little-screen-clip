@@ -118,6 +118,21 @@ pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> 
     Ok(())
 }
 
+pub(super) fn find_first_with_ext(dir: &Path, exts: &[&str]) -> Option<PathBuf> {
+    let directory = AssetDirectory::open(dir).ok()?;
+    let entries = fs::read_dir(directory.path()).ok()?;
+    for entry in entries.flatten() {
+        let p = dir.join(entry.file_name());
+        if p.is_file()
+            && let Some(ext) = p.extension().and_then(|e| e.to_str())
+            && exts.iter().any(|want| ext.eq_ignore_ascii_case(want))
+        {
+            return Some(p);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

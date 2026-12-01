@@ -37,6 +37,11 @@ pub(super) fn pack(aspects: &[f32], width: usize) -> Layout {
     pack_chunk(aspects, width, true)
 }
 pub(super) fn pack_chunk(aspects: &[f32], width: usize, final_chunk: bool) -> Layout {
+    if !(2..u128::BITS as usize).contains(&width) {
+        // Keep the configured column count and complete-row chunk alignment
+        // when the occupancy mask cannot represent the viewport.
+        return square_placeholder(aspects.len(), width);
+    }
     pack_with_lookahead(aspects, width, LOOKAHEAD, final_chunk)
 }
 fn pack_with_lookahead(
@@ -344,6 +349,24 @@ pub(super) fn square_placeholder(count: usize, width: usize) -> Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_viewports_keep_full_rows_without_shifting_past_the_mask() {
+        for width in [128, 130, 256] {
+            let count = width / 2;
+            let full = pack_chunk(&vec![1.5; count], width, false);
+            assert_eq!(full.height, 2);
+            assert_eq!(full.tiles.len(), count);
+            for (index, tile) in full.tiles.iter().enumerate() {
+                assert_eq!((tile.item, tile.x, tile.y), (index, index * 2, 0));
+                assert_eq!((tile.width, tile.height), (2, 2));
+            }
+            let final_row = pack_chunk(&vec![1.5; count + 1], width, true);
+            assert_eq!(final_row.height, 4);
+            assert_eq!((final_row.tiles[count].x, final_row.tiles[count].y), (0, 2));
+        }
+    }
+
     #[test]
     fn lookahead_finds_a_cleaner_ending_than_single_row_greedy() {
         let score = |layout: &Layout, aspects: &[f32]| {

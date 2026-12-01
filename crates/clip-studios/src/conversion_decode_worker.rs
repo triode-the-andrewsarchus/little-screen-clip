@@ -1,16 +1,14 @@
 //! Isolates opaque conversion-output decoding so a stale preview can stop it.
 
-use crate::image_preview::{
-    ImageToolProcessControl, clear_image_tool_pid_if_owned, spawn_image_tool_child,
-    terminate_image_tool_process,
-};
+use crate::image_preview::ImageToolProcessControl;
 use image::RgbaImage;
+use little_clip_core::process::CommandError;
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+const DECODE_TIMEOUT: Duration = Duration::from_secs(30);
 const COPY_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Runs only in the hidden helper process. Status 0 is the existing decode-failure fallback.
@@ -69,17 +67,13 @@ pub fn run_png_optimizer(input: &Path, output: &Path) -> Result<(), String> {
     } else {
         &encoded
     };
-    let parent = output.parent().unwrap_or(Path::new("."));
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let directory = little_clip_core::kernel_interface::pin_content_directory(parent)
         .map_err(|error| error.to_string())?;
     little_clip_core::file_source::create_file_in(output, result, &directory).map(drop)
-}
-
-fn kill_and_reap(child: &mut std::process::Child, control: &ImageToolProcessControl) {
-    let pid = child.id();
-    terminate_image_tool_process(pid);
-    let _ = child.wait();
-    clear_image_tool_pid_if_owned(&control.child_pid, pid);
 }
 
 /// A canceled decode never returns pixels, including if the child exits concurrently.
@@ -89,81 +83,103 @@ pub(crate) fn decode_in_child(
     program: &Path,
     control: &ImageToolProcessControl,
 ) -> Result<Option<RgbaImage>, String> {
-    let cancelled = || control.cancel.load(Ordering::Acquire);
-    if cancelled() {
-        return Err("cancelled".into());
-    }
+    decode_with_timeout(
+        encoded,
+        expected_pixel_bytes,
+        program,
+        control,
+        DECODE_TIMEOUT,
+    )
+}
+
+fn decode_with_timeout(
+    encoded: &[u8],
+    expected_pixel_bytes: usize,
+    program: &Path,
+    control: &ImageToolProcessControl,
+    timeout: Duration,
+) -> Result<Option<RgbaImage>, String> {
+    check_decode_cancelled(&control.cancel)?;
     let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
     let input = directory.path().join("input.image");
     let output = directory.path().join("output.rgba");
-    let mut input_file = std::fs::File::create(&input).map_err(|error| error.to_string())?;
-    for chunk in encoded.chunks(COPY_CHUNK_BYTES) {
-        if cancelled() {
-            return Err("cancelled".into());
-        }
-        input_file
-            .write_all(chunk)
-            .map_err(|error| error.to_string())?;
-    }
-    drop(input_file);
-    if cancelled() {
-        return Err("cancelled".into());
-    }
+    write_decode_input(&input, encoded, &control.cancel)?;
 
-    let mut command = Command::new(program);
-    command
-        .arg("--internal-conversion-decode-worker")
-        .arg(&input)
-        .arg(&output)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut child = spawn_image_tool_child(command, control)?;
-    let pid = child.id();
-    loop {
-        if cancelled() {
-            kill_and_reap(&mut child, control);
-            return Err("cancelled".into());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                clear_image_tool_pid_if_owned(&control.child_pid, pid);
-                if !status.success() {
-                    return Err(format!("conversion output decoder exited with {status}"));
-                }
-                break;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-            Err(error) => {
-                kill_and_reap(&mut child, control);
-                return Err(error.to_string());
-            }
-        }
-    }
-    if cancelled() {
-        return Err("cancelled".into());
-    }
-    let size = std::fs::metadata(&output)
-        .map_err(|error| error.to_string())?
-        .len();
     let max_size = (expected_pixel_bytes as u64).saturating_add(9);
+    let status = crate::worker_cli::image_worker_request(
+        program,
+        "--internal-conversion-decode-worker",
+        &input,
+        &output,
+        timeout,
+        max_size,
+    )
+    .map_err(|error| error.to_string())?
+    .run_cancellable(&control.cancel)
+    .map_err(|error| match error {
+        CommandError::Cancelled => "cancelled".into(),
+        CommandError::TimedOut { .. } => "conversion output decoder timed out".into(),
+        error => error.to_string(),
+    })?
+    .status;
+    check_decode_cancelled(&control.cancel)?;
+    if !status.success() {
+        return Err(format!("conversion output decoder exited with {status}"));
+    }
+    let result = read_decode_output(&output, max_size, &control.cancel);
+    check_decode_cancelled(&control.cancel)?;
+    result
+}
+
+fn check_decode_cancelled(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
+        Err("cancelled".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn write_decode_input(path: &Path, encoded: &[u8], cancel: &AtomicBool) -> Result<(), String> {
+    let mut file = std::fs::File::create(path).map_err(|error| error.to_string())?;
+    for chunk in encoded.chunks(COPY_CHUNK_BYTES) {
+        check_decode_cancelled(cancel)?;
+        file.write_all(chunk).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn read_decode_output(
+    path: &Path,
+    max_size: u64,
+    cancel: &AtomicBool,
+) -> Result<Option<RgbaImage>, String> {
+    let mut file = little_clip_core::kernel_interface::open_content(path, false)
+        .map_err(|error| error.to_string())?;
+    let size = file.metadata().map_err(|error| error.to_string())?.len();
     if size > max_size {
         return Err("conversion output decode exceeded image size".into());
     }
-    let mut file = std::fs::File::open(&output).map_err(|error| error.to_string())?;
     let mut status = [0_u8; 1];
     file.read_exact(&mut status)
         .map_err(|error| error.to_string())?;
     if status[0] == 0 && size == 1 {
-        return if cancelled() {
-            Err("cancelled".into())
-        } else {
-            Ok(None)
-        };
+        return Ok(None);
     }
     if status[0] != 1 || size < 9 {
         return Err("invalid conversion output decode status".into());
     }
+    let (width, height, pixel_bytes) = read_decode_dimensions(&mut file, size - 9)?;
+    let mut pixels = vec![0_u8; pixel_bytes];
+    for chunk in pixels.chunks_mut(COPY_CHUNK_BYTES) {
+        check_decode_cancelled(cancel)?;
+        file.read_exact(chunk).map_err(|error| error.to_string())?;
+    }
+    RgbaImage::from_raw(width, height, pixels)
+        .map(Some)
+        .ok_or_else(|| "invalid conversion output pixels".into())
+}
+
+fn read_decode_dimensions(file: &mut impl Read, size: u64) -> Result<(u32, u32, usize), String> {
     let mut dimensions = [0_u8; 8];
     file.read_exact(&mut dimensions)
         .map_err(|error| error.to_string())?;
@@ -173,22 +189,10 @@ pub(crate) fn decode_in_child(
         .checked_mul(height as usize)
         .and_then(|count| count.checked_mul(4))
         .ok_or("conversion output dimensions overflow")?;
-    if size != (pixel_bytes as u64).saturating_add(9) {
+    if size != pixel_bytes as u64 {
         return Err("invalid conversion output dimensions".into());
     }
-    let mut pixels = vec![0_u8; pixel_bytes];
-    for chunk in pixels.chunks_mut(COPY_CHUNK_BYTES) {
-        if cancelled() {
-            return Err("cancelled".into());
-        }
-        file.read_exact(chunk).map_err(|error| error.to_string())?;
-    }
-    if cancelled() {
-        return Err("cancelled".into());
-    }
-    RgbaImage::from_raw(width, height, pixels)
-        .map(Some)
-        .ok_or_else(|| "invalid conversion output pixels".into())
+    Ok((width, height, pixel_bytes))
 }
 
 #[cfg(all(test, unix))]
@@ -280,6 +284,38 @@ mod tests {
 
         assert_eq!(actual.dimensions(), (1, 1));
         assert_eq!(actual.as_raw(), &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn stalled_decode_times_out_and_reaps_the_helper() {
+        let directory = tempfile::tempdir().unwrap();
+        let script = directory.path().join("decode.sh");
+        let pid_file = directory.path().join("pid");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s' \"$$\" > {:?}\nexec sleep 30\n",
+                pid_file
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let error = decode_with_timeout(
+            b"encoded",
+            64,
+            &script,
+            &ImageToolProcessControl::new(),
+            Duration::from_millis(300),
+        )
+        .unwrap_err();
+        assert_eq!(error, "conversion output decoder timed out");
+        let pid: i32 = std::fs::read_to_string(pid_file).unwrap().parse().unwrap();
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
     }
 
     #[test]

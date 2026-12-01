@@ -68,16 +68,18 @@ impl PreviewContext {
         cancel: &AtomicBool,
         read: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
-        let guard = if self.active() {
-            Some(
-                self.guards
-                    .get(path)
-                    .ok_or("Preview is outside the published search results")?,
-            )
+        self.read_check(path)?.read(cancel, read)
+    }
+
+    pub fn read_check(&self, path: &Path) -> Result<crate::file_source::ReadCheck, String> {
+        if self.active() {
+            self.guards
+                .get(path)
+                .map(SourceGuard::read_check)
+                .ok_or_else(|| "Preview is outside the published search results".into())
         } else {
-            None
-        };
-        SourceGuard::read_checked(guard, cancel, read)
+            Ok(Default::default())
+        }
     }
 }
 
@@ -214,6 +216,7 @@ impl FileManager {
         self.video_previews.set_context(context);
         self.gallery_layout.set_context(context);
         self.gallery_hover.set_context(context);
+        self.similarity_canvas.set_context(context);
     }
     pub(in crate::file_manager) fn take_available_open_file(&mut self) -> Option<PathBuf> {
         let path = self.open_file.take()?;

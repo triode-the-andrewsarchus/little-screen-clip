@@ -1,5 +1,13 @@
 use super::*;
 
+fn draw_canvas(ctx: &egui::Context, canvas: &mut NodeCanvasState, palette: &AppPalette) {
+    ctx.root_ui(|ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            canvas.ui(ui, palette, &Default::default());
+        })
+    });
+}
+
 #[test]
 fn pipeline_run_saves_drafts_for_unselected_script_nodes() {
     let mut canvas = NodeCanvasState::new();
@@ -11,8 +19,8 @@ fn pipeline_run_saves_drafts_for_unselected_script_nodes() {
     let path = dir.path().join("run.py");
     std::fs::write(&path, "print('before')").unwrap();
     node.props
-        .insert("script_file".to_owned(), path.display().to_string());
-    let mut editor = crate::script_editor::ScriptEditor::load(&node);
+        .insert("script_file".to_owned(), "run.py".to_owned());
+    let mut editor = crate::script_editor::ScriptEditor::load_in(&node, dir.path());
     editor.text = "print('after')".to_owned();
     canvas.script_editors.insert(node.id, editor);
     canvas.graph.nodes = vec![node];
@@ -24,6 +32,40 @@ fn pipeline_run_saves_drafts_for_unselected_script_nodes() {
     assert!(canvas.run_pipeline_action().is_none());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "external");
     assert!(canvas.status_message.as_ref().unwrap().1);
+}
+
+#[test]
+fn deleting_and_redoing_a_node_removal_prunes_its_script_editor() {
+    let mut canvas = NodeCanvasState::new();
+    let template = little_clip_ops::pipeline::catalog::find_template("script_python").unwrap();
+    let node = instantiate_template(template, [0.0, 0.0]);
+    let other = instantiate_template(template, [0.0, 0.0]);
+    let id = node.id;
+    let other_id = other.id;
+    for node in [&node, &other] {
+        canvas
+            .script_editors
+            .insert(node.id, crate::script_editor::ScriptEditor::load(node));
+    }
+    canvas.graph.nodes = vec![node, other];
+    canvas.selected_node = Some(id);
+    canvas.delete_node(id);
+    assert!(canvas.selected_node.is_none());
+    assert!(!canvas.script_editors.contains_key(&id));
+    assert!(canvas.script_editors.contains_key(&other_id));
+    canvas.undo();
+    let restored = canvas
+        .graph
+        .nodes
+        .iter()
+        .find(|node| node.id == id)
+        .unwrap();
+    canvas
+        .script_editors
+        .insert(id, crate::script_editor::ScriptEditor::load(restored));
+    canvas.redo();
+    assert!(!canvas.script_editors.contains_key(&id));
+    assert!(canvas.script_editors.contains_key(&other_id));
 }
 
 #[test]
@@ -88,7 +130,7 @@ fn run_pipeline_emits_graph_for_single_daemon_execution() {
 }
 
 #[test]
-fn rendered_save_as_dialog_writes_reloadable_recipe_in_private_directory() {
+fn rendered_save_as_dialog_shows_the_error_and_allows_retry() {
     let source = instantiate_template(
         little_clip_ops::pipeline::catalog::find_template("source_const_text").unwrap(),
         [0.0, 0.0],
@@ -115,12 +157,15 @@ fn rendered_save_as_dialog_writes_reloadable_recipe_in_private_directory() {
         dragging_from: None,
         node_previews: HashMap::new(),
         catalog_open: false,
+        catalog_focus_pending: false,
         catalog_search: String::new(),
         catalog_category: "All".to_owned(),
         spawn_node_pos: None,
         save_dialog_open: true,
+        save_focus_pending: true,
         save_name: "Private Save As Regression".to_owned(),
         save_is_save_as: true,
+        save_error: None,
         current_recipe_file: None,
         undo_stack: Vec::new(),
         redo_stack: Vec::new(),
@@ -131,11 +176,13 @@ fn rendered_save_as_dialog_writes_reloadable_recipe_in_private_directory() {
         last_run_duration_ms: None,
     };
     let recipes_dir = tempfile::tempdir().unwrap();
+    let blocked = recipes_dir.path().join("not-a-directory");
+    std::fs::write(&blocked, b"fixture").unwrap();
     let ctx = egui::Context::default();
     crate::ui_ext::configure_workbench_style(&ctx);
     let palette = AppPalette::default();
     let mut time = 0.0;
-    let mut render = |events: Vec<egui::Event>| {
+    let mut render = |dir: &Path, events: Vec<egui::Event>| {
         time += 0.1;
         clip_ui::test_support::run_frame(
             &ctx,
@@ -148,44 +195,48 @@ fn rendered_save_as_dialog_writes_reloadable_recipe_in_private_directory() {
             |ctx| {
                 ctx.root_ui(|ui| {
                     egui::CentralPanel::default().show(ui, |ui| {
-                        canvas.render_save_window_in_dir(ui, &palette, recipes_dir.path());
+                        canvas.render_save_window_in_dir(ui, &palette, dir);
                     })
                 });
             },
         )
     };
 
-    let _warmup = render(Vec::new());
-    let initial = render(Vec::new());
-    let save_position = initial
-        .shapes
-        .iter()
-        .find_map(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) if text.galley.text() == "Save" => {
-                Some(text.pos + text.galley.size() * 0.5)
+    let _warmup = render(&blocked, Vec::new());
+    for (dir, fails) in [(blocked.as_path(), true), (recipes_dir.path(), false)] {
+        let output = render(dir, Vec::new());
+        let position = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Save" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("rendered Save action in recipe dialog");
+        render(dir, vec![egui::Event::PointerMoved(position)]);
+        for pressed in [true, false] {
+            let output = render(
+                dir,
+                vec![
+                    egui::Event::PointerMoved(position),
+                    egui::Event::PointerButton {
+                        pos: position,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            if fails && !pressed {
+                assert!(output.shapes.iter().any(|clipped| matches!(
+                    &clipped.shape,
+                    egui::Shape::Text(text) if text.galley.text().starts_with("Could not update recipe scripts:")
+                )));
             }
-            _ => None,
-        })
-        .expect("rendered Save action in recipe dialog");
-    render(vec![egui::Event::PointerMoved(save_position)]);
-    render(vec![
-        egui::Event::PointerMoved(save_position),
-        egui::Event::PointerButton {
-            pos: save_position,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ]);
-    render(vec![
-        egui::Event::PointerMoved(save_position),
-        egui::Event::PointerButton {
-            pos: save_position,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ]);
+        }
+    }
 
     let saved_path = canvas
         .current_recipe_file
@@ -291,30 +342,32 @@ fn node_machine_history_and_delete_shortcuts_yield_to_focused_text_input() {
         (egui::Key::Delete, false, "Deleted node"),
     ];
 
+    let render = |ctx: &egui::Context,
+                  canvas: &mut NodeCanvasState,
+                  events: Vec<egui::Event>,
+                  expected_focus: Option<bool>| {
+        clip_ui::test_support::run_frame(ctx, input(events), |ctx| {
+            if let Some(expected) = expected_focus {
+                assert_eq!(ctx.egui_wants_keyboard_input(), expected);
+            }
+            draw_canvas(ctx, canvas, &palette);
+        });
+    };
+
     for (shortcut, command, unfocused_title) in cases {
         let ctx = egui::Context::default();
         let mut focused_canvas = test_canvas();
         focused_canvas.catalog_open = true;
-        let _ = clip_ui::test_support::run_frame(&ctx, input(Vec::new()), |ctx| {
-            ctx.root_ui(|ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    focused_canvas.ui(ui, &palette);
-                })
-            });
-        });
+        focused_canvas.catalog_focus_pending = true;
+        render(&ctx, &mut focused_canvas, Vec::new(), None);
+        render(&ctx, &mut focused_canvas, Vec::new(), None);
         let node_id = focused_canvas.selected_node.unwrap();
-        let _ =
-            clip_ui::test_support::run_frame(&ctx, input(vec![key(shortcut, command)]), |ctx| {
-                assert!(
-                    ctx.egui_wants_keyboard_input(),
-                    "catalog search owns keyboard focus"
-                );
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        focused_canvas.ui(ui, &palette);
-                    })
-                });
-            });
+        render(
+            &ctx,
+            &mut focused_canvas,
+            vec![key(shortcut, command)],
+            Some(true),
+        );
         assert!(
             focused_canvas
                 .graph
@@ -331,22 +384,13 @@ fn node_machine_history_and_delete_shortcuts_yield_to_focused_text_input() {
 
         let ctx = egui::Context::default();
         let mut unfocused_canvas = test_canvas();
-        let _ = clip_ui::test_support::run_frame(&ctx, input(Vec::new()), |ctx| {
-            ctx.root_ui(|ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    unfocused_canvas.ui(ui, &palette);
-                })
-            });
-        });
-        let _ =
-            clip_ui::test_support::run_frame(&ctx, input(vec![key(shortcut, command)]), |ctx| {
-                assert!(!ctx.egui_wants_keyboard_input());
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        unfocused_canvas.ui(ui, &palette);
-                    })
-                });
-            });
+        render(&ctx, &mut unfocused_canvas, Vec::new(), None);
+        render(
+            &ctx,
+            &mut unfocused_canvas,
+            vec![key(shortcut, command)],
+            Some(false),
+        );
         if shortcut == egui::Key::Delete {
             assert!(unfocused_canvas.graph.nodes.is_empty());
         } else {
@@ -477,7 +521,7 @@ fn compact_canvas_keeps_complete_python_script_controls_inside_its_viewport() {
                 egui::CentralPanel::default().show(ui, |ui| {
                     // Exercise a constrained internal canvas without resizing the host window.
                     let allocated = ui.allocate_ui(Vec2::new(ui.available_width(), 270.0), |ui| {
-                        canvas.ui(ui, &palette);
+                        canvas.ui(ui, &palette, &Default::default());
                     });
                     canvas_bounds = Some(allocated.response.rect);
                 })
@@ -680,7 +724,10 @@ fn node_card_frame(
 ) -> (egui::FullOutput, Rect) {
     let rect = Rect::from_min_size(
         Pos2::new(20.0, 20.0),
-        Vec2::new(250.0, estimate_node_height(node)) * zoom,
+        Vec2::new(
+            250.0 * zoom,
+            node_card_height(node, zoom, previews.contains_key(&node.id)),
+        ),
     );
     let output = clip_ui::test_support::run_frame(
         &egui::Context::default(),
@@ -698,6 +745,109 @@ fn node_card_frame(
         },
     );
     (output, rect)
+}
+
+#[test]
+fn card_controls_fit_below_pins_at_minimum_and_maximum_zoom() {
+    let catalog = little_clip_ops::pipeline::catalog::find_template;
+    let palette = AppPalette::default();
+    let mut ordinary = instantiate_template(catalog("source_const_text").unwrap(), [0.0, 0.0]);
+    ordinary.props = (0..5)
+        .map(|index| (format!("prop_{index}"), format!("v{index}")))
+        .collect();
+    let mut scripted = instantiate_template(catalog("script_python").unwrap(), [0.0, 0.0]);
+    scripted
+        .props
+        .insert("script_file".into(), "long_script_file_name.py".into());
+
+    for zoom in [0.4, 1.0, 2.2] {
+        for (node, labels) in [
+            (&mut ordinary, &["v0", "v1", "v2", "v3", "v4"][..]),
+            (
+                &mut scripted,
+                &["long_script_file_name.py", "Edit Script"][..],
+            ),
+        ] {
+            let previews = [(node.id, "Node result".to_owned())].into_iter().collect();
+            let (output, card) = node_card_frame(node, zoom, &previews, &palette);
+            for label in labels {
+                let (clip, text) = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == *label => {
+                            Some((shape.clip_rect, text))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing control {label:?} at zoom {zoom}"));
+                let bounds = text.galley.rect.translate(text.pos.to_vec2());
+                assert!(
+                    bounds.top() >= clip.top() - 0.5 && bounds.bottom() <= clip.bottom() + 0.5,
+                    "{label} at {zoom} is vertically clipped: {bounds:?} vs {clip:?}"
+                );
+                assert!(
+                    clip.bottom() < card.bottom(),
+                    "the result badge needs its own space"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn canvas_dialogs_only_focus_the_text_field_when_opened() {
+    let scratch = tempfile::tempdir().unwrap();
+    let palette = AppPalette::default();
+    for catalog in [true, false] {
+        let ctx = egui::Context::default();
+        let mut canvas = NodeCanvasState::new();
+        canvas.catalog_open = catalog;
+        canvas.catalog_focus_pending = catalog;
+        canvas.save_dialog_open = !catalog;
+        canvas.save_focus_pending = !catalog;
+        canvas.save_name = "Recipe".into();
+        let render = |canvas: &mut NodeCanvasState, events| {
+            let _ = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 620.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        if catalog {
+                            canvas.render_catalog_window(ui, ui.max_rect(), &palette);
+                        } else {
+                            canvas.render_save_window_in_dir(ui, &palette, scratch.path());
+                        }
+                    });
+                },
+            );
+        };
+        render(&mut canvas, vec![]);
+        render(&mut canvas, vec![]);
+        let initial_focus = ctx
+            .memory(|memory| memory.focused())
+            .expect("autofocused text field");
+        render(
+            &mut canvas,
+            vec![egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        render(&mut canvas, vec![]);
+        assert_ne!(
+            ctx.memory(|memory| memory.focused()),
+            Some(initial_focus),
+            "Tab stayed on the text field in catalog={catalog}"
+        );
+    }
 }
 
 #[test]
@@ -788,13 +938,7 @@ fn inline_property_typing_is_one_undoable_graph_edit() {
 
                 ..Default::default()
             },
-            |ctx| {
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        canvas.ui(ui, &palette);
-                    })
-                });
-            },
+            |ctx| draw_canvas(ctx, canvas, &palette),
         )
     };
     let output = frame(&mut canvas, vec![], egui::Modifiers::NONE);

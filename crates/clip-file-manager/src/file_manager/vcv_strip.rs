@@ -140,7 +140,12 @@ impl Hover {
                 }),
             );
         }
-        self.strips.get(id)?.texture.as_ref().map(TextureHandle::id)
+        self.strips
+            .get(id)?
+            .texture
+            .as_ref()
+            .filter(|texture| texture.size_vec2().min_elem() > 0.0)
+            .map(TextureHandle::id)
     }
 
     fn show(&mut self, ui: &Ui, body: Rect, identity: uuid::Uuid, doc: &Document, dark: bool) {
@@ -165,8 +170,11 @@ impl Hover {
         let dpr_bucket = (ui.ctx().pixels_per_point().clamp(1.0, 2.0) * 4.0).round() as u32;
         let rack = &doc.summary.rack;
         let natural = vec2(rack.width as f32, rack.height as f32);
-        let fit = (avail_w / natural.x).min(avail_h / natural.y).min(1.0);
-        let shown_size = natural * fit;
+        let Some(shown_size) =
+            super::ui::fitted_preview_size(vec2(avail_w, avail_h), natural, false)
+        else {
+            return;
+        };
         let render_fit = (w_bucket as f32 * 32.0 / natural.x)
             .min(h_bucket as f32 * 24.0 / natural.y)
             .min(1.0);
@@ -211,7 +219,10 @@ impl Hover {
                     Color32::from_rgb(130, 136, 148)
                 };
                 ui.painter().rect_filled(rect.expand(2.0), 6.0, bg);
-                if let Some(texture) = ready.and_then(|ready| ready.texture.as_ref()) {
+                if let Some(texture) = ready
+                    .and_then(|ready| ready.texture.as_ref())
+                    .filter(|texture| texture.size_vec2().min_elem() > 0.0)
+                {
                     ui.painter().image(
                         texture.id(),
                         rect,
@@ -342,6 +353,7 @@ pub(in crate::file_manager) fn show_list(
     let (lineup, full) = strip_for_preview(&doc.summary, body.size());
     let ranked = ready
         .and_then(|ready| ready.texture.as_ref())
+        .filter(|texture| texture.size_vec2().min_elem() > 0.0)
         .map(TextureHandle::id);
     let selected = if dark && !full {
         ranked.map(|texture| (texture, lineup))
@@ -355,9 +367,12 @@ pub(in crate::file_manager) fn show_list(
         ui.ctx().request_repaint_after(Duration::from_millis(16));
     }
     let hovered = super::ui::preview_hovered(ui, body);
-    if let Some((texture, layout)) = selected {
+    let fitted = selected.and_then(|(texture, layout)| {
         let natural = vec2(layout.width as f32, layout.height as f32);
-        let scaled = natural * (body.height() / natural.y).min(1.0);
+        super::ui::fitted_preview_size(vec2(natural.x, body.height()), natural, false)
+            .map(|size| (texture, size))
+    });
+    if let Some((texture, scaled)) = fitted {
         let visible_w = scaled.x.min(body.width());
         let uv_w = (visible_w / scaled.x).clamp(0.0, 1.0);
         let pan_u = if uv_w < 1.0

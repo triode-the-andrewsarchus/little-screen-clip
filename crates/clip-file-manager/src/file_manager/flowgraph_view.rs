@@ -4,6 +4,7 @@ mod canvas;
 mod rate_overlay;
 pub(super) mod strip;
 
+use crate::file_manager::navigation::{self, Wheel};
 use crate::{file_source::ReadCheck, ui_appearance::WorkbenchColors};
 use canvas::{Camera, Highlights, Scene};
 use egui::{Layout as UiLayout, PointerButton, ScrollArea, Sense, Ui, Vec2, vec2};
@@ -193,11 +194,11 @@ impl Viewer {
             }
             None => {}
         }
-        if let Some(pointer) = response.hover_pos() {
-            let scroll = ui.input(|input| input.smooth_scroll_delta().y);
-            if scroll != 0.0 {
-                self.camera.zoom_at(rect, &self.layout, pointer, scroll);
-            }
+        if let Some((pointer, scroll)) =
+            navigation::hover_wheel(ui.ctx(), rect, &response, Wheel::Observe)
+            && scroll.y != 0.0
+        {
+            self.camera.zoom_at(rect, &self.layout, pointer, scroll.y);
         }
         if response.dragged() {
             self.camera.pan(

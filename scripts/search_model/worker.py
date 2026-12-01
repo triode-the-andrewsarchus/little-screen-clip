@@ -70,11 +70,15 @@ def validate_media(op, data):
         if not width or not height or max(width, height) > 4096 or width * height > 4_194_304:
             raise ValueError("Prepared image exceeds pixel budget")
     else:
-        with wave.open(io.BytesIO(data), "rb") as audio:
-            if audio.getnchannels() != 1 or audio.getframerate() != 16000 or audio.getsampwidth() != 2:
-                raise ValueError("Submit prepared 16 kHz mono PCM16 WAV")
-            if not 0 < audio.getnframes() <= 480000:
-                raise ValueError("Submit a nonempty audio window of at most 30 seconds")
+        try:
+            with wave.open(io.BytesIO(data), "rb") as audio:
+                if audio.getnchannels() != 1 or audio.getframerate() != 16000 or audio.getsampwidth() != 2:
+                    raise ValueError("Submit prepared 16 kHz mono PCM16 WAV")
+                if not 0 < audio.getnframes() <= 480000:
+                    raise ValueError("Submit a nonempty audio window of at most 30 seconds")
+        except (wave.Error, EOFError) as error:
+            detail = str(error) or "Truncated WAV header"
+            raise ValueError(f"Submit prepared 16 kHz mono PCM16 WAV: {detail}") from error
 
 
 def media_embedding(library, model, request, error):
@@ -243,6 +247,8 @@ def serve(args):
             request_id = None
             try:
                 request = json.loads(line)
+                if not isinstance(request, dict):
+                    raise TypeError("Embedding request must be a JSON object")
                 request_id = request.get("id")
                 if request.get("op") == "quit":
                     emit({"id": request_id, "ok": True})

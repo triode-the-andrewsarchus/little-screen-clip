@@ -7,6 +7,11 @@ use std::path::Path;
 
 #[path = "syntax/classifier.rs"]
 mod classifier;
+mod highlight;
+
+pub use highlight::{
+    SYNTAX_WITH_NEWLINES, SYNTAX_WITHOUT_NEWLINES, build_syntax_set, highlight_syntax,
+};
 
 pub use classifier::classify_snippet;
 
@@ -55,8 +60,7 @@ pub fn detect_language(content: &str, ext_hint: Option<&str>) -> &'static str {
 
 fn check_extension_hint(ext_hint: Option<&str>) -> Option<&'static str> {
     let ext = ext_hint?;
-    let clean = ext.trim().trim_start_matches('.').to_lowercase();
-    map_extension_to_language(&clean)
+    map_extension_to_language(ext.trim().trim_start_matches('.'))
 }
 
 fn check_shebang(trimmed: &str) -> Option<&'static str> {
@@ -109,10 +113,17 @@ fn check_shebang(trimmed: &str) -> Option<&'static str> {
     }
 }
 
+const MAX_JSON_SNIFF_BYTES: usize = 2 * 1024 * 1024;
+
 fn check_structural_format(trimmed: &str) -> Option<&'static str> {
-    if ((trimmed.starts_with('{') && trimmed.ends_with('}'))
-        || (trimmed.starts_with('[') && trimmed.ends_with(']')))
-        && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
+    let bytes = trimmed.as_bytes();
+    let json_container = matches!(
+        (bytes.first(), bytes.last()),
+        (Some(b'{'), Some(b'}')) | (Some(b'['), Some(b']'))
+    );
+    if json_container
+        && bytes.len() <= MAX_JSON_SNIFF_BYTES
+        && serde_json::from_str::<serde::de::IgnoredAny>(trimmed).is_ok()
     {
         return Some("json");
     }
@@ -298,298 +309,305 @@ pub fn is_prose_text(trimmed: &str) -> bool {
     false
 }
 
-/// Maps standard file extensions to syntect language identifiers
-pub fn map_extension_to_language(ext: &str) -> Option<&'static str> {
-    match ext.to_lowercase().as_str() {
-        "txt" | "text" | "log" => Some("txt"),
-        "rs" => Some("rs"),
-        "py" | "pyw" | "python" => Some("py"),
-        "c" | "h" => Some("c"),
-        "cpp" | "cc" | "cxx" | "hpp" | "hxx" | "c++" => Some("cpp"),
-        "java" => Some("java"),
-        "sh" | "bash" | "zsh" | "ksh" => Some("sh"),
-        "js" | "mjs" | "cjs" | "jsx" => Some("js"),
-        "ts" | "tsx" | "mts" | "cts" => Some("ts"),
-        "json" => Some("json"),
-        "json5" => Some("json5"),
-        "yaml" | "yml" => Some("yaml"),
-        "toml" => Some("toml"),
-        "kdl" => Some("kdl"),
-        "ini" | "cfg" | "conf" | "env" | "service" | "desktop" | "properties" | "editorconfig"
-        | "gitconfig" | "gitmodules" => Some("ini"),
-        "html" | "htm" | "xhtml" => Some("html"),
-        "css" | "scss" | "sass" | "less" => Some("css"),
-        "md" | "markdown" | "mmd" => Some("md"),
-        "mermaid" => Some("mermaid"),
-        "lini" => Some("lini"),
-        "dot" | "gv" | "graphviz" => Some("graphviz"),
-        "d2" => Some("d2"),
-        "bpmn" | "bpmn2" => Some("bpmn"),
-        "wavejson" | "wavedrom" => Some("wavejson"),
-        "excalidraw" => Some("excalidraw"),
-        "wireviz" => Some("wireviz"),
-        "nomnoml" | "noml" => Some("nomnoml"),
-        "dbml" => Some("dbml"),
-        "goat" => Some("goat"),
-        "bytefield" => Some("bytefield"),
-        "er" | "erd" => Some("erd"),
-        "plantuml" | "puml" | "pu" | "iuml" | "c4plantuml" => Some("plantuml"),
-        "structurizr" => Some("structurizr"),
-        "vega" => Some("vega"),
-        "vegalite" | "vega-lite" => Some("vegalite"),
-        "blockdiag" => Some("blockdiag"),
-        "seqdiag" => Some("seqdiag"),
-        "actdiag" => Some("actdiag"),
-        "nwdiag" => Some("nwdiag"),
-        "packetdiag" => Some("packetdiag"),
-        "rackdiag" => Some("rackdiag"),
-        "ditaa" => Some("ditaa"),
-        "tikz" => Some("tikz"),
-        "umlet" => Some("umlet"),
-        "symbolator" => Some("symbolator"),
-        "pgf" | "pgfplots" => Some("tikz"),
-        "uxf" => Some("umlet"),
-        "dsl" | "diag" | "bob" => Some("txt"),
-        "pikchr" => Some("pikchr"),
-        "svgbob" => Some("svgbob"),
-        "sql" => Some("sql"),
-        "xml" | "svg" | "xsd" | "drawio" | "dio" | "diagramsnet" => Some("xml"),
-        "go" => Some("go"),
-        "rb" | "ruby" => Some("rb"),
-        "php" => Some("php"),
-        "lua" => Some("lua"),
-        "swift" => Some("swift"),
-        "diff" | "patch" => Some("diff"),
-        "cs" | "csx" => Some("cs"),
-        "kt" | "kts" => Some("kt"),
-        "dart" => Some("dart"),
-        "scala" | "sc" | "sbt" => Some("scala"),
-        "pl" | "pm" | "t" => Some("pl"),
-        "r" | "rprofile" => Some("r"),
-        "jl" => Some("jl"),
-        "ps1" | "psm1" => Some("ps1"),
-        "bat" | "cmd" => Some("bat"),
-        "ex" | "exs" => Some("ex"),
-        "erl" | "hrl" => Some("erl"),
-        "clj" | "cljs" | "cljc" | "edn" => Some("clj"),
-        "hs" | "lhs" => Some("hs"),
-        "zig" => Some("zig"),
-        "groovy" | "gvy" | "gradle" => Some("groovy"),
-        "d" | "di" => Some("d"),
-        "asm" | "s" => Some("asm"),
-        "nim" => Some("nim"),
-        "ll" => Some("llvm"),
-        "red" | "reds" => Some("red"),
-        "odin" => Some("odin"),
-        "coffee" => Some("coffee"),
-        "raku" | "rakumod" => Some("raku"),
-        "hx" => Some("hx"),
-        "cr" => Some("cr"),
-        "noul" => Some("noul"),
-        "wat" | "wasm" => Some("wat"),
-        "elm" => Some("elm"),
-        "re" | "rei" => Some("re"),
-        "purs" => Some("purs"),
-        "hack" => Some("hack"),
-        "fth" | "4th" => Some("forth"),
-        "cob" | "cbl" => Some("cobol"),
-        "f" | "for" | "f90" | "f95" => Some("fortran"),
-        "pas" | "pp" | "p" | "dpr" => Some("pascal"),
-        "bas" | "bi" => Some("vb"),
-        "m" => Some("objc"),
-        "mm" => Some("objc"),
-        "matlab" => Some("matlab"),
-        "vb" | "vbs" => Some("vb"),
-        "apl" => Some("apl"),
-        "moon" => Some("moon"),
-        "ahk" | "ah2" => Some("ahk"),
-        "cy" => Some("cy"),
-        "wren" => Some("wren"),
-        "tcl" => Some("tcl"),
-        "fish" => Some("fish"),
-        "nu" => Some("nu"),
-        "xsh" => Some("xsh"),
-        "elv" => Some("elv"),
-        "tcsh" | "csh" => Some("csh"),
-        "rkt" | "scm" | "ss" => Some("scm"),
-        "lisp" | "lsp" | "cl" => Some("lisp"),
-        "el" => Some("lisp"),
-        "janet" => Some("janet"),
-        "u" => Some("unison"),
-        "roc" => Some("roc"),
-        "kk" => Some("koka"),
-        "fut" => Some("futhark"),
-        "ml" | "mli" => Some("ml"),
-        "fs" | "fsi" | "fsx" => Some("fs"),
-        "idr" => Some("idr"),
-        "agda" => Some("agda"),
-        "lean" => Some("lean"),
-        "vult" => Some("vult"),
-        "vhd" | "vhdl" => Some("vhdl"),
-        "scallop" => Some("scallop"),
-        "v" => Some("verilog"),
-        "wl" | "wls" => Some("wolfram"),
-        "sol" => Some("sol"),
-        "move" => Some("move"),
-        "proto" => Some("proto"),
-        "thrift" => Some("thrift"),
-        "graphql" | "gql" => Some("graphql"),
-        "tf" | "hcl" | "tfvars" => Some("tf"),
-        "nix" => Some("nix"),
-        "bzl" | "bazel" => Some("bazel"),
-        "cmake" => Some("cmake"),
-        "vim" | "vimrc" => Some("vim"),
-        "awk" => Some("awk"),
-        "glsl" | "vert" | "frag" | "geom" | "comp" => Some("glsl"),
-        "hlsl" | "fx" | "fxh" => Some("hlsl"),
-        "metal" => Some("metal"),
-        "tex" | "ltx" | "sty" | "cls" | "bib" => Some("tex"),
-        "bf" => Some("bf"),
-        _ => None,
+// Direct language identifiers and filename suffixes are separate input domains.
+struct LanguageSpec {
+    id: &'static str,
+    name: &'static str,
+    extensions: &'static [&'static str],
+    fallback: &'static str,
+    fallback_aliases: &'static [&'static str],
+}
+
+impl LanguageSpec {
+    const fn new(
+        id: &'static str,
+        name: &'static str,
+        extensions: &'static [&'static str],
+        fallback: &'static str,
+        fallback_aliases: &'static [&'static str],
+    ) -> Self {
+        Self {
+            id,
+            name,
+            extensions,
+            fallback,
+            fallback_aliases,
+        }
     }
 }
 
-/// Returns a human-friendly display name for a language identifier
+static LANGUAGES: &[LanguageSpec] = &[
+    LanguageSpec::new("actdiag", "ActDiag", &["actdiag"], "txt", &[]),
+    LanguageSpec::new("agda", "Agda", &["agda"], "hs", &[]),
+    LanguageSpec::new("ahk", "AutoHotkey", &["ahk", "ah2"], "bat", &[]),
+    LanguageSpec::new("apl", "APL", &["apl"], "txt", &[]),
+    LanguageSpec::new("asm", "Assembly", &["asm", "s"], "c", &[]),
+    LanguageSpec::new("awk", "AWK", &["awk"], "c", &[]),
+    LanguageSpec::new("bat", "Batch", &["bat", "cmd"], "txt", &[]),
+    LanguageSpec::new("bazel", "Bazel", &["bzl", "bazel"], "py", &["bzl"]),
+    LanguageSpec::new("bf", "Brainfuck", &["bf"], "txt", &[]),
+    LanguageSpec::new("blockdiag", "BlockDiag", &["blockdiag"], "txt", &[]),
+    LanguageSpec::new("bpmn", "BPMN", &["bpmn", "bpmn2"], "xml", &["bpmn2"]),
+    LanguageSpec::new("bytefield", "Bytefield", &["bytefield"], "txt", &[]),
+    LanguageSpec::new("c", "C", &["c", "h"], "txt", &[]),
+    LanguageSpec::new(
+        "clj",
+        "Clojure",
+        &["clj", "cljs", "cljc", "edn"],
+        "txt",
+        &[],
+    ),
+    LanguageSpec::new("cmake", "CMake", &["cmake"], "make", &[]),
+    LanguageSpec::new("cobol", "COBOL", &["cob", "cbl"], "txt", &[]),
+    LanguageSpec::new("coffee", "CoffeeScript", &["coffee"], "js", &[]),
+    LanguageSpec::new(
+        "cpp",
+        "C++",
+        &["cpp", "cc", "cxx", "hpp", "hxx", "c++"],
+        "txt",
+        &[],
+    ),
+    LanguageSpec::new("cr", "Crystal", &["cr"], "rb", &[]),
+    LanguageSpec::new("cs", "C#", &["cs", "csx"], "cs", &["csx"]),
+    LanguageSpec::new("csh", "C Shell", &["tcsh", "csh"], "sh", &["tcsh"]),
+    LanguageSpec::new("css", "CSS", &["css", "scss", "sass", "less"], "txt", &[]),
+    LanguageSpec::new("cy", "Cyber", &["cy"], "py", &[]),
+    LanguageSpec::new("d", "D", &["d", "di"], "d", &[]),
+    LanguageSpec::new("d2", "D2", &["d2"], "txt", &[]),
+    LanguageSpec::new("dart", "Dart", &["dart"], "java", &[]),
+    LanguageSpec::new("dbml", "DBML", &["dbml"], "txt", &[]),
+    LanguageSpec::new("diff", "Diff", &["diff", "patch"], "txt", &[]),
+    LanguageSpec::new("ditaa", "Ditaa", &["ditaa"], "txt", &[]),
+    LanguageSpec::new("elm", "Elm", &["elm"], "hs", &[]),
+    LanguageSpec::new("elv", "Elvish", &["elv"], "sh", &[]),
+    LanguageSpec::new("erd", "Erd", &["er", "erd"], "txt", &[]),
+    LanguageSpec::new("erl", "Erlang", &["erl", "hrl"], "txt", &[]),
+    LanguageSpec::new("ex", "Elixir", &["ex", "exs"], "rb", &["exs"]),
+    LanguageSpec::new("excalidraw", "Excalidraw", &["excalidraw"], "json", &[]),
+    LanguageSpec::new("fish", "Fish", &["fish"], "sh", &[]),
+    LanguageSpec::new("forth", "Forth", &["fth", "4th"], "txt", &[]),
+    LanguageSpec::new(
+        "fortran",
+        "Fortran",
+        &["f", "for", "f90", "f95"],
+        "pas",
+        &["f", "for", "f90", "f95"],
+    ),
+    LanguageSpec::new("fs", "F#", &["fs", "fsi", "fsx"], "ml", &["fsi", "fsx"]),
+    LanguageSpec::new("futhark", "Futhark", &["fut"], "hs", &[]),
+    LanguageSpec::new(
+        "glsl",
+        "GLSL",
+        &["glsl", "vert", "frag", "geom", "comp"],
+        "cpp",
+        &["vert", "frag"],
+    ),
+    LanguageSpec::new("go", "Go", &["go"], "txt", &[]),
+    LanguageSpec::new("goat", "GoAT", &["goat"], "txt", &[]),
+    LanguageSpec::new("graphql", "GraphQL", &["graphql", "gql"], "js", &["gql"]),
+    LanguageSpec::new(
+        "graphviz",
+        "Graphviz",
+        &["dot", "gv", "graphviz"],
+        "txt",
+        &[],
+    ),
+    LanguageSpec::new("groovy", "Groovy", &["groovy", "gvy", "gradle"], "txt", &[]),
+    LanguageSpec::new("hack", "Hack", &["hack"], "java", &[]),
+    LanguageSpec::new("hlsl", "HLSL", &["hlsl", "fx", "fxh"], "cpp", &[]),
+    LanguageSpec::new("hs", "Haskell", &["hs", "lhs"], "txt", &[]),
+    LanguageSpec::new("html", "HTML", &["html", "htm", "xhtml"], "txt", &[]),
+    LanguageSpec::new("hx", "Haxe", &["hx"], "java", &[]),
+    LanguageSpec::new("idr", "Idris", &["idr"], "hs", &[]),
+    LanguageSpec::new(
+        "ini",
+        "Configuration",
+        &[
+            "ini",
+            "cfg",
+            "conf",
+            "env",
+            "service",
+            "desktop",
+            "properties",
+            "editorconfig",
+            "gitconfig",
+            "gitmodules",
+        ],
+        "yaml",
+        &["cfg", "conf", "env"],
+    ),
+    LanguageSpec::new("janet", "Janet", &["janet"], "lisp", &[]),
+    LanguageSpec::new("java", "Java", &["java"], "txt", &[]),
+    LanguageSpec::new("jl", "Julia", &["jl"], "py", &[]),
+    LanguageSpec::new("js", "JavaScript", &["js", "mjs", "cjs", "jsx"], "txt", &[]),
+    LanguageSpec::new("json", "JSON", &["json"], "txt", &[]),
+    LanguageSpec::new("json5", "JSON5", &["json5"], "json", &[]),
+    LanguageSpec::new("kdl", "KDL", &["kdl"], "yaml", &[]),
+    LanguageSpec::new("koka", "Koka", &["kk"], "hs", &[]),
+    LanguageSpec::new("kt", "Kotlin", &["kt", "kts"], "java", &["kts"]),
+    LanguageSpec::new("lean", "Lean", &["lean"], "hs", &[]),
+    LanguageSpec::new("lini", "Lini", &["lini"], "txt", &[]),
+    LanguageSpec::new("lisp", "Lisp", &["lisp", "lsp", "cl", "el"], "lisp", &[]),
+    LanguageSpec::new("llvm", "LLVM IR", &["ll"], "c", &[]),
+    LanguageSpec::new("lua", "Lua", &["lua"], "txt", &[]),
+    LanguageSpec::new("matlab", "MATLAB", &["matlab"], "txt", &[]),
+    LanguageSpec::new("md", "Markdown", &["md", "markdown", "mmd"], "txt", &[]),
+    LanguageSpec::new("mermaid", "Mermaid", &["mermaid"], "txt", &[]),
+    LanguageSpec::new("metal", "Metal", &["metal"], "cpp", &[]),
+    LanguageSpec::new("ml", "OCaml", &["ml", "mli"], "txt", &[]),
+    LanguageSpec::new("moon", "MoonScript", &["moon"], "rb", &[]),
+    LanguageSpec::new("move", "Move", &["move"], "cpp", &[]),
+    LanguageSpec::new("nim", "Nim", &["nim"], "py", &[]),
+    LanguageSpec::new("nix", "Nix", &["nix"], "yaml", &[]),
+    LanguageSpec::new("nomnoml", "Nomnoml", &["nomnoml", "noml"], "txt", &[]),
+    LanguageSpec::new("noul", "Noulith", &["noul"], "py", &[]),
+    LanguageSpec::new("nu", "Nushell", &["nu"], "sh", &[]),
+    LanguageSpec::new("nwdiag", "NwDiag", &["nwdiag"], "txt", &[]),
+    LanguageSpec::new("objc", "Objective-C", &["m", "mm"], "m", &["mm"]),
+    LanguageSpec::new("odin", "Odin", &["odin"], "c", &[]),
+    LanguageSpec::new("packetdiag", "PacketDiag", &["packetdiag"], "txt", &[]),
+    LanguageSpec::new("pascal", "Pascal", &["pas", "pp", "p", "dpr"], "pas", &[]),
+    LanguageSpec::new("php", "PHP", &["php"], "txt", &[]),
+    LanguageSpec::new("pikchr", "Pikchr", &["pikchr"], "txt", &[]),
+    LanguageSpec::new("pl", "Perl", &["pl", "pm", "t"], "txt", &[]),
+    LanguageSpec::new(
+        "plantuml",
+        "PlantUML",
+        &["plantuml", "puml", "pu", "iuml", "c4plantuml"],
+        "txt",
+        &[],
+    ),
+    LanguageSpec::new("proto", "Protobuf", &["proto"], "cpp", &[]),
+    LanguageSpec::new("ps1", "PowerShell", &["ps1", "psm1"], "sh", &["psm1"]),
+    LanguageSpec::new("purs", "PureScript", &["purs"], "hs", &[]),
+    LanguageSpec::new("py", "Python", &["py", "pyw", "python"], "txt", &[]),
+    LanguageSpec::new("r", "R", &["r", "rprofile"], "txt", &[]),
+    LanguageSpec::new("rackdiag", "RackDiag", &["rackdiag"], "txt", &[]),
+    LanguageSpec::new("raku", "Raku", &["raku", "rakumod"], "pl", &[]),
+    LanguageSpec::new("rb", "Ruby", &["rb", "ruby"], "txt", &[]),
+    LanguageSpec::new("re", "ReScript", &["re", "rei"], "ml", &[]),
+    LanguageSpec::new("red", "Red", &["red", "reds"], "rb", &[]),
+    LanguageSpec::new("roc", "Roc", &["roc"], "hs", &[]),
+    LanguageSpec::new("rs", "Rust", &["rs"], "txt", &[]),
+    LanguageSpec::new("scala", "Scala", &["scala", "sc", "sbt"], "txt", &[]),
+    LanguageSpec::new("scallop", "Scallop", &["scallop"], "c", &[]),
+    LanguageSpec::new(
+        "scm",
+        "Scheme",
+        &["rkt", "scm", "ss"],
+        "lisp",
+        &["rkt", "ss"],
+    ),
+    LanguageSpec::new("seqdiag", "SeqDiag", &["seqdiag"], "txt", &[]),
+    LanguageSpec::new("sh", "Bash", &["sh", "bash", "zsh", "ksh"], "txt", &[]),
+    LanguageSpec::new("sol", "Solidity", &["sol"], "cpp", &[]),
+    LanguageSpec::new("sql", "SQL", &["sql"], "txt", &[]),
+    LanguageSpec::new("structurizr", "Structurizr", &["structurizr"], "txt", &[]),
+    LanguageSpec::new("svgbob", "SvgBob", &["svgbob"], "txt", &[]),
+    LanguageSpec::new("swift", "Swift", &["swift"], "rs", &[]),
+    LanguageSpec::new("symbolator", "Symbolator", &["symbolator"], "txt", &[]),
+    LanguageSpec::new("tcl", "Tcl", &["tcl"], "tcl", &[]),
+    LanguageSpec::new(
+        "tex",
+        "TeX / LaTeX",
+        &["tex", "ltx", "sty", "cls", "bib"],
+        "tex",
+        &[],
+    ),
+    LanguageSpec::new(
+        "tf",
+        "Terraform / HCL",
+        &["tf", "hcl", "tfvars"],
+        "yaml",
+        &["hcl"],
+    ),
+    LanguageSpec::new("thrift", "Thrift", &["thrift"], "cpp", &[]),
+    LanguageSpec::new(
+        "tikz",
+        "TikZ / PGF",
+        &["tikz", "pgf", "pgfplots"],
+        "txt",
+        &[],
+    ),
+    LanguageSpec::new("toml", "TOML", &["toml"], "yaml", &[]),
+    LanguageSpec::new(
+        "ts",
+        "TypeScript",
+        &["ts", "tsx", "mts", "cts"],
+        "js",
+        &["tsx", "mts", "cts"],
+    ),
+    LanguageSpec::new(
+        "txt",
+        "Text",
+        &["txt", "text", "log", "dsl", "diag", "bob"],
+        "txt",
+        &[],
+    ),
+    LanguageSpec::new("umlet", "UMLet", &["umlet", "uxf"], "txt", &[]),
+    LanguageSpec::new("unison", "Unison", &["u"], "hs", &[]),
+    LanguageSpec::new(
+        "vb",
+        "Visual Basic",
+        &["bas", "bi", "vb", "vbs"],
+        "pas",
+        &["vbs"],
+    ),
+    LanguageSpec::new("vega", "Vega", &["vega"], "txt", &[]),
+    LanguageSpec::new(
+        "vegalite",
+        "Vega-Lite",
+        &["vegalite", "vega-lite"],
+        "txt",
+        &[],
+    ),
+    LanguageSpec::new("verilog", "Verilog", &["v"], "c", &[]),
+    LanguageSpec::new("vhdl", "VHDL", &["vhd", "vhdl"], "c", &["vhd"]),
+    LanguageSpec::new("vim", "Vim script", &["vim", "vimrc"], "txt", &[]),
+    LanguageSpec::new("vult", "Vult", &["vult"], "c", &[]),
+    LanguageSpec::new("wat", "WebAssembly", &["wat", "wasm"], "lisp", &[]),
+    LanguageSpec::new("wavedrom", "WaveDrom", &[], "json", &[]),
+    LanguageSpec::new(
+        "wavejson",
+        "WaveDrom",
+        &["wavejson", "wavedrom"],
+        "json",
+        &[],
+    ),
+    LanguageSpec::new("wireviz", "WireViz", &["wireviz"], "yaml", &[]),
+    LanguageSpec::new("wolfram", "Wolfram", &["wl", "wls"], "txt", &[]),
+    LanguageSpec::new("wren", "Wren", &["wren"], "py", &[]),
+    LanguageSpec::new(
+        "xml",
+        "XML",
+        &["xml", "svg", "xsd", "drawio", "dio", "diagramsnet"],
+        "txt",
+        &[],
+    ),
+    LanguageSpec::new("xsh", "Xonsh", &["xsh"], "sh", &[]),
+    LanguageSpec::new("yaml", "YAML", &["yaml", "yml"], "txt", &[]),
+    LanguageSpec::new("zig", "Zig", &["zig"], "c", &[]),
+];
+
+/// Maps standard file extensions to syntect language identifiers.
+pub fn map_extension_to_language(ext: &str) -> Option<&'static str> {
+    LANGUAGES
+        .iter()
+        .find(|spec| {
+            spec.extensions
+                .iter()
+                .any(|suffix| suffix.eq_ignore_ascii_case(ext))
+        })
+        .map(|spec| spec.id)
+}
+
+/// Returns a human-friendly display name for a language identifier.
 pub fn language_display_name(lang: &str) -> &'static str {
-    match lang {
-        "rs" => "Rust",
-        "py" => "Python",
-        "c" => "C",
-        "cpp" => "C++",
-        "java" => "Java",
-        "sh" => "Bash",
-        "js" => "JavaScript",
-        "ts" => "TypeScript",
-        "json" => "JSON",
-        "json5" => "JSON5",
-        "yaml" => "YAML",
-        "toml" => "TOML",
-        "kdl" => "KDL",
-        "ini" => "Configuration",
-        "html" => "HTML",
-        "css" => "CSS",
-        "md" => "Markdown",
-        "pikchr" => "Pikchr",
-        "svgbob" => "SvgBob",
-        "mermaid" => "Mermaid",
-        "lini" => "Lini",
-        "graphviz" => "Graphviz",
-        "d2" => "D2",
-        "bpmn" => "BPMN",
-        "wavejson" | "wavedrom" => "WaveDrom",
-        "excalidraw" => "Excalidraw",
-        "wireviz" => "WireViz",
-        "nomnoml" => "Nomnoml",
-        "dbml" => "DBML",
-        "goat" => "GoAT",
-        "bytefield" => "Bytefield",
-        "erd" => "Erd",
-        "plantuml" => "PlantUML",
-        "structurizr" => "Structurizr",
-        "vega" => "Vega",
-        "vegalite" => "Vega-Lite",
-        "blockdiag" => "BlockDiag",
-        "seqdiag" => "SeqDiag",
-        "actdiag" => "ActDiag",
-        "nwdiag" => "NwDiag",
-        "packetdiag" => "PacketDiag",
-        "rackdiag" => "RackDiag",
-        "ditaa" => "Ditaa",
-        "tikz" => "TikZ / PGF",
-        "umlet" => "UMLet",
-        "symbolator" => "Symbolator",
-        "sql" => "SQL",
-        "xml" => "XML",
-        "go" => "Go",
-        "rb" => "Ruby",
-        "php" => "PHP",
-        "lua" => "Lua",
-        "swift" => "Swift",
-        "diff" => "Diff",
-        "cs" => "C#",
-        "kt" => "Kotlin",
-        "dart" => "Dart",
-        "scala" => "Scala",
-        "pl" => "Perl",
-        "r" => "R",
-        "jl" => "Julia",
-        "ps1" => "PowerShell",
-        "bat" => "Batch",
-        "ex" => "Elixir",
-        "erl" => "Erlang",
-        "clj" => "Clojure",
-        "hs" => "Haskell",
-        "zig" => "Zig",
-        "groovy" => "Groovy",
-        "d" => "D",
-        "asm" => "Assembly",
-        "nim" => "Nim",
-        "llvm" => "LLVM IR",
-        "red" => "Red",
-        "odin" => "Odin",
-        "coffee" => "CoffeeScript",
-        "raku" => "Raku",
-        "hx" => "Haxe",
-        "cr" => "Crystal",
-        "noul" => "Noulith",
-        "wat" => "WebAssembly",
-        "elm" => "Elm",
-        "re" => "ReScript",
-        "purs" => "PureScript",
-        "hack" => "Hack",
-        "forth" => "Forth",
-        "cobol" => "COBOL",
-        "fortran" => "Fortran",
-        "pascal" => "Pascal",
-        "objc" => "Objective-C",
-        "matlab" => "MATLAB",
-        "vb" => "Visual Basic",
-        "apl" => "APL",
-        "moon" => "MoonScript",
-        "ahk" => "AutoHotkey",
-        "cy" => "Cyber",
-        "wren" => "Wren",
-        "tcl" => "Tcl",
-        "fish" => "Fish",
-        "nu" => "Nushell",
-        "xsh" => "Xonsh",
-        "elv" => "Elvish",
-        "csh" => "C Shell",
-        "scm" => "Scheme",
-        "lisp" => "Lisp",
-        "janet" => "Janet",
-        "unison" => "Unison",
-        "roc" => "Roc",
-        "koka" => "Koka",
-        "futhark" => "Futhark",
-        "ml" => "OCaml",
-        "fs" => "F#",
-        "idr" => "Idris",
-        "agda" => "Agda",
-        "lean" => "Lean",
-        "vult" => "Vult",
-        "vhdl" => "VHDL",
-        "scallop" => "Scallop",
-        "verilog" => "Verilog",
-        "wolfram" => "Wolfram",
-        "sol" => "Solidity",
-        "move" => "Move",
-        "proto" => "Protobuf",
-        "thrift" => "Thrift",
-        "graphql" => "GraphQL",
-        "tf" => "Terraform / HCL",
-        "nix" => "Nix",
-        "bazel" => "Bazel",
-        "cmake" => "CMake",
-        "vim" => "Vim script",
-        "awk" => "AWK",
-        "glsl" => "GLSL",
-        "hlsl" => "HLSL",
-        "metal" => "Metal",
-        "tex" => "TeX / LaTeX",
-        "bf" => "Brainfuck",
-        _ => "Text",
-    }
+    LANGUAGES
+        .iter()
+        .find(|spec| spec.id == lang)
+        .map_or("Text", |spec| spec.name)
 }
 
 /// Bundled Sublime Syntax definition for configuration formats (TOML, INI, KDL, etc.).
@@ -694,46 +712,10 @@ pub const DIAGRAM_SYNTAX_DEFINITIONS: &[&str] = &[
 
 /// Maps a language identifier to a compatible fallback language in syntect's default syntax set.
 pub fn syntect_fallback(lang: &str) -> &'static str {
-    match lang {
-        "ts" | "tsx" | "mts" | "cts" => "js",
-        "toml" | "kdl" | "ini" | "cfg" | "conf" | "env" => "yaml",
-        "bpmn" | "bpmn2" => "xml",
-        "wireviz" => "yaml",
-        "json5" | "wavejson" | "wavedrom" | "excalidraw" => "json",
-        "objc" | "mm" => "m",
-        "swift" => "rs",
-        "bazel" | "bzl" => "py",
-        "awk" => "c",
-        "kt" | "kts" | "dart" | "hack" => "java",
-        "cs" | "csx" => "cs",
-        "zig" | "odin" | "vhd" | "vhdl" | "verilog" | "asm" | "llvm" | "vult" | "scallop" => "c",
-        "nim" | "jl" | "cy" | "noul" | "wren" => "py",
-        "cr" | "moon" => "rb",
-        "ex" | "exs" => "rb",
-        "fs" | "fsi" | "fsx" => "ml",
-        "rkt" | "scm" | "ss" | "janet" | "lisp" => "lisp",
-        "elm" | "purs" | "idr" | "agda" | "lean" | "unison" | "roc" | "koka" | "futhark" => "hs",
-        "re" => "ml",
-        "glsl" | "vert" | "frag" | "hlsl" | "metal" | "proto" | "thrift" | "sol" | "move" => "cpp",
-        "tf" | "hcl" | "nix" => "yaml",
-        "cmake" => "make",
-        "ps1" | "psm1" | "nu" | "xsh" | "elv" | "tcsh" | "csh" | "fish" => "sh",
-        "graphql" | "gql" => "js",
-        "coffee" => "js",
-        "wat" => "lisp",
-        "vb" | "vbs" => "pas",
-        "f" | "for" | "f90" | "f95" | "fortran" => "pas",
-        "pascal" => "pas",
-        "tex" => "tex",
-        "raku" => "pl",
-        "hx" => "java",
-        "red" => "rb",
-        "ahk" => "bat",
-        "tcl" => "tcl",
-        "d" => "d",
-        "cobol" | "forth" | "apl" | "bf" | "wolfram" | "vim" => "txt",
-        _ => "txt",
-    }
+    LANGUAGES
+        .iter()
+        .find(|spec| spec.id == lang || spec.fallback_aliases.contains(&lang))
+        .map_or("txt", |spec| spec.fallback)
 }
 
 /// Checks if a file path has an extension associated with plain text, code, or markup.
@@ -888,6 +870,44 @@ mod tests {
         assert!(is_code_file(Path::new("notes.TXT")));
         assert!(is_code_file(Path::new("notes.text")));
         assert!(!is_code_file(Path::new("photo.png")));
+    }
+
+    #[test]
+    fn syntax_catalog_preserves_extension_and_fallback_aliases() {
+        let mut extensions = std::collections::HashSet::new();
+        for spec in LANGUAGES {
+            assert_eq!(language_display_name(spec.id), spec.name);
+            assert_eq!(syntect_fallback(spec.id), spec.fallback);
+            for extension in spec.extensions {
+                assert!(
+                    extensions.insert(*extension),
+                    "duplicate extension {extension}"
+                );
+                assert_eq!(
+                    map_extension_to_language(&extension.to_ascii_uppercase()),
+                    Some(spec.id)
+                );
+            }
+        }
+
+        assert_eq!(map_extension_to_language("el"), Some("lisp"));
+        assert_eq!(syntect_fallback("el"), "txt");
+        assert_eq!(syntect_fallback("tsx"), "js");
+        assert_eq!(language_display_name("wavedrom"), "WaveDrom");
+        assert_eq!(map_extension_to_language("wavedrom"), Some("wavejson"));
+    }
+
+    #[test]
+    fn json_sniff_checks_complete_objects_within_the_byte_limit() {
+        assert_eq!(
+            check_structural_format(r#"{"nested":[null,true,{"number":1}]}"#),
+            Some("json")
+        );
+        assert_eq!(check_structural_format(r#"{"first":1} {"second":2}"#), None);
+        assert_eq!(check_structural_format(r#"[1,]"#), None);
+        let oversized = format!(r#"["{}"]"#, "x".repeat(MAX_JSON_SNIFF_BYTES));
+        assert_eq!(check_structural_format(&oversized), None);
+        assert_eq!(detect_language(&oversized, Some(".JSON")), "json");
     }
 
     #[test]

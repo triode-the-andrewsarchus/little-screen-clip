@@ -66,10 +66,10 @@ pub(crate) fn audacity_lof_contents(paths: &[PathBuf]) -> Result<String, String>
 }
 
 pub(crate) fn prepare_isolated_audacity_command(
-    command: &mut std::process::Command,
+    command: little_clip_core::process::CommandRequest,
     workspace: &Path,
     stem_paths: &[PathBuf],
-) -> Result<(), String> {
+) -> Result<little_clip_core::process::CommandRequest, String> {
     let profile_root = workspace.join("audacity-profile");
     let home_dir = profile_root.join("home");
     let config_home = profile_root.join("config");
@@ -99,7 +99,7 @@ pub(crate) fn prepare_isolated_audacity_command(
     std::fs::write(&lof_path, audacity_lof_contents(stem_paths)?)
         .map_err(|error| format!("Could not create Audacity stem project: {error}"))?;
 
-    command
+    let mut command = command
         .arg(lof_path)
         .env("HOME", &home_dir)
         .env("XDG_CONFIG_HOME", &config_home)
@@ -113,9 +113,9 @@ pub(crate) fn prepare_isolated_audacity_command(
         "VAMP_PATH",
         "CLAP_PATH",
     ] {
-        command.env(variable, &empty_plugins);
+        command = command.env(variable, &empty_plugins);
     }
-    Ok(())
+    Ok(command)
 }
 
 mod editor;
@@ -157,12 +157,23 @@ pub(crate) struct StemSeparationState {
 }
 
 impl AudioPreviewState {
+    pub(in crate::audio_preview) fn stem_write_pending(&self) -> bool {
+        self.stem_separation
+            .stems
+            .iter()
+            .any(|stem| stem.preview.file_write_pending())
+    }
+
     pub(crate) fn start_stem_separation(&mut self) {
         self.start_stem_separation_on(BackgroundJobs::global(), StemWorkerCommand::configured());
     }
 
     fn start_stem_separation_on(&mut self, jobs: &BackgroundJobs, worker: StemWorkerCommand) {
         if self.stem_separation.in_progress {
+            return;
+        }
+        if self.stem_write_pending() {
+            self.stem_separation.error = Some("Wait for the stem editor to finish writing.".into());
             return;
         }
         self.pause_group_playback();
@@ -226,9 +237,14 @@ impl AudioPreviewState {
             }
         }
         let mut message = None;
+        if self.stem_separation.result_rx.is_some() && self.stem_write_pending() {
+            // Keep the result queued until replacement can preserve the existing editors' writes.
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
+        }
         if let Some(rx) = &self.stem_separation.result_rx {
             if self.stem_separation.in_progress {
-                ctx.request_repaint();
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
             }
             match rx.try_recv() {
                 Ok(Ok(stems)) => message = Some(Ok(stems)),
@@ -414,11 +430,22 @@ impl AudioPreviewState {
     }
 
     pub(in crate::audio_preview) fn tick_stem_separation(&mut self, ctx: &egui::Context, now: f64) {
-        self.poll_stem_separation(ctx);
+        let visible = self.active_mode == AudioToolMode::StemSeparation;
         for stem in &mut self.stem_separation.stems {
-            stem.preview.poll_audio_analysis(ctx, now);
+            let writing = stem.preview.file_write_pending();
+            stem.preview.poll_editor_jobs(ctx, now);
+            if writing
+                && !stem.preview.file_write_pending()
+                && (!visible || self.stem_separation.in_progress)
+                && let Some(toast) = &stem.preview.status_toast
+            {
+                self.status_toast = Some(toast.clone());
+            }
         }
-        self.update_group_playback(ctx);
+        self.poll_stem_separation(ctx);
+        if visible {
+            self.update_group_playback(ctx);
+        }
     }
 
     pub(crate) fn render_stem_separation_ui(
@@ -750,6 +777,26 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
         state
     }
 
+    const CANCELLABLE_WORKER: &str = r#"
+(sleep 1; touch "$2/descendant-finished") &
+echo $$ > "$2/descendant.worker.tmp"
+mv "$2/descendant.worker.tmp" "$2/descendant.worker.pid"
+wait
+"#;
+
+    fn wait_for_fake_worker_pid(workspace: &Path) -> u32 {
+        let marker = workspace.join("descendant.worker.pid");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !marker.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::fs::read_to_string(marker)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
     fn wait_for_process_exit(pid: u32) {
         for _ in 0..200 {
             let running = unsafe { libc::kill(pid as i32, 0) == 0 };
@@ -933,6 +980,66 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
         }
         drop(state);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn hidden_stem_writes_finish_before_replacement_discards_the_editor() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut state = test_state(&directory.path().join("input.wav"));
+        let mut stem = test_state(&directory.path().join("vocals.wav"));
+        let destination = directory.path().join("vocals-export.wav");
+        let output = destination.clone();
+        let jobs = BackgroundJobs::new(2, 2);
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let (ticket, receiver) = jobs.submit(Duration::MAX, move || {
+            release_rx.recv().unwrap();
+            std::fs::write(&output, b"accepted stem export").unwrap();
+            Ok(super::super::super::AudioSaveOutcome {
+                saved_count: 1,
+                saved_paths: vec![output],
+                failures: Vec::new(),
+            })
+        });
+        stem.save_job = Some(super::super::super::AudioSaveJob {
+            ticket,
+            receiver,
+            destination_name: "output".to_owned(),
+            stem_export: false,
+        });
+        state.stem_separation.stems.push(SeparatedStem {
+            name: "vocals".to_owned(),
+            preview: stem,
+            group_player: None,
+            muted: false,
+        });
+        let (replacement, result) = jobs.submit(Duration::MAX, || Ok(Vec::new()));
+        state.stem_separation.job_ticket = Some(replacement);
+        state.stem_separation.result_rx = Some(result);
+        state.stem_separation.in_progress = true;
+        state.active_mode = AudioToolMode::Inspect;
+        let ctx = egui::Context::default();
+        assert!(state.file_write_pending());
+        let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| state.tick(ctx));
+        assert_eq!(state.stem_separation.stems.len(), 1);
+        release_tx.send(()).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while state.file_write_pending() || state.stem_separation.in_progress {
+            assert!(Instant::now() < deadline);
+            let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| state.tick(ctx));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(std::fs::read(destination).unwrap(), b"accepted stem export");
+        assert!(state.stem_separation.stems.is_empty());
+        assert!(
+            state
+                .status_toast
+                .as_ref()
+                .unwrap()
+                .0
+                .text
+                .contains("Saved 1 file")
+        );
     }
 
     #[test]
@@ -1199,33 +1306,17 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
     fn leaving_stem_tab_cancels_worker_process_group() {
         let directory = test_dir("cancel");
         let jobs = BackgroundJobs::new(1, 1);
-        let script =
-            "(sleep 1; touch \"$2/descendant-finished\") &\necho $! > \"$2/descendant.pid\"\nwait"
-                .to_string();
         let mut state = test_state(&directory.join("input.wav"));
         state.active_mode = AudioToolMode::StemSeparation;
-        state.start_stem_separation_on(&jobs, fake_worker(&directory, &script));
+        state.start_stem_separation_on(&jobs, fake_worker(&directory, CANCELLABLE_WORKER));
         let control = state
             .stem_separation
             .process_control
             .as_ref()
             .unwrap()
             .clone();
-        let descendant_pid_path = state
-            .stem_separation
-            .workspace
-            .as_ref()
-            .unwrap()
-            .join("descendant.pid");
-        for _ in 0..200 {
-            if descendant_pid_path.exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(descendant_pid_path.exists());
-        let direct_pid = control.child_pid.load(Ordering::Acquire);
-        assert_ne!(direct_pid, 0);
+        let workspace = state.stem_separation.workspace.as_ref().unwrap();
+        let direct_pid = wait_for_fake_worker_pid(workspace);
         let ctx = egui::Context::default();
         let palette =
             crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
@@ -1297,10 +1388,8 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
     fn dropping_audio_viewer_cancels_stem_worker_and_descendants() {
         let directory = test_dir("drop");
         let jobs = BackgroundJobs::new(1, 1);
-        let script =
-            "(sleep 1; touch \"$2/descendant-finished\") &\necho $! > \"$2/descendant.pid\"\nwait";
         let mut state = test_state(&directory.join("input.wav"));
-        state.start_stem_separation_on(&jobs, fake_worker(&directory, script));
+        state.start_stem_separation_on(&jobs, fake_worker(&directory, CANCELLABLE_WORKER));
         let control = state
             .stem_separation
             .process_control
@@ -1308,15 +1397,7 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
             .unwrap()
             .clone();
         let workspace = state.stem_separation.workspace.as_ref().unwrap().clone();
-        for _ in 0..200 {
-            if workspace.join("descendant.pid").exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(workspace.join("descendant.pid").exists());
-        let direct_pid = control.child_pid.load(Ordering::Acquire);
-        assert_ne!(direct_pid, 0);
+        let direct_pid = wait_for_fake_worker_pid(&workspace);
         drop(state);
         assert!(control.cancel.load(Ordering::Acquire));
         wait_for_process_exit(direct_pid);
@@ -1337,11 +1418,9 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
         );
         let original_bytes = std::fs::read(&source).unwrap();
         let jobs = BackgroundJobs::new(1, 1);
-        let script =
-            "(sleep 1; touch \"$2/descendant-finished\") &\necho $! > \"$2/descendant.pid\"\nwait";
         let mut state = test_state(&source);
         state.active_mode = AudioToolMode::StemSeparation;
-        state.start_stem_separation_on(&jobs, fake_worker(&directory, script));
+        state.start_stem_separation_on(&jobs, fake_worker(&directory, CANCELLABLE_WORKER));
         let control = state
             .stem_separation
             .process_control
@@ -1349,15 +1428,7 @@ printf '{"vocals":"vocals.wav","drums":"drums.wav","bass":"bass.wav","other":"ot
             .unwrap()
             .clone();
         let workspace = state.stem_separation.workspace.as_ref().unwrap().clone();
-        for _ in 0..200 {
-            if workspace.join("descendant.pid").exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(workspace.join("descendant.pid").exists());
-        let direct_pid = control.child_pid.load(Ordering::Acquire);
-        assert_ne!(direct_pid, 0);
+        let direct_pid = wait_for_fake_worker_pid(&workspace);
 
         let ctx = egui::Context::default();
         let palette =

@@ -169,6 +169,51 @@ mod tests {
     }
 
     #[test]
+    fn pixmap_backgrounds_render_only_from_the_notebook_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let local = temp.path().join("local");
+        std::fs::create_dir_all(local.join("images")).unwrap();
+        let notebook = local.join("notes.xopp");
+        let outside = temp.path().join("outside.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]))
+            .save(&outside)
+            .unwrap();
+        std::fs::copy(&outside, local.join("images/inside.png")).unwrap();
+        std::fs::copy(&outside, local.join("notes.xopp.inside.png")).unwrap();
+        std::os::unix::fs::symlink("images/inside.png", local.join("inside.png")).unwrap();
+        std::os::unix::fs::symlink("../outside.png", local.join("alias.png")).unwrap();
+        std::os::unix::fs::symlink(&outside, local.join("notes.xopp.alias.png")).unwrap();
+        let preview = |name: &str, domain: &str| {
+            let xml = format!(
+                "<xournal><page width='32' height='32'><background type='pixmap' domain='{domain}' filename='{name}'/></page></xournal>"
+            );
+            render(
+                &mut Cursor::new(xml),
+                &notebook,
+                1,
+                32,
+                &AtomicBool::new(false),
+            )
+        };
+        for (name, domain) in [
+            ("images/inside.png", "absolute"),
+            ("inside.png", "absolute"),
+            ("inside.png", "attach"),
+        ] {
+            assert!(preview(name, domain).is_ok(), "{name} ({domain})");
+        }
+        for (name, domain) in [
+            (outside.to_str().unwrap(), "absolute"),
+            ("../outside.png", "absolute"),
+            ("alias.png", "absolute"),
+            ("file:images/inside.png", "absolute"),
+            ("alias.png", "attach"),
+        ] {
+            assert!(preview(name, domain).is_err(), "{name} ({domain})");
+        }
+    }
+
+    #[test]
     fn plain_xml_versions_and_resource_budgets_are_checked() {
         let xml = |body: &str| Cursor::new(body.as_bytes().to_vec());
         let cancel = AtomicBool::new(false);

@@ -1,16 +1,13 @@
 //! Isolated barcode decoder protocol and its cancellable process supervisor.
 
-use crate::image_preview::{
-    ImageToolProcessControl, clear_image_tool_pid_if_owned, spawn_image_tool_child,
-    terminate_image_tool_process,
-};
+use crate::image_preview::ImageToolProcessControl;
 use image::RgbaImage;
+use little_clip_core::process::CommandError;
 use little_clip_ops::barcode::BarcodeDetection;
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const OUTPUT_HEADROOM_BYTES: u64 = 8 * 1024 * 1024;
 const COPY_CHUNK_BYTES: usize = 64 * 1024;
@@ -119,13 +116,6 @@ pub fn run_helper(input: &Path, output: &Path) -> Result<(), String> {
     write_bounded_json(output, &detections, output_limit(expected))
 }
 
-fn kill_group_and_reap(child: &mut std::process::Child, control: &ImageToolProcessControl) {
-    let pid = child.id();
-    terminate_image_tool_process(pid);
-    let _ = child.wait();
-    clear_image_tool_pid_if_owned(&control.child_pid, pid);
-}
-
 /// A cancelled scan never returns detections, even if the child exits concurrently.
 pub(crate) fn scan_in_child(
     image: RgbaImage,
@@ -141,59 +131,40 @@ pub(crate) fn scan_in_child(
     if control.cancel.load(Ordering::Acquire) {
         return Err("barcode scan cancelled".into());
     }
-    let mut command = Command::new(program);
-    command
-        .arg("--internal-barcode-worker")
-        .arg(&input)
-        .arg(&output)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut child = spawn_image_tool_child(command, control)?;
-    let pid = child.id();
-    let started = Instant::now();
-    loop {
-        if control.cancel.load(Ordering::Acquire) {
-            kill_group_and_reap(&mut child, control);
-            return Err("barcode scan cancelled".into());
-        }
-        if started.elapsed() >= SCAN_TIMEOUT {
-            kill_group_and_reap(&mut child, control);
-            return Err("barcode scan timed out".into());
-        }
-        let status = match child.try_wait() {
-            Ok(status) => status,
-            Err(error) => {
-                kill_group_and_reap(&mut child, control);
-                return Err(error.to_string());
-            }
-        };
-        match status {
-            Some(status) if status.success() => {
-                clear_image_tool_pid_if_owned(&control.child_pid, pid);
-                break;
-            }
-            Some(status) => {
-                clear_image_tool_pid_if_owned(&control.child_pid, pid);
-                let error_path = output.with_extension("error");
-                let detail = std::fs::metadata(&error_path)
-                    .ok()
-                    .filter(|metadata| metadata.len() <= 4096)
-                    .and_then(|_| std::fs::read_to_string(error_path).ok());
-                return Err(
-                    detail.unwrap_or_else(|| format!("barcode worker exited with {status}"))
-                );
-            }
-            None => std::thread::sleep(Duration::from_millis(10)),
-        }
-    }
+    let limit = output_limit(image_bytes);
+    let status = crate::worker_cli::image_worker_request(
+        program,
+        "--internal-barcode-worker",
+        &input,
+        &output,
+        SCAN_TIMEOUT,
+        limit,
+    )
+    .map_err(|error| error.to_string())?
+    .run_cancellable(&control.cancel)
+    .map_err(|error| match error {
+        CommandError::Cancelled => "barcode scan cancelled".into(),
+        CommandError::TimedOut { .. } => "barcode scan timed out".into(),
+        error => error.to_string(),
+    })?
+    .status;
     if control.cancel.load(Ordering::Acquire) {
         return Err("barcode scan cancelled".into());
     }
-    let size = std::fs::metadata(&output)
-        .map_err(|error| error.to_string())?
-        .len();
-    if size > output_limit(image_bytes) {
+    let size = std::fs::metadata(&output).map(|metadata| metadata.len());
+    if !status.success() {
+        if size.is_ok_and(|size| size >= limit) {
+            return Err("barcode scan output exceeds limit".into());
+        }
+        let detail = little_clip_core::kernel_interface::read_content_bounded(
+            &output.with_extension("error"),
+            4096,
+        )
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok());
+        return Err(detail.unwrap_or_else(|| format!("barcode worker exited with {status}")));
+    }
+    if size.map_err(|error| error.to_string())? > limit {
         return Err("barcode scan output exceeds limit".into());
     }
     let bytes = std::fs::read(output).map_err(|error| error.to_string())?;
@@ -205,6 +176,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
+    use std::time::Instant;
 
     fn qr_image(payload: &str) -> RgbaImage {
         use rxing::Writer;

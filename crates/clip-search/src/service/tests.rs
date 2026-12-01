@@ -70,6 +70,79 @@ fn failed_files_wait_without_queued_work_and_manual_rebuild_resets_retries() {
 }
 
 #[test]
+fn source_verification_failure_keeps_sibling_work_and_hides_the_failed_revision() {
+    for (ready_alias, publishing) in [(true, false), (false, false), (false, true)] {
+        let fixture = TestFixture::new();
+        let root = SourceRoot::from_root(&fixture.root);
+        let id = fixture.store.roots().unwrap()[0].id;
+        let file_id = fixture.file;
+        let entry = fixture.entry;
+        if !ready_alias {
+            fixture
+                .store
+                .connection
+                .execute("UPDATE files SET state='pending' WHERE id=?1", [file_id])
+                .unwrap();
+        }
+        let mut worker = test_worker(&root.path, Some(fixture.store));
+        worker.monitor.register(id, root.clone());
+        let mut file = FileWork::new(root.clone(), id, 1, entry.clone(), file_id);
+        file.source_check = SourceCheck::Extract(None);
+        file.publishing = publishing;
+        // Match the already failed partial-publication path as well as the
+        // ordinary checkpoint path. Neither may publish after a failed Verify.
+        file.failed = publishing;
+        if !ready_alias {
+            file.segments = (0..8)
+                .map(|index| Segment {
+                    modality: "text".into(),
+                    location: format!("passage {index}"),
+                    text: "staged content".into(),
+                    input_hash: vec![index; 32],
+                    vector: None,
+                })
+                .collect();
+        }
+        let sibling_path = root.path.join("sibling");
+        let mut sibling = entry.clone();
+        sibling.path = sibling_path.clone();
+        worker.work.push_back(Work::File(Box::new(FileWork::new(
+            root.clone(),
+            id,
+            1,
+            sibling,
+            file_id + 1,
+        ))));
+        worker.readers.completed_with(
+            id,
+            1,
+            &entry.path,
+            Request::Verify {
+                root,
+                entry: entry.clone(),
+            },
+            Err("Source changed during verification".into()),
+        );
+
+        worker.index_file(file).unwrap();
+        assert_eq!(worker.work.len(), 1);
+        assert!(
+            matches!(worker.work.front(), Some(Work::File(file)) if file.entry.path == sibling_path)
+        );
+        let store = worker.database().unwrap();
+        let (state, segment_count): (String, usize) = store.connection.query_row(
+            "SELECT state,(SELECT COUNT(*) FROM segments WHERE file_id=?1) FROM files WHERE id=?1",
+            [file_id], |row| Ok((row.get(0)?,row.get(1)?)),
+        ).unwrap();
+        assert_eq!((state.as_str(), segment_count), ("failed", 1));
+        assert!(matches!(
+            store.file_retry(file_id).unwrap(),
+            super::super::store::Retry::After(_)
+        ));
+    }
+}
+
+#[test]
 fn committed_quantum_releases_payload_and_admits_a_third_root_before_long_files_finish() {
     let fixture = TestFixture::new();
     let root = SourceRoot::from_root(&fixture.root);
@@ -120,8 +193,9 @@ fn committed_quantum_releases_payload_and_admits_a_third_root_before_long_files_
         },
         Reply::Verified,
     );
-    assert!(
-        !worker.checkpoint_file(&mut current).unwrap(),
+    assert_eq!(
+        worker.checkpoint_file(&mut current).unwrap(),
+        super::indexing::FileProgress::Waiting,
         "a committed eight-segment quantum must yield"
     );
     assert!(current.prepared.is_none() && current.segments.is_empty());
@@ -156,8 +230,9 @@ fn committed_quantum_releases_payload_and_admits_a_third_root_before_long_files_
     );
     assert_eq!(resumed.segments.len(), 8);
     assert!(resumed.resume_hash.is_some());
-    assert!(
+    assert_eq!(
         worker.checkpoint_file(&mut resumed).unwrap(),
+        super::indexing::FileProgress::Ready,
         "resuming a prefix must not yield it again without new segments"
     );
     assert!(resumed.staging.is_some());
@@ -410,6 +485,91 @@ fn inventory_application_yields_without_completing_or_retiring_partial_coverage(
             .unwrap(),
         514
     );
+}
+
+#[test]
+fn refused_watch_keeps_successful_inventory_on_the_periodic_cadence() {
+    let fixture = TestFixture::new();
+    let root = SourceRoot::from_root(&fixture.root);
+    let id = fixture.store.roots().unwrap()[0].id;
+    let mut worker = test_worker(&root.path, Some(fixture.store));
+    worker.monitor.started(id, root.clone());
+    let inotify = worker.monitor.prepare_watch(0).unwrap();
+    worker.readers.refused_watch(id, 1, root.clone(), inotify);
+    assert!(
+        worker
+            .read_inventory(&root, id, 1, &root.path)
+            .unwrap()
+            .is_none()
+    );
+    worker.monitor.succeeded(id);
+    let now = Instant::now();
+    assert!(
+        worker
+            .monitor
+            .due(&HashSet::new(), now + Duration::from_secs(60))
+            .is_empty()
+    );
+    let backstop = worker
+        .monitor
+        .due(&HashSet::new(), now + Duration::from_secs(301));
+    assert_eq!(backstop.len(), 1);
+    assert!(backstop[0].directories.is_none());
+    worker.cancel_reads(Some(id));
+}
+
+#[test]
+fn delta_inventory_visits_new_children_and_checks_absence_only_for_missing_children() {
+    let (mut fixture, mut worker, mut inventory) = inventory_fixture(0);
+    let existing = inventory.path.join("existing");
+    let newer = inventory.path.join("observed-by-newer-inventory");
+    let missing = inventory.path.join("missing");
+    let new = inventory.path.join("new");
+    for path in [&existing, &newer, &new] {
+        std::fs::create_dir(path).unwrap();
+    }
+    for path in [&existing, &missing] {
+        fixture
+            .store
+            .directory_complete(inventory.id, inventory.generation, path)
+            .unwrap();
+    }
+    inventory.recursive = false;
+    inventory.generation = fixture.store.begin_delta(inventory.id).unwrap();
+    let newer_generation = fixture.store.begin_delta(inventory.id).unwrap();
+    fixture
+        .store
+        .directory_complete(inventory.id, newer_generation, &newer)
+        .unwrap();
+    inventory.entries = filesystem::read_directory(&inventory.path, &AtomicBool::new(false))
+        .unwrap()
+        .entries
+        .into();
+    worker.store = Some(fixture.store);
+    while !inventory.entries.is_empty() {
+        worker.observe_inventory(&mut inventory).unwrap();
+    }
+    let absence_checks = worker
+        .database()
+        .unwrap()
+        .unseen_children(inventory.id, inventory.generation, &inventory.path)
+        .unwrap();
+    assert!(!absence_checks.contains(&existing));
+    assert!(!absence_checks.contains(&newer));
+    assert!(absence_checks.contains(&missing));
+    let scheduled: Vec<_> = worker
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            Work::Directory {
+                path,
+                recursive: true,
+                ..
+            } => Some(path),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scheduled, [&new]);
 }
 
 #[test]
@@ -1339,6 +1499,31 @@ for line in sys.stdin:
         result.update(dimension=768,count=1,vectors=base64.b64encode(vector).decode())
     print(json.dumps(result),flush=True)
 "#).unwrap();
+}
+
+#[test]
+fn unrelated_search_errors_preserve_the_resident_model() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut worker = test_worker(directory.path(), None);
+    model_preemption_fixture(&mut worker, "unused");
+    let cancel = Arc::new(AtomicBool::new(false));
+    let model = worker.model(Role::Embedding, &cancel).unwrap();
+    let resident = model.info["pid"].clone();
+    let backend = model.backend_status();
+    worker
+        .command(Command::Search {
+            id: 1,
+            path: directory.path().to_owned(),
+            query: Query::parse(r#":q:"Find a date?""#).unwrap(),
+            here: None,
+            hidden: false,
+            cancel,
+        })
+        .unwrap();
+    assert_eq!(worker.model.as_ref().unwrap().info["pid"], resident);
+    let snapshot = worker.snapshot.lock().unwrap();
+    assert_eq!(snapshot.backend, backend);
+    assert!(snapshot.result.as_ref().unwrap().result.is_err());
 }
 
 #[test]

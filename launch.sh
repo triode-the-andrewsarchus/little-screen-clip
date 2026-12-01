@@ -10,14 +10,18 @@ cd "$SCRIPT_DIR"
 
 PID_FILE="$SCRIPT_DIR/.little-clipd.pid"
 LOG_FILE="$SCRIPT_DIR/little-clipd.log"
+WORKSPACE_TARGET_DIR="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"
+if [[ "$WORKSPACE_TARGET_DIR" != /* ]]; then
+    WORKSPACE_TARGET_DIR="$SCRIPT_DIR/$WORKSPACE_TARGET_DIR"
+fi
 # Partial builds can leave different binaries available in different profiles.
 function workspace_binary() {
     local binary="$1"
-    local release="$SCRIPT_DIR/target/release/$binary"
+    local release="$WORKSPACE_TARGET_DIR/release/$binary"
     if [ -x "$release" ]; then
         printf '%s\n' "$release"
     else
-        printf '%s\n' "$SCRIPT_DIR/target/debug/$binary"
+        printf '%s\n' "$WORKSPACE_TARGET_DIR/debug/$binary"
     fi
 }
 
@@ -25,7 +29,7 @@ DAEMON_BIN=$(workspace_binary little-clipd)
 CLIPCTL_BIN=$(workspace_binary clipctl)
 WORKBENCH_BIN=$(workspace_binary clip-workbench)
 
-SOCKET_PATH="${XDG_RUNTIME_DIR:-/tmp}/little-screen-clip.sock"
+SOCKET_PATH="${XDG_RUNTIME_DIR:-/tmp/little-screen-clip-$EUID}/little-screen-clip.sock"
 SYSTEMD_SERVICE_NAME="little-screen-clip.service"
 
 # Colors
@@ -205,37 +209,18 @@ function is_systemd_run() {
     [ -n "$LITTLE_SCREEN_CLIP_SYSTEMD" ]
 }
 
-function stop_systemd_service_if_active() {
-    if ! is_systemd_run && command -v systemctl >/dev/null 2>&1; then
-        if systemctl --user is-active --quiet "$SYSTEMD_SERVICE_NAME" 2>/dev/null; then
-            echo -e "${YELLOW}Detected active systemd service '$SYSTEMD_SERVICE_NAME'. Stopping it for development session...${NC}"
-            systemctl --user stop "$SYSTEMD_SERVICE_NAME" 2>/dev/null || true
-            sleep 0.5
-        fi
-    fi
+function local_systemd_service_active() {
+    ! is_systemd_run &&
+        [ "$(systemctl --user show --property=WorkingDirectory --value "$SYSTEMD_SERVICE_NAME" 2>/dev/null)" = "$SCRIPT_DIR" ] &&
+        systemctl --user is-active --quiet "$SYSTEMD_SERVICE_NAME" 2>/dev/null
 }
 
 function is_running() {
-    if [ -f "$PID_FILE" ]; then
-        local pid
-        pid=$(cat "$PID_FILE" 2>/dev/null || true)
-        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-            return 0
-        fi
-    fi
-    # Fallback to pgrep
-    if pgrep -x "little-clipd" >/dev/null 2>&1; then
-        return 0
-    fi
-    return 1
+    get_pid >/dev/null
 }
 
 function get_pid() {
-    if [ -f "$PID_FILE" ]; then
-        cat "$PID_FILE" 2>/dev/null || true
-    else
-        pgrep -x "little-clipd" | head -n 1
-    fi
+    python3 "$SCRIPT_DIR/scripts/daemon_process.py" get "$PID_FILE" "$WORKSPACE_TARGET_DIR"
 }
 
 function build_if_needed() {
@@ -264,40 +249,50 @@ function ensure_media_worker() {
 }
 
 function start_daemon() {
-    stop_systemd_service_if_active
+    if local_systemd_service_active; then
+        echo -e "${YELLOW}Stopping this checkout's systemd service for the development session...${NC}"
+        systemctl --user stop "$SYSTEMD_SERVICE_NAME" || return $?
+    fi
 
     if is_systemd_run && is_running; then
         echo -e "${YELLOW}Stopping manual little-clipd instance before systemd takeover...${NC}"
-        stop_daemon
+        stop_daemon || return $?
     fi
 
-    if is_running; then
-        echo -e "${YELLOW}little-clipd is already running${NC} (PID: $(get_pid))"
+    local pid
+    if pid=$(get_pid); then
+        echo -e "${YELLOW}little-clipd is already running${NC} (PID: $pid)"
         return 0
     fi
 
     build_if_needed
 
     echo -e "${BLUE}Starting little-clipd in background...${NC}"
-    # Remove stale socket
-    rm -f "$SOCKET_PATH"
-
     setsid "$DAEMON_BIN" > "$LOG_FILE" 2>&1 < /dev/null &
     local daemon_pid=$!
     disown "$daemon_pid" 2>/dev/null || true
     echo "$daemon_pid" > "$PID_FILE"
 
-    # Wait up to 3 seconds for socket creation
+    # The daemon owns stale-socket cleanup. Wait for a response from the new listener.
     local waited=0
-    while [ ! -S "$SOCKET_PATH" ] && [ $waited -lt 15 ]; do
+    local ready=false
+    while [ $waited -lt 15 ] && kill -0 "$daemon_pid" 2>/dev/null; do
+        if [ -S "$SOCKET_PATH" ] &&
+            LITTLE_CLIP_EXPECT_DAEMON_PID="$daemon_pid" timeout 0.2s "$CLIPCTL_BIN" is-locked >/dev/null 2>&1; then
+            ready=true
+            break
+        fi
         sleep 0.2
         waited=$((waited + 1))
     done
 
-    if kill -0 "$daemon_pid" 2>/dev/null; then
+    if [ "$ready" = true ] && kill -0 "$daemon_pid" 2>/dev/null; then
         echo -e "${GREEN}little-clipd started successfully!${NC} (PID: $daemon_pid)"
         echo -e "  Logs: ${CYAN}$LOG_FILE${NC}"
         echo -e "  IPC:  ${CYAN}$SOCKET_PATH${NC}"
+    elif kill -0 "$daemon_pid" 2>/dev/null; then
+        echo -e "${YELLOW}little-clipd is running but has not answered IPC yet.${NC} Check $LOG_FILE"
+        return 1
     else
         echo -e "${RED}little-clipd failed to stay alive.${NC} Check logs:"
         tail -n 15 "$LOG_FILE"
@@ -307,47 +302,29 @@ function start_daemon() {
 }
 
 function stop_daemon() {
-    if ! is_systemd_run && command -v systemctl >/dev/null 2>&1; then
-        if systemctl --user is-active --quiet "$SYSTEMD_SERVICE_NAME" 2>/dev/null; then
-            echo -e "${YELLOW}Stopping systemd service '$SYSTEMD_SERVICE_NAME'...${NC}"
-            systemctl --user stop "$SYSTEMD_SERVICE_NAME" 2>/dev/null || true
-        fi
+    if local_systemd_service_active; then
+        echo -e "${YELLOW}Stopping systemd service '$SYSTEMD_SERVICE_NAME'...${NC}"
+        systemctl --user stop "$SYSTEMD_SERVICE_NAME"
+        return $?
     fi
 
-    if ! is_running; then
+    local result=0
+    python3 "$SCRIPT_DIR/scripts/daemon_process.py" stop "$PID_FILE" "$WORKSPACE_TARGET_DIR" || result=$?
+    if [ "$result" = 3 ]; then
         echo -e "${YELLOW}little-clipd is not running.${NC}"
-        rm -f "$PID_FILE"
         return 0
     fi
-
-    local pid
-    pid=$(get_pid)
-    echo -e "${YELLOW}Stopping little-clipd${NC} (PID: $pid)..."
-
-    kill "$pid" 2>/dev/null || true
-    pkill -x "little-clipd" 2>/dev/null || true
-
-    local count=0
-    while is_running && [ $count -lt 10 ]; do
-        sleep 0.2
-        count=$((count + 1))
-    done
-
-    if is_running; then
-        echo -e "${RED}Force killing little-clipd...${NC}"
-        pkill -9 -x "little-clipd" 2>/dev/null || true
+    if [ "$result" != 0 ]; then
+        return "$result"
     fi
-
-    rm -f "$PID_FILE" "$SOCKET_PATH"
     echo -e "${GREEN}little-clipd stopped.${NC}"
 }
 
 function status_daemon() {
     echo -e "${BOLD}${CYAN}=== LITTLE SCREEN CLIP STATUS ===${NC}"
     echo -e "Distro:  $(detect_distro_name) ($(detect_distro_id))"
-    if is_running; then
-        local pid
-        pid=$(get_pid)
+    local pid
+    if pid=$(get_pid); then
         echo -e "Daemon:  ${GREEN}RUNNING${NC} (PID: $pid)"
         echo -e "Socket:  ${GREEN}ACTIVE${NC} ($SOCKET_PATH)"
         echo -e "Log:     $LOG_FILE"
@@ -399,35 +376,53 @@ function run_file_manager() {
     local file_manager_bin binary_dir
     file_manager_bin=$(workspace_binary clip-file-manager)
     binary_dir=$(dirname "$file_manager_bin")
-    if [ ! -x "$file_manager_bin" ] || [ ! -x "$binary_dir/timelens" ] || [ ! -x "$binary_dir/video-strip" ]; then
+    if [ ! -x "$file_manager_bin" ] ||
+       { [ ! -x "$binary_dir/timelens" ] && [ ! -x "$WORKSPACE_TARGET_DIR/tools/timelens/timelens" ]; } ||
+       { [ ! -x "$binary_dir/video-strip" ] && [ ! -x "$WORKSPACE_TARGET_DIR/tools/video-strip/video-strip" ]; }; then
         ensure_dependencies
         "$SCRIPT_DIR/scripts/build_timelens.sh"
         "$SCRIPT_DIR/scripts/build_video_strip.sh"
     fi
     if [ ! -x "$file_manager_bin" ]; then
-        cargo build --release -p clip-file-manager -p clip-media-worker
-        file_manager_bin="$SCRIPT_DIR/target/release/clip-file-manager"
+        python3 "$SCRIPT_DIR/scripts/cargo_cache.py" build --release -p clip-file-manager -p clip-media-worker
+        file_manager_bin="$WORKSPACE_TARGET_DIR/release/clip-file-manager"
     fi
     ensure_media_worker "$file_manager_bin"
     ensure_sigrok_decoder "$(dirname "$file_manager_bin")"
     "$file_manager_bin" "$@"
 }
 
-function run_test() {
-    if is_running; then
+function run_test() (
+    local manager=none
+    if local_systemd_service_active; then
+        manager=systemd
+    elif is_running; then
+        manager=manual
+    fi
+    if [ "$manager" != none ]; then
         echo -e "${YELLOW}Stopping daemon temporarily to release USB device for test...${NC}"
-        stop_daemon
-        local restart_needed=1
+        stop_daemon || exit $?
+        trap '
+            result=$?
+            set +e
+            restart_result=0
+            echo -e "${BLUE}Restarting daemon...${NC}"
+            if [ "$manager" = systemd ]; then
+                systemctl --user start "$SYSTEMD_SERVICE_NAME" || restart_result=$?
+            else
+                ( set -e; start_daemon )
+                restart_result=$?
+            fi
+            if [ "$result" != 0 ]; then exit "$result"; fi
+            exit "$restart_result"
+        ' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
     fi
 
     echo -e "${BLUE}Running direct screen hardware test...${NC}"
-    cargo run --bin test_screen
-
-    if [ "$restart_needed" = "1" ]; then
-        echo -e "${BLUE}Restarting daemon...${NC}"
-        start_daemon
-    fi
-}
+    python3 "$SCRIPT_DIR/scripts/cargo_cache.py" run --bin test_screen
+)
 
 function copy_right() {
     build_if_needed
@@ -472,59 +467,6 @@ function manage_service() {
             echo "Usage: ./launch.sh service [start|stop|restart|status|enable|disable|logs]"
             ;;
     esac
-}
-
-function sweep_target() {
-    local keep_n="${1:-2}"
-    local maxsize="${LITTLE_CLIP_TARGET_MAXSIZE:-20GB}"
-    if [[ ! "$keep_n" =~ ^[0-9]+$ ]]; then
-        echo -e "${RED}Incremental retention must be a non-negative integer.${NC}" >&2
-        return 1
-    fi
-    local target_dir
-    target_dir=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
-    echo -e "${BLUE}Sweeping target artifacts with cargo-sweep...${NC}"
-    if command -v cargo-sweep >/dev/null 2>&1; then
-        # --installed alone keeps every artifact made by the current compiler.
-        # Size eviction must run first: toolchain inspection touches fingerprints
-        # and would otherwise make old artifacts look recently used.
-        cargo sweep --maxsize "$maxsize"
-        cargo sweep --installed
-    else
-        echo -e "${YELLOW}cargo-sweep unavailable; clearing debug artifacts with cargo clean --profile dev. Install cargo-sweep to retain a bounded cache.${NC}"
-        cargo clean --profile dev
-    fi
-
-    echo -e "${BLUE}Pruning stale incremental compilation sessions (retaining newest ${keep_n})...${NC}"
-    python3 - "$target_dir" "$keep_n" <<'PY'
-import shutil
-import sys
-from pathlib import Path
-
-target_dir = Path(sys.argv[1])
-keep_n = int(sys.argv[2])
-total_freed = 0
-total_removed = 0
-for inc_root in target_dir.glob('**/incremental'):
-    for crate_dir in inc_root.iterdir():
-        if not crate_dir.is_dir() or crate_dir.is_symlink():
-            continue
-        # rustc stores sessions inside each crate/configuration directory.
-        sessions = [p for p in crate_dir.glob('s-*') if p.is_dir() and not p.is_symlink()]
-        sessions.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-        for p in sessions[keep_n:]:
-            sz = sum(f.stat().st_size for f in p.rglob('*') if f.is_file())
-            shutil.rmtree(p)
-            # Session lock names omit the final working-directory hash.
-            (crate_dir / (p.name.rsplit('-', 1)[0] + '.lock')).unlink(missing_ok=True)
-            total_freed += sz
-            total_removed += 1
-if total_freed > 0:
-    print(f'Pruned {total_removed} stale incremental session(s), freeing {total_freed / (1024**3):.2f} GB.')
-else:
-    print('Incremental cache is clean (no sessions beyond retention threshold).')
-PY
-    echo -e "${GREEN}Target sweep completed!${NC}"
 }
 
 # Subcommand routing
@@ -635,23 +577,18 @@ case "${1:-}" in
         shift || true
         ensure_dependencies
         echo -e "${BLUE}Building workspace (release mode)...${NC}"
-        if [ "$#" -eq 0 ]; then
-            python3 "$SCRIPT_DIR/scripts/build_workspace.py"
-        else
-            # Partial/custom builds do not describe the full workspace graph.
-            cargo build --release "$@"
-            python3 "$SCRIPT_DIR/scripts/build_media_helper.py"
-        fi
-        if [ -x "$SCRIPT_DIR/target/release/clip-file-manager" ]; then
-            "$SCRIPT_DIR/scripts/build_sigrok_decoder.sh" || echo 'Optional Sigrok decoder build failed.' >&2
+        python3 "$SCRIPT_DIR/scripts/build_workspace.py" "$@"
+        if [ -x "$WORKSPACE_TARGET_DIR/release/clip-file-manager" ]; then
+            "$SCRIPT_DIR/scripts/build_sigrok_decoder.sh" "$WORKSPACE_TARGET_DIR/tools/sigrok-decoder" ||
+                echo 'Optional Sigrok decoder build failed.' >&2
             "$SCRIPT_DIR/scripts/build_timelens.sh"
             "$SCRIPT_DIR/scripts/build_video_strip.sh"
         fi
-        echo -e "${GREEN}Build complete! (target/release)${NC}"
+        echo -e "${GREEN}Build complete! ($WORKSPACE_TARGET_DIR/release)${NC}"
         ;;
     sweep)
         shift || true
-        sweep_target "${1:-2}"
+        python3 "$SCRIPT_DIR/scripts/build_workspace.py" --sweep "${1:-2}"
         ;;
     deps|dependencies)
         ensure_dependencies 1

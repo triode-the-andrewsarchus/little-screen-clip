@@ -87,7 +87,10 @@ impl PdfEditorState {
             PdfDecodePoll::AlreadyReady => return,
             PdfDecodePoll::QueueFull | PdfDecodePoll::Cancelled => self.decode_job = None,
             PdfDecodePoll::Failed(error) => {
-                if let Some(page) = self.pages.get_mut(page_num - 1) {
+                if let Some(page) = page_num
+                    .checked_sub(1)
+                    .and_then(|index| self.pages.get_mut(index))
+                {
                     page.error = Some(format!("PDF preview decode failed: {error}"));
                 }
                 self.decode_job = None;
@@ -103,15 +106,17 @@ impl PdfEditorState {
             let selected_waiting = self.selected_page.is_some_and(|selected| {
                 selected != job.raster.page_num()
                     && self.decode_requests.contains(&selected)
-                    && self.pages.get(selected - 1).is_some_and(|page| {
-                        page.error.is_none()
-                            && page.raster.is_some()
-                            && (page.texture.is_none()
-                                || page
-                                    .raster
-                                    .as_ref()
-                                    .is_some_and(|raster| raster.needs_render(PAGE_RASTER_MAX_DIM)))
-                    })
+                    && selected
+                        .checked_sub(1)
+                        .and_then(|index| self.pages.get(index))
+                        .is_some_and(|page| {
+                            page.error.is_none()
+                                && page.raster.is_some()
+                                && (page.texture.is_none()
+                                    || page.raster.as_ref().is_some_and(|raster| {
+                                        raster.needs_render(PAGE_RASTER_MAX_DIM)
+                                    }))
+                        })
             });
             if !self.decode_requests.contains(&job.raster.page_num()) || selected_waiting {
                 if job.ready.is_some() {
@@ -126,29 +131,21 @@ impl PdfEditorState {
                 .selected_page
                 .into_iter()
                 .chain(self.decode_requests.iter().copied())
-                .find(|page_num| {
-                    self.decode_requests.contains(page_num)
-                        && self.pages.get(page_num - 1).is_some_and(|page| {
-                            page.error.is_none()
-                                && page.raster.is_some()
-                                && (page.texture.is_none()
-                                    || (self.selected_page == Some(*page_num)
-                                        && page.raster.as_ref().is_some_and(|raster| {
-                                            raster.needs_render(PAGE_RASTER_MAX_DIM)
-                                        })))
-                        })
+                .find_map(|page_num| {
+                    if !self.decode_requests.contains(&page_num) {
+                        return None;
+                    }
+                    let page = self.pages.get(page_num.checked_sub(1)?)?;
+                    let raster = page.raster.as_ref()?;
+                    let upgrade = self.selected_page == Some(page_num)
+                        && raster.needs_render(PAGE_RASTER_MAX_DIM);
+                    (page.error.is_none() && (page.texture.is_none() || upgrade))
+                        .then_some((raster, upgrade))
                 });
-            if let Some(page_num) = candidate {
-                let raster = self.pages[page_num - 1]
-                    .raster
-                    .as_ref()
-                    .expect("decode candidates have cached rasters")
-                    .clone();
-                let source = (self.selected_page == Some(page_num)
-                    && raster.needs_render(PAGE_RASTER_MAX_DIM))
-                .then(|| (self.path.clone(), PAGE_RASTER_MAX_DIM, self.source));
+            if let Some((raster, upgrade)) = candidate {
+                let source = upgrade.then(|| (self.path.clone(), PAGE_RASTER_MAX_DIM, self.source));
                 self.decode_job = Some(PdfPageDecodeSlot::start(
-                    raster,
+                    raster.clone(),
                     source,
                     ctx,
                     self.read_check.clone(),

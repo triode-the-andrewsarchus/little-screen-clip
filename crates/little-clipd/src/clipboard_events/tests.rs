@@ -14,11 +14,13 @@ enum Change {
     Copy(Vec<u8>, String),
     Read(UnixStream),
     Replay(Vec<u8>),
+    SupersedeUnattachedOffers,
 }
 struct Server {
     device: Option<server_device::ZwlrDataControlDeviceV1>,
     source: Option<server_source::ZwlrDataControlSourceV1>,
     publications: Arc<AtomicU64>,
+    destroyed_offers: Arc<AtomicU64>,
 }
 #[derive(Clone)]
 enum Data {
@@ -27,6 +29,16 @@ enum Data {
 }
 impl Server {
     fn offer(&mut self, handle: &DisplayHandle, data: Data, types: Vec<String>) {
+        let offer = self.advertise(handle, data, types);
+        self.device.as_ref().unwrap().selection(Some(&offer));
+    }
+
+    fn advertise(
+        &self,
+        handle: &DisplayHandle,
+        data: Data,
+        types: Vec<String>,
+    ) -> server_offer::ZwlrDataControlOfferV1 {
         let device = self.device.as_ref().unwrap();
         let offer = device
             .client()
@@ -37,7 +49,7 @@ impl Server {
         for mime in types {
             offer.offer(mime);
         }
-        device.selection(Some(&offer));
+        offer
     }
 }
 // Both advertised globals initialize their resource with stateless user data.
@@ -137,7 +149,7 @@ impl ServerDispatch<server_source::ZwlrDataControlSourceV1, Mutex<Vec<String>>> 
 }
 impl ServerDispatch<server_offer::ZwlrDataControlOfferV1, Data> for Server {
     fn request(
-        _: &mut Self,
+        state: &mut Self,
         _: &Client,
         _: &server_offer::ZwlrDataControlOfferV1,
         request: server_offer::Request,
@@ -145,19 +157,24 @@ impl ServerDispatch<server_offer::ZwlrDataControlOfferV1, Data> for Server {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        if let server_offer::Request::Receive { mime_type, fd } = request {
-            match data {
+        match request {
+            server_offer::Request::Receive { mime_type, fd } => match data {
                 Data::External(bytes) => {
                     File::from(fd).write_all(bytes).unwrap();
                 }
                 Data::Daemon(source) => source.send(mime_type, fd.as_fd()),
+            },
+            server_offer::Request::Destroy => {
+                state.destroyed_offers.fetch_add(1, Ordering::Release);
             }
+            _ => {}
         }
     }
 }
 struct Fixture {
     changes: mpsc::Sender<Change>,
     publications: Arc<AtomicU64>,
+    destroyed_offers: Arc<AtomicU64>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 impl Drop for Fixture {
@@ -178,11 +195,14 @@ fn fixture() -> (Clipboard, watch::Receiver<Option<Arc<Incoming>>>, Fixture) {
     let (changes, receiver) = mpsc::channel();
     let publications = Arc::new(AtomicU64::new(0));
     let observed = publications.clone();
+    let destroyed_offers = Arc::new(AtomicU64::new(0));
+    let destroyed = Arc::clone(&destroyed_offers);
     let worker = std::thread::spawn(move || {
         let mut state = Server {
             device: None,
             source: None,
             publications: observed,
+            destroyed_offers: destroyed,
         };
         loop {
             display.dispatch_clients(&mut state).unwrap();
@@ -210,6 +230,19 @@ fn fixture() -> (Clipboard, watch::Receiver<Option<Arc<Incoming>>>, Fixture) {
                         .as_ref()
                         .unwrap()
                         .send("text/plain".into(), fd.as_fd()),
+                    Ok(Change::SupersedeUnattachedOffers) => {
+                        state.advertise(&handle, Data::External(Arc::new([])), Vec::new());
+                        state.advertise(
+                            &handle,
+                            Data::External(Arc::new([])),
+                            vec!["text/plain".into()],
+                        );
+                        let mut types: Vec<_> = (0..512)
+                            .map(|index| format!("application/x-other-{index}"))
+                            .collect();
+                        types.push("image/png".into());
+                        state.offer(&handle, Data::External(Arc::from(&b"new data"[..])), types);
+                    }
                     Err(mpsc::TryRecvError::Disconnected) => break,
                     Err(mpsc::TryRecvError::Empty) => {}
                 }
@@ -228,9 +261,31 @@ fn fixture() -> (Clipboard, watch::Receiver<Option<Arc<Incoming>>>, Fixture) {
         Fixture {
             changes,
             publications,
+            destroyed_offers,
             worker: Some(worker),
         },
     )
+}
+
+#[tokio::test]
+async fn abandoned_wayland_offers_are_destroyed_and_late_preferred_mime_is_used() {
+    let (clipboard, mut selections, server) = fixture();
+    selections.changed().await.unwrap();
+    selections.borrow_and_update();
+    server
+        .changes
+        .send(Change::SupersedeUnattachedOffers)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), selections.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let incoming = selections.borrow_and_update().clone().unwrap();
+    let (bytes, mime) = incoming.read().await.unwrap();
+    assert_eq!(bytes, b"new data");
+    assert_eq!(mime, "image/png");
+    assert!(clipboard.barrier().await.unwrap());
+    assert_eq!(server.destroyed_offers.load(Ordering::Acquire), 2);
 }
 async fn wait_for(mut condition: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -304,6 +359,135 @@ async fn identical_external_offers_are_distinct_and_tagged_publications_do_not_e
     assert_eq!(incoming.read().await.unwrap().0, bytes);
     assert_eq!(server.publications.load(Ordering::Acquire), 1);
     drop(clipboard);
+}
+
+#[tokio::test]
+async fn delayed_restore_requires_the_same_external_selection_and_left_item() {
+    use little_clip_core::{ClipItem, HandSide, SlotManager};
+
+    let (clipboard, mut selections, server) = fixture();
+    selections.changed().await.unwrap();
+    selections.borrow_and_update();
+    let left = ClipItem::from_text("old left");
+    let mut manager = SlotManager::default();
+    manager.push_to_hand(left.clone(), HandSide::Left);
+    let mut ctx = super::super::tests::test_context(manager);
+    Arc::get_mut(&mut ctx).unwrap().clipboard = Some(clipboard);
+
+    let mut serials = Vec::new();
+    for bytes in [b"routed".as_slice(), b"new desktop selection".as_slice()] {
+        server
+            .changes
+            .send(Change::Copy(bytes.to_vec(), "text/plain".into()))
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), selections.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        let incoming = selections.borrow_and_update().clone().unwrap();
+        assert_eq!(incoming.read().await.unwrap().0, bytes);
+        serials.push(incoming.serial);
+    }
+
+    ctx.restore_os_clipboard_after_route(left.clone(), serials[0])
+        .await;
+    assert_eq!(server.publications.load(Ordering::Acquire), 0);
+
+    let new_left = ClipItem::from_text("new left");
+    ctx.manager
+        .write()
+        .await
+        .push_to_hand(new_left.clone(), HandSide::Left);
+    ctx.restore_os_clipboard_after_route(left, serials[1]).await;
+    assert_eq!(server.publications.load(Ordering::Acquire), 0);
+
+    ctx.restore_os_clipboard_after_route(new_left, serials[1])
+        .await;
+    assert_eq!(server.publications.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+#[ignore = "use an isolated X server; this test changes its clipboard owner"]
+async fn x11_guarded_publication_rejects_superseded_selection() {
+    use x11rb::{
+        connection::Connection as _,
+        protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass},
+    };
+
+    let (connection, screen) = x11rb::connect(None).unwrap();
+    let root = connection.setup().roots[screen].root;
+    let selection = connection
+        .intern_atom(false, b"CLIPBOARD")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    let (clipboard, _selections) = Clipboard::spawn_x11().unwrap();
+    assert!(clipboard.barrier().await.unwrap());
+    let mut previous = clipboard.serial.load(Ordering::Acquire);
+    let mut owners = Vec::new();
+    for _ in 0..2 {
+        let owner = connection.generate_id().unwrap();
+        connection
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                owner,
+                root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_ONLY,
+                x11rb::COPY_FROM_PARENT,
+                &CreateWindowAux::new(),
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+        connection
+            .set_selection_owner(owner, selection, x11rb::CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
+        wait_for(|| !clipboard.is_current(previous)).await;
+        previous = clipboard.serial.load(Ordering::Acquire);
+        owners.push((owner, previous));
+    }
+
+    let mime = "text/plain".to_string();
+    let bytes: Arc<[u8]> = Arc::from(b"guarded".as_slice());
+    let (current_owner, current_serial) = owners[1];
+    assert!(
+        !clipboard
+            .publish_if_current(Arc::clone(&bytes), mime.clone(), owners[0].1)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        connection
+            .get_selection_owner(selection)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .owner,
+        current_owner
+    );
+    assert!(
+        clipboard
+            .publish_if_current(bytes, mime, current_serial)
+            .await
+            .unwrap()
+    );
+    assert_ne!(
+        connection
+            .get_selection_owner(selection)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .owner,
+        current_owner
+    );
 }
 
 #[tokio::test]
@@ -388,8 +572,16 @@ async fn repeated_identical_text_and_images_claim_only_new_routes() {
         })
         .await
         .unwrap();
-        let manager = ctx.manager.read().await;
-        assert!(manager.right_hand().is_some_and(matches));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if ctx.manager.read().await.right_hand().is_some_and(&matches) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
     }
     watcher.abort();
     let _ = watcher.await;
@@ -428,6 +620,96 @@ async fn a_lost_selection_connection_rejects_new_routes() {
         .arm_clipboard_route(Some(uuid::Uuid::new_v4()), HandSide::Right, 2000, false)
         .await;
     assert!(matches!(response, IpcResponse::Error { .. }));
+}
+
+#[tokio::test]
+async fn routes_are_claimed_while_a_native_transfer_is_still_waiting() {
+    use little_clip_core::{HandSide, SlotManager, ipc::ClipboardRouteStatus};
+    use tokio::time::{Instant, timeout};
+    let (commands, _) = mpsc::sync_channel(1);
+    let serial = Arc::new(AtomicU64::new(1));
+    let mut ctx = super::super::tests::test_context(SlotManager::default());
+    Arc::get_mut(&mut ctx).unwrap().clipboard = Some(Clipboard {
+        commands,
+        wakeup: None,
+        serial: Arc::clone(&serial),
+    });
+    let (selection, incoming) = watch::channel(None);
+    let watcher_ctx = Arc::clone(&ctx);
+    let watcher = tokio::spawn(async move {
+        super::super::capture_native_clipboard_events(&watcher_ctx, incoming).await;
+    });
+    let publish = |serial| {
+        let ctx = &ctx;
+        let selection = &selection;
+        let request = uuid::Uuid::new_v4();
+        async move {
+            ctx.route_next_clipboard.write().await.install(
+                Some(request),
+                HandSide::Right,
+                Instant::now() + Duration::from_secs(4),
+                false,
+            );
+            let (send, receive) = oneshot::channel();
+            let offer = Arc::new(Incoming {
+                serial,
+                observed: Instant::now(),
+                initial: false,
+                mime: "text/plain".into(),
+                reader: Mutex::new(Some(IncomingReader::X11(receive))),
+            });
+            selection.send_replace(Some(Arc::clone(&offer)));
+            (request, send, offer)
+        }
+    };
+    let (first_id, first, first_offer) = publish(1).await;
+    timeout(Duration::from_secs(2), async {
+        while first_offer.reader.lock().unwrap().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        ctx.route_next_clipboard
+            .write()
+            .await
+            .cancel(first_id, Instant::now()),
+        ClipboardRouteStatus::Claimed
+    );
+
+    serial.store(2, Ordering::Release);
+    let (second_id, second, _) = publish(2).await;
+    timeout(Duration::from_secs(2), async {
+        while ctx
+            .route_next_clipboard
+            .read()
+            .await
+            .status(second_id, Instant::now())
+            != ClipboardRouteStatus::Claimed
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(ctx.manager.read().await.right_hand().is_none());
+    first.send(Ok(b"superseded clipboard".to_vec())).unwrap();
+    second.send(Ok(b"current clipboard".to_vec())).unwrap();
+    drop(selection);
+    timeout(Duration::from_secs(2), watcher)
+        .await
+        .unwrap()
+        .unwrap();
+    let manager = ctx.manager.read().await;
+    assert!(manager.left_hand().is_none());
+    assert_eq!(
+        manager
+            .right_hand()
+            .and_then(little_clip_core::ClipItem::to_clipboard_text)
+            .as_deref(),
+        Some("current clipboard")
+    );
 }
 
 #[tokio::test]

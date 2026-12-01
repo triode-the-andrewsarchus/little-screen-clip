@@ -311,16 +311,7 @@ impl GerberDocument {
         let mut layer_canvas = Pixmap::new(width, height)
             .ok_or_else(|| "Could not allocate Gerber layer buffer".to_string())?;
 
-        render_flat_objects(
-            &mut layer_canvas,
-            &self.flat,
-            self.layer_color,
-            self.is_excellon,
-            transform,
-            min_stroke_mm,
-            self.aperture_chord_mm,
-            cancelled,
-        )?;
+        render_flat_objects(&mut layer_canvas, self, transform, min_stroke_mm, cancelled)?;
 
         // X2 FilePolarity describes the layer's material. Only legacy IPNEG
         // complements the image, after dark and clear objects are composited.
@@ -1193,16 +1184,15 @@ fn layer_color_for_type(ty: &LayerType) -> [u8; 3] {
 
 fn render_flat_objects(
     canvas: &mut Pixmap,
-    flat: &FlatLayer,
-    base_rgb: [u8; 3],
-    color_by_tool: bool,
+    document: &GerberDocument,
     view: Transform,
     min_stroke_mm: f64,
-    chord_mm: f64,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
+    let flat = &document.flat;
+    let [red, green, blue] = document.layer_color;
     let mut clear_paint = Paint::default();
-    clear_paint.set_color_rgba8(base_rgb[0], base_rgb[1], base_rgb[2], 235);
+    clear_paint.set_color_rgba8(red, green, blue, 235);
     clear_paint.blend_mode = BlendMode::Clear;
     clear_paint.anti_alias = true;
 
@@ -1210,10 +1200,10 @@ fn render_flat_objects(
         if idx.is_multiple_of(512) {
             check_cancelled(cancelled, "Gerber render cancelled")?;
         }
-        let rgb = if color_by_tool {
+        let rgb = if document.is_excellon {
             drill_color(expanded.object.aperture)
         } else {
-            base_rgb
+            document.layer_color
         };
         let mut dark_paint = Paint::default();
         dark_paint.set_color_rgba8(rgb[0], rgb[1], rgb[2], 255);
@@ -1232,7 +1222,7 @@ fn render_flat_objects(
             paint,
             view,
             min_stroke_mm,
-            chord_mm,
+            document.aperture_chord_mm,
         );
     }
     Ok(())

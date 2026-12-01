@@ -9,16 +9,7 @@ impl ImagePreviewState {
     }
 
     /// Extracts dominant colors from current_display_image into palette_state.
-    pub(crate) fn render_resize_toolbar(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &egui::Context,
-        palette: &AppPalette,
-    ) {
-        if self.resize_state.is_optimizing {
-            ctx.request_repaint();
-        }
-
+    pub(crate) fn render_resize_toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         let accent = hex_to_c32(&palette.harmonies.base);
         let text = hex_to_c32(&palette.colors.text_secondary);
         let muted = hex_to_c32(&palette.colors.text_muted);

@@ -13,11 +13,18 @@ use std::os::{
 };
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::thread;
 use std::time::{Duration, Instant};
 use thiserror::Error;
 use wait_timeout::ChildExt;
+
+mod handoff;
+
+type StderrObserver = Box<dyn FnMut(&[u8]) + Send>;
 
 /// Duplicates an inherited descriptor without adopting the supplied number.
 ///
@@ -53,9 +60,10 @@ pub struct CommandRequest {
     envs: Vec<(OsString, OsString)>,
     clear_environment: bool,
     content_inputs: Vec<std::sync::Arc<std::fs::File>>,
-    stdin: Option<Vec<u8>>,
+    stdin: Option<Arc<Vec<u8>>>,
     timeout: Duration,
     max_output_bytes: usize,
+    max_stderr_bytes: Option<usize>,
     capture_stdout: bool,
     capture_stderr: bool,
     own_process_group: bool,
@@ -76,6 +84,7 @@ impl CommandRequest {
             stdin: None,
             timeout: Duration::from_secs(30),
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
+            max_stderr_bytes: None,
             capture_stdout: true,
             capture_stderr: true,
             own_process_group: false,
@@ -259,7 +268,7 @@ impl CommandRequest {
 
     /// Supplies bytes to the command's standard input and closes it after writing.
     pub fn stdin_bytes(mut self, bytes: impl Into<Vec<u8>>) -> Self {
-        self.stdin = Some(bytes.into());
+        self.stdin = Some(Arc::new(bytes.into()));
         self
     }
 
@@ -272,6 +281,12 @@ impl CommandRequest {
     /// Sets the maximum retained bytes for each of stdout and stderr.
     pub fn max_output_bytes(mut self, max_output_bytes: usize) -> Self {
         self.max_output_bytes = max_output_bytes;
+        self
+    }
+
+    /// Overrides the retained stderr limit for commands that produce large stdout payloads.
+    pub fn max_stderr_bytes(mut self, limit: usize) -> Self {
+        self.max_stderr_bytes = Some(limit);
         self
     }
 
@@ -294,6 +309,15 @@ impl CommandRequest {
         self
     }
 
+    /// Starts an external application with null standard streams and transfers
+    /// the child to a shared reaper. The application owns its own lifetime.
+    ///
+    /// # Errors
+    /// Returns an error if the reaper or the command cannot be started.
+    pub fn launch_handoff(&self) -> std::io::Result<()> {
+        handoff::launch(self.build_command())
+    }
+
     /// Runs this request, collecting bounded output while the child executes.
     ///
     /// # Errors
@@ -303,7 +327,7 @@ impl CommandRequest {
     /// [`CommandError::Wait`] if waiting for the child process fails,
     /// or [`CommandError::TimedOut`] if the command exceeds the configured timeout duration.
     pub fn run(&self) -> Result<CommandOutput, CommandError> {
-        self.run_inner(None, None)
+        self.run_inner(None, None, None)
     }
 
     /// Runs a read-only command until completion, cancellation, or timeout.
@@ -320,7 +344,7 @@ impl CommandRequest {
         if cancelled.load(Ordering::Relaxed) {
             return Err(CommandError::Cancelled);
         }
-        self.run_inner(Some(cancelled), None)
+        self.run_inner(Some(cancelled), None, None)
     }
 
     /// Runs a cancellable read-only command, polling progress on the calling worker.
@@ -338,7 +362,22 @@ impl CommandRequest {
         if cancelled.load(Ordering::Relaxed) {
             return Err(CommandError::Cancelled);
         }
-        self.run_inner(Some(cancelled), Some(&mut progress))
+        self.run_inner(Some(cancelled), Some(&mut progress), None)
+    }
+
+    /// Runs a cancellable command and observes stderr chunks as they are drained.
+    ///
+    /// The observer runs on the stderr reader thread. It must return promptly and bound
+    /// any observations it retains. Normal output capture limits still apply.
+    ///
+    /// # Errors
+    /// Returns the same errors as [Self::run_cancellable].
+    pub fn run_cancellable_observing_stderr(
+        &self,
+        cancelled: &AtomicBool,
+        observe: impl FnMut(&[u8]) + Send + 'static,
+    ) -> Result<CommandOutput, CommandError> {
+        self.run_inner(Some(cancelled), None, Some(Box::new(observe)))
     }
 
     fn prepare_child(&self, command: &mut Command) {
@@ -406,7 +445,11 @@ impl CommandRequest {
         &self,
         cancelled: Option<&AtomicBool>,
         progress: Option<&mut dyn FnMut()>,
+        stderr_observer: Option<StderrObserver>,
     ) -> Result<CommandOutput, CommandError> {
+        if cancelled.is_some_and(|token| token.load(Ordering::Relaxed)) {
+            return Err(CommandError::Cancelled);
+        }
         let mut command = self.build_command();
         command
             .stdin(
@@ -430,14 +473,14 @@ impl CommandRequest {
         })?;
 
         let limit = self.max_output_bytes;
+        let stderr_limit = self.max_stderr_bytes.unwrap_or(limit);
         let stdout_reader = child
             .stdout
             .take()
-            .map(|stdout| thread::spawn(move || read_capped(stdout, limit)));
-        let stderr_reader = child
-            .stderr
-            .take()
-            .map(|stderr| thread::spawn(move || read_capped(stderr, limit)));
+            .map(|stdout| thread::spawn(move || read_capped(stdout, limit, None)));
+        let stderr_reader = child.stderr.take().map(|stderr| {
+            thread::spawn(move || read_capped(stderr, stderr_limit, stderr_observer))
+        });
 
         let stdin_writer = self.stdin.clone().map(|bytes| {
             let mut stdin = child.stdin.take().expect("stdin was piped");
@@ -447,28 +490,19 @@ impl CommandRequest {
         let status = match self.wait(&mut child, cancelled, progress) {
             Ok(status) => status,
             Err(error) => {
-                if self.own_process_group {
-                    // This run created the child's private process group.
-                    let _ = rustix::process::kill_process_group(
-                        rustix::process::Pid::from_child(&child),
-                        rustix::process::Signal::KILL,
-                    );
+                if !matches!(&error, CommandError::Wait(error)
+                    if error.raw_os_error() == Some(rustix::io::Errno::CHILD.raw_os_error()))
+                {
+                    if self.own_process_group {
+                        kill_owned_group(&child);
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
                 }
-                let _ = child.kill();
-                let _ = child.wait();
                 drain_threads(stdout_reader, stderr_reader, stdin_writer);
                 return Err(error);
             }
         };
-
-        if self.own_process_group {
-            // A helper may exit before a descendant closes its inherited pipes.
-            // This run created the child's private process group.
-            let _ = rustix::process::kill_process_group(
-                rustix::process::Pid::from_child(&child),
-                rustix::process::Signal::KILL,
-            );
-        }
 
         let (stdout, stdout_truncated) = stdout_reader
             .map(|reader| reader.join().map_err(|_| CommandError::Reader))
@@ -501,13 +535,25 @@ impl CommandRequest {
         cancelled: Option<&AtomicBool>,
         mut progress: Option<&mut dyn FnMut()>,
     ) -> Result<ExitStatus, CommandError> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        use rustix::process::{Pid, PidfdFlags, WaitId, WaitIdOptions, pidfd_open, waitid};
+
+        let pid = Pid::from_child(child);
+        let pidfd = self
+            .own_process_group
+            .then(|| pidfd_open(pid, PidfdFlags::empty()).ok())
+            .flatten();
         let start = Instant::now();
+        let mut next_progress = start;
         loop {
             if cancelled.is_some_and(|token| token.load(Ordering::Relaxed)) {
                 return Err(CommandError::Cancelled);
             }
-            if let Some(callback) = progress.as_deref_mut() {
+            if let Some(callback) = progress.as_deref_mut()
+                && Instant::now() >= next_progress
+            {
                 callback();
+                next_progress = Instant::now() + Duration::from_millis(50);
             }
             let remaining = self.timeout.saturating_sub(start.elapsed());
             if remaining.is_zero() {
@@ -521,7 +567,36 @@ impl CommandRequest {
             } else {
                 remaining
             };
-            if let Some(status) = child.wait_timeout(interval).map_err(CommandError::Wait)? {
+            if self.own_process_group {
+                // Keep the leader waitable until descendants have been signalled. Reaping
+                // first would allow the process-group identifier to be recycled.
+                match waitid(
+                    WaitId::Pid(pid),
+                    WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+                ) {
+                    Ok(Some(_)) => {
+                        kill_owned_group(child);
+                        return child.wait().map_err(CommandError::Wait);
+                    }
+                    Ok(None) => {
+                        if let Some(pidfd) = &pidfd {
+                            let mut fds = [PollFd::new(pidfd, PollFlags::IN)];
+                            // An unrepresentable timeout can be revisited after a bounded wait.
+                            let timeout =
+                                Timespec::try_from(interval.min(Duration::from_secs(1800)))
+                                    .expect("30 minutes fits in a timespec");
+                            match poll(&mut fds, Some(&timeout)) {
+                                Ok(_) | Err(rustix::io::Errno::INTR) => {}
+                                Err(error) => return Err(CommandError::Wait(error.into())),
+                            }
+                        } else {
+                            thread::sleep(interval.min(Duration::from_millis(10)));
+                        }
+                    }
+                    Err(rustix::io::Errno::INTR) => continue,
+                    Err(error) => return Err(CommandError::Wait(error.into())),
+                }
+            } else if let Some(status) = child.wait_timeout(interval).map_err(CommandError::Wait)? {
                 return Ok(status);
             }
         }
@@ -674,13 +749,29 @@ pub fn resolve_python_script_command(
     }
 }
 
-fn read_capped(mut reader: impl Read, limit: usize) -> (Vec<u8>, bool) {
+fn kill_owned_group(child: &std::process::Child) {
+    use rustix::process::{Pid, Signal, kill_process_group};
+
+    let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
+}
+
+fn read_capped(
+    mut reader: impl Read,
+    limit: usize,
+    mut observe: Option<StderrObserver>,
+) -> (Vec<u8>, bool) {
     let mut retained = Vec::with_capacity(limit.min(8 * 1024));
     let mut buffer = [0_u8; 8 * 1024];
     let mut truncated = false;
-    while let Ok(read) = reader.read(&mut buffer) {
-        if read == 0 {
-            break;
+    loop {
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        if let Some(observe) = &mut observe {
+            observe(&buffer[..read]);
         }
         let remaining = limit.saturating_sub(retained.len());
         let copied = read.min(remaining);
@@ -788,6 +879,40 @@ mod tests {
         assert_eq!(output.stderr, b"abcd");
         assert!(output.stdout_truncated);
         assert!(output.stderr_truncated);
+    }
+
+    #[test]
+    fn drains_output_while_feeding_input_and_observes_stderr_beyond_the_capture_limit() {
+        let observed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let worker_count = observed.clone();
+        let input = vec![b'x'; 256 * 1024];
+        let output = CommandRequest::new("sh")
+            .args(["-c", "head -c 262144 /dev/zero >&2; wc -c"])
+            .own_process_group()
+            .stdin_bytes(input)
+            .max_stderr_bytes(32)
+            .timeout(Duration::from_secs(3))
+            .run_cancellable_observing_stderr(&AtomicBool::new(false), move |chunk| {
+                worker_count.fetch_add(chunk.len(), Ordering::Relaxed);
+            })
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout_lossy().trim(), "262144");
+        assert_eq!(output.stderr.len(), 32);
+        assert!(output.stderr_truncated);
+        assert_eq!(observed.load(Ordering::Relaxed), 262144);
+    }
+
+    #[test]
+    fn a_cancelled_request_leaves_the_program_unstarted() {
+        let scratch = tempfile::tempdir().unwrap();
+        let marker = scratch.path().join("started");
+        let result = CommandRequest::new("touch")
+            .arg(marker.as_os_str())
+            .own_process_group()
+            .run_cancellable(&AtomicBool::new(true));
+        assert!(matches!(result, Err(CommandError::Cancelled)));
+        assert!(!marker.exists());
     }
 
     #[test]

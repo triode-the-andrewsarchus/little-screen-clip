@@ -61,7 +61,7 @@ impl FullAudioAnalysis {
     pub fn find_nearest_transient(&self, time_sec: f32, max_dist_sec: f32) -> Option<f32> {
         let mut best_t = None;
         let mut best_dist = max_dist_sec;
-        for &t in &self.transients {
+        for &t in self.transients.iter() {
             let dist = (t - time_sec).abs();
             if dist <= best_dist {
                 best_dist = dist;
@@ -76,7 +76,7 @@ impl FullAudioAnalysis {
         let Some(transients) = self.transients_with_sensitivity(sensitivity) else {
             return;
         };
-        self.transients = transients;
+        self.transients = transients.into();
         self.is_transients_ready = true;
     }
 
@@ -85,20 +85,12 @@ impl FullAudioAnalysis {
         if self.ch1_samples.is_empty() || self.sample_rate == 0 {
             return None;
         }
-        let mixed: Vec<f32> = match &self.ch2_samples {
-            Some(ch2) => self
-                .ch1_samples
-                .iter()
-                .zip(ch2.iter())
-                .map(|(&a, &b)| (a + b) * 0.5)
-                .collect(),
-            None => self.ch1_samples.to_vec(),
-        };
-        Some(detect_transients_with_sensitivity(
-            &mixed,
+        detect_transients_with_sensitivity_cancellable(
+            MonoSamples::new(&self.ch1_samples, self.ch2_samples.as_deref()),
             self.sample_rate as f32,
             sensitivity,
-        ))
+            None,
+        )
     }
 
     /// Finds the non-silent start and end boundary times (in seconds) based on threshold dB (e.g. -45.0 dB).
@@ -1136,17 +1128,20 @@ mod tests {
                     max: 0.6,
                     rgb: [20, 80, 60],
                 },
-            ],
+            ]
+            .into(),
             peaks_lvl1_ch1: vec![PeakBlock {
                 min: -0.85,
                 max: 0.95,
                 rgb: [10, 120, 30],
-            }],
+            }]
+            .into(),
             peaks_lvl2_ch1: vec![PeakBlock {
                 min: -1.0,
                 max: 1.0,
                 rgb: [5, 15, 200],
-            }],
+            }]
+            .into(),
             ..Default::default()
         };
         assert_eq!(analysis.query_peaks(0, 0, 2), (-0.8, 0.4, [200, 40, 20]));
@@ -1249,27 +1244,27 @@ mod tests {
             total_frames: samples.len(),
             ch1_samples: samples.into(),
             ch2_samples: None,
-            overview_peaks1: Vec::new(),
+            overview_peaks1: Default::default(),
             overview_peaks2: None,
-            peaks_lvl0_ch1: Vec::new(),
+            peaks_lvl0_ch1: Default::default(),
             peaks_lvl0_ch2: None,
-            peaks_lvl1_ch1: Vec::new(),
+            peaks_lvl1_ch1: Default::default(),
             peaks_lvl1_ch2: None,
-            peaks_lvl2_ch1: Vec::new(),
+            peaks_lvl2_ch1: Default::default(),
             peaks_lvl2_ch2: None,
             spectrogram_width: 0,
             spectrogram_height: 0,
-            spectrogram_rgba: Vec::new(),
+            spectrogram_rgba: Default::default(),
             note_strip_width: 0,
             note_strip_height: 0,
-            note_strip_rgba: Vec::new(),
-            note_strip_info: Vec::new(),
-            spectral_colors: Vec::new(),
-            transients: vec![0.25],
+            note_strip_rgba: Default::default(),
+            note_strip_info: Default::default(),
+            spectral_colors: Default::default(),
+            transients: vec![0.25].into(),
             is_transients_ready: true,
             is_spectrogram_ready: false,
-            ultrasonic_roi: Vec::new(),
-            ultrasonic_peak_times: Vec::new(),
+            ultrasonic_roi: Default::default(),
+            ultrasonic_peak_times: Default::default(),
             is_truncated: false,
             truncation_warning: None,
         }
@@ -1283,7 +1278,7 @@ mod tests {
 
         assert_eq!(analysis.transients, original_transients);
         analysis.recompute_transients(0.8);
-        assert_eq!(analysis.transients, adjusted);
+        assert_eq!(analysis.transients.as_ref(), adjusted);
         assert!(analysis.is_transients_ready);
     }
 }

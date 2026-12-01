@@ -27,6 +27,14 @@ struct Pixels {
     artwork: Artwork,
 }
 
+fn preview_aspect(size: egui::Vec2) -> Option<f32> {
+    if !size.x.is_finite() || size.x <= 0.0 || !size.y.is_finite() || size.y <= 0.0 {
+        return None;
+    }
+    let aspect = size.x / size.y;
+    (aspect.is_finite() && aspect > 0.0).then_some(aspect)
+}
+
 impl Pixels {
     // Both derived representations share one bounded preparation job. The UI
     // only receives ready pixels/geometry, never a decoder or source resolver.
@@ -55,7 +63,14 @@ impl Pixels {
                         },
                     )));
                 }
-                clip_ui::vectors::svg::Scene::new(prepared.tree, prepared.images)
+                let scene = clip_ui::vectors::svg::Scene::new(prepared.tree, prepared.images)?;
+                if preview_aspect(scene.size()).is_none() {
+                    geometry = None;
+                    return Err(
+                        "Diagram vector dimensions cannot form a usable aspect ratio.".into(),
+                    );
+                }
+                Ok(scene)
             }) {
                 Ok(scene) => Some(scene),
                 Err(error) => {
@@ -224,14 +239,22 @@ impl Preview {
             ctx.request_repaint();
             match result {
                 Ok(Ok(pixels)) => {
+                    let raster_size =
+                        egui::vec2(pixels.image.size[0] as f32, pixels.image.size[1] as f32);
+                    let Some(raster_aspect) = preview_aspect(raster_size) else {
+                        self.error = Some("Diagram preview has invalid raster dimensions.".into());
+                        return;
+                    };
                     self.warnings = pixels.warnings;
                     self.artwork = pixels.artwork;
                     self.prepared_at = Some(Instant::now());
-                    let size = self.artwork.vector.as_ref().map_or_else(
-                        || egui::vec2(pixels.image.size[0] as f32, pixels.image.size[1] as f32),
-                        |scene| scene.size(),
+                    self.aspect = Some(
+                        self.artwork
+                            .vector
+                            .as_ref()
+                            .and_then(|scene| preview_aspect(scene.size()))
+                            .unwrap_or(raster_aspect),
                     );
-                    self.aspect = Some(size.x / size.y);
                     self.texture = Some(ctx.load_texture(
                         "native diagram",
                         pixels.image,
@@ -400,7 +423,7 @@ impl Preview {
         let width = ui.available_width().clamp(1.0, 1536.0);
         let height = self
             .aspect
-            .map_or(140.0, |aspect| (width / aspect).min(520.0));
+            .map_or(140.0, |aspect| (width / aspect).clamp(1.0, 520.0));
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
         if !ui.is_rect_visible(rect) {
             self.suspend();
@@ -414,9 +437,14 @@ impl Preview {
                 .vector
                 .as_ref()
                 .map_or_else(|| texture.size_vec2(), |scene| scene.size());
-            let scale = (rect.width() / size.x).min(rect.height() / size.y);
-            let image = egui::Rect::from_center_size(rect.center(), size * scale);
-            self.paint_artwork(ui, rect, image);
+            if preview_aspect(size).is_some() {
+                let scale = (rect.width() / size.x).min(rect.height() / size.y);
+                let fitted = size * scale;
+                if preview_aspect(fitted).is_some() {
+                    let image = egui::Rect::from_center_size(rect.center(), fitted);
+                    self.paint_artwork(ui, rect, image);
+                }
+            }
         }
         if format == Format::Mermaid && self.texture.is_some() {
             ui.ctx().request_repaint_after(Duration::from_secs(60));
@@ -455,6 +483,21 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_rejects_zero_and_nonrepresentable_aspect_ratios() {
+        for size in [
+            egui::vec2(0.0, 10.0),
+            egui::vec2(10.0, 0.0),
+            egui::vec2(f32::NAN, 10.0),
+            egui::vec2(16384.0, f32::MIN_POSITIVE),
+            egui::vec2(f32::from_bits(1), 16384.0),
+        ] {
+            assert_eq!(preview_aspect(size), None, "{size:?}");
+        }
+        assert_eq!(preview_aspect(egui::vec2(240.0, 120.0)), Some(2.0));
+    }
+
     #[test]
     fn passive_formats_prepare_vectors_at_logical_size_independent_of_thumbnail_pixels() {
         for format in [

@@ -481,16 +481,28 @@ pub(super) fn rename_file(
     if path.file_name() == Some(operation.name.as_os_str()) {
         return Ok((path.into(), expected.clone()));
     }
-    let destination = operation.execute_in(&directory)?;
-    let source = crate::file_source::FileSource::capture_file(&file)
+    operation.execute_in(&directory)?;
+    let source = renamed_source(&directory, &file, &operation.name)?;
+    Ok((source.path().to_path_buf(), source))
+}
+
+fn renamed_source(
+    directory: &std::fs::File,
+    file: &std::fs::File,
+    name: &std::ffi::OsStr,
+) -> Result<crate::file_source::FileSource, String> {
+    let destination = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
+    let source = crate::file_source::FileSource::capture_file(file)
         .map_err(|e| format!("Rename completed, but its new identity is unavailable: {e}"))?;
-    if crate::file_source::FileSource::capture(&destination)
-        .map_err(|e| format!("Rename completed, but its destination is unavailable: {e}"))?
-        != source
+    let installed = little_clip_core::kernel_interface::pin(&destination, false)
+        .map_err(|e| format!("Rename completed, but its destination is unavailable: {e}"))?;
+    if crate::file_source::FileSource::capture_file(&installed).map_err(|e| {
+        format!("Rename completed, but its destination identity is unavailable: {e}")
+    })? != source
     {
         return Err("Rename completed but the destination changed; inspect the folder".into());
     }
-    Ok((destination, source))
+    Ok(source)
 }
 
 // Path::strip_prefix compares components, so renaming "a" never rewrites "ab".
@@ -506,7 +518,44 @@ fn relocate(path: &mut PathBuf, source: &Path, destination: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn rename_result_uses_the_pinned_directory_after_parent_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let parent = root.path().join("parent");
+        let moved = root.path().join("moved");
+        std::fs::create_dir(&parent).unwrap();
+        let original = parent.join("original.txt");
+        std::fs::write(&original, b"original bytes").unwrap();
+        let file = std::fs::File::open(&original).unwrap();
+        let directory = little_clip_core::kernel_interface::pin_content_directory(&parent).unwrap();
+        let name = std::ffi::OsStr::new("renamed.txt");
+        super::super::filesystem::rename_at_noreplace(
+            directory.as_raw_fd(),
+            original.file_name().unwrap(),
+            directory.as_raw_fd(),
+            name,
+        )
+        .unwrap();
+
+        std::fs::rename(&parent, &moved).unwrap();
+        std::fs::create_dir(&parent).unwrap();
+        std::fs::write(parent.join(name), b"replacement parent").unwrap();
+        let source = renamed_source(&directory, &file, name).unwrap();
+        assert_eq!(source.path(), moved.join(name));
+        assert_eq!(std::fs::read(source.path()).unwrap(), b"original bytes");
+
+        std::fs::set_permissions(source.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            renamed_source(&directory, &file, name).unwrap().path(),
+            source.path()
+        );
+
+        std::fs::rename(moved.join(name), moved.join("again.txt")).unwrap();
+        std::fs::write(moved.join(name), b"replacement entry").unwrap();
+        assert!(renamed_source(&directory, &file, name).is_err());
+    }
     #[test]
     fn captured_content_creation_keeps_exact_bytes_and_never_overwrites_or_leaks_staging() {
         let root = tempfile::tempdir().unwrap();

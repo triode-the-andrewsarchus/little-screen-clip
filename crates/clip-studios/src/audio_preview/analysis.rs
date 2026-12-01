@@ -125,7 +125,7 @@ impl AudioPreviewState {
                             analysis.transients = transients.clone();
                             analysis.is_transients_ready = true;
                         }
-                        self.session_transients = Some(transients.into());
+                        self.session_transients = Some(transients);
                     }
                     progress @ AudioAnalysisProgress::SpectrogramAndNotesReady { .. } => {
                         self.install_spectral_analysis(ctx, progress, false);

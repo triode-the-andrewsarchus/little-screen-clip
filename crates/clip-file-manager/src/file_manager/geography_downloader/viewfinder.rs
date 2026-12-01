@@ -340,8 +340,11 @@ pub(super) fn download(session: &DownloadSession<'_>, plan: &Plan) -> Result<(),
             &format!("Downloading Viewfinder {}…", a.name),
         );
         let expanded = a.tiles.iter().map(|t| t.bytes).sum::<u64>();
-        let available = require_space(&directory, a.download_bytes + expanded)?;
-        let file = download_to_file(
+        let available = session.remaining_at(&directory)?;
+        if available < a.download_bytes + expanded {
+            return Err(format!("Insufficient geography disk budget for {}", a.name));
+        }
+        let file = download_to_stage(
             &directory.path(),
             &a.name,
             &format!("{HOST}{}", a.name),
@@ -367,10 +370,11 @@ pub(super) fn download(session: &DownloadSession<'_>, plan: &Plan) -> Result<(),
 }
 
 fn matches_plan(file: &Downloaded, a: &Archive) -> Result<bool, String> {
-    if file.file.metadata().map_err(|e| e.to_string())?.len() != a.download_bytes {
+    let file = file.stage.file();
+    if file.metadata().map_err(|e| e.to_string())?.len() != a.download_bytes {
         return Ok(false);
     }
-    let zip = zip::ZipArchive::new(file.file.try_clone().map_err(|e| e.to_string())?)
+    let zip = zip::ZipArchive::new(file.try_clone().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     if zip.len() > 65_536 {
         return Err("Viewfinder archive has too many entries".into());
@@ -453,7 +457,20 @@ mod tests {
         assert_eq!(p.download_bytes, 143764215);
         assert_eq!(p.installed_bytes, HGT_BYTES);
         assert_eq!(p.peak_bytes, 143764215 + HGT_BYTES);
+        let session = DownloadSession {
+            root: &root,
+            config: &config,
+            cancelled: &cancel,
+            progress: &Mutex::new(DownloadProgress {
+                fraction: 0.0,
+                message: String::new(),
+            }),
+            viewfinder: Some(&p),
+            all_ceiling: Some(all_ceiling(&root, p.peak_bytes - 1).unwrap()),
+        };
+        assert!(download(&session, &p).unwrap_err().contains("disk budget"));
         let terrain = AssetDirectory::create(&root.path().join("terrain")).unwrap();
+        assert_eq!(fs::read_dir(terrain.path()).unwrap().count(), 0);
         let f = terrain.stage().unwrap();
         f.as_file().set_len(HGT_BYTES).unwrap();
         terrain

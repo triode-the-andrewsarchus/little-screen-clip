@@ -159,7 +159,11 @@ impl PdfEditorState {
                         {
                             job.cancel();
                         }
-                        if let Some(page) = self.pages.get_mut(message.page_num.saturating_sub(1)) {
+                        if let Some(page) = message
+                            .page_num
+                            .checked_sub(1)
+                            .and_then(|index| self.pages.get_mut(index))
+                        {
                             match message.result {
                                 Ok(raster) => {
                                     page.texture = None;

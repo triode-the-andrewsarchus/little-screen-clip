@@ -6,7 +6,11 @@ use super::{
 use crate::file_manager::preview_job::Task;
 use clip_ui::buttons::ButtonRole;
 use little_clip_core::palette::AppPalette;
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 pub(in crate::file_manager) struct Inspector {
     pub document: Document,
@@ -28,8 +32,15 @@ pub(in crate::file_manager) struct BrowserTarget {
     namespace: super::identity::Namespace,
 }
 impl BrowserTarget {
-    pub fn new(relation: Relation) -> Result<Self, String> {
-        relation.verify()?;
+    pub fn new(relation: Relation, cancelled: &AtomicBool) -> Result<Self, String> {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Browser handoff cancelled".into());
+        }
+        relation.verify_metadata()?;
+        if let Some(association) = &relation.loop_association {
+            association.verify(None, cancelled)?;
+            relation.verify_metadata()?;
+        }
         let folder = if relation.directory {
             relation.target.clone()
         } else {
@@ -49,19 +60,23 @@ impl BrowserTarget {
     }
     pub fn read_directory(
         &self,
-        cancelled: &std::sync::atomic::AtomicBool,
+        cancelled: &AtomicBool,
     ) -> Result<crate::file_manager::filesystem::Directory, String> {
-        self.verify()?;
+        self.verify_metadata()?;
         let directory = crate::file_manager::filesystem::read_directory(&self.folder, cancelled)?;
-        self.verify()?;
+        self.verify_metadata()?;
+        if let Some(association) = &self.relation.loop_association {
+            association.verify(None, cancelled)?;
+            self.verify_metadata()?;
+        }
         Ok(directory)
     }
-    fn verify(&self) -> Result<(), String> {
+    fn verify_metadata(&self) -> Result<(), String> {
         if !self.namespace.known() || self.namespace != super::identity::Namespace::current() {
             return Err("Namespace view changed; reopen the inspector".into());
         }
-        self.parent.verify()?;
-        self.relation.verify()
+        self.parent.verify_metadata()?;
+        self.relation.verify_metadata()
     }
 }
 impl Inspector {
@@ -100,11 +115,22 @@ impl Inspector {
                     return Err("Namespace view changed; reopen the inspector".into());
                 }
                 if let Some(relation) = &relation {
-                    relation.verify()?;
+                    relation.verify_metadata()?;
                 }
+                let association = relation
+                    .as_ref()
+                    .and_then(|relation| relation.loop_association.as_ref());
+                let policy = if association.is_some() {
+                    RefreshPolicy::Manual
+                } else {
+                    policy
+                };
                 let document = cache::collect_for(&path, token, policy)?;
+                if let Some(association) = association {
+                    association.verify(Some(&document), token)?;
+                }
                 if let Some(relation) = relation {
-                    relation.verify()?;
+                    relation.verify_metadata()?;
                     if let Some(start) = relation.process_start
                         && document
                             .observed_raw("Process start tick")
@@ -122,12 +148,11 @@ impl Inspector {
         );
     }
     fn browse(&mut self, relation: Relation) {
-        self.console = Default::default();
         self.pending = None;
         let namespace = self.document.namespace.clone();
         self.browsing = Some(
-            Task::start(jobs(), Duration::from_secs(3), move |_| {
-                let target = BrowserTarget::new(relation)?;
+            Task::start(jobs(), Duration::from_secs(3), move |token| {
+                let target = BrowserTarget::new(relation, token)?;
                 if namespace != target.namespace {
                     return Err("Namespace view changed; reopen the inspector".into());
                 }
@@ -246,6 +271,7 @@ impl Inspector {
                 self.console = Default::default();
                 (self.document, self.error) = self.history.pop().unwrap();
                 self.refreshed = std::time::Instant::now();
+                self.next_delay = Duration::from_secs(1);
             }
             if ui
                 .add(ButtonRole::Secondary.button("Refresh", palette))
@@ -440,6 +466,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn failed_browser_handoff_keeps_the_console_capture_visible() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("related-file");
+        std::fs::write(&path, "fixture").unwrap();
+        let relation = Relation::new("Browse fixture", path.clone());
+        let mut document = super::super::worker::interface(&path).unwrap();
+        document.kind = little_clip_core::kernel_interface::Kind::Character { major: 7, minor: 1 };
+        std::fs::remove_file(path).unwrap();
+        let mut inspector = Inspector::new(document);
+        let capture = "Captured fixture screen";
+        inspector.console = super::super::console::Capture::with_test_snapshot(capture.as_bytes());
+        inspector.next_delay = Duration::from_secs(30);
+        inspector.browse(relation);
+
+        let context = egui::Context::default();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while inspector.browsing.is_some() {
+            inspector.poll(&context);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(inspector.error.is_some());
+        assert!(inspector.take_browser_target().is_none());
+        let output = clip_ui::test_support::run_frame(&context, Default::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    inspector
+                        .console
+                        .show(ui, &inspector.document, &AppPalette::default());
+                })
+            });
+        });
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == capture
+        )));
+    }
+
+    #[test]
     fn refresh_completion_preserves_original_generation_of_retained_observations() {
         let previous = super::super::retained_provenance_fixture();
         let mut current = previous.clone();
@@ -538,25 +603,18 @@ mod tests {
         std::fs::create_dir(&parent).unwrap();
         let file = parent.join("file");
         std::fs::File::create(&file).unwrap();
-        let target = BrowserTarget::new(Relation::new("file", file.clone())).unwrap();
-        assert!(
-            target
-                .read_directory(&std::sync::atomic::AtomicBool::new(false))
-                .is_ok()
-        );
+        let cancelled = AtomicBool::new(false);
+        let target = BrowserTarget::new(Relation::new("file", file.clone()), &cancelled).unwrap();
+        assert!(target.read_directory(&cancelled).is_ok());
         let mut unknown = target.clone();
         unknown.namespace.mount = None;
-        assert!(unknown.verify().unwrap_err().contains("Namespace"));
+        assert!(unknown.verify_metadata().unwrap_err().contains("Namespace"));
         // Keep the file's inode alive while replacing only its parent directory.
         let old = temp.path().join("old-parent");
         std::fs::rename(&parent, &old).unwrap();
         std::fs::create_dir(&parent).unwrap();
         std::fs::hard_link(old.join("file"), &file).unwrap();
-        assert!(
-            target
-                .read_directory(&std::sync::atomic::AtomicBool::new(false))
-                .is_err()
-        );
+        assert!(target.read_directory(&cancelled).is_err());
     }
 
     #[test]
@@ -588,6 +646,7 @@ mod tests {
             current.path = "/proc/version".into();
             current.last_error = Some("Different object's error".into());
             let mut inspector = Inspector::new(current);
+            inspector.next_delay = Duration::from_secs(30);
             inspector
                 .history
                 .push((previous.clone(), previous_error.clone()));
@@ -644,6 +703,7 @@ mod tests {
             assert_eq!(inspector.document.facts[0].observed_generation, Some(40));
             assert!(inspector.document.facts[0].retained);
             assert!(inspector.history.is_empty());
+            assert_eq!(inspector.next_delay, Duration::from_secs(1));
             assert!(inspector.pending.is_none());
             assert!(inspector.take_browser_target().is_none());
             assert!(!close);

@@ -5,7 +5,6 @@ fn image_load_queue_full_reports_status_and_accepts_later_completion() {
     let mut app = test_workbench_app(None, VecDeque::new());
     let (_ticket_jobs, ticket) = isolated_job_ticket();
     app.image_load_job = Some(ImageLoadJob {
-        key: None,
         ticket,
         receiver: synthetic_job_receiver(Err(JobError::QueueFull)),
     });

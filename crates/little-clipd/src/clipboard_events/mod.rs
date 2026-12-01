@@ -100,7 +100,11 @@ impl Incoming {
 }
 
 enum Command {
-    Publish { bytes: Arc<[u8]>, mime: String },
+    Publish {
+        bytes: Arc<[u8]>,
+        mime: String,
+        expected_selection: Option<u64>,
+    },
     Barrier,
 }
 
@@ -168,7 +172,28 @@ impl Clipboard {
     }
 
     pub async fn publish(&self, bytes: Arc<[u8]>, mime: String) -> Result<bool, String> {
-        self.request(Command::Publish { bytes, mime }).await
+        self.request(Command::Publish {
+            bytes,
+            mime,
+            expected_selection: None,
+        })
+        .await
+    }
+
+    // False means that the selection changed or the native connection was lost.
+    // The caller must never retry this write through an unguarded adapter.
+    pub async fn publish_if_current(
+        &self,
+        bytes: Arc<[u8]>,
+        mime: String,
+        serial: u64,
+    ) -> Result<bool, String> {
+        self.request(Command::Publish {
+            bytes,
+            mime,
+            expected_selection: Some(serial),
+        })
+        .await
     }
 
     pub async fn barrier(&self) -> Result<bool, String> {
@@ -197,35 +222,22 @@ impl Clipboard {
 }
 
 fn preferred_mime(types: &[String]) -> Option<String> {
-    types
-        .iter()
-        .find(|mime| mime.as_str() == "image/png")
-        .or_else(|| {
-            types
-                .iter()
-                .find(|mime| little_clip_core::item::image_extension_for_mime(mime).is_some())
-        })
-        .or_else(|| {
-            [
-                "text/uri-list",
-                "text/plain;charset=utf-8",
-                "text/plain",
-                "UTF8_STRING",
-                "TEXT",
-                "STRING",
-            ]
-            .into_iter()
-            .find_map(|wanted| {
-                types.iter().find(|mime| {
-                    mime.as_str() == wanted
-                        || (wanted == "text/plain;charset=utf-8"
-                            && mime.eq_ignore_ascii_case(wanted))
-                })
-            })
-        })
-        .or_else(|| types.iter().find(|mime| mime.starts_with("text/")))
-        .or_else(|| types.first())
-        .cloned()
+    types.iter().min_by_key(|mime| mime_priority(mime)).cloned()
+}
+
+fn mime_priority(mime: &str) -> u8 {
+    match mime {
+        "image/png" => 0,
+        mime if little_clip_core::item::image_extension_for_mime(mime).is_some() => 1,
+        "text/uri-list" => 2,
+        mime if mime.eq_ignore_ascii_case("text/plain;charset=utf-8") => 3,
+        "text/plain" => 4,
+        "UTF8_STRING" => 5,
+        "TEXT" => 6,
+        "STRING" => 7,
+        mime if mime.starts_with("text/") => 8,
+        _ => 9,
+    }
 }
 
 #[cfg(test)]

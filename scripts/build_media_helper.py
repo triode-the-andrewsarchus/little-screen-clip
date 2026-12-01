@@ -1,29 +1,35 @@
 #!/usr/bin/env python3
 """Build/package the isolated media worker and its minimal rebuildable workspace."""
 import argparse
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import tomllib
 
-from helper_package import package_directory
+from cargo_cache import cargo_layout, lock_cargo_cache
+from helper_package import dependency_tables, manifest_text, package_directory, retain_standalone_lockfile
 
 
-def build(output=None, skip_build=False, profile='release'):
+def build(output=None, skip_build=False, profile='release', layout=None):
     repo = Path(__file__).resolve().parents[1]
-    metadata = json.loads(subprocess.check_output(
-        ['cargo', 'metadata', '--no-deps', '--format-version', '1'], cwd=repo, text=True))
-    target = Path(metadata['target_directory'])
+    lock = nullcontext(layout) if layout is not None else lock_cargo_cache(cargo_layout(cwd=repo))
+    with lock as layout:
+        package(output, skip_build, profile, layout)
+
+
+def package(output, skip_build, profile, layout):
+    repo = Path(__file__).resolve().parents[1]
+    target = layout.target
     if not skip_build:
         command = ['cargo', 'build', '-p', 'clip-media-worker']
         if profile == 'release':
             command.append('--release')
-        subprocess.run(command, cwd=repo, check=True)
+        subprocess.run(command, cwd=repo, env=layout.environment(), check=True, pass_fds=layout.lock_fds)
     binary = target / profile / 'clip-media-worker'
     output = output or binary.parent / 'media-helper'
-    manifest = (repo / 'Cargo.toml').read_text()
-    workspace = tomllib.loads(manifest)['workspace']
+    workspace = tomllib.loads((repo / 'Cargo.toml').read_text())['workspace']
     crates = ['clip-media-worker', 'clip-media-protocol']
     with package_directory(output) as stage:
         shutil.copy2(binary, stage / 'clip-media-worker')
@@ -33,27 +39,26 @@ def build(output=None, skip_build=False, profile='release'):
         # Executable tests share canonical fixtures owned by core, not core code.
         fixtures = Path('crates/little-clip-core/tests/fixtures/video')
         shutil.copytree(repo / fixtures, source / fixtures)
-        lines = ['[workspace]', 'resolver = "2"',
-                 'members = ' + json.dumps(['crates/' + name for name in crates]),
-                 '\n[workspace.package]']
-        lines += [f'{key} = {json.dumps(value)}' for key, value in workspace['package'].items()]
-        lines += ['\n[workspace.dependencies]']
-        lines += [line for line in manifest.splitlines() if line.startswith(('serde = ', 'serde_json = ', 'rustix = '))]
-        lines += ['\n[profile.dev]', 'debug = "line-tables-only"', 'incremental = false']
-        (source / 'Cargo.toml').write_text('\n'.join(lines) + '\n')
+        dependencies = set()
+        for name in crates:
+            manifest = tomllib.loads((source / 'crates' / name / 'Cargo.toml').read_text())
+            for table in dependency_tables(manifest):
+                dependencies.update(
+                    key for key, value in table.items()
+                    if isinstance(value, dict) and value.get('workspace')
+                )
+        manifest = {
+            'workspace': {
+                'resolver': '2',
+                'members': ['crates/' + name for name in crates],
+                'package': workspace['package'],
+                'dependencies': {key: workspace['dependencies'][key] for key in sorted(dependencies)},
+            },
+            'profile': {'dev': {'debug': 'line-tables-only', 'incremental': False}},
+        }
+        (source / 'Cargo.toml').write_text(manifest_text(manifest))
         shutil.copyfile(repo / 'Cargo.lock', source / 'Cargo.lock')
-        # Cargo prunes irrelevant workspace entries while preserving locked
-        # versions. No dependencies are downloaded and no nested target is built.
-        # Prefer offline mode to reuse cached dependencies, but fall back to network
-        # if locked cross-platform crates (e.g. non-host targets) have not yet been fetched.
-        metadata_cmd = ['cargo', 'metadata', '--format-version', '1',
-                        '--manifest-path', str(source / 'Cargo.toml')]
-        try:
-            subprocess.run(['cargo', 'metadata', '--offline', '--format-version', '1',
-                            '--manifest-path', str(source / 'Cargo.toml')],
-                           cwd=repo, check=True, stdout=subprocess.DEVNULL)
-        except subprocess.CalledProcessError:
-            subprocess.run(metadata_cmd, cwd=repo, check=True, stdout=subprocess.DEVNULL)
+        retain_standalone_lockfile(repo, source / 'Cargo.toml')
         vendor_cmd = [
             'cargo', 'vendor', '--locked', '--versioned-dirs',
             '--manifest-path', str(source / 'Cargo.toml'), str(source / 'vendor'),

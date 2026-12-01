@@ -6,7 +6,7 @@ use std::{
     io::{BufRead, Cursor, Read, Seek},
     ops::Range,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::AtomicBool,
 };
 
 const CHECKPOINT_INTERVAL: u64 = 256;
@@ -379,9 +379,5 @@ impl<R: BufRead + Seek> Reader<R> {
 }
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<(), Error> {
-    if cancelled.load(Ordering::Relaxed) {
-        Err(Error::Cancelled)
-    } else {
-        Ok(())
-    }
+    crate::engineering::support::check_cancelled(cancelled, || Error::Cancelled)
 }

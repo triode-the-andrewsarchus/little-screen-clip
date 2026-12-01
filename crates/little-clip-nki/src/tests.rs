@@ -62,6 +62,16 @@ fn malformed_lengths_and_compression_references_fail_without_panics() {
     assert!(reader::fastlz(&[0, 42], crate::PAYLOAD + 1).is_err());
     assert_eq!(reader::fastlz(&[0, 42], 1).unwrap(), [42]);
 }
+
+#[test]
+fn fastlz_extended_matches_obey_the_destination_length() {
+    let compressed = [32, 42, 224, 255, 0, 0];
+    assert_eq!(reader::fastlz(&compressed, 265).unwrap(), vec![42; 265]);
+    assert_eq!(
+        reader::fastlz(&compressed, 264).unwrap_err(),
+        "FastLZ match exceeds output",
+    );
+}
 #[test]
 fn external_entities_and_excessive_nesting_are_rejected() {
     use std::io::Write;

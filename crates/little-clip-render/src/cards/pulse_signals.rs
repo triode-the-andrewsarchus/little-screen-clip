@@ -35,6 +35,9 @@ impl ScreenRenderer {
             return;
         }
         let shown = total.min(4);
+        if shown == 0 {
+            return;
+        }
         let lane = height / shown as f32;
         let split = left + (width * 0.42).clamp(58.0, 128.0);
         let mut paint = Paint::default();

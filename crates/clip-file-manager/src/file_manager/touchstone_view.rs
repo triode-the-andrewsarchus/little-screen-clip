@@ -11,7 +11,10 @@ mod read;
 pub(super) mod strip;
 mod time_domain;
 
-use super::{preview_copy::Copies, preview_job::Task};
+use super::{
+    preview_copy::Copies,
+    read_job::{self, Job, keyed_poll as poll},
+};
 use crate::{file_source::ReadCheck, ui_appearance::WorkbenchColors};
 use capture::{Band, Capture, Trace};
 use egui::{Context, PointerButton, Rect, Response, Sense, Ui, vec2};
@@ -29,7 +32,6 @@ use std::{
 };
 
 static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(3, 5));
-type Job<T> = Task<Result<T, String>>;
 
 struct Indexed {
     index: Arc<Index>,
@@ -251,11 +253,13 @@ impl Viewer {
             let index = self.matching_index().map(|indexed| indexed.index.clone());
             self.time_domain.content(
                 ui,
-                self.trace,
-                self.viewport,
-                self.full,
-                &self.capture,
-                index.as_ref(),
+                time_domain::SweepInput {
+                    trace: self.trace,
+                    viewport: self.viewport,
+                    full: self.full,
+                    capture: &self.capture,
+                    index: index.as_ref(),
+                },
                 colors,
                 copies,
             );
@@ -298,7 +302,7 @@ impl Viewer {
         let index = self.matching_index().map(|indexed| indexed.index.clone());
         let gated = self.time_domain.gated_points().cloned();
         let selected = self.markers.band(self.draft);
-        let (rect, response) = self.group_delay.content(
+        let Some((rect, response)) = self.group_delay.content(
             ui,
             &self.capture,
             index.as_ref(),
@@ -310,7 +314,9 @@ impl Viewer {
             },
             colors,
             copies,
-        );
+        ) else {
+            return;
+        };
         self.navigate(ui, rect, &response);
         self.place_markers(ui, rect, &response);
         self.draw_frequency_markers(ui.painter(), rect, colors);
@@ -375,6 +381,9 @@ impl Viewer {
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let left = (outer.width() / 4.0).min(64.0);
         let rect = Rect::from_min_max(outer.min + vec2(left, 3.0), outer.max - vec2(9.0, 21.0));
+        if !rect.is_positive() {
+            return;
+        }
         let painter = ui.painter_at(outer);
         painter.rect_filled(rect, 3.0, colors.recessed);
         if self.projection == Projection::Smith {
@@ -559,8 +568,10 @@ impl Viewer {
             self.markers
                 .set(self.markers.active, Target::Row(picked.index));
         }
-        self.navigate(ui, interaction.frequency, &interaction.frequency_hit);
-        self.place_markers(ui, interaction.frequency, &interaction.frequency_hit);
+        if let Some((rect, hit)) = interaction.frequency {
+            self.navigate(ui, rect, &hit);
+            self.place_markers(ui, rect, &hit);
+        }
     }
 
     fn best_match(&mut self, ui: &mut Ui, active: bool) {
@@ -908,23 +919,7 @@ fn read_job<T: Send + 'static>(
     timeout: Duration,
     work: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
 ) -> Job<T> {
-    let ctx = ctx.clone();
-    Task::start(&JOBS, timeout, move |cancel| {
-        let result = work(cancel);
-        ctx.request_repaint();
-        result
-    })
-}
-
-fn poll<K, T: Send + 'static>(job: &mut Option<(K, Job<T>)>) -> Option<(K, Result<T, String>)> {
-    let result = job.as_ref()?.1.poll()?;
-    let (key, _) = job.take()?;
-    Some((
-        key,
-        result
-            .map_err(|error| error.to_string())
-            .and_then(|result| result),
-    ))
+    read_job::start(&JOBS, ctx, timeout, work)
 }
 
 fn marker_value(

@@ -1,6 +1,9 @@
 """Runtime publication and staging ownership without compilers, models or downloads."""
 from contextlib import contextmanager
 import fcntl
+import hashlib
+import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -113,6 +116,85 @@ with (runtime/'setup.lock').open('a') as lock:
              patch.object(worker,'serve',side_effect=while_serving) as serve:
             worker.main()
             serve.assert_called_once()
+
+    def test_runtimes_sharing_model_directory_cannot_download_concurrently(self):
+        models = self.root / 'models'
+        models.mkdir()
+        for name in ('runtime-first', 'runtime-second'):
+            args = ['setup.py', '--runtime', str(self.root / name), '--models', str(models)]
+            with (models / 'download.lock').open('a') as active:
+                fcntl.flock(active, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with patch.object(sys, 'argv', args), patch.object(setup, 'build'), \
+                     patch.object(setup, 'download') as download, self.assertRaises(BlockingIOError):
+                    setup.main()
+                download.assert_not_called()
+
+    def test_download_never_opens_legacy_partial_symlinks_and_checks_before_replacing(self):
+        target = self.root / 'model.gguf'
+        target.write_bytes(b'original')
+        unrelated = self.root / 'unrelated'
+        unrelated.write_bytes(b'keep')
+        partial = self.root / 'model.gguf.part'
+        partial.symlink_to(unrelated)
+        data = b'pinned payload'
+        files = [(target.name, len(data), hashlib.sha256(data).hexdigest())]
+        with patch.object(setup, 'emit'), patch.object(
+            setup.urllib.request, 'urlopen', side_effect=[io.BytesIO(b'bad'), io.BytesIO(data)]
+        ):
+            with self.assertRaisesRegex(ValueError, 'checksum/size'):
+                setup.download(self.root, files)
+            self.assertEqual(target.read_bytes(), b'original')
+            setup.download(self.root, files)
+        self.assertEqual(target.read_bytes(), data)
+        self.assertEqual(unrelated.read_bytes(), b'keep')
+        self.assertTrue(partial.is_symlink())
+        self.assertEqual(list(self.root.glob('.model.gguf.*.part')), [])
+
+    def test_incomplete_git_checkout_is_replaced_only_after_verifying_new_commit(self):
+        source = self.runtime / 'llama.cpp'
+        subprocess.run(['git', 'init', '-q', source], check=True)
+        (source / 'incomplete').write_text('abandoned checkout')
+        staging = self.runtime / '.runtime-staging'
+        staging.mkdir()
+        fixture = self.root / 'fixture'
+        subprocess.run(['git', 'init', '-q', fixture], check=True)
+        subprocess.run(['git', '-C', fixture, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                        '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture', '--allow-empty'], check=True)
+        revision = subprocess.check_output(['git', '-C', fixture, 'rev-parse', 'HEAD'], text=True).strip()
+
+        def local_clone(arguments):
+            target = arguments[-1]
+            self.assertEqual(arguments[:2], ['git', 'clone'])
+            self.assertTrue(target.is_relative_to(staging))
+            subprocess.run(['git', 'clone', '-q', fixture, target], check=True)
+            self.assertTrue((source / 'incomplete').exists(), 'existing checkout moved too early')
+
+        with patch.object(setup, 'run', side_effect=local_clone):
+            with self.assertRaisesRegex(ValueError, 'pinned commit'):
+                setup.prepare_source(self.runtime)
+            self.assertTrue((source / 'incomplete').exists())
+            with patch.object(setup, 'LLAMA_REVISION', revision):
+                self.assertEqual(setup.prepare_source(self.runtime), source)
+        self.assertFalse((source / 'incomplete').exists())
+        self.assertEqual(list(staging.iterdir()), [])
+
+    def test_corrupt_manifest_and_symlinked_staging_do_not_block_rebuild(self):
+        with self.build_fixture():
+            setup.build(self.runtime, None)
+        unrelated = self.root / 'unrelated'
+        unrelated.mkdir()
+        (unrelated / 'keep').write_bytes(b'keep')
+        staging = self.runtime / '.runtime-staging'
+        manifest = self.runtime / 'runtime.json'
+        for corrupt in (b'not JSON', b'null', b'\xff'):
+            staging.symlink_to(unrelated, target_is_directory=True)
+            manifest.write_bytes(corrupt)
+            with self.build_fixture() as compiler:
+                setup.build(self.runtime, None)
+                self.assertEqual(compiler.call_count, 2)
+            self.assertIsInstance(json.loads(manifest.read_text()), dict)
+            self.assertFalse(staging.is_symlink())
+            self.assertEqual((unrelated / 'keep').read_bytes(), b'keep')
 
     def test_reused_runtime_cleans_only_its_reserved_staging_namespace(self):
         with self.build_fixture():

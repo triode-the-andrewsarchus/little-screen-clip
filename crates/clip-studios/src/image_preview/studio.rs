@@ -1,7 +1,39 @@
 use super::*;
 
+fn studio_delete_pressed(ui: &egui::Ui) -> bool {
+    use egui::{Key, Modifiers};
+    ui.input(|input| input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace))
+        || ui.input_mut(|input| {
+            input.consume_key(Modifiers::NONE, Key::Delete)
+                || input.consume_key(Modifiers::NONE, Key::Backspace)
+        })
+}
+
+fn studio_command_key(ui: &egui::Ui, key: egui::Key) -> bool {
+    ui.input(|input| {
+        let modifiers = input.modifiers;
+        input.key_pressed(key) && (modifiers.command || modifiers.ctrl || modifiers.mac_cmd)
+    }) || ui.input_mut(|input| {
+        input.consume_key(egui::Modifiers::COMMAND, key)
+            || input.consume_key(egui::Modifiers::CTRL, key)
+    })
+}
+
+fn unmodified_studio_key<T: Copy>(ui: &egui::Ui, bindings: &[(egui::Key, T)]) -> Option<T> {
+    ui.input(|input| {
+        let modifiers = input.modifiers;
+        if modifiers.command || modifiers.ctrl || modifiers.alt || modifiers.mac_cmd {
+            return None;
+        }
+        bindings
+            .iter()
+            .find_map(|&(key, value)| input.key_pressed(key).then_some(value))
+    })
+}
+
 impl ImagePreviewState {
     pub fn tick(&mut self, ctx: &egui::Context) {
+        self.poll_save_destination(ctx);
         self.poll_image_handoff_with(ctx, crate::shell::EscapeHatchLauncher::spawn_with_fallback);
         if self.poll_cached_jobs() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
@@ -9,7 +41,12 @@ impl ImagePreviewState {
         self.poll_ocr();
         self.poll_barcode_scan(ctx);
         if self.ocr_state.in_progress {
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            let delay = self
+                .ocr_retry_at
+                .map_or(std::time::Duration::from_millis(40), |retry_at| {
+                    retry_at.saturating_duration_since(std::time::Instant::now())
+                });
+            ctx.request_repaint_after(delay);
         }
 
         self.poll_palette_extraction(ctx);
@@ -37,7 +74,7 @@ impl ImagePreviewState {
         self.poll_optimizer();
         self.poll_pixel_resize(ctx, BackgroundJobs::global());
         if self.pixel_resize_job.pending || self.resize_state.is_optimizing {
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            ctx.request_repaint_after(std::time::Duration::from_millis(40));
         }
         if let Some(retry_at) = [self.pixel_resize_job.retry_at, self.optimizer_retry_at]
             .into_iter()
@@ -58,7 +95,7 @@ impl ImagePreviewState {
                     retry_at.saturating_duration_since(std::time::Instant::now()),
                 );
             } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
             }
         }
 
@@ -205,26 +242,68 @@ impl ImagePreviewState {
         palette: &AppPalette,
         close: &mut bool,
     ) {
-        let now = crate::ui_ext::feedback_time();
+        if self.render_pending_writes(ui, ctx, palette) {
+            return;
+        }
+        self.sync_studio_texture(ctx);
+        let save_modal_active = self.render_save_dialog(ctx, palette);
 
-        if self.text_copy_job.is_some() {
+        if self.render_save_progress(ui, ctx, palette) {
+            return;
+        }
+
+        if save_modal_active && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.dismiss_save_as();
+            ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        }
+        let image_shortcuts_enabled =
+            ui.is_enabled() && !save_modal_active && !ctx.egui_wants_keyboard_input();
+
+        if image_shortcuts_enabled
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            && self.escape_studio_tool()
+        {
+            *close = true;
+            return;
+        }
+
+        self.rendering_frame = true;
+        self.studio_shortcuts(ui, save_modal_active, image_shortcuts_enabled);
+        self.render_studio_workspace(ui, ctx, palette, close);
+        self.rendering_frame = false;
+        if let Some(hand) = self.copy_requested.take() {
+            self.start_copy_to_hand_slot(hand, crate::desktop_ipc::mutation_jobs());
+        }
+    }
+
+    fn render_pending_writes(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        palette: &AppPalette,
+    ) -> bool {
+        if self.file_write_pending() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        }
+        if self.text_copy_job.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label("Copying recognized text…");
             });
         }
-        if self.save_snapshot_pending() && self.render_save_progress(ui, ctx, close, palette) {
-            return;
+        if self.save_snapshot_pending() && self.render_save_progress(ui, ctx, palette) {
+            return true;
         }
         if self.copy_snapshot_pending() {
-            self.render_copy_progress(ui, ctx, close, palette);
-            return;
+            self.render_copy_progress(ui, ctx, palette);
+            return true;
         }
-        self.rendering_frame = true;
+        false
+    }
 
-        // Upload GPU texture if dirty or not loaded
+    fn sync_studio_texture(&mut self, ctx: &egui::Context) {
         if self.texture.is_none() || self.dirty_texture {
             let color_image = egui::ColorImage::from_rgba_unmultiplied(
                 [
@@ -240,321 +319,278 @@ impl ImagePreviewState {
             ));
             self.dirty_texture = false;
         }
+    }
 
-        let save_modal_active = self.render_save_dialog(ctx, palette);
-
-        if self.render_save_progress(ui, ctx, close, palette) {
-            return;
+    fn escape_studio_tool(&mut self) -> bool {
+        if self.ocr_state.in_progress {
+            self.cancel_ocr();
+            return false;
         }
-
-        if save_modal_active && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.show_fallback_save_modal = false;
-            self.fallback_save_needs_focus = false;
-            ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        }
-        let image_shortcuts_enabled =
-            ui.is_enabled() && !save_modal_active && !ctx.egui_wants_keyboard_input();
-
-        // Global hotkey handling
-        if image_shortcuts_enabled
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            if self.ocr_state.in_progress {
-                self.cancel_ocr();
-            } else if self.active_mode == ImageToolMode::Deskew
-                && (self.document_unwarp.pending() || self.document_unwarp.preview_ready())
+        let full_crop = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        match self.active_mode {
+            ImageToolMode::Deskew
+                if self.document_unwarp.pending() || self.document_unwarp.preview_ready() =>
             {
                 self.cancel_document_unwarp();
-            } else if self.active_mode == ImageToolMode::Crop
-                && self.crop_state.normalized_rect
-                    != Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0))
-            {
-                self.crop_state.normalized_rect =
-                    Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
+            }
+            ImageToolMode::Crop if self.crop_state.normalized_rect != full_crop => {
+                self.crop_state.normalized_rect = full_crop;
                 self.crop_state.ratio = CropRatio::Free;
-            } else if self.active_mode == ImageToolMode::Deskew
-                && self.deskew_state.is_clicking_points
-            {
+            }
+            ImageToolMode::Deskew if self.deskew_state.is_clicking_points => {
                 self.deskew_state.cancel_clicking_points();
                 self.show_toast("Cancelled 4-point placement");
-            } else if self.active_mode == ImageToolMode::Redact
-                && self.redaction_state.selected_idx.is_some()
-            {
+            }
+            ImageToolMode::Redact if self.redaction_state.selected_idx.is_some() => {
                 self.redaction_state.selected_idx = None;
-            } else if self.active_mode == ImageToolMode::Redact
-                && !self.redaction_state.boxes.is_empty()
-            {
+            }
+            ImageToolMode::Redact if !self.redaction_state.boxes.is_empty() => {
                 self.clear_all_redactions();
-            } else if self.active_mode == ImageToolMode::Markup
-                && self.markup_state.editing_text_idx.is_some()
-            {
+            }
+            ImageToolMode::Markup if self.markup_state.editing_text_idx.is_some() => {
                 self.markup_state.editing_text_idx = None;
-            } else if self.active_mode == ImageToolMode::Markup
-                && self.markup_state.selected_idx.is_some()
-            {
+            }
+            ImageToolMode::Markup if self.markup_state.selected_idx.is_some() => {
                 self.markup_state.selected_idx = None;
-            } else {
-                if self.ocr_state.in_progress {
-                    self.cancel_ocr();
-                }
-                *close = true;
-                return;
             }
+            _ => return true,
         }
-        if image_shortcuts_enabled
-            && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z))
-        {
-            if ui.input(|i| i.modifiers.shift) {
-                self.redo();
-            } else {
-                self.undo();
-            }
-        }
-        if image_shortcuts_enabled
-            && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Y))
-        {
-            self.redo();
+        false
+    }
+
+    fn studio_shortcuts(
+        &mut self,
+        ui: &mut egui::Ui,
+        save_modal_active: bool,
+        image_shortcuts_enabled: bool,
+    ) {
+        if image_shortcuts_enabled {
+            self.history_shortcuts(ui);
         }
         let enter_pressed =
             ui.is_enabled() && !save_modal_active && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let enter_from_field = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
         if enter_pressed && (image_shortcuts_enabled || enter_from_field) {
-            match self.active_mode {
-                ImageToolMode::Crop if image_shortcuts_enabled => self.apply_crop(),
-                ImageToolMode::Deskew if image_shortcuts_enabled => self.apply_deskew(),
-                ImageToolMode::Redact if image_shortcuts_enabled => {
-                    if self.redaction_state.tool_type == RedactToolType::LamaInpaint {
-                        self.run_lama_inpaint();
-                    } else {
-                        self.apply_redactions();
-                    }
-                }
-                ImageToolMode::Markup
-                    if image_shortcuts_enabled && self.markup_state.editing_text_idx.is_none() =>
-                {
-                    self.apply_flatten_markup();
-                }
-                ImageToolMode::Resize
-                    if image_shortcuts_enabled
-                        && self.resize_state.sub_tab == ResizeSubTab::Pixels =>
-                {
-                    self.apply_pixel_resize(
-                        self.resize_state.target_width,
-                        self.resize_state.target_height,
-                        self.resize_state.filter,
-                    );
-                }
-                ImageToolMode::RemoveBg => self.run_background_removal(),
-                ImageToolMode::DepthMap if image_shortcuts_enabled => self.run_depth_estimation(),
-                ImageToolMode::Convert
-                    if image_shortcuts_enabled
-                        && self.convert_state.output_matches(&self.input_stamp()) =>
-                {
-                    self.apply_converted_to_canvas();
-                }
-                ImageToolMode::Ocr => self.run_ocr(),
-                ImageToolMode::Barcode if image_shortcuts_enabled => self.run_barcode_scan(),
-                ImageToolMode::DecorrelationStretch if image_shortcuts_enabled => {
-                    self.apply_decorrelation_stretch();
-                }
-                _ => {}
-            }
+            self.apply_enter_shortcut(image_shortcuts_enabled);
         }
-        if image_shortcuts_enabled {
-            if self.active_mode == ImageToolMode::Redact {
-                let del_pressed = ui.input(|i| {
-                    i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)
-                }) || ui.input_mut(|i| {
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
-                        || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
-                });
-                if del_pressed {
-                    if self.redaction_state.tool_type == RedactToolType::LamaInpaint {
-                        self.clear_inpaint_mask();
-                    } else {
-                        self.delete_selected_redaction();
-                    }
-                }
 
-                let plus_pressed = ui.input(|i| {
-                    i.key_pressed(egui::Key::Plus)
-                        || i.key_pressed(egui::Key::Equals)
-                        || i.events.iter().any(|e| match e {
-                            egui::Event::Key {
-                                key: egui::Key::Plus,
-                                pressed: true,
-                                ..
-                            }
-                            | egui::Event::Key {
-                                key: egui::Key::Equals,
-                                pressed: true,
-                                ..
-                            } => true,
-                            egui::Event::Text(t) => t == "+" || t == "=",
-                            _ => false,
-                        })
-                });
-                let minus_pressed = ui.input(|i| {
-                    i.key_pressed(egui::Key::Minus)
-                        || i.events.iter().any(|e| match e {
-                            egui::Event::Key {
-                                key: egui::Key::Minus,
-                                pressed: true,
-                                ..
-                            } => true,
-                            egui::Event::Text(t) => t == "-",
-                            _ => false,
-                        })
-                });
+        if !image_shortcuts_enabled {
+            return;
+        }
+        if self.active_mode == ImageToolMode::Redact {
+            self.redaction_shortcuts(ui);
+        }
+        self.markup_or_reset_shortcuts(ui);
+        self.viewport_shortcuts(ui);
+        self.clipboard_and_save_shortcuts(ui);
+    }
 
-                if plus_pressed {
-                    self.adjust_brush_radius(4.0);
-                } else if minus_pressed {
-                    self.adjust_brush_radius(-4.0);
-                }
-            }
-            if self.active_mode == ImageToolMode::Markup
-                && self.markup_state.editing_text_idx.is_none()
-            {
-                let del_pressed = ui.input(|i| {
-                    i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)
-                }) || ui.input_mut(|i| {
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
-                        || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
-                });
-                if del_pressed
-                    && let Some(sel) = self.markup_state.selected_idx
-                    && sel < self.markup_state.items.len()
-                {
-                    self.markup_state.items.remove(sel);
-                    self.markup_state.selected_idx = None;
-                    self.markup_state.sync_next_badge_number();
-                    self.show_toast(crate::ui_ext::StatusMessage::new(
-                        crate::icons::Icon::Trash,
-                        "Markup item deleted",
-                    ));
-                }
-            }
-            if self.active_mode == ImageToolMode::Markup
-                && self.markup_state.editing_text_idx.is_none()
-            {
-                let no_modifiers = ui.input(|i| {
-                    !i.modifiers.command
-                        && !i.modifiers.ctrl
-                        && !i.modifiers.alt
-                        && !i.modifiers.mac_cmd
-                });
-                if no_modifiers {
-                    if ui.input(|i| i.key_pressed(egui::Key::Num1)) {
-                        self.markup_state.active_tool = MarkupToolType::Select;
-                        self.markup_state.editing_text_idx = None;
-                    } else if ui.input(|i| i.key_pressed(egui::Key::Num2)) {
-                        self.markup_state.active_tool = MarkupToolType::Arrow;
-                        self.markup_state.editing_text_idx = None;
-                    } else if ui.input(|i| i.key_pressed(egui::Key::Num3)) {
-                        self.markup_state.active_tool = MarkupToolType::Circle;
-                        self.markup_state.editing_text_idx = None;
-                    } else if ui.input(|i| i.key_pressed(egui::Key::Num4)) {
-                        self.markup_state.active_tool = MarkupToolType::Rectangle;
-                        self.markup_state.editing_text_idx = None;
-                    } else if ui.input(|i| i.key_pressed(egui::Key::Num5)) {
-                        self.markup_state.active_tool = MarkupToolType::Line;
-                        self.markup_state.editing_text_idx = None;
-                    } else if ui.input(|i| i.key_pressed(egui::Key::Num6)) {
-                        self.markup_state.active_tool = MarkupToolType::Highlighter;
-                        self.markup_state.editing_text_idx = None;
-                    } else if ui.input(|i| i.key_pressed(egui::Key::Num7)) {
-                        self.markup_state.active_tool = MarkupToolType::StepBadge;
-                        self.markup_state.editing_text_idx = None;
-                    } else if ui.input(|i| i.key_pressed(egui::Key::Num8)) {
-                        self.markup_state.active_tool = MarkupToolType::Text;
-                    }
-                }
+    fn history_shortcuts(&mut self, ui: &egui::Ui) {
+        let (command, shift, z, y) = ui.input(|input| {
+            (
+                input.modifiers.command,
+                input.modifiers.shift,
+                input.key_pressed(egui::Key::Z),
+                input.key_pressed(egui::Key::Y),
+            )
+        });
+        if !command {
+            return;
+        }
+        if z {
+            if shift {
+                self.redo();
             } else {
-                if ui.input(|i| i.key_pressed(egui::Key::Num1)) {
-                    self.zoom = 1.0;
-                    self.pan = Vec2::ZERO;
-                }
-            }
-            if ui.input(|i| i.key_pressed(egui::Key::Num0)) {
-                self.fit_to_view(self.viewport_size);
-            }
-            if ui.input(|i| i.key_pressed(egui::Key::Equals) || i.key_pressed(egui::Key::Plus)) {
-                self.zoom = (self.zoom * 1.25).clamp(0.05, self.maximum_zoom(self.viewport_size));
-            }
-            if ui.input(|i| i.key_pressed(egui::Key::Minus)) {
-                self.zoom = (self.zoom / 1.25).clamp(0.05, self.maximum_zoom(self.viewport_size));
-            }
-
-            // Unmodified single-key tool selection shortcuts
-            let no_modifiers = ui.input(|i| {
-                !i.modifiers.command
-                    && !i.modifiers.ctrl
-                    && !i.modifiers.alt
-                    && !i.modifiers.mac_cmd
-            });
-            if no_modifiers {
-                if ui.input(|i| i.key_pressed(egui::Key::V)) {
-                    self.set_tool_mode(ImageToolMode::View);
-                } else if ui.input(|i| i.key_pressed(egui::Key::C)) {
-                    self.set_tool_mode(ImageToolMode::Crop);
-                } else if ui.input(|i| i.key_pressed(egui::Key::K)) {
-                    self.set_tool_mode(ImageToolMode::Deskew);
-                } else if ui.input(|i| i.key_pressed(egui::Key::F)) {
-                    self.set_tool_mode(ImageToolMode::Transform);
-                } else if ui.input(|i| i.key_pressed(egui::Key::X)) {
-                    self.set_tool_mode(ImageToolMode::Redact);
-                } else if ui.input(|i| i.key_pressed(egui::Key::M)) {
-                    self.set_tool_mode(ImageToolMode::Markup);
-                } else if ui.input(|i| i.key_pressed(egui::Key::P)) {
-                    self.set_tool_mode(ImageToolMode::PickColor);
-                } else if ui.input(|i| i.key_pressed(egui::Key::S)) {
-                    self.set_tool_mode(ImageToolMode::Resize);
-                } else if ui.input(|i| i.key_pressed(egui::Key::T)) {
-                    self.set_tool_mode(ImageToolMode::Convert);
-                } else if ui.input(|i| i.key_pressed(egui::Key::O)) {
-                    self.set_tool_mode(ImageToolMode::Ocr);
-                } else if ui.input(|i| i.key_pressed(egui::Key::B)) {
-                    self.set_tool_mode(ImageToolMode::Barcode);
-                } else if ui.input(|i| i.key_pressed(egui::Key::R)) {
-                    self.set_tool_mode(ImageToolMode::RemoveBg);
-                } else if ui.input(|i| i.key_pressed(egui::Key::D)) {
-                    self.set_tool_mode(ImageToolMode::DepthMap);
-                } else if ui.input(|i| i.key_pressed(egui::Key::L)) {
-                    self.set_tool_mode(ImageToolMode::FilmSim);
-                }
+                self.undo();
             }
         }
+        if y {
+            self.redo();
+        }
+    }
 
-        // Copy to clipboard slot (Ctrl+C / Cmd+C) at any point
-        if image_shortcuts_enabled {
-            let copy_requested = ui.input(|i| {
-                i.events.iter().any(|e| matches!(e, egui::Event::Copy))
-                    || (i.key_pressed(egui::Key::C)
-                        && (i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd))
-            }) || ui.input_mut(|i| {
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::C)
-                    || i.consume_key(egui::Modifiers::CTRL, egui::Key::C)
-            });
-
-            if copy_requested {
-                self.copy_to_clipboard_slot();
+    fn apply_enter_shortcut(&mut self, image_shortcuts_enabled: bool) {
+        match self.active_mode {
+            ImageToolMode::Crop if image_shortcuts_enabled => self.apply_crop(),
+            ImageToolMode::Deskew if image_shortcuts_enabled => self.apply_deskew(),
+            ImageToolMode::Redact if image_shortcuts_enabled => {
+                if self.redaction_state.tool_type == RedactToolType::LamaInpaint {
+                    self.run_lama_inpaint();
+                } else {
+                    self.apply_redactions();
+                }
             }
+            ImageToolMode::Markup
+                if image_shortcuts_enabled && self.markup_state.editing_text_idx.is_none() =>
+            {
+                self.apply_flatten_markup();
+            }
+            ImageToolMode::Resize
+                if image_shortcuts_enabled && self.resize_state.sub_tab == ResizeSubTab::Pixels =>
+            {
+                self.apply_pixel_resize(
+                    self.resize_state.target_width,
+                    self.resize_state.target_height,
+                    self.resize_state.filter,
+                );
+            }
+            ImageToolMode::RemoveBg => self.run_background_removal(),
+            ImageToolMode::DepthMap if image_shortcuts_enabled => self.run_depth_estimation(),
+            ImageToolMode::Convert
+                if image_shortcuts_enabled
+                    && self.convert_state.output_matches(&self.input_stamp()) =>
+            {
+                self.apply_converted_to_canvas();
+            }
+            ImageToolMode::Ocr => self.run_ocr(),
+            ImageToolMode::Barcode if image_shortcuts_enabled => self.run_barcode_scan(),
+            ImageToolMode::DecorrelationStretch if image_shortcuts_enabled => {
+                self.apply_decorrelation_stretch();
+            }
+            _ => {}
+        }
+    }
 
-            // Save As shortcut (Ctrl+S / Cmd+S)
-            let save_requested = ui.input(|i| {
-                i.key_pressed(egui::Key::S)
-                    && (i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd)
-            }) || ui.input_mut(|i| {
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)
-                    || i.consume_key(egui::Modifiers::CTRL, egui::Key::S)
-            });
-
-            if save_requested {
-                self.open_save_dialog();
+    fn redaction_shortcuts(&mut self, ui: &mut egui::Ui) {
+        if studio_delete_pressed(ui) {
+            if self.redaction_state.tool_type == RedactToolType::LamaInpaint {
+                self.clear_inpaint_mask();
+            } else {
+                self.delete_selected_redaction();
             }
         }
+        let plus_pressed = ui.input(|i| {
+            i.key_pressed(egui::Key::Plus)
+                || i.key_pressed(egui::Key::Equals)
+                || i.events.iter().any(|e| match e {
+                    egui::Event::Key {
+                        key: egui::Key::Plus,
+                        pressed: true,
+                        ..
+                    }
+                    | egui::Event::Key {
+                        key: egui::Key::Equals,
+                        pressed: true,
+                        ..
+                    } => true,
+                    egui::Event::Text(t) => t == "+" || t == "=",
+                    _ => false,
+                })
+        });
+        let minus_pressed = ui.input(|i| {
+            i.key_pressed(egui::Key::Minus)
+                || i.events.iter().any(|e| match e {
+                    egui::Event::Key {
+                        key: egui::Key::Minus,
+                        pressed: true,
+                        ..
+                    } => true,
+                    egui::Event::Text(t) => t == "-",
+                    _ => false,
+                })
+        });
 
+        if plus_pressed {
+            self.adjust_brush_radius(4.0);
+        } else if minus_pressed {
+            self.adjust_brush_radius(-4.0);
+        }
+    }
+
+    fn markup_or_reset_shortcuts(&mut self, ui: &mut egui::Ui) {
+        if self.active_mode != ImageToolMode::Markup || self.markup_state.editing_text_idx.is_some()
+        {
+            if ui.input(|input| input.key_pressed(egui::Key::Num1)) {
+                self.zoom = 1.0;
+                self.pan = Vec2::ZERO;
+            }
+            return;
+        }
+        let del_pressed = studio_delete_pressed(ui);
+        if del_pressed
+            && let Some(sel) = self.markup_state.selected_idx
+            && sel < self.markup_state.items.len()
+        {
+            self.markup_state.items.remove(sel);
+            self.markup_state.selected_idx = None;
+            self.markup_state.sync_next_badge_number();
+            self.show_toast(crate::ui_ext::StatusMessage::new(
+                crate::icons::Icon::Trash,
+                "Markup item deleted",
+            ));
+        }
+        use egui::Key;
+        let tools = [
+            (Key::Num1, MarkupToolType::Select),
+            (Key::Num2, MarkupToolType::Arrow),
+            (Key::Num3, MarkupToolType::Circle),
+            (Key::Num4, MarkupToolType::Rectangle),
+            (Key::Num5, MarkupToolType::Line),
+            (Key::Num6, MarkupToolType::Highlighter),
+            (Key::Num7, MarkupToolType::StepBadge),
+            (Key::Num8, MarkupToolType::Text),
+        ];
+        if let Some(tool) = unmodified_studio_key(ui, &tools) {
+            self.markup_state.active_tool = tool;
+            self.markup_state.editing_text_idx = None;
+        }
+    }
+
+    fn viewport_shortcuts(&mut self, ui: &egui::Ui) {
+        use egui::Key;
+        if ui.input(|input| input.key_pressed(Key::Num0)) {
+            self.fit_to_view(self.viewport_size);
+        }
+        if ui.input(|input| input.key_pressed(Key::Equals) || input.key_pressed(Key::Plus)) {
+            self.zoom = (self.zoom * 1.25).clamp(0.05, self.maximum_zoom(self.viewport_size));
+        }
+        if ui.input(|input| input.key_pressed(Key::Minus)) {
+            self.zoom = (self.zoom / 1.25).clamp(0.05, self.maximum_zoom(self.viewport_size));
+        }
+        let tools = [
+            (Key::V, ImageToolMode::View),
+            (Key::C, ImageToolMode::Crop),
+            (Key::K, ImageToolMode::Deskew),
+            (Key::F, ImageToolMode::Transform),
+            (Key::X, ImageToolMode::Redact),
+            (Key::M, ImageToolMode::Markup),
+            (Key::P, ImageToolMode::PickColor),
+            (Key::S, ImageToolMode::Resize),
+            (Key::T, ImageToolMode::Convert),
+            (Key::O, ImageToolMode::Ocr),
+            (Key::B, ImageToolMode::Barcode),
+            (Key::R, ImageToolMode::RemoveBg),
+            (Key::D, ImageToolMode::DepthMap),
+            (Key::L, ImageToolMode::FilmSim),
+        ];
+        if let Some(mode) = unmodified_studio_key(ui, &tools) {
+            self.set_tool_mode(mode);
+        }
+    }
+
+    fn clipboard_and_save_shortcuts(&mut self, ui: &mut egui::Ui) {
+        let copy_event = ui.input(|input| {
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Copy))
+        });
+        if copy_event || studio_command_key(ui, egui::Key::C) {
+            self.copy_to_clipboard_slot();
+        }
+        if studio_command_key(ui, egui::Key::S) {
+            self.open_save_dialog();
+        }
+    }
+
+    fn render_studio_workspace(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        palette: &AppPalette,
+        close: &mut bool,
+    ) {
+        let now = crate::ui_ext::feedback_time();
         egui::Frame::NONE
             .fill(hex_to_c32(&palette.colors.canvas))
             .show(ui, |ui| {
@@ -569,23 +605,16 @@ impl ImagePreviewState {
                         });
                     });
 
-                // 1. TOP HEADER & ESCAPE HATCHES
                 self.render_header(ui, ctx, palette, &mut shell);
 
                 ui.add_space(crate::ui_ext::SPACE_XS);
 
-                // 2. TOOLBAR (Mode selection)
                 self.render_toolbar(ui, palette);
 
                 ui.add_space(crate::ui_ext::SPACE_XS);
 
-                // 3. MAIN INTERACTIVE VIEWPORT
                 self.render_active_tool_workspace(ui, ctx, palette);
             });
-        self.rendering_frame = false;
-        if let Some(hand) = self.copy_requested.take() {
-            self.start_copy_to_hand_slot(hand, crate::desktop_ipc::mutation_jobs());
-        }
     }
 
     pub(super) fn create_studio_shell<'a>(
@@ -925,57 +954,49 @@ impl ImagePreviewState {
                         path_field.request_focus();
                         self.fallback_save_needs_focus = false;
                     }
-                    let new_destination_only = self.save_requires_unused_destination();
-                    let confirm_overwrite =
-                        self.fallback_save_confirm_overwrite && !new_destination_only;
-                    if self.fallback_save_confirm_overwrite {
-                        let message = if new_destination_only {
-                            "Choose an unused filename for this RAW export."
-                        } else {
-                            "A file at this path already exists. Replace it?"
-                        };
+                    if path_field.changed() {
+                        self.reset_save_destination();
+                    }
+                    let confirm_overwrite = self.fallback_save_destination.is_some();
+                    let checking = self.fallback_save_probe.is_some();
+                    if confirm_overwrite {
+                        ui.label("A file at this path already exists. Replace it?");
+                    } else if checking {
+                        ui.label("Checking destination…");
+                    } else if let Some(error) = &self.fallback_save_error {
                         ui.label(
-                            egui::RichText::new(message)
+                            egui::RichText::new(error)
                                 .color(hex_to_c32(&palette.harmonies.warm_attention)),
                         );
+                    } else if self.save_requires_unused_destination() {
+                        ui.label("Choose an unused filename for this RAW export.");
+                    } else if self.file_source.is_some() {
+                        ui.label("Choose an unused filename to save a copy.");
                     }
                     ui.add_space(crate::ui_ext::SPACE_SM);
                     ui.horizontal(|ui| {
-                        let save_label = if confirm_overwrite { "Replace" } else { "Save" };
+                        let (role, label) = if confirm_overwrite {
+                            (clip_ui::buttons::ButtonRole::Destructive, "Replace")
+                        } else {
+                            (clip_ui::buttons::ButtonRole::Primary, "Save")
+                        };
                         if ui
-                            .add(
-                                (if confirm_overwrite {
-                                    clip_ui::buttons::ButtonRole::Destructive
-                                } else {
-                                    clip_ui::buttons::ButtonRole::Primary
-                                })
-                                .button_with_icon(
-                                    Some(Icon::Save),
-                                    save_label,
-                                    palette,
-                                ),
+                            .add_enabled(
+                                !checking,
+                                role.button_with_icon(Some(Icon::Save), label, palette),
                             )
                             .clicked()
                         {
-                            let p = PathBuf::from(&self.fallback_save_path);
-                            if p.exists() && !confirm_overwrite {
-                                self.fallback_save_confirm_overwrite = true;
-                            } else {
-                                self.save_image_to_path(&p);
-                                self.show_fallback_save_modal = false;
-                                self.fallback_save_needs_focus = false;
-                                self.fallback_save_confirm_overwrite = false;
-                            }
+                            self.request_save_as();
                         }
                         if ui
                             .add(clip_ui::buttons::ButtonRole::Secondary.button("Cancel", palette))
                             .clicked()
                         {
-                            if self.fallback_save_confirm_overwrite {
-                                self.fallback_save_confirm_overwrite = false;
+                            if confirm_overwrite {
+                                self.reset_save_destination();
                             } else {
-                                self.show_fallback_save_modal = false;
-                                self.fallback_save_needs_focus = false;
+                                self.dismiss_save_as();
                             }
                         }
                     });

@@ -10,6 +10,7 @@ pub(super) mod strip;
 use super::{
     preview_copy::Copies,
     preview_job::Task,
+    read_job::Job,
     scope_view::plot as timing,
     signal_view::{
         lane_range::{self, Draft, Drag, Marks, Scope},
@@ -56,7 +57,7 @@ pub(super) struct Viewer {
     frame: Option<Frame>,
     request: Option<WindowKey>,
     read_job: Option<Task<Result<Frame, String>>>,
-    refinement: Option<Task<Result<(bool, Option<Overview>), String>>>,
+    refinement: Option<Job<(bool, Option<Overview>)>>,
     refined: bool,
     followed_row: Option<usize>,
     request_after: f64,
@@ -585,6 +586,9 @@ impl Viewer {
         let top = if annotations { 25.0 } else { 3.0 };
         let gutter = (outer.width() * 0.3).clamp(85.0, 152.0);
         let rect = Rect::from_min_max(outer.min + vec2(gutter, top), outer.max - vec2(9.0, 18.0));
+        if !rect.is_positive() {
+            return None;
+        }
         let response = ui.interact(rect, frame.id.with("waveform"), Sense::click_and_drag());
         let lanes: Vec<_> = visible
             .iter()
@@ -593,11 +597,12 @@ impl Viewer {
             .collect();
         let time_at = |point| lanes.iter().find(|(_, plot)| plot.contains(point));
         let over_time = response.hover_pos().and_then(time_at).is_some();
+        let domain = link.map_or(&self.overview.span, |link| &link.domain);
         if over_time
-            && let Some(span) = timeline::navigate(ui.ctx(), rect, &response, &self.span, true)
+            && let Some(span) =
+                timeline::navigate(rect, &response, &self.span, domain, self.interval(), true)
         {
-            let domain = link.map_or(&self.overview.span, |link| &link.domain);
-            self.span = timeline::fit(domain, span, self.interval());
+            self.span = span;
         }
         let draft = self.brush(ui, &response, lanes.iter().copied());
         let painter = ui.painter_at(outer);
@@ -631,6 +636,10 @@ impl Viewer {
             .show_transitions
             .then(|| self.protocols.cursor_event(&self.span, self.cursor))
             .flatten();
+        let highlighted_event = event
+            .as_ref()
+            .map(|event| &event.time)
+            .filter(|time| !time.is_empty());
         let probe = response
             .hover_pos()
             .filter(|_| over_time)
@@ -655,10 +664,8 @@ impl Viewer {
                 lane,
                 draft.as_ref(),
             );
-            if let Some(event) = &event
-                && !event.time.is_empty()
-            {
-                plot::highlight_event(&clipped, plot, &self.span, event.time.clone());
+            if let Some(time) = highlighted_event {
+                plot::highlight_event(&clipped, plot, &self.span, time.clone());
             }
             if let Some(time) = probe.or(link.and_then(|link| link.probe)) {
                 let x = timing::x_at(plot, &self.span, time);

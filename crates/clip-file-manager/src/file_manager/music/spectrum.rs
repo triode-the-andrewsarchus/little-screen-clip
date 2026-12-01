@@ -16,6 +16,12 @@ pub(super) fn render(
     let image = render_fft(path, fallback_duration, cancelled)?;
     let width = image.width as usize;
     let source_height = image.height as usize;
+    if width == 0
+        || source_height == 0
+        || image.premultiplied_rgba.len() < width.saturating_mul(source_height).saturating_mul(4)
+    {
+        return Err("Empty audio spectrogram image".into());
+    }
     let height = 64;
     let mut pixels = vec![0; width * height * 4];
     // Preserve narrow spectral lines when compressing hundreds of FFT bins into

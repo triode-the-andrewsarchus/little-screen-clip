@@ -3,6 +3,9 @@
 use image::{Rgba, RgbaImage};
 #[inline]
 pub fn sample_bilinear_channel(img: &RgbaImage, x: f32, y: f32, channel: usize) -> u8 {
+    if img.width() == 0 || img.height() == 0 {
+        return 0;
+    }
     let (w, h) = (img.width() as f32, img.height() as f32);
     let x_clamped = x.clamp(0.0, w - 1.0);
     let y_clamped = y.clamp(0.0, h - 1.0);
@@ -100,4 +103,17 @@ pub fn oklab_to_srgb(l: f32, a: f32, b: f32) -> (f32, f32, f32) {
     let b = linear_to_srgb(b_lin).clamp(0.0, 1.0);
 
     (r, g, b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bilinear_sampling_of_zero_area_is_transparent() {
+        for (width, height) in [(0, 4), (4, 0), (0, 0)] {
+            let image = RgbaImage::new(width, height);
+            assert_eq!(sample_bilinear_pixel(&image, 0.0, 1.0), Rgba([0; 4]));
+        }
+    }
 }

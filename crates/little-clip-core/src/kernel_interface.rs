@@ -299,17 +299,107 @@ fn create_content_directory_in(mut directory: File, path: &Path) -> io::Result<F
 /// Reopens an already pinned ordinary file, eliminating pathname replacement races.
 pub fn open_content(path: &Path, follow: bool) -> io::Result<File> {
     let pinned = pin(path, follow)?;
-    if classify_handle(&pinned)?.protected() || !pinned.metadata()?.is_file() {
-        return Err(protected_error());
-    }
+    open_pinned_content(&pinned)
+}
+
+fn open_pinned_content(pinned: &File) -> io::Result<File> {
+    require_regular_content(pinned)?;
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))?;
-    if classify_handle(&file)?.protected() || !file.metadata()?.is_file() {
+    require_regular_content(&file)?;
+    Ok(file)
+}
+
+fn require_regular_content(file: &File) -> io::Result<()> {
+    if classify_handle(file)?.protected() || !file.metadata()?.is_file() {
         return Err(protected_error());
     }
-    Ok(file)
+    Ok(())
+}
+
+/// Resolves untrusted resource names beneath a document's held parent directory.
+#[derive(Debug)]
+/// Ordinary document directory retained for resolution of relative resource names.
+pub struct DocumentResources(File);
+
+impl DocumentResources {
+    pub(crate) fn new(source: &Path) -> io::Result<Self> {
+        let parent = source
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        Self::in_directory(parent)
+    }
+
+    /// Pins the ordinary directory that owns a document's resources.
+    ///
+    /// # Errors
+    /// Returns an error if the directory cannot be pinned as ordinary content.
+    pub fn in_directory(directory: &Path) -> io::Result<Self> {
+        pin_content_directory(directory).map(Self)
+    }
+
+    /// Opens a relative resource while confining lookup to the retained directory.
+    ///
+    /// # Errors
+    /// Returns an error for invalid names, escaped paths, or non-regular resources.
+    pub fn open_reference(&self, name: &str) -> io::Result<File> {
+        self.open(Self::relative(name)?)
+    }
+
+    /// Reads a relative resource without exceeding the supplied byte limit.
+    ///
+    /// # Errors
+    /// Returns resource lookup errors or an error if the resource is too large.
+    pub fn read_reference_bounded(&self, name: &str, limit: usize) -> io::Result<Vec<u8>> {
+        read_bounded(self.open_reference(name)?, limit)
+    }
+
+    pub(crate) fn relative(name: &str) -> io::Result<&Path> {
+        use std::path::Component;
+        let path = Path::new(name);
+        if name.contains('\\')
+            || name
+                .split('/')
+                .next()
+                .is_some_and(|part| part.contains(':'))
+            || !path
+                .components()
+                .any(|part| matches!(part, Component::Normal(_)))
+            || path
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Resource filename must stay within the document directory",
+            ));
+        }
+        Ok(path)
+    }
+
+    pub(crate) fn pin(&self, relative: &Path) -> io::Result<File> {
+        let pinned = self.resolve(relative)?;
+        require_regular_content(&pinned)?;
+        Ok(pinned)
+    }
+
+    fn resolve(&self, relative: &Path) -> io::Result<File> {
+        use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+        Ok(File::from(openat2(
+            &self.0,
+            relative,
+            OFlags::PATH | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
+        )?))
+    }
+
+    pub(crate) fn open(&self, relative: &Path) -> io::Result<File> {
+        open_pinned_content(&self.resolve(relative)?)
+    }
 }
 pub fn read_content(path: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -318,9 +408,14 @@ pub fn read_content(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 pub fn read_content_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
-    let file = open_content(path, true)?;
+    read_bounded(open_content(path, true)?, limit)
+}
+
+pub(crate) fn read_bounded(input: impl Read, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    input
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
     if bytes.len() > limit {
         return Err(io::Error::other("Content source exceeds its read limit"));
     }

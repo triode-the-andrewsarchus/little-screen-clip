@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Cross-client bookmark drops must preserve originals; ordinary moves still work."""
 import json
-from pathlib import Path
 
 import ui_acceptance_capture as private
-from file_manager_acceptance import Session, application_arguments, finish_run, wait_for
+from file_manager_acceptance import Session, capture_failure, application_arguments, finish_run, wait_for
 from file_manager_desktop_acceptance import drag, position, start_two_clients
 
 
 def main():
-    args = application_arguments(__doc__, Path(__file__).resolve().parent.parent / "target/debug/clip-file-manager")
+    args = application_arguments(__doc__, private.REPO_ROOT / "target/debug/clip-file-manager")
     output = args.output_dir.resolve()
     output.mkdir(mode=0o700, parents=True)
     left, right = output / "LEFT", output / "RIGHT"
@@ -43,11 +42,14 @@ def main():
         session.observe("copied", ["Bookmarks", "BOOK", "COPY", "MOVE"])
         report.update(status="passed", observations=session.observations, private_runtime=str(config["runtime"]))
     except Exception as error:
-        report.update(status="failed", error=str(error))
-        if "session" in locals():
-            session.observe("failure-state", [])
+        capture_failure(report, error, locals().get("session"))
     finally:
-        unreadable.chmod(0o700)
+        try:
+            unreadable.chmod(0o700)
+        except OSError as error:
+            report["status"] = "failed"
+            report["fixture_cleanup_error"] = str(error)
+            report.setdefault("error", str(error))
         result = finish_run(output, children, report)
     return result
 

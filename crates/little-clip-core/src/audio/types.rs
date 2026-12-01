@@ -89,6 +89,7 @@ pub struct PeakBlock {
 
 /// Comprehensive audio analysis data containing raw PCM samples, peak pyramids,
 /// spectrogram image, ColorChord note ribbon, spectral colors, and transient onset points.
+/// Progress snapshots share immutable buffers with the final analysis.
 #[derive(Debug, Clone, Default)]
 pub struct FullAudioAnalysis {
     /// Optional complete prepared PCM WAV, shared with playback without a UI-thread decode.
@@ -99,27 +100,27 @@ pub struct FullAudioAnalysis {
     pub total_frames: usize,
     pub ch1_samples: Arc<[f32]>,
     pub ch2_samples: Option<Arc<[f32]>>,
-    pub overview_peaks1: Vec<f32>,
-    pub overview_peaks2: Option<Vec<f32>>,
-    pub peaks_lvl0_ch1: Vec<PeakBlock>,
-    pub peaks_lvl0_ch2: Option<Vec<PeakBlock>>,
-    pub peaks_lvl1_ch1: Vec<PeakBlock>,
-    pub peaks_lvl1_ch2: Option<Vec<PeakBlock>>,
-    pub peaks_lvl2_ch1: Vec<PeakBlock>,
-    pub peaks_lvl2_ch2: Option<Vec<PeakBlock>>,
+    pub overview_peaks1: Arc<[f32]>,
+    pub overview_peaks2: Option<Arc<[f32]>>,
+    pub peaks_lvl0_ch1: Arc<[PeakBlock]>,
+    pub peaks_lvl0_ch2: Option<Arc<[PeakBlock]>>,
+    pub peaks_lvl1_ch1: Arc<[PeakBlock]>,
+    pub peaks_lvl1_ch2: Option<Arc<[PeakBlock]>>,
+    pub peaks_lvl2_ch1: Arc<[PeakBlock]>,
+    pub peaks_lvl2_ch2: Option<Arc<[PeakBlock]>>,
     pub spectrogram_width: usize,
     pub spectrogram_height: usize,
-    pub spectrogram_rgba: Vec<u8>,
+    pub spectrogram_rgba: Arc<[u8]>,
     pub note_strip_width: usize,
     pub note_strip_height: usize,
-    pub note_strip_rgba: Vec<u8>,
-    pub note_strip_info: Vec<ColorChordNoteInfo>,
-    pub spectral_colors: Vec<[u8; 3]>,
-    pub transients: Vec<f32>,
+    pub note_strip_rgba: Arc<[u8]>,
+    pub note_strip_info: Arc<[ColorChordNoteInfo]>,
+    pub spectral_colors: Arc<[[u8; 3]]>,
+    pub transients: Arc<[f32]>,
     pub is_transients_ready: bool,
     pub is_spectrogram_ready: bool,
-    pub ultrasonic_roi: Vec<f32>,
-    pub ultrasonic_peak_times: Vec<f32>,
+    pub ultrasonic_roi: Arc<[f32]>,
+    pub ultrasonic_peak_times: Arc<[f32]>,
     pub is_truncated: bool,
     pub truncation_warning: Option<String>,
 }
@@ -130,19 +131,19 @@ pub enum AudioAnalysisProgress {
     /// Stage 1: Waveform ready! PCM samples, peak pyramids, overview peaks, duration, metadata.
     WaveformReady(Box<FullAudioAnalysis>),
     /// Stage 2: Transients ready!
-    TransientsReady(Vec<f32>),
+    TransientsReady(Arc<[f32]>),
     /// Stage 3: Spectrogram, 3-band colors, and ColorChord note ribbon ready!
     SpectrogramAndNotesReady {
         spectrogram_width: usize,
         spectrogram_height: usize,
-        spectrogram_rgba: Vec<u8>,
+        spectrogram_rgba: Arc<[u8]>,
         note_strip_width: usize,
         note_strip_height: usize,
-        note_strip_rgba: Vec<u8>,
-        note_strip_info: Vec<ColorChordNoteInfo>,
-        spectral_colors: Vec<[u8; 3]>,
-        ultrasonic_roi: Vec<f32>,
-        ultrasonic_peak_times: Vec<f32>,
+        note_strip_rgba: Arc<[u8]>,
+        note_strip_info: Arc<[ColorChordNoteInfo]>,
+        spectral_colors: Arc<[[u8; 3]]>,
+        ultrasonic_roi: Arc<[f32]>,
+        ultrasonic_peak_times: Arc<[f32]>,
     },
     /// All processing stages complete.
     Complete,

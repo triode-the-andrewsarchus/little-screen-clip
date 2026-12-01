@@ -95,7 +95,7 @@ impl PrefixCounts {
         let mut index = index + 1;
         while index < self.0.len() {
             self.0[index] += delta;
-            index += index & index.wrapping_neg();
+            index += index.isolate_lowest_one();
         }
     }
 

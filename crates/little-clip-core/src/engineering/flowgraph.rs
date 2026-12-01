@@ -11,7 +11,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs::File,
     os::unix::fs::FileExt,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::AtomicBool,
 };
 
 pub use layout::{BLOCK_SIZE, Layout, Position};
@@ -425,8 +425,7 @@ impl RawLink {
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err("GNU Radio flowgraph read canceled".into());
-    }
-    Ok(())
+    crate::engineering::support::check_cancelled(cancel, || {
+        "GNU Radio flowgraph read canceled".into()
+    })
 }

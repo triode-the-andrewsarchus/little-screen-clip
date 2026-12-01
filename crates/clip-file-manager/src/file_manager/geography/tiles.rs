@@ -45,6 +45,14 @@ pub(super) struct Tiles {
     lunar: Lunar,
 }
 
+pub(super) struct FrameOptions {
+    pub camera: GlobeCamera,
+    pub style: BasemapStyle,
+    pub contours: bool,
+    pub layers: Layers,
+    pub labels: detail::LabelLayers,
+}
+
 #[derive(Default)]
 struct Lunar {
     inspected: bool,
@@ -148,12 +156,15 @@ impl Tiles {
         rect: egui::Rect,
         assets: Option<&Arc<BasemapAssets>>,
         transport: Option<&detail::Source>,
-        labels: detail::LabelLayers,
-        camera: GlobeCamera,
-        style: BasemapStyle,
-        contours: bool,
-        layers: Layers,
+        options: FrameOptions,
     ) -> Option<(gpu::Frame, Result<(), String>)> {
+        let FrameOptions {
+            camera,
+            style,
+            contours,
+            layers,
+            labels,
+        } = options;
         let assets = assets?;
         let size = [rect.width(), rect.height()];
         let priority = visible_tiles(&camera, size[0], size[1], ui.ctx().pixels_per_point());

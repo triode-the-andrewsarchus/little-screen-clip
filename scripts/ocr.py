@@ -10,18 +10,14 @@ Usage:
     python3 ocr.py <input_path|-> <output_path|-> [--engine {glm-ocr, tesseract}]
 """
 
+from __future__ import annotations
+
 import argparse
+import io
 import os
 import subprocess
 import sys
 import time
-
-# Auto-reexec inside little-screen-clip venv if available
-user_venv = os.path.expanduser("~/.local/share/little-screen-clip/nobg-venv/bin/python")
-if os.path.exists(user_venv) and sys.executable != user_venv:
-    os.execv(user_venv, [user_venv] + sys.argv)
-
-from PIL import Image
 
 def log_progress(msg: str):
     sys.stderr.write(f"[ocr:progress] {msg}\n")
@@ -41,6 +37,7 @@ def ensure_tessdata(language="eng"):
 def tesseract_output(image: Image.Image, output: str, arguments: list[str], language: str = "eng", temporary_directory=None):
     """Shared local OCR boundary for text and positioned PDF output."""
     import tempfile
+    from PIL import Image
     ensure_tessdata(language)
     w, h = image.size
     if h < 400 or w < 600:
@@ -166,6 +163,12 @@ def main():
     parser.add_argument("--device", "-d", choices=["auto", "cuda", "cpu"], default="auto", help="Compute device")
 
     args = parser.parse_args()
+    user_venv = os.path.expanduser("~/.local/share/little-screen-clip/nobg-venv/bin/python")
+    if os.path.exists(user_venv) and sys.executable != user_venv:
+        os.execv(user_venv, [user_venv, *sys.argv])
+
+    from PIL import Image
+
     t_start = time.perf_counter()
 
     # 1. Read input image

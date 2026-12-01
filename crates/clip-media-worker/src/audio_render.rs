@@ -22,10 +22,13 @@ pub(super) fn render(job: &AudioRender, files: Vec<File>, output: File) -> Resul
     let mut encoder = make_encoder(&mut output, &graph, codec)?;
     output.set_metadata(inputs[0].context.metadata().to_owned());
     output.write_header().map_err(message)?;
-    let output_base = output
-        .stream(0)
-        .ok_or("Missing encoded audio stream")?
-        .time_base();
+    let output_base = crate::checked_time_base(
+        output
+            .stream(0)
+            .ok_or("Missing encoded audio stream")?
+            .time_base(),
+        "muxed audio stream",
+    )?;
     let mut frames = 0_u64;
     loop {
         frames += drain_filter(&mut graph, &mut encoder, &mut output, output_base)?;
@@ -172,7 +175,7 @@ impl Input {
         .filter(|stream| stream.parameters().medium() == media::Type::Audio)
         .ok_or("No selected audio stream")?;
         let index = stream.index();
-        let time_base = stream.time_base();
+        let time_base = crate::checked_time_base(stream.time_base(), "input audio stream")?;
         let start = stream.start_time();
         let mut codec_context =
             codec::Context::from_parameters(stream.parameters()).map_err(message)?;
@@ -471,6 +474,7 @@ fn make_encoder(
         }
         (rate, sample, ffmpeg::ChannelLayout(layout))
     };
+    let encoder_base = crate::checked_time_base((1, rate).into(), "negotiated audio encoder")?;
     let mut encoder = codec::Context::new_with_codec(*codec)
         .encoder()
         .audio()
@@ -478,7 +482,7 @@ fn make_encoder(
     encoder.set_rate(rate);
     encoder.set_format(format::Sample::from(ffmpeg_sample_format(sample)?));
     encoder.set_channel_layout(layout);
-    encoder.set_time_base((1, rate));
+    encoder.set_time_base(encoder_base);
     if output
         .format()
         .flags()
@@ -488,7 +492,7 @@ fn make_encoder(
     }
     let encoder = encoder.open_as(codec).map_err(message)?;
     let mut stream = output.add_stream(codec).map_err(message)?;
-    stream.set_time_base((1, rate));
+    stream.set_time_base(encoder_base);
     stream.set_parameters(&encoder);
     Ok(encoder)
 }
@@ -525,7 +529,8 @@ fn drain_filter(
     if encoder.frame_size() > 0 {
         graph.sink.sink().set_frame_size(encoder.frame_size());
     }
-    let time_base = graph.sink.sink().time_base();
+    let time_base = crate::checked_time_base(graph.sink.sink().time_base(), "audio filter sink")?;
+    let encoder_base = crate::checked_time_base(encoder.time_base(), "audio encoder")?;
     let mut count = 0;
     loop {
         let mut filtered = frame::Audio::empty();
@@ -537,7 +542,7 @@ fn drain_filter(
         count += filtered.samples() as u64;
         let pts = filtered
             .pts()
-            .map(|pts| pts.rescale(time_base, encoder.time_base()));
+            .map(|pts| pts.rescale(time_base, encoder_base));
         filtered.set_pts(pts);
         encoder.send_frame(&filtered).map_err(message)?;
         drain_encoder(encoder, output, output_base)?;
@@ -549,6 +554,7 @@ fn drain_encoder(
     output: &mut format::context::Output,
     output_base: ffmpeg::Rational,
 ) -> Result<()> {
+    let encoder_base = crate::checked_time_base(encoder.time_base(), "audio encoder")?;
     loop {
         let mut packet = ffmpeg::Packet::empty();
         match encoder.receive_packet(&mut packet) {
@@ -557,7 +563,7 @@ fn drain_encoder(
             Err(error) => return Err(message(error)),
         }
         packet.set_stream(0);
-        packet.rescale_ts(encoder.time_base(), output_base);
+        packet.rescale_ts(encoder_base, output_base);
         packet.write_interleaved(output).map_err(message)?;
     }
 }

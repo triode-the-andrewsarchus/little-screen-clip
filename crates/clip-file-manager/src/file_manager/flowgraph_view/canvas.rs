@@ -1,4 +1,5 @@
 use super::{Selection, rate_overlay::Overlay};
+use crate::file_manager::navigation::CanvasTransform;
 use crate::ui_appearance::WorkbenchColors;
 use egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2,
@@ -29,13 +30,6 @@ impl Default for Camera {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Transform {
-    world: Pos2,
-    screen: Pos2,
-    scale: f32,
-}
-
 pub(super) struct Scene<'a> {
     pub graph: &'a Graph,
     pub layout: &'a Layout,
@@ -49,6 +43,12 @@ pub(super) struct Highlights<'a> {
     pub traced_links: &'a [bool],
     pub search: &'a [bool],
     pub rates: Option<&'a Overlay>,
+}
+
+struct VisibleNode {
+    rect: Rect,
+    index: usize,
+    endpoint: bool,
 }
 
 impl Highlights<'_> {
@@ -65,7 +65,7 @@ impl Highlights<'_> {
 }
 
 impl Camera {
-    pub(super) fn projection(self, rect: Rect, layout: &Layout) -> Transform {
+    pub(super) fn projection(self, rect: Rect, layout: &Layout) -> CanvasTransform {
         let min = pos2(layout.bounds[0][0], layout.bounds[0][1]);
         let max = pos2(layout.bounds[1][0], layout.bounds[1][1]) + NODE;
         let bounds = Rect::from_min_max(min, max);
@@ -75,7 +75,7 @@ impl Camera {
         let fit = (view.width() / size.x)
             .min(view.height() / size.y)
             .max(0.000_001);
-        Transform {
+        CanvasTransform {
             world: self.center.unwrap_or(bounds.center()),
             screen: view.center(),
             scale: (fit * self.zoom).min(4.0),
@@ -116,28 +116,19 @@ impl Camera {
         self.center = Some(world.center());
     }
 
-    pub(super) fn pan(&mut self, projection: Transform, delta: Vec2) {
-        self.center = Some(projection.world - delta / projection.scale);
+    pub(super) fn pan(&mut self, projection: CanvasTransform, delta: Vec2) {
+        self.center = Some(projection.pan_world(delta));
     }
 
     pub(super) fn zoom_at(&mut self, rect: Rect, layout: &Layout, pointer: Pos2, delta: f32) {
         let projection = self.projection(rect, layout);
-        let world = projection.unproject(pointer);
         self.zoom = (self.zoom * (delta * 0.003).clamp(-1.0, 1.0).exp()).clamp(0.30, 16384.0);
         let next = self.projection(rect, layout);
-        self.center = Some(world - (pointer - next.screen) / next.scale);
+        self.center = Some(projection.zoom_world(pointer, next.scale));
     }
 }
 
-impl Transform {
-    fn point(self, world: Pos2) -> Pos2 {
-        self.screen + (world - self.world) * self.scale
-    }
-
-    fn unproject(self, screen: Pos2) -> Pos2 {
-        self.world + (screen - self.screen) / self.scale
-    }
-
+impl CanvasTransform {
     fn block(self, [x, y]: [f32; 2]) -> Rect {
         Rect::from_min_size(
             self.point(pos2(x, y)),
@@ -160,7 +151,7 @@ impl Scene<'_> {
 
     pub(super) fn pick_wire(
         &self,
-        transform: Transform,
+        transform: CanvasTransform,
         pointer: Pos2,
         highlights: &Highlights<'_>,
     ) -> Option<usize> {
@@ -181,7 +172,7 @@ impl Scene<'_> {
 
     fn visible_wires<'a>(
         &'a self,
-        transform: Transform,
+        transform: CanvasTransform,
         highlights: &'a Highlights<'a>,
         limit: usize,
     ) -> impl Iterator<Item = (usize, WirePath)> + 'a {
@@ -214,7 +205,7 @@ impl Scene<'_> {
         &self,
         painter: &Painter,
         rect: Rect,
-        transform: Transform,
+        transform: CanvasTransform,
         highlighted: &Highlights<'_>,
         colors: WorkbenchColors,
         overview: bool,
@@ -247,12 +238,14 @@ impl Scene<'_> {
                 let endpoint = endpoints.is_some_and(|ports| ports.contains(&index));
                 self.node(
                     &painter,
-                    node,
-                    index,
+                    VisibleNode {
+                        rect: node,
+                        index,
+                        endpoint,
+                    },
                     highlighted,
                     colors,
                     overview,
-                    endpoint,
                 );
             }
         }
@@ -262,7 +255,7 @@ impl Scene<'_> {
         &self,
         painter: &Painter,
         rect: Rect,
-        transform: Transform,
+        transform: CanvasTransform,
         highlighted: &Highlights<'_>,
         colors: WorkbenchColors,
         limit: usize,
@@ -310,13 +303,16 @@ impl Scene<'_> {
     fn node(
         &self,
         painter: &Painter,
-        rect: Rect,
-        index: usize,
+        node: VisibleNode,
         highlighted: &Highlights<'_>,
         colors: WorkbenchColors,
         overview: bool,
-        endpoint: bool,
     ) {
+        let VisibleNode {
+            rect,
+            index,
+            endpoint,
+        } = node;
         let block = &self.graph.blocks[index];
         let selected = highlighted.selected == Some(Selection::Block(index));
         let color = if selected {
@@ -373,7 +369,7 @@ impl Scene<'_> {
         );
     }
 
-    pub(super) fn pick(&self, transform: Transform, pointer: Pos2) -> Option<usize> {
+    pub(super) fn pick(&self, transform: CanvasTransform, pointer: Pos2) -> Option<usize> {
         self.layout
             .positions
             .iter()

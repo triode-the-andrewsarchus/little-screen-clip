@@ -28,6 +28,24 @@ fn inline_midi_data(note_count: usize) -> Arc<MidiData> {
 }
 
 #[test]
+fn midi_playback_reports_synthesis_budget_errors() {
+    let mut data = (*inline_midi_data(1)).clone();
+    data.duration_sec = 100_000.0;
+    let mut state = MidiViewerState::from_data(data, None, "Long score".into());
+    state.play();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while state.is_synthesizing {
+        assert!(Instant::now() < deadline, "MIDI synthesis did not complete");
+        state.update_playback();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(state.wav_cache.is_none());
+    assert!(!state.pending_play && !state.is_playing);
+    let (status, _) = state.feedback(crate::ui_ext::feedback_time()).unwrap();
+    assert!(status.text.contains("audio preview length limit"));
+}
+
+#[test]
 fn cached_midi_play_attempt_retires_previous_playback_failure() {
     let mut state = MidiViewerState::from_shared(inline_midi_data(1), None, "Retry".into());
     let now = crate::ui_ext::feedback_time();
@@ -1315,19 +1333,37 @@ fn accepted_midi_export_survives_repeat_copy_stop_and_viewer_drop() {
     );
     let ctx = egui::Context::default();
     let palette = AppPalette::default();
-    let mut close = true;
-    let output = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
-        ctx.root_ui(|ui| {
-            egui::CentralPanel::default().show(ui, |ui| state.render_ui(ui, &palette, &mut close))
+    let escape = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for (mut close, events) in [(true, vec![]), (false, vec![escape])] {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 620.0))),
+            events,
+            ..Default::default()
+        };
+        let output = clip_ui::test_support::run_frame(&ctx, input, |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default()
+                    .show(ui, |ui| state.render_ui(ui, &palette, &mut close))
+            });
         });
-    });
-    assert!(!close);
-    assert!(
-        output.viewport_output[&egui::ViewportId::ROOT]
-            .commands
-            .iter()
-            .any(|cmd| matches!(cmd, egui::ViewportCommand::CancelClose))
-    );
+        assert!(!close);
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, egui::ViewportCommand::CancelClose))
+        );
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == "Accepted export"
+        )));
+    }
     drop(state);
     release.send(()).unwrap();
     completed.recv_timeout(Duration::from_secs(5)).unwrap();

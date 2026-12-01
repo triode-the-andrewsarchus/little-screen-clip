@@ -57,13 +57,22 @@ impl ImagePreviewState {
         let (tx, progress) = std::sync::mpsc::channel();
         let (ticket, completion) = jobs.submit(Duration::MAX, move || {
             let start = Instant::now();
-            let model_path = crate::onnx_runtime::ensure_model_cancellable(
+            let url = crate::onnx_runtime::resolve_model_url(
                 crate::onnx_runtime::BIG_LAMA_MODEL_NAME,
                 model_url.as_deref(),
-                &worker_cancel,
-                |_, _| {},
-            )
-            .ok();
+            );
+            let byte_scale = crate::onnx_runtime::lama_uses_byte_output(&url);
+            let model_path = (!byte_scale)
+                .then(|| {
+                    crate::onnx_runtime::ensure_model_cancellable(
+                        crate::onnx_runtime::BIG_LAMA_MODEL_NAME,
+                        Some(&url),
+                        &worker_cancel,
+                        |_, _| {},
+                    )
+                    .ok()
+                })
+                .flatten();
             if worker_cancel.load(Ordering::Acquire) {
                 return Err("Inpainting cancelled".into());
             }
@@ -81,7 +90,7 @@ impl ImagePreviewState {
                 &pixels,
                 &mask,
                 model_path.as_deref(),
-                model_url.as_deref(),
+                model_url.as_deref().or(byte_scale.then_some(url.as_str())),
                 &worker_cancel,
             )
             .map(|result| (result, start.elapsed()))

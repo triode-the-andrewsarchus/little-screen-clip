@@ -4,10 +4,9 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
-import subprocess
 import time
 
-from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance, wait_for
+from file_manager_acceptance import compile_preload, application_arguments, media_fixture_directory, run_application_acceptance, wait_for
 from file_manager_frontmatter_acceptance import environment
 from file_manager_maintenance_acceptance import enroll_folder
 from file_manager_quality_acceptance import search_timings
@@ -80,7 +79,7 @@ def main():
     (root/'Healthy/Healthy.txt').write_text('Healthy ordinary content for a quick search.\n')
     (root/'Slow/Slow.txt').write_text(CANARY+'\n'+'An owned document with multiple passages of ordinary text.\n'*400)
     library = output/'model-stall.so'
-    subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-Wall', '-Wextra', '-Werror', str(repo/'scripts/fixtures/search_reader_stall.c'), '-ldl', '-o', str(library)], check=True)
+    compile_preload(repo / 'scripts/fixtures/search_reader_stall.c', library)
     def prepare(env, children):
         environment(env, children)
         env.update(LD_PRELOAD=str(library), CLIP_TEST_STALL_MODEL_TEXT=CANARY,

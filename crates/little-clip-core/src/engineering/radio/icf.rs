@@ -31,7 +31,9 @@ fn parse_record(line: &str) -> Option<Record> {
             return None;
         }
         let bytes = data
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
             .collect::<Option<Vec<_>>>()?;
         address.checked_add(u32::from(count))?;
@@ -49,8 +51,7 @@ pub fn recognizes(prefix: &[u8]) -> bool {
         .next()
         .is_some_and(|line| line.len() == 8 && line.bytes().all(|byte| byte.is_ascii_hexdigit()))
         && lines
-            .filter(|line| !line.starts_with('#'))
-            .next()
+            .find(|line| !line.starts_with('#'))
             .is_some_and(|line| parse_record(line).is_some())
 }
 

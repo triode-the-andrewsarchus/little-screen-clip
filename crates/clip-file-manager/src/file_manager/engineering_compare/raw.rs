@@ -1,9 +1,10 @@
 use super::Task;
+use crate::file_manager::engineering_plot::{self, Scale};
+use crate::file_manager::read_job::{KeyedJob, RASTER_REPAINT, poll_current};
 use crate::{
     file_manager::{
         eda::{
             eda_pan_zoom_canvas,
-            raster_task::{REPAINT_INTERVAL, RasterTask, poll_current},
             spice::{paint_axis_labels, paint_ordinate_labels, paint_scope_grid, raw_plot_rect},
         },
         scope_view::plot::labelled_x_axis,
@@ -50,7 +51,7 @@ struct TraceKey {
 #[derive(Default)]
 pub(super) struct View {
     pair: Option<[usize; 2]>,
-    pending: RasterTask<[usize; 2], RawComparison>,
+    pending: KeyedJob<[usize; 2], RawComparison>,
     data: Option<Result<RawComparison, String>>,
     selection: TraceKey,
     graph: Option<(TraceKey, Result<Graph, &'static str>)>,
@@ -141,7 +142,7 @@ impl View {
                         RawComparison::load(files.each_ref(), cancel)
                     }),
                 ));
-                ctx.request_repaint_after(REPAINT_INTERVAL);
+                ctx.request_repaint_after(RASTER_REPAINT);
             }
         }
     }
@@ -373,15 +374,12 @@ impl Graph {
         }
         let painter = painter.with_clip_rect(plot);
         for (color, points) in &self.curves {
-            let screen = |&[a, b]: &[f64; 2]| pos2(x.screen_at(a), y.screen_at(b));
-            if let [point] = points.as_slice() {
-                painter.circle_filled(screen(point), 3.0, *color);
-            } else {
-                painter.add(egui::Shape::line(
-                    points.iter().map(screen).collect(),
-                    Stroke::new(1.6, *color),
-                ));
-            }
+            engineering_plot::runs(
+                points,
+                |&&[a, b]| Some(pos2(x.screen_at(a), y.screen_at(b))),
+                |_, _| false,
+                |run| engineering_plot::paint_run(&painter, run, Stroke::new(1.6, *color), 3.0),
+            );
         }
         if let Some(pointer) = response
             .hover_pos()
@@ -389,7 +387,7 @@ impl Graph {
         {
             painter.vline(pointer.x, plot.y_range(), Stroke::new(1.0, Color32::GRAY));
             let x = x.value_at(pointer.x);
-            let x = if self.log_x { 10_f64.powf(x) } else { x };
+            let x = Scale::decades(self.log_x).value(x);
             ui.label(format!("X {x:.6e}"));
         }
     }
@@ -407,7 +405,7 @@ fn curves(pair: [Option<Sweep<'_>>; 2], phase: bool, log_x: bool) -> Vec<(Color3
                 run.iter()
                     .map(|point| {
                         [
-                            if log_x { point.x.log10() } else { point.x },
+                            Scale::decades(log_x).position(point.x),
                             point.ordinate(phase && sweep.plot.is_complex),
                         ]
                     })

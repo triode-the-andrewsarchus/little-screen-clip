@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
+mod persistence;
+
 /// Root application configuration holding all sub-configurations.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppConfig {
@@ -303,8 +305,7 @@ impl Default for AutoActionsConfig {
     }
 }
 
-pub const DEFAULT_BIG_LAMA_MODEL_URL: &str =
-    "https://huggingface.co/smile-forge/big-lama-onnx/resolve/main/big-lama.onnx";
+pub const DEFAULT_BIG_LAMA_MODEL_URL: &str = "https://huggingface.co/smile-forge/big-lama-onnx/resolve/4211d2c742f0e3c1076f7e53fcea6cc374addbe8/inpainter/inpainter.onnx";
 pub const DEFAULT_FEYNOBG_FP16_MODEL_URL: &str =
     "https://huggingface.co/PinkPixel/fey-nobg-onnx/resolve/main/model_fp16.onnx";
 pub const DEFAULT_RMBG_14_MODEL_URL: &str = DEFAULT_FEYNOBG_FP16_MODEL_URL;
@@ -596,25 +597,7 @@ pub struct WorkbenchConfig {
 impl WorkbenchConfig {
     /// Resolves the command to launch the user's preferred text editor.
     pub fn resolve_editor(&self) -> String {
-        if let Some(ref ed) = self.editor {
-            let trimmed = ed.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
-        if let Ok(vis) = std::env::var("VISUAL") {
-            let trimmed = vis.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
-        if let Ok(ed) = std::env::var("EDITOR") {
-            let trimmed = ed.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
-        "xdg-open".to_string()
+        resolve_editor_command(self.editor.as_deref(), "xdg-open")
     }
 }
 
@@ -642,24 +625,19 @@ impl Default for TextConfig {
 impl TextConfig {
     /// Resolves the command to launch the user's preferred text editor.
     pub fn resolve_editor(&self) -> String {
-        let trimmed = self.editor.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_string();
-        }
-        if let Ok(vis) = std::env::var("VISUAL") {
-            let trimmed = vis.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
-        if let Ok(ed) = std::env::var("EDITOR") {
-            let trimmed = ed.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
-        "code".to_string()
+        resolve_editor_command(Some(&self.editor), "code")
     }
+}
+
+fn resolve_editor_command(configured: Option<&str>, fallback: &str) -> String {
+    if let Some(command) = configured.and_then(trim_nonempty) {
+        return command.to_owned();
+    }
+    ["VISUAL", "EDITOR"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find_map(|command| trim_nonempty(&command).map(str::to_owned))
+        .unwrap_or_else(|| fallback.to_owned())
 }
 
 /// 3D model loading, turntable preview, and workbench rendering configuration.
@@ -781,6 +759,7 @@ impl Default for AudioConfig {
 
 /// Display rendering preferences for the small USB screen and Workbench canvas.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DisplayConfig {
     /// Invert the display 180 degrees (true for standard Trofeo Vision mounting).
     pub rotate_180: bool,
@@ -857,26 +836,22 @@ impl AppConfig {
             } else {
                 // Auto-create default config template
                 let default_cfg = Self::default();
-                if let Some(parent) = user_path.parent()
-                    && let Err(err) = std::fs::create_dir_all(parent)
-                {
-                    warn!(
-                        "Failed to create directory for configuration template at {}: {err}",
-                        parent.display()
-                    );
-                }
                 match toml::to_string_pretty(&default_cfg) {
-                    Ok(toml_str) => match std::fs::write(&user_path, toml_str) {
-                        Ok(()) => info!(
+                    Ok(text) => match persistence::write_template(&user_path, &text) {
+                        Ok(true) => info!(
                             "Created default configuration file at {}",
                             user_path.display()
                         ),
-                        Err(err) => warn!(
-                            "Failed to write default configuration template to {}: {err}",
-                            user_path.display()
-                        ),
+                        Ok(false) => {
+                            if let Ok(config) = Self::load_from_path(&user_path) {
+                                return config;
+                            }
+                        }
+                        Err(error) => {
+                            warn!(%error, path = %user_path.display(), "Could not create configuration template")
+                        }
                     },
-                    Err(err) => warn!("Failed to serialize default configuration: {err}"),
+                    Err(error) => warn!(%error, "Failed to serialize default configuration"),
                 }
                 return default_cfg;
             }
@@ -968,7 +943,8 @@ impl AppConfig {
         self.ai_models
             .lama_url
             .as_deref()
-            .or(self.image.lama_model_url.as_deref())
+            .and_then(trim_nonempty)
+            .or_else(|| self.image.lama_model_url.as_deref().and_then(trim_nonempty))
             .unwrap_or(DEFAULT_BIG_LAMA_MODEL_URL)
     }
 
@@ -1103,7 +1079,8 @@ impl AppConfig {
         self.ai_models
             .rmbg_url
             .as_deref()
-            .or(self.image.rmbg_model_url.as_deref())
+            .and_then(trim_nonempty)
+            .or_else(|| self.image.rmbg_model_url.as_deref().and_then(trim_nonempty))
             .unwrap_or(DEFAULT_FEYNOBG_FP16_MODEL_URL)
     }
 
@@ -1117,7 +1094,13 @@ impl AppConfig {
         self.ai_models
             .depth_url
             .as_deref()
-            .or(self.image.depth_model_url.as_deref())
+            .and_then(trim_nonempty)
+            .or_else(|| {
+                self.image
+                    .depth_model_url
+                    .as_deref()
+                    .and_then(trim_nonempty)
+            })
             .unwrap_or(DEFAULT_DEPTH_ANYTHING_V2_MODEL_URL)
     }
 
@@ -1126,7 +1109,13 @@ impl AppConfig {
         self.ai_models
             .sam_encoder_url
             .as_deref()
-            .or(self.image.sam_encoder_model_url.as_deref())
+            .and_then(trim_nonempty)
+            .or_else(|| {
+                self.image
+                    .sam_encoder_model_url
+                    .as_deref()
+                    .and_then(trim_nonempty)
+            })
             .unwrap_or(DEFAULT_MOBILE_SAM_ENCODER_MODEL_URL)
     }
 
@@ -1135,7 +1124,13 @@ impl AppConfig {
         self.ai_models
             .sam_decoder_url
             .as_deref()
-            .or(self.image.sam_decoder_model_url.as_deref())
+            .and_then(trim_nonempty)
+            .or_else(|| {
+                self.image
+                    .sam_decoder_model_url
+                    .as_deref()
+                    .and_then(trim_nonempty)
+            })
             .unwrap_or(DEFAULT_MOBILE_SAM_DECODER_MODEL_URL)
     }
 
@@ -1144,6 +1139,7 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_url
             .as_deref()
+            .and_then(trim_nonempty)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_MODEL_URL)
     }
 
@@ -1152,7 +1148,7 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_data_url
             .as_deref()
-            .filter(|url| !url.trim().is_empty())
+            .and_then(trim_nonempty)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_MODEL_DATA_URL)
     }
 
@@ -1161,6 +1157,7 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_text_url
             .as_deref()
+            .and_then(trim_nonempty)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_TEXT_MODEL_URL)
     }
 
@@ -1169,22 +1166,27 @@ impl AppConfig {
         self.ai_models
             .siglip2_giant_tokenizer_url
             .as_deref()
+            .and_then(trim_nonempty)
             .unwrap_or(DEFAULT_SIGLIP2_GIANT_TOKENIZER_URL)
     }
 }
 
+fn trim_nonempty(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty()).then_some(value)
+}
+
 /// Finds the active config file path, prioritizing local `config.toml` if present.
 pub fn find_config_file_path() -> PathBuf {
-    if Path::new("config.toml").exists() {
-        PathBuf::from("config.toml")
-    } else if let Some(p) = get_user_config_path() {
-        if p.exists() {
-            p
-        } else {
-            PathBuf::from("config.toml")
-        }
+    active_config_path().unwrap_or_else(|| PathBuf::from("config.toml"))
+}
+
+fn active_config_path() -> Option<PathBuf> {
+    let local = PathBuf::from("config.toml");
+    if local.exists() {
+        Some(local)
     } else {
-        PathBuf::from("config.toml")
+        get_user_config_path()
     }
 }
 
@@ -1199,21 +1201,8 @@ fn save_setting_to_file(
 fn save_settings_to_file(
     settings: &[(&str, &str, toml::Value)],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let path = find_config_file_path();
-    let text = if path.exists() {
-        std::fs::read_to_string(&path)?
-    } else {
-        String::new()
-    };
-    let mut document = text.parse::<toml_edit::DocumentMut>()?;
-    for (table, setting, value) in settings {
-        update_setting(&mut document, table, setting, value)?;
-    }
-    let current = document.to_string();
-    // Validate combined edits before replacing the active configuration.
-    let _: toml::Value = toml::from_str(&current)?;
-    std::fs::write(&path, current)?;
-    Ok(())
+    let path = active_config_path().ok_or("No user configuration directory is available")?;
+    persistence::save_settings(&path, settings)
 }
 
 #[cfg(test)]
@@ -1264,18 +1253,100 @@ fn update_setting(
 
 /// Computes the default user configuration file path according to XDG base directory specifications.
 pub fn get_user_config_path() -> Option<PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        Some(PathBuf::from(xdg).join("little-screen-clip/config.toml"))
-    } else if let Ok(home) = std::env::var("HOME") {
-        Some(PathBuf::from(home).join(".config/little-screen-clip/config.toml"))
-    } else {
-        None
-    }
+    absolute_env_dir("XDG_CONFIG_HOME")
+        .or_else(|| absolute_env_dir("HOME").map(|home| home.join(".config")))
+        .map(|base| base.join("little-screen-clip/config.toml"))
+}
+
+pub(crate) fn absolute_env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_resolution_preserves_precedence_and_per_caller_defaults() {
+        const CHILD: &str = "LITTLE_CLIP_TEST_EDITOR_EXPECTED";
+        if let Ok(expected) = std::env::var(CHILD) {
+            let configured = WorkbenchConfig {
+                editor: Some("  custom editor  ".into()),
+                ..Default::default()
+            };
+            assert_eq!(configured.resolve_editor(), "custom editor");
+            let workbench = WorkbenchConfig::default().resolve_editor();
+            let text = TextConfig {
+                editor: "  ".into(),
+            }
+            .resolve_editor();
+            if expected.is_empty() {
+                assert_eq!((workbench.as_str(), text.as_str()), ("xdg-open", "code"));
+            } else {
+                assert_eq!(workbench, expected);
+                assert_eq!(text, expected);
+            }
+            assert_eq!(TextConfig::default().resolve_editor(), "code");
+            return;
+        }
+        for (visual, editor, expected) in [
+            (" visual ", " second ", "visual"),
+            (" ", " second ", "second"),
+            ("", " ", ""),
+        ] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "config::tests::editor_resolution_preserves_precedence_and_per_caller_defaults",
+                ])
+                .env(CHILD, expected)
+                .env("VISUAL", visual)
+                .env("EDITOR", editor)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+        }
+    }
+
+    #[test]
+    fn empty_and_relative_xdg_paths_use_the_absolute_home_configuration() {
+        const CHILD: &str = "LITTLE_CLIP_TEST_XDG_FALLBACK";
+        if std::env::var_os(CHILD).is_none() {
+            let scratch = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "config::tests::empty_and_relative_xdg_paths_use_the_absolute_home_configuration"])
+                .env(CHILD, "1")
+                .env("HOME", scratch.path().join("home"))
+                .env("XDG_CONFIG_HOME", "")
+                .env("XDG_CACHE_HOME", "relative-cache")
+                .current_dir(scratch.path())
+                .output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(!scratch.path().join("config.toml").exists());
+            return;
+        }
+        let home = absolute_env_dir("HOME").unwrap();
+        assert_eq!(
+            get_user_config_path(),
+            Some(home.join(".config/little-screen-clip/config.toml"))
+        );
+        assert_eq!(
+            crate::staging::dirs_or_fallback_cache(),
+            home.join(".cache")
+        );
+        save_setting_to_file("display", "rotate_180", false).unwrap();
+        assert!(!AppConfig::load().display.rotate_180);
+    }
 
     #[test]
     fn earthdata_credentials_round_trip_without_debug_disclosure() {
@@ -1550,6 +1621,52 @@ triangle_limit = 2500
 "#;
         let alias_cfg: AppConfig = toml::from_str(alias_toml).unwrap();
         assert_eq!(alias_cfg.model3d.preview_triangle_limit, 2500);
+    }
+
+    #[test]
+    fn blank_model_urls_fall_back_through_legacy_settings_and_defaults() {
+        let cfg: AppConfig = toml::from_str(
+            r#"
+[image]
+rmbg_model_url = " https://example.com/model.onnx "
+depth_model_url = " "
+[ai_models]
+lama_url = ""
+rmbg_url = " "
+depth_url = ""
+sam_encoder_url = " "
+sam_decoder_url = ""
+siglip2_giant_url = " "
+siglip2_giant_data_url = ""
+siglip2_giant_text_url = " "
+siglip2_giant_tokenizer_url = ""
+"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.rmbg_model_url(), "https://example.com/model.onnx");
+        let defaults = AppConfig::default();
+        assert_eq!(
+            [
+                cfg.lama_model_url(),
+                cfg.depth_model_url(),
+                cfg.sam_encoder_model_url(),
+                cfg.sam_decoder_model_url(),
+                cfg.siglip2_giant_model_url(),
+                cfg.siglip2_giant_model_data_url(),
+                cfg.siglip2_giant_text_model_url(),
+                cfg.siglip2_giant_tokenizer_url(),
+            ],
+            [
+                defaults.lama_model_url(),
+                defaults.depth_model_url(),
+                defaults.sam_encoder_model_url(),
+                defaults.sam_decoder_model_url(),
+                defaults.siglip2_giant_model_url(),
+                defaults.siglip2_giant_model_data_url(),
+                defaults.siglip2_giant_text_model_url(),
+                defaults.siglip2_giant_tokenizer_url(),
+            ],
+        );
     }
 
     #[test]

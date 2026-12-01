@@ -772,11 +772,15 @@ def serve(args, backend, device, emit, validate_media):
         while line := sys.stdin.buffer.readline(12 * 1024 * 1024 + 1):
             if len(line) > 12 * 1024 * 1024:
                 raise ValueError("Answer request exceeds protocol budget")
-            request = json.loads(line)
-            if request.get("op") == "quit":
-                emit({"id": request.get("id"), "ok": True})
-                break
+            request_id = None
             try:
+                request = json.loads(line)
+                if not isinstance(request, dict):
+                    raise TypeError("Answer request must be a JSON object")
+                request_id = request.get("id")
+                if request.get("op") == "quit":
+                    emit({"id": request_id, "ok": True})
+                    break
                 if request.get("op") in ("visual_answer", "visual_evidence"):
                     if not visual_api:
                         raise ValueError("Vision runtime is not installed. Use Install answer model.")
@@ -786,8 +790,8 @@ def serve(args, backend, device, emit, validate_media):
                     result = handler(request)
                 else:
                     raise ValueError("Unknown answer operation")
-                emit({"id": request.get("id"), "ok": True, **result})
+                emit({"id": request_id, "ok": True, **result})
             except (ValueError, TypeError, KeyError) as error:
-                emit(_errors["error_reply"](request.get("id"), error))
+                emit(_errors["error_reply"](request_id, error))
     finally:
         library.clip_answer_close(model)

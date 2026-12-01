@@ -14,6 +14,9 @@ impl ScreenRenderer {
         sweep: &Summary,
         [x, y, width, height]: [f32; 4],
     ) {
+        if sweep.points.is_empty() {
+            return;
+        }
         let first = sweep.points[0].frequency_hz;
         let last = sweep.points[sweep.points.len() - 1].frequency_hz;
         let left = x + 14.0;

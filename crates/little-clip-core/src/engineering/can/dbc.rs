@@ -239,7 +239,8 @@ fn gate(
         | MultiplexIndicator::MultiplexorAndMultiplexedSignal(value) => value,
     };
     root.map_or(Gate::Unresolved, |index| {
-        Gate::Conditional(vec![(index, vec![selector..=selector])])
+        let values = std::iter::once(selector..=selector).collect();
+        Gate::Conditional(vec![(index, values)])
     })
 }
 
@@ -321,7 +322,7 @@ fn bit_layout(signal: &Signal, message_size: u64) -> Vec<u16> {
         bits.push(bit as u16);
         bit = match signal.byte_order() {
             ByteOrder::LittleEndian => bit + 1,
-            ByteOrder::BigEndian if bit % 8 == 0 => bit + 15,
+            ByteOrder::BigEndian if bit.is_multiple_of(8) => bit + 15,
             ByteOrder::BigEndian => bit - 1,
         };
     }

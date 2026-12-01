@@ -26,7 +26,11 @@ pub fn update_type2_image(
         .ok_or(Error::Truncated)?;
     let encoded = encode(records)?;
     let changed = replace_tlv(&original, &encoded)?;
-    let pages = original.chunks_exact(4).zip(changed.chunks_exact(4));
+    let pages = original
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(changed.as_chunks::<4>().0);
     let mut pages_left = pages.clone().filter(|(old, new)| old != new).count();
     let mut output = String::with_capacity(source.len());
     let source =
@@ -156,7 +160,8 @@ mod tests {
         let original = fixture();
         let record = RecordData::uri("https://example.org").unwrap();
         let cancel = AtomicBool::new(false);
-        let copy = update_type2_image(&original[..], &[record.clone()], &cancel).unwrap();
+        let copy =
+            update_type2_image(&original[..], std::slice::from_ref(&record), &cancel).unwrap();
         let text = std::str::from_utf8(&copy).unwrap();
         assert!(text.contains("Page 3: E1 10 06 00\r\n# original comment\r\n"));
         assert!(text.contains("Page 15: A1 B2 C3 D4\r\n"));

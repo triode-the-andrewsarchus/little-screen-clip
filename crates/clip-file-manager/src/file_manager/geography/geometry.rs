@@ -531,7 +531,7 @@ mod tests {
             .batches
             .iter()
             .filter(|batch| batch.layer == Layer::GrwlSmall)
-            .flat_map(|batch| batch.data.chunks_exact(6))
+            .flat_map(|batch| batch.data.as_chunks::<6>().0)
             .any(|r| {
                 let lon = (r[0] + r[2]) * 0.5;
                 let lat = (r[1] + r[3]) * 0.5;

@@ -420,7 +420,11 @@ fn pending_audio_folder_browse_requests_repaint_and_updates_destination() {
 
     let _ = render(&mut state, &ctx);
     let (tx, rx) = channel();
-    state.browse_rx = Some(rx);
+    let jobs = BackgroundJobs::new(1, 1);
+    state.browse_job = Some(little_clip_core::jobs::task::Task::start_unbounded(
+        &jobs,
+        move |_| Ok(rx.recv().unwrap()),
+    ));
     let output = render(&mut state, &ctx);
     assert!(
         output.viewport_output[&egui::ViewportId::ROOT].repaint_delay <= Duration::from_millis(50),
@@ -431,7 +435,12 @@ fn pending_audio_folder_browse_requests_repaint_and_updates_destination() {
     let destination = destination_dir.path().to_path_buf();
     tx.send(Some(destination.to_string_lossy().into_owned()))
         .unwrap();
-    let _ = render(&mut state, &ctx);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while state.browse_job.is_some() {
+        let _ = render(&mut state, &ctx);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
     assert_eq!(state.save_destination_dir, destination.to_string_lossy());
 }
 

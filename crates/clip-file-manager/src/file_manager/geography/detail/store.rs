@@ -193,7 +193,9 @@ fn decode<'a>(input: &mut &'a [u8], tile: TileId) -> Option<Record<'a>> {
     let [west, north, _] = tile.bounds();
     let points = input
         .get(coords_start..end)?
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             [
                 (west + SIDE * f64::from(u16::from_le_bytes([p[0], p[1]])) / 65535.0) as f32,

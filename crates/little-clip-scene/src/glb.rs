@@ -128,7 +128,14 @@ fn node_matrix(node: &Node) -> Mat4 {
         .unwrap_or_else(|| {
             Mat4::from_scale_rotation_translation(
                 Vec3::from_array(node.scale.unwrap_or([1.0; 3])),
-                Quat::from_array(node.rotation.unwrap_or([0.0, 0.0, 0.0, 1.0])),
+                {
+                    let q = Quat::from_array(node.rotation.unwrap_or([0.0, 0.0, 0.0, 1.0]));
+                    if q.is_finite() && q.length_squared() > 1e-12 {
+                        q.normalize()
+                    } else {
+                        Quat::IDENTITY
+                    }
+                },
                 Vec3::from_array(node.translation.unwrap_or([0.0; 3])),
             )
         })

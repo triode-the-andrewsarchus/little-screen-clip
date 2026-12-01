@@ -8,10 +8,10 @@ impl DiffViewerState {
             BackgroundJobs::global(),
             |command| little_clip_core::command_available(command),
             |app, left, right| {
-                std::process::Command::new(app)
+                little_clip_core::CommandRequest::new(app)
                     .arg(left)
                     .arg(right)
-                    .spawn()
+                    .launch_handoff()
                     .is_ok()
             },
         );

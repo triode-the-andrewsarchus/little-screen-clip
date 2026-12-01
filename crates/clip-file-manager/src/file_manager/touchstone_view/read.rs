@@ -1,11 +1,11 @@
-use super::{Job, read_job};
-use crate::file_manager::signal_view::take_query_result;
+use super::read_job;
+use crate::file_manager::read_job::{KeyedJob, QUERY_REPAINT, cancel_unless, poll_query};
 use egui::Context;
 use std::{sync::atomic::AtomicBool, time::Duration};
 
 pub(super) struct Read<K, T> {
     current: Option<(K, Result<T, String>)>,
-    pending: Option<(K, Job<T>)>,
+    pending: KeyedJob<K, T>,
     next: f64,
 }
 
@@ -37,14 +37,8 @@ impl<K: Copy + PartialEq, T: Send + 'static> Read<K, T> {
         interval: f64,
         work: impl FnOnce(&AtomicBool) -> T + Send + 'static,
     ) {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|(old, _)| Some(*old) != key)
-        {
-            self.pending = None;
-        }
-        if let Some(result) = take_query_result(&mut self.pending) {
+        cancel_unless(&mut self.pending, key.as_ref());
+        if let Some(result) = poll_query(&mut self.pending) {
             self.current = Some(result);
         }
         let Some(key) = key else { return };
@@ -57,7 +51,7 @@ impl<K: Copy + PartialEq, T: Send + 'static> Read<K, T> {
             self.pending = Some((key, read_job(ctx, timeout, move |cancel| Ok(work(cancel)))));
         }
         if self.pending.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(24));
+            ctx.request_repaint_after(QUERY_REPAINT);
         } else {
             ctx.request_repaint_after(Duration::from_secs_f64((self.next - now).max(0.001)));
         }

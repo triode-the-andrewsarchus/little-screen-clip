@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel_interface::DocumentResources;
 use crate::notebook::container as archives;
 use crate::notebook::embedded_pdf::EmbeddedPdf as Pdf;
 use std::{fs::File, path::PathBuf};
@@ -6,10 +7,22 @@ use std::{fs::File, path::PathBuf};
 pub(super) struct Guard {
     file: File,
     source: crate::file_source::FileSource,
+    directory: DocumentResources,
+    relative: PathBuf,
 }
 impl Guard {
     pub fn validate(&self) -> Result<(), String> {
-        self.source.check_file(&self.file)
+        use crate::file_source::FileSource;
+        let current = self
+            .directory
+            .pin(&self.relative)
+            .map_err(|error| error.to_string())?;
+        if self.source != FileSource::capture_file(&self.file)?
+            || self.source != FileSource::capture_file(&current)?
+        {
+            return Err("Xournal background changed during processing".into());
+        }
+        Ok(())
     }
 }
 
@@ -107,19 +120,23 @@ fn load_reference(
     if packaged && attached {
         return archives::member(input, name, 128 * 1024 * 1024, cancel).map(|bytes| (bytes, None));
     }
-    let path = companion(source, name, attached)?;
-    let (mut file, identity) = crate::file_source::ReadCheck::default()
-        .open(&path, None, cancel)
+    let relative = companion(source, name, attached)
         .map_err(|error| format!("Xournal background unavailable: {error}"))?;
+    let directory = DocumentResources::new(source)
+        .map_err(|error| format!("Xournal background unavailable: {error}"))?;
+    let mut file = directory
+        .open(&relative)
+        .map_err(|error| format!("Xournal background unavailable: {error}"))?;
+    let identity = crate::file_source::FileSource::capture_file(&file)?;
     let bytes = archives::bounded(&mut file, 128 * 1024 * 1024, cancel)?;
-    identity.check_file(&file)?;
-    Ok((
-        bytes,
-        Some(Guard {
-            file,
-            source: identity,
-        }),
-    ))
+    let guard = Guard {
+        file,
+        source: identity,
+        directory,
+        relative,
+    };
+    guard.validate()?;
+    Ok((bytes, Some(guard)))
 }
 
 fn pdf_page(bytes: &[u8], page: &str, edge: u32) -> Result<Vec<u8>, String> {
@@ -141,28 +158,23 @@ fn integer(value: &str) -> Result<usize, String> {
 }
 
 fn companion(source: &Path, name: &str, attached: bool) -> Result<PathBuf, String> {
-    if name.is_empty() || name.contains("://") || name.starts_with("file:") {
+    if name.contains("://") || name.starts_with("file:") {
         return Err("External Xournal resource URLs are not supported".into());
     }
-    if attached {
-        if Path::new(name)
-            .components()
-            .any(|component| !matches!(component, std::path::Component::Normal(_)))
-        {
-            return Err("Invalid Xournal attachment filename".into());
-        }
-        let mut path = source.as_os_str().to_os_string();
-        path.push(".");
-        path.push(name);
-        Ok(PathBuf::from(path))
-    } else {
-        let path = Path::new(name);
-        Ok(if path.is_absolute() {
-            path.into()
-        } else {
-            source.parent().unwrap_or(Path::new(".")).join(path)
-        })
+    let relative = DocumentResources::relative(name).map_err(|error| error.to_string())?;
+    if !attached {
+        return Ok(relative.into());
     }
+    if relative.file_name() != Some(relative.as_os_str()) {
+        return Err("Invalid Xournal attachment filename".into());
+    }
+    let mut path = source
+        .file_name()
+        .ok_or("Missing Xournal filename")?
+        .to_owned();
+    path.push(".");
+    path.push(name);
+    Ok(path.into())
 }
 
 struct Paper<'a> {

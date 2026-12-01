@@ -12,6 +12,7 @@
 
 #include <math.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -265,7 +266,15 @@ void clip_search_close(clip_search_embedder * e) {
 // (2048 holds a 1120-token image or a 30 s clip; queries need 512).
 clip_search_embedder * clip_search_open(const char * text_path, const char * media_path, int max_tokens,
                               char * error, size_t error_size) {
+    if (max_tokens <= 0) {
+        set_error(error, error_size, "token limit must be positive");
+        return NULL;
+    }
     clip_search_embedder * e = calloc(1, sizeof(clip_search_embedder));
+    if (!e) {
+        set_error(error, error_size, "can't allocate a search embedder");
+        return NULL;
+    }
     struct llama_model_params model_params = llama_model_default_params();
     model_params.n_gpu_layers = chosen_device ? 999 : 0;
     model_params.devices = device_list;   // just the chosen one: CUDA and Vulkan can both see the same card
@@ -339,22 +348,42 @@ static int run(clip_search_embedder * e, float * out, char * error, size_t error
     return 0;
 }
 
-// <bos> text <eos>, cut to max_tokens the way transformers cuts (keeping both special tokens). Returns the count.
-static int tokenize(clip_search_embedder * e, const char * text, llama_token ** tokens_out) {
-    int32_t length = (int32_t) strlen(text);
-    int32_t capacity = length + 8;
-    llama_token * tokens = malloc(sizeof(llama_token) * (size_t) capacity);
-    int32_t count = llama_tokenize(e->vocab, text, length, tokens, capacity, true, true);
-    if (count < 0) {
-        capacity = -count;
-        tokens = realloc(tokens, sizeof(llama_token) * (size_t) capacity);
-        count = llama_tokenize(e->vocab, text, length, tokens, capacity, true, true);
+// <bos> text <eos>. Reject inputs that exceed the context; return -1 with an error on failure.
+static int tokenize(clip_search_embedder * e, const char * text, llama_token ** tokens_out,
+                    char * error, size_t error_size) {
+    size_t length = strlen(text);
+    if (length > INT32_MAX || (size_t) e->max_tokens > SIZE_MAX / sizeof(llama_token)) {
+        set_error(error, error_size, "text or token limit is too large");
+        return -1;
     }
-    if (count < 0) count = 0;
-    if (count > e->max_tokens) {
+    int32_t capacity = length < (size_t) e->max_tokens ? (int32_t) length : e->max_tokens;
+    capacity += (e->max_tokens - capacity < 8) ? e->max_tokens - capacity : 8;
+    llama_token * tokens = malloc(sizeof(*tokens) * (size_t) capacity);
+    if (!tokens) {
+        set_error(error, error_size, "can't allocate text tokens");
+        return -1;
+    }
+
+    int32_t count = llama_tokenize(e->vocab, text, (int32_t) length, tokens, capacity, true, true);
+    if (count < 0 && count >= -e->max_tokens) {
+        capacity = -count;
+        llama_token * grown = realloc(tokens, sizeof(*tokens) * (size_t) capacity);
+        if (!grown) {
+            free(tokens);
+            set_error(error, error_size, "can't grow text token buffer");
+            return -1;
+        }
+        tokens = grown;
+        count = llama_tokenize(e->vocab, text, (int32_t) length, tokens, capacity, true, true);
+    }
+    if (count < 0 || count > capacity) {
         free(tokens);
-        *tokens_out = NULL;
-        return -count;
+        if (count < -e->max_tokens && count != INT32_MIN) {
+            set_error(error, error_size, "text exceeds context (%d tokens, limit %d)", -count, e->max_tokens);
+        } else {
+            set_error(error, error_size, "can't tokenize text");
+        }
+        return -1;
     }
     *tokens_out = tokens;
     return count;
@@ -367,9 +396,8 @@ int clip_search_embed_texts(clip_search_embedder * e, const char * const * texts
     int done = 0;   // inputs written to `out`
     for (int i = 0; i < count; i++) {
         llama_token * tokens;
-        int n = tokenize(e, texts[i], &tokens);
+        int n = tokenize(e, texts[i], &tokens, error, error_size);
         if (n < 0) {
-            set_error(error, error_size, "text exceeds context (%d tokens, limit %d)", -n, e->max_tokens);
             reset(e);
             return 1;
         }
@@ -420,7 +448,17 @@ static mtmd_bitmap * load(clip_search_embedder * e, const char * path, int image
             return NULL;
         }
         if (target_height == height && target_width == width) return bitmap;
+        if ((size_t) target_width > SIZE_MAX / (size_t) target_height / 3) {
+            mtmd_bitmap_free(bitmap);
+            set_error(error, size, "resized image is too large: %s", path);
+            return NULL;
+        }
         unsigned char * pixels = malloc((size_t) target_width * target_height * 3);
+        if (!pixels) {
+            mtmd_bitmap_free(bitmap);
+            set_error(error, size, "can't allocate resized image: %s", path);
+            return NULL;
+        }
         clip_search_resize_bicubic(mtmd_bitmap_get_data(bitmap), width, height, target_width, target_height, pixels);
         mtmd_bitmap_free(bitmap);
         mtmd_bitmap * resized = mtmd_bitmap_init((uint32_t) target_width, (uint32_t) target_height, pixels);
@@ -492,6 +530,9 @@ done:
 
 // Count framing tokens without accepting truncation or allocating token output.
 int clip_search_token_count(clip_search_embedder * e, const char * text) {
-    int32_t count = llama_tokenize(e->vocab, text, (int32_t) strlen(text), NULL, 0, true, true);
+    size_t length = strlen(text);
+    if (length > INT32_MAX) return -1;
+    int32_t count = llama_tokenize(e->vocab, text, (int32_t) length, NULL, 0, true, true);
+    if (count == INT32_MIN) return -1;
     return count < 0 ? -count : count;
 }

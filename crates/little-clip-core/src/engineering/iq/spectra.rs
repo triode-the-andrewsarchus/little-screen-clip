@@ -3,7 +3,6 @@
 use super::{Capture, check_cancel};
 use rustfft::{Fft, FftPlanner, num_complex::Complex32};
 use std::{
-    f64::consts::TAU,
     ops::Range,
     sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
 };
@@ -319,7 +318,9 @@ impl Transform {
             .map_err(|_| "I/Q FFT planner is unavailable.")?
             .plan_fft_forward(fft_size);
         let weights = (0..input_len)
-            .map(|index| (0.5 - 0.5 * (TAU * index as f64 / input_len as f64).cos()) as f32)
+            .map(|index| {
+                crate::engineering::analysis::SpectrumWindow::Hann.weight(index, input_len) as f32
+            })
             .collect();
         let values = vec![Complex32::ZERO; fft_size];
         let scratch = vec![Complex32::ZERO; fft.get_inplace_scratch_len()];

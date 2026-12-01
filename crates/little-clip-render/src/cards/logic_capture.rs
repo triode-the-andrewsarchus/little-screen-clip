@@ -40,7 +40,11 @@ impl ScreenRenderer {
         {
             return;
         }
-        let shown = capture.lanes_previewed.len().min(4);
+        let shown = capture
+            .lanes_previewed
+            .len()
+            .min(capture.lanes.len())
+            .min(4);
         let lane_height = height / shown.max(1) as f32;
         let chart_left = left + (width * 0.24).clamp(38.0, 80.0);
         let mut paint = Paint::default();

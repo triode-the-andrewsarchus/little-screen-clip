@@ -432,8 +432,33 @@ def isolated_runner(output, appearance, children, *, logical_size=(1280, 800)):
     return config, env
 
 
+def capture_failure(report, error, session=None):
+    """Record the original failure even when the application cannot be captured."""
+    report.update(status="failed", error=str(error))
+    if session is not None:
+        try:
+            session.observe("failure-state", [])
+        except Exception as capture_error:
+            report["capture_error"] = str(capture_error)
+        report["observations"] = session.observations
+
+
+def compile_preload(source, library):
+    """Build an isolated acceptance fixture, with diagnostics on compiler failure."""
+    subprocess.run(
+        ["cc", "-shared", "-fPIC", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+         str(source), "-ldl", "-o", str(library)],
+        check=True, timeout=30,
+    )
+
+
 def finish_run(output, children, report):
-    children.cleanup()
+    try:
+        children.cleanup()
+    except Exception as error:
+        report["status"] = "failed"
+        report["cleanup_error"] = str(error)
+        report.setdefault("error", str(error))
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report))
     return 0 if report["status"] == "passed" else 1
@@ -443,7 +468,7 @@ def application_arguments(description, binary, configure=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--appearance", choices=["light", "dark"], required=True)
-    parser.add_argument("--binary", type=Path, default=binary)
+    parser.add_argument("--binary", type=Path, default=private.REPO_ROOT / binary)
     if configure:
         configure(parser)
     return parser.parse_args()
@@ -475,13 +500,7 @@ def run_application_acceptance(args, output, root, exercise, scope, prepare_envi
         report.update(status="passed", mapped_ms=mapped_ms, observations=session.observations,
                       private_runtime=str(config["runtime"]))
     except Exception as error:
-        report.update(status="failed", error=str(error))
-        if "session" in locals():
-            try:
-                session.observe("failure-state", [])
-            except Exception as capture_error:
-                report["capture_error"] = str(capture_error)
-            report["observations"] = session.observations
+        capture_failure(report, error, locals().get("session"))
     finally:
         result = finish_run(output, children, report)
     return result
@@ -492,7 +511,7 @@ def main():
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--appearance", choices=["light", "dark"], required=True)
     parser.add_argument("--phase2-only", action="store_true")
-    parser.add_argument("--binary", type=Path, default=Path(__file__).resolve().parent.parent / "target/debug/clip-file-manager")
+    parser.add_argument("--binary", type=Path, default=private.REPO_ROOT / "target/debug/clip-file-manager")
     args = parser.parse_args()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, mode=0o700)
@@ -517,9 +536,7 @@ def main():
             raise RuntimeError(f"file manager exited with {process.returncode}")
         report["status"] = "passed"
     except Exception as error:
-        if "session" in locals():
-            session.observe("failure-state", [])
-        report.update({"status": "failed", "error": str(error)})
+        capture_failure(report, error, locals().get("session"))
     finally:
         result = finish_run(output, children, report)
     return result

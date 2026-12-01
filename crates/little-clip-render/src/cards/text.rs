@@ -118,7 +118,10 @@ impl ScreenRenderer {
                             let scale = ((clip_right - x - occupied)
                                 / (layout.width_em * size).max(1.0))
                             .min(max_height / (layout.height_em * size).max(1.0))
-                            .min(1.0);
+                            .clamp(0.0, 1.0);
+                            if scale <= 0.0 {
+                                continue;
+                            }
                             MarkdownRun {
                                 text: "".into(),
                                 style: FontStyle::Regular,

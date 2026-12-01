@@ -2,16 +2,13 @@ use super::*;
 
 pub(super) type FileDecoder = super::AudioDecoder;
 pub(super) struct PlaybackLoad {
-    ticket: JobTicket,
-    pub(super) cancel: Arc<AtomicBool>,
-    receiver: Receiver<Result<Result<FileDecoder, String>, JobError>>,
+    pub(super) task: little_clip_core::jobs::task::Task<Result<PreparedPlayback, String>>,
     position: f32,
 }
-impl Drop for PlaybackLoad {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-        self.ticket.cancel();
-    }
+
+pub(super) enum PreparedPlayback {
+    File(FileDecoder),
+    HighFrequency(rodio::buffer::SamplesBuffer, f32),
 }
 
 pub(super) fn load_decoder(
@@ -178,7 +175,9 @@ impl AudioPreviewState {
         self.playback_start_offset_sec = clamped;
         self.playback_start_instant = Some(Instant::now());
 
-        if self.active_mode == AudioToolMode::HfAnalysis && self.is_playing {
+        if self.active_mode == AudioToolMode::HfAnalysis
+            && (self.is_playing || self.playback_load.is_some())
+        {
             self.play_hf_audio_at(clamped);
             return;
         }
@@ -195,12 +194,6 @@ impl AudioPreviewState {
     }
 
     pub(super) fn start_file_playback(&mut self, position: f32) {
-        self.playback_load = None;
-        if let Some(player) = &self.player {
-            player.clear();
-        }
-        self.is_playing = false;
-        self.playback_start_instant = None;
         let decoded = self
             .completed_source_analysis
             .as_ref()
@@ -209,40 +202,57 @@ impl AudioPreviewState {
         let path = self.path.clone();
         let check = self.read_check.clone();
         let expected = self.file_source.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let worker = cancel.clone();
-        let (ticket, receiver) = BackgroundJobs::global()
-            .submit(Duration::from_secs(60), move || {
-                load_decoder(&path, &check, expected.as_ref(), &worker, position, decoded)
-            });
-        self.playback_load = Some(PlaybackLoad {
-            ticket,
-            cancel,
-            receiver,
-            position,
+        self.submit_playback(position, move |cancel| {
+            load_decoder(&path, &check, expected.as_ref(), cancel, position, decoded)
+                .map(PreparedPlayback::File)
         });
+    }
+
+    pub(super) fn submit_playback(
+        &mut self,
+        position: f32,
+        prepare: impl FnOnce(&AtomicBool) -> Result<PreparedPlayback, String> + Send + 'static,
+    ) {
+        self.playback_load = None;
+        if let Some(player) = &self.player {
+            player.clear();
+        }
+        self.is_playing = false;
+        self.playback_start_instant = None;
+        let task = little_clip_core::jobs::task::Task::start(
+            BackgroundJobs::global(),
+            Duration::from_secs(60),
+            prepare,
+        );
+        self.playback_load = Some(PlaybackLoad { task, position });
     }
 
     pub(super) fn poll_file_playback(&mut self, ctx: &egui::Context) {
         let Some(pending) = &self.playback_load else {
             return;
         };
-        let result = match pending.receiver.try_recv() {
-            Ok(result) => result.map_err(|e| e.to_string()).and_then(|r| r),
-            Err(TryRecvError::Empty) => {
-                ctx.request_repaint_after(Duration::from_millis(20));
-                return;
-            }
-            Err(TryRecvError::Disconnected) => Err("Playback worker stopped".into()),
+        let Some(result) = pending.task.poll() else {
+            ctx.request_repaint_after(Duration::from_millis(20));
+            return;
         };
+        let result = result
+            .map_err(|error| error.to_string())
+            .and_then(|result| result);
         let position = self.playback_load.take().unwrap().position;
         match result {
-            Ok(decoder) => {
+            Ok(source) => {
                 if let Some(player) = &self.player {
-                    player.append(ChannelMonitorSource::new(
-                        EditedPreviewSource::new(decoder, Arc::clone(&self.playback_edits)),
-                        Arc::clone(&self.channel_tools.monitor),
-                    ));
+                    match source {
+                        PreparedPlayback::File(decoder) => {
+                            player.append(ChannelMonitorSource::new(
+                                EditedPreviewSource::new(decoder, Arc::clone(&self.playback_edits)),
+                                Arc::clone(&self.channel_tools.monitor),
+                            ))
+                        }
+                        PreparedPlayback::HighFrequency(source, speed) => {
+                            player.append(source.speed(speed));
+                        }
+                    }
                     player.play();
                     self.is_playing = true;
                     self.playback_start_instant = Some(Instant::now());

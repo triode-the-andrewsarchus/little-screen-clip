@@ -7,6 +7,8 @@ mod thumbnail_cache;
 use crate::ImageThumbnail;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+const MAX_HEIF_PIXELS: u64 = 32 * 1024 * 1024;
+
 /// Reads the primary HEIF image's displayed dimensions, including native crop/rotation.
 /// Inspects container metadata through a seekable stream without decoding pixels.
 pub fn heif_dimensions(file: std::fs::File) -> Option<(u32, u32)> {
@@ -38,7 +40,7 @@ pub fn heif_thumbnail(
         .find(|handle| handle.width().max(handle.height()) >= edge)
         .or_else(|| choices.last())?;
     if cancelled.load(Ordering::Relaxed)
-        || u64::from(handle.width()) * u64::from(handle.height()) > 32 * 1024 * 1024
+        || u64::from(handle.width()) * u64::from(handle.height()) > MAX_HEIF_PIXELS
     {
         return None;
     }
@@ -47,19 +49,32 @@ pub fn heif_thumbnail(
         .ok()?;
     let planes = decoded.planes();
     let plane = planes.interleaved?;
-    let mut pixels = Vec::with_capacity(plane.width as usize * plane.height as usize * 4);
-    for row in plane.data.chunks(plane.stride).take(plane.height as usize) {
-        pixels.extend_from_slice(&row[..plane.width as usize * 4]);
-    }
     if cancelled.load(Ordering::Relaxed) {
         return None;
     }
-    let image = image::RgbaImage::from_raw(plane.width, plane.height, pixels)?;
+    let image = rgba_plane(plane.width, plane.height, plane.stride, plane.data)?;
     let target = (edge.min(image.width()), edge.min(image.height()));
     let small = image::DynamicImage::ImageRgba8(image)
         .thumbnail(target.0, target.1)
         .to_rgba8();
     Some(ImageThumbnail::from_rgba(small))
+}
+
+fn rgba_plane(width: u32, height: u32, stride: usize, data: &[u8]) -> Option<image::RgbaImage> {
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_HEIF_PIXELS {
+        return None;
+    }
+    let row_bytes = (width as usize).checked_mul(4)?;
+    let rows = height as usize;
+    let required = (rows - 1).checked_mul(stride)?.checked_add(row_bytes)?;
+    if stride < row_bytes || data.len() < required {
+        return None;
+    }
+    let mut pixels = Vec::with_capacity(row_bytes.checked_mul(rows)?);
+    for row in data.chunks(stride).take(rows) {
+        pixels.extend_from_slice(row.get(..row_bytes)?);
+    }
+    image::RgbaImage::from_raw(width, height, pixels)
 }
 
 fn read_context(file: std::fs::File) -> Option<libheif_rs::HeifContext<'static>> {
@@ -75,6 +90,17 @@ fn read_context(file: std::fs::File) -> Option<libheif_rs::HeifContext<'static>>
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn rgba_plane_strips_padding_and_rejects_short_rows() {
+        let data = [1, 2, 3, 4, 99, 5, 6, 7, 8];
+        let image = rgba_plane(1, 2, 5, &data).unwrap();
+        assert_eq!(image.into_raw(), [1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(rgba_plane(1, 2, 5, &data[..8]).is_none());
+        assert!(rgba_plane(1, 2, 3, &data).is_none());
+        assert!(rgba_plane(1, 2, 0, &data).is_none());
+        assert!(rgba_plane(u32::MAX, 2, usize::MAX, &[]).is_none());
+    }
     #[test]
     fn heif_and_avif_previews_obey_requested_resolution_and_cancellation() {
         for extension in ["heic", "avif"] {

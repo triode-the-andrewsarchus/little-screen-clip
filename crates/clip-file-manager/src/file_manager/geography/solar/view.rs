@@ -161,7 +161,7 @@ impl System {
                         &cache,
                         &root,
                         earth.as_ref().and_then(|a| a.ne2.as_ref()),
-                        &cancel,
+                        cancel,
                     )
                 },
             ));

@@ -1949,7 +1949,7 @@ fn pad_assignment_uses_configured_keys_and_only_text_focus_blocks_it() {
         ..Default::default()
     };
     let _ = clip_ui::test_support::run_frame(&ctx, input(), |ctx| {
-        state.handle_shelf_keyboard_shortcuts(ctx);
+        ctx.root_ui(|ui| assert!(!state.take_audition_shortcuts(ui)));
         assert!(ctx.input(|input| input.events.is_empty()));
     });
     assert_eq!(state.pack_bank.slots[12].samples.len(), 1);
@@ -1963,10 +1963,71 @@ fn pad_assignment_uses_configured_keys_and_only_text_focus_blocks_it() {
         });
     });
     let _ = clip_ui::test_support::run_frame(&ctx, input(), |ctx| {
-        state.handle_shelf_keyboard_shortcuts(ctx);
+        ctx.root_ui(|ui| assert!(!state.take_audition_shortcuts(ui)));
         assert!(!ctx.input(|input| input.events.is_empty()));
     });
     assert_eq!(state.pack_bank.slots[12].samples.len(), 1);
+}
+
+#[test]
+fn constellation_shortcuts_leave_dialog_and_popup_input_available() {
+    for (disabled, popup, modal) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let ctx = egui::Context::default();
+        let mut state = ConstellationState::new();
+        let dialog_id = egui::Id::unique("constellation_shortcut_test_dialog");
+        if modal {
+            let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+                egui::Modal::new(dialog_id).show(ctx, |ui| ui.label("Dialog"));
+            });
+        }
+        let blocked = disabled || popup || modal;
+        for (key, modifiers) in [
+            (egui::Key::A, egui::Modifiers::NONE),
+            (egui::Key::Z, egui::Modifiers::CTRL),
+            (egui::Key::N, egui::Modifiers::NONE),
+        ] {
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            let _ = clip_ui::test_support::run_frame(&ctx, input, |ctx| {
+                if popup {
+                    egui::Popup::open_id(
+                        ctx,
+                        egui::Id::unique("constellation_shortcut_test_popup"),
+                    );
+                }
+                ctx.root_ui(|ui| {
+                    if disabled {
+                        ui.disable();
+                    }
+                    assert_eq!(
+                        state.take_audition_shortcuts(ui),
+                        !blocked && key == egui::Key::N
+                    );
+                });
+                assert_eq!(
+                    ctx.input(|input| input.key_pressed(key)),
+                    blocked,
+                    "{key:?}"
+                );
+                if modal {
+                    egui::Modal::new(dialog_id).show(ctx, |ui| ui.label("Dialog"));
+                }
+            });
+        }
+    }
 }
 
 #[test]

@@ -9,6 +9,10 @@ enum MaskValueChannel {
     Alpha,
 }
 
+fn has_area(image: &RgbaImage) -> bool {
+    image.width() != 0 && image.height() != 0
+}
+
 fn resample_mask(mask: &RgbaImage, width: u32, height: u32) -> std::borrow::Cow<'_, RgbaImage> {
     if mask.dimensions() == (width, height) {
         std::borrow::Cow::Borrowed(mask)
@@ -78,21 +82,24 @@ fn apply_spatial_mask_cancellable(
 
     let (orig_w, orig_h) = orig.dimensions();
     let (start_x, start_y, out_w, out_h) = crop_window.unwrap_or((0, 0, orig_w, orig_h));
-    if orig.is_empty()
-        || fx.is_empty()
+    if !has_area(orig)
+        || !has_area(fx)
+        || !has_area(mask_image)
         || fx.dimensions() != (out_w, out_h)
-        || start_x.saturating_add(out_w) > orig_w
-        || start_y.saturating_add(out_h) > orig_h
+        || start_x.checked_add(out_w).is_none_or(|end| end > orig_w)
+        || start_y.checked_add(out_h).is_none_or(|end| end > orig_h)
     {
         return Some(fx.clone());
     }
 
     let resampled_mask = resample_mask(mask_image, orig_w, orig_h);
 
-    let mut out_bytes = vec![0u8; (out_w * out_h * 4) as usize];
-    let orig_stride = (orig_w * 4) as usize;
-    let out_stride = (out_w * 4) as usize;
-    let start_x_bytes = (start_x * 4) as usize;
+    let mut output = fx.clone();
+    let out_bytes = output.as_mut();
+    // The non-empty image buffers guarantee their full layouts fit usize.
+    let orig_stride = orig_w as usize * 4;
+    let out_stride = out_w as usize * 4;
+    let start_x_bytes = start_x as usize * 4;
     let row_start = start_y as usize * orig_stride;
     let row_end = (start_y + out_h) as usize * orig_stride;
     let orig_rows = &orig.as_raw()[row_start..row_end];
@@ -127,7 +134,7 @@ fn apply_spatial_mask_cancellable(
     if super::is_cancelled(cancel) {
         return None;
     }
-    Some(RgbaImage::from_raw(out_w, out_h, out_bytes).unwrap_or_else(|| fx.clone()))
+    Some(output)
 }
 
 fn render_creative_fx(img: &RgbaImage, params: &CreativeFxParams) -> RgbaImage {
@@ -215,7 +222,7 @@ fn apply_creative_fx_with_masks_inner(
                 background_removal.map(|image| (image, MaskValueChannel::Alpha))
             }
         };
-        if let Some((mask_image, channel)) = mask {
+        if let Some((mask_image, channel)) = mask.filter(|(mask, _)| has_area(mask)) {
             let fx_result = render_creative_fx_cancellable(img, params, cancel)?;
             let crop_window = match params {
                 CreativeFxParams::Trichromatic(p) if p.auto_crop && !img.is_empty() => Some(
@@ -234,7 +241,7 @@ fn apply_creative_fx_with_masks_inner(
             )?;
             if let CreativeFxParams::BasicControls(p) = params
                 && p.masked_zoom > 1.0
-                && !img.is_empty()
+                && has_area(img)
             {
                 let mask = resample_mask(mask_image, img.width(), img.height());
                 let weights: Vec<_> = mask
@@ -267,4 +274,37 @@ pub fn apply_creative_fx_with_depth(
 /// Apply any creative effect using its parameter union (without depth masking).
 pub fn apply_creative_fx(img: &RgbaImage, params: &CreativeFxParams) -> RgbaImage {
     render_creative_fx(img, params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    #[test]
+    fn zero_area_masks_use_the_unmasked_effect_even_with_masked_zoom() {
+        let original = RgbaImage::from_pixel(2, 2, Rgba([40, 60, 80, 255]));
+        let params = CreativeFxParams::BasicControls(BasicControlsParams {
+            saturation: -100.0,
+            masked_zoom: 2.0,
+            depth_mask: DepthMaskConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let effect = apply_creative_fx(&original, &params);
+        assert_ne!(effect, original);
+        for dimensions in [(0, 2), (2, 0)] {
+            let mask = RgbaImage::new(dimensions.0, dimensions.1);
+            assert_eq!(
+                apply_depth_mask(&original, &effect, &mask, params.depth_mask()),
+                effect
+            );
+            assert_eq!(
+                apply_creative_fx_with_depth(&original, Some(&mask), &params),
+                effect
+            );
+        }
+    }
 }

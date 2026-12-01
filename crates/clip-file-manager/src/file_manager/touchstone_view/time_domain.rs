@@ -20,6 +20,15 @@ use std::{ops::Range, sync::Arc, time::Duration};
 
 pub(super) const GATE_COLOR: Color32 = Color32::from_rgb(231, 168, 88);
 const LIGHT_SPEED_METERS_PER_SECOND: f64 = 299_792_458.0;
+type GateResponse = Arc<Vec<TracePoint>>;
+
+pub(super) struct SweepInput<'a> {
+    pub trace: Trace,
+    pub viewport: Band,
+    pub full: Band,
+    pub capture: &'a Arc<Capture>,
+    pub index: Option<&'a Arc<Index>>,
+}
 
 pub(super) struct TimeDomain {
     band: Option<Band>,
@@ -34,8 +43,8 @@ pub(super) struct TimeDomain {
     echo: Option<usize>,
     gate: Option<Range<f64>>,
     gate_mode: GateMode,
-    gate_read: Option<(Gate, Job<Arc<Vec<TracePoint>>>)>,
-    gated: Option<(Gate, Result<Arc<Vec<TracePoint>>, String>)>,
+    gate_read: Option<(Gate, Job<GateResponse>)>,
+    gated: Option<(Gate, Result<GateResponse, String>)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -113,14 +122,17 @@ impl TimeDomain {
     pub(super) fn content(
         &mut self,
         ui: &mut Ui,
-        trace: Trace,
-        viewport: Band,
-        full: Band,
-        capture: &Arc<Capture>,
-        index: Option<&Arc<Index>>,
+        input: SweepInput<'_>,
         colors: WorkbenchColors,
         copies: &mut Copies,
     ) {
+        let SweepInput {
+            trace,
+            viewport,
+            full,
+            capture,
+            index,
+        } = input;
         let reflection = trace[0] == trace[1];
         self.controls(ui, viewport, copies, reflection);
         let Some(index) = index else {
@@ -306,8 +318,8 @@ impl TimeDomain {
         let step = response.impulse.step_seconds();
         let domain = start..start + response.magnitudes.len() as f64 * step;
         let mut span = self.view.clone().unwrap_or_else(|| domain.clone());
-        if let Some(requested) = timeline::navigate(ui.ctx(), rect, &hit, &span, false) {
-            span = timeline::fit(&domain, requested, step);
+        if let Some(next) = timeline::navigate(rect, &hit, &span, &domain, step, false) {
+            span = next;
             self.view = Some(span.clone());
         }
         self.brush(ui, rect, &hit, &span);
@@ -329,9 +341,11 @@ impl TimeDomain {
             &clipped,
             rect,
             &span,
-            start,
-            step,
-            &response.magnitudes,
+            plot::SampleSeries {
+                start,
+                step,
+                values: &response.magnitudes,
+            },
             response.bounds,
             colors.accent,
         );

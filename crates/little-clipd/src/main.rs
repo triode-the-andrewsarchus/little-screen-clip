@@ -5,7 +5,7 @@
 
 use little_clip_core::{
     ClipItem, HandSide, SlotId, SlotManager, copy_bytes_to_system_clipboard, file_uri_list,
-    ipc::{IpcRequest, IpcResponse},
+    ipc::{IpcRequest, IpcResponse, MAX_IPC_REQUEST_BYTES, RuntimeDirectory},
     rolling_audio::RollingAudioBuffer,
 };
 use little_clip_driver::TrofeoDriver;
@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{RwLock, watch};
 use tracing::{error, info, warn};
@@ -26,7 +27,7 @@ mod pipeline;
 mod rolling_capture;
 mod rolling_snapshots;
 
-const MAX_IPC_REQUEST_BYTES: usize = 1024 * 1024;
+const IPC_IO_TIMEOUT: Duration = Duration::from_secs(30);
 
 async fn read_bounded_ipc_line<R>(
     reader: &mut R,
@@ -60,6 +61,18 @@ where
             return Ok(Some(request.len()));
         }
     }
+}
+
+async fn write_ipc_response(
+    writer: &mut OwnedWriteHalf,
+    response: &IpcResponse,
+) -> std::io::Result<()> {
+    let mut bytes = serde_json::to_vec(response)?;
+    bytes.push(b'\n');
+    info!("Sending {} bytes of IPC response", bytes.len());
+    tokio::time::timeout(IPC_IO_TIMEOUT, writer.write_all(&bytes))
+        .await
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::TimedOut, error))?
 }
 
 /// Independent reasons to blank the display; clearing one never clears another.
@@ -289,44 +302,44 @@ impl DaemonContext {
     }
 
     /// Restores the previously active OS clipboard item if a route-with-restore operation was performed.
-    pub fn maybe_restore_os_clipboard_after_route(
-        self: &Arc<Self>,
-        restore_os: bool,
-        target_hand: little_clip_core::HandSide,
-        prior_left: Option<ClipItem>,
-    ) {
-        if restore_os
-            && target_hand == little_clip_core::HandSide::Right
-            && let Some(left_item) = prior_left
-        {
-            let restore_ctx = Arc::clone(self);
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(80)).await;
-                copy_to_os_clipboard(&left_item, &restore_ctx).await;
-            });
-        }
+    async fn restore_os_clipboard_after_route(&self, left_item: ClipItem, serial: u64) {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let guard = ClipboardSelectionGuard {
+            serial,
+            left_item_id: Some(left_item.id),
+        };
+        publish_clipboard_item(&left_item, self, Some(guard)).await;
     }
 }
 
-fn get_last_action_path() -> PathBuf {
-    if let Ok(config_home) = std::env::var("XDG_CONFIG_HOME") {
-        PathBuf::from(config_home)
-            .join("little-screen-clip")
-            .join("last_action.json")
-    } else if let Ok(home) = std::env::var("HOME") {
-        PathBuf::from(home)
-            .join(".config")
-            .join("little-screen-clip")
-            .join("last_action.json")
-    } else {
-        PathBuf::from("/tmp/little-clip-last-action.json")
+fn get_last_action_path() -> std::io::Result<(PathBuf, Option<RuntimeDirectory>)> {
+    let absolute_env_path = |key| {
+        std::env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let config_home = absolute_env_path("XDG_CONFIG_HOME")
+        .or_else(|| absolute_env_path("HOME").map(|home| home.join(".config")));
+    if let Some(config_home) = config_home {
+        return Ok((
+            config_home.join("little-screen-clip/last_action.json"),
+            None,
+        ));
     }
+    let runtime = RuntimeDirectory::open()?;
+    Ok((runtime.anchor().join("last_action.json"), Some(runtime)))
 }
 
 async fn save_last_action(action: &little_clip_core::ipc::LastAction, ctx: &DaemonContext) {
     let mut lock = ctx.last_action.write().await;
     *lock = Some(action.clone());
-    let path = get_last_action_path();
+    let (path, _runtime) = match get_last_action_path() {
+        Ok(location) => location,
+        Err(error) => {
+            warn!(%error, "Failed to locate private last action state");
+            return;
+        }
+    };
     if let Some(parent) = path.parent()
         && let Err(err) = std::fs::create_dir_all(parent)
     {
@@ -347,7 +360,7 @@ async fn save_last_action(action: &little_clip_core::ipc::LastAction, ctx: &Daem
 }
 
 fn load_last_action_from_disk() -> Option<little_clip_core::ipc::LastAction> {
-    let path = get_last_action_path();
+    let (path, _runtime) = get_last_action_path().ok()?;
     if let Ok(data) = std::fs::read_to_string(path) {
         serde_json::from_str(&data).ok()
     } else {
@@ -365,6 +378,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     run_daemon()
 }
 
+async fn bind_ipc_listener(
+    runtime: &RuntimeDirectory,
+) -> std::io::Result<(UnixListener, std::fs::File)> {
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    // Keep the lock for the listener's lifetime. Only its owner may retire a
+    // stale socket. An earlier daemon without the lock is detected by connect.
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(runtime.anchor().join("little-screen-clip.lock"))?;
+    if !lock.metadata()?.is_file() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "IPC lock must be a regular file",
+        ));
+    }
+    lock.try_lock()?;
+    let path = runtime.socket_path();
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) => {
+            if !metadata.file_type().is_socket()
+                || metadata.uid() != rustix::process::geteuid().as_raw()
+            {
+                return Err(Error::new(
+                    ErrorKind::PermissionDenied,
+                    "Refusing to replace a foreign IPC entry",
+                ));
+            }
+            match UnixStream::connect(&path).await {
+                Ok(_) => {
+                    return Err(Error::new(
+                        ErrorKind::AddrInUse,
+                        "Daemon IPC socket is active",
+                    ));
+                }
+                Err(error) if error.kind() == ErrorKind::ConnectionRefused => {
+                    std::fs::remove_file(&path)?
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let listener = UnixListener::bind(&path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok((listener, lock))
+}
+
 #[tokio::main]
 async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -375,6 +443,8 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     info!("Starting Little Screen Clip Daemon (little-clipd)...");
+    let runtime = RuntimeDirectory::create()?;
+    let (listener, _ipc_lock) = bind_ipc_listener(&runtime).await?;
 
     let config = little_clip_core::config::AppConfig::load();
     let renderer = ScreenRenderer::new(config.clone()).unwrap_or_else(|e| {
@@ -422,7 +492,8 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
 
     // Start background rolling audio capture thread
     let capture_audio = Arc::clone(&rolling_audio);
-    rolling_capture::start_rolling_capture_thread(capture_audio, rolling_capture_config);
+    let _capture_worker =
+        rolling_capture::start_rolling_capture_thread(capture_audio, rolling_capture_config)?;
 
     // Push initial blank state to screen
     ctx.refresh_display().await;
@@ -463,19 +534,20 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    // Bind UNIX socket
     let sock_path = get_socket_path();
-    let _ = std::fs::remove_file(&sock_path);
-    if let Some(parent) = sock_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-
-    let listener = UnixListener::bind(&sock_path)?;
     info!("IPC server listening on {}", sock_path.display());
 
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
+                if !rustix::net::sockopt::socket_peercred(&stream)
+                    .is_ok_and(|peer| peer.uid == rustix::process::geteuid())
+                {
+                    warn!(
+                        "Rejected IPC connection from another user or with unavailable credentials"
+                    );
+                    continue;
+                }
                 let client_ctx = Arc::clone(&ctx);
                 tokio::spawn(async move {
                     handle_client(stream, client_ctx).await;
@@ -660,6 +732,27 @@ fn build_file_item(paths: Vec<PathBuf>, references_only: bool) -> ClipItem {
     }
 }
 
+async fn push_file_items(
+    ctx: &Arc<DaemonContext>,
+    paths: Vec<PathBuf>,
+    hand: HandSide,
+    references_only: bool,
+    message: String,
+) -> IpcResponse {
+    let Ok(item) =
+        tokio::task::spawn_blocking(move || build_file_item(paths, references_only)).await
+    else {
+        return IpcResponse::Error {
+            error: "File preparation worker failed".into(),
+        };
+    };
+    schedule_async_previews(&item, Arc::clone(ctx));
+    ctx.manager.write().await.push_to_hand(item.clone(), hand);
+    publish_pushed_clipboard(&item, hand, ctx).await;
+    ctx.refresh_display().await;
+    IpcResponse::Success { message }
+}
+
 async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
     info!("Client connected to IPC socket");
     let (reader, mut writer) = stream.into_split();
@@ -667,19 +760,28 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
     let mut request_bytes = Vec::new();
 
     loop {
-        match read_bounded_ipc_line(&mut reader, &mut request_bytes).await {
-            Ok(Some(_)) => {}
-            Ok(None) => break,
-            Err(e) => {
+        match tokio::time::timeout(
+            IPC_IO_TIMEOUT,
+            read_bounded_ipc_line(&mut reader, &mut request_bytes),
+        )
+        .await
+        {
+            Ok(Ok(Some(_))) => {}
+            Ok(Ok(None)) => break,
+            Ok(Err(e)) => {
                 if e.kind() == std::io::ErrorKind::InvalidData {
                     let response = IpcResponse::Error {
-                        error: format!("IPC request exceeds {} byte limit", MAX_IPC_REQUEST_BYTES),
+                        error: format!(
+                            "IPC request exceeds the {MAX_IPC_REQUEST_BYTES}-byte limit"
+                        ),
                     };
-                    if let Ok(json) = serde_json::to_string(&response) {
-                        let _ = writer.write_all(format!("{json}\n").as_bytes()).await;
-                    }
+                    let _ = write_ipc_response(&mut writer, &response).await;
                 }
                 warn!("Failed to read IPC request: {e}");
+                break;
+            }
+            Err(_) => {
+                warn!("Timed out reading IPC request");
                 break;
             }
         }
@@ -740,22 +842,8 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                 }
             }
             Ok(IpcRequest::PushFile { path, hand }) => {
-                let path_clone = path.clone();
-                let item =
-                    tokio::task::spawn_blocking(move || ClipItem::from_single_file(&path_clone))
-                        .await
-                        .unwrap_or_else(|_| ClipItem::from_single_file(&path));
-
-                schedule_async_previews(&item, Arc::clone(&ctx));
-                {
-                    let mut mgr = ctx.manager.write().await;
-                    mgr.push_to_hand(item.clone(), hand);
-                }
-                publish_pushed_clipboard(&item, hand, &ctx).await;
-                ctx.refresh_display().await;
-                IpcResponse::Success {
-                    message: format!("Pushed file {:?} to {:?}", path, hand),
-                }
+                let message = format!("Pushed file {path:?} to {hand:?}");
+                push_file_items(&ctx, vec![path], hand, false, message).await
             }
             Ok(IpcRequest::PushFiles { paths, hand })
             | Ok(IpcRequest::PushFileReferences { paths, hand }) => {
@@ -764,23 +852,8 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                         error: "No files provided".to_string(),
                     }
                 } else {
-                    let paths_clone = paths.clone();
-                    let item = tokio::task::spawn_blocking(move || {
-                        build_file_item(paths_clone, references_only)
-                    })
-                    .await
-                    .unwrap_or_else(|_| build_file_item(paths.clone(), references_only));
-
-                    schedule_async_previews(&item, Arc::clone(&ctx));
-                    {
-                        let mut mgr = ctx.manager.write().await;
-                        mgr.push_to_hand(item.clone(), hand);
-                    }
-                    publish_pushed_clipboard(&item, hand, &ctx).await;
-                    ctx.refresh_display().await;
-                    IpcResponse::Success {
-                        message: format!("Pushed {} file(s) to {:?}", paths.len(), hand),
-                    }
+                    let message = format!("Pushed {} file(s) to {hand:?}", paths.len());
+                    push_file_items(&ctx, paths, hand, references_only, message).await
                 }
             }
             Ok(IpcRequest::SwapSlots(a, b)) => {
@@ -1003,8 +1076,12 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                     let guard = rolling_audio.read().map_err(|_| {
                         std::io::Error::other("rolling audio buffer lock was poisoned")
                     })?;
+                    let runtime = RuntimeDirectory::open()?;
+                    let snapshot_dir = runtime
+                        .anchor()
+                        .join("little-screen-clip/rolling_snapshots");
                     let (duration, snapshot_path) =
-                        rolling_snapshots::publish(&get_rolling_snapshot_dir(), &guard)?;
+                        rolling_snapshots::publish(&snapshot_dir, &guard)?;
                     Ok::<_, std::io::Error>((
                         duration,
                         guard.sample_rate(),
@@ -1084,11 +1161,9 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
             },
         };
 
-        if let Ok(json_str) = serde_json::to_string(&resp) {
-            info!("Sending {} bytes of response JSON...", json_str.len());
-            let _ = writer.write_all(json_str.as_bytes()).await;
-            let _ = writer.write_all(b"\n").await;
-            let _ = writer.flush().await;
+        if let Err(error) = write_ipc_response(&mut writer, &resp).await {
+            warn!(%error, "Failed to write IPC response");
+            break;
         }
     }
 }
@@ -1337,14 +1412,15 @@ fn schedule_multi_image_thumbnail_generation(item: &ClipItem, ctx: Arc<DaemonCon
         tokio::task::spawn_blocking(move || {
             let mut thumbs = Vec::with_capacity(paths_subset.len());
             for path in paths_subset {
-                if let Ok(bytes) = std::fs::read(&path)
-                    && let Some(thumb) = little_clip_core::item::ImageThumbnail::generate_with_mime(
-                        &bytes,
-                        Some(&little_clip_core::item::guess_image_mime(&path)),
-                        200,
-                        160,
-                    )
-                {
+                if let Ok(bytes) = little_clip_core::kernel_interface::read_content_bounded(
+                    &path,
+                    clipboard_events::TRANSFER_LIMIT as usize,
+                ) && let Some(thumb) = little_clip_core::item::ImageThumbnail::generate_with_mime(
+                    &bytes,
+                    Some(&little_clip_core::item::guess_image_mime(&path)),
+                    200,
+                    160,
+                ) {
                     thumbs.push(thumb);
                 }
             }
@@ -1372,36 +1448,77 @@ fn schedule_async_previews(item: &ClipItem, ctx: Arc<DaemonContext>) {
 
 async fn watch_clipboard_events(
     ctx: Arc<DaemonContext>,
-    mut selections: watch::Receiver<Option<Arc<clipboard_events::Incoming>>>,
+    selections: watch::Receiver<Option<Arc<clipboard_events::Incoming>>>,
 ) {
-    while selections.changed().await.is_ok() {
-        let Some(incoming) = selections.borrow_and_update().clone() else {
-            continue;
-        };
-        match incoming.read().await {
-            Ok((bytes, mime)) => {
-                capture_clipboard_selection(
-                    &ctx,
-                    bytes,
-                    mime,
-                    (!incoming.initial).then_some(incoming.observed),
-                    Some(incoming.serial),
-                )
-                .await;
-            }
-            Err(error) => warn!(%error, "failed to read clipboard selection"),
-        }
-    }
-    ctx.route_next_clipboard.write().await.retire();
+    capture_native_clipboard_events(&ctx, selections).await;
     warn!("Clipboard selection events unavailable; using external clipboard adapter");
     run_clipboard_poller(ctx).await;
+}
+
+async fn claim_clipboard_route(
+    ctx: &DaemonContext,
+    observed: tokio::time::Instant,
+) -> (HandSide, bool) {
+    ctx.route_next_clipboard
+        .write()
+        .await
+        .take_observed(observed, tokio::time::Instant::now())
+}
+
+async fn capture_native_clipboard_events(
+    ctx: &Arc<DaemonContext>,
+    mut selections: watch::Receiver<Option<Arc<clipboard_events::Incoming>>>,
+) {
+    let (pending, mut captures) =
+        watch::channel::<Option<(Arc<clipboard_events::Incoming>, (HandSide, bool))>>(None);
+    let observe = async move {
+        while selections.changed().await.is_ok() {
+            let Some(incoming) = selections.borrow_and_update().clone() else {
+                continue;
+            };
+            let route = {
+                let mut routes = ctx.route_next_clipboard.write().await;
+                if ctx
+                    .clipboard
+                    .as_ref()
+                    .is_none_or(|clipboard| !clipboard.is_current(incoming.serial))
+                {
+                    continue;
+                }
+                if incoming.initial {
+                    (HandSide::Left, false)
+                } else {
+                    routes.take_observed(incoming.observed, tokio::time::Instant::now())
+                }
+            };
+            pending.send_replace(Some((incoming, route)));
+        }
+        ctx.route_next_clipboard.write().await.retire();
+    };
+    // Claim offers while the previous transfer or decoder is still running.
+    // Keep one capture in flight and coalesce waiting offers to the latest.
+    let capture = async {
+        while captures.changed().await.is_ok() {
+            let Some((incoming, route)) = captures.borrow_and_update().clone() else {
+                continue;
+            };
+            match incoming.read().await {
+                Ok((bytes, mime)) => {
+                    capture_clipboard_selection(ctx, bytes, mime, route, Some(incoming.serial))
+                        .await;
+                }
+                Err(error) => warn!(%error, "failed to read clipboard selection"),
+            }
+        }
+    };
+    tokio::join!(observe, capture);
 }
 
 async fn capture_clipboard_selection(
     ctx: &Arc<DaemonContext>,
     bytes: Vec<u8>,
     mime: String,
-    observed: Option<tokio::time::Instant>,
+    (target_hand, restore_os): (HandSide, bool),
     serial: Option<u64>,
 ) {
     let trim_tracking = ctx.config.read().await.auto_actions.trim_link_tracking;
@@ -1426,7 +1543,7 @@ async fn capture_clipboard_selection(
         return;
     };
     let was_cleaned = original_untracked.is_some();
-    let (prior_left, target_hand, restore_os) = {
+    let prior_left = {
         let mut manager = ctx.manager.write().await;
         // Decoder completion cannot publish an offer superseded in the meantime.
         if serial.is_some_and(|serial| {
@@ -1436,27 +1553,34 @@ async fn capture_clipboard_selection(
         }) {
             return;
         }
-        let (hand, restore) = match observed {
-            Some(observed) => ctx
-                .route_next_clipboard
-                .write()
-                .await
-                .take_observed(observed, tokio::time::Instant::now()),
-            None => (HandSide::Left, false),
+        let prior = if restore_os && target_hand == HandSide::Right && serial.is_some() {
+            manager.left_hand().cloned()
+        } else {
+            None
         };
-        let prior = manager.left_hand().cloned();
         if let Some(original) = original_untracked {
             manager.undo = Some(original);
         }
-        manager.push_to_hand(item.clone(), hand);
-        (prior, hand, restore)
+        manager.push_to_hand(item.clone(), target_hand);
+        prior
     };
     schedule_async_previews(&item, Arc::clone(ctx));
-    if was_cleaned && let Some(text) = item.to_clipboard_text() {
-        copy_cleaned_clipboard_text(text, ctx).await;
+    if let Some((left_item, serial)) = prior_left.zip(serial) {
+        // One selection change is sufficient. Publishing the cleaned text first
+        // would replace the very selection the restoration must compare against.
+        let ctx = Arc::clone(ctx);
+        tokio::spawn(async move {
+            ctx.restore_os_clipboard_after_route(left_item, serial)
+                .await;
+        });
+    } else if was_cleaned && let Some(text) = item.to_clipboard_text() {
+        let guard = serial.map(|serial| ClipboardSelectionGuard {
+            serial,
+            left_item_id: None,
+        });
+        copy_text(&text, "cleaned text", ctx, guard).await;
     }
     ctx.refresh_display().await;
-    ctx.maybe_restore_os_clipboard_after_route(restore_os, target_hand, prior_left);
 }
 
 async fn poll_clipboard_image() -> Option<(Vec<u8>, String)> {
@@ -1517,6 +1641,7 @@ async fn run_clipboard_poller(ctx: Arc<DaemonContext>) {
     loop {
         interval.tick().await;
 
+        let observed = tokio::time::Instant::now();
         if let Some((bytes, image_mime)) = poll_clipboard_image().await {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             bytes.hash(&mut hasher);
@@ -1533,7 +1658,7 @@ async fn run_clipboard_poller(ctx: Arc<DaemonContext>) {
                     &ctx,
                     bytes,
                     image_mime,
-                    Some(tokio::time::Instant::now()),
+                    claim_clipboard_route(&ctx, observed).await,
                     None,
                 )
                 .await;
@@ -1541,6 +1666,7 @@ async fn run_clipboard_poller(ctx: Arc<DaemonContext>) {
             continue;
         }
 
+        let observed = tokio::time::Instant::now();
         if let Some(text) = poll_clipboard_text().await {
             if ctx.is_self_copied_text(&text).await {
                 last_clipboard_text = text;
@@ -1591,7 +1717,7 @@ async fn run_clipboard_poller(ctx: Arc<DaemonContext>) {
                     &ctx,
                     text.into_bytes(),
                     "text/plain;charset=utf-8".into(),
-                    Some(tokio::time::Instant::now()),
+                    claim_clipboard_route(&ctx, observed).await,
                     None,
                 )
                 .await;
@@ -1627,17 +1753,6 @@ fn extract_clipboard_text(item: &ClipItem) -> Option<String> {
     }
 }
 
-async fn copy_cleaned_clipboard_text(text: String, ctx: &DaemonContext) {
-    ctx.add_self_copied_text(text.clone()).await;
-    write_os_clipboard(
-        text.into_bytes(),
-        "text/plain;charset=utf-8",
-        "cleaned text",
-        ctx,
-    )
-    .await;
-}
-
 fn is_image_file_path(p: &std::path::Path) -> bool {
     little_clip_core::item::is_image_path(p)
 }
@@ -1650,24 +1765,49 @@ async fn publish_pushed_clipboard(item: &ClipItem, hand: HandSide, ctx: &DaemonC
 }
 
 async fn copy_to_os_clipboard(item: &ClipItem, ctx: &DaemonContext) {
+    publish_clipboard_item(item, ctx, None).await;
+}
+
+#[derive(Clone, Copy)]
+struct ClipboardSelectionGuard {
+    serial: u64,
+    left_item_id: Option<uuid::Uuid>,
+}
+
+async fn publish_clipboard_item(
+    item: &ClipItem,
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
     match &item.payload {
         little_clip_core::ClipPayload::Image { bytes, mime, .. } => {
-            copy_image(bytes.clone(), mime.clone(), ctx).await
+            copy_image(bytes.clone(), mime.clone(), ctx, guard).await
         }
         little_clip_core::ClipPayload::FileBatch(files)
             if files.len() == 1 && is_image_file_path(&files[0]) =>
         {
-            copy_image_file(&files[0], ctx).await
+            copy_image_file(&files[0], ctx, guard).await
         }
-        little_clip_core::ClipPayload::Text(text) => copy_text(text, "text", ctx).await,
-        little_clip_core::ClipPayload::Markdown(text) => copy_text(text, "Markdown", ctx).await,
-        little_clip_core::ClipPayload::Url(url) => copy_text(url.as_str(), "URL", ctx).await,
-        little_clip_core::ClipPayload::Color { hex, .. } => copy_text(hex, "color", ctx).await,
+        little_clip_core::ClipPayload::Text(text) => copy_text(text, "text", ctx, guard).await,
+        little_clip_core::ClipPayload::Markdown(text) => {
+            copy_text(text, "Markdown", ctx, guard).await
+        }
+        little_clip_core::ClipPayload::Url(url) => copy_text(url.as_str(), "URL", ctx, guard).await,
+        little_clip_core::ClipPayload::Color { hex, .. } => {
+            copy_text(hex, "color", ctx, guard).await
+        }
         little_clip_core::ClipPayload::MultiImage { paths, .. } => {
-            copy_path_text(paths, "image paths", ctx).await
+            let text = paths
+                .iter()
+                .map(|path| path.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("\n");
+            copy_text(&text, "image paths", ctx, guard).await
         }
-        little_clip_core::ClipPayload::FileBatch(files) => copy_file_batch(files, ctx).await,
-        little_clip_core::ClipPayload::AudioRef { path, .. } => copy_audio_path(path, ctx).await,
+        little_clip_core::ClipPayload::FileBatch(files) => copy_file_batch(files, ctx, guard).await,
+        little_clip_core::ClipPayload::AudioRef { path, .. } => {
+            copy_audio_path(path, ctx, guard).await
+        }
         _ => {}
     }
 }
@@ -1677,9 +1817,32 @@ async fn write_os_clipboard(
     mime: impl Into<String>,
     description: &str,
     ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
 ) {
     let mime = mime.into();
     let bytes: Arc<[u8]> = bytes.into();
+    if let Some(guard) = guard {
+        let Some(clipboard) = &ctx.clipboard else {
+            return;
+        };
+        if let Some(id) = guard.left_item_id
+            && ctx
+                .manager
+                .read()
+                .await
+                .left_hand()
+                .is_none_or(|item| item.id != id)
+        {
+            return;
+        }
+        if let Err(error) = clipboard
+            .publish_if_current(bytes, mime, guard.serial)
+            .await
+        {
+            warn!(%error, %description, "failed to publish guarded clipboard selection");
+        }
+        return;
+    }
     if let Some(clipboard) = &ctx.clipboard {
         match clipboard.publish(bytes.clone(), mime.clone()).await {
             Ok(true) => return,
@@ -1697,86 +1860,104 @@ async fn write_os_clipboard(
     }
 }
 
-async fn copy_image(bytes: Vec<u8>, mime: String, ctx: &DaemonContext) {
+async fn copy_image(
+    bytes: Vec<u8>,
+    mime: String,
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
     use std::hash::{Hash, Hasher};
 
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    *ctx.self_copied_image_hash.write().await = Some(hasher.finish());
-    write_os_clipboard(bytes, mime, "image", ctx).await;
+    if guard.is_none() {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        *ctx.self_copied_image_hash.write().await = Some(hasher.finish());
+    }
+    write_os_clipboard(bytes, mime, "image", ctx, guard).await;
 }
 
-async fn copy_image_file(path: &std::path::Path, ctx: &DaemonContext) {
+async fn copy_image_file(
+    path: &std::path::Path,
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
     let mime = little_clip_core::item::guess_image_mime(path);
     let path = path.to_owned();
-    match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
-        Ok(Ok(bytes)) => copy_image(bytes, mime, ctx).await,
+    match tokio::task::spawn_blocking(move || {
+        little_clip_core::kernel_interface::read_content_bounded(
+            &path,
+            clipboard_events::TRANSFER_LIMIT as usize,
+        )
+    })
+    .await
+    {
+        Ok(Ok(bytes)) => copy_image(bytes, mime, ctx, guard).await,
         Ok(Err(error)) => warn!(%error, "failed to read image file for clipboard copy"),
         Err(error) => warn!(%error, "clipboard image read worker failed"),
     }
 }
 
-async fn copy_text(text: &str, description: &str, ctx: &DaemonContext) {
-    ctx.add_self_copied_text(text.to_owned()).await;
+async fn copy_text(
+    text: &str,
+    description: &str,
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
+    if guard.is_none() {
+        ctx.add_self_copied_text(text.to_owned()).await;
+    }
     write_os_clipboard(
         text.as_bytes().to_vec(),
         "text/plain;charset=utf-8",
         description,
         ctx,
+        guard,
     )
     .await;
 }
 
-async fn copy_path_text(paths: &[PathBuf], description: &str, ctx: &DaemonContext) {
-    let text = paths
-        .iter()
-        .map(|path| path.to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("\n");
-    copy_text(&text, description, ctx).await;
-}
-
-async fn copy_file_batch(files: &[PathBuf], ctx: &DaemonContext) {
+async fn copy_file_batch(
+    files: &[PathBuf],
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
     let Ok(uri_list) = file_uri_list(files) else {
         warn!("failed to encode file paths as clipboard URIs");
         return;
     };
-    ctx.add_self_copied_text(uri_list.clone()).await;
-    ctx.add_self_copied_text(
-        files
-            .iter()
-            .map(|path| path.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
-    .await;
-    write_os_clipboard(uri_list.into_bytes(), "text/uri-list", "files", ctx).await;
+    if guard.is_none() {
+        ctx.add_self_copied_text(uri_list.clone()).await;
+        ctx.add_self_copied_text(
+            files
+                .iter()
+                .map(|path| path.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .await;
+    }
+    write_os_clipboard(uri_list.into_bytes(), "text/uri-list", "files", ctx, guard).await;
 }
 
-async fn copy_audio_path(path: &std::path::Path, ctx: &DaemonContext) {
+async fn copy_audio_path(
+    path: &std::path::Path,
+    ctx: &DaemonContext,
+    guard: Option<ClipboardSelectionGuard>,
+) {
     let Ok(uri) = file_uri_list(&[path]) else {
         warn!(path = %path.display(), "failed to encode audio path as clipboard URI");
         return;
     };
-    ctx.add_self_copied_text(uri.clone()).await;
-    ctx.add_self_copied_text(path.to_string_lossy().into_owned())
-        .await;
-    write_os_clipboard(uri.into_bytes(), "text/uri-list", "audio path", ctx).await;
+    if guard.is_none() {
+        ctx.add_self_copied_text(uri.clone()).await;
+        ctx.add_self_copied_text(path.to_string_lossy().into_owned())
+            .await;
+    }
+    write_os_clipboard(uri.into_bytes(), "text/uri-list", "audio path", ctx, guard).await;
 }
 
 /// Returns the Unix domain socket path used for IPC communication (`$XDG_RUNTIME_DIR/little-screen-clip.sock`).
 pub use little_clip_core::ipc::socket_path as get_socket_path;
-
-/// Returns the filesystem directory for saving rolling audio buffer snapshots.
-pub fn get_rolling_snapshot_dir() -> PathBuf {
-    if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
-        PathBuf::from(runtime_dir)
-            .join("little-screen-clip")
-            .join("rolling_snapshots")
-    } else {
-        PathBuf::from("/tmp/little-screen-clip/rolling_snapshots")
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -1817,6 +1998,7 @@ mod tests {
             return false;
         }
         let directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let adapter = directory.path().join("wl-copy");
         std::fs::write(
             &adapter,
@@ -1840,6 +2022,7 @@ printf '%s' "$2" > "$CLIPD_TEST_CLIPBOARD/mime"
             .env("CLIPD_TEST_CLIPBOARD", directory.path())
             .env("PATH", directory.path())
             .env("XDG_CONFIG_HOME", directory.path().join("config-home"))
+            .env("XDG_RUNTIME_DIR", directory.path())
             .current_dir(directory.path())
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("DISPLAY")
@@ -2149,7 +2332,7 @@ printf '%s' "$2" > "$CLIPD_TEST_CLIPBOARD/mime"
         }
         let directory = PathBuf::from(std::env::var_os("CLIPD_TEST_CLIPBOARD").unwrap());
         let ctx = test_context(SlotManager::default());
-        copy_cleaned_clipboard_text(CLEAN_URL.to_owned(), &ctx).await;
+        copy_text(CLEAN_URL, "cleaned text", &ctx, None).await;
         assert_eq!(
             std::fs::read(directory.join("bytes")).unwrap(),
             CLEAN_URL.as_bytes()
@@ -2172,7 +2355,12 @@ printf '%s' "$2" > "$CLIPD_TEST_CLIPBOARD/mime"
             &adapter,
             r#"#!/bin/sh
 [ "$1" = "--list-types" ] && exit 1
-/bin/cat "$CLIPD_TEST_CLIPBOARD/selection"
+value=$(/bin/cat "$CLIPD_TEST_CLIPBOARD/selection")
+if [ "$value" = "in-flight selection" ]; then
+    : > "$CLIPD_TEST_CLIPBOARD/read-started"
+    until [ -f "$CLIPD_TEST_CLIPBOARD/release-read" ]; do /bin/sleep 0.01; done
+fi
+printf '%s' "$value"
 echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
 "#,
         )
@@ -2200,6 +2388,15 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
         .await
         .unwrap();
 
+        std::fs::write(&selection, "in-flight selection").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !directory.join("read-started").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
         let request_id = uuid::Uuid::new_v4();
         let now = tokio::time::Instant::now();
         ctx.route_next_clipboard.write().await.install(
@@ -2208,6 +2405,23 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
             now + Duration::from_secs(10),
             false,
         );
+        std::fs::write(directory.join("release-read"), "").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let left = ctx
+                    .manager
+                    .read()
+                    .await
+                    .left_hand()
+                    .and_then(extract_clipboard_text);
+                if left.as_deref() == Some("in-flight selection") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
         let reads = directory.join("reads");
         let previous = std::fs::metadata(&reads).unwrap().len();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -2302,7 +2516,7 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
         let directory = PathBuf::from(std::env::var_os("CLIPD_TEST_CLIPBOARD").unwrap());
         std::fs::write(directory.join("wait-for-runtime"), b"").unwrap();
         let ctx = test_context(SlotManager::default());
-        tokio::join!(copy_text("test clipboard", "test", &ctx), async {
+        tokio::join!(copy_text("test clipboard", "test", &ctx, None), async {
             std::fs::write(directory.join("runtime-progress"), b"").unwrap();
         });
         assert_eq!(
@@ -2392,6 +2606,34 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
         drop(writer);
         drop(lines);
         handler.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn clipboard_image_file_copy_rejects_pipes_without_waiting_for_eof() {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        if isolated_clipboard_test(
+            "tests::clipboard_image_file_copy_rejects_pipes_without_waiting_for_eof",
+        ) {
+            return;
+        }
+        let directory = PathBuf::from(std::env::var_os("CLIPD_TEST_CLIPBOARD").unwrap());
+        let path = directory.join("not-an-image.png");
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: name is a terminated path in the private test directory.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let pipe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&path)
+            .unwrap();
+        let ctx = test_context(SlotManager::default());
+        let completion =
+            tokio::time::timeout(Duration::from_secs(2), copy_image_file(&path, &ctx, None)).await;
+        drop(pipe);
+        completion.expect("clipboard image publication must reject the pipe before reading it");
+        assert!(!directory.join("bytes").exists());
     }
 
     #[tokio::test]
@@ -2555,5 +2797,67 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
             .await
             .expect_err("oversized requests must be rejected");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn daemon_socket_preserves_foreign_entries_and_live_listeners() {
+        use std::os::unix::fs::PermissionsExt;
+
+        if isolated_clipboard_test(
+            "tests::daemon_socket_preserves_foreign_entries_and_live_listeners",
+        ) {
+            return;
+        }
+        let runtime = RuntimeDirectory::create().unwrap();
+        let path = runtime.socket_path();
+        std::fs::write(&path, "ordinary file").unwrap();
+        assert!(bind_ipc_listener(&runtime).await.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"ordinary file");
+        std::fs::remove_file(&path).unwrap();
+
+        let legacy = UnixListener::bind(&path).unwrap();
+        assert_eq!(
+            bind_ipc_listener(&runtime).await.err().unwrap().kind(),
+            std::io::ErrorKind::AddrInUse
+        );
+        drop(legacy);
+
+        let (listener, _lock) = bind_ipc_listener(&runtime).await.unwrap();
+        assert_eq!(
+            std::fs::symlink_metadata(path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert!(bind_ipc_listener(&runtime).await.is_err());
+        let client_runtime = RuntimeDirectory::open().unwrap();
+        let _client = UnixStream::connect(client_runtime.socket_path())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        assert_eq!(
+            rustix::net::sockopt::socket_peercred(&server).unwrap().uid,
+            rustix::process::geteuid()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ipc_handler_closes_a_stalled_partial_request() {
+        use tokio::io::AsyncReadExt;
+
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client.write_all(b"{\"PushText\":").await.unwrap();
+        let handler = tokio::spawn(handle_client(server, test_context(SlotManager::default())));
+        tokio::task::yield_now().await;
+
+        assert_eq!(
+            client.try_read(&mut [0]).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        tokio::time::advance(IPC_IO_TIMEOUT).await;
+        assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+        handler.await.unwrap();
     }
 }

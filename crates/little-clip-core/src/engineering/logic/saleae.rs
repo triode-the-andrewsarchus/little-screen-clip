@@ -4,6 +4,7 @@
 //! https://new.saleae.com/support/logic-software/saving-and-exporting-data/binary-and-csv-export-formats-2025-update
 
 use super::{Bin, Envelope, Lane, Level, Trace, check_cancel, push_state};
+use crate::engineering::support::{le_f64, le_u32, le_u64};
 use std::{fs::File, ops::Range, os::unix::fs::FileExt, path::Path, sync::atomic::AtomicBool};
 
 const LEGACY_BYTES: usize = 28;
@@ -315,18 +316,6 @@ fn validate_segment_timing(start: f64, end: f64, rate: Option<f64>) -> Result<()
 
 fn intersect(a: &Range<f64>, b: &Range<f64>) -> Range<f64> {
     a.start.max(b.start)..a.end.min(b.end)
-}
-
-fn le_u32(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
-}
-
-fn le_u64(bytes: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
-}
-
-fn le_f64(bytes: &[u8], at: usize) -> f64 {
-    f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 
 fn io_error(error: std::io::Error) -> String {

@@ -687,8 +687,10 @@ mod tests {
         let revised = root.path().join("revised.svgz");
         std::fs::write(&base, b"placeholder").unwrap();
         std::fs::write(&revised, b"placeholder").unwrap();
-        let mut manager = FileManager::default();
-        manager.pending = None;
+        let mut manager = FileManager {
+            pending: None,
+            ..FileManager::default()
+        };
         manager.commit(
             filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
                 .unwrap(),

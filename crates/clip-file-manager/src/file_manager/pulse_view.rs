@@ -1,5 +1,6 @@
 //! Offline inspection of infrared signal banks and Sub-GHz pulse timing.
 
+use super::navigation::{self, Wheel};
 pub(super) mod strip;
 
 use super::scope_view::plot as timing;
@@ -382,24 +383,23 @@ impl Viewer {
     }
 
     fn navigate(&mut self, ui: &Ui, rect: Rect, response: &egui::Response) {
-        if response.hovered()
-            && let Some(point) = ui
-                .input(|input| input.pointer.hover_pos())
-                .filter(|point| rect.contains(*point))
+        if let Some((point, scroll)) =
+            navigation::hover_wheel(ui.ctx(), rect, response, Wheel::Observe)
+            && scroll != egui::Vec2::ZERO
         {
-            let scroll = ui.input(|input| input.smooth_scroll_delta);
-            if scroll != egui::Vec2::ZERO {
-                let domain = duration(&self.capture.signals[self.active]);
-                let old = self.span.end - self.span.start;
-                let anchor = timing::at(rect, &self.span, point.x);
-                let scale = f64::from((-scroll.y * 0.012).exp()).clamp(0.1, 10.0);
-                let width = (old * scale).clamp(1e-6_f64.min(domain), domain);
-                let offset = f64::from(scroll.x / rect.width().max(1.0)) * old;
-                let start = (anchor - (anchor - self.span.start) * width / old - offset)
-                    .clamp(0.0, (domain - width).max(0.0));
-                self.span = start..start + width;
-                self.reveal_pulse = true;
-            }
+            let domain = 0.0..duration(&self.capture.signals[self.active]);
+            let anchor = timing::at(rect, &self.span, point.x);
+            let motion =
+                navigation::motion(scroll.x, rect.width(), self.span.end - self.span.start);
+            self.span = navigation::zoom_span(
+                &self.span,
+                &domain,
+                1e-6,
+                anchor,
+                navigation::time_wheel_scale(scroll.y),
+                motion,
+            );
+            self.reveal_pulse = true;
         }
         let Some(point) = response.interact_pointer_pos() else {
             return;

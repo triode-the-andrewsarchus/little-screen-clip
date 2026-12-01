@@ -12,6 +12,7 @@ use little_clip_core::item::{ClipItem, ClipPayload};
 use little_clip_core::slot::SlotManager;
 use little_clip_core::{CommandRequest, media_backend::AudioFilter};
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
@@ -159,15 +160,6 @@ impl<'a> PipelineExecutor<'a> {
         }
     }
 
-    fn resolve_recipe_script_path(fname: &str) -> std::path::PathBuf {
-        let recipes_dir = super::recipes::get_recipes_dir();
-        if std::path::Path::new(fname).is_absolute() {
-            std::path::PathBuf::from(fname)
-        } else {
-            recipes_dir.join(fname)
-        }
-    }
-
     fn execute_node(
         &self,
         node: &'a NodeInstance,
@@ -179,17 +171,6 @@ impl<'a> PipelineExecutor<'a> {
         let mut out = Vec::new();
         #[allow(unused_assignments)]
         let mut preview = None;
-        macro_rules! path_arg {
-            ($path:expr) => {
-                $path.to_str().ok_or_else(|| {
-                    PipelineError::NodeFailed(
-                        node.title.clone(),
-                        format!("Path is not valid UTF-8: {}", $path.display()),
-                    )
-                })?
-            };
-        }
-
         match &node.kind {
             NodeKind::LeftHandSource => {
                 if let Some(item) = self.slot_mgr.left_hand() {
@@ -312,15 +293,14 @@ sys.stdout.write(slug)
             }
             NodeKind::TextCase => {
                 let text = self.get_input_text(inputs, &["In"])?;
-                let target_case = node
-                    .props
-                    .get("target_case")
-                    .map(|s| s.as_str())
-                    .unwrap_or("snake");
-                let script = format!(
-                    r#"import re, sys
+                let target_case = match node.props.get("target_case").map(String::as_str) {
+                    Some(case @ ("upper" | "lower" | "snake" | "camel")) => case,
+                    Some(_) => "",
+                    None => "snake",
+                };
+                let script = r#"import re, sys
 text = sys.stdin.read()
-case = "{}"
+case = sys.argv[1]
 if case == "upper":
     sys.stdout.write(text.upper())
 elif case == "lower":
@@ -338,10 +318,8 @@ elif case == "camel":
         sys.stdout.write(text)
 else:
     sys.stdout.write(text)
-"#,
-                    target_case
-                );
-                let cased = run_python_snippet(&script, &text)
+"#;
+                let cased = run_command_with_stdin("python3", &["-c", script, target_case], &text)
                     .map_err(|e| PipelineError::NodeFailed(node.title.clone(), e))?;
                 preview = Some(cased.clone());
                 out.push(("Out".to_string(), PortValue::Text(cased)));
@@ -667,12 +645,8 @@ else:
             // --- Audio transforms ---
             NodeKind::AudioNormalize => {
                 let in_path = self.get_input_file(inputs, &["Audio In", "In"])?;
-                let target = node
-                    .props
-                    .get("target_lufs")
-                    .map(|s| s.as_str())
-                    .unwrap_or("-14");
-                let tp = node.props.get("tp").map(|s| s.as_str()).unwrap_or("-1.5");
+                let target = audio_property(node, "target_lufs", -14.0, -70.0..=-5.0)?;
+                let tp = audio_property(node, "tp", -1.5, -9.0..=0.0)?;
                 let out_path = temp_dir.join(format!("norm_{}.wav", Uuid::new_v4()));
 
                 let filter = format!("loudnorm=I={}:LRA=11:TP={}", target, tp);
@@ -689,11 +663,8 @@ else:
             }
             NodeKind::AudioTrimSilence => {
                 let in_path = self.get_input_file(inputs, &["Audio In", "In"])?;
-                let db = node
-                    .props
-                    .get("threshold_db")
-                    .map(|s| s.as_str())
-                    .unwrap_or("-50");
+                // Covers the entire amplitude range of floating-point PCM.
+                let db = audio_property(node, "threshold_db", -50.0, -1000.0..=1000.0)?;
                 let out_path = temp_dir.join(format!("trimmed_{}.wav", Uuid::new_v4()));
 
                 let filter = format!(
@@ -822,14 +793,7 @@ else:
                 let stdin_data = Self::extract_script_stdin(inputs);
                 let script_file = node.props.get("script_file");
                 let stdout = if let Some(fname) = script_file {
-                    let fpath = Self::resolve_recipe_script_path(fname);
-                    if !fpath.exists() {
-                        return Err(PipelineError::NodeFailed(
-                            node.title.clone(),
-                            format!("Script file not found: {}", fpath.display()),
-                        ));
-                    }
-                    run_command_with_stdin("python3", &[path_arg!(fpath)], &stdin_data)
+                    run_recipe_script("python3", fname, &stdin_data)
                         .map_err(|e| PipelineError::NodeFailed(node.title.clone(), e))?
                 } else {
                     let script = node
@@ -848,14 +812,7 @@ else:
                 let stdin_data = Self::extract_script_stdin(inputs);
                 let script_file = node.props.get("script_file");
                 let stdout = if let Some(fname) = script_file {
-                    let fpath = Self::resolve_recipe_script_path(fname);
-                    if !fpath.exists() {
-                        return Err(PipelineError::NodeFailed(
-                            node.title.clone(),
-                            format!("Script file not found: {}", fpath.display()),
-                        ));
-                    }
-                    run_command_with_stdin("bash", &[path_arg!(fpath)], &stdin_data)
+                    run_recipe_script("bash", fname, &stdin_data)
                         .map_err(|e| PipelineError::NodeFailed(node.title.clone(), e))?
                 } else {
                     let cmd = node
@@ -1042,6 +999,22 @@ fn run_command_with_stdin(cmd: &str, args: &[&str], stdin_data: &str) -> Result<
             .stdin_bytes(stdin_data.as_bytes()),
         |request, arg| request.arg(*arg),
     );
+    command_stdout(cmd, request)
+}
+
+fn run_recipe_script(cmd: &str, filename: &str, stdin_data: &str) -> Result<String, String> {
+    let directory = super::recipes::get_recipes_dir();
+    let file = super::recipes::open_recipe_script(&directory, filename)
+        .map_err(|error| format!("Could not open recipe script {filename:?}: {error}"))?;
+    let request = CommandRequest::new(cmd)
+        .timeout(EXTERNAL_COMMAND_TIMEOUT)
+        .stdin_bytes(stdin_data.as_bytes())
+        .arg_owned_content_file(file)
+        .map_err(|error| error.to_string())?;
+    command_stdout(cmd, request)
+}
+
+fn command_stdout(cmd: &str, request: CommandRequest) -> Result<String, String> {
     let output = request.run().map_err(|error| error.to_string())?;
 
     if !output.status.success() {
@@ -1055,11 +1028,85 @@ fn run_python_snippet(code: &str, stdin_data: &str) -> Result<String, String> {
     run_command_with_stdin("python3", &["-c", code], stdin_data)
 }
 
+fn audio_property(
+    node: &NodeInstance,
+    name: &str,
+    default: f32,
+    allowed: RangeInclusive<f32>,
+) -> Result<f32, PipelineError> {
+    let Some(raw) = node.props.get(name) else {
+        return Ok(default);
+    };
+    raw.trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|value| allowed.contains(value))
+        .ok_or_else(|| {
+            PipelineError::NodeFailed(
+                node.title.clone(),
+                format!(
+                    "{name} must be a number between {} and {}",
+                    allowed.start(),
+                    allowed.end()
+                ),
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pipeline::catalog::{find_template, instantiate_template};
     use crate::pipeline::recipes::{make_clean_and_slugify_recipe, make_pad_and_caption_recipe};
+
+    #[test]
+    fn audio_filter_properties_require_bounded_numbers() {
+        let mut node = instantiate_template(find_template("audio_normalize").unwrap(), [0.0, 0.0]);
+        for (key, range, valid, rejected) in [
+            ("target_lufs", -70.0..=-5.0, " -23.5 ", "-4"),
+            ("tp", -9.0..=0.0, "-0.5", "1"),
+            ("threshold_db", -1000.0..=1000.0, "-50.5", "-1001"),
+        ] {
+            for raw in ["NaN", "inf", "unknown", rejected] {
+                node.props.insert(key.into(), raw.into());
+                assert!(matches!(
+                    audio_property(&node, key, 0.0, range.clone()),
+                    Err(PipelineError::NodeFailed(_, _))
+                ));
+            }
+            node.props.insert(key.into(), valid.into());
+            assert!(audio_property(&node, key, 0.0, range).unwrap() < 0.0);
+        }
+    }
+
+    #[test]
+    fn text_case_preserves_supported_modes_and_passes_through_unknown_modes() {
+        let mut node = instantiate_template(find_template("text_case").unwrap(), [0.0, 0.0]);
+        let graph = NodeGraph::default();
+        let slots = SlotManager::default();
+        let executor = PipelineExecutor::new(&graph, &slots);
+        let workspace = Workspace::new().unwrap();
+        let original = "ÉLAN. déjà VU";
+        let inputs = HashMap::from([("In".into(), PortValue::Text(original.into()))]);
+        for (case, expected) in [
+            ("upper", "ÉLAN. DÉJÀ VU"),
+            ("lower", "élan. déjà vu"),
+            ("snake", "élan_déjà_vu"),
+            ("camel", "élanDéjàVu"),
+            (r#"unknown"case"#, original),
+        ] {
+            node.props.insert("target_case".into(), case.into());
+            let (values, _) = executor
+                .execute_node(
+                    &node,
+                    &inputs,
+                    &mut PipelineExecutionResult::default(),
+                    &workspace,
+                )
+                .unwrap();
+            assert!(matches!(&values[0].1, PortValue::Text(text) if text == expected));
+        }
+    }
 
     #[test]
     fn checksum_batch_reports_protected_input_instead_of_an_empty_digest() {

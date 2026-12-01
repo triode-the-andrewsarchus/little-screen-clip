@@ -41,10 +41,7 @@ impl Completion {
 
 enum RenderCompletion {
     Splat(Box<Completion>),
-    Mesh {
-        model: Arc<little_clip_core::model3d::Model3d>,
-        path: PathBuf,
-    },
+    Mesh(Arc<little_clip_core::model3d::Model3d>),
 }
 
 struct RenderJob {
@@ -61,6 +58,7 @@ impl Drop for RenderJob {
 
 /// One active read-only scene session; it never queues more than one render.
 pub struct SplatViewerState {
+    path: PathBuf,
     title: String,
     mesh: Option<crate::Model3dViewerState>,
     config: little_clip_core::config::Model3dConfig,
@@ -84,9 +82,10 @@ impl SplatViewerState {
             .to_string_lossy()
             .into_owned();
         if let Some(mesh) = &mut self.mesh {
-            mesh.path = Some(path);
+            mesh.path = Some(path.clone());
             mesh.title = self.title.clone();
         }
+        self.path = path;
     }
     pub fn from_file(path: PathBuf) -> Self {
         Self::from_file_checked(path, crate::file_source::ReadCheck::default())
@@ -100,16 +99,14 @@ impl SplatViewerState {
             camera: OrbitCamera::default(),
             size: [640, 360],
         };
+        let load_path = path.clone();
         let (ticket, rx) = BackgroundJobs::global().submit(Duration::from_secs(120), move || {
             check.read(&std::sync::atomic::AtomicBool::new(false), || {
-                let scene = match SplatScene::load(&path) {
+                let scene = match SplatScene::load(&load_path) {
                     Ok(scene) => scene,
                     Err(little_clip_scene::SceneError::MeshGlb) => {
-                        let model = little_clip_core::model3d::Model3d::load_file(&path)?;
-                        return Ok(RenderCompletion::Mesh {
-                            model: Arc::new(model),
-                            path,
-                        });
+                        let model = little_clip_core::model3d::Model3d::load_file(&load_path)?;
+                        return Ok(RenderCompletion::Mesh(Arc::new(model)));
                     }
                     Err(error) => return Err(error.to_string()),
                 };
@@ -121,6 +118,7 @@ impl SplatViewerState {
             })
         });
         Self {
+            path,
             title,
             mesh: None,
             config: Default::default(),
@@ -161,11 +159,12 @@ impl SplatViewerState {
         self.job = None;
         ctx.request_repaint();
         match result {
-            Ok(Ok(RenderCompletion::Mesh { model, path })) => {
-                self.mesh = Some(
-                    crate::Model3dViewerState::from_shared_model(model, Some(path))
-                        .with_config(self.config.clone()),
-                );
+            Ok(Ok(RenderCompletion::Mesh(model))) => {
+                let mut mesh =
+                    crate::Model3dViewerState::from_shared_model(model, Some(self.path.clone()))
+                        .with_config(self.config.clone());
+                mesh.title = self.title.clone();
+                self.mesh = Some(mesh);
             }
             Ok(Ok(RenderCompletion::Splat(completion))) => {
                 self.renderer = Some(completion.renderer);
@@ -377,6 +376,32 @@ mod tests {
         assert_eq!(mesh.mesh.as_ref().unwrap().triangles.len(), 4);
         assert!(viewer.renderer.is_none());
         assert!(viewer.texture.is_none());
+    }
+
+    #[test]
+    fn deferred_mesh_completion_keeps_the_relocated_title_and_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("original.glb");
+        std::fs::write(
+            &path,
+            include_bytes!("../../little-clip-scene/tests/fixtures/mesh.glb"),
+        )
+        .unwrap();
+        let mut viewer = SplatViewerState::from_file(path.clone());
+        let job = viewer.job.as_mut().unwrap();
+        let completion = job.rx.recv_timeout(Duration::from_secs(15)).unwrap();
+        let (send, receive) = mpsc::channel();
+        send.send(completion).unwrap();
+        job.rx = receive;
+
+        let relocated = directory.path().join("relocated.glb");
+        std::fs::rename(path, &relocated).unwrap();
+        viewer.relocate_file(relocated.clone());
+        finish_job(&mut viewer, &egui::Context::default());
+
+        let mesh = viewer.mesh.as_ref().unwrap();
+        assert_eq!(mesh.path.as_ref(), Some(&relocated));
+        assert_eq!(mesh.title, "relocated.glb");
     }
 
     #[test]

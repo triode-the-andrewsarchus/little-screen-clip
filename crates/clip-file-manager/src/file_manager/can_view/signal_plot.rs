@@ -1,4 +1,5 @@
 use super::{Capture, JOBS, activity, database};
+use crate::file_manager::engineering_plot::{self, Labels};
 use crate::{
     file_manager::{
         capture_browse::{Job, keyed_poll, start},
@@ -6,7 +7,7 @@ use crate::{
     },
     ui_appearance::WorkbenchColors,
 };
-use egui::{Align2, FontId, Painter, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Align2, FontId, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
 use little_clip_core::engineering::can::{
     Channel, Identifier, Index,
     dbc::Database,
@@ -57,6 +58,7 @@ pub(super) struct Viewport<'a> {
     pub selection: Option<activity::Domain>,
     pub cursor: Option<FrameCursor>,
     pub origin: i128,
+    pub colors: WorkbenchColors,
 }
 
 struct Chart<'a> {
@@ -122,7 +124,6 @@ impl Plot {
         database: &Arc<Database>,
         index: Option<&Arc<Index>>,
         viewport: Viewport<'_>,
-        colors: WorkbenchColors,
         copies: &mut Copies,
     ) -> Option<Hit> {
         if !self.active() {
@@ -139,7 +140,7 @@ impl Plot {
             span: self.interval.as_ref().unwrap_or(viewport.span),
             cursor: viewport.cursor,
             origin: viewport.origin,
-            colors,
+            colors: viewport.colors,
             paired: self.comparison.is_some(),
         };
         let row = self.primary.as_mut()?.show(ui, &chart, copies, true);
@@ -153,7 +154,7 @@ impl Plot {
             data_rect(axis),
             chart.span,
             chart.origin,
-            colors,
+            chart.colors,
         );
         row.or(comparison_row)
     }
@@ -248,6 +249,9 @@ impl Lane {
         let (area, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
         let rect = data_rect(area).shrink2(vec2(0.0, 8.0));
+        if !rect.is_positive() {
+            return None;
+        }
         let painter = ui.painter_at(area);
         painter.rect_filled(rect, 3.0, chart.colors.recessed);
         for tick in 1..4 {
@@ -340,24 +344,29 @@ fn paint_time_axis(
     origin: i128,
     colors: WorkbenchColors,
 ) {
-    let divisions: i128 = if rect.width() >= 460.0 { 4 } else { 1 };
-    let width = span.end.saturating_sub(1) - span.start;
-    for tick in 0..=divisions {
-        let time = span.start + width * tick / divisions;
-        let x = rect.left() + rect.width() * tick as f32 / divisions as f32;
-        let align = match tick {
-            0 => Align2::LEFT_TOP,
-            tick if tick == divisions => Align2::RIGHT_TOP,
-            _ => Align2::CENTER_TOP,
-        };
-        painter.text(
-            pos2(x, rect.top()),
-            align,
-            activity::time_label(time - origin),
-            FontId::monospace(10.0),
-            colors.text_muted,
-        );
+    if !rect.is_positive() {
+        return;
     }
+    let divisions = if rect.width() >= 460.0 { 4 } else { 1 };
+    let width = span.end.saturating_sub(1) - span.start;
+    let marks = engineering_plot::fractions(divisions)
+        .enumerate()
+        .map(|(tick, fraction)| {
+            let time = span.start + width * tick as i128 / divisions as i128;
+            (
+                egui::lerp(rect.x_range(), fraction),
+                fraction,
+                activity::time_label(time - origin),
+            )
+        });
+    engineering_plot::x_ticks(
+        painter,
+        rect.top(),
+        Labels::mono(colors.text_muted, 0.0),
+        std::iter::empty(),
+        Stroke::NONE,
+        marks,
+    );
 }
 
 fn pick_signal_point(
@@ -372,13 +381,13 @@ fn pick_signal_point(
     }
     nearest_point(&series.points, activity::at(rect, span, pos.x), |point| {
         let y = scale
-            .and_then(|scale| point.decoded.map(|value| scale.y(rect, value.value)))
+            .and_then(|scale| finite_value(point).map(|value| scale.y(rect, value)))
             .unwrap_or_else(|| missing_y(rect));
         (y - pos.y).abs()
     })
     .filter(|point| {
         let close_x = (activity::x(rect, span, point.time_ns) - pos.x).abs() <= 8.0;
-        if point.decoded.is_none() {
+        if finite_value(point).is_none() {
             close_x && (missing_y(rect) - pos.y).abs() <= 7.0
         } else {
             !series.reduced || close_x
@@ -427,12 +436,12 @@ fn paint_selected(
         && let Some(value) = points_at(points, cursor.time_ns)
             .iter()
             .find(|point| point.row == cursor.row)
-            .and_then(|point| point.decoded)
+            .and_then(finite_value)
     {
         painter.circle_stroke(
             pos2(
                 activity::x(rect, chart.span, cursor.time_ns),
-                scale.y(rect, value.value),
+                scale.y(rect, value),
             ),
             4.0,
             Stroke::new(1.3, chart.colors.focus),
@@ -456,10 +465,17 @@ fn paint_cursor_label(painter: &Painter, rect: Rect, chart: &Chart<'_>, cursor: 
     );
 }
 
+fn finite_value(point: &Point) -> Option<f64> {
+    point
+        .decoded
+        .map(|reading| reading.value)
+        .filter(|value| value.is_finite())
+}
+
 fn tooltip(point: Point, unit: &str, origin: i128) -> String {
-    let value = point.decoded.map_or_else(
+    let value = finite_value(&point).map_or_else(
         || "No value in this frame".into(),
-        |reading| database::physical(reading.value, unit),
+        |value| database::physical(value, unit),
     );
     format!(
         "{} · Frame {} · {value}",
@@ -479,7 +495,8 @@ impl ValueScale {
     fn from_points(points: &[Point]) -> Option<Self> {
         let (low, high) = points
             .iter()
-            .filter_map(|point| point.decoded.map(|reading| (reading.value, reading.value)))
+            .filter_map(finite_value)
+            .map(|value| (value, value))
             .reduce(|(low, high), (min, max)| (low.min(min), high.max(max)))?;
         let gain = low.abs().max(high.abs()).max(f64::MIN_POSITIVE);
         let floor = low / gain;
@@ -510,7 +527,11 @@ fn paint_series(
     colors: WorkbenchColors,
 ) -> Option<ValueScale> {
     let mut gaps = egui::Mesh::default();
-    for point in series.points.iter().filter(|point| point.decoded.is_none()) {
+    for point in series
+        .points
+        .iter()
+        .filter(|point| finite_value(point).is_none())
+    {
         let position = pos2(activity::x(rect, span, point.time_ns), missing_y(rect));
         gaps.add_colored_rect(
             Rect::from_center_size(position, vec2(1.5, 4.0)),
@@ -523,40 +544,35 @@ fn paint_series(
             .add(gaps);
     }
     let scale = ValueScale::from_points(&series.points)?;
-    let font = FontId::monospace(10.0);
     let ticks: &[f64] = if scale.width == 0.0 {
         &[0.5]
     } else {
         &[0.0, 0.5, 1.0]
     };
-    for &tick in ticks {
+    let marks = ticks.iter().map(|&tick| {
         let y = rect.bottom() - rect.height() * tick as f32;
-        painter.hline(
-            rect.x_range(),
-            y,
-            Stroke::new(0.5, colors.text_muted.gamma_multiply(0.35)),
-        );
-        painter.text(
-            pos2(rect.left() - 4.0, y),
-            Align2::RIGHT_CENTER,
-            database::physical(scale.width.mul_add(tick, scale.floor) * scale.gain, unit),
-            font.clone(),
-            colors.text_muted,
-        );
-    }
+        let value = database::physical(scale.width.mul_add(tick, scale.floor) * scale.gain, unit);
+        (y, value)
+    });
+    engineering_plot::y_ticks(
+        painter,
+        rect,
+        Labels::mono(colors.text_muted, 4.0),
+        Stroke::new(0.5, colors.text_muted.gamma_multiply(0.35)),
+        0.0,
+        marks,
+    );
     let plot = painter.with_clip_rect(rect.expand(2.0).intersect(painter.clip_rect()));
-    let mut points: Vec<egui::Pos2> = Vec::new();
     let mut dots = egui::Mesh::default();
-    for point in &series.points {
-        if let Some(value) = point.decoded {
-            let y = scale.y(rect, value.value);
-            let x = activity::x(rect, span, point.time_ns);
-            points.push(pos2(x, y));
-        } else {
-            paint_points(&plot, &mut points, &mut dots, colors.accent, series.reduced);
-        }
-    }
-    paint_points(&plot, &mut points, &mut dots, colors.accent, series.reduced);
+    engineering_plot::runs(
+        &series.points,
+        |point| {
+            finite_value(point)
+                .map(|value| pos2(activity::x(rect, span, point.time_ns), scale.y(rect, value)))
+        },
+        |_, _| false,
+        |run| paint_points(&plot, run, &mut dots, colors.accent, series.reduced),
+    );
     if !dots.is_empty() {
         plot.add(dots);
     }
@@ -569,23 +585,22 @@ fn missing_y(rect: Rect) -> f32 {
 
 fn paint_points(
     painter: &Painter,
-    points: &mut Vec<egui::Pos2>,
+    points: Vec<egui::Pos2>,
     dots: &mut egui::Mesh,
     color: egui::Color32,
     reduced: bool,
 ) {
     if reduced || points.len() <= 1 {
-        for point in points.drain(..) {
+        for point in points {
             dots.add_colored_rect(Rect::from_center_size(point, vec2(2.6, 2.6)), color);
         }
     } else {
-        let line = std::mem::take(points);
-        if line.len() <= 160 {
-            for &point in &line {
+        if points.len() <= 160 {
+            for &point in &points {
                 painter.circle_filled(point, 1.7, color);
             }
         }
-        painter.add(Shape::line(line, Stroke::new(1.1, color)));
+        engineering_plot::paint_run(painter, points, Stroke::new(1.1, color), 0.0);
     }
 }
 
@@ -639,6 +654,43 @@ fn copy_values(series: &Series, unit: &str) -> Result<String, String> {
 mod tests {
     use super::*;
     use little_clip_core::engineering::can::dbc::{DecodedValue, RawValue};
+
+    #[test]
+    fn invalid_physical_values_split_the_trace_and_do_not_change_its_scale() {
+        let values = [1.0, 2.0, f64::INFINITY, 3.0, 4.0, f64::NAN];
+        let points: Vec<_> = values
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| Point {
+                row: index as u64,
+                time_ns: index as i128,
+                decoded: Some(DecodedValue {
+                    value,
+                    raw: RawValue::Float(value),
+                }),
+            })
+            .collect();
+        let scale = ValueScale::from_points(&points).unwrap();
+        assert_eq!(scale.gain, 4.0);
+        assert_eq!(scale.floor, 0.25);
+        assert!(ValueScale::from_points(&points[2..3]).is_none());
+        let series = Series {
+            points,
+            observations: 4,
+            unavailable: 2,
+            frames_read: 6,
+            reduced: false,
+            truncated: false,
+        };
+        let palette =
+            crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
+        let colors = WorkbenchColors::from_palette(&palette);
+        let lengths = crate::file_manager::tests::painted_path_lengths(|painter| {
+            let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(200.0, 100.0));
+            assert!(paint_series(painter, rect, &(0..6), &series, "V", colors).is_some());
+        });
+        assert_eq!(lengths, [2, 2]);
+    }
 
     #[test]
     fn coincident_points_select_the_value_closest_to_the_pointer() {

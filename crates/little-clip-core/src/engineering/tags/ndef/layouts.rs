@@ -134,7 +134,7 @@ fn classic_ndef_sectors(memory: &Memory) -> Option<(Vec<u16>, bool)> {
                     .copied()
             })
             .collect();
-        for (index, aid) in bytes.get(2..)?.chunks_exact(2).enumerate() {
+        for (index, aid) in bytes.get(2..)?.as_chunks::<2>().0.iter().enumerate() {
             match aid {
                 [Some(0x03), Some(0xe1)] => sectors.push(sector + index as u16),
                 [Some(_), Some(_)] => {}

@@ -242,7 +242,9 @@ impl ImagePreviewState {
                 self.palette_request_stamp = None;
                 self.palette_request_count = None;
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint(),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(40))
+            }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.palette_state.is_extracting = false;
                 self.palette_state.error = Some("Palette extraction worker disconnected".into());

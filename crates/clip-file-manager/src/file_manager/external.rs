@@ -1,7 +1,9 @@
 //! Explicit external launches validate off-thread; launched applications own their lifetime.
 use crate::file_source::FileSource;
+use little_clip_core::process::CommandRequest;
 use std::{
     path::PathBuf,
+    process::Stdio,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -32,10 +34,16 @@ impl Request {
         Ok(())
     }
     fn run(&self, program: &std::path::Path, cancel: &AtomicBool) -> Result<(), String> {
+        // xdg-open rejects "--"; an absolute path cannot be parsed as an option.
+        let target = std::path::absolute(&self.path).map_err(|error| error.to_string())?;
+        let request = CommandRequest::new(program).arg(target);
+        let mut command = request.build_command();
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         self.validate(cancel)?;
-        let status = std::process::Command::new(program)
-            .arg(&self.path)
-            .stdin(std::process::Stdio::null())
+        let status = command
             .status()
             .map_err(|error| format!("Cannot launch external application: {error}"))?;
         if status.success() {
@@ -107,6 +115,35 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_launcher_gets_one_absolute_argument_for_option_like_names() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let cwd = std::env::current_dir().unwrap();
+        let folder = tempfile::Builder::new()
+            .prefix("-- launch-")
+            .tempdir_in(&cwd)
+            .unwrap();
+        let path = folder.path().join("-- notes.txt");
+        std::fs::write(&path, "text").unwrap();
+        let mock = folder.path().join("open");
+        std::fs::write(
+            &mock,
+            br#"#!/bin/sh
+[ "$#" -eq 1 ] && [ "$1" = "${0%/*}/-- notes.txt" ]
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&mock, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let request = Request {
+            path: path.strip_prefix(cwd).unwrap().to_owned(),
+            search: None,
+            saved: None,
+        };
+        let mock = std::path::absolute(mock).unwrap();
+        assert!(request.run(&mock, &AtomicBool::new(false)).is_ok());
+    }
     #[test]
     fn saved_source_launch_accepts_owned_save_and_rejects_later_replacement() {
         let folder = tempfile::tempdir().unwrap();

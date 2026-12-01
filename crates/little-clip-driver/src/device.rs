@@ -174,28 +174,7 @@ impl TrofeoDriver {
             .read_bulk(EP_IN, &mut response, TIMEOUT_HANDSHAKE)?;
         debug!("Read {} handshake response bytes", read);
 
-        if read < 37
-            || response[0] != 3
-            || response[1] != 0xFF
-            || (response[8] != 1 && response[8] != 2)
-        {
-            return Err(DriverError::HandshakeFailed(format!(
-                "Validation mismatch (read={}, [0]={:#x}, [1]={:#x}, [8]={:#x})",
-                read, response[0], response[1], response[8]
-            )));
-        }
-
-        let chunk_cmd = response[8];
-        let (pm, sub) = if chunk_cmd == 2 {
-            let pm = 49 + response[20];
-            let sub = response[22];
-            (pm, sub)
-        } else {
-            let raw_pm = if response[20] <= 3 { 1 } else { response[20] };
-            let pm = 64 + raw_pm;
-            let raw_sub = response[22];
-            (pm, raw_sub + 1)
-        };
+        let (chunk_cmd, pm, sub) = parse_handshake_response(&response[..read])?;
 
         info!(
             "Trofeo handshake successful: variant={} (cmd={}), PM={}, SUB={}",
@@ -350,9 +329,64 @@ impl Drop for TrofeoDriver {
     }
 }
 
+fn parse_handshake_response(response: &[u8]) -> Result<(u8, u8, u8), DriverError> {
+    if response.len() < 37 {
+        return Err(DriverError::HandshakeFailed(format!(
+            "Short handshake response ({} bytes)",
+            response.len()
+        )));
+    }
+    if response[0] != 3 || response[1] != 0xff || !matches!(response[8], 1 | 2) {
+        return Err(DriverError::HandshakeFailed(format!(
+            "Validation mismatch ([0]={:#x}, [1]={:#x}, [8]={:#x})",
+            response[0], response[1], response[8],
+        )));
+    }
+
+    let chunk_cmd = response[8];
+    let (pm, sub) = if chunk_cmd == 2 {
+        let pm = 49u8
+            .checked_add(response[20])
+            .ok_or_else(|| DriverError::HandshakeFailed("Handshake PM byte overflow".into()))?;
+        let sub = response[22];
+        (pm, sub)
+    } else {
+        let raw_pm = if response[20] <= 3 { 1 } else { response[20] };
+        let pm = 64u8
+            .checked_add(raw_pm)
+            .ok_or_else(|| DriverError::HandshakeFailed("Handshake PM byte overflow".into()))?;
+        let sub = response[22]
+            .checked_add(1)
+            .ok_or_else(|| DriverError::HandshakeFailed("Handshake SUB byte overflow".into()))?;
+        (pm, sub)
+    };
+
+    Ok((chunk_cmd, pm, sub))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handshake_version_offsets_accept_boundaries_and_reject_overflow() {
+        let mut response = [0; 37];
+        response[..2].copy_from_slice(&[3, 0xff]);
+        for (variant, pm, sub, expected) in [
+            (1, 0, 0, Some((1, 65, 1))),
+            (1, 191, 254, Some((1, 255, 255))),
+            (1, 192, 0, None),
+            (1, 100, 255, None),
+            (2, 206, 255, Some((2, 255, 255))),
+            (2, 207, 0, None),
+        ] {
+            response[8] = variant;
+            response[20] = pm;
+            response[22] = sub;
+            assert_eq!(parse_handshake_response(&response).ok(), expected);
+        }
+        assert!(parse_handshake_response(&response[..22]).is_err());
+    }
 
     #[test]
     fn frame_ack_requires_complete_success_response() {

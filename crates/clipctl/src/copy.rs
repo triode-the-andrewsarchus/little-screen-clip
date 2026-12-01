@@ -1,10 +1,10 @@
 //! Explicit copy routing with identity-scoped cleanup before primary-selection fallback.
 
 use super::send_ipc_req;
-use little_clip_core::ipc::{ClipboardRouteStatus, IpcRequest, IpcResponse};
+use little_clip_core::ipc::{ClipboardRouteStatus, IpcRequest, IpcResponse, MAX_IPC_REQUEST_BYTES};
 use little_clip_core::{ClipboardSelection, ClipboardShortcutAction, HandSide};
 use std::time::Duration;
-use tokio::io::{BufReader, Lines};
+use tokio::io::BufReader;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use uuid::Uuid;
 
@@ -22,7 +22,7 @@ fn route_status(response: IpcResponse, id: Uuid) -> Result<ClipboardRouteStatus,
 
 async fn request_route(
     writer: &mut OwnedWriteHalf,
-    lines: &mut Lines<BufReader<OwnedReadHalf>>,
+    reader: &mut BufReader<OwnedReadHalf>,
     request: IpcRequest,
     id: Uuid,
 ) -> Result<ClipboardRouteStatus, Error> {
@@ -30,7 +30,7 @@ async fn request_route(
     // The route expires independently; never send another mutation on an uncertain stream.
     let response = tokio::time::timeout(
         Duration::from_secs(2),
-        send_ipc_req(writer, lines, &request),
+        send_ipc_req(writer, reader, &request),
     )
     .await??;
     route_status(response, id)
@@ -38,14 +38,14 @@ async fn request_route(
 
 pub(super) async fn copy_to_hand(
     writer: &mut OwnedWriteHalf,
-    lines: &mut Lines<BufReader<OwnedReadHalf>>,
+    reader: &mut BufReader<OwnedReadHalf>,
     hand: HandSide,
     restore: bool,
 ) -> Result<(), Error> {
     let id = Uuid::new_v4();
     let status = request_route(
         writer,
-        lines,
+        reader,
         IpcRequest::RouteNextClipboard {
             request_id: Some(id),
             hand,
@@ -64,7 +64,7 @@ pub(super) async fn copy_to_hand(
     })
     .await;
     let sent_shortcut = matches!(shortcut, Ok(Ok(())));
-    if finish_route(writer, lines, id, sent_shortcut).await? {
+    if finish_route(writer, reader, id, sent_shortcut).await? {
         println!("Copy accepted for routing to {hand:?}");
         return Ok(());
     }
@@ -73,7 +73,7 @@ pub(super) async fn copy_to_hand(
         little_clip_core::read_system_clipboard_bytes(
             ClipboardSelection::Primary,
             None,
-            1024 * 1024,
+            MAX_IPC_REQUEST_BYTES,
         )
     })
     .await?;
@@ -84,7 +84,7 @@ pub(super) async fn copy_to_hand(
         }
     };
     let text = String::from_utf8(bytes)?;
-    let response = send_ipc_req(writer, lines, &IpcRequest::PushText { text, hand }).await?;
+    let response = send_ipc_req(writer, reader, &IpcRequest::PushText { text, hand }).await?;
     match response {
         IpcResponse::Success { .. } => {
             println!("Captured primary selection to {hand:?}");
@@ -98,7 +98,7 @@ pub(super) async fn copy_to_hand(
 // Returns true when the watcher claimed the route, false when fallback is safe.
 async fn finish_route(
     writer: &mut OwnedWriteHalf,
-    lines: &mut Lines<BufReader<OwnedReadHalf>>,
+    reader: &mut BufReader<OwnedReadHalf>,
     id: Uuid,
     sent_shortcut: bool,
 ) -> Result<bool, Error> {
@@ -107,7 +107,7 @@ async fn finish_route(
         while tokio::time::Instant::now() < deadline {
             let status = request_route(
                 writer,
-                lines,
+                reader,
                 IpcRequest::GetClipboardRoute { request_id: id },
                 id,
             )
@@ -130,7 +130,7 @@ async fn finish_route(
     // Atomic compare-and-cancel decides which side won the capture/fallback race.
     match request_route(
         writer,
-        lines,
+        reader,
         IpcRequest::CancelClipboardRoute { request_id: id },
         id,
     )
@@ -197,7 +197,7 @@ mod tests {
             let id = Uuid::new_v4();
             let (client, server) = tokio::net::UnixStream::pair().unwrap();
             let (read, mut write) = client.into_split();
-            let mut lines = BufReader::new(read).lines();
+            let mut reader = BufReader::new(read);
             let peer = tokio::spawn(async move {
                 let (read, mut write) = server.into_split();
                 let mut lines = BufReader::new(read).lines();
@@ -217,7 +217,7 @@ mod tests {
                     .await
                     .unwrap();
             });
-            let result = finish_route(&mut write, &mut lines, id, false).await;
+            let result = finish_route(&mut write, &mut reader, id, false).await;
             match terminal {
                 ClipboardRouteStatus::Claimed => assert!(result.unwrap()),
                 ClipboardRouteStatus::Cancelled | ClipboardRouteStatus::Expired => {

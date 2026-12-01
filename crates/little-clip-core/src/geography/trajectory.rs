@@ -90,9 +90,32 @@ impl Trajectory {
         }
         check_cancel(cancel)?;
         let (mut file, source) = ReadCheck::default().open(path, None, cancel)?;
-        let mut bytes = read_header(&mut file)?;
+        Self::read_identified(path, &mut file, source, cancel)
+    }
+
+    /// Probes and reads a trajectory from an opened file using its original name.
+    pub fn read_open_file(
+        path: &Path,
+        file: &mut std::fs::File,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Self>, String> {
+        if !Self::is_candidate(path) {
+            return Ok(None);
+        }
+        check_cancel(cancel)?;
+        let source = crate::file_source::FileSource::capture_file(file)?;
+        Self::read_identified(path, file, source, cancel)
+    }
+
+    fn read_identified(
+        path: &Path,
+        file: &mut std::fs::File,
+        source: crate::file_source::FileSource,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Self>, String> {
+        let mut bytes = read_header(file)?;
         let Some(format) = Format::detect(&String::from_utf8_lossy(&bytes)) else {
-            source.check_file(&file)?;
+            source.check_file(file)?;
             return Ok(None);
         };
 
@@ -101,7 +124,7 @@ impl Trajectory {
             .take((MAX_BYTES + 1 - bytes.len()) as u64)
             .read_to_end(&mut bytes)
             .map_err(|error| error.to_string())?;
-        source.check_file(&file)?;
+        source.check_file(file)?;
         if bytes.len() > MAX_BYTES {
             return Err("Trajectory exceeds the 16 MiB opening limit".into());
         }

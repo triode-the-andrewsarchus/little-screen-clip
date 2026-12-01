@@ -33,6 +33,16 @@ pub mod text_preview;
 pub mod ui_ext;
 pub mod worker_cli;
 
+fn studio_python() -> std::path::PathBuf {
+    std::env::var_os("HOME")
+        .map(|home| {
+            std::path::PathBuf::from(home)
+                .join(".local/share/little-screen-clip/nobg-venv/bin/python")
+        })
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| "python3".into())
+}
+
 pub fn send_ipc_request(req: &IpcRequest) -> Result<IpcResponse, Box<dyn std::error::Error>> {
     send_ipc_request_with_timeout(req, None)
 }

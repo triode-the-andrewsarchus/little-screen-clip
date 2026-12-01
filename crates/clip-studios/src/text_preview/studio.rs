@@ -172,6 +172,9 @@ impl TextPreviewState {
                 if self.show_find {
                     if self.view_mode == TextViewMode::SubtitleTimeline {
                         self.show_subtitle_source();
+                    } else if self.view_mode == TextViewMode::RenderedMarkdown {
+                        self.view_mode = TextViewMode::Raw;
+                        self.cancel_diagram_previews();
                     }
                     self.render_search_toolbar(ui, palette);
                 }
@@ -329,6 +332,10 @@ impl TextPreviewState {
                 crate::ui_tabs::TabBar::new("markdown_views", self.view_mode, &tabs, palette)
                     .show(ui)
             {
+                if mode == TextViewMode::RenderedMarkdown {
+                    self.show_find = false;
+                    self.focus_find_input = false;
+                }
                 self.view_mode = mode;
             }
         }

@@ -3,7 +3,7 @@ mod scale;
 mod scrub;
 
 use super::{map_camera, solar};
-use chrono::{DateTime, Months, Utc};
+use chrono::{DateTime, Months, TimeDelta, Utc};
 use egui::{Align2, Color32, FontId, Mesh, Painter, Rect, Sense, Stroke, pos2, vec2};
 use little_clip_core::geography::Document;
 pub(super) use scrub::Preview;
@@ -15,6 +15,22 @@ const DEFAULT_SCALE: f64 = 200.0;
 const MAX_SCALE: f64 = scale::EARTH_YEAR;
 const FILE_RANGE: Color32 = Color32::from_rgb(108, 222, 183);
 const PLAYHEAD: Color32 = Color32::from_rgb(255, 225, 166);
+
+pub(super) fn interpolate_instant(
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    fraction: f64,
+) -> DateTime<Utc> {
+    if fraction >= 1.0 {
+        return to;
+    }
+    let delta = to - from;
+    if let Some(nanos) = delta.num_nanoseconds() {
+        from + TimeDelta::nanoseconds((nanos as f64 * fraction).round() as i64)
+    } else {
+        from + TimeDelta::milliseconds((delta.num_milliseconds() as f64 * fraction).round() as i64)
+    }
+}
 
 pub(super) struct Timeline {
     fixed: Option<DateTime<Utc>>,
@@ -248,121 +264,6 @@ impl Timeline {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use egui::{Context, Event, Modifiers, PointerButton, RawInput};
-
-    #[test]
-    fn trajectory_timeline_scrubs_subsecond_samples_outside_live_clock_bounds() {
-        let start = "1456-06-09T00:00:00Z".parse().unwrap();
-        let end = start + chrono::TimeDelta::milliseconds(600);
-        let mut timeline = Timeline::for_trajectory([start, end]);
-        let now = "2026-11-21T17:00:00Z".parse().unwrap();
-        let ctx = Context::default();
-        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(720.0, 80.0));
-        let middle = rect.center();
-        let event = Event::PointerButton {
-            pos: middle,
-            button: PointerButton::Primary,
-            pressed: true,
-            modifiers: Modifiers::NONE,
-        };
-        for (time, events) in [
-            (0.0, vec![]),
-            (0.1, vec![Event::PointerMoved(middle), event]),
-            (0.2, vec![Event::PointerMoved(middle - vec2(100.0, 0.0))]),
-        ] {
-            let mut output = ctx.run_ui(
-                RawInput {
-                    screen_rect: Some(rect),
-                    time: Some(time),
-                    events,
-                    ..RawInput::default()
-                },
-                |ui| timeline.show(ui, rect.shrink(7.0), solar::EARTH, now, None),
-            );
-            output.textures_delta.clear();
-        }
-        let time = timeline.time().unwrap();
-        assert!(time > start && time < end, "{time}");
-        assert_eq!((time - start).num_milliseconds(), 200);
-    }
-
-    #[test]
-    fn dragging_and_double_clicking_share_the_file_or_live_clock() {
-        for document in [
-            Document::geojson(br#"{"type":"Point","coordinates":[0,0]}"#).unwrap(),
-            Document::gpx(
-                br#"<gpx xmlns="http://www.topografix.com/GPX/1/1">
-                <trk><trkseg>
-                  <trkpt lat="1" lon="1"><time>2024-04-08T13:17:00-05:00</time></trkpt>
-                  <trkpt lat="1" lon="2"><time>2023-10-14T18:00:00Z</time></trkpt>
-                </trkseg></trk>
-              </gpx>"#,
-            )
-            .unwrap(),
-        ] {
-            let mut timeline = Timeline::new(&document);
-            let now = "2026-11-21T17:00:00Z".parse().unwrap();
-            let original = timeline.time();
-            if !document.features[0].paths[0][0].point.time.is_empty() {
-                assert_eq!(original.unwrap().to_rfc3339(), "2023-10-14T18:00:00+00:00");
-            }
-            let ctx = Context::default();
-            let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(720.0, 80.0));
-            let track = screen.shrink(7.0);
-            let middle = track.center();
-            let moved = middle - vec2(90.0, 0.0);
-            let button = |pos, pressed| Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            };
-            let frame = |timeline: &mut Timeline, time, events| {
-                let mut output = ctx.run_ui(
-                    RawInput {
-                        screen_rect: Some(screen),
-                        time: Some(time),
-                        events,
-                        ..RawInput::default()
-                    },
-                    |ui| timeline.show(ui, track, solar::EARTH, now, None),
-                );
-                output.textures_delta.clear();
-            };
-            frame(&mut timeline, 0.0, vec![Event::PointerMoved(middle)]);
-            frame(&mut timeline, 0.1, vec![button(middle, true)]);
-            frame(&mut timeline, 0.2, vec![Event::PointerMoved(moved)]);
-            frame(&mut timeline, 0.3, vec![button(moved, false)]);
-            assert!(timeline.time().unwrap() > original.unwrap_or(now));
-            for (time, pressed) in [(1.0, true), (1.05, false), (1.12, true), (1.17, false)] {
-                frame(&mut timeline, time, vec![button(moved, pressed)]);
-            }
-            assert_eq!(timeline.time(), original);
-
-            timeline.seconds_per_point = MAX_SCALE;
-            let left = pos2(track.left() + 3.0, middle.y);
-            let right = pos2(track.right() - 3.0, middle.y);
-            frame(&mut timeline, 2.0, vec![Event::PointerMoved(right)]);
-            frame(&mut timeline, 2.1, vec![button(right, true)]);
-            frame(&mut timeline, 2.2, vec![Event::PointerMoved(left)]);
-            frame(&mut timeline, 2.3, vec![button(left, false)]);
-            assert_eq!(timeline.time(), Some(now + Months::new(6_000)));
-
-            frame(&mut timeline, 2.8, vec![button(left, true)]);
-            frame(&mut timeline, 3.0, vec![Event::PointerMoved(right)]);
-            frame(&mut timeline, 3.1, vec![button(right, false)]);
-            frame(&mut timeline, 3.2, vec![Event::PointerMoved(left)]);
-            frame(&mut timeline, 3.3, vec![button(left, true)]);
-            frame(&mut timeline, 3.5, vec![Event::PointerMoved(right)]);
-            frame(&mut timeline, 3.6, vec![button(right, false)]);
-            assert_eq!(timeline.time(), Some(now - Months::new(6_000)));
-        }
-    }
-}
-
 struct Track {
     rect: Rect,
     center: f64,
@@ -477,5 +378,120 @@ impl Track {
             0.0,
             FILE_RANGE,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, Event, Modifiers, PointerButton, RawInput};
+
+    #[test]
+    fn trajectory_timeline_scrubs_subsecond_samples_outside_live_clock_bounds() {
+        let start = "1456-06-09T00:00:00Z".parse().unwrap();
+        let end = start + chrono::TimeDelta::milliseconds(600);
+        let mut timeline = Timeline::for_trajectory([start, end]);
+        let now = "2026-11-21T17:00:00Z".parse().unwrap();
+        let ctx = Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(720.0, 80.0));
+        let middle = rect.center();
+        let event = Event::PointerButton {
+            pos: middle,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        };
+        for (time, events) in [
+            (0.0, vec![]),
+            (0.1, vec![Event::PointerMoved(middle), event]),
+            (0.2, vec![Event::PointerMoved(middle - vec2(100.0, 0.0))]),
+        ] {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(rect),
+                    time: Some(time),
+                    events,
+                    ..RawInput::default()
+                },
+                |ui| timeline.show(ui, rect.shrink(7.0), solar::EARTH, now, None),
+            );
+            output.textures_delta.clear();
+        }
+        let time = timeline.time().unwrap();
+        assert!(time > start && time < end, "{time}");
+        assert_eq!((time - start).num_milliseconds(), 200);
+    }
+
+    #[test]
+    fn dragging_and_double_clicking_share_the_file_or_live_clock() {
+        for document in [
+            Document::geojson(br#"{"type":"Point","coordinates":[0,0]}"#).unwrap(),
+            Document::gpx(
+                br#"<gpx xmlns="http://www.topografix.com/GPX/1/1">
+                <trk><trkseg>
+                  <trkpt lat="1" lon="1"><time>2024-04-08T13:17:00-05:00</time></trkpt>
+                  <trkpt lat="1" lon="2"><time>2023-10-14T18:00:00Z</time></trkpt>
+                </trkseg></trk>
+              </gpx>"#,
+            )
+            .unwrap(),
+        ] {
+            let mut timeline = Timeline::new(&document);
+            let now = "2026-11-21T17:00:00Z".parse().unwrap();
+            let original = timeline.time();
+            if !document.features[0].paths[0][0].point.time.is_empty() {
+                assert_eq!(original.unwrap().to_rfc3339(), "2023-10-14T18:00:00+00:00");
+            }
+            let ctx = Context::default();
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(720.0, 80.0));
+            let track = screen.shrink(7.0);
+            let middle = track.center();
+            let moved = middle - vec2(90.0, 0.0);
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let frame = |timeline: &mut Timeline, time, events| {
+                let mut output = ctx.run_ui(
+                    RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(time),
+                        events,
+                        ..RawInput::default()
+                    },
+                    |ui| timeline.show(ui, track, solar::EARTH, now, None),
+                );
+                output.textures_delta.clear();
+            };
+            frame(&mut timeline, 0.0, vec![Event::PointerMoved(middle)]);
+            frame(&mut timeline, 0.1, vec![button(middle, true)]);
+            frame(&mut timeline, 0.2, vec![Event::PointerMoved(moved)]);
+            frame(&mut timeline, 0.3, vec![button(moved, false)]);
+            assert!(timeline.time().unwrap() > original.unwrap_or(now));
+            for (time, pressed) in [(1.0, true), (1.05, false), (1.12, true), (1.17, false)] {
+                frame(&mut timeline, time, vec![button(moved, pressed)]);
+            }
+            assert_eq!(timeline.time(), original);
+
+            timeline.seconds_per_point = MAX_SCALE;
+            let left = pos2(track.left() + 3.0, middle.y);
+            let right = pos2(track.right() - 3.0, middle.y);
+            frame(&mut timeline, 2.0, vec![Event::PointerMoved(right)]);
+            frame(&mut timeline, 2.1, vec![button(right, true)]);
+            frame(&mut timeline, 2.2, vec![Event::PointerMoved(left)]);
+            frame(&mut timeline, 2.3, vec![button(left, false)]);
+            assert_eq!(timeline.time(), Some(now + Months::new(6_000)));
+
+            frame(&mut timeline, 2.8, vec![button(left, true)]);
+            frame(&mut timeline, 3.0, vec![Event::PointerMoved(right)]);
+            frame(&mut timeline, 3.1, vec![button(right, false)]);
+            frame(&mut timeline, 3.2, vec![Event::PointerMoved(left)]);
+            frame(&mut timeline, 3.3, vec![button(left, true)]);
+            frame(&mut timeline, 3.5, vec![Event::PointerMoved(right)]);
+            frame(&mut timeline, 3.6, vec![button(right, false)]);
+            assert_eq!(timeline.time(), Some(now - Months::new(6_000)));
+        }
     }
 }

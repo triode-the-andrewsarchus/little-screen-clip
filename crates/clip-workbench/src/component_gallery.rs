@@ -270,7 +270,7 @@ fn gallery_audio_source() -> std::io::Result<(Arc<FullAudioAnalysis>, PathBuf, t
     let path = file.path().to_owned();
     let file_guard = file.into_temp_path();
 
-    let peaks = samples
+    let peaks: Arc<[_]> = samples
         .chunks(64)
         .map(|chunk| PeakBlock {
             min: chunk.iter().copied().fold(f32::INFINITY, f32::min),
@@ -278,7 +278,7 @@ fn gallery_audio_source() -> std::io::Result<(Arc<FullAudioAnalysis>, PathBuf, t
             rgb: [72, 164, 202],
         })
         .collect();
-    let overview = samples
+    let overview: Arc<[_]> = samples
         .chunks(344)
         .map(|chunk| {
             chunk
@@ -298,23 +298,23 @@ fn gallery_audio_source() -> std::io::Result<(Arc<FullAudioAnalysis>, PathBuf, t
         overview_peaks2: None,
         peaks_lvl0_ch1: peaks,
         peaks_lvl0_ch2: None,
-        peaks_lvl1_ch1: Vec::new(),
+        peaks_lvl1_ch1: Default::default(),
         peaks_lvl1_ch2: None,
-        peaks_lvl2_ch1: Vec::new(),
+        peaks_lvl2_ch1: Default::default(),
         peaks_lvl2_ch2: None,
         spectrogram_width: 0,
         spectrogram_height: 0,
-        spectrogram_rgba: Vec::new(),
+        spectrogram_rgba: Default::default(),
         note_strip_width: 0,
         note_strip_height: 0,
-        note_strip_rgba: Vec::new(),
-        note_strip_info: Vec::new(),
-        spectral_colors: Vec::new(),
-        transients: Vec::new(),
+        note_strip_rgba: Default::default(),
+        note_strip_info: Default::default(),
+        spectral_colors: Default::default(),
+        transients: Default::default(),
         is_transients_ready: false,
         is_spectrogram_ready: false,
-        ultrasonic_roi: Vec::new(),
-        ultrasonic_peak_times: Vec::new(),
+        ultrasonic_roi: Default::default(),
+        ultrasonic_peak_times: Default::default(),
         is_truncated: false,
         truncation_warning: None,
     });

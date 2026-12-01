@@ -1,7 +1,6 @@
 use super::*;
-use crate::image_preview::{ImageToolProcessControl, ocr_command, run_image_tool_status_command};
+use crate::image_preview::ImageToolProcessControl;
 use little_clip_core::pdf::PdfPageLayout;
-use std::process::Stdio;
 
 struct ToolJob<T> {
     ticket: JobTicket,
@@ -71,14 +70,11 @@ fn run_pdf_tool(
     extra_input: Option<&Path>,
     control: &ImageToolProcessControl,
 ) -> Result<(), String> {
-    use std::io::Read;
     if !source.is_file() {
         return Err("PDF source is unavailable".into());
     }
-    let (python, script) = ocr_command();
-    let script = Path::new(&script).with_file_name("pdf_document.py");
-    let log = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
-    let mut request = little_clip_core::process::CommandRequest::new(python)
+    let script = little_clip_core::process::resolve_bundled_script("pdf_document.py");
+    let mut request = little_clip_core::process::CommandRequest::new(crate::studio_python())
         .arg(script)
         .arg(operation)
         .arg_content_file(source)
@@ -91,22 +87,17 @@ fn run_pdf_tool(
             .arg_content_file(input)
             .map_err(|error| error.to_string())?;
     }
-    let mut command = request.args(arguments).build_command();
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::from(
-            log.reopen().map_err(|error| error.to_string())?,
-        ));
-    let status = run_image_tool_status_command(command, control)?;
-    if !status.success() {
-        let mut diagnostic = String::new();
-        log.reopen()
-            .map_err(|error| error.to_string())?
-            .take(16 * 1024)
-            .read_to_string(&mut diagnostic)
-            .map_err(|error| error.to_string())?;
-        return Err(format!("PDF {operation} failed: {diagnostic}"));
+    let result = request
+        .args(arguments)
+        .own_process_group()
+        .die_with_parent()
+        .timeout(Duration::from_secs(30 * 60))
+        .discard_stdout()
+        .max_stderr_bytes(16 * 1024)
+        .run_cancellable(&control.cancel)
+        .map_err(|error| error.to_string())?;
+    if !result.status.success() {
+        return Err(format!("PDF {operation} failed: {}", result.stderr_lossy()));
     }
     if control.cancel.load(Ordering::SeqCst) {
         return Err("PDF operation canceled".into());

@@ -1,6 +1,52 @@
 //! Opt-in native renderer checks, isolated from the desktop/compositor.
 use super::*;
 use std::ffi::{CString, c_char, c_void};
+
+#[test]
+fn current_raster_tiles_are_never_eviction_candidates() {
+    let mut renderer = Renderer {
+        frame: 4,
+        ..Default::default()
+    };
+    let texture = glow::NativeTexture(std::num::NonZeroU32::new(1).unwrap());
+    let active = (
+        1,
+        TileId {
+            level: 0,
+            x: 0,
+            y: 0,
+        },
+    );
+    let stale = (
+        1,
+        TileId {
+            level: 0,
+            x: 1,
+            y: 0,
+        },
+    );
+    renderer.tiles.insert(
+        active,
+        TextureTile {
+            textures: [texture; 3],
+            bytes: GPU_BUDGET,
+            used: 4,
+        },
+    );
+    renderer.tiles.insert(
+        stale,
+        TextureTile {
+            textures: [texture; 3],
+            bytes: 1,
+            used: 3,
+        },
+    );
+    assert_eq!(renderer.active_raster_budget(), 0);
+    assert_eq!(renderer.eviction_candidate(), Some(stale));
+    renderer.tiles.remove(&stale);
+    assert_eq!(renderer.eviction_candidate(), None);
+}
+
 #[test]
 fn a_long_line_does_not_expand_the_draw_for_short_road_segments() {
     let short = [0.0, 0.0, 0.001, 0.0, 1.0, 0.0];
@@ -125,6 +171,167 @@ impl Drop for Headless {
             eglDestroyContext(self.display, self.context);
             eglDestroySurface(self.display, self.surface);
             eglTerminate(self.display);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires surfaceless EGL OpenGL 3.3"]
+fn oversized_terrain_atlas_finishes_uploading_and_admits_vector_drawing() {
+    let context = Headless::new();
+    let gl = context.gl();
+    let tiles = (0..97).map(|y| {
+        Arc::new(SourceTile {
+            id: TileId { level: 7, x: 0, y },
+            color: Vec::new(),
+            elevation: [50.0, 1.0].repeat(PADDED_EDGE * PADDED_EDGE),
+            water: Vec::new(),
+            elevation_range: Some([50.0; 2]),
+        })
+    });
+    let mut surface = Surface::new(tiles, 10.0);
+    surface.patches = (0..700)
+        .map(|i| {
+            let id = TileId {
+                level: 7,
+                x: i % 16,
+                y: i / 16,
+            };
+            (
+                id,
+                terrain::Patch {
+                    source: TileId { x: 0, ..id },
+                    region: id,
+                },
+            )
+        })
+        .collect();
+
+    // SAFETY: Headless makes this private context current on this thread.
+    // All resources and uploads belong to that context. No unpack buffer or
+    // non-default pixel skips/strides are configured.
+    unsafe {
+        let resources = Resources::new(&gl).unwrap();
+        let program = resources.terrain_vector_program;
+        let mut renderer = Renderer {
+            resources: Some(resources),
+            ..Default::default()
+        };
+        gl.use_program(Some(program));
+        let settled = (0..13).any(|_| !renderer.heights.bind(&gl, program, 1, &surface).unwrap());
+        assert!(
+            settled,
+            "The atlas must stop reporting uploads after its admitted pages are ready"
+        );
+        assert!(!renderer.heights.bind(&gl, program, 1, &surface).unwrap());
+        gl.use_program(None);
+        renderer.destroy(&gl);
+        assert_eq!(gl.get_error(), glow::NO_ERROR);
+    }
+}
+
+#[test]
+#[ignore = "requires surfaceless EGL OpenGL 3.3"]
+fn map_callback_cleans_gl_state_on_success_and_error() {
+    let context = Headless::new();
+    let gl = context.gl();
+    // SAFETY: Headless owns and makes this private context current on this
+    // thread. Resources, draws and cleanup use it until teardown below.
+    unsafe {
+        let resources = Resources::new(&gl).unwrap();
+        for outcome in [Ok(()), Err("draw error")] {
+            let finished = with_map_gl_cleanup(&gl, || {
+                gl.enable(glow::DEPTH_TEST);
+                gl.depth_mask(false);
+                gl.active_texture(glow::TEXTURE7);
+                gl.bind_vertex_array(Some(resources.vao));
+                gl.use_program(Some(resources.program));
+                outcome
+            });
+            assert_eq!(finished, outcome);
+            assert!(!gl.is_enabled(glow::DEPTH_TEST));
+            assert!(gl.get_parameter_bool(glow::DEPTH_WRITEMASK));
+            assert_eq!(
+                gl.get_parameter_i32(glow::ACTIVE_TEXTURE),
+                glow::TEXTURE0 as i32
+            );
+            assert_eq!(gl.get_parameter_i32(glow::VERTEX_ARRAY_BINDING), 0);
+            assert_eq!(gl.get_parameter_i32(glow::CURRENT_PROGRAM), 0);
+        }
+        Renderer {
+            resources: Some(resources),
+            ..Default::default()
+        }
+        .destroy(&gl);
+    }
+}
+
+#[test]
+#[ignore = "requires surfaceless EGL OpenGL 3.3"]
+fn sky_texture_upload_checks_gl_errors_and_restores_bindings() {
+    let context = Headless::new();
+    let gl = context.gl();
+    let source = super::super::sky::Texture {
+        size: [1, 1],
+        pixels: Arc::from([255, 0, 0]),
+    };
+    // SAFETY: this private context is current, unpacking uses client memory
+    // with default row and skip parameters, and the RGB slice fits the image.
+    unsafe {
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 8);
+        for inject_error in [false, true] {
+            if inject_error {
+                gl.enable(u32::MAX);
+            }
+            let result = sky::upload(&gl, &source);
+            assert_eq!(gl.get_parameter_i32(glow::UNPACK_ALIGNMENT), 8);
+            assert_eq!(
+                gl.get_parameter_i32(glow::ACTIVE_TEXTURE),
+                glow::TEXTURE0 as i32
+            );
+            gl.active_texture(glow::TEXTURE3);
+            assert_eq!(gl.get_parameter_i32(glow::TEXTURE_BINDING_2D), 0);
+            gl.active_texture(glow::TEXTURE0);
+            assert_eq!(gl.get_error(), glow::NO_ERROR);
+            if inject_error {
+                assert!(result.unwrap_err().contains("Sky texture upload failed"));
+            } else {
+                gl.delete_texture(result.unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires surfaceless EGL OpenGL 3.3"]
+fn vector_upload_checks_gl_errors_and_restores_bindings() {
+    let context = Headless::new();
+    let gl = context.gl();
+    let source = Batch {
+        tile: TileId {
+            level: 0,
+            x: 0,
+            y: 0,
+        },
+        layer: Layer::RoadMajor,
+        data: vec![0.0, 0.0, 0.001, 0.0, 1.0, 0.0],
+    };
+    // SAFETY: Headless keeps this private context current for the uploads,
+    // binding queries and object deletion.
+    unsafe {
+        for inject_error in [false, true] {
+            if inject_error {
+                gl.enable(u32::MAX);
+            }
+            let result = VectorBatch::upload(&gl, &source, 1);
+            assert_eq!(gl.get_parameter_i32(glow::VERTEX_ARRAY_BINDING), 0);
+            assert_eq!(gl.get_parameter_i32(glow::ARRAY_BUFFER_BINDING), 0);
+            assert_eq!(gl.get_error(), glow::NO_ERROR);
+            if inject_error {
+                assert!(matches!(result, Err(error) if error.contains("Map vector upload failed")));
+            } else {
+                result.unwrap().destroy(&gl);
+            }
         }
     }
 }

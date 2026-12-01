@@ -19,12 +19,12 @@ fn prepared_analysis() -> Arc<FullAudioAnalysis> {
         duration_ms: samples.len() as u64 * 1000 / 44_100,
         ch1_samples: samples.into(),
         ch2_samples: Some(second.into()),
-        peaks_lvl0_ch1: a,
-        peaks_lvl1_ch1: b,
-        peaks_lvl2_ch1: c,
-        peaks_lvl0_ch2: Some(d),
-        peaks_lvl1_ch2: Some(e),
-        peaks_lvl2_ch2: Some(f),
+        peaks_lvl0_ch1: a.into(),
+        peaks_lvl1_ch1: b.into(),
+        peaks_lvl2_ch1: c.into(),
+        peaks_lvl0_ch2: Some(d.into()),
+        peaks_lvl1_ch2: Some(e.into()),
+        peaks_lvl2_ch2: Some(f.into()),
         is_spectrogram_ready: true,
         is_transients_ready: true,
         ..Default::default()
@@ -76,9 +76,9 @@ fn measure_prepared_audio_frames() {
     rolling.sample_rate = analysis.sample_rate;
     rolling.channels = 1;
     rolling.mono_samples = analysis.ch1_samples.to_vec();
-    rolling.peaks_lvl0 = analysis.peaks_lvl0_ch1.clone();
-    rolling.peaks_lvl1 = analysis.peaks_lvl1_ch1.clone();
-    rolling.peaks_lvl2 = analysis.peaks_lvl2_ch1.clone();
+    rolling.peaks_lvl0 = analysis.peaks_lvl0_ch1.to_vec();
+    rolling.peaks_lvl1 = analysis.peaks_lvl1_ch1.to_vec();
+    rolling.peaks_lvl2 = analysis.peaks_lvl2_ch1.to_vec();
     rolling.is_loaded = true;
     let palette = AppPalette::default();
     for width in [900.0, 1800.0] {

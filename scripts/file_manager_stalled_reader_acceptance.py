@@ -4,11 +4,10 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
 import time
 import ui_acceptance_capture as private
 
-from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance, wait_for
+from file_manager_acceptance import compile_preload, application_arguments, media_fixture_directory, run_application_acceptance, wait_for
 from file_manager_frontmatter_acceptance import environment
 from file_manager_quality_acceptance import search_timings
 from file_manager_reuse_acceptance import inventory
@@ -147,7 +146,7 @@ def main():
         text = r'{\rtf1\ansi Slow ordinary content for the owned reader fixture.}' if suffix == '.rtf' else f'{name} ordinary content for the owned reader fixture.\n'
         (root / name / f'{name}{suffix}').write_text(text)
     library = output / 'reader-stall.so'
-    subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-Wall', '-Wextra', '-Werror', str(repo / 'scripts/fixtures/search_reader_stall.c'), '-ldl', '-o', str(library)], check=True)
+    compile_preload(repo / 'scripts/fixtures/search_reader_stall.c', library)
     def prepare(env, children):
         state['children'] = children
         if args.restart:

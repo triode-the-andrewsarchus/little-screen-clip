@@ -252,7 +252,7 @@ impl Viewer {
             Some(ConversationAction::WholeCapture) => self.read_conversations(ui.ctx(), false),
             Some(ConversationAction::SelectedRange) => self.read_conversations(ui.ctx(), true),
             Some(ConversationAction::Inspect(selection)) => {
-                self.use_conversation(ui.ctx(), Some(selection));
+                self.use_conversation(ui.ctx(), Some(*selection));
             }
             None if self.conversation_panel.empty() => self.read_conversations(ui.ctx(), false),
             None => {}

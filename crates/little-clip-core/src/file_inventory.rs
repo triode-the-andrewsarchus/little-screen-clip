@@ -285,7 +285,8 @@ fn collect_directory(
     {
         return Err("Directory was replaced while reading".into());
     }
-    let system = !crate::kernel_interface::classify(&path).is_ok_and(|kind| !kind.protected());
+    let system = !crate::kernel_interface::classify(held.unwrap_or(&path))
+        .is_ok_and(|kind| !kind.protected());
     Ok(Directory {
         system,
         signature: hasher.finish(),
@@ -384,18 +385,21 @@ pub fn read_entry(child: std::fs::DirEntry, inspect_content_hints: bool) -> Entr
 
 /// Formats the existing inventory byte-size label in binary units.
 pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-    let mut value = bytes as f64;
+    format_binary_size(bytes, &[("KiB", 1), ("MiB", 1), ("GiB", 1), ("TiB", 1)])
+}
+
+pub(crate) fn format_binary_size(bytes: u64, units: &[(&str, usize)]) -> String {
+    if bytes < 1024 || units.is_empty() {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.0;
     let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
+    while value >= 1024.0 && unit < units.len() - 1 {
         value /= 1024.0;
         unit += 1;
     }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
+    let (label, precision) = units[unit];
+    format!("{value:.precision$} {label}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -457,6 +461,22 @@ pub(crate) fn current_revision(path: &Path) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_directory_classification_uses_its_original_mount() {
+        let scratch = tempfile::tempdir().unwrap();
+        let original = scratch.path().join("content");
+        std::fs::create_dir(&original).unwrap();
+        std::fs::write(original.join("original.txt"), "fixture").unwrap();
+        let pinned = std::fs::File::open(&original).unwrap();
+        std::fs::rename(&original, scratch.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink("/proc", &original).unwrap();
+        let observed =
+            read_pinned_directory(&original, &pinned, &AtomicBool::new(false), 10).unwrap();
+        assert!(!observed.system);
+        assert_eq!(observed.entries.len(), 1);
+        assert_eq!(observed.entries[0].path, original.join("original.txt"));
+    }
 
     #[test]
     fn changing_sigmf_dataset_changes_listing_pair_but_not_metadata_revision() {

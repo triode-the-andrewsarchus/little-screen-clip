@@ -253,13 +253,13 @@ enum SpreadsheetLoadSource {
 }
 
 enum ViewerSession {
-    Diff(DiffViewerState),
+    Diff(Box<DiffViewerState>),
     BinaryDiff(BinaryDiffViewState),
     Audio(Box<AudioPreviewState>),
     Image(Box<ImagePreviewState>),
     ImageLoading(ImageLoadJob),
     Spreadsheet(SpreadsheetViewerState),
-    Pdf(PdfEditorState),
+    Pdf(Box<PdfEditorState>),
     Midi(MidiViewerState),
     Model3d(Model3dViewerState),
     Splat(Box<splat_view::SplatViewerState>),
@@ -317,7 +317,7 @@ fn gallery_request_to_viewer_session(
             ))
         }
         component_gallery::GalleryOpenRequest::Pdf(path, raster) => {
-            ViewerSession::Pdf(PdfEditorState::from_shared_page_raster(path, raster))
+            ViewerSession::Pdf(PdfEditorState::from_shared_page_raster(path, raster).into())
         }
     }
 }
@@ -325,28 +325,7 @@ fn gallery_request_to_viewer_session(
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ImageSessionKey {
     ClipboardItem(uuid::Uuid),
-    File {
-        path: PathBuf,
-        len: u64,
-        modified_ns: u128,
-    },
-}
-
-impl ImageSessionKey {
-    fn file(path: &std::path::Path) -> Option<Self> {
-        let metadata = std::fs::metadata(path).ok()?;
-        let modified_ns = metadata
-            .modified()
-            .ok()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_nanos();
-        Some(Self::File {
-            path: path.to_path_buf(),
-            len: metadata.len(),
-            modified_ns,
-        })
-    }
+    File { path: PathBuf, revision: Vec<u8> },
 }
 
 fn show_viewer_panel(root: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
@@ -355,10 +334,11 @@ fn show_viewer_panel(root: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) 
         .show(root, contents);
 }
 
-pub(crate) fn is_office_document_clip_item(item: &ClipItem) -> bool {
-    bounded_item_file_path(item)
-        .as_deref()
-        .is_some_and(little_clip_core::document::is_office_document)
+pub(crate) fn is_office_document_clip_item(
+    item: &ClipItem,
+    path: Option<&std::path::Path>,
+) -> bool {
+    path.is_some_and(little_clip_core::document::is_office_document)
         || matches!(
             &item.payload,
             little_clip_core::ClipPayload::Image { mime, .. }
@@ -366,17 +346,8 @@ pub(crate) fn is_office_document_clip_item(item: &ClipItem) -> bool {
         )
 }
 
-fn is_image_preview_action_item(item: &ClipItem) -> bool {
-    !is_large_text_payload(item)
-        && item.is_image()
-        && !is_pdf_clip_item(item)
-        && !is_office_document_clip_item(item)
-}
-
-fn is_pdf_clip_item(item: &ClipItem) -> bool {
-    bounded_item_file_path(item)
-        .as_deref()
-        .is_some_and(little_clip_core::pdf::is_pdf_path)
+fn is_pdf_clip_item(item: &ClipItem, path: Option<&std::path::Path>) -> bool {
+    path.is_some_and(little_clip_core::pdf::is_pdf_path)
         || matches!(
             &item.payload,
             little_clip_core::ClipPayload::Image { mime, .. }
@@ -430,7 +401,7 @@ enum ImageLoadSource {
 }
 
 impl ImageLoadSource {
-    fn from_item(item: &ClipItem) -> Result<Self, String> {
+    fn from_item(item: &ClipItem, image_path: Option<PathBuf>) -> Result<Self, String> {
         if let ClipPayload::Image {
             bytes, mime, path, ..
         } = &item.payload
@@ -461,34 +432,24 @@ impl ImageLoadSource {
                 });
             }
         }
-        item.image_path()
+        image_path
             .map(Self::File)
             .ok_or_else(|| "Item payload does not contain a recognizable image".to_string())
     }
 
-    fn decode(self) -> Result<ImageLoadResult, String> {
+    fn decode(
+        self,
+        item_key: Option<ImageSessionKey>,
+        reusable: &[ImageSessionKey],
+    ) -> Result<ImageLoadResult, String> {
         match self {
             Self::File(path) => {
                 let title = image_title_for_path(&path);
-                let data = DecodedImageData::from_path(&path)?;
-                Ok(ImageLoadResult {
-                    data,
-                    path: Some(path),
-                    title,
-                })
+                let mime = little_clip_core::item::guess_image_mime(&path);
+                decode_image_file(path, mime, title, item_key, reusable)
             }
             Self::ItemFile { path, mime, title } => {
-                let bytes = little_clip_core::kernel_interface::read_content_bounded(
-                    &path,
-                    128 * 1024 * 1024,
-                )
-                .map_err(|error| format!("Failed to read file {}: {error}", path.display()))?;
-                let data = DecodedImageData::from_bytes(bytes, mime, Some(path.clone()))?;
-                Ok(ImageLoadResult {
-                    data,
-                    path: Some(path),
-                    title,
-                })
+                decode_image_file(path, mime, title, item_key, reusable)
             }
             Self::Bytes {
                 bytes,
@@ -497,16 +458,77 @@ impl ImageLoadSource {
                 title,
             } => {
                 let data = DecodedImageData::from_bytes(bytes, mime, path.clone())?;
-                Ok(ImageLoadResult { data, path, title })
+                Ok(ImageLoadResult::Decoded {
+                    data: Box::new(data),
+                    path,
+                    title,
+                    key: item_key,
+                })
             }
         }
     }
 }
 
-struct ImageLoadResult {
-    data: DecodedImageData,
-    path: Option<PathBuf>,
+fn decode_image_file(
+    path: PathBuf,
+    mime: String,
     title: String,
+    item_key: Option<ImageSessionKey>,
+    reusable: &[ImageSessionKey],
+) -> Result<ImageLoadResult, String> {
+    use little_clip_core::{file_source::FileSource, kernel_interface, raw_image};
+    use std::io::Read;
+
+    let input = kernel_interface::open_content(&path, true)
+        .map_err(|error| format!("Failed to read file {}: {error}", path.display()))?;
+    let observed = FileSource::capture_file(&input)?;
+    let key = item_key.unwrap_or_else(|| ImageSessionKey::File {
+        path: path.clone(),
+        revision: observed.revision_key(),
+    });
+    let validate_name = || {
+        if FileSource::capture(&path)? != observed {
+            Err("Image source changed during loading".to_owned())
+        } else {
+            Ok(())
+        }
+    };
+    if reusable.contains(&key) {
+        validate_name()?;
+        return Ok(ImageLoadResult::Reuse(key));
+    }
+
+    let mut limit = 128 * 1024 * 1024;
+    if raw_image::is_raw_image_path(&path) {
+        limit = limit.min(raw_image::DEVELOP_MAX_BYTES);
+    }
+    let mut bytes = Vec::new();
+    (&input)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Failed to read file {}: {error}", path.display()))?;
+    if bytes.len() > limit {
+        return Err(format!("Image source exceeds the {limit}-byte read limit"));
+    }
+    let data = DecodedImageData::from_bytes(bytes, mime, Some(path.clone()))?;
+    observed.check_file(&input)?;
+    validate_name()?;
+    Ok(ImageLoadResult::Decoded {
+        data: Box::new(data),
+        path: Some(path),
+        title,
+        key: Some(key),
+    })
+}
+
+enum ImageLoadResult {
+    Reuse(ImageSessionKey),
+    Decoded {
+        data: Box<DecodedImageData>,
+        path: Option<PathBuf>,
+        title: String,
+        key: Option<ImageSessionKey>,
+    },
 }
 
 fn image_title_for_path(path: &std::path::Path) -> String {
@@ -516,7 +538,6 @@ fn image_title_for_path(path: &std::path::Path) -> String {
 }
 
 struct ImageLoadJob {
-    key: Option<ImageSessionKey>,
     ticket: JobTicket,
     receiver: little_clip_core::jobs::JobReceiver<Result<ImageLoadResult, String>>,
 }
@@ -525,6 +546,12 @@ enum TextPreviewLoadResult {
     Preview(Box<TextPreviewState>),
     Editor(Box<clip_studios::text_editor::TextSession>),
     OpenMap(PathBuf),
+    OpenLocation(String),
+    OpenClipboardFile(PathBuf),
+    OpenClipboardImage(uuid::Uuid, PathBuf),
+    OpenClipboardAudio(PathBuf, String),
+    TrySpreadsheet(Arc<String>, String),
+    UnsupportedFile,
 }
 impl TextPreviewLoadResult {
     fn clipboard(content: Arc<String>, title: Option<String>, config: &AppConfig) -> Self {
@@ -558,27 +585,19 @@ struct RollingEditorLoadJob {
 
 impl ImageLoadJob {
     fn new(source: ImageLoadSource) -> Self {
-        let key = source.session_key();
-        Self::new_with_key(source, key)
+        Self::new_with_key(source, None, Vec::new())
     }
 
-    fn new_with_key(source: ImageLoadSource, key: Option<ImageSessionKey>) -> Self {
-        let (ticket, receiver) =
-            BackgroundJobs::global().submit(Duration::from_secs(30), move || source.decode());
-        Self {
-            key,
-            ticket,
-            receiver,
-        }
-    }
-}
-
-impl ImageLoadSource {
-    fn session_key(&self) -> Option<ImageSessionKey> {
-        match self {
-            Self::File(path) | Self::ItemFile { path, .. } => ImageSessionKey::file(path),
-            Self::Bytes { path, .. } => path.as_deref().and_then(ImageSessionKey::file),
-        }
+    fn new_with_key(
+        source: ImageLoadSource,
+        key: Option<ImageSessionKey>,
+        reusable: Vec<ImageSessionKey>,
+    ) -> Self {
+        let (ticket, receiver) = BackgroundJobs::global()
+            .submit(Duration::from_secs(30), move || {
+                source.decode(key, &reusable)
+            });
+        Self { ticket, receiver }
     }
 }
 
@@ -589,11 +608,52 @@ impl Drop for ImageLoadJob {
 }
 
 impl TextPreviewLoadJob {
-    fn from_file(path: PathBuf, config: AppConfig, allow_map: bool) -> Self {
+    fn route_clipboard(content: String, title: String, item: Option<ClipItem>) -> Self {
+        let (ticket, receiver) =
+            BackgroundJobs::global().submit(Duration::from_secs(30), move || {
+                if let Some(item) = item {
+                    if let Some(path) = item.audio_path() {
+                        return Ok(TextPreviewLoadResult::OpenClipboardAudio(path, title));
+                    }
+                    let path = bounded_item_file_path(&item);
+                    if !is_pdf_clip_item(&item, path.as_deref())
+                        && !is_office_document_clip_item(&item, path.as_deref())
+                        && let Some(image_path) = item.image_path()
+                    {
+                        return Ok(TextPreviewLoadResult::OpenClipboardImage(
+                            item.id, image_path,
+                        ));
+                    }
+                    if let Some(path) = path {
+                        return Ok(TextPreviewLoadResult::OpenClipboardFile(path));
+                    }
+                } else {
+                    let path = std::path::Path::new(content.trim());
+                    if path.is_file() {
+                        return Ok(TextPreviewLoadResult::OpenClipboardFile(path.to_owned()));
+                    }
+                }
+                if little_clip_core::geography::places::resolve(&content).is_some() {
+                    return Ok(TextPreviewLoadResult::OpenLocation(
+                        content.trim().to_owned(),
+                    ));
+                }
+                Ok(TextPreviewLoadResult::TrySpreadsheet(
+                    Arc::new(content),
+                    title,
+                ))
+            });
+        Self { ticket, receiver }
+    }
+
+    fn from_file(path: PathBuf, config: AppConfig, allow_map: bool, require_text: bool) -> Self {
         let (ticket, receiver) =
             BackgroundJobs::global().submit(Duration::from_secs(30), move || {
                 if allow_map && is_trajectory_file(&path)? {
                     return Ok(TextPreviewLoadResult::OpenMap(path));
+                }
+                if require_text && !little_clip_ops::is_text_file(&path) {
+                    return Ok(TextPreviewLoadResult::UnsupportedFile);
                 }
                 let failure_path = path.display().to_string();
                 TextPreviewState::from_file(&path, &config)

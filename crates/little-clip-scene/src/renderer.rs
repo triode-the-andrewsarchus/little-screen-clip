@@ -2,7 +2,7 @@ use image::RgbaImage;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use wgpu_3dgs_viewer::{
-    self as gs,
+    self as gs, CameraTrait,
     core::glam::{UVec2, Vec2, Vec3},
 };
 
@@ -72,19 +72,33 @@ impl OrbitCamera {
             || !self.zoom.is_finite()
             || self.pan.iter().any(|x| !x.is_finite())
             || self.zoom <= 0.0
+            || !aspect.is_finite()
+            || aspect <= 0.0
         {
             return Err(SceneError::Invalid("Invalid camera parameters".into()));
         }
         let fov = 50.0f32.to_radians();
         let limiting_fov = (fov * 0.5).tan().min((fov * 0.5).tan() * aspect).atan();
         let distance = scene.radius / limiting_fov.sin() / self.zoom.clamp(0.05, 50.0);
-        let mut camera =
-            gs::Camera::new(scene.radius * 0.001..distance + scene.radius * 100.0, fov);
+        let near = scene.radius * 0.001;
+        let far = distance + scene.radius * 100.0;
+        if !(near > 0.0 && near < far && far.is_finite()) {
+            return Err(SceneError::Invalid("Invalid camera depth range".into()));
+        }
+        let mut camera = gs::Camera::new(near..far, fov);
         camera.pitch = -self.pitch.clamp(-1.5, 1.5);
         camera.yaw = self.yaw + std::f32::consts::PI;
         let pan = Vec2::from_array(self.pan) * scene.radius;
         let target = scene.center + camera.get_right() * pan.x + Vec3::Y * pan.y;
         camera.pos = target - camera.get_forward() * distance;
+        if !camera.pos.is_finite()
+            || !camera.view().is_finite()
+            || !camera.projection(aspect).is_finite()
+        {
+            return Err(SceneError::Invalid(
+                "Camera transform exceeds its numerical range".into(),
+            ));
+        }
         Ok(camera)
     }
 }
@@ -307,6 +321,34 @@ fn encode_linear_rgb_to_srgb(pixels: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_rejects_nonfinite_depth_and_transforms_before_upload() {
+        let scene = crate::splat::tests::scene();
+        let camera = OrbitCamera {
+            zoom: 0.05,
+            ..Default::default()
+        };
+        assert!(camera.camera(&scene, 1.0).is_ok());
+        assert!(camera.camera(&scene, 0.0).is_err());
+
+        let mut gaussians = scene.gaussians;
+        gaussians[0].pos = -Vec3::X * 9.0e18;
+        gaussians[1].pos = Vec3::X * 9.0e18;
+        let mut scene = SplatScene::from_gaussians(gaussians).unwrap();
+        assert!(camera.camera(&scene, 1.0 / 4096.0).is_err());
+        assert!(
+            OrbitCamera {
+                pan: [f32::MAX, 0.0],
+                ..Default::default()
+            }
+            .camera(&scene, 1.0)
+            .is_err()
+        );
+
+        scene.radius = f32::MAX;
+        assert!(camera.camera(&scene, 1.0).is_err());
+    }
 
     #[test]
     #[ignore = "requires a native compute-capable GPU adapter"]

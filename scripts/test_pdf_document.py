@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -16,6 +17,32 @@ from pdf_document import image_png, page_layout, searchable_pdf, matching_ocr_co
 
 
 class PdfDocumentTests(unittest.TestCase):
+    def test_layout_rejects_zero_and_nonfinite_page_dimensions(self):
+        for width, height in [(0, 200), (200, 0), (float("inf"), 200)]:
+            page = SimpleNamespace(rect=SimpleNamespace(width=width, height=height))
+            with self.assertRaisesRegex(ValueError, "invalid dimensions"):
+                page_layout(page)
+
+    def test_failed_ocr_save_preserves_the_existing_output(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.pdf"
+            output = root / "existing.pdf"
+            with pdf.open() as document:
+                document.new_page()
+                document.save(source)
+            output.write_bytes(b"existing output")
+
+            def fail_save(_document, destination, **_options):
+                Path(destination).write_bytes(b"incomplete PDF")
+                raise OSError("controlled save failure")
+
+            with patch("pdf_document.add_ocr_layer"), patch.object(pdf.Document, "save", fail_save):
+                with self.assertRaisesRegex(OSError, "controlled save failure"):
+                    searchable_pdf(source, output, "eng")
+            self.assertEqual(output.read_bytes(), b"existing output")
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["existing.pdf", "source.pdf"])
+
     def test_ocr_passes_an_inherited_staging_directory_to_tesseract(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

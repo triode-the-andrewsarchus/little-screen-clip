@@ -1,6 +1,14 @@
 //! Optional regional terrain download planning and its explicit size review.
-use super::*;
-use crate::file_manager::geography_downloader::viewfinder::{self, Plan};
+use crate::file_manager::geography_downloader::{
+    AssetDownloader, asset_workers,
+    viewfinder::{self, Plan},
+};
+use little_clip_core::{
+    config::AppConfig,
+    geography::basemap::{BasemapAssets, GlobeCamera},
+    jobs::task::Task,
+};
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct Regional {

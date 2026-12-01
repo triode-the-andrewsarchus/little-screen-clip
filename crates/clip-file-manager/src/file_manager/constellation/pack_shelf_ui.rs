@@ -10,17 +10,10 @@ use std::time::{Duration, Instant};
 impl ConstellationState {
     /// Triggers configured pads or assigns the selected sample with Shift+key.
     ///
-    /// Uses unshifted logical characters and each event's modifiers. Text editors retain
-    /// their keys; other focused controls do not block the pads. Consumes handled
-    /// presses before other file manager navigation handlers receive them.
-    pub fn handle_shelf_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
+    /// Uses unshifted logical characters and each event's modifiers. The caller
+    /// checks the active layer and focus before this method drains key presses.
+    pub(super) fn handle_shelf_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
         let native = egui_winit::take_logical_key_presses(ctx);
-        let editing_text = ctx
-            .memory(|memory| memory.focused())
-            .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
-        if editing_text || self.browser_open || self.focus_search {
-            return;
-        }
         if ctx.input_mut(|input| {
             input.consume_key(egui::Modifiers::CTRL, egui::Key::Y)
                 || input.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::Z)

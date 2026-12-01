@@ -12,7 +12,8 @@ mod inputs;
 pub mod materials;
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::fs::File;
+use std::io::{Read, Seek, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -23,6 +24,7 @@ struct FileRevision {
     device: u64,
     inode: u64,
     modified: SystemTime,
+    changed: (i64, i64),
     len: u64,
 }
 
@@ -135,13 +137,7 @@ fn model_retained_bytes(model: &Model3d) -> usize {
         )
 }
 
-fn file_revision(path: &Path) -> Option<FileRevision> {
-    let pinned = crate::kernel_interface::pin(path, true).ok()?;
-    if crate::kernel_interface::classify_handle(&pinned).ok()?
-        != crate::kernel_interface::Kind::Content
-    {
-        return None;
-    }
+fn pinned_revision(pinned: &File) -> Option<FileRevision> {
     let metadata = pinned.metadata().ok()?;
     if !metadata.is_file() {
         return None;
@@ -150,6 +146,7 @@ fn file_revision(path: &Path) -> Option<FileRevision> {
         device: metadata.dev(),
         inode: metadata.ino(),
         modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
         len: metadata.len(),
     })
 }
@@ -157,31 +154,45 @@ fn file_revision(path: &Path) -> Option<FileRevision> {
 /// Returns the metadata revisions which affect a file-backed model. Unknown or
 /// non-local glTF buffer and image URIs disable caching so they cannot produce
 /// stale hits.
-fn model_cache_identity(path: &Path) -> Option<ModelCacheIdentity> {
-    let source = file_revision(path)?;
+fn model_cache_identity(
+    path: &Path,
+    input: &mut File,
+    source: &FileRevision,
+    limit: usize,
+) -> Option<ModelCacheIdentity> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     let dependencies = match extension.as_str() {
         // GLB may reference external assets in its JSON chunk: bypass caching.
         "glb" => return None,
-        "obj" => materials::obj_libraries(path)
-            .ok()?
-            .into_iter()
-            .map(|path| Some((path.clone(), file_revision(&path)?)))
-            .collect::<Option<Vec<_>>>()?,
-        "gltf" => gltf_dependencies(path)?,
+        "obj" => {
+            let directory = crate::kernel_interface::DocumentResources::new(path).ok()?;
+            materials::obj_libraries(input, limit)
+                .ok()?
+                .into_iter()
+                .map(|path| {
+                    let revision = pinned_revision(&directory.pin(&path).ok()?)?;
+                    Some((path, revision))
+                })
+                .collect::<Option<Vec<_>>>()?
+        }
+        "gltf" => gltf_dependencies(path, input, limit)?,
         _ => Vec::new(),
     };
     Some(ModelCacheIdentity {
-        source,
+        source: source.clone(),
         dependencies,
     })
 }
 
-fn gltf_dependencies(path: &Path) -> Option<Vec<(PathBuf, FileRevision)>> {
+fn gltf_dependencies(
+    path: &Path,
+    input: &mut File,
+    limit: usize,
+) -> Option<Vec<(PathBuf, FileRevision)>> {
     let mut dependencies = Vec::new();
-    let source_bytes = crate::kernel_interface::read_content(path).ok()?;
+    let source_bytes = inputs::bounded(input, limit.min(inputs::MAX_SOURCE)).ok()?;
     let document: serde_json::Value = serde_json::from_slice(&source_bytes).ok()?;
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("./"));
+    let directory = crate::kernel_interface::DocumentResources::new(path).ok()?;
     for dependency_group in ["buffers", "images"] {
         let Some(entries) = document
             .get(dependency_group)
@@ -210,8 +221,11 @@ fn gltf_dependencies(path: &Path) -> Option<Vec<(PathBuf, FileRevision)>> {
             {
                 return None;
             }
-            let dependency_path = base_dir.join(uri);
-            let revision = file_revision(&dependency_path)?;
+            if dependencies.len() >= inputs::MAX_RESOURCES {
+                return None;
+            }
+            let dependency_path = inputs::resource_path(uri).ok()?;
+            let revision = pinned_revision(&directory.pin(&dependency_path).ok()?)?;
             dependencies.push((dependency_path, revision));
         }
     }
@@ -439,6 +453,10 @@ impl Model3d {
     /// Loads a 3D model file from disk, auto-detecting format from extension.
     pub fn load_file<P: AsRef<Path>>(path: P) -> Result<Self, String> {
         let path = path.as_ref();
+        Self::load_input(path, &mut inputs::open(path)?, usize::MAX)
+    }
+
+    fn load_input(path: &Path, input: &mut File, limit: usize) -> Result<Self, String> {
         let ext = path
             .extension()
             .and_then(|s| s.to_str())
@@ -452,50 +470,81 @@ impl Model3d {
             .to_string();
 
         match format {
-            ModelFormat::Stl => Self::load_stl_file(path, name),
-            ModelFormat::Obj => Self::load_obj_file(path, name),
-            ModelFormat::Gltf => Self::load_gltf_file(path, name),
-            ModelFormat::Fbx => Self::build_mesh(name, ModelFormat::Fbx, fbx::load(path)?),
+            ModelFormat::Stl => {
+                let bytes = inputs::bounded(input, limit)?;
+                Self::load_bytes(&bytes, ext, name)
+            }
+            ModelFormat::Obj => Self::load_obj_file(path, input, limit, name),
+            ModelFormat::Gltf => Self::load_gltf_file(path, input, limit, name),
+            ModelFormat::Fbx => {
+                input.rewind().map_err(|error| error.to_string())?;
+                let input = input.try_clone().map_err(|error| error.to_string())?;
+                let stream = if limit == usize::MAX {
+                    ufbx::Stream::File(input)
+                } else {
+                    ufbx::Stream::Read(Box::new(input.take(limit as u64)))
+                };
+                Self::build_mesh(name, ModelFormat::Fbx, fbx::load(stream)?)
+            }
         }
     }
 
     /// Loads a 3D model from disk, caching the parsed mesh in memory.
     ///
-    /// The cached mesh is returned as an `Arc<Model3d>` if the file's modification time
-    /// and length have not changed, eliminating file I/O and parsing overhead during
-    /// continuous animation / turntable rendering.
+    /// Reuses an `Arc<Model3d>` while the source and its known resource revisions
+    /// match, avoiding repeat mesh parsing during animation and turntable rendering.
     pub fn load_cached<P: AsRef<Path>>(path: P) -> Result<Arc<Self>, String> {
         let path = path.as_ref();
-        crate::kernel_interface::require_content(path).map_err(|error| error.to_string())?;
+        Self::load_cached_input(path, inputs::open(path)?, usize::MAX)
+    }
+
+    /// Loads a cached mesh using an already guarded regular-file handle.
+    ///
+    /// Uses `path` to select the format, locate relative resources, and name
+    /// the cache entry. The source size, revision, and payload come from `input`.
+    ///
+    /// # Errors
+    /// Returns an error if the input exceeds the byte limit, changes during
+    /// import, or cannot be decoded.
+    pub fn load_cached_input(
+        path: &Path,
+        mut input: File,
+        limit: usize,
+    ) -> Result<Arc<Self>, String> {
+        let source = pinned_revision(&input).ok_or("Invalid mesh file")?;
+        if source.len > limit as u64 {
+            return Err("Mesh exceeds the source import limit.".into());
+        }
         let path_buf = path.to_path_buf();
-        let identity = model_cache_identity(path);
-        {
+        let identity = model_cache_identity(path, &mut input, &source, limit);
+        let cached = {
             let mut guard = MODEL_CACHE.lock().unwrap_or_else(|p| p.into_inner());
             let cache = guard.get_or_insert_with(ModelCache::default);
             if let Some(identity) = identity.as_ref() {
-                if let Some(model) = cache.get(&path_buf, identity) {
-                    return Ok(model);
-                }
+                cache.get(&path_buf, identity)
             } else {
                 cache.remove(&path_buf);
+                None
             }
+        };
+        let newly_loaded = cached.is_none();
+        let model = match cached {
+            Some(model) => model,
+            None => Arc::new(Self::load_input(path, &mut input, limit)?),
+        };
+        if pinned_revision(&input).as_ref() != Some(&source) {
+            return Err("Mesh changed during import.".into());
         }
-
-        let model = Arc::new(Self::load_file(path)?);
-        {
+        if newly_loaded && let Some(identity) = identity {
             let mut guard = MODEL_CACHE.lock().unwrap_or_else(|p| p.into_inner());
             let cache = guard.get_or_insert_with(ModelCache::default);
-            if let Some(identity) = identity {
-                cache.insert(
-                    path_buf,
-                    identity,
-                    Arc::clone(&model),
-                    MODEL_CACHE_MAX_BYTES,
-                    MODEL_CACHE_MAX_ENTRIES,
-                );
-            } else {
-                cache.remove(&path_buf);
-            }
+            cache.insert(
+                path_buf,
+                identity,
+                Arc::clone(&model),
+                MODEL_CACHE_MAX_BYTES,
+                MODEL_CACHE_MAX_ENTRIES,
+            );
         }
         Ok(model)
     }
@@ -523,17 +572,13 @@ impl Model3d {
         }
     }
 
-    fn load_stl_file(path: &Path, name: String) -> Result<Self, String> {
-        let bytes =
-            crate::kernel_interface::read_content(path).map_err(|error| error.to_string())?;
-        let geom = scenix_loader::stl::load_bytes(&bytes)
-            .map_err(|e| format!("Failed to parse STL file: {:?}", e))?;
-        let triangles = geometry_to_triangles(&geom, None);
-        Self::build_mesh(name, ModelFormat::Stl, triangles)
-    }
-
-    fn load_obj_file(path: &Path, name: String) -> Result<Self, String> {
-        let input = inputs::Prepared::obj(path)?;
+    fn load_obj_file(
+        path: &Path,
+        file: &mut File,
+        limit: usize,
+        name: String,
+    ) -> Result<Self, String> {
+        let input = inputs::Prepared::obj(path, file, limit)?;
         let obj_asset = scenix_loader::obj::load_with_materials(input.path())
             .map_err(|e| format!("Failed to parse OBJ file: {:?}", e))?;
         let mut all_triangles = Vec::new();
@@ -549,8 +594,13 @@ impl Model3d {
         Self::build_mesh(name, ModelFormat::Obj, all_triangles)
     }
 
-    fn load_gltf_file(path: &Path, name: String) -> Result<Self, String> {
-        let input = inputs::Prepared::gltf(path)?;
+    fn load_gltf_file(
+        path: &Path,
+        file: &mut File,
+        limit: usize,
+        name: String,
+    ) -> Result<Self, String> {
+        let input = inputs::Prepared::gltf(path, file, limit)?;
         let loader = scenix_loader::GltfLoader::new();
         let gltf_asset = loader
             .load(input.path())
@@ -744,7 +794,7 @@ mod tests {
                 .contains("inspection-only")
         );
         assert!(
-            super::materials::obj_libraries(&path)
+            obj_libraries_for_path(&path)
                 .err()
                 .unwrap()
                 .contains("inspection-only")
@@ -752,6 +802,131 @@ mod tests {
     }
 
     use super::*;
+
+    fn obj_libraries_for_path(path: &Path) -> Result<Vec<PathBuf>, String> {
+        materials::obj_libraries(&mut inputs::open(path)?, inputs::MAX_SOURCE)
+    }
+
+    fn cache_identity_for_path(path: &Path) -> Option<ModelCacheIdentity> {
+        let mut input = inputs::open(path).ok()?;
+        let source = pinned_revision(&input)?;
+        model_cache_identity(path, &mut input, &source, inputs::MAX_SOURCE)
+    }
+
+    #[test]
+    fn limited_model_load_checks_and_parses_the_pinned_input_after_path_replacement() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("mesh.obj");
+        let obj = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        std::fs::write(&path, obj).unwrap();
+        let input = inputs::open(&path).unwrap();
+        let rejected = inputs::open(&path).unwrap();
+        std::fs::rename(&path, temp.path().join("original.obj")).unwrap();
+        std::os::unix::fs::symlink("/dev/null", &path).unwrap();
+        let model = Model3d::load_cached_input(&path, input, obj.len()).unwrap();
+        assert_eq!(model.triangles.len(), 1);
+        assert_eq!(
+            Model3d::load_cached_input(&path, rejected, obj.len() - 1).unwrap_err(),
+            "Mesh exceeds the source import limit."
+        );
+        assert!(Model3d::load_cached(&path).is_err());
+    }
+
+    #[test]
+    fn model_import_and_cache_reject_resources_outside_the_source_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("local");
+        std::fs::create_dir(&base).unwrap();
+        let outside = temp.path().join("outside.dat");
+        std::fs::write(&outside, b"newmtl color\n").unwrap();
+        let absolute = outside.to_str().unwrap();
+        let file_uri = format!("file://{absolute}");
+        std::os::unix::fs::symlink("../outside.dat", base.join("alias.dat")).unwrap();
+        let obj = base.join("mesh.obj");
+        let gltf = base.join("mesh.gltf");
+        for name in [
+            absolute,
+            &file_uri,
+            "../outside.dat",
+            "alias.dat",
+            "..\\outside.dat",
+        ] {
+            std::fs::write(&obj, format!("mtllib {name}\nv 0 0 0\n")).unwrap();
+            assert!(
+                inputs::Prepared::obj(&obj, &mut inputs::open(&obj).unwrap(), inputs::MAX_SOURCE)
+                    .is_err(),
+                "{name}"
+            );
+            assert!(cache_identity_for_path(&obj).is_none(), "{name}");
+        }
+        for name in [
+            absolute,
+            &file_uri,
+            "%2e%2e%2foutside.dat",
+            "alias.dat",
+            "%5coutside.dat",
+        ] {
+            let json = serde_json::json!({"asset":{"version":"2.0"},"buffers":[{"uri":name,"byteLength":13}]});
+            std::fs::write(&gltf, serde_json::to_vec(&json).unwrap()).unwrap();
+            assert!(
+                inputs::Prepared::gltf(
+                    &gltf,
+                    &mut inputs::open(&gltf).unwrap(),
+                    inputs::MAX_SOURCE
+                )
+                .is_err(),
+                "{name}"
+            );
+            assert!(cache_identity_for_path(&gltf).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn material_discovery_caps_source_lines_and_library_references() {
+        let temp = tempfile::tempdir().unwrap();
+        let obj = temp.path().join("mesh.obj");
+        std::fs::write(&obj, "mtllib local.mtl\n".repeat(inputs::MAX_RESOURCES)).unwrap();
+        assert_eq!(
+            obj_libraries_for_path(&obj).unwrap().len(),
+            inputs::MAX_RESOURCES
+        );
+        std::fs::write(&obj, "mtllib local.mtl\n".repeat(inputs::MAX_RESOURCES + 1)).unwrap();
+        assert!(obj_libraries_for_path(&obj).is_err());
+        std::fs::write(&obj, " ".repeat(2 * 1024 * 1024)).unwrap();
+        assert!(obj_libraries_for_path(&obj).is_err());
+        std::fs::File::create(&obj)
+            .unwrap()
+            .set_len(inputs::MAX_SOURCE as u64 + 1)
+            .unwrap();
+        assert!(obj_libraries_for_path(&obj).is_err());
+    }
+
+    #[test]
+    fn wavefront_texture_preview_checks_stay_in_the_original_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("local");
+        std::fs::create_dir(&base).unwrap();
+        let library = base.join("colors.mtl");
+        std::fs::write(
+            &library,
+            "newmtl red\nmap_Kd color.png\nmap_Ka ../secret.png\nmap_Ks alias.png\n",
+        )
+        .unwrap();
+        std::fs::write(base.join("color.png"), b"local").unwrap();
+        std::fs::write(temp.path().join("secret.png"), b"external").unwrap();
+        std::os::unix::fs::symlink("../secret.png", base.join("alias.png")).unwrap();
+        let materials = materials::load(&library).unwrap();
+        let textures = &materials[0].textures;
+        assert_eq!(
+            textures
+                .iter()
+                .map(materials::TextureReference::available)
+                .collect::<Vec<_>>(),
+            [true, false, false]
+        );
+        std::fs::remove_file(base.join("color.png")).unwrap();
+        assert!(!textures[0].available());
+    }
 
     #[test]
     fn replaced_model_inode_does_not_reuse_cache_with_same_size_and_timestamp() {
@@ -778,6 +953,7 @@ mod tests {
                 device: 0,
                 inode: 0,
                 modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(revision),
+                changed: (0, 0),
                 len: revision,
             },
             dependencies: Vec::new(),
@@ -1168,7 +1344,7 @@ endsolid test_cache
         )
         .unwrap();
 
-        assert!(model_cache_identity(&gltf_path).is_none());
+        assert!(cache_identity_for_path(&gltf_path).is_none());
     }
 
     #[test]
@@ -1177,7 +1353,7 @@ endsolid test_cache
         let glb_path = temp_dir.path().join("mesh.glb");
         std::fs::write(&glb_path, b"glTF").unwrap();
 
-        assert!(model_cache_identity(&glb_path).is_none());
+        assert!(cache_identity_for_path(&glb_path).is_none());
     }
 
     #[test]

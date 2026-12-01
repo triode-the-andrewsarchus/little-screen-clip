@@ -203,25 +203,25 @@ impl ImagePreviewState {
                 }
             }
 
-            let mut cmd = Command::new(&request.cmd_bin);
-            cmd.args(&request.cmd_args);
+            if control.cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
             let result = request
                 .snapshot
                 .compose_png()
                 .map_err(|error| format!("Failed to encode image to PNG: {error}"))
                 .and_then(|png_bytes| {
                     super::super::background_removal::run_image_tool_subprocess(
-                        cmd,
-                        &png_bytes,
-                        None,
-                        Some(&control.cancel),
-                        Some(&control.child_pid),
-                        BgRemovalOperation::DepthMap,
                         &request.cmd_bin,
+                        &request.cmd_args,
+                        png_bytes,
+                        None,
+                        &control.cancel,
+                        BgRemovalOperation::DepthMap,
                     )
                     .and_then(super::super::background_removal::decode_image_tool_output)
                 });
-            if result.is_err() && control.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            if control.cancel.load(std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
             send_creative_fx_mask_result(&tx, &request.stamp, result);
@@ -303,25 +303,25 @@ impl ImagePreviewState {
                 }
             }
 
-            let mut cmd = Command::new(&request.cmd_bin);
-            cmd.args(&request.cmd_args);
+            if control.cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
             let result = request
                 .snapshot
                 .compose_png()
                 .map_err(|error| format!("Failed to encode image to PNG: {error}"))
                 .and_then(|png_bytes| {
                     super::super::background_removal::run_image_tool_subprocess(
-                        cmd,
-                        &png_bytes,
-                        None,
-                        Some(&control.cancel),
-                        Some(&control.child_pid),
-                        BgRemovalOperation::BackgroundRemoval,
                         &request.cmd_bin,
+                        &request.cmd_args,
+                        png_bytes,
+                        None,
+                        &control.cancel,
+                        BgRemovalOperation::BackgroundRemoval,
                     )
                     .and_then(super::super::background_removal::decode_image_tool_output)
                 });
-            if result.is_err() && control.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            if control.cancel.load(std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
             send_creative_fx_mask_result(&tx, &request.stamp, result);

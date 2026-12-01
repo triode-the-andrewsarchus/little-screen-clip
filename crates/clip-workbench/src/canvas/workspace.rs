@@ -1,7 +1,13 @@
 use super::*;
+use little_clip_core::config::WorkbenchConfig;
 
 impl NodeCanvasState {
-    pub fn ui(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> Option<CanvasAction> {
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        config: &WorkbenchConfig,
+    ) -> Option<CanvasAction> {
         let mut action = None;
 
         // Undo / Redo & Node Delete shortcuts (when not typing in a text field)
@@ -20,13 +26,7 @@ impl NodeCanvasState {
                 .input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace))
                 && let Some(sel_id) = self.selected_node
             {
-                self.snapshot_undo();
-                self.graph.nodes.retain(|n| n.id != sel_id);
-                self.graph
-                    .connections
-                    .retain(|c| c.from_node != sel_id && c.to_node != sel_id);
-                self.selected_node = None;
-                self.status_message = Some(("Deleted node".to_string(), false));
+                self.delete_node(sel_id);
             }
         }
 
@@ -35,7 +35,7 @@ impl NodeCanvasState {
 
         ui.separator();
 
-        let canvas_size = self.render_script_editor(ui, palette);
+        let canvas_size = self.render_script_editor(ui, palette, config);
         // Main Canvas Interactive Area
         let (canvas_rect, response) =
             ui.allocate_exact_size(canvas_size, egui::Sense::click_and_drag());
@@ -77,7 +77,11 @@ impl NodeCanvasState {
                 Pos2::new(node.pos[0], node.pos[1]),
             );
             let width = 250.0 * self.graph.zoom;
-            let height = estimate_node_height(node) * self.graph.zoom;
+            let height = node_card_height(
+                node,
+                self.graph.zoom,
+                self.node_previews.contains_key(&node.id),
+            );
             node_screen_rects.insert(
                 node.id,
                 Rect::from_min_size(screen_pos, Vec2::new(width, height)),
@@ -317,14 +321,7 @@ impl NodeCanvasState {
         }
 
         if let Some(del_id) = node_to_delete {
-            self.snapshot_undo();
-            self.graph.nodes.retain(|n| n.id != del_id);
-            self.graph
-                .connections
-                .retain(|c| c.from_node != del_id && c.to_node != del_id);
-            if self.selected_node == Some(del_id) {
-                self.selected_node = None;
-            }
+            self.delete_node(del_id);
         }
 
         // Context Menu / Catalog on Right Click in empty space
@@ -337,6 +334,7 @@ impl NodeCanvasState {
                 let world_pos =
                     screen_to_world(canvas_rect, self.graph.pan, self.graph.zoom, mouse_pos);
                 self.spawn_node_pos = Some([world_pos.x, world_pos.y]);
+                self.catalog_focus_pending |= !self.catalog_open;
                 self.catalog_open = true;
                 self.catalog_search.clear();
             }
@@ -360,7 +358,12 @@ impl NodeCanvasState {
     }
 
     /// Render the selected script beside the graph and return the remaining canvas size.
-    pub(super) fn render_script_editor(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> Vec2 {
+    fn render_script_editor(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        config: &WorkbenchConfig,
+    ) -> Vec2 {
         // Reserve a side editor only for a selected script node.
         let editor_node = self.selected_node.and_then(|id| {
             self.graph.nodes.iter().position(|node| {
@@ -396,7 +399,7 @@ impl NodeCanvasState {
                 .script_editors
                 .entry(node.id)
                 .or_insert_with(|| crate::script_editor::ScriptEditor::load(node));
-            editor.ui(&mut editor_ui, node, palette);
+            editor.ui(&mut editor_ui, node, palette, config);
         }
         canvas_size
     }

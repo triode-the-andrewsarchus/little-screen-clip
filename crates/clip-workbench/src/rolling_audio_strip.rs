@@ -103,18 +103,18 @@ impl RollingAudioStripState {
         crate::audio_preview::prepare_audio_slice(source, start_sec, end_sec, true, cancelled)
     }
     /// Creates a new rolling audio strip state and loads the latest daemon snapshot.
-    pub fn new() -> Self {
-        let mut state = Self::unloaded();
+    pub fn new(use_dadaspec: bool) -> Self {
+        let mut state = Self::unloaded(use_dadaspec);
         state.start_snapshot_load();
         state
     }
 
     #[cfg(test)]
     pub(crate) fn empty_test_strip() -> Self {
-        Self::unloaded()
+        Self::unloaded(little_clip_core::AppConfig::default().audio.dadaspec)
     }
 
-    fn unloaded() -> Self {
+    fn unloaded(use_dadaspec: bool) -> Self {
         Self {
             path: None,
             duration_sec: 0.0,
@@ -122,7 +122,7 @@ impl RollingAudioStripState {
             channels: 2,
             mono_samples: Vec::new(),
             dadaspec_texture: None,
-            use_dadaspec: little_clip_core::AppConfig::load().audio.dadaspec,
+            use_dadaspec,
             peaks_lvl0: Vec::new(),
             peaks_lvl1: Vec::new(),
             peaks_lvl2: Vec::new(),
@@ -470,7 +470,7 @@ impl RollingAudioStripState {
         self.poll_playback(ctx);
         self.update_playback();
         if self.is_playing {
-            ctx.request_repaint();
+            ctx.request_repaint_after(Duration::from_millis(33));
         }
     }
 
@@ -537,14 +537,15 @@ impl RollingAudioStripState {
                 } else {
                     let num_bars = (rect.width() as usize).clamp(50, 1000);
                     let bar_w = rect.width() / num_bars as f32;
+                    let duration_per_bar = total_dur / num_bars as f32;
                     let total_frames = self.mono_samples.len();
                     let sel_range = self.selected_region.map(|(a, b)| (a.min(b), a.max(b)));
 
                     let mut mesh = egui::Mesh::default();
                     for b in 0..num_bars {
                         let bar_x = rect.min.x + b as f32 * bar_w;
-                        let t_start = ((bar_x - rect.min.x) / rect.width()) * total_dur;
-                        let t_end = (((bar_x + bar_w) - rect.min.x) / rect.width()) * total_dur;
+                        let t_start = b as f32 * duration_per_bar;
+                        let t_end = (b + 1) as f32 * duration_per_bar;
                         let t_mid = (t_start + t_end) * 0.5;
 
                         let f_s = ((t_start * self.sample_rate as f32) as usize).min(total_frames);
@@ -681,7 +682,7 @@ impl RollingAudioStripState {
 
             // --- Mouse / Pointer Interaction ---
             let x_to_time = |x: f32| -> f32 {
-                let rel = ((x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
+                let rel = ((x - rect.min.x) / rect.width().max(1.0)).clamp(0.0, 1.0);
                 rel * total_dur
             };
 
@@ -783,6 +784,24 @@ fn aggregate_blocks(blocks: &[PeakBlock]) -> (f32, f32, [u8; 3]) {
 mod tests {
     use super::*;
     use little_clip_core::rolling_audio::RollingAudioBuffer;
+
+    #[test]
+    fn rolling_audio_ticks_only_schedule_a_bounded_repaint_while_playing() {
+        let ctx = egui::Context::default();
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observer = requests.clone();
+        ctx.set_repaint_observer(move |request| observer.lock().unwrap().push(request.delay));
+        let mut strip = empty_test_strip();
+        strip.tick(&ctx);
+        assert!(requests.lock().unwrap().is_empty());
+        strip.is_playing = true;
+        strip.tick(&ctx);
+        assert_eq!(*requests.lock().unwrap(), [Duration::from_millis(33)]);
+        requests.lock().unwrap().clear();
+        strip.stop();
+        strip.tick(&ctx);
+        assert!(requests.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn header_glyphs_are_fully_visible_in_bottom_panel() {

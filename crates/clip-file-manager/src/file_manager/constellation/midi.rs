@@ -122,7 +122,8 @@ fn refresh_inputs(
             ctx.request_repaint();
         }
     })
-    .map(|_| ())
+    .error
+    .map_or(Ok(()), Err)
 }
 
 /// Audio is dispatched before best-effort UI telemetry. The gate is checked

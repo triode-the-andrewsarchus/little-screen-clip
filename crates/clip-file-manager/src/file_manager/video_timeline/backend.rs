@@ -97,8 +97,15 @@ fn video_helper(environment: &str, name: &str) -> Option<PathBuf> {
         Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/tools/{name}/{name}"));
     std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|p| p.join(name)))
-        .filter(|p| p.is_file())
+        .and_then(|executable| {
+            let profile = executable.parent()?;
+            let adjacent = profile.join(name);
+            if adjacent.is_file() {
+                return Some(adjacent);
+            }
+            let workspace_helper = profile.parent()?.join("tools").join(name).join(name);
+            workspace_helper.is_file().then_some(workspace_helper)
+        })
         .or_else(|| bundled.is_file().then_some(bundled))
 }
 

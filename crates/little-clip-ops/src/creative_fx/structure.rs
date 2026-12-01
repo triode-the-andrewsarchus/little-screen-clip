@@ -1,7 +1,7 @@
 //! Edge-protected multiscale structure effect.
 
 use super::{DepthMaskConfig, oklab_to_srgb, srgb_to_oklab};
-use image::{Rgba, RgbaImage};
+use image::RgbaImage;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -32,9 +32,10 @@ impl Default for StructureParams {
 
 /// Compute 3 integer box blur radii approximating a Gaussian filter of standard deviation sigma.
 pub fn compute_box_radii_3(sigma: f32) -> [usize; 3] {
-    if sigma <= 0.05 {
+    if !sigma.is_finite() || sigma <= 0.05 {
         return [0, 0, 0];
     }
+    let sigma = sigma.min(1024.0);
     let w_ideal = ((12.0 * sigma * sigma / 3.0) + 1.0).sqrt();
     let mut wl = w_ideal.floor() as usize;
     if wl.is_multiple_of(2) {
@@ -58,7 +59,6 @@ fn box_blur_horizontal(
     src: &[f32],
     dst: &mut [f32],
     width: usize,
-    _height: usize,
     r: usize,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) {
@@ -114,56 +114,54 @@ fn transpose(
 
 /// Fast separable 3-pass box blur approximating Gaussian convolution in O(N) time.
 pub fn fast_gaussian_blur(src: &[f32], dst: &mut [f32], width: usize, height: usize, sigma: f32) {
-    fast_gaussian_blur_cancellable(src, dst, width, height, sigma, None);
+    BlurScratch::default().blur(src, dst, width, height, sigma, None);
 }
 
-fn fast_gaussian_blur_cancellable(
-    src: &[f32],
-    dst: &mut [f32],
-    width: usize,
-    height: usize,
-    sigma: f32,
-    cancel: Option<&std::sync::atomic::AtomicBool>,
-) {
-    if super::is_cancelled(cancel) {
-        return;
-    }
-    let radii = compute_box_radii_3(sigma);
-    if radii == [0, 0, 0] || width <= 1 || height <= 1 {
-        dst.copy_from_slice(src);
-        return;
-    }
+#[derive(Default)]
+struct BlurScratch {
+    rows: Vec<f32>,
+    columns: Vec<f32>,
+}
 
-    let mut current = src.to_vec();
-    let mut temp = vec![0.0f32; width * height];
-    let mut transposed = vec![0.0f32; width * height];
-    let mut temp_transposed = vec![0.0f32; width * height];
-
-    for &r in &radii {
-        if super::is_cancelled(cancel) {
+impl BlurScratch {
+    fn blur(
+        &mut self,
+        src: &[f32],
+        dst: &mut [f32],
+        width: usize,
+        height: usize,
+        sigma: f32,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) {
+        let radii = compute_box_radii_3(sigma);
+        if radii == [0, 0, 0] || width <= 1 || height <= 1 {
+            dst.copy_from_slice(src);
             return;
         }
-        if r > 0 {
-            // Horizontal blur on rows (width x height)
-            box_blur_horizontal(&current, &mut temp, width, height, r, cancel);
+        self.rows.resize(src.len(), 0.0);
+        self.columns.resize(src.len(), 0.0);
+        let mut first_pass = true;
+        for radius in radii.into_iter().filter(|radius| *radius > 0) {
             if super::is_cancelled(cancel) {
                 return;
             }
-            // Transpose (width x height) -> (height x width)
-            transpose(&temp, &mut transposed, width, height, cancel);
+            let input = if first_pass { src } else { &*dst };
+            box_blur_horizontal(input, &mut self.rows, width, radius, cancel);
             if super::is_cancelled(cancel) {
                 return;
             }
-            // Horizontal blur on transposed rows (height x width)
-            box_blur_horizontal(&transposed, &mut temp_transposed, height, width, r, cancel);
+            transpose(&self.rows, &mut self.columns, width, height, cancel);
             if super::is_cancelled(cancel) {
                 return;
             }
-            // Transpose back (height x width) -> (width x height)
-            transpose(&temp_transposed, &mut current, height, width, cancel);
+            box_blur_horizontal(&self.columns, &mut self.rows, height, radius, cancel);
+            if super::is_cancelled(cancel) {
+                return;
+            }
+            transpose(&self.rows, dst, height, width, cancel);
+            first_pass = false;
         }
     }
-    dst.copy_from_slice(&current);
 }
 
 /// Compute 2D gradient magnitude using Scharr 3x3 filter.
@@ -240,7 +238,9 @@ pub(super) fn apply_structure_cancellable(
         return None;
     }
     let (width, height) = (img.width() as usize, img.height() as usize);
-    if width == 0 || height == 0 || params.amount.abs() < 0.001 {
+    let defaults = StructureParams::default();
+    let amount = super::effect_value(params.amount, -100.0, 100.0, defaults.amount);
+    if width == 0 || height == 0 || amount.abs() < 0.001 {
         return Some(img.clone());
     }
 
@@ -250,16 +250,15 @@ pub(super) fn apply_structure_cancellable(
     let mut luma = vec![0.0f32; n_pixels];
     let mut chromas = vec![(0.0f32, 0.0f32, 255u8); n_pixels];
 
-    let pixels: Vec<Rgba<u8>> = img.pixels().copied().collect();
     luma.par_chunks_exact_mut(width)
         .zip(chromas.par_chunks_exact_mut(width))
-        .zip(pixels.par_chunks_exact(width))
+        .zip(img.as_raw().par_chunks_exact(width * 4))
         .for_each(|((l_row, c_row), p_row)| {
             if super::is_cancelled(cancel) {
                 return;
             }
             for x in 0..width {
-                let p = p_row[x];
+                let p = &p_row[x * 4..][..4];
                 let r = p[0] as f32 / 255.0;
                 let g = p[1] as f32 / 255.0;
                 let b = p[2] as f32 / 255.0;
@@ -273,57 +272,10 @@ pub(super) fn apply_structure_cancellable(
     let min_dim = width.min(height) as f32;
     let s = (min_dim / 1024.0).powf(0.6).clamp(0.35, 4.0);
 
-    // 3. Compute edge protection mask from gradient magnitude
-    let mut grad_raw = vec![0.0f32; n_pixels];
-    if super::is_cancelled(cancel) {
-        return None;
-    }
-    compute_gradient_magnitude(&luma, &mut grad_raw, width, height, cancel);
-
-    let mut grad_smooth = vec![0.0f32; n_pixels];
-    if super::is_cancelled(cancel) {
-        return None;
-    }
-    fast_gaussian_blur_cancellable(&grad_raw, &mut grad_smooth, width, height, 2.0 * s, cancel);
-
-    let edge_threshold = 0.06 + (100.0 - params.edge_protection.clamp(0.0, 100.0)) * 0.0016;
-
-    // 4. Multiscale decomposition: 4 spatial scale levels
-    let sigma_1 = 1.2 * s;
-    let sigma_2 = 2.8 * s;
-    let sigma_3 = 6.5 * s;
-    let sigma_4 = 15.0 * s;
-
-    let delta_sigma_2 = (sigma_2 * sigma_2 - sigma_1 * sigma_1).max(0.01).sqrt();
-    let delta_sigma_3 = (sigma_3 * sigma_3 - sigma_2 * sigma_2).max(0.01).sqrt();
-    let delta_sigma_4 = (sigma_4 * sigma_4 - sigma_3 * sigma_3).max(0.01).sqrt();
-
-    let mut b1 = vec![0.0f32; n_pixels];
-    if super::is_cancelled(cancel) {
-        return None;
-    }
-    fast_gaussian_blur_cancellable(&luma, &mut b1, width, height, sigma_1, cancel);
-
-    let mut b2 = vec![0.0f32; n_pixels];
-    if super::is_cancelled(cancel) {
-        return None;
-    }
-    fast_gaussian_blur_cancellable(&b1, &mut b2, width, height, delta_sigma_2, cancel);
-
-    let mut b3 = vec![0.0f32; n_pixels];
-    if super::is_cancelled(cancel) {
-        return None;
-    }
-    fast_gaussian_blur_cancellable(&b2, &mut b3, width, height, delta_sigma_3, cancel);
-
-    let mut b4 = vec![0.0f32; n_pixels];
-    if super::is_cancelled(cancel) {
-        return None;
-    }
-    fast_gaussian_blur_cancellable(&b3, &mut b4, width, height, delta_sigma_4, cancel);
-
-    // 5. Band weights modulated by detail_scale (-50 to +50)
-    let k = params.detail_scale.clamp(-50.0, 50.0) / 50.0;
+    let edge_protection =
+        super::effect_value(params.edge_protection, 0.0, 100.0, defaults.edge_protection);
+    let edge_threshold = 0.06 + (100.0 - edge_protection) * 0.0016;
+    let k = super::effect_value(params.detail_scale, -50.0, 50.0, defaults.detail_scale) / 50.0;
     let (w1, w2, w3, w4) = if k < 0.0 {
         let abs_k = -k;
         (
@@ -341,7 +293,38 @@ pub(super) fn apply_structure_cancellable(
         )
     };
 
-    let tau_core = 0.005;
+    let mut blur = BlurScratch::default();
+    let mut previous = vec![0.0; n_pixels];
+    let mut current = vec![0.0; n_pixels];
+    let mut gradient = vec![0.0; n_pixels];
+    compute_gradient_magnitude(&luma, &mut previous, width, height, cancel);
+    blur.blur(&previous, &mut gradient, width, height, 2.0 * s, cancel);
+
+    // Accumulate bands as they are computed, retaining just two blur levels.
+    let sigmas = [1.2 * s, 2.8 * s, 6.5 * s, 15.0 * s];
+    blur.blur(&luma, &mut previous, width, height, sigmas[0], cancel);
+    if super::is_cancelled(cancel) {
+        return None;
+    }
+    let mut details: Vec<f32> = luma
+        .par_iter()
+        .zip(&previous)
+        .map(|(&fine, &coarse)| w1 * soft_core(fine - coarse, 0.005))
+        .collect();
+    for (band, weight) in sigmas.windows(2).zip([w2, w3, w4]) {
+        let sigma = (band[1] * band[1] - band[0] * band[0]).max(0.01).sqrt();
+        blur.blur(&previous, &mut current, width, height, sigma, cancel);
+        if super::is_cancelled(cancel) {
+            return None;
+        }
+        details
+            .par_iter_mut()
+            .zip(&previous)
+            .zip(&current)
+            .for_each(|((detail, &fine), &coarse)| *detail += weight * (fine - coarse));
+        std::mem::swap(&mut previous, &mut current);
+    }
+    drop((blur, previous, current));
 
     // 6. Synthesize output pixels into raw RGBA buffer
     let mut raw_bytes = vec![0u8; n_pixels * 4];
@@ -358,28 +341,18 @@ pub(super) fn apply_structure_cancellable(
                 let idx = row_start + x;
                 let l_orig = luma[idx];
 
-                // Detail bandpass layers
-                let d1 = l_orig - b1[idx];
-                let d2 = b1[idx] - b2[idx];
-                let d3 = b2[idx] - b3[idx];
-                let d4 = b3[idx] - b4[idx];
-
-                let d1_cored = soft_core(d1, tau_core);
-
-                let total_detail = w1 * d1_cored + w2 * d2 + w3 * d3 + w4 * d4;
-
-                // Soft edge-stop mask: 1.0 in texture/flat areas, drops near boundaries
-                let g = grad_smooth[idx] / edge_threshold;
+                // Soft edge-stop mask protects high-contrast boundaries.
+                let g = gradient[idx] / edge_threshold;
                 let g3 = g * g * g;
                 let edge_mask = 1.0 / (1.0 + g3);
 
-                let delta = total_detail * edge_mask;
+                let delta = details[idx] * edge_mask;
 
                 // Positive amount enhances texture; negative amount suppresses texture
-                let l_new = if params.amount >= 0.0 {
-                    l_orig + (params.amount / 50.0) * delta
+                let l_new = if amount >= 0.0 {
+                    l_orig + (amount / 50.0) * delta
                 } else {
-                    l_orig + (params.amount / 100.0) * delta
+                    l_orig + (amount / 100.0) * delta
                 };
 
                 let l_clamped = l_new.clamp(0.0, 1.0);

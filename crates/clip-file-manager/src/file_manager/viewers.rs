@@ -76,14 +76,14 @@ enum ViewerSession {
     Comparison(Box<DiffViewerState>),
     EngineeringComparison(Box<super::engineering_compare::Viewer>),
     Archive(super::container_preview::archive::Viewer),
-    System(super::system::Inspector),
+    System(Box<super::system::Inspector>),
     Font(super::font_strip::viewer::Viewer),
     Notebook(super::notebook::viewer::Viewer),
     Book(super::ebook::Viewer),
     Mail(super::mail::Viewer),
     Calendar(super::calendar::Viewer),
     Database(super::database::Viewer),
-    Geography(super::geography::Viewer),
+    Geography(Box<super::geography::Viewer>),
     Minecraft(Box<super::minecraft::Viewer>),
     Toolpath(super::gcode::Viewer),
     Embroidery(Box<super::embroidery::Viewer>),
@@ -91,13 +91,13 @@ enum ViewerSession {
     VcvPatch(Box<super::vcv_strip::Viewer>),
     Multisample(super::multisample::Viewer),
     Image(Box<ImagePreviewState>),
-    Text(super::text_editor::TextSession),
+    Text(Box<super::text_editor::TextSession>),
     Audio(Box<AudioPreviewState>),
     Pdf(PdfEditorState),
     Sheet(SpreadsheetViewerState),
     Midi(MidiViewerState),
     Model(Model3dViewerState),
-    Scene(SplatViewerState),
+    Scene(Box<SplatViewerState>),
     Signals(Box<super::signal_view::Viewer>),
     Touchstone(Box<super::touchstone_view::Viewer>),
     RfComparison(Box<super::touchstone_view::compare::Viewer>),
@@ -235,6 +235,12 @@ impl Viewers {
         self.open_on(path, false);
     }
 
+    pub(super) fn open_pinned_map(&mut self, path: PathBuf, file: std::fs::File) {
+        self.open_job(path, false, move |name, cancelled| {
+            load_pinned_map(name, file, cancelled)
+        });
+    }
+
     pub fn open_poi_folder(&mut self, path: PathBuf) {
         self.open_job(path, false, |source, cancelled| {
             super::geography::Viewer::load_poi_folder(source, cancelled)
@@ -244,7 +250,7 @@ impl Viewers {
 
     pub fn open_location(&mut self, location: &little_clip_core::geography::places::Location) {
         match super::geography::Viewer::from_location(location) {
-            Ok(viewer) => self.session = Some(ViewerSession::Geography(viewer)),
+            Ok(viewer) => self.session = Some(ViewerSession::Geography(Box::new(viewer))),
             Err(error) => self.error = Some(error),
         }
     }
@@ -968,6 +974,42 @@ fn kind(path: &Path) -> Kind {
     }
 }
 
+fn load_pinned_map(
+    name: &Path,
+    mut file: std::fs::File,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<(Loaded, Option<FileSource>), String> {
+    use little_clip_core::{
+        geography::{Document, trajectory::Trajectory},
+        minecraft,
+    };
+
+    if file.metadata().map_err(|error| error.to_string())?.is_dir() || minecraft::is_map_file(name)
+    {
+        let world = minecraft::World::open_pinned(name, file, cancelled)?;
+        return Ok((
+            Loaded::Minecraft(Box::new(super::minecraft::Viewer::from_world(world))),
+            None,
+        ));
+    }
+    let identity = FileSource::capture_file(&file)?;
+    let viewer = if Format::for_path(name) == Some(Format::Geography) {
+        let document = Document::from_open_file(name, &mut file)?;
+        super::geography::Viewer::from_named_document(name, document)
+    } else {
+        let trajectory = Trajectory::read_open_file(name, &mut file, cancelled)?
+            .ok_or("Unsupported map or trajectory file")?;
+        super::geography::Viewer::from_trajectory(trajectory)?
+    };
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Map opening cancelled".into());
+    }
+    if FileSource::capture_file(&file)? != identity {
+        return Err("Map source changed during opening".into());
+    }
+    Ok((Loaded::Geography(Box::new(viewer)), Some(identity)))
+}
+
 // Separate ordinary-file identity admission/publication from job orchestration.
 fn load_file_session(
     source: &Path,
@@ -1260,7 +1302,10 @@ fn session(
         }
         Loaded::Notebook(viewer) => ViewerSession::Notebook(viewer),
         Loaded::Book(viewer) => ViewerSession::Book(viewer),
-        Loaded::Multisample(viewer) => ViewerSession::Multisample(*viewer),
+        Loaded::Multisample(mut viewer) => {
+            viewer.set_check(check);
+            ViewerSession::Multisample(*viewer)
+        }
         Loaded::Embroidery(viewer) => ViewerSession::Embroidery(viewer),
         Loaded::Signals(mut viewer) => {
             viewer.set_check(check);
@@ -1296,7 +1341,7 @@ fn session(
         Loaded::Eda(viewer) => ViewerSession::Eda(viewer),
         Loaded::Toolpath(viewer) => ViewerSession::Toolpath(viewer),
         Loaded::VcvPatch(viewer) => ViewerSession::VcvPatch(viewer),
-        Loaded::Geography(viewer) => ViewerSession::Geography(*viewer),
+        Loaded::Geography(viewer) => ViewerSession::Geography(viewer),
         Loaded::Minecraft(mut viewer) => {
             viewer.set_check(check);
             ViewerSession::Minecraft(viewer)
@@ -1305,7 +1350,9 @@ fn session(
         Loaded::Calendar(viewer) => ViewerSession::Calendar(viewer),
         Loaded::Mail(viewer) => ViewerSession::Mail(viewer),
         Loaded::Font(viewer) => ViewerSession::Font(viewer),
-        Loaded::System(document) => ViewerSession::System(super::system::Inspector::new(*document)),
+        Loaded::System(document) => {
+            ViewerSession::System(super::system::Inspector::new(*document).into())
+        }
         Loaded::Image(data, source) => ViewerSession::Image(Box::new(
             ImagePreviewState::from_decoded(
                 data,
@@ -1323,7 +1370,7 @@ fn session(
             check,
         )),
         Loaded::VideoAudio(prepared) => ViewerSession::Audio(Box::new(prepared.studio(config))),
-        Loaded::Text(state) => ViewerSession::Text(*state),
+        Loaded::Text(state) => ViewerSession::Text(state),
         Loaded::Sheet(data) => ViewerSession::Sheet(SpreadsheetViewerState::new(data, Some(path))),
         Loaded::Midi(data) => ViewerSession::Midi(MidiViewerState::from_parsed_file(path, data)),
         Loaded::OfficePdf {
@@ -1356,7 +1403,9 @@ fn session(
             ViewerSession::Pdf(PdfEditorState::new_checked(path, check).with_protected_outputs())
         }
         _ if little_clip_scene::is_splat_file(&path) => ViewerSession::Scene(
-            SplatViewerState::from_file_checked(path, check).with_config(config.model3d.clone()),
+            SplatViewerState::from_file_checked(path, check)
+                .with_config(config.model3d.clone())
+                .into(),
         ),
         _ => ViewerSession::Model(
             Model3dViewerState::from_file_checked(path, check).with_config(config.model3d.clone()),
@@ -2017,6 +2066,21 @@ internal events logged
     }
 
     #[test]
+    fn pinned_geography_uses_the_original_format_and_never_reads_a_replacement() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("track.geojson");
+        std::fs::write(&path, br#"{"type":"Point","coordinates":[-90.0,40.0]}"#).unwrap();
+        let file = little_clip_core::kernel_interface::open_content(&path, true).unwrap();
+        let moved = scratch.path().join("original");
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::write(&path, b"invalid replacement").unwrap();
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let (loaded, identity) = load_pinned_map(&path, file, &cancelled).unwrap();
+        assert!(matches!(loaded, Loaded::Geography(_)));
+        assert_eq!(identity.unwrap().path(), moved);
+    }
+
+    #[test]
     fn trajectory_files_open_as_geography() {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples");
         let config = AppConfig::default();
@@ -2031,6 +2095,15 @@ internal events logged
         ] {
             assert!(
                 matches!(open(&examples.join(file)), Loaded::Geography(_)),
+                "{file}"
+            );
+            let path = examples.join(file);
+            let handle = little_clip_core::kernel_interface::open_content(&path, true).unwrap();
+            assert!(
+                matches!(
+                    load_pinned_map(&path, handle, &cancelled),
+                    Ok((Loaded::Geography(_), Some(_)))
+                ),
                 "{file}"
             );
         }

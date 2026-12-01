@@ -6,7 +6,11 @@ mod spectrum;
 pub(super) mod strip;
 mod waterfall;
 
-use super::{preview_copy, preview_copy::Copies, preview_job::Task};
+use super::{
+    preview_copy,
+    preview_copy::Copies,
+    read_job::{self, Job as ReadJob, poll as take_result},
+};
 use crate::file_source::{FileSource, ReadCheck};
 use egui::{Context, TextureHandle, TextureOptions, Ui};
 use little_clip_core::{
@@ -26,7 +30,6 @@ const MAX_EXPORT_SAMPLES: u64 = 262_144;
 const WATERFALL_ROWS: usize = 192;
 const FFT_SIZES: [usize; 5] = [128, 256, 512, 1024, 4096];
 static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(3, 5));
-type ReadJob<T> = Task<Result<T, String>>;
 
 struct Loaded {
     recording: Arc<Recording>,
@@ -428,23 +431,8 @@ fn start_job<T: Send + 'static>(
     ctx: &Context,
     run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
 ) -> ReadJob<T> {
-    let ctx = ctx.clone();
-    Task::start(&JOBS, Duration::from_secs(12), move |cancel| {
-        let result = run(cancel);
-        ctx.request_repaint();
-        result
-    })
-    .with_response_deadline(Duration::from_secs(15))
-}
-
-fn take_result<T: Send + 'static>(job: &mut Option<ReadJob<T>>) -> Option<Result<T, String>> {
-    let result = job.as_ref()?.poll()?;
-    *job = None;
-    Some(
-        result
-            .map_err(|error| error.to_string())
-            .and_then(|result| result),
-    )
+    read_job::start(&JOBS, ctx, Duration::from_secs(12), run)
+        .with_response_deadline(Duration::from_secs(15))
 }
 
 fn midpoint(range: &Range<u64>) -> u64 {

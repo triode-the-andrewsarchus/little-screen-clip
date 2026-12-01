@@ -16,8 +16,8 @@ use little_clip_core::palette::AppPalette;
 use little_clip_ops::pipeline::catalog::{instantiate_template, search_templates};
 use little_clip_ops::pipeline::recipes::{
     create_script_file_scaffold, get_recipes_dir, load_all_recipes, load_recipes_in_dir,
-    make_basic_template_recipe, make_pad_and_caption_recipe, save_recipe, save_recipe_in_dir,
-    sync_recipe_script_headers, sync_recipe_script_headers_in_dir,
+    make_basic_template_recipe, make_pad_and_caption_recipe, save_recipe_in_dir,
+    sync_recipe_script_headers_in_dir,
 };
 use little_clip_ops::pipeline::types::{
     Connection, NodeGraph, NodeInstance, NodeKind, PortType, Recipe,
@@ -40,12 +40,15 @@ pub struct NodeCanvasState {
     pub dragging_from: Option<(Uuid, String, bool)>, // (node_id, pin_name, is_output)
     pub node_previews: HashMap<Uuid, String>,
     pub catalog_open: bool,
+    catalog_focus_pending: bool,
     pub catalog_search: String,
     pub catalog_category: String,
     pub spawn_node_pos: Option<[f32; 2]>,
     pub save_dialog_open: bool,
+    save_focus_pending: bool,
     pub save_name: String,
     pub save_is_save_as: bool,
+    save_error: Option<String>,
     pub current_recipe_file: Option<PathBuf>,
     pub undo_stack: Vec<NodeGraph>,
     pub redo_stack: Vec<NodeGraph>,
@@ -89,12 +92,15 @@ impl NodeCanvasState {
             dragging_from: None,
             node_previews: HashMap::new(),
             catalog_open: false,
+            catalog_focus_pending: false,
             catalog_search: String::new(),
             catalog_category: "All".to_string(),
             spawn_node_pos: None,
             save_dialog_open: false,
+            save_focus_pending: false,
             save_name: String::new(),
             save_is_save_as: false,
+            save_error: None,
             current_recipe_file,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -123,6 +129,56 @@ impl NodeCanvasState {
                 editor.refresh_after_recipe_save(node);
             }
         }
+    }
+
+    fn persist_recipe(
+        &mut self,
+        name: String,
+        duplicate_scripts: bool,
+        dir: &Path,
+    ) -> Result<(), String> {
+        self.save_script_drafts()
+            .map_err(|error| format!("Could not save script edits: {error}"))?;
+        let mut graph = self.graph.clone();
+        sync_recipe_script_headers_in_dir(&mut graph, &name, duplicate_scripts, dir)
+            .map_err(|error| format!("Could not update recipe scripts: {error}"))?;
+        let recipe = Recipe {
+            name,
+            description: "Custom user recipe".into(),
+            input_type: little_clip_ops::pipeline::types::RecipeInputType::Any,
+            tags: vec!["custom".into()],
+            graph,
+        };
+        let path = save_recipe_in_dir(&recipe, dir)
+            .map_err(|error| format!("Could not save recipe: {error}"))?;
+        self.graph = recipe.graph;
+        self.current_recipe_file = Some(path);
+        self.selected_recipe_name = recipe.name;
+        self.refresh_saved_script_editors();
+        self.reload_recipes_in_dir(dir);
+        self.status_message = Some((
+            format!("Saved recipe '{}'", self.selected_recipe_name),
+            false,
+        ));
+        Ok(())
+    }
+
+    fn delete_node(&mut self, id: Uuid) {
+        self.snapshot_undo();
+        self.graph.nodes.retain(|node| node.id != id);
+        self.graph
+            .connections
+            .retain(|wire| wire.from_node != id && wire.to_node != id);
+        self.script_editors.remove(&id);
+        if self.selected_node == Some(id) {
+            self.selected_node = None;
+        }
+        self.status_message = Some(("Deleted node".into(), false));
+    }
+
+    fn prune_script_editors(&mut self) {
+        self.script_editors
+            .retain(|id, _| self.graph.nodes.iter().any(|node| node.id == *id));
     }
 
     fn apply_property_edits(&mut self, edits: Vec<(Uuid, String, String)>, focused: Option<Id>) {
@@ -157,6 +213,7 @@ impl NodeCanvasState {
         if let Some(prev) = self.undo_stack.pop() {
             self.redo_stack.push(self.graph.clone());
             self.graph = prev;
+            self.prune_script_editors();
             self.status_message = Some(("↶ Undo".to_string(), false));
         }
     }
@@ -166,12 +223,9 @@ impl NodeCanvasState {
         if let Some(next) = self.redo_stack.pop() {
             self.undo_stack.push(self.graph.clone());
             self.graph = next;
+            self.prune_script_editors();
             self.status_message = Some(("↷ Redo".to_string(), false));
         }
-    }
-
-    pub fn reload_recipes(&mut self) {
-        self.available_recipes = load_all_recipes();
     }
 
     fn reload_recipes_in_dir(&mut self, dir: &Path) {

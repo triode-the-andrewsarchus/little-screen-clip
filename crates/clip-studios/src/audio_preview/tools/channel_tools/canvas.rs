@@ -1,5 +1,13 @@
 use super::*;
 
+fn channel_peak_segment(x: f32, center: f32, scale: f32, peaks: [f32; 2]) -> Option<[Pos2; 2]> {
+    let points = peaks.map(|peak| Pos2::new(x, center - peak * scale));
+    points
+        .iter()
+        .all(|point| point.is_finite())
+        .then_some(points)
+}
+
 impl AudioPreviewState {
     pub(in crate::audio_preview) fn paint_channel_canvas(
         &mut self,
@@ -9,7 +17,12 @@ impl AudioPreviewState {
         track: Rect,
     ) {
         let [ruler, _, _, _, scroll] = layout::AudioWorkspace::inspect_timeline_rects(track);
-        if self.analysis.is_none() {
+        if self.analysis.is_none()
+            || !track.is_positive()
+            || !track.is_finite()
+            || !self.view_start_sec.is_finite()
+            || !self.view_duration_sec.is_finite()
+        {
             return;
         }
         if let (Some(source), Some(derived)) = (
@@ -36,9 +49,9 @@ impl AudioPreviewState {
         let start = self.view_start_sec;
         let duration = self.view_duration_sec.max(0.0001);
         let time_x = |time: f32| track.min.x + (time - start) / duration * track.width();
-        let interval = time_ruler_interval(duration);
+        let interval = time_ruler_interval(duration).max(duration / 4094.0);
         let mut time = (start / interval).ceil() * interval;
-        while time <= start + duration {
+        while time.is_finite() && time <= start + duration {
             let x = time_x(time);
             painter.text(
                 Pos2::new(x, ruler.center().y),
@@ -47,7 +60,11 @@ impl AudioPreviewState {
                 egui::FontId::monospace(11.0),
                 colors.text_secondary,
             );
-            time += interval;
+            let next = time + interval;
+            if next <= time {
+                break;
+            }
+            time = next;
         }
         let plots = Rect::from_min_max(
             Pos2::new(track.min.x, ruler.max.y + 4.0),
@@ -72,7 +89,7 @@ impl AudioPreviewState {
         let thumb = Rect::from_min_size(
             Pos2::new(scroll.min.x + start / total * scroll.width(), scroll.min.y),
             Vec2::new(
-                (duration / total * scroll.width()).clamp(1.0, scroll.width()),
+                (duration / total * scroll.width()).clamp(scroll.width().min(1.0), scroll.width()),
                 scroll.height(),
             ),
         );
@@ -135,22 +152,22 @@ impl AudioPreviewState {
             };
             let wave_painter = painter.with_clip_rect(wave);
             let columns = wave.width().ceil().max(1.0) as usize;
+            // Derived signals have a ±2 range; original channels use ±1.
+            let scale = sign * wave.height() * if index < 2 { 0.45 } else { 0.225 };
             for column in 0..columns {
                 let first = ((start + column as f32 / columns as f32 * duration).max(0.0)
                     * analysis.sample_rate as f32) as usize;
                 let last = ((start + (column + 1) as f32 / columns as f32 * duration).max(0.0)
                     * analysis.sample_rate as f32) as usize;
-                let (min, max, rgb) = analysis.query_peaks(channel, first, last.max(first + 1));
+                let (min, max, rgb) =
+                    analysis.query_peaks(channel, first, last.max(first.saturating_add(1)));
                 let x = wave.min.x + column as f32;
-                // Derived signals have a ±2 range; original channels use ±1.
-                let scale = wave.height() * if index < 2 { 0.45 } else { 0.225 };
-                wave_painter.line_segment(
-                    [
-                        Pos2::new(x, wave.center().y - min * sign * scale),
-                        Pos2::new(x, wave.center().y - max * sign * scale),
-                    ],
-                    Stroke::new(1.0_f32, Color32::from_rgb(rgb[0], rgb[1], rgb[2])),
-                );
+                if let Some(segment) = channel_peak_segment(x, wave.center().y, scale, [min, max]) {
+                    wave_painter.line_segment(
+                        segment,
+                        Stroke::new(1.0_f32, Color32::from_rgb(rgb[0], rgb[1], rgb[2])),
+                    );
+                }
             }
             paint_spectrogram_surface(
                 painter,
@@ -338,5 +355,21 @@ impl AudioPreviewState {
         }
         self.sync_channel_monitor();
         hovered
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_samples_leave_a_gap_instead_of_emitting_nonfinite_waveform_geometry() {
+        assert!(channel_peak_segment(2.0, 10.0, 5.0, [0.1, f32::NAN]).is_none());
+        assert!(channel_peak_segment(2.0, 10.0, 5.0, [f32::NEG_INFINITY, 0.2]).is_none());
+        assert!(channel_peak_segment(2.0, 10.0, 5.0, [f32::MAX, 0.2]).is_none());
+        assert_eq!(
+            channel_peak_segment(2.0, 10.0, -5.0, [-1.0, 1.0]),
+            Some([Pos2::new(2.0, 5.0), Pos2::new(2.0, 15.0)])
+        );
     }
 }

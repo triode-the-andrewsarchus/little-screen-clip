@@ -388,11 +388,23 @@ impl Selection {
         let (position, time) = match edge {
             Edge::Start => (
                 &mut self.clip.start_ms,
-                time.clamp(self.window.start, self.clip.end_ms - interval),
+                time.clamp(
+                    self.window.start,
+                    self.clip
+                        .end_ms
+                        .saturating_sub(interval)
+                        .max(self.window.start),
+                ),
             ),
             Edge::End => (
                 &mut self.clip.end_ms,
-                time.clamp(self.clip.start_ms + interval, self.window.end),
+                time.clamp(
+                    self.clip
+                        .start_ms
+                        .saturating_add(interval)
+                        .min(self.window.end),
+                    self.window.end,
+                ),
             ),
         };
         if *position != time {
@@ -525,6 +537,17 @@ mod tests {
         selection.set_edge(Edge::Start, u64::MAX);
         assert_eq!(selection.clip.start_ms, original_window.start);
         assert_eq!(selection.window, original_window);
+    }
+
+    #[test]
+    fn trimming_a_clip_shorter_than_one_frame_keeps_both_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = source(dir.path());
+        Arc::get_mut(&mut source.metadata).unwrap().duration_ms = 20;
+        let mut selection = Selection::new(Clip::new(source, (0.0, 1.0)).unwrap(), 1);
+        selection.set_edge(Edge::Start, u64::MAX);
+        selection.set_edge(Edge::End, 0);
+        assert_eq!(selection.clip.start_ms..selection.clip.end_ms, 0..20);
     }
 
     fn source(directory: &Path) -> Source {

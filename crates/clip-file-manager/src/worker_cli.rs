@@ -10,32 +10,8 @@ pub fn run() -> bool {
     let Some(flag) = args.first().and_then(|arg| arg.to_str()) else {
         return false;
     };
-    if flag == "--internal-fuse-binwalk-daemon" {
-        let mut writable = false;
-        let mut paths = Vec::new();
-        for arg in args.into_iter().skip(1) {
-            let s = arg.to_string_lossy();
-            if s == "--writable" || s == "-w" {
-                writable = true;
-            } else {
-                paths.push(std::path::PathBuf::from(arg));
-            }
-        }
-        if paths.len() != 2 {
-            eprintln!("Usage: --internal-fuse-binwalk-daemon [-w] <binary_path> <mountpoint>");
-            std::process::exit(2);
-        }
-        let result = crate::file_manager::fuse_binwalk::run_fuse_binwalk_daemon(
-            &paths[0], &paths[1], writable,
-        );
-        if let Err(error) = result {
-            eprintln!("FUSE binwalk daemon: {error}");
-            std::process::exit(2);
-        }
-        return true;
-    }
     let expected = match flag {
-        "--download-nasadem" => args.len(),
+        "--download-nasadem" | "--internal-fuse-binwalk-daemon" => args.len(),
         "--internal-file-search-reader" | "--internal-file-extraction-plan" => 1,
         "--internal-system-console-snapshot" | "--internal-system-processes" => 2,
         "--internal-system-inspector" => 3,
@@ -61,6 +37,10 @@ pub fn run() -> bool {
 fn dispatch(flag: &str, args: &[std::ffi::OsString]) -> Result<(), String> {
     use std::path::Path;
     match flag {
+        "--internal-fuse-binwalk-daemon" => {
+            let (source, directory, writable) = fuse_binwalk_arguments(args)?;
+            crate::file_manager::fuse_binwalk::run_fuse_binwalk_daemon(source, directory, writable)
+        }
         "--download-nasadem" => crate::file_manager::geography_downloader::nasadem::cli(args),
         "--internal-file-search-reader" => crate::file_manager::search::run_reader(),
         "--internal-file-extraction-plan" => crate::file_manager::search::run_extraction(),
@@ -75,5 +55,58 @@ fn dispatch(flag: &str, args: &[std::ffi::OsString]) -> Result<(), String> {
             crate::file_manager::system::run_worker(Path::new(&args[0]), Path::new(&args[1]))
         }
         _ => Err("Unknown internal worker".into()),
+    }
+}
+
+fn fuse_binwalk_arguments(
+    args: &[std::ffi::OsString],
+) -> Result<(std::os::fd::RawFd, std::os::fd::RawFd, bool), String> {
+    let (source, directory, writable) = match args {
+        [separator, source, directory] if separator == "--" => (source, directory, false),
+        [option, separator, source, directory]
+            if (option == "-w" || option == "--writable") && separator == "--" =>
+        {
+            (source, directory, true)
+        }
+        _ => {
+            return Err(
+                "Usage: --internal-fuse-binwalk-daemon [-w] -- <source-fd> <mount-fd>".into(),
+            );
+        }
+    };
+    let descriptor = |argument: &std::ffi::OsStr| {
+        argument
+            .to_str()
+            .and_then(|value| value.parse::<std::os::fd::RawFd>().ok())
+            .filter(|&fd| fd >= 3)
+            .ok_or_else(|| "Invalid FUSE binwalk descriptor".to_string())
+    };
+    Ok((descriptor(source)?, descriptor(directory)?, writable))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fuse_binwalk_requires_separated_descriptor_arguments() {
+        let parse = |args: &[&str]| {
+            fuse_binwalk_arguments(
+                &args
+                    .iter()
+                    .map(std::ffi::OsString::from)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(parse(&["--", "3", "7"]), Ok((3, 7, false)));
+        assert_eq!(parse(&["-w", "--", "3", "7"]), Ok((3, 7, true)));
+        for args in [
+            &["3", "7"][..],
+            &["--", "3", "-w"],
+            &["--", "2", "7"],
+            &["--", "/proc/self/fd/3", "7"],
+        ] {
+            assert!(parse(args).is_err());
+        }
     }
 }

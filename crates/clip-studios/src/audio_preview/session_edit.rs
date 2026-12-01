@@ -59,12 +59,12 @@ pub(super) fn build_channel_signals(source: &FullAudioAnalysis) -> FullAudioAnal
         total_frames: sum.len(),
         ch1_samples: sum,
         ch2_samples: Some(difference),
-        peaks_lvl0_ch1: s0,
-        peaks_lvl1_ch1: s1,
-        peaks_lvl2_ch1: s2,
-        peaks_lvl0_ch2: Some(d0),
-        peaks_lvl1_ch2: Some(d1),
-        peaks_lvl2_ch2: Some(d2),
+        peaks_lvl0_ch1: s0.into(),
+        peaks_lvl1_ch1: s1.into(),
+        peaks_lvl2_ch1: s2.into(),
+        peaks_lvl0_ch2: Some(d0.into()),
+        peaks_lvl1_ch2: Some(d1.into()),
+        peaks_lvl2_ch2: Some(d2.into()),
         ..Default::default()
     }
 }
@@ -157,6 +157,13 @@ pub(super) fn render_session_file(
     render_audio_file(source, expected, check, &region, mode, cancelled, None)
 }
 
+pub(super) fn audio_session_directory() -> Result<std::fs::File, String> {
+    little_clip_core::kernel_interface::create_content_directory(
+        &std::env::temp_dir().join("little_clip_audio_sessions"),
+    )
+    .map_err(|error| error.to_string())
+}
+
 pub(super) fn render_audio_file(
     source: &Path,
     expected: Option<&crate::file_source::FileSource>,
@@ -173,10 +180,7 @@ pub(super) fn render_audio_file(
     let (input, observed) = check.open(source, expected, cancelled)?;
     let directory = match directory {
         Some(directory) => directory,
-        None => little_clip_core::kernel_interface::create_content_directory(
-            &std::env::temp_dir().join("little_clip_audio_sessions"),
-        )
-        .map_err(|error| error.to_string())?,
+        None => audio_session_directory()?,
     };
     let anchor = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     let staging = tempfile::Builder::new()
@@ -411,7 +415,7 @@ impl AudioPreviewState {
                 self.session_transients = self
                     .analysis
                     .as_ref()
-                    .map(|analysis| analysis.transients.clone().into());
+                    .map(|analysis| analysis.transients.clone());
                 self.is_loading_analysis = false;
                 match job.action {
                     SessionEditAction::Channels => {}

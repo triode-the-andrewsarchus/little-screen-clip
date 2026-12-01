@@ -139,21 +139,35 @@ impl Document {
     /// Loads a supported geographic file through a bounded, revision-checked snapshot.
     pub fn from_path(path: &std::path::Path) -> Result<Self, String> {
         let bytes = crate::file_source::read_file_snapshot(path, MAX_BYTES)?;
+        Self::parse_named(path, &bytes)
+    }
+
+    /// Loads a geographic document from a retained file and its original format hint.
+    pub fn from_open_file(
+        path: &std::path::Path,
+        file: &mut std::fs::File,
+    ) -> Result<Self, String> {
+        let (bytes, _) = crate::file_source::read_held_snapshot(file, MAX_BYTES)
+            .map_err(|error| error.to_string())?;
+        Self::parse_named(path, &bytes)
+    }
+
+    fn parse_named(path: &std::path::Path, bytes: &[u8]) -> Result<Self, String> {
         match path
             .extension()
             .unwrap_or_default()
             .to_ascii_lowercase()
             .to_str()
         {
-            Some("geojson") => Self::geojson(&bytes),
-            Some("rctrk") => Self::radiacode(&bytes),
-            Some("gpx") => Self::gpx(&bytes),
+            Some("geojson") => Self::geojson(bytes),
+            Some("rctrk") => Self::radiacode(bytes),
+            Some("gpx") => Self::gpx(bytes),
             Some("poi") => poi::parse(
                 path.file_stem()
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned(),
-                &bytes,
+                bytes,
             ),
             _ => Err("Unsupported geographic file type".into()),
         }

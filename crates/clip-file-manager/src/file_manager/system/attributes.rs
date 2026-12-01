@@ -280,18 +280,19 @@ fn fallback_family(path: &Path) -> Family {
     {
         return Family::Module;
     }
-    let cpu = Path::new("/sys/devices/system/cpu");
-    if same_object(path, cpu) || same_object(path, &cpu.join("cpufreq")) {
+    let cpu = Path::new(super::cpu::ROOT);
+    let frequency = cpu.join("cpufreq");
+    if same_object(path, cpu) || same_object(path, &frequency) {
         return Family::Cpu;
     }
     let Some(parent) = path.parent() else {
         return Family::Unknown;
     };
-    if same_object(parent, &cpu.join("cpufreq"))
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| super::buses::numbered(name, "policy"))
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| super::buses::numbered(name, "policy"))
+        && same_object(parent, &frequency)
     {
         return Family::Cpu;
     }
@@ -327,7 +328,7 @@ pub(super) fn rules(context: &Context) -> Vec<Rule> {
         Block => BLOCK,
         Nvme => NVME,
         Net => NET,
-        Cpu => CPU,
+        Cpu => return cpu_rules(path, Path::new(super::cpu::ROOT)),
         Numa => return super::numa::rules(path),
         Hwmon => HWMON,
         Thermal => THERMAL,
@@ -440,33 +441,32 @@ fn specialized_specs(context: &Context) -> Option<&'static [Spec]> {
         {
             Some(USB_ENDPOINT)
         }
-        Family::Cpu
-            if context.relative.as_os_str().is_empty()
-                && (context.leaf == "cpu"
-                    || super::boot_firmware::same_object(
-                        Path::new(&context.path),
-                        Path::new("/sys/devices/system/cpu"),
-                    )) =>
-        {
-            Some(CPU_ROOT)
-        }
-        Family::Cpu
-            if !context.direct
-                && super::boot_firmware::same_object(
-                    Path::new(&context.path),
-                    Path::new("/sys/devices/system/cpu/cpufreq"),
-                ) =>
-        {
-            Some(&[])
-        }
-        Family::Cpu
-            if context.path.contains("/cache/")
-                && (context.direct || context.relative.parent() == Some(Path::new("cache"))) =>
-        {
-            Some(CACHE)
-        }
         _ => None,
     }
+}
+
+fn cpu_specs(group: super::cpu::Group) -> &'static [Spec] {
+    use super::cpu::Group::*;
+    match group {
+        Root => CPU_ROOT,
+        Logical(_) => CPU_LOGICAL,
+        Topology(_) => CPU_TOPOLOGY,
+        Cache(_) => CACHE,
+        FrequencyRoot | CacheRoot(_) => &[],
+        Policy => CPU_POLICY,
+    }
+}
+
+pub(super) fn cpu_rules(path: &Path, root: &Path) -> Vec<Rule> {
+    super::cpu::group(path, root).map_or_else(Vec::new, |group| materialize_specs(cpu_specs(group)))
+}
+
+pub(super) fn cpu_rule(path: &Path, root: &Path, name: &str) -> Option<Rule> {
+    let group = super::cpu::group(path, root)?;
+    let (_, label, format) = cpu_specs(group)
+        .iter()
+        .find(|(attribute, _, _)| *attribute == name)?;
+    Some(Rule::new(name, label, *format))
 }
 
 pub(super) fn rule(context: &Context, name: &str) -> Option<Rule> {
@@ -949,16 +949,18 @@ const CPU_ROOT: &[Spec] = &[
     ("isolated", "Isolated CPUs", C),
     ("nohz_full", "Full tickless CPUs", C),
 ];
-const CPU: &[Spec] = &[
-    ("online", "Online", B("Yes", "No")),
-    ("topology/physical_package_id", "Package", I),
-    ("topology/core_id", "Core", I),
-    ("topology/die_id", "Die", I),
-    ("topology/cluster_id", "Cluster", I),
-    ("topology/core_cpus_list", "Core CPUs (SMT)", C),
-    ("topology/package_cpus_list", "Package CPUs", C),
-    ("topology/thread_siblings_list", "SMT siblings", C),
-    ("topology/core_siblings_list", "Core siblings", C),
+const CPU_LOGICAL: &[Spec] = &[("online", "Online", B("Yes", "No"))];
+const CPU_TOPOLOGY: &[Spec] = &[
+    ("physical_package_id", "Package", I),
+    ("core_id", "Core", I),
+    ("die_id", "Die", I),
+    ("cluster_id", "Cluster", I),
+    ("core_cpus_list", "Core CPUs (SMT)", C),
+    ("package_cpus_list", "Package CPUs", C),
+    ("thread_siblings_list", "SMT siblings", C),
+    ("core_siblings_list", "Core siblings", C),
+];
+const CPU_POLICY: &[Spec] = &[
     (
         "scaling_cur_freq",
         "Requested/current policy frequency",
@@ -1289,7 +1291,7 @@ mod tests {
         }
         let cpu = Context::from_parts(Path::new("/sys/devices/processor0"), Some("cpu"));
         assert_eq!(cpu.family, Family::Cpu);
-        assert!(rule(&cpu, "online").is_some());
+        assert!(rule(&cpu, "online").is_none());
     }
 
     #[test]
@@ -1567,23 +1569,17 @@ mod tests {
             formatted(Family::Block, "/sys/class/block/test0", "size", "2048"),
             "1.0 MiB"
         );
-        assert_eq!(
-            formatted(
-                Family::Cpu,
-                "/sys/devices/system/cpu/cpufreq/policy0",
-                "scaling_cur_freq",
-                "4200000"
-            ),
-            "4.2 GHz"
-        );
-        assert_eq!(
-            formatted(Family::Cpu, "/sys/devices/system/cpu", "online", "0-3,8-11"),
-            "8 logical CPUs · 0-3,8-11"
-        );
-        assert_eq!(
-            formatted(Family::Cpu, "/sys/devices/system/cpu/cpu6", "online", "0"),
-            "No"
-        );
+        let root = tempfile::tempdir().unwrap();
+        for (group, name, raw, expected) in [
+            ("cpufreq/policy0", "scaling_cur_freq", "4200000", "4.2 GHz"),
+            ("", "online", "0-3,8-11", "8 logical CPUs · 0-3,8-11"),
+            ("cpu6", "online", "0", "No"),
+        ] {
+            let path = root.path().join(group);
+            std::fs::create_dir_all(&path).unwrap();
+            let rule = cpu_rule(&path, root.path(), name).unwrap();
+            assert_eq!(parse(&rule, raw).unwrap().1, expected);
+        }
     }
     #[test]
     fn nested_containers_do_not_inherit_unrelated_attribute_names() {
@@ -1617,20 +1613,11 @@ mod tests {
     }
     #[test]
     fn kernel_cache_kibibytes_are_formatted_without_unit_guessing() {
-        assert_eq!(
-            formatted(
-                Family::Cpu,
-                "/sys/devices/system/cpu/cpu0/cache/index3",
-                "size",
-                "32768K"
-            ),
-            "32.0 MiB"
-        );
-        let context = Context::from_parts(
-            Path::new("/sys/devices/system/cpu/cpu0/cache/index3"),
-            Some("cpu"),
-        );
-        let rule = rule(&context, "size").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("cpu0/cache/index3");
+        std::fs::create_dir_all(&path).unwrap();
+        let rule = cpu_rule(&path, root.path(), "size").unwrap();
+        assert_eq!(parse(&rule, "32768K").unwrap().1, "32.0 MiB");
         assert!(parse(&rule, "32M").is_err());
         assert!(parse(&rule, "18446744073709551615K").is_err());
     }

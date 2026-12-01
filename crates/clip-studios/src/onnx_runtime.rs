@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -209,6 +210,20 @@ pub fn models_cache_dir() -> PathBuf {
 pub fn is_model_cached(model_name: &str) -> bool {
     let model_path = models_cache_dir().join(model_name);
     if let Ok(meta) = std::fs::metadata(&model_path) {
+        if model_name == BIG_LAMA_MODEL_NAME {
+            let file = little_clip_core::kernel_interface::open_content(&model_path, true);
+            return file.ok().is_some_and(|file| {
+                model_file_valid(
+                    &file,
+                    model_name,
+                    true,
+                    lama_pin(BIG_LAMA_MODEL_URL),
+                    &AtomicBool::new(false),
+                    MODEL_DOWNLOAD_TIMEOUT,
+                )
+                .unwrap_or(false)
+            });
+        }
         is_valid_cached_model(model_name, meta.len())
     } else {
         false
@@ -326,6 +341,125 @@ where
 
 const MODEL_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
+#[derive(serde::Deserialize)]
+struct LamaPin {
+    name: String,
+    url: String,
+    aliases: Vec<String>,
+    bytes: u64,
+    sha256: String,
+    byte_scale: bool,
+}
+
+fn lama_pin(url: &str) -> Option<&'static LamaPin> {
+    static PINS: OnceLock<Vec<LamaPin>> = OnceLock::new();
+    PINS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../scripts/lama_models.json"))
+            .expect("bundled LaMa pins")
+    })
+    .iter()
+    .find(|pin| pin.url == url || pin.aliases.iter().any(|alias| alias == url))
+}
+
+pub(crate) fn lama_uses_byte_output(url: &str) -> bool {
+    lama_pin(url).is_some_and(|pin| pin.byte_scale)
+}
+
+const LAMA_OVERRIDE_MAX_BYTES: u64 = 512 * 1024 * 1024;
+
+struct ModelLocation<'a> {
+    cache_name: Cow<'a, str>,
+    url: &'a str,
+    pin: Option<&'static LamaPin>,
+    max_bytes: Option<u64>,
+}
+
+impl<'a> ModelLocation<'a> {
+    fn resolve(model_name: &'a str, url: &'a str) -> Result<Self, String> {
+        if model_name != BIG_LAMA_MODEL_NAME {
+            return Ok(Self {
+                cache_name: Cow::Borrowed(model_name),
+                url,
+                pin: None,
+                max_bytes: None,
+            });
+        }
+        if let Some(pin) = lama_pin(url) {
+            return Ok(Self {
+                cache_name: Cow::Borrowed(pin.name.as_str()),
+                url: &pin.url,
+                pin: Some(pin),
+                max_bytes: Some(pin.bytes),
+            });
+        }
+        if !url
+            .get(..8)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+        {
+            return Err("LaMa model downloads require HTTPS".into());
+        }
+        use sha2::{Digest, Sha256};
+        Ok(Self {
+            cache_name: Cow::Owned(format!("lama-override-{:x}.onnx", Sha256::digest(url))),
+            url,
+            pin: None,
+            max_bytes: Some(LAMA_OVERRIDE_MAX_BYTES),
+        })
+    }
+}
+
+fn lock_lama_cache(
+    directory: &std::fs::File,
+    filename: &str,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+) -> Result<rustix::fd::OwnedFd, String> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, openat};
+    use rustix::io::Errno;
+
+    let lock = openat(
+        directory,
+        format!("{filename}.lock"),
+        OFlags::CREATE | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(|error| error.to_string())?;
+    let start = Instant::now();
+    loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Model download cancelled".into());
+        }
+        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(lock),
+            Err(Errno::WOULDBLOCK | Errno::INTR) if start.elapsed() < timeout => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(format!("Could not lock LaMa cache: {error}")),
+        }
+    }
+}
+
+fn model_file_valid(
+    file: &std::fs::File,
+    model_name: &str,
+    is_lama: bool,
+    pin: Option<&LamaPin>,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+) -> Result<bool, String> {
+    let size = file.metadata().map_err(|error| error.to_string())?.len();
+    if let Some(pin) = pin {
+        if size != pin.bytes {
+            return Ok(false);
+        }
+        let source = little_clip_core::file_source::FileSource::capture_file(file)?;
+        return source
+            .sha256(file, cancelled, timeout)
+            .map(|digest| digest == pin.sha256);
+    }
+    Ok(is_valid_cached_model(model_name, size) && (!is_lama || size <= LAMA_OVERRIDE_MAX_BYTES))
+}
+
 fn download_model(
     models_dir: &Path,
     model_name: &str,
@@ -347,23 +481,73 @@ fn download_model(
         return Err("Model download cancelled".into());
     }
 
+    let started = Instant::now();
+    let location = ModelLocation::resolve(model_name, url)?;
+    let is_lama = location.max_bytes.is_some();
     let directory = create_content_directory(models_dir).map_err(|error| error.to_string())?;
+    let cache_name = location.cache_name.as_ref();
+    let _lock = is_lama
+        .then(|| lock_lama_cache(&directory, cache_name, cancelled, timeout))
+        .transpose()?;
     let anchor = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
-    let target = anchor.join(model_name);
-    let model_path = models_dir.join(model_name);
-    let cached = || match open_content(&target, true) {
-        Ok(file) => file
-            .metadata()
-            .map(|metadata| is_valid_cached_model(model_name, metadata.len())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+    let target = anchor.join(cache_name);
+    let model_path = models_dir.join(cache_name);
+    let valid = |file: &std::fs::File| {
+        model_file_valid(
+            file,
+            model_name,
+            is_lama,
+            location.pin,
+            cancelled,
+            timeout.saturating_sub(started.elapsed()),
+        )
     };
-    if cached().map_err(|error| error.to_string())? {
+    let cached = || match open_content(&target, true) {
+        Ok(file) => valid(&file),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.to_string()),
+    };
+    if cached()? {
         return Ok(model_path);
     }
 
     let staged = tempfile::NamedTempFile::new_in(&anchor).map_err(|error| error.to_string())?;
-    let (request, fd) = little_clip_core::CommandRequest::new("curl")
+    transfer_model(
+        staged.as_file(),
+        &location,
+        model_name,
+        cancelled,
+        timeout.saturating_sub(started.elapsed()),
+        &on_progress,
+    )?;
+    if !valid(staged.as_file())? {
+        return Err(format!(
+            "Downloaded model {model_name} failed size or integrity validation"
+        ));
+    }
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("Model download cancelled".into());
+    }
+    // Keep the old entry until a complete replacement is ready. Another
+    // downloader may already have published a valid model in the meantime.
+    if is_lama || !cached()? {
+        staged
+            .persist(&target)
+            .map_err(|error| format!("Failed to save downloaded model: {error}"))?;
+    }
+    on_progress(1.0, &format!("Model {model_name} download complete"));
+    Ok(model_path)
+}
+
+fn transfer_model(
+    staged: &std::fs::File,
+    location: &ModelLocation<'_>,
+    model_name: &str,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+    on_progress: &impl Fn(f32, &str),
+) -> Result<(), String> {
+    let mut request = little_clip_core::CommandRequest::new("curl")
         .args([
             "--disable",
             "--location",
@@ -379,24 +563,36 @@ fn download_model(
         ])
         .timeout(timeout)
         .own_process_group()
-        .die_with_parent()
-        .inherit_handle(staged.as_file())
+        .die_with_parent();
+    if let Some(maximum) = location.max_bytes {
+        request = request
+            .args(["--proto", "=https", "--proto-redir", "=https"])
+            .arg("--max-filesize")
+            .arg(maximum.to_string())
+            .resource_limit(rustix::process::Resource::Fsize, maximum);
+    }
+    let (request, fd) = request
+        .inherit_handle(staged)
         .map_err(|error| error.to_string())?;
 
-    let expected = expected_model_size(model_name);
+    let expected = if model_name == BIG_LAMA_MODEL_NAME {
+        location.pin.map(|pin| pin.bytes)
+    } else {
+        expected_model_size(model_name)
+    };
     let total_mb = expected.map_or(100.0, |bytes| bytes as f32 / 1_000_000.0);
     on_progress(0.01, &format!("Connecting to download {model_name}..."));
     let mut last_progress = Instant::now();
     let output = request
         .arg("--output")
         .arg(format!("/proc/self/fd/{fd}"))
-        .args(["--", url])
+        .args(["--", location.url])
         .run_cancellable_with_progress(cancelled, || {
             if last_progress.elapsed() < Duration::from_millis(150) {
                 return;
             }
             last_progress = Instant::now();
-            if let Ok(metadata) = staged.as_file().metadata() {
+            if let Ok(metadata) = staged.metadata() {
                 let bytes = metadata.len() as f32;
                 let mb = bytes / 1_000_000.0;
                 let fraction = expected
@@ -418,28 +614,7 @@ fn download_model(
             output.stderr_lossy()
         ));
     }
-    let bytes = staged
-        .as_file()
-        .metadata()
-        .map_err(|error| error.to_string())?
-        .len();
-    if !is_valid_cached_model(model_name, bytes) {
-        return Err(format!(
-            "Downloaded model {model_name} has an invalid size ({bytes} bytes)"
-        ));
-    }
-    if cancelled.load(Ordering::Relaxed) {
-        return Err("Model download cancelled".into());
-    }
-    // Keep the old entry until a complete replacement is ready. Another
-    // downloader may already have published a valid model in the meantime.
-    if !cached().map_err(|error| error.to_string())? {
-        staged
-            .persist(&target)
-            .map_err(|error| format!("Failed to save downloaded model: {error}"))?;
-    }
-    on_progress(1.0, &format!("Model {model_name} download complete"));
-    Ok(model_path)
+    Ok(())
 }
 
 fn is_valid_cached_model(model_name: &str, size: u64) -> bool {
@@ -525,6 +700,58 @@ fn assert_cuda_execution_with_loader(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lama_cache_checks_the_hash_even_for_an_exact_size_match() {
+        use sha2::{Digest, Sha256};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("fixture.onnx");
+        let pin = LamaPin {
+            name: "fixture.onnx".into(),
+            url: "https://example.com/model.onnx".into(),
+            aliases: vec![],
+            bytes: 4,
+            sha256: format!("{:x}", Sha256::digest(b"good")),
+            byte_scale: false,
+        };
+        let cancelled = AtomicBool::new(false);
+        for (bytes, valid) in [(b"fake", false), (b"good", true)] {
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::File::open(&path).unwrap();
+            assert_eq!(
+                model_file_valid(
+                    &file,
+                    &pin.name,
+                    true,
+                    Some(&pin),
+                    &cancelled,
+                    Duration::from_secs(1)
+                )
+                .unwrap(),
+                valid
+            );
+        }
+        assert_eq!(
+            lama_pin(BIG_LAMA_MODEL_URL).unwrap().url,
+            BIG_LAMA_MODEL_URL
+        );
+        assert!(lama_uses_byte_output(
+            "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
+        ));
+        let scratch = tempfile::tempdir().unwrap();
+        let error = download_model(
+            scratch.path(),
+            BIG_LAMA_MODEL_NAME,
+            "file:///missing",
+            &cancelled,
+            Duration::from_secs(1),
+            |_, _| {},
+        )
+        .unwrap_err();
+        assert!(error.contains("require HTTPS"));
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
+    }
 
     #[test]
     fn concurrent_downloads_only_publish_complete_models() {

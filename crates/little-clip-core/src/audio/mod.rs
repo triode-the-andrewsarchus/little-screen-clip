@@ -10,7 +10,7 @@ pub mod test_support;
 pub mod analysis;
 mod cover;
 pub mod dadaspec;
-pub use cover::read_audio_cover;
+pub use cover::{AudioHeader, read_audio_cover};
 pub mod decode;
 mod render;
 pub use render::{WavEncoding, WavRenderOptions, render_wav};
@@ -136,6 +136,42 @@ mod tests {
         let expected_outside = apply_audio_gain(original.ch1_samples[outside], -6.0, false);
         assert!((gained.ch1_samples[outside] - expected_outside).abs() < 0.000_01);
         assert!((gained.ch1_samples[inside] - original.ch1_samples[inside]).abs() < 0.000_01);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn first_region_claims_overlapping_frames_across_bitset_words() {
+        let path = generate_test_wav();
+        let analysis = compute_audio_analysis_progressive_with_edits(
+            &path,
+            120,
+            &[
+                AudioRegionEdit {
+                    start_sec: 0.15,
+                    end_sec: 0.65,
+                    gain_db: -6.0,
+                    ..Default::default()
+                },
+                AudioRegionEdit {
+                    start_sec: 0.4,
+                    end_sec: 0.9,
+                    gain_db: f32::NEG_INFINITY,
+                    ..Default::default()
+                },
+            ],
+            |_| {},
+        )
+        .unwrap();
+        assert!(
+            analysis.ch1_samples[17_920..18_048]
+                .iter()
+                .any(|sample| sample.abs() > 0.1)
+        );
+        assert!(
+            analysis.ch1_samples[30_720..30_848]
+                .iter()
+                .all(|sample| *sample == 0.0)
+        );
         std::fs::remove_file(path).unwrap();
     }
 
@@ -453,9 +489,33 @@ mod tests {
 
     #[test]
     fn test_compute_full_audio_analysis() {
+        use std::sync::Arc;
         let wav_path = generate_test_wav();
-        let analysis = compute_full_audio_analysis(&wav_path, 150)
-            .expect("failed to compute full audio analysis");
+        let mut stages = Vec::new();
+        let analysis =
+            compute_audio_analysis_progressive(&wav_path, 150, |stage| stages.push(stage))
+                .expect("failed to compute full audio analysis");
+        let [
+            AudioAnalysisProgress::WaveformReady(waveform),
+            AudioAnalysisProgress::TransientsReady(transients),
+            AudioAnalysisProgress::SpectrogramAndNotesReady {
+                spectrogram_rgba,
+                note_strip_info,
+                ..
+            },
+            AudioAnalysisProgress::Complete,
+        ] = stages.as_slice()
+        else {
+            panic!("expected one update for each analysis stage");
+        };
+        assert!(Arc::ptr_eq(&waveform.ch1_samples, &analysis.ch1_samples));
+        assert!(Arc::ptr_eq(
+            &waveform.peaks_lvl0_ch1,
+            &analysis.peaks_lvl0_ch1
+        ));
+        assert!(Arc::ptr_eq(transients, &analysis.transients));
+        assert!(Arc::ptr_eq(spectrogram_rgba, &analysis.spectrogram_rgba));
+        assert!(Arc::ptr_eq(note_strip_info, &analysis.note_strip_info));
 
         assert_eq!(analysis.channels, 2);
         assert!(analysis.total_frames > 0);
@@ -662,27 +722,27 @@ mod tests {
             total_frames: 3000,
             ch1_samples: samples.into(),
             ch2_samples: None,
-            overview_peaks1: Vec::new(),
+            overview_peaks1: Default::default(),
             overview_peaks2: None,
-            peaks_lvl0_ch1: Vec::new(),
+            peaks_lvl0_ch1: Default::default(),
             peaks_lvl0_ch2: None,
-            peaks_lvl1_ch1: Vec::new(),
+            peaks_lvl1_ch1: Default::default(),
             peaks_lvl1_ch2: None,
-            peaks_lvl2_ch1: Vec::new(),
+            peaks_lvl2_ch1: Default::default(),
             peaks_lvl2_ch2: None,
             spectrogram_width: 10,
             spectrogram_height: 10,
-            spectrogram_rgba: Vec::new(),
+            spectrogram_rgba: Default::default(),
             note_strip_width: 10,
             note_strip_height: 10,
-            note_strip_rgba: Vec::new(),
-            note_strip_info: Vec::new(),
-            spectral_colors: Vec::new(),
-            transients: Vec::new(),
+            note_strip_rgba: Default::default(),
+            note_strip_info: Default::default(),
+            spectral_colors: Default::default(),
+            transients: Default::default(),
             is_transients_ready: false,
             is_spectrogram_ready: false,
-            ultrasonic_roi: Vec::new(),
-            ultrasonic_peak_times: Vec::new(),
+            ultrasonic_roi: Default::default(),
+            ultrasonic_peak_times: Default::default(),
             is_truncated: false,
             truncation_warning: None,
         };

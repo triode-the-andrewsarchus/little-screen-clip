@@ -4,7 +4,7 @@ use super::*;
 fn source_analysis_snapshots_share_data_while_progress_and_edits_detach() {
     let mut source_data = empty_audio_analysis();
     source_data.ch1_samples = vec![0.25, -0.5].into();
-    source_data.transients = vec![0.25];
+    source_data.transients = [0.25].into();
     let source = Arc::new(source_data);
     let mut state = AudioPreviewState::new(PathBuf::from("source.wav"), "source.wav".into());
     state.analysis = Some(Arc::clone(&source));
@@ -13,10 +13,10 @@ fn source_analysis_snapshots_share_data_while_progress_and_edits_detach() {
     let source_snapshot = Arc::clone(state.completed_source_analysis().unwrap());
     assert!(Arc::ptr_eq(&source, &source_snapshot));
     state.set_transient_sensitivity(0.8);
-    assert_eq!(source_snapshot.transients, vec![0.25]);
+    assert_eq!(source_snapshot.transients.as_ref(), [0.25]);
     assert_ne!(
         state.current_transient_markers(),
-        source_snapshot.transients
+        source_snapshot.transients.as_ref()
     );
     assert!(Arc::ptr_eq(&source, &source_snapshot));
 
@@ -43,7 +43,7 @@ fn completed_source_analysis_is_published_only_after_progress_completes() {
         .send(AudioAnalysisProgress::WaveformReady(Box::new(data)))
         .unwrap();
     progress_tx
-        .send(AudioAnalysisProgress::TransientsReady(vec![0.25]))
+        .send(AudioAnalysisProgress::TransientsReady(vec![0.25].into()))
         .unwrap();
     state.analysis_rx = Some(progress_rx);
     let jobs = BackgroundJobs::new(1, 1);
@@ -52,7 +52,7 @@ fn completed_source_analysis_is_published_only_after_progress_completes() {
 
     assert!(state.completed_source_analysis().is_none());
     state.set_transient_sensitivity(0.8);
-    assert_eq!(state.analysis.as_ref().unwrap().transients, vec![0.25]);
+    assert_eq!(state.analysis.as_ref().unwrap().transients.as_ref(), [0.25]);
     assert_ne!(state.current_transient_markers(), [0.25]);
 
     let (progress_tx, progress_rx) = channel();
@@ -60,14 +60,14 @@ fn completed_source_analysis_is_published_only_after_progress_completes() {
         .send(AudioAnalysisProgress::SpectrogramAndNotesReady {
             spectrogram_width: 1,
             spectrogram_height: 1,
-            spectrogram_rgba: vec![255; 4],
+            spectrogram_rgba: vec![255; 4].into(),
             note_strip_width: 1,
             note_strip_height: 1,
-            note_strip_rgba: vec![255; 4],
-            note_strip_info: Vec::new(),
-            spectral_colors: Vec::new(),
-            ultrasonic_roi: Vec::new(),
-            ultrasonic_peak_times: Vec::new(),
+            note_strip_rgba: vec![255; 4].into(),
+            note_strip_info: Default::default(),
+            spectral_colors: Default::default(),
+            ultrasonic_roi: Default::default(),
+            ultrasonic_peak_times: Default::default(),
         })
         .unwrap();
     progress_tx.send(AudioAnalysisProgress::Complete).unwrap();
@@ -79,8 +79,11 @@ fn completed_source_analysis_is_published_only_after_progress_completes() {
         .expect("completed source snapshot should be published");
     assert!(Arc::ptr_eq(state.analysis.as_ref().unwrap(), completed));
     assert_eq!(&*completed.ch1_samples, &[0.1, -0.1]);
-    assert_eq!(completed.transients, vec![0.25]);
-    assert_ne!(state.current_transient_markers(), completed.transients);
+    assert_eq!(completed.transients.as_ref(), [0.25]);
+    assert_ne!(
+        state.current_transient_markers(),
+        completed.transients.as_ref()
+    );
 
     state.restart_session_analysis_on(&jobs);
     assert!(state.completed_source_analysis().is_none());
@@ -605,13 +608,13 @@ fn progressive_source_checks_keep_earlier_results_and_reject_changed_stages() {
     let cancel = AtomicBool::new(false);
     let (tx, rx) = channel();
     checked_analysis(&check, &cancel, &tx, |send| {
-        send(AudioAnalysisProgress::TransientsReady(vec![0.25]));
+        send(AudioAnalysisProgress::TransientsReady(vec![0.25].into()));
         changed.store(true, Ordering::Release);
-        send(AudioAnalysisProgress::TransientsReady(vec![0.5]));
+        send(AudioAnalysisProgress::TransientsReady(vec![0.5].into()));
         send(AudioAnalysisProgress::Complete);
     });
     assert!(
-        matches!(rx.try_recv().unwrap(), AudioAnalysisProgress::TransientsReady(v) if v == vec![0.25])
+        matches!(rx.try_recv().unwrap(), AudioAnalysisProgress::TransientsReady(v) if v.as_ref() == [0.25])
     );
     assert!(
         matches!(rx.try_recv().unwrap(), AudioAnalysisProgress::Failed(e) if e == "source context expired")

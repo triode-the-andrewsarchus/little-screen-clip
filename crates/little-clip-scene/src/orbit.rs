@@ -10,6 +10,22 @@ use std::{
 
 /// Number of distinct views: 20 frames per second over a 12-second orbit.
 pub const ORBIT_FRAME_COUNT: usize = 240;
+const ORBIT_BYTE_BUDGET: usize = 256 * 1024 * 1024;
+
+fn validate_raster_budget([width, height]: [u32; 2]) -> Result<(), SceneError> {
+    let bytes = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|pixels| pixels.checked_mul(4));
+    if bytes
+        .is_some_and(|bytes| bytes > 0 && bytes <= (ORBIT_BYTE_BUDGET / ORBIT_FRAME_COUNT) as u64)
+    {
+        Ok(())
+    } else {
+        Err(SceneError::Invalid(
+            "Orbit exceeds the 256 MiB raster budget".into(),
+        ))
+    }
+}
 
 /// Temporary PNG frames whose playback requires no GPU scene allocation.
 pub struct OrbitLoop {
@@ -39,6 +55,7 @@ impl OrbitLoop {
         {
             return Err(SceneError::Invalid("Invalid shared orbit directory".into()));
         }
+        validate_raster_budget(size)?;
         let directory = tempfile::Builder::new()
             .prefix("little-clip-orbit-")
             .tempdir_in("/tmp")?;
@@ -49,24 +66,24 @@ impl OrbitLoop {
             let path = directory.path().join(&name);
             std::fs::hard_link(source.join(name), &path)?;
             let metadata = path.symlink_metadata()?;
-            disk_bytes += metadata.len() as usize;
-            if !metadata.is_file() || disk_bytes > 256 * 1024 * 1024 {
+            disk_bytes += metadata.len();
+            if !metadata.is_file() || disk_bytes > ORBIT_BYTE_BUDGET as u64 {
                 return Err(SceneError::Invalid("Invalid shared orbit frames".into()));
             }
+            if image::image_dimensions(&path)
+                .map_err(|error| SceneError::Invalid(error.to_string()))?
+                != (size[0], size[1])
+            {
+                return Err(SceneError::Invalid(format!(
+                    "Shared orbit frame {index} has unexpected dimensions"
+                )));
+            }
             frames.push(path);
-        }
-        if image::image_dimensions(&frames[0])
-            .map_err(|error| SceneError::Invalid(error.to_string()))?
-            != (size[0], size[1])
-        {
-            return Err(SceneError::Invalid(
-                "Shared orbit dimensions changed".into(),
-            ));
         }
         Ok(Self {
             directory,
             frames,
-            disk_bytes,
+            disk_bytes: disk_bytes as usize,
             decoded: Mutex::new(None),
         })
     }
@@ -81,16 +98,7 @@ impl OrbitLoop {
         height: u32,
         render: impl FnMut(usize) -> Result<RgbaImage, SceneError>,
     ) -> Result<Self, SceneError> {
-        let bytes = u64::from(width)
-            .checked_mul(u64::from(height))
-            .and_then(|bytes| bytes.checked_mul(4));
-        if !bytes.is_some_and(|bytes| {
-            bytes > 0 && bytes <= (256 * 1024 * 1024) / ORBIT_FRAME_COUNT as u64
-        }) {
-            return Err(SceneError::Invalid(
-                "Orbit exceeds the 256 MiB raster budget".into(),
-            ));
-        }
+        validate_raster_budget([width, height])?;
         let directory = tempfile::Builder::new()
             .prefix("little-clip-orbit-")
             .tempdir_in("/tmp")?;
@@ -252,6 +260,10 @@ mod tests {
             reader.frames()[0].metadata().unwrap().ino()
         );
         assert!(OrbitLoop::from_shared_directory(&source, [2, 2]).is_err());
+        let last = owner.frames().last().unwrap();
+        std::fs::remove_file(last).unwrap();
+        RgbaImage::new(2, 1).save(last).unwrap();
+        assert!(OrbitLoop::from_shared_directory(&source, [1, 1]).is_err());
         drop(owner);
         assert!(!source.exists());
         assert_eq!(reader.read_frame(239).unwrap()[(0, 0)][0], 239);

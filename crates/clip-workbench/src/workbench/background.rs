@@ -41,6 +41,65 @@ pub(crate) struct PaletteOpsJob {
 pub(crate) struct PaletteDiscovery {
     pub(super) operations: Vec<OpDescriptor>,
     pub(super) can_compare_images: bool,
+    pub(super) items: Vec<(uuid::Uuid, PaletteItem)>,
+}
+
+pub(crate) struct PaletteItem {
+    pub(super) file: Option<PathBuf>,
+    pub(crate) text_file: Option<PathBuf>,
+    pub(crate) midi: Option<PathBuf>,
+    pub(super) audio: Option<PathBuf>,
+    pub(super) image_path: Option<PathBuf>,
+    pub(crate) image: bool,
+}
+
+impl PaletteItem {
+    fn discover(item: &ClipItem) -> Self {
+        let file = bounded_item_file_path(item);
+        let text = match &item.payload {
+            ClipPayload::Text(text) | ClipPayload::Markdown(text) => {
+                Some(std::borrow::Cow::Borrowed(text.as_str()))
+            }
+            _ => item.to_clipboard_text().map(std::borrow::Cow::Owned),
+        };
+        let candidate = text
+            .as_deref()
+            .filter(|text| text.len() <= MAX_FILE_PATH_TEXT_BYTES)
+            .map(|text| std::path::Path::new(text.trim()));
+        let text_file = file
+            .as_deref()
+            .filter(|path| little_clip_ops::is_text_file(path))
+            .or_else(|| {
+                candidate.filter(|path| {
+                    Some(*path) != file.as_deref() && little_clip_ops::is_text_file(path)
+                })
+            })
+            .map(std::path::Path::to_owned);
+        let midi = file
+            .as_deref()
+            .filter(|path| little_clip_core::file_format::is_midi(path))
+            .or_else(|| {
+                candidate
+                    .filter(|path| little_clip_core::file_format::is_midi(path) && path.is_file())
+            })
+            .map(std::path::Path::to_owned);
+        let image_path = if matches!(&item.payload, ClipPayload::Image { .. }) {
+            None
+        } else {
+            item.image_path()
+        };
+        let image = (image_path.is_some() || matches!(&item.payload, ClipPayload::Image { .. }))
+            && !is_pdf_clip_item(item, file.as_deref())
+            && !is_office_document_clip_item(item, file.as_deref());
+        Self {
+            file,
+            text_file,
+            midi,
+            audio: item.audio_path(),
+            image_path,
+            image,
+        }
+    }
 }
 
 impl PaletteDiscovery {
@@ -63,6 +122,11 @@ impl PaletteDiscovery {
         Self {
             operations: get_applicable_ops(items),
             can_compare_images,
+            items: items
+                .iter()
+                .filter(|item| !is_large_text_payload(item))
+                .map(|item| (item.id, PaletteItem::discover(item)))
+                .collect(),
         }
     }
 }
@@ -98,7 +162,10 @@ impl WorkbenchApp {
                 Ok(result) => {
                     let job = self.palette_ops_job.take().unwrap();
                     match result {
-                        Ok(ops) => self.palette_ops = Some((job.key.clone(), ops)),
+                        Ok(ops) => {
+                            self.palette_ops = Some((job.key.clone(), ops));
+                            self.inspector_text_preview_cache = None;
+                        }
                         Err(JobError::QueueFull) => {}
                         Err(error) => {
                             self.set_status_message(format!("Could not prepare actions: {error}"));
@@ -143,6 +210,18 @@ impl WorkbenchApp {
             });
         }
         ctx.request_repaint_after(Duration::from_millis(40));
+    }
+
+    pub(crate) fn palette_item(&self, item: &ClipItem) -> Option<&PaletteItem> {
+        let (_, result) = self
+            .palette_ops
+            .as_ref()
+            .filter(|(key, _)| key.matches(self))?;
+        result
+            .items
+            .iter()
+            .find(|(id, _)| *id == item.id)
+            .map(|(_, item)| item)
     }
 
     pub(crate) fn can_compare_selected_images(&self) -> bool {

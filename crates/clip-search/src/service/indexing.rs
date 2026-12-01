@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum FileProgress {
+    Ready,
+    Waiting,
+    Rejected,
+}
+
 impl Worker {
     pub(super) fn persist_roots(&mut self) -> Result<(), String> {
         let roots = self
@@ -281,9 +288,11 @@ impl Worker {
             }
             if entry.directory
                 && !inventory.recursive
-                && self
-                    .database()?
-                    .known_directory(inventory.id, &entry.path)?
+                && self.database()?.observe_known_directory(
+                    inventory.id,
+                    inventory.generation,
+                    &entry.path,
+                )?
             {
                 continue;
             }
@@ -317,7 +326,8 @@ impl Worker {
             Ok(true) => {}
             Err(error) => {
                 self.cancel_reads(Some(id));
-                self.monitor.failed(id);
+                // A refused watch does not invalidate a completed inventory.
+                // Monitor handles actual coverage gaps independently.
                 self.snapshot.lock().unwrap().error = Some(format!(
                     "Change monitoring incomplete: {error}; periodic reconciliation remains enabled"
                 ));
@@ -480,7 +490,7 @@ impl Worker {
                 .database()?
                 .file_complete(file.id, file.entry.revision, &pipeline)?
         {
-            if !self.verify_index_file(&file)? {
+            if self.verify_index_file(&file)? == FileProgress::Waiting {
                 self.work.push_back(Work::File(Box::new(file)));
             }
             return Ok(());
@@ -496,9 +506,18 @@ impl Worker {
         if resume && ready {
             self.resume_file(&mut file)?;
         }
-        if !ready || !self.checkpoint_file(&mut file)? {
-            self.work.push_back(Work::File(Box::new(file)));
-            return Ok(());
+        let progress = if ready {
+            self.checkpoint_file(&mut file)?
+        } else {
+            FileProgress::Waiting
+        };
+        match progress {
+            FileProgress::Ready => {}
+            FileProgress::Waiting => {
+                self.work.push_back(Work::File(Box::new(file)));
+                return Ok(());
+            }
+            FileProgress::Rejected => return Ok(()),
         }
         if matches!(file.source_check, SourceCheck::Reuse(_)) {
             if !self.admit(Some(&file), 0, 0)? {
@@ -748,17 +767,9 @@ impl Worker {
             self.work.push_front(Work::File(Box::new(file)));
             return Ok(());
         }
-        let pipeline = self.pipeline.clone();
-        if !self.database()?.record_file_failure(
-            file.id,
-            file.entry.revision,
-            &pipeline,
-            &error,
-            !file.segments.is_empty(),
-        )? {
+        if !self.remember_file_failure(&file, &error, !file.segments.is_empty())? {
             return Ok(());
         }
-        self.retry_ready(&file)?;
         file.failed = true;
         if !file.segments.is_empty() {
             file.coverage = format!(
@@ -774,6 +785,25 @@ impl Worker {
             };
         }
         Ok(())
+    }
+    fn remember_file_failure(
+        &mut self,
+        file: &FileWork,
+        error: &str,
+        partial: bool,
+    ) -> Result<bool, String> {
+        let pipeline = self.pipeline.clone();
+        let current = self.database()?.record_file_failure(
+            file.id,
+            file.entry.revision,
+            &pipeline,
+            error,
+            partial,
+        )?;
+        if current {
+            self.retry_ready(file)?;
+        }
+        Ok(current)
     }
     pub(super) fn background_interrupted(&self, error: &str) -> bool {
         let interrupted = self.dispatch.lock().unwrap().cancel.load(Ordering::Relaxed)
@@ -798,9 +828,13 @@ impl Worker {
     }
     pub(super) fn publish_file(&mut self, mut file: FileWork) -> Result<(), String> {
         file.publishing = true;
-        if !self.verify_index_file(&file)? {
-            self.work.push_back(Work::File(Box::new(file)));
-            return Ok(());
+        match self.verify_index_file(&file)? {
+            FileProgress::Ready => {}
+            FileProgress::Waiting => {
+                self.work.push_back(Work::File(Box::new(file)));
+                return Ok(());
+            }
+            FileProgress::Rejected => return Ok(()),
         }
         let pipeline = self.pipeline.clone();
         let published = self.database()?.publish(
@@ -876,18 +910,27 @@ impl Worker {
             _ => Err("Invalid extraction reply".into()),
         }
     }
-    pub(super) fn verify_index_file(&mut self, file: &FileWork) -> Result<bool, String> {
-        match self.read_file(
+    fn verify_index_file(&mut self, file: &FileWork) -> Result<FileProgress, String> {
+        let error = match self.read_file(
             file,
             Request::Verify {
                 root: file.root.clone(),
                 entry: file.entry.clone(),
             },
-        )? {
-            None => Ok(false),
-            Some(Reply::Verified) => Ok(true),
-            _ => Err("Invalid source verification reply".into()),
+        ) {
+            Ok(None) => return Ok(FileProgress::Waiting),
+            Ok(Some(Reply::Verified)) => return Ok(FileProgress::Ready),
+            Ok(Some(_)) => "Invalid source verification reply".into(),
+            Err(error) => error,
+        };
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(error);
         }
+        // A failed identity check disqualifies both staged results and any
+        // searchable publication from this revision. Keep the saved prefix
+        // on disk for a future retry that verifies the source again.
+        self.remember_file_failure(file, &error, false)?;
+        Ok(FileProgress::Rejected)
     }
     pub(super) fn read_file(
         &mut self,
@@ -923,14 +966,15 @@ impl Worker {
         }
         Ok(())
     }
-    pub(super) fn checkpoint_file(&mut self, file: &mut FileWork) -> Result<bool, String> {
+    pub(super) fn checkpoint_file(&mut self, file: &mut FileWork) -> Result<FileProgress, String> {
         if !matches!(file.source_check, SourceCheck::Extract(_))
             || file.segments.len().saturating_sub(file.published) < 8
         {
-            return Ok(true);
+            return Ok(FileProgress::Ready);
         }
-        if !self.verify_index_file(file)? {
-            return Ok(false);
+        let verification = self.verify_index_file(file)?;
+        if verification != FileProgress::Ready {
+            return Ok(verification);
         }
         let digest = match file.source_check {
             SourceCheck::Extract(digest) => digest,
@@ -961,7 +1005,7 @@ impl Worker {
         }
         file.published = file.segments.len();
         self.yield_file_quantum(file);
-        Ok(false)
+        Ok(FileProgress::Waiting)
     }
     pub(super) fn yield_file_quantum(&mut self, file: &mut FileWork) {
         // Move the next root ahead of this root's remaining jobs before the
@@ -1133,7 +1177,7 @@ impl Worker {
         let model_resident = self
             .model
             .as_ref()
-            .is_some_and(|model| model.role == Role::Embedding);
+            .is_some_and(|model| model.role == Role::Embedding && model.usable());
         tracing::debug!(target: "little_clip_search_timing",
             request_id = id, model_resident, preliminary_lexical = !model_resident,
             "semantic search scheduling");
@@ -1171,8 +1215,6 @@ impl Worker {
                 self.ranked_results(path, query, text, hidden, &vectors.remove(0), cancel)
             }
             Err(error) if !cancel.load(Ordering::Relaxed) => {
-                self.model = None;
-                self.snapshot.lock().unwrap().backend = None;
                 // Model loading may have outlived a source edit. Refresh the
                 // fallback instead of returning the pre-load verification.
                 let mut lexical = self.ranked_results(path, query, text, hidden, &[], cancel)?;

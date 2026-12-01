@@ -276,8 +276,14 @@ impl Oscillation {
 
 fn parabolic_peak(index: usize, left: f64, center: f64, right: f64) -> (f64, f64) {
     let curvature = left + right - 2.0 * center;
+    if !curvature.is_finite() || curvature >= 0.0 {
+        return (index as f64, center.min(1.0));
+    }
     let slope = (right - left) * 0.5;
     let delta = (-slope / curvature).clamp(-0.5, 0.5);
+    if !delta.is_finite() {
+        return (index as f64, center.min(1.0));
+    }
     (
         index as f64 + delta,
         (center + slope * delta + 0.5 * curvature * delta * delta).min(1.0),
@@ -287,6 +293,13 @@ fn parabolic_peak(index: usize, left: f64, center: f64, right: f64) -> (f64, f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flat_and_convex_peak_neighborhoods_keep_the_center_bin() {
+        assert_eq!(parabolic_peak(7, 0.25, 0.25, 0.25), (7.0, 0.25));
+        assert_eq!(parabolic_peak(7, 0.5, 0.25, 0.5), (7.0, 0.25));
+        assert_eq!(parabolic_peak(7, 0.0, 1.0, 0.0), (7.0, 1.0));
+    }
 
     fn sampled(count: usize, sample: impl Fn(f64) -> f64) -> Vec<f32> {
         (0..count)

@@ -15,6 +15,7 @@ use super::{
         start,
         table::{Page, RowOrder, TableOptions},
     },
+    navigation::{self, Wheel},
     preview_copy::Copies,
 };
 use crate::{file_source::ReadCheck, ui_appearance::WorkbenchColors};
@@ -354,14 +355,13 @@ impl Viewer {
         };
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
-        if let Some(pointer) = response.hover_pos() {
-            let delta = ui.input(|input| input.smooth_scroll_delta().y);
-            if delta != 0.0 {
-                let anchor = activity::at(rect, &visible, pointer.x);
-                visible = activity::zoom(&full, &visible, anchor, delta);
-                self.viewport = Some(visible.clone());
-                ui.input_mut(|input| input.smooth_scroll_delta.y = 0.0);
-            }
+        if let Some((pointer, scroll)) =
+            navigation::hover_wheel(ui.ctx(), rect, &response, Wheel::Vertical)
+            && scroll.y != 0.0
+        {
+            let anchor = activity::at(rect, &visible, pointer.x);
+            visible = activity::zoom(&full, &visible, anchor, scroll.y);
+            self.viewport = Some(visible.clone());
         }
 
         let time = self.timeline_selection(ui, rect, &response, &visible);
@@ -407,35 +407,25 @@ impl Viewer {
         response: &egui::Response,
         visible: &activity::Domain,
     ) -> Option<i128> {
-        let at = |point: egui::Pos2| activity::at(rect, visible, point.x);
-        let time = at(response
+        let at = |point: egui::Pos2| activity::at(rect, visible, point.x).min(visible.end - 1);
+        let brush = navigation::brush(ui.ctx(), response, &mut self.brush_anchor, at);
+        let time = response
             .interact_pointer_pos()
-            .or_else(|| response.hover_pos())?);
-        if response.drag_started_by(PointerButton::Primary) {
-            self.brush_anchor = Some(
-                ui.input(|input| input.pointer.press_origin())
-                    .map_or(time, at),
-            );
-        }
-        let released = response.drag_stopped_by(PointerButton::Primary);
-        if let Some(anchor) = self.brush_anchor
-            && (released || response.dragged_by(PointerButton::Primary))
-        {
-            let span = anchor.min(time)..anchor.max(time) + 1;
-            if released {
-                self.brush_anchor = None;
-                if let Some(ordinal) = self.frame_near(span.start) {
-                    self.focus_frame(ordinal);
-                }
+            .or_else(|| response.hover_pos())
+            .map(at);
+        if let Some((anchor, current, released)) = brush {
+            let span = anchor.min(current)..anchor.max(current) + 1;
+            if released && let Some(ordinal) = self.frame_near(span.start) {
+                self.focus_frame(ordinal);
             }
             self.selection = Some(Selection::Time(span));
         } else if response.clicked_by(PointerButton::Primary)
-            && let Some(ordinal) = self.frame_near(time)
+            && let Some(ordinal) = time.and_then(|time| self.frame_near(time))
         {
             self.brush_anchor = None;
             self.focus_frame(ordinal);
         }
-        Some(time)
+        time
     }
 
     fn frame_near(&self, time: i128) -> Option<u64> {
@@ -465,15 +455,12 @@ impl Viewer {
             selection: self.selected_span(),
             cursor: self.frame_cursor(),
             origin: full.start,
-        };
-        if let Some(hit) = self.database.plot(
-            ui,
-            &self.capture,
-            self.index.as_ref(),
-            viewport,
             colors,
-            copies,
-        ) {
+        };
+        if let Some(hit) =
+            self.database
+                .plot(ui, &self.capture, self.index.as_ref(), viewport, copies)
+        {
             self.follow_signal_hit(hit);
             self.reveal_detail = true;
             ui.ctx().request_repaint();

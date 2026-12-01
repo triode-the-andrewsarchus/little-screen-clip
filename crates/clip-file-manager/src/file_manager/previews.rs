@@ -1436,7 +1436,9 @@ mod tests {
         assert!(
             image
                 .premultiplied_rgba
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|pixel| pixel[1] > 100 && pixel[1] > pixel[2])
         );
         assert!(ready.data.spice_layout.is_none());

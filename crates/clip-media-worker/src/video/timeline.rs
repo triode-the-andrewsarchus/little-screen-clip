@@ -4,6 +4,7 @@ use clip_media_protocol::VideoTimeline;
 
 pub(crate) fn render(file: File, job: &VideoTimeline, output: &mut impl Write) -> Result<()> {
     let (frame, discard) = sampling(job)?;
+    let fps = sampling_rate(job.columns, job.duration_ms)?;
     let mut source = VideoSource::open(file, &frame, discard, std::time::Duration::from_secs(240))?;
     let Some(first) = source.next_frame()? else {
         return Err("No timeline frames".into());
@@ -18,11 +19,9 @@ pub(crate) fn render(file: File, job: &VideoTimeline, output: &mut impl Write) -
         ""
     };
     let spec = format!(
-        "setpts=PTS-{origin:.9}/TB,{}scale=1:{}:flags=area,tpad=stop_mode=clone:stop_duration={duration:.9},fps={}000/{}{alignment},tile={}x1,format=pix_fmts=yuvj444p",
+        "setpts=PTS-{origin:.9}/TB,{}scale=1:{}:flags=area,tpad=stop_mode=clone:stop_duration={duration:.9},fps={fps}{alignment},tile={}x1,format=pix_fmts=yuvj444p",
         orientation(first.matrix.as_ref())?,
         job.frame.height,
-        job.columns,
-        job.duration_ms,
         job.columns
     );
     let mut graph = FrameFilter::new(&first.image, &source, &spec)?;
@@ -40,6 +39,34 @@ pub(crate) fn render(file: File, job: &VideoTimeline, output: &mut impl Write) -
         drain(&mut graph)?.ok_or("No sampled timeline image")?,
         output,
     )
+}
+
+fn sampling_rate(columns: u32, duration_ms: u64) -> Result<ffmpeg::Rational> {
+    let scaled_columns = i64::from(columns) * 1000;
+    let duration_ms = i64::try_from(duration_ms).map_err(message)?;
+    let (mut numerator, mut denominator) = (0, 0);
+    // SAFETY: the two output integers are distinct, writable stack locations.
+    // The input duration and column count passed the sampling validation.
+    unsafe {
+        ffmpeg::ffi::av_reduce(
+            &mut numerator,
+            &mut denominator,
+            scaled_columns,
+            duration_ms,
+            i64::from(i32::MAX),
+        );
+    }
+    let rate = crate::checked_time_base(
+        ffmpeg::Rational(numerator, denominator),
+        "timeline sampling",
+    )?;
+    let expected = i128::from(scaled_columns) * i128::from(denominator);
+    let actual = i128::from(numerator) * i128::from(duration_ms);
+    // Reject a lossy approximation if it moves the full span by half a column.
+    if 2 * (actual - expected).abs() >= 1000 * i128::from(denominator) {
+        return Err("Timeline sampling rate loses column precision".into());
+    }
+    Ok(rate)
 }
 
 fn sampling(job: &VideoTimeline) -> Result<(VideoFrame, ffmpeg::Discard)> {
@@ -81,4 +108,19 @@ fn write(mut image: frame::Video, output: &mut impl Write) -> Result<()> {
     )?;
     output.write_all(&bytes).map_err(message)?;
     output.flush().map_err(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeline_rate_reduces_wide_terms_and_rejects_unrepresentable_cadence() {
+        assert_eq!(sampling_rate(120, 30_000).unwrap(), ffmpeg::Rational(4, 1));
+        assert_eq!(
+            sampling_rate(10_000, 10_000_000_000).unwrap(),
+            ffmpeg::Rational(1, 1000)
+        );
+        assert!(sampling_rate(1, 9_000_000_000_000).is_err());
+    }
 }

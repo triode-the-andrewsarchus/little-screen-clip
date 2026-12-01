@@ -33,7 +33,7 @@ const TRACKING_PARAMS: &[&str] = &[
     // HubSpot
     "_hsenc",
     "_hsmi",
-    "hsCtaTracking",
+    "hsctatracking",
     // Twitter / X
     "twclid",
     // Instagram / Meta
@@ -128,6 +128,17 @@ mod tests {
         let yt = "https://youtu.be/dQw4w9WgXcQ?si=abcdef123456";
         let cleaned = clean_url_tracking(yt);
         assert_eq!(cleaned, Some("https://youtu.be/dQw4w9WgXcQ".to_string()));
+    }
+
+    #[test]
+    fn hubspot_tracking_keys_are_removed_case_insensitively() {
+        for key in ["hsCtaTracking", "hsctatracking", "HSCTATRACKING"] {
+            let url = format!("https://example.com/?{key}=tracking&article=1");
+            assert_eq!(
+                clean_url_tracking(&url).as_deref(),
+                Some("https://example.com/?article=1")
+            );
+        }
     }
 
     #[test]

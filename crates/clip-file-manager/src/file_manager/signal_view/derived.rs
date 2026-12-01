@@ -11,7 +11,7 @@ use super::{
     lane_range::{Draft, Drag, Marks},
     take_query_result, timeline,
 };
-use crate::file_manager::{logic_view, preview_job::Task, scope_view::plot};
+use crate::file_manager::{logic_view, preview_job::Task, read_job::KeyedJob, scope_view::plot};
 use compute::{Frame, Lane};
 use display::{EquationDisplay, RangeLane, Trace, TracePlot};
 use egui::{Context, Rect, Sense, Ui, pos2, vec2};
@@ -33,7 +33,7 @@ pub(super) struct Derived {
     reveal_equation: Option<u64>,
     revision: u64,
     request_after: f64,
-    pending: Option<(Key, Task<Result<Arc<Frame>, String>>)>,
+    pending: KeyedJob<Key, Arc<Frame>>,
     accepted: Option<(Key, Result<Arc<Frame>, String>)>,
 }
 
@@ -349,8 +349,7 @@ impl Derived {
         domain: &Range<f64>,
         inputs: &[Input],
         probe: Option<f64>,
-        reference: Option<f64>,
-        shared: Option<&Range<f64>>,
+        timeline: super::LinkedTimeline<'_>,
     ) -> Option<f64> {
         if !self.open() {
             return None;
@@ -389,7 +388,15 @@ impl Derived {
         }
         let frame = frame?;
         let pointed = self.time_plot(
-            ui, &plots, &frame, span, domain, probe, reference, band, shared,
+            ui,
+            &plots,
+            &frame,
+            span,
+            domain,
+            probe,
+            timeline.reference,
+            band,
+            timeline.shared,
         );
         let reveal = self.frequency.take_reveal();
         let spectrum = ui.scope(|ui| {
@@ -571,10 +578,10 @@ impl Derived {
         let rect = plots.first()?.rect.union(plots.last()?.rect);
         let mut pointed = None;
         for plot in plots {
-            if let Some(requested) =
-                timeline::navigate(ui.ctx(), plot.rect, &plot.response, span, true)
+            if let Some(next) =
+                timeline::navigate(plot.rect, &plot.response, span, domain, frame.step, true)
             {
-                *span = timeline::fit(domain, requested, frame.step);
+                *span = next;
                 ui.ctx().request_repaint();
             }
             if let Some(point) = plot.response.hover_pos() {

@@ -17,10 +17,7 @@ use graphics::*;
 mod save;
 mod tools;
 use tools::*;
-pub(crate) use tools::{
-    ImageToolProcessControl, OcrMsg, clear_image_tool_pid_if_owned, ocr_command,
-    run_image_tool_status_command, spawn_image_tool_child, terminate_image_tool_process,
-};
+pub(crate) use tools::{ImageToolProcessControl, OcrMsg};
 
 use crate::icons::Icon;
 use crate::{contrast_text_c32, hex_to_c32, hex_to_c32_alpha};
@@ -48,7 +45,6 @@ use little_clip_ops::decorrelation_stretch::{
 use little_clip_ops::metadata::{ImageMetadataSummary, extract_image_metadata, strip_metadata};
 use little_clip_ops::perspective::{DeskewCropMode, QuadCorners, rectify_perspective_with_mode};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -177,7 +173,9 @@ pub struct ImagePreviewState {
     rendering_frame: bool,
     pub show_fallback_save_modal: bool,
     fallback_save_needs_focus: bool,
-    fallback_save_confirm_overwrite: bool,
+    fallback_save_probe: Option<save::DestinationProbe>,
+    fallback_save_destination: Option<save::ClipboardDestination>,
+    fallback_save_error: Option<String>,
     pub fallback_save_path: String,
 
     // File Size Optimizer Async Worker
@@ -209,7 +207,6 @@ pub struct ImagePreviewState {
     pub lama_model_url: Option<String>,
     pub rmbg_model_url: Option<String>,
     pub depth_model_url: Option<String>,
-    pub(crate) image_tool_child_pid: std::sync::Arc<std::sync::atomic::AtomicU32>,
     pub(crate) image_tool_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub multimatte_prompt: String,
 
@@ -686,7 +683,9 @@ impl ImagePreviewState {
             rendering_frame: false,
             show_fallback_save_modal: false,
             fallback_save_needs_focus: false,
-            fallback_save_confirm_overwrite: false,
+            fallback_save_probe: None,
+            fallback_save_destination: None,
+            fallback_save_error: None,
             fallback_save_path: String::new(),
             optimizer_rx: None,
             optimizer_job_rx: None,
@@ -714,7 +713,6 @@ impl ImagePreviewState {
             lama_model_url: Some(config.lama_model_url().to_string()),
             rmbg_model_url: Some(config.rmbg_model_url().to_string()),
             depth_model_url: Some(config.depth_model_url().to_string()),
-            image_tool_child_pid: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
             image_tool_cancel: None,
             multimatte_prompt: String::new(),
             inpaint_cmd: config.image.lama_inpaint_cmd.clone(),
@@ -927,7 +925,7 @@ impl ImagePreviewState {
         self.fallback_save_path = default_target.to_string_lossy().to_string();
         self.show_fallback_save_modal = true;
         self.fallback_save_needs_focus = true;
-        self.fallback_save_confirm_overwrite = false;
+        self.reset_save_destination();
     }
 
     /// Opens a save dialog targeting a specific extension (e.g. "png", "jpg", "webp").
@@ -949,7 +947,7 @@ impl ImagePreviewState {
         self.fallback_save_path = default_target.to_string_lossy().to_string();
         self.show_fallback_save_modal = true;
         self.fallback_save_needs_focus = true;
-        self.fallback_save_confirm_overwrite = false;
+        self.reset_save_destination();
     }
 }
 

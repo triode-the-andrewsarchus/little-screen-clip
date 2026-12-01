@@ -1308,298 +1308,6 @@ fn pcb_stroke(width: f64) -> Stroke {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn board_preview_keeps_more_than_eight_stored_zone_islands() {
-        use std::fmt::Write;
-        let mut source = String::from("(kicad_pcb (zone (layer \"F.Cu\")");
-        for x in (0..90).step_by(10) {
-            write!(
-                source,
-                "(filled_polygon (layer \"F.Cu\") (pts (xy {x} 0) (xy {} 0) (xy {} 4) (xy {x} 4)))",
-                x + 4,
-                x + 4
-            )
-            .unwrap();
-        }
-        source.push_str("))");
-        let cancelled = AtomicBool::new(false);
-        let board = KicadPcbDocument::parse(source.as_bytes(), &cancelled).unwrap();
-        assert_eq!(board.zone_count, 1);
-        assert_eq!(board.primitives.len(), 9);
-        assert_eq!(board.bounds_mm, [0.0, 0.0, 84.0, 4.0]);
-        assert!(!board.geometry_limited);
-        let image = board.render_thumbnail([200, 100], &cancelled).unwrap();
-        let row = image.height as usize / 2;
-        let width = image.width as usize;
-        let pixels = &image.premultiplied_rgba[row * width * 4..(row + 1) * width * 4];
-        let mut previous = false;
-        let islands = pixels
-            .chunks_exact(4)
-            .filter(|pixel| {
-                let filled = pixel[0] > PCB_BG[0] + 12;
-                let started = filled && !previous;
-                previous = filled;
-                started
-            })
-            .count();
-        assert_eq!(islands, 9);
-    }
-
-    #[test]
-    fn board_outline_uses_only_the_drawn_arc_sweep() {
-        let pcb = br#"(kicad_pcb
-            (gr_arc (start 10 0) (mid 6 8) (end 0 10) (layer "Edge.Cuts"))
-            (gr_arc (start 0 10) (mid 6 8) (end 10 0) (layer "Edge.Cuts")))"#;
-        let doc = KicadPcbDocument::parse(pcb, &AtomicBool::new(false)).unwrap();
-        let actual = doc.outline_mm.unwrap();
-        for size in actual {
-            assert!((size - 10.0).abs() < 1e-9, "incorrect outline: {actual:?}");
-        }
-    }
-
-    #[test]
-    fn kicad_ten_counts_item_nets_and_declared_stackup_independently() {
-        let pcb = br#"(kicad_pcb (version 20260206) (generator "pcbnew")
-          (layers (0 "F.Cu" signal) (2 "B.Cu" signal)
-                  (25 "Edge.Cuts" user) (27 "Margin" user))
-          (setup (stackup (layer "F.Cu") (layer "dielectric 1") (layer "B.Cu")))
-          (footprint "Inspection:Connector"
-            (pad "1" thru_hole oval (net "SIG"))
-            (pad "2" thru_hole circle (net "GND"))
-            (pad "3" thru_hole circle (net "")))
-          (segment (start 10 18) (end 15 18) (layer "F.Cu") (net "SIG")))"#;
-        let doc = KicadPcbDocument::parse(pcb, &AtomicBool::new(false)).unwrap();
-        assert_eq!(doc.layer_count, 4);
-        assert_eq!(doc.stackup_layer_count, Some(3));
-        assert_eq!(doc.net_count, 2);
-        assert_eq!(
-            doc.nets
-                .iter()
-                .map(|net| (net.name.as_str(), net.id))
-                .collect::<Vec<_>>(),
-            [("GND", None), ("SIG", None)]
-        );
-    }
-
-    #[test]
-    fn legacy_net_count_includes_declarations_beyond_the_list_limit() {
-        use std::fmt::Write;
-
-        let mut board = String::from("(kicad_pcb (net 0 \"\")");
-        for id in 1..=MAX_NET_LIST + 1 {
-            write!(board, " (net {id} \"N{id}\")").unwrap();
-        }
-        board.push(')');
-        let doc = KicadPcbDocument::parse(board.as_bytes(), &AtomicBool::new(false)).unwrap();
-        assert_eq!(doc.stackup_layer_count, None);
-        assert_eq!(doc.net_count, MAX_NET_LIST + 1);
-        assert_eq!(doc.nets.len(), MAX_NET_LIST);
-        assert_eq!(doc.nets[0].id, Some(1));
-    }
-
-    #[test]
-    fn board_pad_center_and_angle_use_their_respective_coordinate_frames() {
-        let pcb = br#"(kicad_pcb
-            (footprint "Test:Pad" (at 10 20 90)
-                (pad "1" smd rect (at 2 0 90) (size 3 1) (layers "F.Cu"))
-                (pad "2" smd rect (at -2 0) (size 3 1) (layers "F.Cu"))))"#;
-        let doc = KicadPcbDocument::parse(pcb, &AtomicBool::new(false)).unwrap();
-        for (prim, expected) in doc
-            .primitives
-            .iter()
-            .zip([([10.0, 18.0], 90.0), ([10.0, 22.0], 0.0)])
-        {
-            let PcbPrim::Rect {
-                center, rot_deg, ..
-            } = prim
-            else {
-                panic!("expected a rectangular pad");
-            };
-            assert_eq!((*center, *rot_deg), expected);
-        }
-        assert_eq!(doc.primitives.len(), 2);
-    }
-
-    #[test]
-    fn rotated_slot_and_offset_oval_pad_match_kicad_fabrication_exports() {
-        let board = br#"(kicad_pcb
-            (footprint "Inspection:Connector" (layer "F.Cu") (at 10 20 90)
-              (pad "1" thru_hole oval (at 2 0 30) (size 4 2)
-                (drill oval 3 1 (offset 0 0.5)) (layers "*.Cu" "*.Mask"))))"#;
-        // KiCad 10.0.8 exports a copper flash at (10.250000, -18.433013)
-        // and routes the 1 mm drill from (9.134, -18.5) to (10.866, -17.5).
-        let cancel = AtomicBool::new(false);
-        let doc = KicadPcbDocument::parse(board, &cancel).unwrap();
-        let front_and_drills = [PcbLayerBucket::FrontCopper, PcbLayerBucket::Drills]
-            .into_iter()
-            .collect::<BTreeSet<_>>();
-        let shown: Vec<_> = doc
-            .primitives
-            .iter()
-            .filter(|prim| front_and_drills.contains(&prim.layer()))
-            .collect();
-        let [
-            PcbPrim::Obround {
-                center: copper,
-                size: copper_size,
-                ..
-            },
-            PcbPrim::Obround {
-                layer: PcbLayerBucket::Drills,
-                center,
-                size,
-                rot_deg,
-            },
-        ] = shown.as_slice()
-        else {
-            panic!("expected copper and drill obrounds");
-        };
-        assert_eq!(*copper_size, [4.0, 2.0]);
-        assert_eq!(
-            copper.map(|v| (v * 1e6).round() as i64),
-            [10250000, 18433013]
-        );
-        let (axis, diameter) = obround_axis(*center, *size, (-rot_deg).to_radians());
-        assert_eq!(diameter, 1.0);
-        assert_eq!(
-            axis.map(|pos| pos.map(|mm| (mm * 1e3).round() as i32)),
-            [[9134, 18500], [10866, 17500]]
-        );
-        let copper_layers = [PcbLayerBucket::FrontCopper].into_iter().collect();
-        let without_drill = doc
-            .render_layers([150, 150], &copper_layers, &cancel)
-            .unwrap();
-        let with_drill = doc
-            .render_layers([150, 150], &front_and_drills, &cancel)
-            .unwrap();
-        assert_ne!(
-            with_drill.premultiplied_rgba,
-            without_drill.premultiplied_rgba
-        );
-    }
-
-    #[test]
-    fn through_hole_pads_and_blind_vias_use_their_copper_buckets() {
-        let board = br#"(kicad_pcb
-          (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal)
-                  (2 "B.Cu" signal) (25 "Edge.Cuts" user))
-          (footprint "Inspection"
-            (pad "1" thru_hole circle (at 2 2) (size 1.5 1.5) (drill 0.6) (layers "*.Cu"))
-            (pad "2" smd circle (at 4 4) (size 1.5 1.5) (layers "B.Cu" "B.Mask")))
-          (via (at 5 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu"))
-          (via blind (at 6 6) (size 0.6) (drill 0.3) (layers "In2.Cu" "B.Cu")))"#;
-        let doc = KicadPcbDocument::parse(board, &AtomicBool::new(false)).unwrap();
-        let copper = |coordinate| {
-            doc.primitives
-                .iter()
-                .filter_map(|prim| match prim {
-                    PcbPrim::Circle { layer, center, .. }
-                        if *center == [coordinate, coordinate]
-                            && *layer != PcbLayerBucket::Drills =>
-                    {
-                        Some(*layer)
-                    }
-                    _ => None,
-                })
-                .collect::<BTreeSet<_>>()
-        };
-        use PcbLayerBucket::{BackCopper, FrontCopper, InnerCopper};
-        assert_eq!(
-            copper(2.0),
-            BTreeSet::from([FrontCopper, BackCopper, InnerCopper])
-        );
-        assert_eq!(copper(4.0), BTreeSet::from([BackCopper]));
-        assert_eq!(
-            copper(5.0),
-            BTreeSet::from([FrontCopper, BackCopper, InnerCopper])
-        );
-        assert_eq!(copper(6.0), BTreeSet::from([BackCopper, InnerCopper]));
-    }
-
-    #[test]
-    fn kicad_pcb_and_footprint_extract_metrics_and_render() {
-        let pcb = r#"(kicad_pcb
-          (version 20240108)
-          (generator "pcbnew")
-          (general (thickness 1.6))
-          (layers
-            (0 "F.Cu" signal)
-            (1 "In1.Cu" power)
-            (31 "B.Cu" signal)
-            (44 "Edge.Cuts" user)
-          )
-          (setup (stackup
-            (layer "F.Cu" (type "copper"))
-            (layer "dielectric 1" (type "prepreg"))
-            (layer "In1.Cu" (type "copper"))
-            (layer "B.Cu" (type "copper"))
-          ))
-          (net 0 "")
-          (net 1 "VCC")
-          (net 2 "GND")
-          (footprint "Resistor_SMD:R_0603" (layer "F.Cu") (at 10 10 90)
-            (property "Reference" "R1")
-            (property "Value" "10k")
-            (pad "1" smd roundrect (at -0.8 0) (size 0.9 0.9) (layers "F.Cu" "F.Mask"))
-            (pad "2" thru_hole circle (at 0.8 0) (size 1.4 1.4) (drill 0.8) (layers "*.Cu"))
-            (fp_line (start -1.2 -0.6) (end 1.2 0.6) (layer "F.SilkS") (width 0.12))
-          )
-          (gr_rect (start 0 0) (end 50 30) (layer "Edge.Cuts") (width 0.15))
-          (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1))
-          (arc (start 20 10) (mid 25 12) (end 30 10) (width 0.25) (layer "F.Cu") (net 1))
-          (via (at 30 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))
-        )"#;
-        let cancel = AtomicBool::new(false);
-        let pcb_doc = KicadPcbDocument::parse(pcb.as_bytes(), &cancel).unwrap();
-        assert_eq!(pcb_doc.copper_layer_count, 3);
-        assert_eq!(pcb_doc.stackup_layer_count, Some(4));
-        assert_eq!(pcb_doc.footprint_count, 1);
-        assert_eq!(pcb_doc.net_count, 2);
-        assert_eq!(pcb_doc.track_segment_count, 1);
-        assert_eq!(pcb_doc.track_arc_count, 1);
-        assert_eq!(pcb_doc.via_count, 1);
-        assert!(pcb_doc.track_length_mm > 20.0);
-        let outline = pcb_doc.outline_mm.unwrap();
-        assert!((outline[0] - 50.0).abs() < 0.01 && (outline[1] - 30.0).abs() < 0.01);
-
-        let pcb_thumb = pcb_doc.render_thumbnail([160, 120], &cancel).unwrap();
-        assert!(
-            pcb_thumb
-                .premultiplied_rgba
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|px| px[..3] != [PCB_BG[0], PCB_BG[1], PCB_BG[2]])
-        );
-
-        let fp = r#"(footprint "Connector_PinHeader:PinHeader_1x02"
-          (layer "F.Cu")
-          (descr "2-pin header")
-          (attr through_hole)
-          (pad "1" thru_hole rect (at 0 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask"))
-          (pad "2" thru_hole circle (at 0 2.54) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask"))
-          (fp_line (start -1.3 -1.3) (end 1.3 3.84) (layer "F.SilkS") (width 0.12))
-          (model "${KICAD8_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x02.step")
-        )"#;
-        let fp_doc = KicadFootprintDocument::parse(fp.as_bytes(), &cancel).unwrap();
-        assert_eq!(fp_doc.pads.len(), 2);
-        assert_eq!(fp_doc.models_3d.len(), 1);
-        let fp_thumb = fp_doc.render_thumbnail([120, 120], &cancel).unwrap();
-        assert!(
-            fp_thumb
-                .premultiplied_rgba
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|px| px[..3] != [PCB_BG[0], PCB_BG[1], PCB_BG[2]])
-        );
-    }
-}
-
 pub(in crate::eda) fn comparison_drawing(
     bytes: &[u8],
     cancel: &AtomicBool,
@@ -1937,4 +1645,298 @@ fn compare_primitives(
             (!layers.is_empty()).then_some(Geometry::Board(primitive, layers))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn board_preview_keeps_more_than_eight_stored_zone_islands() {
+        use std::fmt::Write;
+        let mut source = String::from("(kicad_pcb (zone (layer \"F.Cu\")");
+        for x in (0..90).step_by(10) {
+            write!(
+                source,
+                "(filled_polygon (layer \"F.Cu\") (pts (xy {x} 0) (xy {} 0) (xy {} 4) (xy {x} 4)))",
+                x + 4,
+                x + 4
+            )
+            .unwrap();
+        }
+        source.push_str("))");
+        let cancelled = AtomicBool::new(false);
+        let board = KicadPcbDocument::parse(source.as_bytes(), &cancelled).unwrap();
+        assert_eq!(board.zone_count, 1);
+        assert_eq!(board.primitives.len(), 9);
+        assert_eq!(board.bounds_mm, [0.0, 0.0, 84.0, 4.0]);
+        assert!(!board.geometry_limited);
+        let image = board.render_thumbnail([200, 100], &cancelled).unwrap();
+        let row = image.height as usize / 2;
+        let width = image.width as usize;
+        let pixels = &image.premultiplied_rgba[row * width * 4..(row + 1) * width * 4];
+        let mut previous = false;
+        let islands = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| {
+                let filled = pixel[0] > PCB_BG[0] + 12;
+                let started = filled && !previous;
+                previous = filled;
+                started
+            })
+            .count();
+        assert_eq!(islands, 9);
+    }
+
+    #[test]
+    fn board_outline_uses_only_the_drawn_arc_sweep() {
+        let pcb = br#"(kicad_pcb
+            (gr_arc (start 10 0) (mid 6 8) (end 0 10) (layer "Edge.Cuts"))
+            (gr_arc (start 0 10) (mid 6 8) (end 10 0) (layer "Edge.Cuts")))"#;
+        let doc = KicadPcbDocument::parse(pcb, &AtomicBool::new(false)).unwrap();
+        let actual = doc.outline_mm.unwrap();
+        for size in actual {
+            assert!((size - 10.0).abs() < 1e-9, "incorrect outline: {actual:?}");
+        }
+    }
+
+    #[test]
+    fn kicad_ten_counts_item_nets_and_declared_stackup_independently() {
+        let pcb = br#"(kicad_pcb (version 20260206) (generator "pcbnew")
+          (layers (0 "F.Cu" signal) (2 "B.Cu" signal)
+                  (25 "Edge.Cuts" user) (27 "Margin" user))
+          (setup (stackup (layer "F.Cu") (layer "dielectric 1") (layer "B.Cu")))
+          (footprint "Inspection:Connector"
+            (pad "1" thru_hole oval (net "SIG"))
+            (pad "2" thru_hole circle (net "GND"))
+            (pad "3" thru_hole circle (net "")))
+          (segment (start 10 18) (end 15 18) (layer "F.Cu") (net "SIG")))"#;
+        let doc = KicadPcbDocument::parse(pcb, &AtomicBool::new(false)).unwrap();
+        assert_eq!(doc.layer_count, 4);
+        assert_eq!(doc.stackup_layer_count, Some(3));
+        assert_eq!(doc.net_count, 2);
+        assert_eq!(
+            doc.nets
+                .iter()
+                .map(|net| (net.name.as_str(), net.id))
+                .collect::<Vec<_>>(),
+            [("GND", None), ("SIG", None)]
+        );
+    }
+
+    #[test]
+    fn legacy_net_count_includes_declarations_beyond_the_list_limit() {
+        use std::fmt::Write;
+
+        let mut board = String::from("(kicad_pcb (net 0 \"\")");
+        for id in 1..=MAX_NET_LIST + 1 {
+            write!(board, " (net {id} \"N{id}\")").unwrap();
+        }
+        board.push(')');
+        let doc = KicadPcbDocument::parse(board.as_bytes(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(doc.stackup_layer_count, None);
+        assert_eq!(doc.net_count, MAX_NET_LIST + 1);
+        assert_eq!(doc.nets.len(), MAX_NET_LIST);
+        assert_eq!(doc.nets[0].id, Some(1));
+    }
+
+    #[test]
+    fn board_pad_center_and_angle_use_their_respective_coordinate_frames() {
+        let pcb = br#"(kicad_pcb
+            (footprint "Test:Pad" (at 10 20 90)
+                (pad "1" smd rect (at 2 0 90) (size 3 1) (layers "F.Cu"))
+                (pad "2" smd rect (at -2 0) (size 3 1) (layers "F.Cu"))))"#;
+        let doc = KicadPcbDocument::parse(pcb, &AtomicBool::new(false)).unwrap();
+        for (prim, expected) in doc
+            .primitives
+            .iter()
+            .zip([([10.0, 18.0], 90.0), ([10.0, 22.0], 0.0)])
+        {
+            let PcbPrim::Rect {
+                center, rot_deg, ..
+            } = prim
+            else {
+                panic!("expected a rectangular pad");
+            };
+            assert_eq!((*center, *rot_deg), expected);
+        }
+        assert_eq!(doc.primitives.len(), 2);
+    }
+
+    #[test]
+    fn rotated_slot_and_offset_oval_pad_match_kicad_fabrication_exports() {
+        let board = br#"(kicad_pcb
+            (footprint "Inspection:Connector" (layer "F.Cu") (at 10 20 90)
+              (pad "1" thru_hole oval (at 2 0 30) (size 4 2)
+                (drill oval 3 1 (offset 0 0.5)) (layers "*.Cu" "*.Mask"))))"#;
+        // KiCad 10.0.8 exports a copper flash at (10.250000, -18.433013)
+        // and routes the 1 mm drill from (9.134, -18.5) to (10.866, -17.5).
+        let cancel = AtomicBool::new(false);
+        let doc = KicadPcbDocument::parse(board, &cancel).unwrap();
+        let front_and_drills = [PcbLayerBucket::FrontCopper, PcbLayerBucket::Drills]
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let shown: Vec<_> = doc
+            .primitives
+            .iter()
+            .filter(|prim| front_and_drills.contains(&prim.layer()))
+            .collect();
+        let [
+            PcbPrim::Obround {
+                center: copper,
+                size: copper_size,
+                ..
+            },
+            PcbPrim::Obround {
+                layer: PcbLayerBucket::Drills,
+                center,
+                size,
+                rot_deg,
+            },
+        ] = shown.as_slice()
+        else {
+            panic!("expected copper and drill obrounds");
+        };
+        assert_eq!(*copper_size, [4.0, 2.0]);
+        assert_eq!(
+            copper.map(|v| (v * 1e6).round() as i64),
+            [10250000, 18433013]
+        );
+        let (axis, diameter) = obround_axis(*center, *size, (-rot_deg).to_radians());
+        assert_eq!(diameter, 1.0);
+        assert_eq!(
+            axis.map(|pos| pos.map(|mm| (mm * 1e3).round() as i32)),
+            [[9134, 18500], [10866, 17500]]
+        );
+        let copper_layers = [PcbLayerBucket::FrontCopper].into_iter().collect();
+        let without_drill = doc
+            .render_layers([150, 150], &copper_layers, &cancel)
+            .unwrap();
+        let with_drill = doc
+            .render_layers([150, 150], &front_and_drills, &cancel)
+            .unwrap();
+        assert_ne!(
+            with_drill.premultiplied_rgba,
+            without_drill.premultiplied_rgba
+        );
+    }
+
+    #[test]
+    fn through_hole_pads_and_blind_vias_use_their_copper_buckets() {
+        let board = br#"(kicad_pcb
+          (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal)
+                  (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+          (footprint "Inspection"
+            (pad "1" thru_hole circle (at 2 2) (size 1.5 1.5) (drill 0.6) (layers "*.Cu"))
+            (pad "2" smd circle (at 4 4) (size 1.5 1.5) (layers "B.Cu" "B.Mask")))
+          (via (at 5 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu"))
+          (via blind (at 6 6) (size 0.6) (drill 0.3) (layers "In2.Cu" "B.Cu")))"#;
+        let doc = KicadPcbDocument::parse(board, &AtomicBool::new(false)).unwrap();
+        let copper = |coordinate| {
+            doc.primitives
+                .iter()
+                .filter_map(|prim| match prim {
+                    PcbPrim::Circle { layer, center, .. }
+                        if *center == [coordinate, coordinate]
+                            && *layer != PcbLayerBucket::Drills =>
+                    {
+                        Some(*layer)
+                    }
+                    _ => None,
+                })
+                .collect::<BTreeSet<_>>()
+        };
+        use PcbLayerBucket::{BackCopper, FrontCopper, InnerCopper};
+        assert_eq!(
+            copper(2.0),
+            BTreeSet::from([FrontCopper, BackCopper, InnerCopper])
+        );
+        assert_eq!(copper(4.0), BTreeSet::from([BackCopper]));
+        assert_eq!(
+            copper(5.0),
+            BTreeSet::from([FrontCopper, BackCopper, InnerCopper])
+        );
+        assert_eq!(copper(6.0), BTreeSet::from([BackCopper, InnerCopper]));
+    }
+
+    #[test]
+    fn kicad_pcb_and_footprint_extract_metrics_and_render() {
+        let pcb = r#"(kicad_pcb
+          (version 20240108)
+          (generator "pcbnew")
+          (general (thickness 1.6))
+          (layers
+            (0 "F.Cu" signal)
+            (1 "In1.Cu" power)
+            (31 "B.Cu" signal)
+            (44 "Edge.Cuts" user)
+          )
+          (setup (stackup
+            (layer "F.Cu" (type "copper"))
+            (layer "dielectric 1" (type "prepreg"))
+            (layer "In1.Cu" (type "copper"))
+            (layer "B.Cu" (type "copper"))
+          ))
+          (net 0 "")
+          (net 1 "VCC")
+          (net 2 "GND")
+          (footprint "Resistor_SMD:R_0603" (layer "F.Cu") (at 10 10 90)
+            (property "Reference" "R1")
+            (property "Value" "10k")
+            (pad "1" smd roundrect (at -0.8 0) (size 0.9 0.9) (layers "F.Cu" "F.Mask"))
+            (pad "2" thru_hole circle (at 0.8 0) (size 1.4 1.4) (drill 0.8) (layers "*.Cu"))
+            (fp_line (start -1.2 -0.6) (end 1.2 0.6) (layer "F.SilkS") (width 0.12))
+          )
+          (gr_rect (start 0 0) (end 50 30) (layer "Edge.Cuts") (width 0.15))
+          (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1))
+          (arc (start 20 10) (mid 25 12) (end 30 10) (width 0.25) (layer "F.Cu") (net 1))
+          (via (at 30 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))
+        )"#;
+        let cancel = AtomicBool::new(false);
+        let pcb_doc = KicadPcbDocument::parse(pcb.as_bytes(), &cancel).unwrap();
+        assert_eq!(pcb_doc.copper_layer_count, 3);
+        assert_eq!(pcb_doc.stackup_layer_count, Some(4));
+        assert_eq!(pcb_doc.footprint_count, 1);
+        assert_eq!(pcb_doc.net_count, 2);
+        assert_eq!(pcb_doc.track_segment_count, 1);
+        assert_eq!(pcb_doc.track_arc_count, 1);
+        assert_eq!(pcb_doc.via_count, 1);
+        assert!(pcb_doc.track_length_mm > 20.0);
+        let outline = pcb_doc.outline_mm.unwrap();
+        assert!((outline[0] - 50.0).abs() < 0.01 && (outline[1] - 30.0).abs() < 0.01);
+
+        let pcb_thumb = pcb_doc.render_thumbnail([160, 120], &cancel).unwrap();
+        assert!(
+            pcb_thumb
+                .premultiplied_rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[..3] != [PCB_BG[0], PCB_BG[1], PCB_BG[2]])
+        );
+
+        let fp = r#"(footprint "Connector_PinHeader:PinHeader_1x02"
+          (layer "F.Cu")
+          (descr "2-pin header")
+          (attr through_hole)
+          (pad "1" thru_hole rect (at 0 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask"))
+          (pad "2" thru_hole circle (at 0 2.54) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask"))
+          (fp_line (start -1.3 -1.3) (end 1.3 3.84) (layer "F.SilkS") (width 0.12))
+          (model "${KICAD8_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x02.step")
+        )"#;
+        let fp_doc = KicadFootprintDocument::parse(fp.as_bytes(), &cancel).unwrap();
+        assert_eq!(fp_doc.pads.len(), 2);
+        assert_eq!(fp_doc.models_3d.len(), 1);
+        let fp_thumb = fp_doc.render_thumbnail([120, 120], &cancel).unwrap();
+        assert!(
+            fp_thumb
+                .premultiplied_rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[..3] != [PCB_BG[0], PCB_BG[1], PCB_BG[2]])
+        );
+    }
 }

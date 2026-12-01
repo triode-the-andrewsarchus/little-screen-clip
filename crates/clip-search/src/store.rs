@@ -503,9 +503,26 @@ impl Store {
         self.connection.query_row("UPDATE roots SET generation=generation+1,state='building',error=NULL WHERE id=?1 AND available=1 RETURNING generation",
             [root], |row| row.get(0)).map_err(|error| record_storage_fault(&self.storage_fault, error))
     }
+    #[cfg(test)]
     pub fn known_directory(&self, root: i64, path: &Path) -> Result<bool, String> {
         self.connection.query_row("SELECT EXISTS(SELECT 1 FROM directories WHERE root_id=?1 AND path=?2 AND complete=1)",
             params![root, path.as_os_str().as_bytes()], |row| row.get(0)).map_err(|error| record_storage_fault(&self.storage_fault, error))
+    }
+
+    pub fn observe_known_directory(
+        &self,
+        root: i64,
+        generation: i64,
+        path: &Path,
+    ) -> Result<bool, String> {
+        self.connection
+            .execute(
+                "UPDATE directories SET generation=max(generation,?2)
+             WHERE root_id=?1 AND path=?3 AND complete=1",
+                params![root, generation, path.as_os_str().as_bytes()],
+            )
+            .map(|matched| matched != 0)
+            .map_err(|error| record_storage_fault(&self.storage_fault, error))
     }
 
     pub fn begin_scan(&mut self, root: i64) -> Result<i64, String> {
@@ -628,7 +645,7 @@ impl Store {
             .map_err(|error| record_storage_fault(&self.storage_fault, error))?;
         // Retirement is separate: the caller must first obtain a bounded final
         // absence observation, even after a successful directory enumeration.
-        tx.execute("INSERT INTO directories(root_id,path,generation,complete) VALUES (?1,?2,?3,1) ON CONFLICT(root_id,path) DO UPDATE SET generation=excluded.generation,complete=1", params![root,parent.as_os_str().as_bytes(),generation]).map_err(|error| record_storage_fault(&self.storage_fault, error))?;
+        tx.execute("INSERT INTO directories(root_id,path,generation,complete) VALUES (?1,?2,?3,1) ON CONFLICT(root_id,path) DO UPDATE SET generation=max(directories.generation,excluded.generation),complete=1", params![root,parent.as_os_str().as_bytes(),generation]).map_err(|error| record_storage_fault(&self.storage_fault, error))?;
         tx.commit()
             .map_err(|error| record_storage_fault(&self.storage_fault, error))
     }
@@ -650,7 +667,7 @@ impl Store {
             .map_err(|error| record_storage_fault(&self.storage_fault, error))?;
         let mut directories = self
             .connection
-            .prepare("SELECT path FROM directories WHERE root_id=?1 AND generation<>?2")
+            .prepare("SELECT path FROM directories WHERE root_id=?1 AND generation<?2")
             .map_err(|error| record_storage_fault(&self.storage_fault, error))?;
         for row in directories
             .query_map(params![root, generation], |row| row.get::<_, Vec<u8>>(0))
@@ -770,15 +787,15 @@ fn open_database(path: &Path) -> Result<Connection, String> {
     // its final component, and open an existing database only (never CREATE here).
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE;
     let connection = Connection::open_with_flags(path, flags).map_err(|e| e.to_string())?;
+    connection
+        .busy_timeout(std::time::Duration::from_secs(2))
+        .map_err(|e| e.to_string())?;
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(|e| e.to_string())?;
     if version > SCHEMA_VERSION {
         return Err("Unsupported search index version; existing data was preserved".into());
     }
-    connection
-        .busy_timeout(std::time::Duration::from_secs(2))
-        .map_err(|e| e.to_string())?;
     connection
         .execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-32768;",

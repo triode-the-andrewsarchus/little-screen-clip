@@ -10,11 +10,11 @@ use rustchord::cc_to_rgb;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use symphonia::core::audio::{SampleBuffer, SignalSpec};
-use symphonia::core::codecs::{CodecParameters, DecoderOptions};
-use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
+use symphonia::core::codecs::{CodecParameters, Decoder, DecoderOptions};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
+use symphonia::core::probe::{Hint, ProbeResult};
 use symphonia::core::units::{Time, TimeBase};
 
 pub fn is_audio_path(path: &Path) -> bool {
@@ -59,25 +59,38 @@ fn read_audio_metadata_cancellable(path: &Path, cancelled: &AtomicBool) -> Optio
     if super::source::needs_audio_preparation(path) {
         return super::source::read_prepared_audio_metadata(path, cancelled).ok();
     }
-    let file = crate::kernel_interface::open_content(path, true).ok()?;
-    let file_len = file.metadata().ok()?.len();
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let (probed, file_len) = probe_audio_header(path, &MetadataOptions::default()).ok()?;
+    metadata_from_header(path, &*probed.format, file_len)
+}
 
+pub(super) fn probe_audio_header(
+    path: &Path,
+    options: &MetadataOptions,
+) -> Result<(ProbeResult, u64), String> {
+    let file = crate::kernel_interface::open_content(path, true).map_err(|e| e.to_string())?;
+    let file_len = file.metadata().map_err(|e| e.to_string())?.len();
+    let probed = probe_audio(path, Box::new(file), options).map_err(|error| error.to_string())?;
+    Ok((probed, file_len))
+}
+
+fn probe_audio(
+    path: &Path,
+    source: super::source::SeekableAudio,
+    options: &MetadataOptions,
+) -> symphonia::core::errors::Result<ProbeResult> {
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
+    let stream = MediaSourceStream::new(source, Default::default());
+    symphonia::default::get_probe().format(&hint, stream, &FormatOptions::default(), options)
+}
 
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .ok()?;
-
-    let format = probed.format;
+pub(super) fn metadata_from_header(
+    path: &Path,
+    format: &dyn FormatReader,
+    file_len: u64,
+) -> Option<AudioMetadata> {
     let track = format.default_track().or_else(|| format.tracks().first())?;
 
     let sample_rate = track.codec_params.sample_rate.unwrap_or(44100);
@@ -300,6 +313,122 @@ where
     )
 }
 
+struct AnalysisSamples {
+    spec: SignalSpec,
+    left: Vec<f32>,
+    right: Option<Vec<f32>>,
+}
+
+fn decode_analysis_samples(
+    format: &mut dyn FormatReader,
+    decoder: &mut dyn Decoder,
+    track: u32,
+    capacity: usize,
+    max_frames: usize,
+    cancelled: &AtomicBool,
+) -> Result<Option<AnalysisSamples>, &'static str> {
+    let mut samples: Option<AnalysisSamples> = None;
+    let mut sample_buf = None;
+    while let Ok(packet) = format.next_packet() {
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        if packet.track_id() != track {
+            continue;
+        }
+        let Ok(decoded) = decoder.decode(&packet) else {
+            continue;
+        };
+        let spec = *decoded.spec();
+        let channels = spec.channels.count();
+        if channels == 0 || decoded.frames() == 0 {
+            continue;
+        }
+        if spec.rate == 0
+            || samples
+                .as_ref()
+                .is_some_and(|initial| spec.rate != initial.spec.rate)
+        {
+            return Err("Decoded audio has an invalid or changing sample rate");
+        }
+        let output = samples.get_or_insert_with(|| AnalysisSamples {
+            spec,
+            left: Vec::with_capacity(capacity),
+            right: (channels >= 2).then(|| Vec::with_capacity(capacity)),
+        });
+        let buffer = conversion_buffer(&mut sample_buf, decoded.capacity(), spec);
+        buffer.copy_interleaved_ref(decoded);
+        let remaining = max_frames - output.left.len();
+
+        for (index, frame) in buffer
+            .samples()
+            .chunks_exact(channels)
+            .take(remaining)
+            .enumerate()
+        {
+            if index.is_multiple_of(4096) && cancelled.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            output.left.push(frame[0]);
+            if let Some(right) = &mut output.right {
+                right.push(frame.get(1).copied().unwrap_or(frame[0]));
+            }
+        }
+        if output.left.len() >= max_frames {
+            break;
+        }
+    }
+    samples.map(Some).ok_or("Decoded 0 audio frames")
+}
+
+fn apply_region_edits(
+    left: &mut [f32],
+    mut right: Option<&mut [f32]>,
+    sample_rate: f32,
+    duration_sec: f32,
+    region_edits: &[AudioRegionEdit],
+    cancelled: &AtomicBool,
+) -> Option<()> {
+    if region_edits.is_empty() {
+        return Some(());
+    }
+    let total_frames = left.len();
+    // Earlier selections take precedence when regions overlap, matching the editor view.
+    let mut claimed = vec![0u64; total_frames.div_ceil(64)];
+    for region in region_edits {
+        let (effect_start, effect_end) = region.effect_bounds(duration_sec);
+        let start = ((effect_start * sample_rate) as usize).min(total_frames);
+        let end = ((effect_end * sample_rate).ceil() as usize).min(total_frames);
+        let mut ch1_filter = AudioFilterChain::new(sample_rate, region);
+        let mut ch2_filter = AudioFilterChain::new(sample_rate, region);
+        for frame in start..end {
+            if frame.is_multiple_of(4096) && cancelled.load(Ordering::Acquire) {
+                return None;
+            }
+            let mix = region.effect_mix(frame as f32 / sample_rate, duration_sec);
+            let word = &mut claimed[frame / 64];
+            let bit = 1u64 << (frame % 64);
+            if *word & bit == 0 {
+                *word |= u64::from(mix > 0.0) * bit;
+                let dry_ch1 = left[frame];
+                let wet_ch1 =
+                    ch1_filter.process(apply_audio_gain(dry_ch1, region.gain_db, region.soft_clip));
+                left[frame] = dry_ch1 + (wet_ch1 - dry_ch1) * mix;
+                if let Some(ch2) = &mut right {
+                    let dry_ch2 = ch2[frame];
+                    let wet_ch2 = ch2_filter.process(apply_audio_gain(
+                        dry_ch2,
+                        region.gain_db,
+                        region.soft_clip,
+                    ));
+                    ch2[frame] = dry_ch2 + (wet_ch2 - dry_ch2) * mix;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
 fn compute_audio_analysis_inner<F>(
     path: &Path,
     num_cols: usize,
@@ -340,19 +469,7 @@ where
         }
     };
     let decoded_source = input.decoded;
-    let mss = MediaSourceStream::new(input.stream, Default::default());
-
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-
-    let probed = match symphonia::default::get_probe().format(
-        &hint,
-        mss,
-        &FormatOptions::default(),
-        &MetadataOptions::default(),
-    ) {
+    let probed = match probe_audio(path, input.stream, &MetadataOptions::default()) {
         Ok(p) => p,
         Err(e) => {
             on_progress(AudioAnalysisProgress::Failed(format!(
@@ -387,88 +504,50 @@ where
         }
     };
 
-    let channels = track
-        .codec_params
-        .channels
-        .map(|c| c.count() as u16)
-        .unwrap_or(2);
-    let sample_rate = track.codec_params.sample_rate.unwrap_or(44100);
-    let is_stereo = channels >= 2;
+    let estimated_rate = track.codec_params.sample_rate.unwrap_or(44_100);
 
     // Estimate capacity to avoid reallocations
-    let est_frames = ((meta.duration_ms as f64 / 1000.0) * sample_rate as f64) as usize;
+    let est_frames = ((meta.duration_ms as f64 / 1000.0) * estimated_rate as f64) as usize;
     // Cap at 30 minutes to safeguard memory
     let max_frames = 86_400_000usize;
     let alloc_cap = est_frames.min(max_frames).max(44100);
 
-    let mut ch1_samples: Vec<f32> = Vec::with_capacity(alloc_cap);
-    let mut ch2_samples: Option<Vec<f32>> = if is_stereo {
-        Some(Vec::with_capacity(alloc_cap))
-    } else {
-        None
-    };
-
-    let mut sample_buf: Option<SampleBuffer<f32>> = None;
-
     let t_decode_start = std::time::Instant::now();
-    let mut decoded_packets = 0usize;
-    while let Ok(packet) = format.next_packet() {
-        decoded_packets += 1;
-        if decoded_packets.is_multiple_of(16) && is_cancelled() {
+    let decoded = decode_analysis_samples(
+        format.as_mut(),
+        decoder.as_mut(),
+        track.id,
+        alloc_cap,
+        max_frames,
+        cancelled,
+    );
+    if is_cancelled() {
+        return None;
+    }
+    let AnalysisSamples {
+        spec: output_spec,
+        left: mut ch1_samples,
+        right: mut ch2_samples,
+    } = match decoded {
+        Ok(samples) => samples?,
+        Err(error) => {
+            on_progress(AudioAnalysisProgress::Failed(error.into()));
             return None;
         }
-        if packet.track_id() != track.id {
-            continue;
-        }
-
-        if let Ok(decoded) = decoder.decode(&packet) {
-            let sb = conversion_buffer(&mut sample_buf, decoded.capacity(), *decoded.spec());
-            sb.copy_interleaved_ref(decoded);
-            let samples = sb.samples();
-            let n_ch = channels as usize;
-            if n_ch == 0 {
-                continue;
-            }
-            let frames = samples.len() / n_ch;
-
-            for f in 0..frames {
-                if f.is_multiple_of(4096) && is_cancelled() {
-                    return None;
-                }
-                if ch1_samples.len() >= max_frames {
-                    break;
-                }
-                let s1 = samples[f * n_ch];
-                ch1_samples.push(s1);
-                if is_stereo {
-                    let s2 = if n_ch > 1 { samples[f * n_ch + 1] } else { s1 };
-                    ch2_samples.as_mut().unwrap().push(s2);
-                }
-            }
-        }
-        if ch1_samples.len() >= max_frames {
-            break;
-        }
-    }
-    let is_truncated = ch1_samples.len() >= max_frames;
+    };
+    let t_decode_elapsed = t_decode_start.elapsed();
+    let total_frames = ch1_samples.len();
+    let is_truncated = total_frames >= max_frames;
     if is_truncated {
         tracing::warn!(
             "Audio decoding truncated at max frame cap of {} frames",
             max_frames
         );
     }
-    let t_decode_elapsed = t_decode_start.elapsed();
 
-    let total_frames = ch1_samples.len();
-    if is_cancelled() {
-        return None;
-    }
-    if total_frames == 0 {
-        on_progress(AudioAnalysisProgress::Failed(
-            "Decoded 0 audio frames".to_string(),
-        ));
-        return None;
-    }
+    let sample_rate = output_spec.rate;
+    let channels = output_spec.channels.count() as u16;
+    let is_stereo = ch2_samples.is_some();
     let duration_sec = total_frames as f64 / sample_rate as f64;
     // Default to higher-quality 1024-point FFT (512 frequency bins),
     // dropping down to standard 512-point FFT (256 frequency bins) if 10 minutes or longer.
@@ -483,42 +562,14 @@ where
         return None;
     }
 
-    if !region_edits.is_empty() {
-        // Earlier selections take precedence when regions overlap, matching the editor view.
-        let mut claimed = vec![false; total_frames];
-        for region in region_edits {
-            let (effect_start, effect_end) = region.effect_bounds(duration_sec as f32);
-            let start = ((effect_start * sample_rate as f32) as usize).min(total_frames);
-            let end = ((effect_end * sample_rate as f32).ceil() as usize).min(total_frames);
-            let mut ch1_filter = AudioFilterChain::new(sample_rate as f32, region);
-            let mut ch2_filter = AudioFilterChain::new(sample_rate as f32, region);
-            for frame in start..end {
-                if frame.is_multiple_of(4096) && is_cancelled() {
-                    return None;
-                }
-                let mix = region.effect_mix(frame as f32 / sample_rate as f32, duration_sec as f32);
-                if !claimed[frame] {
-                    claimed[frame] = mix > 0.0;
-                    let dry_ch1 = ch1_samples[frame];
-                    let wet_ch1 = ch1_filter.process(apply_audio_gain(
-                        dry_ch1,
-                        region.gain_db,
-                        region.soft_clip,
-                    ));
-                    ch1_samples[frame] = dry_ch1 + (wet_ch1 - dry_ch1) * mix;
-                    if let Some(ch2) = &mut ch2_samples {
-                        let dry_ch2 = ch2[frame];
-                        let wet_ch2 = ch2_filter.process(apply_audio_gain(
-                            dry_ch2,
-                            region.gain_db,
-                            region.soft_clip,
-                        ));
-                        ch2[frame] = dry_ch2 + (wet_ch2 - dry_ch2) * mix;
-                    }
-                }
-            }
-        }
-    }
+    apply_region_edits(
+        &mut ch1_samples,
+        ch2_samples.as_deref_mut(),
+        sample_rate as f32,
+        duration_sec as f32,
+        region_edits,
+        cancelled,
+    )?;
 
     if is_cancelled() {
         return None;
@@ -623,23 +674,6 @@ where
     }
     let t_overview_elapsed = t_overview_start.elapsed();
 
-    // Pre-calculate mixed audio samples for transients and YIN analysis
-    let t_mix_start = std::time::Instant::now();
-    let mixed_samples: Vec<f32> = if is_stereo {
-        let ch2 = ch2_samples.as_ref().unwrap();
-        ch1_samples
-            .iter()
-            .zip(ch2.iter())
-            .map(|(&s1, &s2)| 0.5 * (s1 + s2))
-            .collect()
-    } else {
-        ch1_samples.clone()
-    };
-    let t_mix_elapsed = t_mix_start.elapsed();
-    if is_cancelled() {
-        return None;
-    }
-
     // Emit Stage 1: Waveform is fully ready for immediate interactive rendering!
     let mut analysis = FullAudioAnalysis {
         decoded_source,
@@ -649,27 +683,27 @@ where
         total_frames,
         ch1_samples: ch1_samples.into(),
         ch2_samples: ch2_samples.map(Into::into),
-        overview_peaks1,
-        overview_peaks2,
-        peaks_lvl0_ch1,
-        peaks_lvl0_ch2,
-        peaks_lvl1_ch1,
-        peaks_lvl1_ch2,
-        peaks_lvl2_ch1,
-        peaks_lvl2_ch2,
+        overview_peaks1: overview_peaks1.into(),
+        overview_peaks2: overview_peaks2.map(Into::into),
+        peaks_lvl0_ch1: peaks_lvl0_ch1.into(),
+        peaks_lvl0_ch2: peaks_lvl0_ch2.map(Into::into),
+        peaks_lvl1_ch1: peaks_lvl1_ch1.into(),
+        peaks_lvl1_ch2: peaks_lvl1_ch2.map(Into::into),
+        peaks_lvl2_ch1: peaks_lvl2_ch1.into(),
+        peaks_lvl2_ch2: peaks_lvl2_ch2.map(Into::into),
         spectrogram_width: num_cols,
         spectrogram_height: num_freq_bins,
-        spectrogram_rgba: Vec::new(),
+        spectrogram_rgba: Default::default(),
         note_strip_width: num_cols,
         note_strip_height: 48,
-        note_strip_rgba: Vec::new(),
-        note_strip_info: Vec::new(),
-        spectral_colors: Vec::new(),
-        transients: Vec::new(),
+        note_strip_rgba: Default::default(),
+        note_strip_info: Default::default(),
+        spectral_colors: Default::default(),
+        transients: Default::default(),
         is_transients_ready: false,
         is_spectrogram_ready: false,
-        ultrasonic_roi: Vec::new(),
-        ultrasonic_peak_times: Vec::new(),
+        ultrasonic_roi: Default::default(),
+        ultrasonic_peak_times: Default::default(),
         is_truncated,
         truncation_warning: if is_truncated {
             Some(format!(
@@ -687,23 +721,27 @@ where
         )));
     }
 
+    let mixed_samples = MonoSamples::new(&analysis.ch1_samples, analysis.ch2_samples.as_deref());
+
     // Emit Stage 2: Transients detection
     let t_transients_start = std::time::Instant::now();
     let transients = if spectral_only {
         Vec::new()
     } else {
         detect_transients_with_sensitivity_cancellable(
-            &mixed_samples,
+            mixed_samples,
             sample_rate as f32,
             DEFAULT_TRANSIENT_SENSITIVITY,
             Some(cancelled),
         )?
     };
     let t_transients_elapsed = t_transients_start.elapsed();
-    analysis.transients = transients.clone();
+    analysis.transients = transients.into();
     analysis.is_transients_ready = true;
     if !spectral_only {
-        on_progress(AudioAnalysisProgress::TransientsReady(transients));
+        on_progress(AudioAnalysisProgress::TransientsReady(
+            analysis.transients.clone(),
+        ));
     }
     if is_cancelled() {
         return None;
@@ -735,7 +773,7 @@ where
 
     let col_results: Vec<ColumnAnalysisResult> = (0..num_cols)
         .into_par_iter()
-        .map(|c| {
+        .map_init(Vec::new, |pitch_samples, c| {
             if is_cancelled() {
                 return None;
             }
@@ -749,13 +787,8 @@ where
             let center_frame = if sample_rate > 196_000 && frame_end > frame_start + window_size {
                 let mut peak_val = 0.0f32;
                 let mut peak_idx = (frame_start + frame_end) / 2;
-                for (idx, sample) in mixed_samples
-                    .iter()
-                    .enumerate()
-                    .take(frame_end)
-                    .skip(frame_start)
-                {
-                    let s_abs = (*sample).abs();
+                for idx in frame_start..frame_end {
+                    let s_abs = mixed_samples.at(idx).abs();
                     if s_abs > peak_val {
                         peak_val = s_abs;
                         peak_idx = idx;
@@ -769,7 +802,7 @@ where
             for k in 0..window_size {
                 let f_idx = center_frame - (window_size as isize / 2) + k as isize;
                 if f_idx >= 0 && (f_idx as usize) < total_frames {
-                    let s = mixed_samples[f_idx as usize];
+                    let s = mixed_samples.at(f_idx as usize);
                     in_data[k] = s * hann[k];
                 } else {
                     in_data[k] = 0.0;
@@ -834,7 +867,7 @@ where
             let start_idx = (center_frame - half_w).max(0) as usize;
             let end_idx = ((center_frame + half_w) as usize).min(total_frames);
             let win_slice = if end_idx > start_idx {
-                &mixed_samples[start_idx..end_idx]
+                mixed_samples.window(start_idx..end_idx, pitch_samples)
             } else {
                 &[]
             };
@@ -1022,38 +1055,38 @@ where
         decode = ?t_decode_elapsed,
         pyramid = ?t_pyramid_elapsed,
         overview = ?t_overview_elapsed,
-        mix = ?t_mix_elapsed,
         transients = ?t_transients_elapsed,
         spectrogram_and_notes = ?t_fft_loop_elapsed,
         "Audio analysis timings"
     );
 
+    analysis.spectrogram_width = spectrogram_width;
+    analysis.spectrogram_height = spectrogram_height;
+    analysis.spectrogram_rgba = spectrogram_rgba.into();
+    analysis.note_strip_width = note_strip_width;
+    analysis.note_strip_height = note_strip_height;
+    analysis.note_strip_rgba = note_strip_rgba.into();
+    analysis.note_strip_info = note_strip_info.into();
+    analysis.spectral_colors = spectral_colors.into();
+    analysis.ultrasonic_roi = ultrasonic_roi.into();
+    analysis.ultrasonic_peak_times = ultrasonic_peak_times.into();
+    analysis.is_spectrogram_ready = true;
+
     on_progress(AudioAnalysisProgress::SpectrogramAndNotesReady {
         spectrogram_width,
         spectrogram_height,
-        spectrogram_rgba: spectrogram_rgba.clone(),
+        spectrogram_rgba: analysis.spectrogram_rgba.clone(),
         note_strip_width,
         note_strip_height,
-        note_strip_rgba: note_strip_rgba.clone(),
-        note_strip_info: note_strip_info.clone(),
-        spectral_colors: spectral_colors.clone(),
-        ultrasonic_roi: ultrasonic_roi.clone(),
-        ultrasonic_peak_times: ultrasonic_peak_times.clone(),
+        note_strip_rgba: analysis.note_strip_rgba.clone(),
+        note_strip_info: analysis.note_strip_info.clone(),
+        spectral_colors: analysis.spectral_colors.clone(),
+        ultrasonic_roi: analysis.ultrasonic_roi.clone(),
+        ultrasonic_peak_times: analysis.ultrasonic_peak_times.clone(),
     });
     if is_cancelled() {
         return None;
     }
-    analysis.spectrogram_width = spectrogram_width;
-    analysis.spectrogram_height = spectrogram_height;
-    analysis.spectrogram_rgba = spectrogram_rgba;
-    analysis.note_strip_width = note_strip_width;
-    analysis.note_strip_height = note_strip_height;
-    analysis.note_strip_rgba = note_strip_rgba;
-    analysis.note_strip_info = note_strip_info;
-    analysis.spectral_colors = spectral_colors;
-    analysis.ultrasonic_roi = ultrasonic_roi;
-    analysis.ultrasonic_peak_times = ultrasonic_peak_times;
-    analysis.is_spectrogram_ready = true;
 
     if spectral_only {
         let (ch1_pyramid, right) = rayon::join(
@@ -1066,14 +1099,14 @@ where
             },
         );
         let (l0, l1, l2) = ch1_pyramid?;
-        analysis.peaks_lvl0_ch1 = l0;
-        analysis.peaks_lvl1_ch1 = l1;
-        analysis.peaks_lvl2_ch1 = l2;
+        analysis.peaks_lvl0_ch1 = l0.into();
+        analysis.peaks_lvl1_ch1 = l1.into();
+        analysis.peaks_lvl2_ch1 = l2.into();
         if let Some(pyramid) = right {
             let (l0, l1, l2) = pyramid?;
-            analysis.peaks_lvl0_ch2 = Some(l0);
-            analysis.peaks_lvl1_ch2 = Some(l1);
-            analysis.peaks_lvl2_ch2 = Some(l2);
+            analysis.peaks_lvl0_ch2 = Some(l0.into());
+            analysis.peaks_lvl1_ch2 = Some(l1.into());
+            analysis.peaks_lvl2_ch2 = Some(l2.into());
         }
         on_progress(AudioAnalysisProgress::WaveformReady(Box::new(
             analysis.clone(),
@@ -1132,21 +1165,7 @@ pub fn compute_spectral_colors(
     };
 
     let input = super::source::open_audio_input(path, &AtomicBool::new(false)).ok()?;
-    let mss = MediaSourceStream::new(input.stream, Default::default());
-
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .ok()?;
+    let probed = probe_audio(path, input.stream, &MetadataOptions::default()).ok()?;
 
     let mut format = probed.format;
     let track = format
@@ -1157,9 +1176,6 @@ pub fn compute_spectral_colors(
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .ok()?;
-
-    let channels = track.codec_params.channels.map(|c| c.count()).unwrap_or(2);
-    let sample_rate = (track.codec_params.sample_rate.unwrap_or(44100) as f32).max(8000.0);
 
     // If sampling a snippet from the middle, attempt coarse seek
     if is_snippet && snippet_start_ms > 0 {
@@ -1174,14 +1190,6 @@ pub fn compute_spectral_colors(
         decoder.reset();
     }
 
-    // 3-Band Filter:
-    let dt = 1.0 / sample_rate;
-    let rc_low = 1.0 / (2.0 * std::f32::consts::PI * 250.0);
-    let alpha_low = (dt / (rc_low + dt)).clamp(0.001, 0.999);
-
-    let rc_high = 1.0 / (2.0 * std::f32::consts::PI * 3200.0);
-    let alpha_high = (rc_high / (rc_high + dt)).clamp(0.001, 0.999);
-
     let mut y_low = 0.0f32;
     let mut y_high = 0.0f32;
     let mut prev_x = 0.0f32;
@@ -1193,12 +1201,7 @@ pub fn compute_spectral_colors(
     let mut chunk_samples = 0;
     let mut total_frames = 0u64;
 
-    let max_frames_to_decode = if is_snippet {
-        (target_duration_ms as f64 / 1000.0 * sample_rate as f64) as u64
-    } else {
-        u64::MAX
-    };
-
+    let mut filters = None;
     let mut chunk_energies: Vec<[f32; 3]> = Vec::new();
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
 
@@ -1206,58 +1209,72 @@ pub fn compute_spectral_colors(
         if packet.track_id() != track.id {
             continue;
         }
+        let Ok(decoded) = decoder.decode(&packet) else {
+            continue;
+        };
+        let spec = *decoded.spec();
+        let channels = spec.channels.count();
+        if channels == 0 || decoded.frames() == 0 {
+            continue;
+        }
+        if spec.rate == 0 {
+            return None;
+        }
+        let (sample_rate, alpha_low, alpha_high, max_frames_to_decode) = *filters
+            .get_or_insert_with(|| {
+                let dt = 1.0 / (spec.rate as f32).max(8_000.0);
+                let rc_low = 1.0 / (2.0 * std::f32::consts::PI * 250.0);
+                let rc_high = 1.0 / (2.0 * std::f32::consts::PI * 3200.0);
+                let max_frames = if is_snippet {
+                    (target_duration_ms as f64 / 1000.0 * f64::from(spec.rate)) as u64
+                } else {
+                    u64::MAX
+                };
+                (
+                    spec.rate,
+                    (dt / (rc_low + dt)).clamp(0.001, 0.999),
+                    (rc_high / (rc_high + dt)).clamp(0.001, 0.999),
+                    max_frames,
+                )
+            });
+        if spec.rate != sample_rate {
+            return None;
+        }
 
-        if let Ok(decoded) = decoder.decode(&packet) {
-            if sample_buf.is_none() {
-                let spec = *decoded.spec();
-                let duration = decoded.capacity() as u64;
-                sample_buf = Some(SampleBuffer::<f32>::new(duration, spec));
+        let sb = conversion_buffer(&mut sample_buf, decoded.capacity(), spec);
+        sb.copy_interleaved_ref(decoded);
+        let remaining = usize::try_from(max_frames_to_decode - total_frames).unwrap_or(usize::MAX);
+        for frame in sb.samples().chunks_exact(channels).take(remaining) {
+            let x = if channels > 1 {
+                (frame[0] + frame[1]) * 0.5
+            } else {
+                frame[0]
+            };
+            y_low += alpha_low * (x - y_low);
+            y_high = alpha_high * (y_high + x - prev_x);
+            prev_x = x;
+            let y_mid = x - y_low - y_high;
+
+            e_low += y_low * y_low;
+            e_mid += y_mid * y_mid;
+            e_high += y_high * y_high;
+            chunk_samples += 1;
+            total_frames += 1;
+
+            if chunk_samples >= chunk_size {
+                chunk_energies.push([
+                    (e_low / chunk_samples as f32).sqrt(),
+                    (e_mid / chunk_samples as f32).sqrt(),
+                    (e_high / chunk_samples as f32).sqrt(),
+                ]);
+                e_low = 0.0;
+                e_mid = 0.0;
+                e_high = 0.0;
+                chunk_samples = 0;
             }
-
-            if let Some(ref mut sb) = sample_buf {
-                sb.copy_interleaved_ref(decoded);
-                let samples = sb.samples();
-                let n_ch = channels;
-                if n_ch == 0 {
-                    continue;
-                }
-                let frames = samples.len() / n_ch;
-                total_frames += frames as u64;
-
-                for f in 0..frames {
-                    let x = if n_ch > 1 {
-                        (samples[f * n_ch] + samples[f * n_ch + 1]) * 0.5
-                    } else {
-                        samples[f * n_ch]
-                    };
-
-                    y_low += alpha_low * (x - y_low);
-                    y_high = alpha_high * (y_high + x - prev_x);
-                    prev_x = x;
-                    let y_mid = x - y_low - y_high;
-
-                    e_low += y_low * y_low;
-                    e_mid += y_mid * y_mid;
-                    e_high += y_high * y_high;
-                    chunk_samples += 1;
-
-                    if chunk_samples >= chunk_size {
-                        chunk_energies.push([
-                            (e_low / chunk_samples as f32).sqrt(),
-                            (e_mid / chunk_samples as f32).sqrt(),
-                            (e_high / chunk_samples as f32).sqrt(),
-                        ]);
-                        e_low = 0.0;
-                        e_mid = 0.0;
-                        e_high = 0.0;
-                        chunk_samples = 0;
-                    }
-                }
-
-                if is_snippet && total_frames >= max_frames_to_decode {
-                    break;
-                }
-            }
+        }
+        if total_frames >= max_frames_to_decode {
+            break;
         }
     }
 

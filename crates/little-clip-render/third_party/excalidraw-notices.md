@@ -51,10 +51,10 @@ https://github.com/sagikazarmark/excaliplot/tree/29392d10d9c504ec22d67f37a4dd545
 and the locked crates.io 0.2.0 release. Its root MIT and Apache license texts are
 retained exactly at that revision.
 
-Original license texts are retained in `excalidraw-render-LICENSE-BUNDLE.txt`,
-`excalidraw-fonts-LICENSE-BUNDLE.txt`, and the document-model MIT/Apache files.
-The renderer and font bundles are byte-identical originals and cover project
-MIT/Apache, adapted MIT/BSD code, OFL font assets and CC-BY placeholder artwork.
+The original renderer and font license texts share
+`excalidraw-render-LICENSE-BUNDLE.txt`. It covers project MIT/Apache, adapted
+MIT/BSD code, OFL font assets and CC-BY placeholder artwork. The document-model
+MIT and Apache license texts are retained in their own files.
 Rendered artifacts' native notices must be retained when exporting incorporated
 assets. The application adapter must preserve diagnostics and must not silently
 replace the drawing's fonts or discard embedded images.

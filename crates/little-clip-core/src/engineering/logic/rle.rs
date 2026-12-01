@@ -7,6 +7,7 @@
 //! https://github.com/nemanjan00/sigrok2sal/blob/master/SAL_FORMAT.md
 
 use super::{Level, archive::Member};
+use crate::engineering::support::{le_f64, le_u32, le_u64};
 use std::{ops::Range, sync::atomic::AtomicBool};
 
 const MAX_CHUNKS: u64 = 65_536;
@@ -271,16 +272,4 @@ fn optional_index(bytes: &[u8], offset: &mut usize) -> Result<Option<u64>, Strin
         }
         _ => Err("Unsupported Saleae channel bounds marker.".into()),
     }
-}
-
-fn le_u32(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
-}
-
-fn le_u64(bytes: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
-}
-
-fn le_f64(bytes: &[u8], at: usize) -> f64 {
-    f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }

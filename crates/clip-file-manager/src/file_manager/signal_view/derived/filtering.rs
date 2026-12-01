@@ -1,6 +1,7 @@
 use super::compute::{Frame, Lane, analog};
 use crate::file_manager::{
     preview_job::Task,
+    read_job::KeyedJob,
     scope_view::reads::RawChannel,
     signal_view::{
         filter_editor::{StageFocus, StageList},
@@ -19,11 +20,14 @@ use std::{
     time::Duration,
 };
 
+type Requests = Arc<Vec<Request>>;
+type FilterResult = Result<Vec<Output>, String>;
+
 #[derive(Default)]
 pub(super) struct Filters {
     pub settings: BTreeMap<usize, Settings>,
-    task: Option<(Arc<Vec<Request>>, Task<Result<Vec<Output>, String>>)>,
-    accepted: Option<(Arc<Vec<Request>>, Result<Vec<Output>, String>)>,
+    task: KeyedJob<Requests, Vec<Output>>,
+    accepted: Option<(Requests, FilterResult)>,
     retry_at: f64,
 }
 

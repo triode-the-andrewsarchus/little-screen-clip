@@ -14,7 +14,7 @@ use std::{
     io::{Read, Write},
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         LazyLock,
         atomic::{AtomicBool, Ordering},
@@ -313,12 +313,8 @@ fn collect(request: Request, token: &AtomicBool) -> Result<Snapshot, String> {
     if json.len() > 32 * 1024 {
         return Err("Console request exceeds metadata budget".into());
     }
-    let mut command = Command::new("/proc/self/exe");
-    command
-        .args(["--internal-system-console-snapshot", &json])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    let mut command = worker::helper_command(["--internal-system-console-snapshot", &json]);
+    command.stdout(Stdio::piped());
     let id = worker::spawn_in(Budget::Optional, command)?;
     let bytes = worker::wait_in(Budget::Optional, id, token)?;
     if token.load(Ordering::Relaxed) {
@@ -335,6 +331,14 @@ pub(super) struct Capture {
     error: Option<String>,
 }
 impl Capture {
+    #[cfg(test)]
+    pub(super) fn with_test_snapshot(bytes: &[u8]) -> Self {
+        Self {
+            snapshot: Some(decode(bytes, Format::Glyphs).unwrap()),
+            ..Self::default()
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,

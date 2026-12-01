@@ -1,4 +1,5 @@
 use super::{Band, Capture, Job, Trace, plot, read_job, time_domain::GATE_COLOR};
+use crate::file_manager::engineering_plot::{self, Labels};
 use crate::{
     file_manager::{preview_copy::Copies, signal_view::take_query_result},
     ui_appearance::WorkbenchColors,
@@ -78,7 +79,7 @@ impl DelayView {
         input: Inputs,
         colors: WorkbenchColors,
         copies: &mut Copies,
-    ) -> (Rect, Response) {
+    ) -> Option<(Rect, Response)> {
         let Inputs {
             trace,
             band,
@@ -126,6 +127,9 @@ impl DelayView {
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let left = (outer.width() / 4.0).min(64.0);
         let rect = Rect::from_min_max(outer.min + vec2(left, 3.0), outer.max - vec2(9.0, 20.0));
+        if !rect.is_positive() {
+            return None;
+        }
         let painter = ui.painter_at(outer);
         painter.rect_filled(rect, 3.0, colors.recessed);
         plot::axes(&painter, rect, band, colors.text_muted);
@@ -151,7 +155,7 @@ impl DelayView {
                 colors.text_muted,
             ),
         }
-        (rect, response)
+        Some((rect, response))
     }
 
     fn result(&self, key: &Query) -> Option<&Result<Arc<Curves>, String>> {
@@ -235,27 +239,22 @@ impl Curves {
             return;
         };
         let ink = colors.text_muted;
-        for tick in 0..=4 {
-            let ratio = tick as f32 / 4.0;
-            let y = rect.top() + rect.height() * ratio;
+        let marks = engineering_plot::fractions(4).map(|ratio| {
             let seconds =
                 (plot::hz_at_fraction(bounds, 1.0 - ratio) * scale).clamp(-f64::MAX, f64::MAX);
-            painter.hline(
-                rect.x_range(),
-                y,
-                Stroke::new(0.7, ink.gamma_multiply(0.26)),
-            );
-            painter.text(
-                pos2(
-                    rect.left() - 4.0,
-                    y.clamp(rect.top() + 5.0, rect.bottom() - 5.0),
-                ),
-                Align2::RIGHT_CENTER,
+            (
+                egui::lerp(rect.y_range(), ratio),
                 display_value(seconds, "s"),
-                FontId::monospace(10.0),
-                ink,
-            );
-        }
+            )
+        });
+        engineering_plot::y_ticks(
+            painter,
+            rect,
+            Labels::mono(ink, 4.0),
+            Stroke::new(0.7, ink.gamma_multiply(0.26)),
+            5.0,
+            marks,
+        );
         let clip = painter.with_clip_rect(rect);
         for (points, color) in [(measured, colors.accent), (gated, GATE_COLOR)] {
             let points = points.iter().map(|point| {

@@ -153,9 +153,11 @@ impl TracePlot {
                 clipped,
                 rect,
                 visible,
-                start,
-                raw.step,
-                samples,
+                plot::SampleSeries {
+                    start,
+                    step: raw.step,
+                    values: samples,
+                },
                 sample_bounds,
                 color,
             );

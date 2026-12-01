@@ -154,6 +154,9 @@ pub fn image_extension_for_mime(mime: &str) -> Option<&'static str> {
     }
 }
 
+/// Maximum encoded file size for in-memory clipboard images and animations.
+pub(crate) const MAX_IMAGE_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+
 /// Returns the shared allocation and dimension limits for raster previews.
 pub fn raster_preview_limits() -> image::Limits {
     let mut limits = image::Limits::default();
@@ -619,7 +622,7 @@ impl ClipItem {
     }
 
     fn from_image_file(path: &Path) -> Option<Self> {
-        let bytes = crate::kernel_interface::read_content(path).ok()?;
+        let bytes = crate::file_source::read_file_snapshot(path, MAX_IMAGE_SOURCE_BYTES).ok()?;
         let mime = guess_image_mime(path);
         let (w, h) = read_image_dimensions_with_mime(&bytes, Some(&mime)).unwrap_or((0, 0));
         let size_kb = bytes.len() as f64 / 1024.0;
@@ -1119,7 +1122,7 @@ impl ClipItem {
 
     /// Verifies animated image headers (GIF/WebP) and creates an `Animation` `ClipItem`.
     pub fn from_animated_image(path: PathBuf) -> Option<Self> {
-        let bytes = crate::kernel_interface::read_content(&path).ok()?;
+        let bytes = crate::file_source::read_file_snapshot(&path, MAX_IMAGE_SOURCE_BYTES).ok()?;
         let ext = path
             .extension()
             .map(|e| e.to_string_lossy().to_uppercase())
@@ -1128,9 +1131,10 @@ impl ClipItem {
         let is_anim = if ext == "GIF" {
             use image::AnimationDecoder;
             use image::codecs::gif::GifDecoder;
-            if let Ok(decoder) = GifDecoder::new(std::io::Cursor::new(&bytes)) {
+            if let Ok(mut decoder) = GifDecoder::new(std::io::Cursor::new(&bytes)) {
+                crate::animation::check_animation_canvas(&mut decoder)?;
                 let mut iter = decoder.into_frames();
-                iter.next().is_some() && iter.next().is_some()
+                matches!(iter.next(), Some(Ok(_))) && matches!(iter.next(), Some(Ok(_)))
             } else {
                 false
             }
@@ -1195,7 +1199,7 @@ impl ClipItem {
     /// Creates a `ClipItem` for a single file on disk, attempting format-specific dispatch.
     pub fn from_single_file(p: &Path) -> Self {
         if is_image_path(p)
-            && let Ok(bytes) = crate::kernel_interface::read_content(p)
+            && let Ok(bytes) = crate::file_source::read_file_snapshot(p, MAX_IMAGE_SOURCE_BYTES)
         {
             let mime = guess_image_mime(p);
             if let Some(mut item) = Self::from_image_bytes(bytes, mime) {
@@ -1287,6 +1291,9 @@ impl ClipItem {
 
     /// Creates a MultiImage `ClipItem` representing multiple image files for gallery preview.
     pub fn from_multi_image(paths: Vec<PathBuf>) -> Self {
+        let Some(first) = paths.first() else {
+            return Self::from_files(paths);
+        };
         let total_count = paths.len();
         let preview_indices = if total_count <= 4 {
             (0..total_count).collect::<Vec<usize>>()
@@ -1296,7 +1303,7 @@ impl ClipItem {
 
         let thumbnails = Vec::new();
 
-        let first_name = paths[0]
+        let first_name = first
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "image".to_string());
@@ -1424,7 +1431,7 @@ impl ClipItem {
                         .ok()?
                         .0
                     } else {
-                        crate::kernel_interface::read_content(p).ok()?
+                        crate::file_source::read_file_snapshot(p, MAX_IMAGE_SOURCE_BYTES).ok()?
                     }
                 } else {
                     return None;
@@ -1433,7 +1440,8 @@ impl ClipItem {
             }
             _ => {
                 if let Some(p) = self.image_path()
-                    && let Ok(bytes) = crate::kernel_interface::read_content(&p)
+                    && let Ok(bytes) =
+                        crate::file_source::read_file_snapshot(&p, MAX_IMAGE_SOURCE_BYTES)
                 {
                     let mime = guess_image_mime(&p);
                     return Some((bytes, mime, Some(p)));
@@ -1500,8 +1508,8 @@ pub fn guess_image_mime(p: &Path) -> String {
 
 /// Parses local file paths or `file://` URIs from clipboard text, expanding tildes and validating existence.
 pub fn extract_local_file_paths(text: &str) -> Vec<PathBuf> {
-    let home = std::env::var("HOME").ok();
-    let home_ref = home.as_deref();
+    let home = crate::config::absolute_env_dir("HOME");
+    let home_ref = home.as_deref().and_then(Path::to_str);
     let non_empty_lines: Vec<&str> = text
         .lines()
         .map(|l| l.trim())
@@ -1602,15 +1610,7 @@ fn parse_raw_path_string(clean: &str, home: Option<&str>) -> Option<String> {
 }
 
 fn format_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{} B", bytes)
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else if bytes < 1024 * 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    } else {
-        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
-    }
+    crate::file_inventory::format_binary_size(bytes, &[("KB", 1), ("MB", 1), ("GB", 2)])
 }
 
 fn current_unix_timestamp() -> u64 {
@@ -1623,6 +1623,26 @@ fn current_unix_timestamp() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_byte_size_formatting_preserves_each_display_convention() {
+        for (bytes, item, inventory) in [
+            (1023, "1023 B", "1023 B"),
+            (1024, "1.0 KB", "1.0 KiB"),
+            (1024 * 1024, "1.0 MB", "1.0 MiB"),
+            (1024 * 1024 * 1024, "1.00 GB", "1.0 GiB"),
+            (1024_u64.pow(4), "1024.00 GB", "1.0 TiB"),
+        ] {
+            assert_eq!(format_bytes(bytes), item);
+            assert_eq!(crate::file_inventory::format_size(bytes), inventory);
+        }
+    }
+
+    #[test]
+    fn empty_multi_image_uses_empty_file_batch() {
+        let item = ClipItem::from_multi_image(Vec::new());
+        assert!(matches!(item.payload, ClipPayload::FileBatch(paths) if paths.is_empty()));
+    }
 
     #[test]
     fn test_from_multi_image_selection() {
@@ -1706,6 +1726,26 @@ mod tests {
             assert_eq!(files, paths);
         } else {
             panic!("Expected FileBatch payload");
+        }
+    }
+
+    #[test]
+    fn oversized_image_files_remain_references_in_clipboard_dispatch() {
+        let scratch = tempfile::tempdir().unwrap();
+        for filename in ["large.png", "large.gif", "large.webp", "large.svg"] {
+            let path = scratch.path().join(filename);
+            std::fs::File::create(&path)
+                .unwrap()
+                .set_len(MAX_IMAGE_SOURCE_BYTES as u64 + 1)
+                .unwrap();
+            let direct = ClipItem::from_single_file(&path);
+            let clipboard = ClipItem::from_text(path.to_str().unwrap());
+            for item in [direct, clipboard] {
+                assert!(
+                    matches!(&item.payload, ClipPayload::FileBatch(files) if files == std::slice::from_ref(&path))
+                );
+                assert!(item.resolve_image_data().is_none());
+            }
         }
     }
 

@@ -13,7 +13,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::AtomicBool,
 };
 
 /// Largest contiguous read in complex samples.
@@ -423,11 +423,7 @@ fn validate_frequency(frequency: Option<f64>) -> Result<(), String> {
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        Err("I/Q capture read cancelled.".into())
-    } else {
-        Ok(())
-    }
+    crate::engineering::support::check_cancelled(cancel, || "I/Q capture read cancelled.".into())
 }
 
 fn io_error(error: std::io::Error) -> String {

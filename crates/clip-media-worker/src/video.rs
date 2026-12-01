@@ -132,7 +132,7 @@ impl VideoSource {
         .filter(|stream| stream.parameters().medium() == media::Type::Video)
         .ok_or("No selected video stream")?;
         let index = stream.index();
-        let time_base = stream.time_base();
+        let time_base = crate::checked_time_base(stream.time_base(), "input video stream")?;
         let rate = [stream.avg_frame_rate(), stream.rate()]
             .into_iter()
             .find(|rate| rate.numerator() > 0 && rate.denominator() > 0)

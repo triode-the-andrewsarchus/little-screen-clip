@@ -14,6 +14,10 @@ use little_clip_render::tiny_skia::{
 
 use super::spectrogram_view::{format_time_label, frequency_ticks, time_ruler_interval};
 
+use super::waveform_geometry::{
+    WaveformFrames, display_amplitude, valid_time_window, waveform_ticks,
+};
+
 pub const EXPORT_IMAGE_WIDTH: u32 = 1200;
 pub const RULER_HEIGHT: f32 = 28.0;
 pub const GUTTER_WIDTH: f32 = 56.0;
@@ -185,6 +189,12 @@ pub fn render_waveform_image(
     font_mono: Option<&Font>,
     font_reg: Option<&Font>,
 ) -> Result<Vec<u8>, String> {
+    if !valid_time_window(v_start, v_dur, duration_sec) {
+        return Err("Invalid waveform time window".into());
+    }
+    let v_dur = v_dur.max(0.0001);
+    let frames = WaveformFrames::new(analysis, v_start, v_dur)
+        .ok_or("Waveform analysis has no usable samples")?;
     let is_stereo = analysis.channels >= 2 && analysis.ch2_samples.is_some();
     let total_h: u32 = if is_stereo { 340 } else { 240 };
     let width = EXPORT_IMAGE_WIDTH;
@@ -218,7 +228,6 @@ pub fn render_waveform_image(
     let wave_y_max = total_h as f32 - MARGIN;
     let wave_h = (wave_y_max - wave_y_min).max(40.0);
 
-    let v_dur = v_dur.max(0.0001);
     let time_to_x = |t: f32| -> f32 { track_min_x + ((t - v_start) / v_dur) * track_width };
     let x_to_time = |x: f32| -> f32 { v_start + ((x - track_min_x) / track_width) * v_dur };
 
@@ -233,14 +242,11 @@ pub fn render_waveform_image(
     stroke_rect(&mut pixmap, wave_rect, border_frame, 1.0);
 
     // 5. Timeline Ruler Ticks & Time Grid Lines
-    let interval_sec = time_ruler_interval(v_dur);
-    let first_marker = (v_start / interval_sec).floor() * interval_sec;
-    let mut t = first_marker;
-    let max_t = v_start + v_dur;
+    let interval_sec = time_ruler_interval(v_dur).max(v_dur / 4094.0);
     let grid_color = skia_color_alpha(&palette.colors.text_muted, 35);
     let tick_color = skia_color_alpha(&palette.colors.text_secondary, 140);
 
-    while t <= max_t + interval_sec * 0.5 {
+    for t in waveform_ticks(v_start, v_dur, interval_sec) {
         if t >= v_start {
             let x = time_to_x(t);
             if x >= track_min_x && x <= track_max_x {
@@ -272,7 +278,6 @@ pub fn render_waveform_image(
                 }
             }
         }
-        t += interval_sec;
     }
 
     // 6. Gutter Axis Labels & Amplitude Center Lines
@@ -441,11 +446,10 @@ pub fn render_waveform_image(
     }
 
     // 7. Waveform Samples / Peaks
-    let total_frames = analysis.total_frames;
-    let sample_rate = analysis.sample_rate as f32;
-
-    let start_frame = ((v_start * sample_rate).floor() as isize).max(0) as usize;
-    let end_frame = (((v_start + v_dur) * sample_rate).ceil() as usize).min(total_frames);
+    let total_frames = frames.total;
+    let sample_rate = frames.rate;
+    let start_frame = frames.start;
+    let end_frame = frames.end;
     let visible_frames = end_frame.saturating_sub(start_frame);
     let px_per_frame = track_width / visible_frames.max(1) as f32;
 
@@ -479,17 +483,17 @@ pub fn render_waveform_image(
             };
 
             let mut prev_pos: Option<(f32, f32)> = None;
-            for f in start_frame..=end_frame.min(total_frames.saturating_sub(1)) {
+            for (f, &sample) in samples.iter().enumerate().take(end_frame).skip(start_frame) {
                 let t = f as f32 / sample_rate;
                 let x = time_to_x(t);
                 let val = gain_at(t)
                     .map(|(region, mix)| {
-                        let wet = apply_audio_gain(samples[f], region.gain_db, region.soft_clip);
-                        samples[f] + (wet - samples[f]) * mix
+                        let wet = apply_audio_gain(sample, region.gain_db, region.soft_clip);
+                        sample + (wet - sample) * mix
                     })
-                    .unwrap_or(samples[f]);
+                    .unwrap_or(sample);
 
-                let y = y_base - val * max_def;
+                let y = y_base - display_amplitude(val) * max_def;
                 let c = source_analysis.query_sample_color(ch_idx, f);
                 let point_color = Color::from_rgba8(c[0], c[1], c[2], 255);
                 let stem_color = Color::from_rgba8(c[0], c[1], c[2], 120);
@@ -536,7 +540,9 @@ pub fn render_waveform_image(
                 let t_mid = (t_start + t_end) * 0.5;
 
                 let f_s = ((t_start * sample_rate) as usize).min(total_frames);
-                let f_e = (((t_end * sample_rate) as usize) + 1).min(total_frames);
+                let f_e = ((t_end * sample_rate) as usize)
+                    .saturating_add(1)
+                    .min(total_frames);
 
                 let (min_s, max_s, block_col) = analysis.query_peaks(ch_idx, f_s, f_e);
                 let (min_s, max_s) = gain_at(t_mid)
@@ -551,8 +557,8 @@ pub fn render_waveform_image(
                     .unwrap_or((min_s, max_s));
 
                 let bar_color = Color::from_rgba8(block_col[0], block_col[1], block_col[2], 255);
-                let y_top = y_base - max_s * max_def;
-                let y_bot = y_base - min_s * max_def;
+                let y_top = y_base - display_amplitude(max_s) * max_def;
+                let y_bot = y_base - display_amplitude(min_s) * max_def;
                 let h = (y_bot - y_top).max(1.0);
 
                 if let Some(bar_rect) = Rect::from_xywh(bar_x, y_top, bar_w.max(1.0), h) {
@@ -804,34 +810,81 @@ mod tests {
             total_frames,
             ch1_samples: ch1.into(),
             ch2_samples: if stereo { Some(ch2.into()) } else { None },
-            overview_peaks1: vec![1.0; 200],
-            overview_peaks2: if stereo { Some(vec![1.0; 200]) } else { None },
-            peaks_lvl0_ch1: peaks_lvl0.clone(),
-            peaks_lvl0_ch2: if stereo {
-                Some(peaks_lvl0.clone())
+            overview_peaks1: vec![1.0; 200].into(),
+            overview_peaks2: if stereo {
+                Some(vec![1.0; 200].into())
             } else {
                 None
             },
-            peaks_lvl1_ch1: Vec::new(),
+            peaks_lvl0_ch1: peaks_lvl0.clone().into(),
+            peaks_lvl0_ch2: if stereo {
+                Some(peaks_lvl0.into())
+            } else {
+                None
+            },
+            peaks_lvl1_ch1: Default::default(),
             peaks_lvl1_ch2: None,
-            peaks_lvl2_ch1: Vec::new(),
+            peaks_lvl2_ch1: Default::default(),
             peaks_lvl2_ch2: None,
             spectrogram_width: 100,
             spectrogram_height: 50,
-            spectrogram_rgba: vec![0u8; 100 * 50 * 4],
+            spectrogram_rgba: vec![0u8; 100 * 50 * 4].into(),
             note_strip_width: 100,
             note_strip_height: 20,
-            note_strip_rgba: vec![0u8; 100 * 20 * 4],
-            note_strip_info: Vec::new(),
-            spectral_colors: vec![[100, 100, 100]; 100],
-            transients: vec![0.1, 0.5],
+            note_strip_rgba: vec![0u8; 100 * 20 * 4].into(),
+            note_strip_info: Default::default(),
+            spectral_colors: vec![[100, 100, 100]; 100].into(),
+            transients: vec![0.1, 0.5].into(),
             is_transients_ready: true,
             is_spectrogram_ready: true,
-            ultrasonic_roi: Vec::new(),
-            ultrasonic_peak_times: Vec::new(),
+            ultrasonic_roi: Default::default(),
+            ultrasonic_peak_times: Default::default(),
             is_truncated: false,
             truncation_warning: None,
         }
+    }
+
+    #[test]
+    fn waveform_export_handles_short_channels_and_nonfinite_samples() {
+        let mut analysis = make_mock_analysis(true);
+        analysis.ch1_samples = [f32::INFINITY, 0.5, -0.5, 0.0, f32::NAN].into();
+        analysis.ch2_samples = Some([f32::NAN].into());
+        let png = render_waveform_image(
+            &analysis,
+            &analysis,
+            &[],
+            0.0,
+            0.0001,
+            1.0,
+            &AppPalette::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+
+    #[test]
+    fn waveform_export_rejects_missing_samples_and_invalid_timing() {
+        let render = |analysis: &FullAudioAnalysis, start, duration| {
+            render_waveform_image(
+                analysis,
+                analysis,
+                &[],
+                start,
+                duration,
+                1.0,
+                &AppPalette::default(),
+                None,
+                None,
+            )
+        };
+        assert!(render(&FullAudioAnalysis::default(), 0.0, 0.0001).is_err());
+        let mut analysis = make_mock_analysis(false);
+        assert!(render(&analysis, 0.0, f32::INFINITY).is_err());
+        assert!(render(&analysis, f32::NAN, 0.0001).is_err());
+        analysis.sample_rate = 0;
+        assert!(render(&analysis, 0.0, 0.0001).is_err());
     }
 
     #[test]

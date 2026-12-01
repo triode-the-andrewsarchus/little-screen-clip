@@ -37,6 +37,23 @@ impl ScreenRenderer {
         h: f32,
         cell_size: f32,
     ) {
+        if [x, y, w, h, cell_size]
+            .iter()
+            .any(|value| !value.is_finite())
+            || w <= 0.0
+            || h <= 0.0
+            || cell_size <= 0.0
+        {
+            return;
+        }
+        let cols = (w / cell_size).ceil() as usize;
+        let rows = (h / cell_size).ceil() as usize;
+        // A checkerboard with more than four cells per raster pixel cannot
+        // represent its pattern and must not consume unbounded drawing time.
+        if cols == 0 || rows == 0 || cols.saturating_mul(rows) > pixmap.data().len() {
+            return;
+        }
+
         let c1 = self.color_from_hex(&self.palette.colors.surface_recessed);
         let c2 = self.color_from_hex(&self.palette.colors.surface_panel);
         // Adjacent checker tiles need hard edges. AA also enters tiny-skia's
@@ -52,9 +69,6 @@ impl ScreenRenderer {
         };
         p2.set_color(c2);
 
-        let cols = (w / cell_size).ceil() as usize;
-        let rows = (h / cell_size).ceil() as usize;
-
         for r in 0..rows {
             let cy = y + r as f32 * cell_size;
             let ch = (h - (r as f32 * cell_size)).min(cell_size);
@@ -68,7 +82,7 @@ impl ScreenRenderer {
                     break;
                 }
                 if let Some(rect) = Rect::from_xywh(cx, cy, cw, ch) {
-                    let paint = if (r + c) % 2 == 0 { &p1 } else { &p2 };
+                    let paint = if (r ^ c) & 1 == 0 { &p1 } else { &p2 };
                     pixmap.fill_rect(rect, paint, Transform::identity(), None);
                 }
             }
@@ -269,7 +283,7 @@ impl ScreenRenderer {
                                     ((cg * a_norm + data[idx + 1] as u32 * inv_a) / 255) as u8;
                                 data[idx + 2] =
                                     ((cb * a_norm + data[idx + 2] as u32 * inv_a) / 255) as u8;
-                                data[idx + 3] = 255;
+                                data[idx + 3] = (a_norm + data[idx + 3] as u32 * inv_a / 255) as u8;
                             }
                         }
                     }
@@ -494,6 +508,48 @@ impl ScreenRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn translucent_glyphs_preserve_premultiplied_alpha() {
+        let renderer = ScreenRenderer::new(little_clip_core::config::AppConfig::default()).unwrap();
+        let mut pixmap = Pixmap::new(80, 64).unwrap();
+        renderer.draw_text_clipped(
+            &mut pixmap,
+            "M",
+            8.0,
+            8.0,
+            32.0,
+            Color::from_rgba8(255, 0, 0, 96),
+            false,
+            80.0,
+        );
+        let ink: Vec<_> = pixmap
+            .pixels()
+            .iter()
+            .filter(|pixel| pixel.alpha() != 0)
+            .collect();
+        assert!(!ink.is_empty());
+        assert!(
+            ink.iter()
+                .all(|pixel| pixel.alpha() <= 96 && pixel.red() == pixel.alpha())
+        );
+    }
+
+    #[test]
+    fn checkerboard_rejects_nonfinite_geometry_and_unrenderable_tile_counts() {
+        let renderer = ScreenRenderer::fallback(little_clip_core::config::AppConfig::default());
+        let mut pixmap = Pixmap::new(32, 32).unwrap();
+        for (width, cell) in [
+            (32.0, 0.0),
+            (32.0, -1.0),
+            (32.0, f32::NAN),
+            (32.0, f32::MIN_POSITIVE),
+            (f32::INFINITY, 8.0),
+        ] {
+            renderer.draw_checkerboard_pattern(&mut pixmap, 0.0, 0.0, width, 32.0, cell);
+        }
+        assert!(pixmap.data().iter().all(|byte| *byte == 0));
+    }
+
     #[test]
     fn half_pixel_checkerboard_origin_keeps_one_pixel_remainder_opaque() {
         let renderer = ScreenRenderer::new(little_clip_core::config::AppConfig::default()).unwrap();

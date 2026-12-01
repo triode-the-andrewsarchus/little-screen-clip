@@ -12,14 +12,35 @@ fn geographic_path(path: &std::path::Path) -> bool {
     Format::for_path(path) == Some(Format::Geography)
 }
 
-fn file_manager_command() -> std::process::Command {
-    const NAME: &str = "clip-file-manager";
-    let binary = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|parent| parent.join(NAME)))
-        .filter(|path| path.is_file())
-        .unwrap_or_else(|| PathBuf::from(NAME));
-    std::process::Command::new(binary)
+fn file_manager_request(target: MapTarget) -> std::io::Result<little_clip_core::CommandRequest> {
+    use little_clip_core::{CommandRequest, kernel_interface};
+    use std::os::fd::AsRawFd;
+
+    let binary = std::env::current_exe()?.with_file_name("clip-file-manager");
+    let request = CommandRequest::new(binary);
+    match target {
+        MapTarget::Location(text) => Ok(request.arg("--map-location").arg(text)),
+        MapTarget::File(path) => {
+            let path = std::path::absolute(path)?;
+            let pinned = kernel_interface::pin(&path, true)?;
+            if kernel_interface::classify_handle(&pinned)?.protected() {
+                return Err(std::io::Error::other("Map source is not ordinary content"));
+            }
+            let file = if pinned.metadata()?.is_dir() {
+                pinned
+            } else {
+                kernel_interface::open_content(
+                    std::path::Path::new(&format!("/proc/self/fd/{}", pinned.as_raw_fd())),
+                    true,
+                )?
+            };
+            let (request, descriptor) = request.inherit_handle(&file)?;
+            Ok(request
+                .arg("--internal-map-file-fd")
+                .arg(descriptor.to_string())
+                .arg(path))
+        }
+    }
 }
 
 impl WorkbenchApp {
@@ -382,12 +403,7 @@ impl WorkbenchApp {
     pub(crate) fn open_slot_file_preview(&mut self, fp: &std::path::Path, is_image: bool) {
         if geographic_path(fp) || self.minecraft_map_available(fp) {
             self.open_geography_file(fp);
-        } else if fp
-            .extension()
-            .and_then(|s| s.to_str())
-            .map(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
-            .unwrap_or(false)
-        {
+        } else if little_clip_core::file_format::is_midi(fp) {
             self.start_midi_load(fp.to_path_buf());
         } else if little_clip_scene::is_splat_file(fp) || is_3d_model_file(fp) {
             self.replace_viewer(Some(scene_file_viewer(fp.to_path_buf(), &self.config)));
@@ -396,12 +412,13 @@ impl WorkbenchApp {
                 PdfEditorState::new_notebook_checked(
                     fp.to_path_buf(),
                     crate::file_source::ReadCheck::default(),
-                ),
+                )
+                .into(),
             )));
         } else if little_clip_core::pdf::is_pdf_path(fp) {
-            self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(
-                fp.to_path_buf(),
-            ))));
+            self.replace_viewer(Some(ViewerSession::Pdf(
+                PdfEditorState::new(fp.to_path_buf()).into(),
+            )));
         } else if little_clip_core::document::is_office_document(fp) {
             self.start_office_document_load(fp.to_path_buf());
         } else if is_spreadsheet_file(fp) {
@@ -410,8 +427,14 @@ impl WorkbenchApp {
             self.start_image_load(ImageLoadSource::File(fp.to_path_buf()));
         } else if little_clip_core::geography::trajectory::Trajectory::is_candidate(fp) {
             self.start_file_map_or_text_load(fp.to_path_buf());
-        } else if little_clip_ops::is_text_file(fp) {
-            self.start_text_file_load(fp.to_path_buf());
+        } else {
+            self.prepare_preview_load();
+            self.text_load_job = Some(TextPreviewLoadJob::from_file(
+                fp.to_owned(),
+                self.config.clone(),
+                false,
+                true,
+            ));
         }
     }
 
@@ -424,17 +447,16 @@ impl WorkbenchApp {
                     &self.ui_palette,
                 ))
                 .clicked()
+            && self.open_map(target)
         {
-            if self.open_map(target) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
     fn map_target(&self, ctx: &egui::Context) -> Option<MapTarget> {
         self.selected_slots.iter().find_map(|slot| {
             let item = self.state.get(*slot)?;
-            if let Some(path) = bounded_item_file_path(item) {
+            if let Some(path) = self.palette_item(item)?.file.clone() {
                 return self
                     .map_file_available(&path)
                     .then_some(MapTarget::File(path));
@@ -481,21 +503,8 @@ impl WorkbenchApp {
     }
 
     fn open_map(&mut self, target: MapTarget) -> bool {
-        let mut command = file_manager_command();
-        match target {
-            MapTarget::File(path) => {
-                let absolute = std::path::absolute(&path).unwrap_or(path);
-                command.arg("--map-file").arg(absolute);
-            }
-            MapTarget::Location(text) => {
-                command.arg("--map-location").arg(text);
-            }
-        }
-        match command.spawn() {
-            Ok(mut child) => {
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
+        match file_manager_request(target).and_then(|request| request.launch_handoff()) {
+            Ok(()) => {
                 self.clear_status_message();
                 true
             }
@@ -514,14 +523,12 @@ impl WorkbenchApp {
             return;
         }
         if text.len() <= MAX_FILE_PATH_TEXT_BYTES {
-            let p = std::path::Path::new(text.trim());
-            if p.is_file() {
-                self.open_slot_file_preview(p, false);
-                return;
-            }
-        }
-        if little_clip_core::geography::places::resolve(&text).is_some() {
-            self.open_map(MapTarget::Location(text.trim().to_owned()));
+            self.prepare_preview_load();
+            self.text_load_job = Some(TextPreviewLoadJob::route_clipboard(
+                text,
+                title.into(),
+                None,
+            ));
             return;
         }
         self.start_spreadsheet_load(SpreadsheetLoadSource::Text {
@@ -537,41 +544,61 @@ impl WorkbenchApp {
             }
             return;
         }
-        if is_pdf_clip_item(item) {
-            if let Some(fp) = item.file_path() {
-                self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(fp))));
-            } else {
-                self.status_msg = Some("PDF preview requires a local file path".to_owned());
+        if matches!(
+            &item.payload,
+            ClipPayload::Text(_) | ClipPayload::Markdown(_) | ClipPayload::Url(_)
+        ) {
+            if let Some(text) = item.to_clipboard_text() {
+                if little_clip_core::diagram::Format::from_snippet(&text).is_some() {
+                    self.start_text_preview_load(text, Some(item.title.clone()));
+                } else {
+                    self.prepare_preview_load();
+                    self.text_load_job = Some(TextPreviewLoadJob::route_clipboard(
+                        text,
+                        item.title.clone(),
+                        Some(item.clone()),
+                    ));
+                }
             }
             return;
         }
-        if crate::is_office_document_clip_item(item) {
-            if let Some(fp) = item.file_path() {
-                self.start_office_document_load(fp);
+        let path = bounded_item_file_path(item);
+        if is_pdf_clip_item(item, path.as_deref()) {
+            if let Some(path) = path {
+                self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(path).into())));
+            } else {
+                self.status_msg = Some("PDF preview requires a local file path".to_owned());
+            }
+        } else if is_office_document_clip_item(item, path.as_deref()) {
+            if let Some(path) = path {
+                self.start_office_document_load(path);
             } else {
                 self.status_msg =
                     Some("Office document preview requires a local file path".to_owned());
             }
-            return;
-        }
-        if let Some(audio_path) = item.audio_path() {
-            self.replace_viewer(Some(ViewerSession::Audio(Box::new(
-                AudioPreviewState::new(audio_path, item.title.clone())
-                    .with_editor(self.config.audio.editor.clone()),
-            ))));
-            return;
-        }
-        if let Some(fp) = bounded_item_file_path(item) {
-            if item.is_image() || is_image_path(&fp) {
-                self.start_image_item_load(item);
+        } else if let Some(audio_path) = item.audio_path() {
+            self.open_clipboard_audio(audio_path, item.title.clone());
+        } else if matches!(&item.payload, ClipPayload::Image { .. }) {
+            self.start_image_item_load(item, None);
+        } else if let Some(path) = path {
+            if is_image_path(&path) {
+                self.start_clipboard_image_file(item.id, path);
             } else {
-                self.open_slot_file_preview(&fp, false);
+                self.open_slot_file_preview(&path, false);
             }
-        } else if item.is_image() {
-            self.start_image_item_load(item);
         } else if let Some(text) = item.to_clipboard_text() {
             self.open_slot_text_preview(text, &item.title);
         }
+    }
+
+    pub(super) fn open_clipboard_audio(&mut self, path: PathBuf, title: String) {
+        self.replace_viewer(Some(ViewerSession::Audio(Box::new(
+            AudioPreviewState::new(path, title).with_editor(self.config.audio.editor.clone()),
+        ))));
+    }
+
+    pub(super) fn open_clipboard_location(&mut self, location: String) {
+        self.open_map(MapTarget::Location(location));
     }
 
     pub(crate) fn check_inspector_text_preview(
@@ -593,7 +620,11 @@ impl WorkbenchApp {
             let Some(item) = self.state.get(*slot) else {
                 return false;
             };
-            if bounded_item_file_path(item).is_some_and(|path| is_spreadsheet_file(&path)) {
+            if self
+                .palette_item(item)
+                .and_then(|item| item.file.as_deref())
+                .is_some_and(is_spreadsheet_file)
+            {
                 return true;
             }
             match &item.payload {
@@ -605,28 +636,9 @@ impl WorkbenchApp {
         });
         let text_preview = self.selected_slots.iter().find_map(|slot| {
             let item = self.state.get(*slot)?;
-            let file_path = if let Some(path) =
-                bounded_item_file_path(item).filter(|p| little_clip_ops::is_text_file(p))
-            {
-                Some(path)
-            } else {
-                let text = match &item.payload {
-                    // Borrow text and Markdown payloads so a large clipboard value is
-                    // not copied just to decide which inspector button to show.
-                    ClipPayload::Text(text) | ClipPayload::Markdown(text) => {
-                        Some(std::borrow::Cow::Borrowed(text.as_str()))
-                    }
-                    _ => item.to_clipboard_text().map(std::borrow::Cow::Owned),
-                };
-                text.as_deref().and_then(|text| {
-                    if text.len() > MAX_FILE_PATH_TEXT_BYTES {
-                        return None;
-                    }
-                    let path = std::path::Path::new(text.trim());
-                    (path.is_file() && little_clip_ops::is_text_file(path))
-                        .then(|| path.to_path_buf())
-                })
-            };
+            let file_path = self
+                .palette_item(item)
+                .and_then(|item| item.text_file.clone());
             let (file_path, is_markdown) = if let Some(path) = file_path {
                 let is_markdown = path.extension().is_some_and(|ext| {
                     ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
@@ -659,5 +671,36 @@ impl WorkbenchApp {
             spreadsheet_slot,
         });
         text_preview
+    }
+}
+
+#[cfg(test)]
+mod map_handoff_tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn map_launch_preserves_the_original_name_and_pins_the_open_file() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("map.gpx");
+        std::fs::write(&path, b"original").unwrap();
+        let request = file_manager_request(MapTarget::File(path.clone())).unwrap();
+        let command = request.build_command();
+        assert_eq!(
+            command.get_program(),
+            std::env::current_exe()
+                .unwrap()
+                .with_file_name("clip-file-manager")
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args[0], "--internal-map-file-fd");
+        assert_eq!(args[2], path.as_os_str());
+        let fd = args[1].to_str().unwrap().parse().unwrap();
+        std::fs::rename(&path, scratch.path().join("old")).unwrap();
+        std::fs::write(&path, b"replacement").unwrap();
+        let mut opened = little_clip_core::process::duplicate_inherited_handle(fd).unwrap();
+        let mut contents = String::new();
+        opened.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "original");
     }
 }

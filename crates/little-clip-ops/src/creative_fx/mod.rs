@@ -31,6 +31,14 @@ pub use trichromatic::*;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+fn effect_value(value: f32, minimum: f32, maximum: f32, default: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(minimum, maximum)
+    } else {
+        default
+    }
+}
+
 #[cfg(test)]
 static CANCEL_ON_CHECK: std::sync::Mutex<Option<(usize, usize, usize)>> =
     std::sync::Mutex::new(None);
@@ -156,6 +164,52 @@ mod tests {
             assert!((g - g2).abs() < 0.01, "G mismatch: {g} vs {g2}");
             assert!((b - b2).abs() < 0.01, "B mismatch: {b} vs {b2}");
         }
+    }
+
+    #[test]
+    fn nonfinite_effect_controls_use_defaults_and_extreme_blur_radii_are_bounded() {
+        let image = image::RgbaImage::from_fn(29, 17, |x, y| {
+            image::Rgba([(x * 7) as u8, (y * 13) as u8, ((x + y) * 5) as u8, 210])
+        });
+        assert_eq!(
+            apply_lens_aberration(
+                &image,
+                &LensAberrationParams {
+                    strength: f32::INFINITY,
+                    falloff: f32::NAN,
+                    color_balance: f32::NEG_INFINITY,
+                    ..Default::default()
+                }
+            ),
+            apply_lens_aberration(&image, &Default::default())
+        );
+        assert_eq!(
+            apply_structure(
+                &image,
+                &StructureParams {
+                    amount: f32::NAN,
+                    detail_scale: f32::NEG_INFINITY,
+                    edge_protection: f32::INFINITY,
+                    ..Default::default()
+                }
+            ),
+            apply_structure(&image, &Default::default())
+        );
+        assert_eq!(
+            apply_ntsc_effect(
+                &image,
+                &NtscParams {
+                    ringing: f32::INFINITY,
+                    chroma_delay_x: f32::NAN,
+                    edge_wave: f32::NEG_INFINITY,
+                    ..Default::default()
+                }
+            ),
+            apply_ntsc_effect(&image, &Default::default())
+        );
+        assert_eq!(compute_box_radii_3(f32::INFINITY), [0; 3]);
+        assert_eq!(compute_box_radii_3(f32::NAN), [0; 3]);
+        assert_eq!(compute_box_radii_3(f32::MAX), compute_box_radii_3(1024.0));
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! Shared Earth and Moon input, with terrain clearance for the raised surface.
-use super::{GlobeCamera, MAX_MAP_ZOOM, MIN_MAP_ZOOM, ProjectionMode, SkyState};
 pub(super) use little_clip_core::geography::basemap::perspective::{EARTH_RADIUS_M, MOON_RADIUS_M};
 use little_clip_core::geography::basemap::perspective::{Perspective, coordinates};
-use little_clip_core::palette::AppPalette;
+use little_clip_core::geography::basemap::{
+    GlobeCamera, MAX_MAP_ZOOM, MIN_MAP_ZOOM, ProjectionMode,
+};
 
 pub(super) const CONTROLS: &str = "Left-drag to pan. Scroll to zoom. Middle-drag up or down to tilt, and left or right to rotate.";
 
@@ -234,28 +235,6 @@ pub(super) fn lunar_camera() -> GlobeCamera {
         mode: ProjectionMode::Globe3D,
         ..GlobeCamera::default()
     }
-}
-
-pub(super) fn lunar_toolbar(
-    ui: &mut egui::Ui,
-    palette: &AppPalette,
-    camera: &mut GlobeCamera,
-    sky: &mut SkyState,
-) -> bool {
-    use clip_ui::buttons::ButtonRole::Secondary;
-    let earth = ui
-        .add(Secondary.button("Return to Earth", palette).compact())
-        .clicked();
-    if ui
-        .add(Secondary.button("Reset Moon view", palette).compact())
-        .clicked()
-    {
-        *camera = lunar_camera();
-    }
-    ui.separator();
-    ui.checkbox(&mut sky.visible, "Sky and planets");
-    ui.checkbox(&mut sky.lighting, "Day and night");
-    earth
 }
 
 #[cfg(test)]

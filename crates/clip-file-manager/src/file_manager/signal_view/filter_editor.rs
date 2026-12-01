@@ -160,6 +160,9 @@ impl StageList {
         span: &Range<f64>,
         rate: f64,
     ) {
+        if !rect.is_positive() {
+            return;
+        }
         let color = filter_ink(ui.visuals().dark_mode);
         let painter = ui.painter_at(rect);
         if let Ok(chain) = FilterChain::new(rate, &self.0) {
@@ -174,18 +177,20 @@ impl StageList {
                 ))
             });
             painter.add(egui::Shape::line(points.collect(), Stroke::new(1.2, color)));
-            for db in [-60, 0, 24] {
-                let y = rect.bottom() - rect.height() * (db + 60) as f32 / 84.0;
-                painter.text(
-                    pos2(
-                        rect.right() - 4.0,
-                        y.clamp(rect.top() + 7.0, rect.bottom() - 7.0),
-                    ),
-                    Align2::RIGHT_CENTER,
-                    format!("{db} dB gain"),
-                    FontId::monospace(10.0),
-                    color,
-                );
+            if rect.height() >= 14.0 {
+                for db in [-60, 0, 24] {
+                    let y = rect.bottom() - rect.height() * (db + 60) as f32 / 84.0;
+                    painter.text(
+                        pos2(
+                            rect.right() - 4.0,
+                            y.clamp(rect.top() + 7.0, rect.bottom() - 7.0),
+                        ),
+                        Align2::RIGHT_CENTER,
+                        format!("{db} dB gain"),
+                        FontId::monospace(10.0),
+                        color,
+                    );
+                }
             }
         }
         let selected = focus.selected;

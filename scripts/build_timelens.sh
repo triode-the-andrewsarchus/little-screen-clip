@@ -2,7 +2,8 @@
 # Build the pinned GPL-2.0-or-later Timelens CLI as a separate executable.
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-helper_root="$repo_root/target/tools/timelens"
+target_root="${CARGO_TARGET_DIR:-$repo_root/target}"
+helper_root="$target_root/tools/timelens"
 revision=988c9f4773b25916aa404801c9e0f468f8052321
 patch_digest="$(sha256sum "$repo_root/scripts/timelens-stream.patch" | cut -d' ' -f1)"
 version="$revision:$patch_digest"

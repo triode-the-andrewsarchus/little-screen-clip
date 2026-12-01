@@ -55,6 +55,31 @@ impl Default for Readers {
 }
 impl Readers {
     #[cfg(test)]
+    pub(super) fn refused_watch(
+        &mut self,
+        id: i64,
+        generation: i64,
+        source: reader::SourceRoot,
+        handle: Arc<File>,
+    ) {
+        let path = source.path.clone();
+        self.completed(
+            id,
+            generation,
+            &path,
+            Request::Watch {
+                root: source,
+                path: path.clone(),
+                fd: handle.as_raw_fd(),
+            },
+            Reply::Watch(reader::WatchRegistration::Unavailable(
+                "Watch refused".into(),
+            )),
+        );
+        self.pending.get_mut(&id).unwrap().watch = Some(handle);
+    }
+
+    #[cfg(test)]
     pub(super) fn completed(
         &mut self,
         root: i64,
@@ -62,6 +87,18 @@ impl Readers {
         path: &Path,
         request: Request,
         reply: Reply,
+    ) {
+        self.completed_with(root, generation, path, request, Ok(reply));
+    }
+
+    #[cfg(test)]
+    pub(super) fn completed_with(
+        &mut self,
+        root: i64,
+        generation: i64,
+        path: &Path,
+        request: Request,
+        reply: Result<Reply, String>,
     ) {
         let signature = Sha256::digest(serde_json::to_vec(&request).unwrap()).into();
         let task = Task::start_unbounded(&self.jobs, |_| Ok(Reply::Verified));
@@ -73,7 +110,7 @@ impl Readers {
                 signature,
                 watch: None,
                 task,
-                ready: Some(Ok(reply)),
+                ready: Some(reply),
             },
         );
     }

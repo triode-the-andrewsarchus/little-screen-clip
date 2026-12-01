@@ -243,7 +243,7 @@ fn test_transient_toggle_and_snapping_integration() {
     let mut analysis = compute_full_audio_analysis(&p, 50).expect("analysis");
     // Add a synthetic transient if empty to verify snapping
     if analysis.transients.is_empty() {
-        analysis.transients.push(1.234);
+        analysis.transients = [1.234].into();
     }
     state.analysis = Some(Arc::new(analysis.clone()));
 
@@ -872,10 +872,10 @@ fn stopped_or_replaced_playback_loads_cannot_later_install_a_decoder() {
         Arc::new(empty_audio_analysis()),
     );
     state.start_file_playback(0.0);
-    let old_cancel = state.playback_load.as_ref().unwrap().cancel.clone();
+    let old_cancel = state.playback_load.as_ref().unwrap().task.token.clone();
     state.start_file_playback(0.01);
     assert!(old_cancel.load(Ordering::Acquire));
-    let newest_cancel = state.playback_load.as_ref().unwrap().cancel.clone();
+    let newest_cancel = state.playback_load.as_ref().unwrap().task.token.clone();
     state.stop();
     assert!(newest_cancel.load(Ordering::Acquire));
     assert!(state.playback_load.is_none());
@@ -1222,4 +1222,38 @@ fn short_low_rate_viewport_zoom_stays_within_the_observed_duration() {
     assert_eq!(viewport.start_sec, 2.5);
     assert_eq!(viewport.duration_sec, 2.0);
     assert_eq!(viewport.time_to_x(3.0, 10.0, 400.0), anchor_x);
+}
+
+#[test]
+fn hf_playback_prepares_and_retires_sources_with_the_normal_transport() {
+    let (_dir, path) = generate_fixture_wav("hf-playback", 0.2);
+    let mut source = empty_audio_analysis();
+    source.sample_rate = 48_000;
+    source.ch1_samples = vec![0.25; 9600].into();
+    let mut state =
+        AudioPreviewState::from_completed_source(path, "HF fixture".into(), None, Arc::new(source));
+    state.duration_sec = 0.2;
+    state.active_mode = AudioToolMode::HfAnalysis;
+    state.hf_analysis.mode = HfPlaybackMode::PitchShift;
+    state.hf_analysis.ratio = 2.0;
+    state.hf_analysis.ultrasonic_bandpass = true;
+    let (player, _output) = Player::new();
+    state.player = Some(player);
+
+    state.play_hf_audio_at(0.0);
+    assert!(!state.is_playing);
+    let old = state.playback_load.as_ref().unwrap().task.token.clone();
+    state.seek_to(0.05);
+    assert!(old.load(Ordering::Acquire));
+
+    let ctx = egui::Context::default();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while state.playback_load.is_some() {
+        state.poll_file_playback(&ctx);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(state.is_playing);
+    assert!((state.playback_start_offset_sec - 0.05).abs() < f32::EPSILON);
+    state.stop();
 }

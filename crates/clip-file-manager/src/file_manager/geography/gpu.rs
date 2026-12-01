@@ -237,28 +237,52 @@ pub(super) fn paint_space(
         rect,
         None,
         move |renderer, gl, info| {
-            // SAFETY: schedule_paint verified the current GL context.
+            // SAFETY: egui supplies its current GL context in the callback,
+            // and schedule_paint checked that it owns these renderer objects.
+            // The synchronous draws below don't change the current context.
             unsafe {
-                if let Some(assets) = &frame.assets {
-                    renderer.sky.prepare(gl, assets);
-                }
-                let stars = frame.assets.as_ref().and(renderer.sky.stars());
-                renderer.world.backdrop(gl, info, &frame, stars)?;
-                if frame.constellations
-                    && let Some(assets) = &frame.assets
-                {
-                    renderer.sky.paint_figures(
-                        gl,
-                        assets,
-                        frame.inertial_axes(),
-                        frame.fov,
-                        frame.brightness.max(0.30),
-                    );
-                }
+                with_map_gl_cleanup(gl, || {
+                    if let Some(assets) = &frame.assets {
+                        renderer.sky.prepare(gl, assets);
+                    }
+                    let stars = frame.assets.as_ref().and(renderer.sky.stars());
+                    renderer.world.backdrop(gl, info, &frame, stars)?;
+                    if frame.constellations
+                        && let Some(assets) = &frame.assets
+                    {
+                        renderer.sky.paint_figures(
+                            gl,
+                            assets,
+                            frame.inertial_axes(),
+                            frame.fov,
+                            frame.brightness.max(0.30),
+                        );
+                    }
+                    Ok(false)
+                })
             }
-            Ok(false)
         },
     )
+}
+
+/// Resets GL state left by a map draw before egui resumes painting.
+///
+/// # Safety
+/// The caller must keep the context for `gl` current on this thread during
+/// the draw and until this function returns. The draw must leave that same
+/// context current on every return path.
+unsafe fn with_map_gl_cleanup<T>(gl: &glow::Context, draw: impl FnOnce() -> T) -> T {
+    let result = draw();
+    // SAFETY: the caller's current-context guarantee covers this cleanup after
+    // draw returns. These operations reset state without using object IDs.
+    unsafe {
+        gl.disable(glow::DEPTH_TEST);
+        gl.depth_mask(true);
+        gl.bind_vertex_array(None);
+        gl.use_program(None);
+        gl.active_texture(glow::TEXTURE0);
+    }
+    result
 }
 
 fn schedule_paint(
@@ -342,7 +366,24 @@ struct TextureTile {
 }
 
 impl Renderer {
+    /// # Safety
+    /// The caller must keep this renderer's owning GL context current for the
+    /// draw and the cleanup that follows.
     unsafe fn paint(
+        &mut self,
+        gl: &glow::Context,
+        info: &egui::PaintCallbackInfo,
+        frame: &Frame,
+    ) -> Result<bool, String> {
+        // SAFETY: the caller supplies the renderer's current context. The
+        // synchronous paint_frame uses it without switching or releasing it.
+        unsafe { with_map_gl_cleanup(gl, || self.paint_frame(gl, info, frame)) }
+    }
+
+    /// # Safety
+    /// The caller retains this renderer's owning current GL context until the
+    /// frame draw completes. Call through paint to reset state on return.
+    unsafe fn paint_frame(
         &mut self,
         gl: &glow::Context,
         info: &egui::PaintCallbackInfo,
@@ -350,7 +391,7 @@ impl Renderer {
     ) -> Result<bool, String> {
         // SAFETY: all calls use the owning current GL context; buffers contain
         // initialized floats and draw counts are bounded by the static grid.
-        let pending;
+        let (pending, raster_pending);
         // SAFETY: the map callback holds the verified current GL context.
         unsafe {
             if self.resources.is_none() {
@@ -361,7 +402,7 @@ impl Renderer {
                 );
             }
             self.frame = self.frame.wrapping_add(1);
-            self.upload_tiles(gl, frame)?;
+            raster_pending = self.upload_tiles(gl, frame)?;
             let vao = self
                 .resources
                 .as_ref()
@@ -371,21 +412,27 @@ impl Renderer {
             gl.bind_vertex_array(Some(vao));
             self.paint_sky(gl, info, frame)?;
             pending = if frame.moon_view && frame.terrain.is_none() {
-                frame.lunar.as_ref().is_some_and(|(_, tiles)| {
-                    tiles.iter().filter(|tile| tile.id.level == 0).count() == 2
+                frame.lunar.as_ref().is_some_and(|(source, tiles)| {
+                    tiles
+                        .iter()
+                        .filter(|tile| {
+                            tile.id.level == 0 && self.tiles.contains_key(&(*source, tile.id))
+                        })
+                        .count()
+                        == 2
                 })
             } else {
                 self.paint_map_layers(gl, frame, info.viewport.size().into())?
             };
-            gl.disable(glow::DEPTH_TEST);
-            gl.bind_vertex_array(None);
-            gl.active_texture(glow::TEXTURE0);
         }
-        let terrain_pending = frame
-            .terrain
-            .as_ref()
-            .is_some_and(|surface| surface.sources.len() < frame.surface_source().1.len());
-        Ok(self.needs_raster_upload(frame) || pending || terrain_pending)
+        let (source, tiles) = frame.surface_source();
+        let terrain_pending = frame.terrain.as_ref().is_some_and(|surface| {
+            tiles.iter().any(|tile| {
+                !surface.sources.contains_key(&tile.id)
+                    && self.tiles.contains_key(&(source, tile.id))
+            })
+        });
+        Ok(raster_pending || pending || terrain_pending)
     }
 
     unsafe fn paint_sky(
@@ -413,18 +460,18 @@ impl Renderer {
             }
             self.sky.paint_frame(gl, frame, earth, planet_maps);
 
-            if frame.moon_view && frame.terrain.is_none() {
-                if frame.sky.is_none()
-                    && let Some(moon) = super::solar::body(super::solar::MOON)
-                {
-                    let world = super::solar::world::Frame::new(
-                        moon,
-                        frame.camera,
-                        frame.size,
-                        frame.lunar_albedo.clone(),
-                    );
-                    self.world.draw(gl, info, &world, world::FULL_REGION)?;
-                }
+            if frame.moon_view
+                && frame.terrain.is_none()
+                && frame.sky.is_none()
+                && let Some(moon) = super::solar::body(super::solar::MOON)
+            {
+                let world = super::solar::world::Frame::new(
+                    moon,
+                    frame.camera,
+                    frame.size,
+                    frame.lunar_albedo.clone(),
+                );
+                self.world.draw(gl, info, &world, world::FULL_REGION)?;
             }
         }
         Ok(())
@@ -517,12 +564,7 @@ impl Renderer {
         }
     }
 
-    fn needs_raster_upload(&self, frame: &Frame) -> bool {
-        frame
-            .raster_sources()
-            .any(|(source, tile)| !self.tiles.contains_key(&(source, tile.id)))
-    }
-    unsafe fn upload_tiles(&mut self, gl: &glow::Context, frame: &Frame) -> Result<(), String> {
+    unsafe fn upload_tiles(&mut self, gl: &glow::Context, frame: &Frame) -> Result<bool, String> {
         // Mark current terrain textures before evicting anything. The overlays
         // and surface draw share the UI's snapshot of resident tiles.
         // SAFETY: all textures belong to the callback's current GL context.
@@ -532,19 +574,27 @@ impl Renderer {
                     cached.used = self.frame;
                 }
             }
+            let mut room = self.active_raster_budget();
             let mut uploads = 0;
             for (source, tile) in frame.raster_sources() {
                 let key = (source, tile.id);
-                if !self.tiles.contains_key(&key) && uploads < 4 {
-                    self.evict(gl, tile.bytes());
-                    let cached = TextureTile::upload(gl, tile, self.frame)?;
-                    self.bytes += cached.bytes;
-                    self.tiles.insert(key, cached);
-                    uploads += 1;
+                if self.tiles.contains_key(&key) || tile.bytes() > room {
+                    continue;
                 }
+                if uploads == 4 {
+                    return Ok(true);
+                }
+                if !self.evict(gl, tile.bytes()) {
+                    continue;
+                }
+                let cached = TextureTile::upload(gl, tile, self.frame)?;
+                room = room.saturating_sub(cached.bytes);
+                self.bytes += cached.bytes;
+                self.tiles.insert(key, cached);
+                uploads += 1;
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     unsafe fn paint_surface(
@@ -571,7 +621,10 @@ impl Renderer {
                         .values()
                         .filter(move |patch| surface.patch_visible(pose, patch))
                 }) {
-                    let cached = &self.tiles[&(frame.surface_source().0, patch.source)];
+                    let Some(cached) = self.tiles.get(&(frame.surface_source().0, patch.source))
+                    else {
+                        continue;
+                    };
                     let [west, north, side] = patch.source.bounds();
                     let west = little_clip_core::geography::basemap::wrap_lon_delta(
                         west + side * 0.5 - camera.center_lon,
@@ -623,15 +676,25 @@ impl Renderer {
         }
     }
 
-    unsafe fn evict(&mut self, gl: &glow::Context, incoming: usize) {
-        while self.bytes + incoming > GPU_BUDGET {
-            let Some(key) = self
-                .tiles
-                .iter()
-                .min_by_key(|(_, t)| t.used)
-                .map(|(key, _)| *key)
-            else {
-                break;
+    fn active_raster_budget(&self) -> usize {
+        self.tiles
+            .values()
+            .filter(|tile| tile.used == self.frame)
+            .fold(GPU_BUDGET, |room, tile| room.saturating_sub(tile.bytes))
+    }
+
+    fn eviction_candidate(&self) -> Option<(u64, TileId)> {
+        self.tiles
+            .iter()
+            .filter(|(_, tile)| tile.used != self.frame)
+            .min_by_key(|(_, tile)| tile.used)
+            .map(|(key, _)| *key)
+    }
+
+    unsafe fn evict(&mut self, gl: &glow::Context, incoming: usize) -> bool {
+        while self.bytes.saturating_add(incoming) > GPU_BUDGET {
+            let Some(key) = self.eviction_candidate() else {
+                return false;
             };
             if let Some(tile) = self.tiles.remove(&key) {
                 self.bytes -= tile.bytes;
@@ -639,6 +702,7 @@ impl Renderer {
                 unsafe { tile.destroy(gl) };
             }
         }
+        true
     }
     unsafe fn destroy(&mut self, gl: &glow::Context) {
         // SAFETY: caller retains the owning current context throughout teardown.
@@ -905,7 +969,7 @@ fn vector_ranges(batch: &Batch) -> (Cow<'_, [f32]>, Vec<VectorRange>) {
         dx.abs().max((line[3] - line[1]).abs())
     };
     let bucket = |span: f32| ((span / BASE).log2().ceil().max(0.0) as usize).min(BINS - 1);
-    let records = data.chunks_exact(6);
+    let (records, _) = data.as_chunks::<6>();
     if batch.layer == Layer::Lake {
         return (
             Cow::Borrowed(data),
@@ -917,7 +981,7 @@ fn vector_ranges(batch: &Batch) -> (Cow<'_, [f32]>, Vec<VectorRange>) {
         );
     }
     let mut bins = [(0usize, 0.0_f32); BINS];
-    for line in records.clone() {
+    for line in records {
         let length = span(line);
         let (count, longest) = &mut bins[bucket(length)];
         *count += 1;
@@ -962,9 +1026,13 @@ struct VectorBatch {
     used: u64,
 }
 impl VectorBatch {
+    /// # Safety
+    /// The renderer's owning GL context must be current throughout upload and
+    /// remain current when the returned batch is used or destroyed.
     unsafe fn upload(gl: &glow::Context, batch: &Batch, used: u64) -> Result<Self, String> {
         let (data, ranges) = vector_ranges(batch);
-        // SAFETY: the instance buffer contains six initialized floats per record.
+        // SAFETY: the current context owns the new VAO and buffer, and the
+        // upload slice contains initialized floats for the instance records.
         unsafe {
             let vao = gl.create_vertex_array()?;
             let buffer = match gl.create_buffer() {
@@ -978,6 +1046,14 @@ impl VectorBatch {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, float_bytes(&data), glow::STATIC_DRAW);
             Self::instance_attributes(gl, 0);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+            gl.bind_vertex_array(None);
+            let error = gl.get_error();
+            if error != glow::NO_ERROR {
+                gl.delete_vertex_array(vao);
+                gl.delete_buffer(buffer);
+                return Err(format!("Map vector upload failed: OpenGL {error:#x}"));
+            }
             Ok(Self {
                 vao,
                 buffer,

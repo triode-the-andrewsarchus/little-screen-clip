@@ -1,11 +1,51 @@
 """Pinned native failure categories; no model, network or GPU allocation."""
+import io
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 from test_runtime import load
 
 errors, worker = load('inference_errors'), load('worker')
 
 
 class NativeFailureProtocol(unittest.TestCase):
+    def test_workers_reply_to_invalid_json_and_continue_to_the_next_request(self):
+        library = Mock(spec=[
+            "clip_search_backend_init", "clip_search_open", "clip_search_embedding_size",
+            "clip_search_close", "clip_answer_open", "clip_answer_close", "clip_answer_generate",
+        ])
+        library.clip_search_embedding_size.return_value = worker.DIMENSION
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "runtime.json").write_text(json.dumps({
+                "model_revision": "fixture", "llama_revision": "fixture", "shim_sha256": "fixture",
+            }))
+            for role in ("embedding", "answer"):
+                with self.subTest(role=role):
+                    invalid = b"[broken\nnull\n[]\n"
+                    if role == "embedding":
+                        invalid += b'{"id":5,"op":"audio","data":"UklGRg=="}\n'
+                    request_stream = io.BytesIO(invalid + b'{"id":9,"op":"quit"}\n')
+                    args = SimpleNamespace(
+                        role=role, runtime=root, models=root, device="cpu", text_only=False,
+                        answer_provider="qwen3.5-9b",
+                    )
+                    replies = []
+                    with patch.object(worker.c, "CDLL", return_value=library), \
+                         patch.object(worker, "configure"), \
+                         patch.object(worker, "selected_device", return_value=("cpu", "cpu")), \
+                         patch.object(worker.sys, "stdin", SimpleNamespace(buffer=request_stream)), \
+                         patch.object(worker, "emit", side_effect=replies.append):
+                        worker.serve(args)
+                    self.assertTrue(replies[0]["ready"])
+                    self.assertEqual(replies[-1], {"id": 9, "ok": True})
+                    expected_ids = [None, None, None, 5] if role == "embedding" else [None, None, None]
+                    self.assertEqual([reply["id"] for reply in replies[1:-1]], expected_ids)
+                    self.assertTrue(all(reply["kind"] == "request" for reply in replies[1:-1]))
+
     def test_embedding_native_compute_failures_are_distinct_from_invalid_inputs(self):
         for message, expected in [('llama_process failed (-2)','backend'),
                                   ('llama_process failed (-3)','backend'),

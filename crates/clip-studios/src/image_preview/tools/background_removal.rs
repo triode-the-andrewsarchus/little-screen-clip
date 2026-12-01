@@ -21,214 +21,78 @@ pub(super) fn background_removal_command(configured_cmd: Option<&str>) -> (Strin
 }
 
 pub(super) fn run_image_tool_subprocess(
-    mut cmd: Command,
-    png_bytes: &[u8],
+    program: &str,
+    args: &[String],
+    png_bytes: Vec<u8>,
     prompt: Option<&str>,
-    cancel: Option<&std::sync::atomic::AtomicBool>,
-    child_pid: Option<&std::sync::atomic::AtomicU32>,
+    cancel: &std::sync::atomic::AtomicBool,
     operation: BgRemovalOperation,
-    command_name: &str,
-) -> Result<std::process::Output, String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    if let Some(prompt) = prompt {
-        cmd.arg("--prompt").arg(prompt);
-    }
-    cmd.arg("-").arg("-");
+) -> Result<little_clip_core::process::CommandOutput, String> {
+    use little_clip_core::process::{CommandError, CommandRequest};
 
-    let mut child = cmd
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|error| match operation {
-            BgRemovalOperation::BackgroundRemoval => format!(
-                "Failed to launch background removal process '{}': {}. Ensure Python with nobg is installed.",
-                command_name, error
-            ),
-            BgRemovalOperation::DepthMap => format!(
-                "Failed to launch depth estimation '{}': {}. Ensure Python environment is setup.",
-                command_name, error
-            ),
-        })?;
-
-    let pid = child.id();
-    if let Some(child_pid) = child_pid {
-        child_pid.store(pid, std::sync::atomic::Ordering::SeqCst);
-    }
-    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst)) {
-        terminate_image_tool_process(pid);
-        let _ = child.wait();
-        if let Some(child_pid) = child_pid {
-            clear_image_tool_pid_if_owned(child_pid, pid);
-        }
-        return Err(image_tool_cancelled_message(operation).to_string());
-    }
-
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write;
-        if let Err(error) = stdin.write_all(png_bytes) {
-            terminate_image_tool_process(pid);
-            let _ = child.wait();
-            if let Some(child_pid) = child_pid {
-                clear_image_tool_pid_if_owned(child_pid, pid);
-            }
-            return Err(format!("Failed to write image data to worker: {}", error));
-        }
-    }
-
-    let output = match child.wait_with_output() {
-        Ok(output) => output,
-        Err(error) => {
-            if let Some(child_pid) = child_pid {
-                let owns_pid = clear_image_tool_pid_if_owned(child_pid, pid);
-                if owns_pid {
-                    terminate_image_tool_process(pid);
-                }
-            } else {
-                terminate_image_tool_process(pid);
-            }
-            let message = match operation {
-                BgRemovalOperation::BackgroundRemoval => format!("Worker process failed: {error}"),
-                BgRemovalOperation::DepthMap => format!("Depth estimation process failed: {error}"),
-            };
-            return Err(message);
-        }
+    let label = match operation {
+        BgRemovalOperation::BackgroundRemoval => "Background removal",
+        BgRemovalOperation::DepthMap => "Depth estimation",
     };
-    if let Some(child_pid) = child_pid {
-        clear_image_tool_pid_if_owned(child_pid, pid);
+    let mut request = CommandRequest::new(program)
+        .args(args)
+        .own_process_group()
+        .die_with_parent()
+        .timeout(std::time::Duration::from_secs(30 * 60))
+        .max_output_bytes(256 * 1024 * 1024)
+        .max_stderr_bytes(256 * 1024)
+        .stdin_bytes(png_bytes);
+    if let Some(prompt) = prompt {
+        request = request.arg("--prompt").arg(prompt);
     }
-    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst)) {
-        return Err(image_tool_cancelled_message(operation).to_string());
-    }
+    let output =
+        request
+            .arg("-")
+            .arg("-")
+            .run_cancellable(cancel)
+            .map_err(|error| match error {
+                CommandError::Cancelled => format!("{label} cancelled"),
+                CommandError::Spawn { .. } => {
+                    format!("{label} failed to launch '{program}': {error}")
+                }
+                _ => format!("{label} worker failed: {error}"),
+            })?;
     if !output.status.success() {
-        let err_str = String::from_utf8_lossy(&output.stderr);
-        return Err(match operation {
-            BgRemovalOperation::BackgroundRemoval => format!(
-                "Background removal failed (exit code {:?}):\n{}",
-                output.status.code(),
-                err_str.trim()
-            ),
-            BgRemovalOperation::DepthMap => format!("Depth estimation failed:\n{}", err_str.trim()),
+        let diagnostic = output.stderr_lossy();
+        let diagnostic = diagnostic.trim();
+        return Err(if diagnostic.is_empty() {
+            format!("{label} failed ({})", output.status)
+        } else {
+            format!("{label} failed:\n{diagnostic}")
         });
+    }
+    if output.stdout_truncated {
+        return Err(format!("{label} worker exceeded its PNG output limit"));
     }
     Ok(output)
 }
 
-fn image_tool_cancelled_message(operation: BgRemovalOperation) -> &'static str {
-    match operation {
-        BgRemovalOperation::BackgroundRemoval => "Background removal cancelled",
-        BgRemovalOperation::DepthMap => "Depth estimation cancelled",
-    }
-}
-
-pub(super) fn decode_image_tool_output(output: std::process::Output) -> Result<RgbaImage, String> {
+pub(super) fn decode_image_tool_output(
+    output: little_clip_core::process::CommandOutput,
+) -> Result<RgbaImage, String> {
     image::load_from_memory_with_format(&output.stdout, image::ImageFormat::Png)
         .map(|image| image.to_rgba8())
-        .map_err(|e| format!("Failed to decode output PNG: {}", e))
+        .map_err(|error| format!("Failed to decode output PNG: {error}"))
 }
 
-pub(crate) fn terminate_image_tool_process(pid: u32) {
-    #[cfg(unix)]
-    {
-        let Some(pid) = i32::try_from(pid)
-            .ok()
-            .and_then(rustix::process::Pid::from_raw)
-        else {
-            return;
-        };
-        for signal in [rustix::process::Signal::TERM, rustix::process::Signal::KILL] {
-            let _ = rustix::process::kill_process_group(pid, signal);
-        }
-        for signal in [rustix::process::Signal::TERM, rustix::process::Signal::KILL] {
-            let _ = rustix::process::kill_process(pid, signal);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = pid;
-}
-
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ImageToolProcessControl {
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub child_pid: std::sync::Arc<std::sync::atomic::AtomicU32>,
-}
-
-pub(crate) fn run_image_tool_status_command(
-    cmd: Command,
-    control: &ImageToolProcessControl,
-) -> Result<std::process::ExitStatus, String> {
-    let mut child = spawn_image_tool_child(cmd, control)?;
-    let pid = child.id();
-    let status = match child.wait() {
-        Ok(status) => status,
-        Err(error) => {
-            if clear_image_tool_pid_if_owned(&control.child_pid, pid) {
-                terminate_image_tool_process(pid);
-            }
-            return Err(error.to_string());
-        }
-    };
-    clear_image_tool_pid_if_owned(&control.child_pid, pid);
-    if control.cancel.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err("Image tool process cancelled".to_string());
-    }
-    Ok(status)
-}
-
-pub(crate) fn spawn_image_tool_child(
-    mut cmd: Command,
-    control: &ImageToolProcessControl,
-) -> Result<std::process::Child, String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd.spawn().map_err(|error| error.to_string())?;
-    let pid = child.id();
-    control
-        .child_pid
-        .store(pid, std::sync::atomic::Ordering::SeqCst);
-    if control.cancel.load(std::sync::atomic::Ordering::SeqCst) {
-        terminate_image_tool_process(pid);
-        let _ = child.wait();
-        clear_image_tool_pid_if_owned(&control.child_pid, pid);
-        return Err("Image tool process cancelled".to_string());
-    }
-    Ok(child)
 }
 
 impl ImageToolProcessControl {
     pub fn new() -> Self {
-        Self {
-            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            child_pid: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
-        }
+        Self::default()
     }
 
     pub fn cancel(&self) {
         self.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-        let pid = self.child_pid.swap(0, std::sync::atomic::Ordering::SeqCst);
-        terminate_image_tool_process(pid);
     }
-}
-
-pub(crate) fn clear_image_tool_pid_if_owned(
-    child_pid: &std::sync::atomic::AtomicU32,
-    pid: u32,
-) -> bool {
-    child_pid
-        .compare_exchange(
-            pid,
-            0,
-            std::sync::atomic::Ordering::SeqCst,
-            std::sync::atomic::Ordering::SeqCst,
-        )
-        .is_ok()
 }
 
 pub fn run_native_background_removal_with_progress(
@@ -467,44 +331,32 @@ pub fn run_native_depth_map(
     run_native_depth_map_with_progress(image, model_path, None)
 }
 
-#[cfg(all(test, unix))]
-mod cancellation_tests {
-    use super::*;
+#[cfg(test)]
+pub(in crate::image_preview) const SLEEPING_PYTHON_FIXTURE: &str = "
+import os, pathlib, sys, time
+pid = pathlib.Path(sys.argv[0]).with_suffix('.pid')
+pid.write_text(str(os.getpid()))
+time.sleep(30)
+";
 
-    #[test]
-    fn old_worker_cannot_clear_a_new_process_pid() {
-        let published_pid = std::sync::atomic::AtomicU32::new(202);
+#[cfg(test)]
+pub(in crate::image_preview) fn wait_for_fixture_pid(script: &std::path::Path) -> u32 {
+    use std::time::{Duration, Instant};
 
-        assert!(!clear_image_tool_pid_if_owned(&published_pid, 101));
-        assert_eq!(published_pid.load(std::sync::atomic::Ordering::SeqCst), 202);
-    }
-
-    #[test]
-    fn cancellation_requested_before_pid_publication_terminates_spawned_child() {
-        let script =
-            std::env::temp_dir().join(format!("clip-bg-start-race-{}.py", std::process::id()));
-        std::fs::write(
-            &script,
-            "import sys,time\nsys.stdin.buffer.read()\ntime.sleep(30)\n",
-        )
-        .unwrap();
-        let cancelled = std::sync::atomic::AtomicBool::new(true);
-        let pid = std::sync::atomic::AtomicU32::new(0);
-        let mut cmd = Command::new("python3");
-        cmd.arg(&script);
-        let result = run_image_tool_subprocess(
-            cmd,
-            b"input",
-            None,
-            Some(&cancelled),
-            Some(&pid),
-            BgRemovalOperation::BackgroundRemoval,
-            "python3",
+    let pid_path = script.with_extension("pid");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Ok(pid) = std::fs::read_to_string(&pid_path)
+            && let Ok(pid) = pid.trim().parse()
+        {
+            let _ = std::fs::remove_file(pid_path);
+            return pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "worker PID missing for {script:?}"
         );
-        assert_eq!(result.unwrap_err(), "Background removal cancelled");
-        let child_pid = pid.load(std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(child_pid, 0);
-        let _ = std::fs::remove_file(script);
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -567,8 +419,6 @@ impl ImagePreviewState {
         self.bg_removal_status = Some(request.status.clone());
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.image_tool_cancel = Some(cancel.clone());
-        self.image_tool_child_pid = Arc::new(std::sync::atomic::AtomicU32::new(0));
-        let child_pid = self.image_tool_child_pid.clone();
         let (ticket, job_rx) = jobs.submit(std::time::Duration::MAX, move || {
             let start = std::time::Instant::now();
             let init_msg = if let Some(ref p) = request.prompt {
@@ -693,16 +543,13 @@ impl ImagePreviewState {
                 }
             };
 
-            let mut cmd = Command::new(&request.command);
-            cmd.args(&request.args);
             let result = run_image_tool_subprocess(
-                cmd,
-                &png_bytes,
-                request.prompt.as_deref(),
-                Some(&cancel),
-                Some(&child_pid),
-                request.operation,
                 &request.command,
+                &request.args,
+                png_bytes,
+                request.prompt.as_deref(),
+                &cancel,
+                request.operation,
             )
             .and_then(decode_image_tool_output);
             match result {
@@ -958,10 +805,6 @@ impl ImagePreviewState {
         if let Some(cancel) = self.image_tool_cancel.take() {
             cancel.store(true, std::sync::atomic::Ordering::SeqCst);
         }
-        let pid = self
-            .image_tool_child_pid
-            .swap(0, std::sync::atomic::Ordering::SeqCst);
-        terminate_image_tool_process(pid);
         self.bg_removal_rx = None;
         self.bg_removal_input_stamp = None;
         self.bg_removal_in_progress = false;
@@ -1015,16 +858,6 @@ impl ImagePreviewState {
         ctx: &egui::Context,
         palette: &AppPalette,
     ) {
-        if self.bg_removal_in_progress {
-            if let Some(retry_at) = self.bg_removal_retry_at {
-                ctx.request_repaint_after(
-                    retry_at.saturating_duration_since(std::time::Instant::now()),
-                );
-            } else {
-                ctx.request_repaint();
-            }
-        }
-
         let accent = hex_to_c32(&palette.harmonies.base);
         let guided_accent = hex_to_c32(&palette.harmonies.triadic_2);
         let text = hex_to_c32(&palette.colors.text_secondary);
@@ -1273,7 +1106,6 @@ mod bounded_job_tests {
     use super::*;
     use crate::image_preview::ImagePreviewState;
     use little_clip_core::AppConfig;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -1465,7 +1297,7 @@ mod bounded_job_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-        assert_eq!(state.image_tool_child_pid.load(Ordering::SeqCst), 0);
+        assert!(state.image_tool_cancel.is_none());
     }
 
     #[test]

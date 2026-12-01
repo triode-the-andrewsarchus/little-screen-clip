@@ -103,8 +103,10 @@ impl View {
             ui.make_persistent_id("radio frequency map"),
             Sense::click_and_drag(),
         );
-        if let Some(next) = timeline::navigate(ui.ctx(), rect, &response, &self.span, true) {
-            self.span = timeline::fit(&self.domain, next, 10.0);
+        if let Some(next) =
+            timeline::navigate(rect, &response, &self.span, &self.domain, 10.0, true)
+        {
+            self.span = next;
         }
         let modifier = ui.input(|input| input.modifiers.command || input.modifiers.alt);
         let (_, brush) = preview_copy::drag_range(ui, &response, response.id, modifier);

@@ -422,7 +422,7 @@ fn bend_band(
             .iter()
             .filter(|(range, _)| range.start < row_end && row_start < range.end)
             .collect();
-        for (x, pixel) in source_row.chunks_exact(4).enumerate() {
+        for (x, pixel) in source_row.as_chunks::<4>().0.iter().enumerate() {
             for (channel, &original) in pixel[..3].iter().enumerate() {
                 let offset = row + x * 4 + channel;
                 let index = row_start + x * 3 + channel;

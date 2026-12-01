@@ -286,16 +286,14 @@ pub fn run_worker_cli() -> bool {
             include_str!("../third_party/dbml-rs-MIT.txt"),
             include_str!("../third_party/dbml-rs-APACHE.txt"),
             include_str!("../../../vendor/graphre/LICENSE"),
-            include_str!("../third_party/wavedrom-onml-LICENSE"),
+            include_str!("../third_party/wavedrom-components-MIT.txt"),
             include_str!("../third_party/wavedrom-tspan-LICENSE"),
             include_str!("../third_party/wavedrom-logidrom-LICENSE.md"),
-            include_str!("../third_party/wavedrom-bit-field-LICENSE"),
             include_str!("../third_party/rquickjs-MIT.txt"),
             include_str!("../third_party/quickjs-MIT.txt"),
             include_str!("../third_party/json-five-MIT.txt"),
             include_str!("../third_party/json5-MIT.txt"),
             include_str!("../third_party/merman-MIT.txt"),
-            include_str!("../third_party/merman-elk-EPL-2.0.txt"),
             include_str!("../third_party/lini-MIT.txt"),
             include_str!("../third_party/lini-google-sans-OFL.txt"),
             include_str!("../third_party/lini-google-sans-code-OFL.txt"),
@@ -305,7 +303,7 @@ pub fn run_worker_cli() -> bool {
             include_str!("../third_party/d2-mathjax-NOTICE.txt"),
             include_str!("../third_party/mathra-MIT.txt"),
             include_str!("../third_party/mathra-stix-OFL.txt"),
-            include_str!("../third_party/graphviz-EPL-2.0.txt"),
+            include_str!("../third_party/EPL-2.0.txt"),
             include_str!("../third_party/graphviz-NOTICE.txt"),
             include_str!("../third_party/graphviz-core-math-MIT.txt"),
             include_str!("../third_party/graphviz-expat-MIT.txt"),
@@ -741,6 +739,20 @@ mod tests {
                 .iter()
                 .any(|p| p.alpha() > 150 && p.green() > 150 && p.red() < 60)
         );
+
+        let mut clipped = tiny_skia::Pixmap::new(80, 64).unwrap();
+        renderer.draw_markdown_spans(
+            &mut clipped,
+            &parse_markdown_spans(&format!("${source}$")),
+            10.0,
+            10.0,
+            20.0,
+            color,
+            70.0,
+            -1.0,
+            None,
+        );
+        assert!(clipped.pixels().iter().all(|pixel| pixel.alpha() == 0));
     }
 
     #[test]

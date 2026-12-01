@@ -71,34 +71,14 @@ fn background_removal_process_is_terminated_for_stale_input_mode_exit_and_drop()
         u32,
         std::path::PathBuf,
     ) {
-        let script = std::env::temp_dir().join(format!("clip-bg-sleep-{}.py", std::process::id()));
-        std::fs::write(
-            &script,
-            "import sys,time\nsys.stdin.buffer.read()\ntime.sleep(30)\n",
-        )
-        .unwrap();
+        let script = tempfile::Builder::new().suffix(".py").tempfile().unwrap();
+        let (_, script) = script.keep().unwrap();
+        std::fs::write(&script, SLEEPING_PYTHON_FIXTURE).unwrap();
         state.bg_removal_cmd = Some(format!("python3 {}", script.display()));
         state.set_tool_mode(ImageToolMode::RemoveBg);
         state.run_background_removal();
         let cancel = state.image_tool_cancel.as_ref().unwrap().clone();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while state
-            .image_tool_child_pid
-            .load(std::sync::atomic::Ordering::SeqCst)
-            == 0
-            && std::time::Instant::now() < deadline
-        {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert_ne!(
-            state
-                .image_tool_child_pid
-                .load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
-        let pid = state
-            .image_tool_child_pid
-            .load(std::sync::atomic::Ordering::SeqCst);
+        let pid = wait_for_fixture_pid(&script);
         (cancel, pid, script)
     }
 
@@ -124,12 +104,7 @@ fn background_removal_process_is_terminated_for_stale_input_mode_exit_and_drop()
     stale.poll_bg_removal();
     assert!(stale_cancel.load(std::sync::atomic::Ordering::SeqCst));
     assert_process_exited(stale_pid);
-    assert_eq!(
-        stale
-            .image_tool_child_pid
-            .load(std::sync::atomic::Ordering::SeqCst),
-        0
-    );
+    assert!(stale.image_tool_cancel.is_none());
     drop(stale);
     let _ = std::fs::remove_file(stale_script);
 
@@ -466,14 +441,12 @@ fn test_ocr_cancellation_and_cleanup() {
     state.ocr_state.in_progress = true;
     state.ocr_state.status_text = Some("Processing image with GLM-OCR...".into());
     let control = std::sync::Arc::new(ImageToolProcessControl::new());
-    control
-        .child_pid
-        .store(999999, std::sync::atomic::Ordering::SeqCst);
-    state.ocr_process_control = Some(control);
+    state.ocr_process_control = Some(control.clone());
 
     // Cancel OCR
     state.cancel_ocr();
 
+    assert!(control.cancel.load(std::sync::atomic::Ordering::Acquire));
     assert!(!state.ocr_state.in_progress);
     assert!(state.ocr_state.status_text.is_none());
     assert_eq!(

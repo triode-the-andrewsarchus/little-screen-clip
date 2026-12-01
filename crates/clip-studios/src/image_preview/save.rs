@@ -1,9 +1,17 @@
 //! Save As snapshots pixels on the bounded executor before allowing further edits.
 use super::*;
-use little_clip_core::jobs::{BackgroundJobs, JobError, JobTicket};
+use little_clip_core::{
+    jobs::{BackgroundJobs, JobError, JobTicket, task::Task},
+    kernel_interface,
+};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
+use std::{
+    fs::{File, OpenOptions},
+    io::{ErrorKind, Write},
+    os::fd::AsRawFd,
+};
 
 const SAVE_TIMEOUT: Duration = Duration::from_secs(300);
 const CANCELLABLE: u8 = 0;
@@ -65,11 +73,75 @@ struct SaveOptions {
     source: Option<crate::file_source::FileSource>,
     path: PathBuf,
     new_destination_only: bool,
+    clipboard_destination: Option<ClipboardDestination>,
     stamp: ImageInputStamp,
     converted: bool,
     quality: u8,
     lossless: bool,
     conversion_format: Option<ConvertTargetFormat>,
+}
+
+pub(super) type DestinationProbe = Task<Result<ClipboardDestination, String>>;
+
+pub(super) struct ClipboardDestination {
+    path: PathBuf,
+    directory: File,
+    existing: Option<crate::file_source::FileSource>,
+}
+
+impl ClipboardDestination {
+    fn prepare(path: PathBuf) -> Result<Self, String> {
+        let directory = destination_directory(&path)?;
+        let target = descriptor_path(&directory).join(path.file_name().ok_or("Missing filename")?);
+        let existing = match kernel_interface::pin(&target, true) {
+            Ok(file) => Some(crate::file_source::FileSource::capture_file(&file)?),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(error.to_string()),
+        };
+        Ok(Self {
+            path,
+            directory,
+            existing,
+        })
+    }
+
+    fn write(&self, bytes: &[u8]) -> Result<(), String> {
+        let Some(source) = &self.existing else {
+            return crate::file_source::create_ordinary_file_in(&self.path, bytes, &self.directory)
+                .map(|_| ());
+        };
+        let target =
+            descriptor_path(&self.directory).join(self.path.file_name().ok_or("Missing filename")?);
+        let held = kernel_interface::pin(&target, true).map_err(|error| error.to_string())?;
+        source.check_file(&held)?;
+        let mut writer = OpenOptions::new()
+            .write(true)
+            .open(descriptor_path(&held))
+            .map_err(|error| error.to_string())?;
+        writer.set_len(0).map_err(|error| error.to_string())?;
+        writer.write_all(bytes).map_err(|error| error.to_string())
+    }
+}
+
+fn descriptor_path(handle: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()))
+}
+
+fn destination_directory(path: &Path) -> Result<File, String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    kernel_interface::create_content_directory(parent)
+        .map_err(|error| format!("Failed to create destination directory: {error}"))
+}
+
+fn save_path(path: &Path) -> PathBuf {
+    let mut path = path.to_path_buf();
+    if path.extension().is_none() {
+        path.set_extension("png");
+    }
+    path
 }
 
 impl ImageSaveJob {
@@ -432,25 +504,19 @@ fn write_save(
         }
     };
     check_cancelled(phase, started)?;
-    let parent = options
-        .path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let directory = if options.new_destination_only {
-        Some(
-            little_clip_core::kernel_interface::create_content_directory(parent)
-                .map_err(|e| format!("Failed to create destination directory: {e}"))?,
-        )
+    let source = if options.new_destination_only || options.source.is_some() {
+        let directory = destination_directory(&options.path)?;
+        begin_write(phase, started)?;
+        write_guarded_bytes(&options, &bytes, &directory)?
     } else {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create destination directory: {e}"))?;
+        let destination = match options.clipboard_destination {
+            Some(destination) => destination,
+            None => ClipboardDestination::prepare(options.path.clone())?,
+        };
+        begin_write(phase, started)?;
+        destination.write(&bytes)?;
         None
     };
-    // Cancellation is checked before the write. An already-started filesystem
-    // write finishes normally, including atomic installation of a RAW export.
-    begin_write(phase, started)?;
-    let source = write_bytes(&options, &bytes, directory.as_ref())?;
 
     Ok(SaveResult {
         source,
@@ -459,25 +525,25 @@ fn write_save(
     })
 }
 
-fn write_bytes(
+fn write_guarded_bytes(
     options: &SaveOptions,
     bytes: &[u8],
-    directory: Option<&std::fs::File>,
+    directory: &File,
 ) -> Result<Option<crate::file_source::FileSource>, String> {
-    if let Some(directory) = directory {
-        let installed = crate::file_source::create_file_in(&options.path, bytes, directory)?;
-        return options
-            .source
-            .as_ref()
-            .map(|_| crate::file_source::FileSource::capture_file(&installed))
-            .transpose();
+    if !options.new_destination_only
+        && let Some(source) = &options.source
+    {
+        let parent =
+            std::fs::read_link(descriptor_path(directory)).map_err(|error| error.to_string())?;
+        let path = parent.join(options.path.file_name().ok_or("Missing filename")?);
+        return source.write_in(&path, bytes, directory).map(Some);
     }
-    if let Some(source) = &options.source {
-        source.write(&options.path, bytes).map(Some)
-    } else {
-        std::fs::write(&options.path, bytes).map_err(|e| e.to_string())?;
-        Ok(None)
-    }
+    let installed = crate::file_source::create_file_in(&options.path, bytes, directory)?;
+    options
+        .source
+        .as_ref()
+        .map(|_| crate::file_source::FileSource::capture_file(&installed))
+        .transpose()
 }
 
 impl ImagePreviewState {
@@ -594,7 +660,6 @@ impl ImagePreviewState {
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        close: &mut bool,
         palette: &little_clip_core::palette::AppPalette,
     ) {
         let Some(job) = self.copy_job.as_ref() else {
@@ -617,48 +682,33 @@ impl ImagePreviewState {
             {
                 job.cancel();
             }
-            if blocked
-                && ui
-                    .add(clip_ui::buttons::ButtonRole::Secondary.button("Close (Esc)", palette))
-                    .clicked()
-            {
-                *close = true;
-            }
         });
-        if blocked {
-            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                *close = true;
-            }
-            if let Some(texture) = &self.texture {
-                let size = texture.size_vec2();
-                let available = ui.available_size();
-                let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
-                ui.centered_and_justified(|ui| {
-                    let response = ui.image((texture.id(), size * scale));
-                    let image_rect = Rect::from_center_size(response.rect.center(), size * scale);
-                    for redaction in &job.stamp.as_ref().unwrap().redactions {
-                        let norm = redaction.normalized_rect;
-                        let to_screen = |point: Pos2| {
-                            image_rect.min
-                                + Vec2::new(
-                                    point.x * image_rect.width(),
-                                    point.y * image_rect.height(),
-                                )
-                        };
-                        let fill = match redaction.style {
-                            RedactionStyle::Black => Color32::BLACK,
-                            RedactionStyle::AverageColor => {
-                                compute_box_average_color(&self.current_rgba, norm)
-                            }
-                        };
-                        ui.painter().rect_filled(
-                            Rect::from_min_max(to_screen(norm.min), to_screen(norm.max)),
-                            0.0,
-                            fill,
-                        );
-                    }
-                });
-            }
+        if blocked && let Some(texture) = &self.texture {
+            let size = texture.size_vec2();
+            let available = ui.available_size();
+            let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
+            ui.centered_and_justified(|ui| {
+                let response = ui.image((texture.id(), size * scale));
+                let image_rect = Rect::from_center_size(response.rect.center(), size * scale);
+                for redaction in &job.stamp.as_ref().unwrap().redactions {
+                    let norm = redaction.normalized_rect;
+                    let to_screen = |point: Pos2| {
+                        image_rect.min
+                            + Vec2::new(point.x * image_rect.width(), point.y * image_rect.height())
+                    };
+                    let fill = match redaction.style {
+                        RedactionStyle::Black => Color32::BLACK,
+                        RedactionStyle::AverageColor => {
+                            compute_box_average_color(&self.current_rgba, norm)
+                        }
+                    };
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(to_screen(norm.min), to_screen(norm.max)),
+                        0.0,
+                        fill,
+                    );
+                }
+            });
         }
         ctx.request_repaint_after(Duration::from_millis(16));
     }
@@ -668,18 +718,84 @@ impl ImagePreviewState {
     }
 
     pub fn save_image_to_path(&mut self, path: &Path) {
-        self.start_save(path, BackgroundJobs::global());
+        self.start_save_to(path, None, BackgroundJobs::global());
     }
 
+    #[cfg(test)]
     fn start_save(&mut self, path: &Path, jobs: &BackgroundJobs) {
+        self.start_save_to(path, None, jobs);
+    }
+
+    pub(super) fn request_save_as(&mut self) {
+        self.fallback_save_error = None;
+        let path = save_path(Path::new(&self.fallback_save_path));
+        if self.file_source.is_some() || self.save_requires_unused_destination() {
+            self.save_image_to_path(&path);
+            self.dismiss_save_as();
+        } else if let Some(destination) = self.fallback_save_destination.take()
+            && destination.path == path
+        {
+            self.start_save_to(&path, Some(destination), BackgroundJobs::global());
+            self.dismiss_save_as();
+        } else {
+            self.fallback_save_probe = Some(Task::start(
+                BackgroundJobs::global(),
+                SAVE_TIMEOUT,
+                move |_| ClipboardDestination::prepare(path),
+            ));
+        }
+    }
+
+    pub(super) fn poll_save_destination(&mut self, ctx: &egui::Context) {
+        let Some(probe) = self.fallback_save_probe.as_ref() else {
+            return;
+        };
+        let Some(result) = probe.poll() else {
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
+        };
+        self.fallback_save_probe = None;
+        match result
+            .map_err(|error| error.to_string())
+            .and_then(|result| result)
+        {
+            Ok(destination)
+                if destination.path != save_path(Path::new(&self.fallback_save_path)) => {}
+            Ok(destination) if destination.existing.is_some() => {
+                self.fallback_save_destination = Some(destination);
+            }
+            Ok(destination) => {
+                let path = destination.path.clone();
+                self.start_save_to(&path, Some(destination), BackgroundJobs::global());
+                self.dismiss_save_as();
+            }
+            Err(error) => self.fallback_save_error = Some(error),
+        }
+    }
+
+    pub(super) fn reset_save_destination(&mut self) {
+        self.fallback_save_probe = None;
+        self.fallback_save_destination = None;
+        self.fallback_save_error = None;
+    }
+
+    pub(super) fn dismiss_save_as(&mut self) {
+        self.reset_save_destination();
+        self.show_fallback_save_modal = false;
+        self.fallback_save_needs_focus = false;
+    }
+
+    fn start_save_to(
+        &mut self,
+        path: &Path,
+        clipboard_destination: Option<ClipboardDestination>,
+        jobs: &BackgroundJobs,
+    ) {
         if self.save_job.is_some() {
             self.show_toast("An image save is already in progress");
             return;
         }
-        let mut path = path.to_path_buf();
-        if path.extension().is_none() {
-            path.set_extension("png");
-        }
+        let path = save_path(path);
         let stamp = self.input_stamp();
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png");
         let conversion_format = (self.active_mode == ImageToolMode::Convert
@@ -702,6 +818,7 @@ impl ImagePreviewState {
                 path,
                 source: self.file_source.clone(),
                 new_destination_only: self.save_requires_unused_destination(),
+                clipboard_destination,
                 stamp,
                 converted,
                 quality: self.convert_state.quality,
@@ -742,49 +859,7 @@ impl ImagePreviewState {
             let stamp = job.stamp.clone();
             self.save_job = None;
             match completion {
-                Ok(result) => {
-                    if self.keep_source_on_save_as
-                        && self
-                            .file_source
-                            .as_ref()
-                            .zip(result.source.as_ref())
-                            .is_none_or(|(current, saved)| current.path() != saved.path())
-                    {
-                        // The new file is a copy. The collection source and its
-                        // saved revision still refer to the original photo.
-                        self.status_toast = None;
-                        return;
-                    }
-                    if let Some(source) = result.source {
-                        self.file_source = Some(source);
-                        self.saved_stamp = Some(stamp.clone());
-                        if !self.keep_source_on_save_as {
-                            self.path = Some(result.path.clone());
-                        }
-                    }
-                    let name = result
-                        .path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_string();
-                    if self.input_stamp() == stamp {
-                        if !self.keep_source_on_save_as {
-                            self.path = Some(result.path.clone());
-                            self.title = name;
-                        }
-                        self.file_size_bytes = result.file_size;
-                        self.mime = little_clip_core::item::guess_image_mime(&result.path);
-                        self.status_toast = None;
-                    } else {
-                        self.show_toast(crate::ui_ext::StatusMessage::new(
-                            crate::icons::Icon::Save,
-                            format!(
-                                "Saved earlier image snapshot to {name}; current edits are unsaved"
-                            ),
-                        ));
-                    }
-                }
+                Ok(result) => self.apply_saved_snapshot(result, stamp),
                 Err(error) if error == "job was cancelled" || error == "Image save cancelled" => {
                     self.show_toast("Image save cancelled");
                 }
@@ -795,12 +870,54 @@ impl ImagePreviewState {
         }
     }
 
+    fn apply_saved_snapshot(&mut self, result: SaveResult, stamp: ImageInputStamp) {
+        if self.keep_source_on_save_as
+            && self
+                .file_source
+                .as_ref()
+                .zip(result.source.as_ref())
+                .is_none_or(|(current, saved)| current.path() != saved.path())
+        {
+            // The new file is a copy. The collection source and its
+            // saved revision still refer to the original photo.
+            self.status_toast = None;
+            return;
+        }
+        let current = self.input_stamp() == stamp;
+        let file_backed = result.source.is_some();
+        if let Some(source) = result.source {
+            self.file_source = Some(source);
+            self.saved_stamp = Some(stamp);
+        }
+        let name = result
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        if file_backed || current {
+            if !self.keep_source_on_save_as {
+                self.path = Some(result.path.clone());
+                self.title = name.clone();
+            }
+            self.file_size_bytes = result.file_size;
+            self.mime = little_clip_core::item::guess_image_mime(&result.path);
+        }
+        if current {
+            self.status_toast = None;
+        } else {
+            self.show_toast(crate::ui_ext::StatusMessage::new(
+                crate::icons::Icon::Save,
+                format!("Saved earlier image snapshot to {name}; current edits are unsaved"),
+            ));
+        }
+    }
+
     /// Returns true while live pixels are owned exclusively by the snapshot worker.
     pub(super) fn render_save_progress(
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        close: &mut bool,
         palette: &little_clip_core::palette::AppPalette,
     ) -> bool {
         let Some(job) = self.save_job.as_ref() else {
@@ -830,49 +947,37 @@ impl ImagePreviewState {
             {
                 job.cancel();
             }
-            if blocked
-                && ui
-                    .add(clip_ui::buttons::ButtonRole::Secondary.button("Close (Esc)", palette))
-                    .clicked()
-            {
-                *close = true;
-            }
         });
-        if blocked {
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                *close = true;
-            }
-            if let Some(texture) = &self.texture {
-                let size = texture.size_vec2();
-                let available = ui.available_size();
-                let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
-                ui.centered_and_justified(|ui| {
-                    let response = ui.image((texture.id(), size * scale));
-                    // Justified layout expands Response::rect to the container; the
-                    // image itself remains centered at its requested texture size.
-                    let image_rect = Rect::from_center_size(response.rect.center(), size * scale);
-                    // The retained texture contains raw pixels; keep pending redactions
-                    // visible while the normal interactive overlay is suspended.
-                    for redaction in &job.stamp.redactions {
-                        let norm = redaction.normalized_rect;
-                        let to_screen = |p: Pos2| {
-                            image_rect.min
-                                + Vec2::new(p.x * image_rect.width(), p.y * image_rect.height())
-                        };
-                        let fill = match redaction.style {
-                            RedactionStyle::Black => Color32::BLACK,
-                            RedactionStyle::AverageColor => {
-                                compute_box_average_color(&self.current_rgba, norm)
-                            }
-                        };
-                        ui.painter().rect_filled(
-                            Rect::from_min_max(to_screen(norm.min), to_screen(norm.max)),
-                            0.0,
-                            fill,
-                        );
-                    }
-                });
-            }
+        if blocked && let Some(texture) = &self.texture {
+            let size = texture.size_vec2();
+            let available = ui.available_size();
+            let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
+            ui.centered_and_justified(|ui| {
+                let response = ui.image((texture.id(), size * scale));
+                // Justified layout expands Response::rect to the container; the
+                // image itself remains centered at its requested texture size.
+                let image_rect = Rect::from_center_size(response.rect.center(), size * scale);
+                // The retained texture contains raw pixels; keep pending redactions
+                // visible while the normal interactive overlay is suspended.
+                for redaction in &job.stamp.redactions {
+                    let norm = redaction.normalized_rect;
+                    let to_screen = |p: Pos2| {
+                        image_rect.min
+                            + Vec2::new(p.x * image_rect.width(), p.y * image_rect.height())
+                    };
+                    let fill = match redaction.style {
+                        RedactionStyle::Black => Color32::BLACK,
+                        RedactionStyle::AverageColor => {
+                            compute_box_average_color(&self.current_rgba, norm)
+                        }
+                    };
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(to_screen(norm.min), to_screen(norm.max)),
+                        0.0,
+                        fill,
+                    );
+                }
+            });
         }
         ctx.request_repaint_after(Duration::from_millis(16));
         blocked
@@ -1507,6 +1612,131 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_save_as_checks_the_destination_again_after_confirmation() {
+        let mut state = state();
+        let ctx = egui::Context::default();
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join("destination.png");
+        std::fs::write(&target, b"original").unwrap();
+        state.show_fallback_save_modal = true;
+        state.fallback_save_path = target.to_string_lossy().into_owned();
+        state.request_save_as();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while state.fallback_save_probe.is_some() {
+            state.poll_save_destination(&ctx);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(state.fallback_save_destination.is_some());
+        assert!(state.show_fallback_save_modal);
+        assert!(!state.file_write_pending());
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
+
+        std::fs::rename(&target, folder.path().join("retired.png")).unwrap();
+        std::fs::write(&target, b"replacement").unwrap();
+        state.request_save_as();
+        wait_for_save(&mut state);
+        assert_eq!(std::fs::read(&target).unwrap(), b"replacement");
+        assert!(
+            state
+                .status_toast
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("Failed to save")
+        );
+    }
+
+    #[test]
+    fn file_backed_save_as_rejects_an_occupied_sibling_without_overwrite_confirmation() {
+        let folder = tempfile::tempdir().unwrap();
+        let original = folder.path().join("original.png");
+        let target = folder.path().join("destination.png");
+        std::fs::write(&original, b"source").unwrap();
+        std::fs::write(&target, b"existing file").unwrap();
+        let source = crate::file_source::FileSource::capture(&original).unwrap();
+        let mut state = state().with_file_source(source);
+        state.show_fallback_save_modal = true;
+        state.fallback_save_path = target.to_string_lossy().into_owned();
+        state.request_save_as();
+        assert!(state.fallback_save_probe.is_none());
+        assert!(state.fallback_save_destination.is_none());
+        wait_for_save(&mut state);
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing file");
+        assert!(
+            state
+                .status_toast
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("Choose an unused filename")
+        );
+    }
+
+    #[test]
+    fn pending_image_writes_cancel_window_close_and_discard_the_escape_request() {
+        let jobs = BackgroundJobs::new(1, 1);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (_ticket, _rx) = jobs.submit(SAVE_TIMEOUT, move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+        started_rx.recv().unwrap();
+
+        let mut state = state();
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("blocked.png");
+        std::fs::create_dir(&destination).unwrap();
+        state.start_save(&destination, &jobs);
+        let ctx = egui::Context::default();
+        let mut close = false;
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        state.render_ui(
+                            ui,
+                            ctx,
+                            &little_clip_core::palette::AppPalette::default(),
+                            &mut close,
+                        );
+                    });
+                });
+            },
+        );
+        assert!(!close);
+        assert!(output.viewport_output.values().any(|output| {
+            output
+                .commands
+                .iter()
+                .any(|command| matches!(command, egui::ViewportCommand::CancelClose))
+        }));
+        release_tx.send(()).unwrap();
+        wait_for_save(&mut state);
+        assert!(
+            state
+                .status_toast
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("Failed to save")
+        );
+        assert!(!state.current_rgba.is_empty());
+    }
+
+    #[test]
     fn rendered_background_removal_copy_left_targets_current_cutout_payload() {
         let cutout = RgbaImage::from_fn(3, 2, |x, y| {
             image::Rgba([
@@ -1727,51 +1957,66 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_ready_restores_editing_before_completion_and_stale_result_keeps_identity() {
-        let mut state = state();
-        let stamp = state.input_stamp();
-        let jobs = BackgroundJobs::new(1, 1);
-        let (ticket, ignored_rx) = jobs.submit(SAVE_TIMEOUT, || ());
-        drop(ignored_rx);
-        let (tx, rx) = mpsc::channel();
-        state.save_job = Some(ImageSaveJob {
-            ticket,
-            phase: Arc::new(AtomicU8::new(CANCELLABLE)),
-            snapshot_ready: Arc::new(AtomicBool::new(true)),
-            canvas: Arc::new(Mutex::new(Some((
-                std::mem::take(&mut state.current_rgba),
-                Vec::new(),
-            )))),
-            receiver: rx,
-            stamp,
-            restored: false,
-        });
-        state.poll_save_job();
-        assert!(!state.save_snapshot_pending());
-        assert!(state.save_job.is_some());
-        Arc::make_mut(&mut state.current_rgba).put_pixel(0, 0, image::Rgba([1, 2, 3, 255]));
-        state.mark_pixels_changed();
-        tx.send(Ok(Ok(SaveResult {
-            source: None,
-            path: PathBuf::from("old_snapshot.png"),
-            file_size: 10,
-        })))
-        .unwrap();
-        state.poll_save_job();
-        assert!(state.path.is_none());
-        assert_eq!(state.title, "original");
-        assert_eq!(
-            state.current_rgba.get_pixel(0, 0),
-            &image::Rgba([1, 2, 3, 255])
-        );
-        assert!(
-            state
-                .status_toast
-                .as_ref()
-                .unwrap()
-                .0
-                .contains("current edits are unsaved")
-        );
+    fn save_completion_keeps_new_edits_and_updates_adopted_file_metadata() {
+        for backed in [true, false] {
+            let mut state = state();
+            let stamp = state.input_stamp();
+            let jobs = BackgroundJobs::new(1, 1);
+            let (ticket, ignored_rx) = jobs.submit(SAVE_TIMEOUT, || ());
+            drop(ignored_rx);
+            let (tx, rx) = mpsc::channel();
+            state.save_job = Some(ImageSaveJob {
+                ticket,
+                phase: Arc::new(AtomicU8::new(CANCELLABLE)),
+                snapshot_ready: Arc::new(AtomicBool::new(true)),
+                canvas: Arc::new(Mutex::new(Some((
+                    std::mem::take(&mut state.current_rgba),
+                    Vec::new(),
+                )))),
+                receiver: rx,
+                stamp,
+                restored: false,
+            });
+            state.poll_save_job();
+            assert!(!state.save_snapshot_pending());
+            assert!(state.save_job.is_some());
+            Arc::make_mut(&mut state.current_rgba).put_pixel(0, 0, image::Rgba([1, 2, 3, 255]));
+            state.mark_pixels_changed();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("old_snapshot.jpg");
+            let source = backed.then(|| {
+                std::fs::write(&path, b"saved copy").unwrap();
+                crate::file_source::FileSource::capture(&path).unwrap()
+            });
+            tx.send(Ok(Ok(SaveResult {
+                source,
+                path: path.clone(),
+                file_size: 10,
+            })))
+            .unwrap();
+            state.poll_save_job();
+            if backed {
+                assert_eq!(state.path.as_deref(), Some(path.as_path()));
+                assert_eq!(state.title, "old_snapshot.jpg");
+                assert_eq!(state.mime, "image/jpeg");
+                assert_eq!(state.file_size_bytes, 10);
+            } else {
+                assert!(state.path.is_none());
+                assert_eq!(state.title, "original");
+            }
+            assert_eq!(
+                state.current_rgba.get_pixel(0, 0),
+                &image::Rgba([1, 2, 3, 255])
+            );
+            assert!(
+                state
+                    .status_toast
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .contains("current edits are unsaved")
+            );
+        }
     }
     #[test]
     fn current_conversion_bytes_and_live_buffers_survive_save() {
@@ -1983,7 +2228,6 @@ mod tests {
                         assert!(state.render_save_progress(
                             ui,
                             ctx,
-                            &mut false,
                             &little_clip_core::palette::AppPalette::default()
                         ));
                     })

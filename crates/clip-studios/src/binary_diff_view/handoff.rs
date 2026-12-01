@@ -155,12 +155,11 @@ impl BinaryDiffViewState {
             stage_binary_handoff,
             |command| little_clip_core::command_available(command),
             |app, left, right| {
-                let mut command = std::process::Command::new(app);
-                command.arg(left);
-                if let Some(right) = right {
-                    command.arg(right);
-                }
-                command.spawn().is_ok()
+                little_clip_core::CommandRequest::new(app)
+                    .arg(left)
+                    .args(right)
+                    .launch_handoff()
+                    .is_ok()
             },
         );
     }

@@ -29,6 +29,7 @@ use super::signal_view::spectra as spectrum_input;
 use super::{
     preview_copy::Copies,
     preview_job::Task,
+    read_job::KeyedJob,
     signal_view::{
         frequency_plot::paint_window,
         lane_range::{self, Drag, Scope},
@@ -123,7 +124,7 @@ pub(super) struct Viewer {
     index_job: Option<Task<Result<Vec<Envelope>, String>>>,
     index_started: bool,
     detail: Option<(Range<f64>, PlotData)>,
-    detail_job: Option<(Range<f64>, Task<Result<PlotData, String>>)>,
+    detail_job: KeyedJob<Range<f64>, PlotData>,
     measurements: Option<Measurements>,
     measurement_key: Option<AnalysisKey>,
     analysis_job: Option<Task<Result<Measurements, String>>>,
@@ -595,15 +596,18 @@ impl Viewer {
             .collect::<Vec<_>>();
         let in_fft_lane = |point| fft_lanes.iter().any(|lane| lane.contains(point));
         let hover_in_fft = ui.input(|input| input.pointer.hover_pos().is_some_and(in_fft_lane));
+        let domain = link.map_or(&self.domain, |link| &link.domain);
         if !hover_in_fft
-            && let Some(span) = timeline::navigate(ui.ctx(), rect, &response, &self.span, true)
-        {
-            let domain = link.map_or(&self.domain, |link| &link.domain);
-            self.span = timeline::fit(
+            && let Some(span) = timeline::navigate(
+                rect,
+                &response,
+                &self.span,
                 domain,
-                span,
                 self.overview.channels[self.active].interval_seconds,
-            );
+                true,
+            )
+        {
+            self.span = span;
         }
         if response.interact_pointer_pos().is_some() || self.drag.is_some() {
             let all = ui.input(|input| input.modifiers.shift);
@@ -701,8 +705,7 @@ impl Viewer {
         self.paint_hover(
             clipped,
             rect,
-            ui.visuals().text_color(),
-            ui.visuals().window_fill(),
+            ui.visuals(),
             Link::clock(link),
             channels,
             &time_plots,
@@ -942,7 +945,16 @@ impl Viewer {
         if let Some(raw) = detail.and_then(|detail| detail.raw(index)) {
             let (start, samples) = raw.visible(&self.span);
             plot::draw_raw(
-                &clipped, plot, &self.span, start, raw.step, samples, bounds, color,
+                &clipped,
+                plot,
+                &self.span,
+                plot::SampleSeries {
+                    start,
+                    step: raw.step,
+                    values: samples,
+                },
+                bounds,
+                color,
             );
         } else {
             let envelopes = match detail {
@@ -1130,9 +1142,11 @@ impl Viewer {
                 &clip.with_clip_rect(lane.plot),
                 lane.plot,
                 &self.span,
-                start,
-                raw.step * stride as f64,
-                &display,
+                plot::SampleSeries {
+                    start,
+                    step: raw.step * stride as f64,
+                    values: &display,
+                },
                 *bounds,
                 MATH_COLOR,
             );

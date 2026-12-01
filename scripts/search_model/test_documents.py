@@ -1,6 +1,10 @@
 """Extraction contracts without model downloads or external resources."""
 import codecs
 import io
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -18,6 +22,22 @@ def package(parts):
 
 
 class DocumentsTests(unittest.TestCase):
+    def test_worker_extracts_text_below_the_default_cpu_limit(self):
+        launcher = (
+            "import resource, runpy, sys; "
+            "resource.setrlimit(resource.RLIMIT_CPU, (4, 6)); "
+            "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        )
+        with tempfile.TemporaryFile() as source:
+            source.write(b"ordinary text")
+            source.flush()
+            result = subprocess.run(
+                [sys.executable, "-c", launcher, documents.__file__, "--kind", "txt",
+                 f"/proc/self/fd/{source.fileno()}"],
+                pass_fds=(source.fileno(),), timeout=10, capture_output=True, check=True,
+            )
+        self.assertEqual(json.loads(result.stdout)["Ok"]["text"], "ordinary text")
+
     def test_utf8_and_bom_encodings_preserve_unicode(self):
         text = "Résumé 🦇\nLine two"
         for encoding in ["utf-8", "utf-8-sig", "utf-16", "utf-32"]:

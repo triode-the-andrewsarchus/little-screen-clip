@@ -747,7 +747,7 @@ pub struct AudioPreviewState {
     pub save_destination_dir: String,
     pub save_filenames: Vec<String>,
     pub open_folder_after_save: bool,
-    browse_rx: Option<Receiver<Option<String>>>,
+    browse_job: Option<little_clip_core::jobs::task::Task<Result<Option<String>, String>>>,
     save_job: Option<AudioSaveJob>,
     completed_saves: Vec<PathBuf>,
     read_check: crate::file_source::ReadCheck,
@@ -910,7 +910,7 @@ impl AudioPreviewState {
             .or_else(|| {
                 self.analysis
                     .as_deref()
-                    .map(|analysis| analysis.transients.as_slice())
+                    .map(|analysis| analysis.transients.as_ref())
             })
             .unwrap_or_default()
     }
@@ -1112,7 +1112,7 @@ impl AudioPreviewState {
             save_destination_dir: default_save_dir,
             save_filenames: Vec::new(),
             open_folder_after_save: true,
-            browse_rx: None,
+            browse_job: None,
             save_job: None,
             completed_saves: Vec::new(),
             read_check,
@@ -1153,7 +1153,10 @@ impl AudioPreviewState {
 
     /// Reports an accepted export that must finish before the studio closes.
     pub fn file_write_pending(&self) -> bool {
-        self.save_job.is_some() || self.image_copy_job.is_some() || self.slice_copy_job.is_some()
+        self.save_job.is_some()
+            || self.image_copy_job.is_some()
+            || self.slice_copy_job.is_some()
+            || self.stem_write_pending()
     }
     /// Reports temporary channel/region edits, which persist only through export.
     pub fn has_session_edits(&self) -> bool {

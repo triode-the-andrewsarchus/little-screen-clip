@@ -36,7 +36,7 @@ use std::{
 static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 5));
 
 enum Mode {
-    Memory(memory::View),
+    Memory(Box<memory::View>),
     Trace(Box<trace::View>),
     Signal(Box<signal::View>),
 }
@@ -52,7 +52,7 @@ impl Viewer {
         let (source, doc) = Source::open(path, cancel)?;
         let title = doc.format().title();
         let mode = match doc {
-            Document::Memory(memory) => Mode::Memory(memory::View::new(memory)),
+            Document::Memory(memory) => Mode::Memory(Box::new(memory::View::new(memory))),
             Document::Trace(trace) => Mode::Trace(Box::new(trace::View::new(trace))),
             Document::Signal(signal) => Mode::Signal(Box::new(signal::View::new(signal))),
         };

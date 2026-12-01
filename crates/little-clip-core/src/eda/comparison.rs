@@ -393,7 +393,9 @@ mod tests {
         let visible_ink = |image: &ImageThumbnail| {
             image
                 .premultiplied_rgba
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|pixel| pixel[3] != 0)
                 .count()
         };

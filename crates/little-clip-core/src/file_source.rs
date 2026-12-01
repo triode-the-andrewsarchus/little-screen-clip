@@ -284,7 +284,10 @@ impl FileSource {
     /// Returns an error for protected/invalid parents, changed sources, existing Save As
     /// destinations or filesystem failures.
     pub fn write(&self, destination: &Path, bytes: &[u8]) -> Result<Self, String> {
-        let parent = destination.parent().unwrap_or(Path::new("."));
+        let parent = destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         let directory =
             crate::kernel_interface::pin_content_directory(parent).map_err(|e| e.to_string())?;
         let parent = std::fs::read_link(format!("/proc/self/fd/{}", directory.as_raw_fd()))
@@ -330,9 +333,30 @@ impl FileSource {
 /// Returns an error for protected/non-directory handles, existing destinations,
 /// missing filenames, or staging/installation failures.
 pub fn create_file_in(destination: &Path, bytes: &[u8], directory: &File) -> Result<File, String> {
+    install_new_file_in(destination, bytes, directory, None)
+}
+
+/// Atomically creates a file with ordinary permissions subject to the umask.
+///
+/// # Errors
+/// Returns an error for invalid destinations, existing files or I/O failures.
+pub fn create_ordinary_file_in(
+    destination: &Path,
+    bytes: &[u8],
+    directory: &File,
+) -> Result<File, String> {
+    install_new_file_in(destination, bytes, directory, Some(0o666))
+}
+
+fn install_new_file_in(
+    destination: &Path,
+    bytes: &[u8],
+    directory: &File,
+    initial_mode: Option<u32>,
+) -> Result<File, String> {
     let parent = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     let target = parent.join(destination.file_name().ok_or("Missing filename")?);
-    let temporary = stage_file_in(directory, bytes, None)?;
+    let temporary = stage_file_in_with_modes(directory, bytes, None, initial_mode)?;
     crate::kernel_interface::pin_content_directory(&parent).map_err(|e| e.to_string())?;
     let installed = temporary
         .persist_noclobber(&target)
@@ -345,14 +369,28 @@ fn stage_file_in(
     bytes: &[u8],
     mode: Option<u32>,
 ) -> Result<tempfile::NamedTempFile, String> {
+    stage_file_in_with_modes(directory, bytes, mode, None)
+}
+
+fn stage_file_in_with_modes(
+    directory: &File,
+    bytes: &[u8],
+    final_mode: Option<u32>,
+    initial_mode: Option<u32>,
+) -> Result<tempfile::NamedTempFile, String> {
     let parent = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     crate::kernel_interface::pin_content_directory(&parent).map_err(|error| error.to_string())?;
-    let mut temporary =
-        tempfile::NamedTempFile::new_in(&parent).map_err(|error| error.to_string())?;
+    let mut builder = tempfile::Builder::new();
+    if let Some(mode) = initial_mode {
+        builder.permissions(std::fs::Permissions::from_mode(mode));
+    }
+    let mut temporary = builder
+        .tempfile_in(&parent)
+        .map_err(|error| error.to_string())?;
     temporary
         .write_all(bytes)
         .map_err(|error| error.to_string())?;
-    if let Some(mode) = mode {
+    if let Some(mode) = final_mode {
         temporary
             .as_file()
             .set_permissions(std::fs::Permissions::from_mode(mode))
@@ -379,7 +417,7 @@ pub fn read_file_bytes(
 ) -> Result<Vec<u8>, std::io::Error> {
     let file = open_regular_file(path, follow_symlinks)?;
     let mut bytes = Vec::new();
-    file.take(limit as u64 + u64::from(complete))
+    file.take((limit as u64).saturating_add(u64::from(complete)))
         .read_to_end(&mut bytes)?;
     if bytes.len() > limit {
         return Err(std::io::Error::other(
@@ -440,6 +478,37 @@ pub(crate) fn read_held_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_as_accepts_a_bare_relative_destination() {
+        const CHILD: &str = "LITTLE_CLIP_TEST_RELATIVE_SAVE";
+        if std::env::var_os(CHILD).is_none() {
+            let scratch = tempfile::tempdir().unwrap();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "file_source::tests::save_as_accepts_a_bare_relative_destination",
+                ])
+                .env(CHILD, "1")
+                .current_dir(scratch.path())
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+            assert_eq!(
+                std::fs::read(scratch.path().join("saved.txt")).unwrap(),
+                b"edited"
+            );
+            return;
+        }
+        std::fs::write("source.txt", b"original").unwrap();
+        let source = FileSource::capture(Path::new("source.txt")).unwrap();
+        source.write(Path::new("saved.txt"), b"edited").unwrap();
+        assert_eq!(std::fs::read("source.txt").unwrap(), b"original");
+    }
 
     #[test]
     fn sha256_reads_all_bytes_without_moving_the_cursor_and_rejects_stale_sources() {
@@ -626,6 +695,14 @@ mod tests {
         std::fs::write(&source, b"abcdef").unwrap();
         std::os::unix::fs::symlink(&source, &alias).unwrap();
         assert_eq!(read_file_bytes(&source, 3, false, false).unwrap(), b"abc");
+        assert_eq!(
+            read_file_bytes(&source, usize::MAX, true, false).unwrap(),
+            b"abcdef"
+        );
+        assert_eq!(
+            crate::kernel_interface::read_content_bounded(&source, usize::MAX).unwrap(),
+            b"abcdef"
+        );
         assert!(read_file_bytes(&source, 3, true, false).is_err());
         assert!(read_file_bytes(&alias, 6, true, false).is_err());
         assert_eq!(read_file_bytes(&alias, 6, true, true).unwrap(), b"abcdef");

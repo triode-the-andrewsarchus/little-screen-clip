@@ -15,7 +15,7 @@ pub(in crate::file_manager) struct Preview {
     error: Option<String>,
     pub started: bool,
     focused: bool,
-    clicked: bool,
+    interacted: bool,
 }
 impl Preview {
     pub fn clear(&mut self) {
@@ -43,20 +43,25 @@ impl Preview {
             self.task = Some(Task::start(
                 BackgroundJobs::global(),
                 Duration::from_secs(35),
-                move |token| context.read(&path, token, || Viewer::load(&path, token)),
+                move |token| {
+                    let check = context.read_check(&path)?;
+                    let mut viewer = check.read(token, || Viewer::load(&path, token))?;
+                    viewer.set_check(check);
+                    Ok(viewer)
+                },
             ));
         }
         self.focused = true;
-        self.clicked = true;
+        self.interacted = true;
     }
     pub fn finish_frame(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.pointer.any_pressed()) && !self.clicked {
+        if ctx.input(|i| i.pointer.any_pressed()) && !self.interacted {
             self.focused = false;
             if let Some(viewer) = &mut self.viewer {
                 viewer.midi.disconnect();
             }
         }
-        self.clicked = false;
+        self.interacted = false;
     }
     fn request(&mut self, entry: &Entry, strike: surface::Strike) {
         self.focus(entry);
@@ -161,6 +166,9 @@ impl Preview {
             .source
             .as_ref()
             .is_some_and(|(path, _)| path == &entry.path);
+        // A note click arrives on release. Preserve the MIDI route from its press.
+        self.interacted |=
+            active && ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect);
         let selected = if active {
             self.viewer
                 .as_ref()
@@ -217,27 +225,53 @@ impl Preview {
 mod tests {
     use super::*;
     #[test]
-    fn only_clicking_an_instrument_retains_the_midi_route() {
-        let ctx = egui::Context::default();
-        let mut preview = Preview {
+    fn a_press_on_the_active_keys_keeps_midi_until_a_press_outside() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("piano.sfz");
+        let sfz = b"<region> sample=note.wav key=60";
+        std::fs::write(&path, sfz).unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let entry = crate::file_manager::filesystem::read_directory(folder.path(), &cancel)
+            .unwrap()
+            .entries
+            .remove(0);
+        let document = little_clip_core::multisample::sfz::parse(sfz).unwrap();
+        let preview = Preview {
+            source: Some((entry.path.clone(), entry.revision)),
             focused: true,
-            clicked: true,
             ..Default::default()
         };
-        ctx.begin_pass(egui::RawInput {
-            events: vec![egui::Event::PointerButton {
-                pos: egui::pos2(20.0, 20.0),
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: Default::default(),
-            }],
-            ..Default::default()
+        let rect = egui::Rect::from_min_size(egui::pos2(40.0, 60.0), egui::vec2(500.0, 70.0));
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(650.0, 300.0))
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .build_ui_state(
+                move |ui, preview| {
+                    preview.show(ui, rect, &entry, Some(&document), &AppPalette::default());
+                    preview.finish_frame(ui.ctx());
+                },
+                preview,
+            );
+        let inside = rect.center();
+        let outside = egui::pos2(590.0, 170.0);
+        harness.hover_at(inside);
+        harness.step();
+        harness.drag_at(inside);
+        harness.step();
+        assert!(harness.state().focused);
+        assert!(harness.state().requested.is_none());
+
+        harness.event(egui::Event::PointerButton {
+            pos: outside,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
         });
-        preview.finish_frame(&ctx);
-        assert!(preview.focused);
-        // The same press without an instrument claiming it retires routing.
-        preview.finish_frame(&ctx);
-        assert!(!preview.focused);
-        ctx.end_pass().drop_without_applying_deltas();
+        harness.step();
+        harness.hover_at(outside);
+        harness.step();
+        harness.drag_at(outside);
+        harness.step();
+        assert!(!harness.state().focused);
     }
 }

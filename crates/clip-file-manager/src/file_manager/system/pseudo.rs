@@ -245,10 +245,10 @@ mod tests {
             "helper observations must survive cache composition"
         );
         let captured = document.relations[0].clone();
-        assert!(captured.verify().is_ok());
+        assert!(captured.verify_metadata().is_ok());
         std::fs::rename(&log, root.path().join("previous")).unwrap();
         std::fs::write(&log, b"replacement").unwrap();
-        assert!(captured.verify().is_err());
+        assert!(captured.verify_metadata().is_err());
         log_locations(&mut document, [log, journal]);
         assert_eq!(
             document.relations.len(),

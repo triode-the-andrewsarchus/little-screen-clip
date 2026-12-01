@@ -190,18 +190,65 @@ pub fn detect_transients_with_sensitivity(
     sample_rate: f32,
     sensitivity: f32,
 ) -> Vec<f32> {
-    detect_transients_with_sensitivity_cancellable(samples, sample_rate, sensitivity, None)
-        .unwrap_or_default()
+    detect_transients_with_sensitivity_cancellable(
+        MonoSamples::new(samples, None),
+        sample_rate,
+        sensitivity,
+        None,
+    )
+    .unwrap_or_default()
 }
 
-pub(crate) fn detect_transients_with_sensitivity_cancellable(
-    samples: &[f32],
+/// A mono view over decoded PCM. Pitch detection uses a small contiguous scratch window.
+#[derive(Clone, Copy)]
+pub(super) struct MonoSamples<'a> {
+    left: &'a [f32],
+    right: Option<&'a [f32]>,
+}
+
+impl<'a> MonoSamples<'a> {
+    pub(super) fn new(left: &'a [f32], right: Option<&'a [f32]>) -> Self {
+        Self { left, right }
+    }
+
+    fn len(self) -> usize {
+        self.right
+            .map_or(self.left.len(), |right| self.left.len().min(right.len()))
+    }
+
+    pub(super) fn at(self, frame: usize) -> f32 {
+        let left = self.left[frame];
+        self.right.map_or(left, |right| 0.5 * (left + right[frame]))
+    }
+
+    pub(super) fn window<'scratch>(
+        self,
+        range: std::ops::Range<usize>,
+        scratch: &'scratch mut Vec<f32>,
+    ) -> &'scratch [f32]
+    where
+        'a: 'scratch,
+    {
+        let left = &self.left[range.clone()];
+        let Some(right) = self.right else { return left };
+        scratch.clear();
+        scratch.extend(
+            left.iter()
+                .zip(&right[range])
+                .map(|(left, right)| 0.5 * (left + right)),
+        );
+        scratch
+    }
+}
+
+pub(super) fn detect_transients_with_sensitivity_cancellable(
+    samples: MonoSamples<'_>,
     sample_rate: f32,
     sensitivity: f32,
     cancelled: Option<&AtomicBool>,
 ) -> Option<Vec<f32>> {
     let is_cancelled = || cancelled.is_some_and(|flag| flag.load(Ordering::Acquire));
-    if samples.is_empty() || sample_rate <= 0.0 {
+    if samples.len() == 0 || sample_rate <= 0.0 {
         return Some(Vec::new());
     }
 
@@ -221,21 +268,25 @@ pub(crate) fn detect_transients_with_sensitivity_cancellable(
         }
         let start = k * hop_size;
         let end = (start + hop_size).min(samples.len());
-        let chunk = &samples[start..end];
-
         let mut total_e = 0.0f32;
         let mut hf_e = 0.0f32;
-        let mut prev_s = if start > 0 { samples[start - 1] } else { 0.0 };
+        let mut prev_s = if start > 0 {
+            samples.at(start - 1)
+        } else {
+            0.0
+        };
 
-        for &s in chunk {
+        for frame in start..end {
+            let s = samples.at(frame);
             total_e += s * s;
             let diff = s - prev_s;
             hf_e += diff * diff;
             prev_s = s;
         }
 
-        let l_tot = (1.0 + 1000.0 * (total_e / chunk.len() as f32).sqrt()).ln();
-        let l_hf = (1.0 + 1000.0 * (hf_e / chunk.len() as f32).sqrt()).ln();
+        let count = (end - start) as f32;
+        let l_tot = (1.0 + 1000.0 * (total_e / count).sqrt()).ln();
+        let l_hf = (1.0 + 1000.0 * (hf_e / count).sqrt()).ln();
 
         let delta_hf = (l_hf - prev_l_hf).max(0.0);
         let delta_tot = (l_tot - prev_l_tot).max(0.0);
@@ -274,8 +325,8 @@ pub(crate) fn detect_transients_with_sensitivity_cancellable(
             let s_end = (s_start + hop_size).min(samples.len());
             let mut peak_sample = s_start;
             let mut peak_val = 0.0f32;
-            for (i, sample) in samples.iter().enumerate().take(s_end).skip(s_start) {
-                let v = (*sample).abs();
+            for i in s_start..s_end {
+                let v = samples.at(i).abs();
                 if v > peak_val {
                     peak_val = v;
                     peak_sample = i;

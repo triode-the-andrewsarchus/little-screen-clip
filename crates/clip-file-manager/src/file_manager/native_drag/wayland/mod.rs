@@ -31,7 +31,6 @@ struct Incoming {
     offer: wl_data_offer::WlDataOffer,
     point: egui::Pos2,
     action: Action,
-    dropped: bool,
 }
 struct Reading {
     receiver: ResultReceiver<Vec<PathBuf>>,
@@ -104,27 +103,7 @@ impl WaylandDrag {
         let surface = wl_surface::WlSurface::from_id(&connection, id).ok()?;
         let queue = connection.new_event_queue();
         connection.display().get_registry(&queue.handle(), ());
-        let state = State {
-            surface,
-            manager: None,
-            seats: Vec::new(),
-            devices: Vec::new(),
-            pointers: Vec::new(),
-            pointer_surface: None,
-            grab: None,
-            offers: Vec::new(),
-            uri_offers: Vec::new(),
-            copy_offers: Vec::new(),
-            incoming: None,
-            reference_targets: Vec::new(),
-            reading: BTreeMap::new(),
-            awaiting: BTreeMap::new(),
-            source: None,
-            writes: Vec::new(),
-            events: Vec::new(),
-            next: 0,
-            release_pointer: false,
-        };
+        let state = State::new(surface);
         connection.flush().ok()?;
         Some(Self {
             connection,
@@ -137,11 +116,7 @@ impl WaylandDrag {
         self.state.reference_targets = rects;
     }
     pub(super) fn drag_position(&self) -> Option<egui::Pos2> {
-        self.state
-            .incoming
-            .as_ref()
-            .filter(|incoming| !incoming.dropped)
-            .map(|incoming| incoming.point)
+        self.state.incoming.as_ref().map(|incoming| incoming.point)
     }
 
     pub(super) fn tick(&mut self) -> Vec<Event> {
@@ -179,7 +154,7 @@ impl WaylandDrag {
                         .push(Event::Files(id, paths, read.moving, guards));
                 }
                 Err(error) => {
-                    read.offer.destroy();
+                    self.state.destroy_offer(&read.offer);
                     self.state.events.push(Event::Failed(id, error));
                 }
             }
@@ -255,12 +230,10 @@ impl WaylandDrag {
 
     pub(super) fn finish(&mut self, token: u64, success: bool) {
         if let Some(offer) = self.state.awaiting.remove(&token) {
-            self.state.uri_offers.retain(|id| id != &offer.id());
-            self.state.copy_offers.retain(|id| id != &offer.id());
             if success {
                 offer.finish();
             }
-            offer.destroy();
+            self.state.destroy_offer(&offer);
             let _ = self.connection.flush();
         }
     }
@@ -281,6 +254,30 @@ impl WaylandDrag {
 }
 
 impl State {
+    fn new(surface: wl_surface::WlSurface) -> Self {
+        Self {
+            surface,
+            manager: None,
+            seats: Vec::new(),
+            devices: Vec::new(),
+            pointers: Vec::new(),
+            pointer_surface: None,
+            grab: None,
+            offers: Vec::new(),
+            uri_offers: Vec::new(),
+            copy_offers: Vec::new(),
+            incoming: None,
+            reference_targets: Vec::new(),
+            reading: BTreeMap::new(),
+            awaiting: BTreeMap::new(),
+            source: None,
+            writes: Vec::new(),
+            events: Vec::new(),
+            next: 0,
+            release_pointer: false,
+        }
+    }
+
     fn devices(&mut self, qh: &QueueHandle<Self>) {
         let Some(manager) = &self.manager else { return };
         for seat in &self.seats {

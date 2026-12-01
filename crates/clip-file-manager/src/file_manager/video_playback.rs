@@ -150,7 +150,7 @@ impl Session {
     pub fn set_playing(&mut self, playing: bool) {
         self.control.playing = playing;
         if playing && self.ended {
-            self.seek(0);
+            self.seek(self.worker.settings.start_ms);
         } else {
             self.send();
         }
@@ -479,6 +479,17 @@ mod tests {
         player.poll(&ctx);
         assert_eq!(player.frame_epoch, Some(expected));
         assert_ne!(player.texture.as_ref().unwrap().size(), [1, 1]);
+        player.ended = true;
+        player.set_playing(true);
+        assert_eq!(player.position_ms, 100);
+        wait(&mut player, &ctx, |player| {
+            player.frame_epoch == Some(expected + 1)
+        });
+        assert!(
+            player
+                .frame_position_ms
+                .is_some_and(|ms| (100..1800).contains(&ms))
+        );
         let token = player.task.token.clone();
         drop(player);
         assert!(token.load(Ordering::Relaxed));

@@ -1,4 +1,26 @@
 use super::*;
+
+pub(super) fn painted_path_lengths(mut paint: impl FnMut(&egui::Painter)) -> Vec<usize> {
+    let ctx = egui::Context::default();
+    let output = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+        paint(&ctx.layer_painter(egui::LayerId::background()));
+    });
+    output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Path(path) => {
+                assert!(
+                    path.points
+                        .iter()
+                        .all(|point| point.x.is_finite() && point.y.is_finite())
+                );
+                Some(path.points.len())
+            }
+            _ => None,
+        })
+        .collect()
+}
 use std::ffi::OsString;
 use std::os::unix::{
     ffi::OsStringExt,
@@ -93,10 +115,10 @@ fn system_reveal_preserves_browser_history_and_selects_target() {
     let alias = _temp.path().join("directory-alias");
     symlink(second, &alias).unwrap();
     manager.browse_system_target(
-        system::BrowserTarget::new(system::Relation::new(
-            "aliased target",
-            alias.join(".target"),
-        ))
+        system::BrowserTarget::new(
+            system::Relation::new("aliased target", alias.join(".target")),
+            &AtomicBool::new(false),
+        )
         .unwrap(),
     );
     finish(&mut manager, &jobs);
@@ -113,7 +135,11 @@ fn system_reveal_preserves_browser_history_and_selects_target() {
     );
     assert_eq!(manager.location().unwrap().scroll, 125.0);
     manager.browse_system_target(
-        system::BrowserTarget::new(system::Relation::new("target", original.clone())).unwrap(),
+        system::BrowserTarget::new(
+            system::Relation::new("target", original.clone()),
+            &AtomicBool::new(false),
+        )
+        .unwrap(),
     );
     finish(&mut manager, &jobs);
     assert_eq!(
@@ -128,8 +154,11 @@ fn replaced_system_reveal_does_not_commit_navigation_or_selection() {
         let (_temp, mut manager, jobs, original, target) = system_reveal_fixture(same_folder);
         let first = original.parent().unwrap();
         let second = target.parent().unwrap();
-        let captured =
-            system::BrowserTarget::new(system::Relation::new("target", target.clone())).unwrap();
+        let captured = system::BrowserTarget::new(
+            system::Relation::new("target", target.clone()),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         manager.browse_system_target(captured);
         std::fs::rename(&target, second.join("previous")).unwrap();
         std::fs::write(&target, b"replacement").unwrap();

@@ -131,6 +131,7 @@ struct Running {
     control: Arc<Control>,
     receiver: Option<mpsc::Receiver<Result<Report, JobError>>>,
     admission: Admission,
+    apply_all: bool,
 }
 
 #[derive(Clone)]
@@ -168,7 +169,6 @@ pub(super) struct Transfers {
     confirmation: Option<DeleteConfirmation>,
     conflict_name: String,
     conflict_error: Option<String>,
-    apply_all: bool,
     trash: trash_support::TrashBrowser,
     notice: Option<String>,
     import: Option<(PathBuf, ImportResult)>,
@@ -248,6 +248,7 @@ impl Transfers {
                 control,
                 receiver: None,
                 admission: Admission::Unchecked,
+                apply_all: false,
             });
         }
         let running = self.running.as_mut()?;

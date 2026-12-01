@@ -140,11 +140,15 @@ impl FileManagerApp {
         match initial {
             Startup::Browse(Some(path)) => browser.navigate(path, Navigation::New),
             Startup::Browse(None) => {}
-            Startup::File(path) => {
+            Startup::File(path, pinned) => {
                 if let Some(parent) = path.parent() {
                     browser.navigate(parent.to_owned(), Navigation::New);
                 }
-                viewers.open(path);
+                if let Some(file) = pinned {
+                    viewers.open_pinned_map(path, file);
+                } else {
+                    viewers.open(path);
+                }
             }
             Startup::Location(location) => viewers.open_location(&location),
         }
@@ -846,7 +850,7 @@ impl eframe::App for FileManagerApp {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         if let Some(native) = &mut self.native {
-            native.raw_input(ctx, input);
+            native.raw_input(ctx, input, !self.viewers.active());
         }
     }
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -925,7 +929,10 @@ impl eframe::App for FileManagerApp {
                 data.insert_temp(
                     egui::Id::unique(egui_winit::CLIPBOARD_SHORTCUTS_AS_KEYS),
                     false,
-                )
+                );
+                data.remove_temp::<Vec<egui::KeyboardShortcut>>(egui::Id::unique(
+                    egui_winit::CLIPBOARD_TEXT_FOCUS_SHORTCUTS,
+                ));
             });
             self.browser.drop_targets.clear();
             self.browser.bookmark_drop_rect = None;
@@ -958,7 +965,7 @@ impl eframe::App for FileManagerApp {
 
 enum Startup {
     Browse(Option<PathBuf>),
-    File(PathBuf),
+    File(PathBuf, Option<std::fs::File>),
     Location(little_clip_core::geography::places::Location),
 }
 
@@ -971,7 +978,14 @@ pub fn run(initial: Option<PathBuf>) -> Result<(), eframe::Error> {
 }
 
 pub fn run_file(path: PathBuf) -> Result<(), eframe::Error> {
-    run_with(Startup::File(std::path::absolute(&path).unwrap_or(path)))
+    run_with(Startup::File(
+        std::path::absolute(&path).unwrap_or(path),
+        None,
+    ))
+}
+
+pub fn run_pinned_map(path: PathBuf, file: std::fs::File) -> Result<(), eframe::Error> {
+    run_with(Startup::File(path, Some(file)))
 }
 
 pub fn run_location(

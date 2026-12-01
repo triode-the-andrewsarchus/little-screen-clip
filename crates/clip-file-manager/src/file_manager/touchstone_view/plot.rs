@@ -1,5 +1,11 @@
 use super::capture::Band;
-use crate::ui_ext::{PlotAxis, scale_about};
+use crate::{
+    file_manager::{
+        engineering_plot::{self, Labels},
+        navigation::{self, Wheel},
+    },
+    ui_ext::PlotAxis,
+};
 use egui::{
     Align2, Color32, FontId, Id, Painter, PointerButton, Pos2, Rect, Response, Sense, Shape,
     Stroke, Ui, pos2, vec2,
@@ -122,15 +128,10 @@ pub(super) fn pad_single([first, last]: Band) -> Band {
 
 pub(super) fn fit_band(band: Band, full: Band) -> Band {
     let [start, end] = band;
-    if !start.is_finite() || !end.is_finite() {
-        return full;
-    }
-    let limit = full[1] - full[0];
-    let width = (end - start).abs().clamp(limit * 1e-9, limit);
-    let left = start
-        .min(end)
-        .clamp(full[0], (full[1] - width).max(full[0]));
-    [left, (left + width).min(full[1])]
+    let domain = full[0]..full[1];
+    let range = if start > end { end..start } else { start..end };
+    let fitted = navigation::fit_span(&domain, range, (full[1] - full[0]) * 1e-9);
+    [fitted.start, fitted.end]
 }
 
 pub(super) fn navigate(
@@ -141,27 +142,30 @@ pub(super) fn navigate(
     full: Band,
     in_scroll_area: bool,
 ) -> Band {
+    let policy = if in_scroll_area {
+        Wheel::LinkedVertical
+    } else {
+        Wheel::Observe
+    };
     if response.dragged_by(PointerButton::Middle) {
         let width = viewport[1] - viewport[0];
-        let delta = f64::from(response.drag_delta().x / rect.width()) * width;
-        viewport = fit_band(viewport.map(|edge| edge - delta), full);
+        let delta = navigation::motion(response.drag_delta().x, rect.width(), width);
+        viewport = fit_band(viewport.map(|edge| edge + delta), full);
     }
-    if let Some(pos) = response.hover_pos().filter(|pos| rect.contains(*pos)) {
-        let scroll = ui.input_mut(|input| {
-            if in_scroll_area && input.modifiers.shift {
-                return 0.0;
-            }
-            let scroll = input.smooth_scroll_delta().y;
-            if in_scroll_area {
-                input.smooth_scroll_delta.y = 0.0;
-            }
-            scroll
-        });
-        if scroll != 0.0 {
-            let anchor = hz_at(rect, viewport, pos.x);
-            let factor = f64::from((-scroll * 0.003).clamp(-2.0, 2.0).exp());
-            viewport = fit_band(viewport.map(|edge| scale_about(edge, anchor, factor)), full);
-        }
+    if let Some((pos, scroll)) = navigation::hover_wheel(ui.ctx(), rect, response, policy)
+        && scroll.y != 0.0
+    {
+        let anchor = hz_at(rect, viewport, pos.x);
+        let factor = f64::from((-scroll.y * 0.003).clamp(-2.0, 2.0).exp());
+        let fitted = navigation::zoom_span(
+            &(viewport[0]..viewport[1]),
+            &(full[0]..full[1]),
+            (full[1] - full[0]) * 1e-9,
+            anchor,
+            factor,
+            0.0,
+        );
+        viewport = [fitted.start, fitted.end];
     }
     viewport
 }
@@ -195,29 +199,23 @@ pub(super) fn visible(data: &[TracePoint], band: Band, outside: bool) -> &[Trace
 
 pub(super) fn axes(painter: &Painter, rect: Rect, band: Band, ink: Color32) {
     let count = (rect.width() / 135.0).floor().clamp(1.0, 6.0) as usize;
-    let line = Stroke::new(1.0, ink.gamma_multiply(0.20));
-    for tick in 0..=count {
-        let x = rect.left() + rect.width() * tick as f32 / count as f32;
-        painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], line);
-        let align = if tick == 0 {
-            Align2::LEFT_TOP
-        } else if tick == count {
-            Align2::RIGHT_TOP
-        } else {
-            Align2::CENTER_TOP
-        };
-        painter.text(
-            pos2(x, rect.bottom() + 3.0),
-            align,
-            display_axis_value(
-                hz_at(rect, band, x),
-                (band[1] - band[0]) / count as f64,
-                "Hz",
-            ),
-            FontId::monospace(10.0),
-            ink,
-        );
-    }
+    let spacing = (band[1] - band[0]) / count as f64;
+    let marks = engineering_plot::fractions(count).map(|fraction| {
+        let x = egui::lerp(rect.x_range(), fraction);
+        (
+            x,
+            fraction,
+            display_axis_value(hz_at(rect, band, x), spacing, "Hz"),
+        )
+    });
+    engineering_plot::x_ticks(
+        painter,
+        rect.bottom(),
+        Labels::mono(ink, 3.0),
+        std::iter::once(rect.y_range()),
+        Stroke::new(1.0, ink.gamma_multiply(0.20)),
+        marks,
+    );
 }
 
 pub(super) fn trace(
@@ -306,26 +304,21 @@ pub(super) fn paint_curve(
     wrap_phase: bool,
     color: Color32,
 ) {
-    let mut segment = Vec::with_capacity(data.len());
-    let mut previous: Option<f64> = None;
-    for (frequency_hz, value) in data {
-        if !value.is_finite()
-            || (wrap_phase && previous.is_some_and(|previous| (value - previous).abs() > 180.0))
-        {
-            draw_line(inside, std::mem::take(&mut segment), color);
-        }
-        if value.is_finite() {
+    engineering_plot::runs(
+        data,
+        |&(frequency_hz, value)| {
+            if !frequency_hz.is_finite() || !value.is_finite() {
+                return None;
+            }
             let height = fraction(values, value).clamp(-10.0, 11.0);
-            segment.push(pos2(
+            Some(pos2(
                 x_at(rect, band, frequency_hz),
                 rect.bottom() - rect.height() * height,
-            ));
-            previous = Some(value);
-        } else {
-            previous = None;
-        }
-    }
-    draw_line(inside, segment, color);
+            ))
+        },
+        |last, current| wrap_phase && (current.1 - last.1).abs() > 180.0,
+        |run| engineering_plot::paint_run(inside, run, Stroke::new(1.25, color), 1.9),
+    );
 }
 
 fn trace_scale(painter: &Painter, rect: Rect, values: Band, projection: Projection) {
@@ -346,33 +339,20 @@ fn trace_scale(painter: &Painter, rect: Rect, values: Band, projection: Projecti
 pub(super) fn scale(painter: &Painter, rect: Rect, values: Band, label: impl Fn(f64) -> String) {
     let ctx = painter.ctx();
     let ink = ctx.style_of(ctx.theme()).visuals.weak_text_color();
-    for step in 0..=4 {
-        let ratio = step as f32 / 4.0;
-        let y = rect.top() + rect.height() * ratio;
-        let value = hz_at_fraction(values, 1.0 - ratio);
-        painter.line_segment(
-            [pos2(rect.left(), y), pos2(rect.right(), y)],
-            Stroke::new(1.0, ink.gamma_multiply(0.18)),
-        );
-        painter.text(
-            pos2(
-                rect.left() - 4.0,
-                y.clamp(rect.top() + 5.0, rect.bottom() - 5.0),
-            ),
-            Align2::RIGHT_CENTER,
-            label(value),
-            FontId::monospace(10.0),
-            ink,
-        );
-    }
-}
-
-fn draw_line(painter: &Painter, points: Vec<Pos2>, color: Color32) {
-    if points.len() > 1 {
-        painter.add(Shape::line(points, Stroke::new(1.25, color)));
-    } else if let Some(point) = points.first() {
-        painter.circle_filled(*point, 1.9, color);
-    }
+    let marks = engineering_plot::fractions(4).map(|ratio| {
+        (
+            egui::lerp(rect.y_range(), ratio),
+            label(hz_at_fraction(values, 1.0 - ratio)),
+        )
+    });
+    engineering_plot::y_ticks(
+        painter,
+        rect,
+        Labels::mono(ink, 4.0),
+        Stroke::new(1.0, ink.gamma_multiply(0.18)),
+        5.0,
+        marks,
+    );
 }
 
 pub(super) fn highlight(
@@ -480,17 +460,17 @@ impl Smith {
         if hit.double_clicked_by(PointerButton::Primary) {
             camera.zoom = 1.0;
             camera.offset = egui::Vec2::ZERO;
-        } else if let Some(point) = hit.hover_pos().filter(|p| rect.contains(*p)) {
-            let wheel = ctx.input_mut(|input| {
-                let wheel = input.smooth_scroll_delta().y;
-                if wheel != 0.0 {
-                    input.smooth_scroll_delta().y = 0.0;
-                }
-                wheel
-            });
-            let zoom = (camera.zoom * (wheel * 0.004).exp()).clamp(1.0, 24.0);
-            let anchor = (point - rect.center()) / radius;
-            camera.offset = scale_about(camera.offset, anchor, zoom / camera.zoom);
+        } else if let Some((point, scroll)) =
+            navigation::hover_wheel(ctx, rect, hit, Wheel::Vertical)
+        {
+            let zoom = (camera.zoom * (scroll.y * 0.004).exp()).clamp(1.0, 24.0);
+            let transform = navigation::CanvasTransform {
+                world: Pos2::ZERO,
+                screen: camera.offset.to_pos2(),
+                scale: camera.zoom,
+            };
+            let anchor = ((point - rect.center()) / radius).to_pos2();
+            camera.offset = transform.zoom_screen(anchor, zoom).to_vec2();
             camera.zoom = zoom;
         }
         if hit.dragged_by(PointerButton::Middle) && camera.zoom > 1.0 {
@@ -507,9 +487,17 @@ impl Smith {
         }
     }
 
-    pub fn screen(&self, value: Complex64) -> Pos2 {
+    fn project(&self, value: Complex64) -> Pos2 {
         let coordinate = |value: f64| value.clamp(-100.0, 100.0) as f32;
         self.center + vec2(coordinate(value.re), -coordinate(value.im)) * self.radius
+    }
+
+    pub fn screen(&self, value: Complex64) -> Option<Pos2> {
+        if !value.re.is_finite() || !value.im.is_finite() {
+            return None;
+        }
+        let point = self.project(value);
+        (point.x.is_finite() && point.y.is_finite()).then_some(point)
     }
 
     pub fn nearest(
@@ -518,7 +506,7 @@ impl Smith {
         points: impl Iterator<Item = TracePoint>,
     ) -> Option<TracePoint> {
         points
-            .map(|point| (self.screen(point.value).distance_sq(pointer), point))
+            .filter_map(|point| Some((self.screen(point.value)?.distance_sq(pointer), point)))
             .filter(|(d, _)| *d < 18.0_f32.powi(2))
             .min_by(|(left, _), (right, _)| left.total_cmp(right))
             .map(|(_, point)| point)
@@ -538,7 +526,7 @@ impl Smith {
         for &factor in values {
             let center = Complex64::new(factor / (1.0 + factor), 0.0);
             painter.circle_stroke(
-                self.screen(center),
+                self.project(center),
                 self.radius / (1.0 + factor as f32),
                 grid,
             );
@@ -559,7 +547,7 @@ impl Smith {
                 .map(|step| {
                     let r = f64::from(step) / f64::from(resolution - step);
                     let z = Complex64::new(r, reactance);
-                    self.screen((z - 1.0) / (z + 1.0))
+                    self.project((z - 1.0) / (z + 1.0))
                 })
                 .collect();
             let origin = arc[0];
@@ -574,7 +562,7 @@ impl Smith {
             } else {
                 None
             };
-            arc.push(self.screen(Complex64::new(1.0, 0.0)));
+            arc.push(self.project(Complex64::new(1.0, 0.0)));
             painter.add(Shape::line(arc, stroke));
             if let Some(point) = label
                 && (self.zoom > 1.0 || reactance.abs() == 1.0)
@@ -616,7 +604,7 @@ impl Smith {
         let rect = painter.clip_rect();
         let mut last_x = f32::NEG_INFINITY;
         for resistance in std::iter::once(0.0).chain(self.grid_values().iter().copied()) {
-            let point = self.screen(Complex64::new((resistance - 1.0) / (resistance + 1.0), 0.0));
+            let point = self.project(Complex64::new((resistance - 1.0) / (resistance + 1.0), 0.0));
             if point.x - last_x < 25.0 || !(rect.left()..=rect.right()).contains(&point.x) {
                 continue;
             }
@@ -635,8 +623,12 @@ impl Smith {
     }
 
     pub fn trace(&self, painter: &Painter, data: &[TracePoint], color: Color32) {
-        let points = data.iter().map(|point| self.screen(point.value)).collect();
-        draw_line(painter, points, color);
+        engineering_plot::runs(
+            data,
+            |point| self.screen(point.value),
+            |_, _| false,
+            |run| engineering_plot::paint_run(painter, run, Stroke::new(1.25, color), 1.9),
+        );
     }
 
     pub fn mark(&self, painter: &Painter, value: Complex64, label: &str, color: Color32) {
@@ -652,7 +644,9 @@ impl Smith {
         exact: bool,
         left: bool,
     ) {
-        let point = self.screen(value);
+        let Some(point) = self.screen(value) else {
+            return;
+        };
         if exact {
             painter.circle_filled(point, if left { 5.0 } else { 3.2 }, color);
         } else {
@@ -677,6 +671,27 @@ impl Smith {
 mod tests {
     use super::*;
     use little_clip_core::engineering::touchstone::comparison::sample;
+
+    #[test]
+    fn smith_trace_splits_at_nonfinite_complex_coordinates() {
+        let data = [0.1, 0.2, f64::NAN, 0.3, 0.4, f64::INFINITY]
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| TracePoint {
+                index: index as u64,
+                frequency_hz: 100.0 + index as f64,
+                value: Complex64::new(value, 0.0),
+            })
+            .collect::<Vec<_>>();
+        let lengths = crate::file_manager::tests::painted_path_lengths(|painter| {
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 200.0));
+            let chart = Smith::fit(rect);
+            assert!(chart.screen(data[2].value).is_none());
+            assert!(chart.screen(data[5].value).is_none());
+            chart.trace(painter, &data, Color32::WHITE);
+        });
+        assert_eq!(lengths, [2, 2]);
+    }
 
     #[test]
     fn off_grid_marker_uses_the_drawn_decibel_scale_and_wraps_phase() {

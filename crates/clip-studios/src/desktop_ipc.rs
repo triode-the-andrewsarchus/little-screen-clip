@@ -1,6 +1,6 @@
 //! Shared synchronous desktop IPC transport; callers keep it off the UI thread.
 
-use little_clip_core::ipc::{IpcRequest, IpcResponse};
+use little_clip_core::ipc::{IpcRequest, IpcResponse, RuntimeDirectory};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -30,7 +30,8 @@ pub(crate) fn request_on_send(
         limit: max_request_bytes,
     };
     serde_json::to_writer(&mut encoded, request)?;
-    let mut stream = UnixStream::connect(socket_path())?;
+    let runtime = RuntimeDirectory::open()?;
+    let mut stream = UnixStream::connect(runtime.socket_path())?;
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
     on_send();

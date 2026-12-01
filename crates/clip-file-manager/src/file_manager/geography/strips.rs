@@ -1,7 +1,8 @@
 //! The visible browser strips share one surface and one bounded map working set.
 use super::{
     geometry::Layers,
-    gpu, paint_cities,
+    gpu,
+    labels::paint_cities,
     tiles::{Requests, Tiles},
 };
 use crate::file_manager::geography_downloader::asset_workers;
@@ -120,7 +121,6 @@ impl Strips {
         );
         if gpu::paint(ui, rect, frame).is_ok() && show_city_labels {
             paint_cities(
-                ui,
                 &ui.painter_at(rect),
                 rect,
                 &camera,

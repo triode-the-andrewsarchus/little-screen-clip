@@ -47,7 +47,7 @@ pub(super) struct Panel {
 pub(super) enum Action {
     WholeCapture,
     SelectedRange,
-    Inspect(Selection),
+    Inspect(Box<Selection>),
 }
 
 impl Panel {
@@ -187,11 +187,11 @@ impl Panel {
         );
         if let Some((index, _)) = output.clicked {
             let group = &summary.groups[index as usize];
-            action = Some(Action::Inspect(Selection {
+            action = Some(Action::Inspect(Box::new(Selection {
                 key: group.key,
                 scope: summary.scope.clone(),
                 bounds: group.time_ns,
-            }));
+            })));
         }
         if let Some(sort) = output.sort {
             self.order.sort = Some(sort);

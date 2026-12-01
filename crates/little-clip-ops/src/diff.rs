@@ -9,36 +9,15 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::ThemeSet;
-use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::parsing::SyntaxReference;
 #[cfg(test)]
 use uuid::Uuid;
 
-static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
-    let mut builder = SyntaxSet::load_defaults_nonewlines().into_builder();
-    for definition in [
-        little_clip_core::syntax::CONFIG_SUBLIME_SYNTAX,
-        little_clip_core::syntax::TYPESCRIPT_SUBLIME_SYNTAX,
-    ] {
-        match syntect::parsing::SyntaxDefinition::load_from_str(definition, false, None) {
-            Ok(syntax) => builder.add(syntax),
-            Err(error) => tracing::warn!(%error, "Could not load bundled syntax definition"),
-        }
-    }
-    builder.build()
-});
+use little_clip_core::syntax::SYNTAX_WITHOUT_NEWLINES as SYNTAX_SET;
 static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
 fn find_syntax(lang: &str) -> &'static SyntaxReference {
-    SYNTAX_SET
-        .find_syntax_by_token(lang)
-        .or_else(|| SYNTAX_SET.find_syntax_by_extension(lang))
-        .or_else(|| {
-            let fallback = little_clip_core::syntax::syntect_fallback(lang);
-            SYNTAX_SET
-                .find_syntax_by_token(fallback)
-                .or_else(|| SYNTAX_SET.find_syntax_by_extension(fallback))
-        })
-        .unwrap_or_else(|| SYNTAX_SET.find_syntax_plain_text())
+    little_clip_core::syntax::highlight_syntax(lang, false)
 }
 
 /// Visual display format for rendering textual diffs.
@@ -270,15 +249,7 @@ pub fn guess_extension_from_content(content: &str) -> Option<&'static str> {
     None
 }
 
-/// Returns `true` if the path has a known image file extension.
-pub fn is_image_path(p: &Path) -> bool {
-    little_clip_core::item::is_image_path(p)
-}
-
-/// Infers the MIME type for an image file path based on its extension.
-pub fn guess_image_mime(p: &Path) -> String {
-    little_clip_core::item::guess_image_mime(p)
-}
+pub use little_clip_core::item::{guess_image_mime, is_image_path};
 
 /// Constructs a `DiffTarget` from a filesystem path if the file exists.
 pub fn resolve_diff_target_from_path(p: &Path) -> Option<DiffTarget> {
@@ -451,20 +422,42 @@ pub fn resolve_diff_target(item: &ClipItem) -> Option<DiffTarget> {
     }
 }
 
-/// Computes a diff between two `DiffTarget` objects using the specified display mode.
+/// Computes a text diff or summarizes the byte identity of image targets.
+/// Use the image comparison engine for decoded raster differences.
 pub fn compute_diff(
     lhs: &DiffTarget,
     rhs: &DiffTarget,
     mode: DiffDisplayMode,
     width: usize,
 ) -> DiffResult {
-    // Fast path: if text is byte-identical
-    if lhs.content() == rhs.content() {
+    let images = (lhs.image_bytes(), rhs.image_bytes());
+    let identical = match images {
+        (None, None) => lhs.content() == rhs.content(),
+        (Some(left), Some(right)) => !left.is_empty() && left == right,
+        _ => false,
+    };
+    if identical {
         let raw_ansi = "\x1b[2m--- No changes (Contents are identical) ---\x1b[0m\n".to_string();
         return DiffResult {
             engine_name: "Identical Check".to_string(),
             raw_ansi,
             is_identical: true,
+            mode,
+        };
+    }
+    let image_summary = match images {
+        (Some(left), Some(right)) if left.is_empty() || right.is_empty() => {
+            Some("Image data could not be loaded")
+        }
+        (Some(_), Some(_)) => Some("Image bytes differ"),
+        (Some(_), None) | (None, Some(_)) => Some("Image and text targets cannot be compared"),
+        (None, None) => None,
+    };
+    if let Some(summary) = image_summary {
+        return DiffResult {
+            engine_name: "Image Byte Check".to_string(),
+            raw_ansi: format!("\x1b[2m--- {summary} ---\x1b[0m\n"),
+            is_identical: false,
             mode,
         };
     }
@@ -1356,6 +1349,13 @@ cat "$2" "$5"
     }
 
     #[test]
+    fn diff_syntax_includes_the_shared_json5_and_diagram_grammars() {
+        for (language, name) in [("json5", "JSON5"), ("mermaid", "Mermaid")] {
+            assert_eq!(find_syntax(language).name, name);
+        }
+    }
+
+    #[test]
     fn test_compute_diff_identical() {
         let t1 = DiffTarget::ClipboardText {
             label: "A".to_string(),
@@ -1369,6 +1369,32 @@ cat "$2" "$5"
         };
         let res = compute_diff(&t1, &t2, DiffDisplayMode::Inline, 100);
         assert!(res.is_identical);
+    }
+
+    #[test]
+    fn image_identity_uses_loaded_bytes_and_never_equals_empty_text() {
+        let image = |bytes: &[u8]| DiffTarget::Image {
+            label: "image".into(),
+            path: None,
+            bytes: bytes.to_vec(),
+            width: 1,
+            height: 1,
+            mime: "image/png".into(),
+        };
+        let empty_text = DiffTarget::ClipboardText {
+            label: "text".into(),
+            content: String::new(),
+            ext_hint: None,
+        };
+        let lhs = image(b"one");
+        for mode in [DiffDisplayMode::Inline, DiffDisplayMode::SideBySide] {
+            assert!(compute_diff(&lhs, &image(b"one"), mode, 120).is_identical);
+            let different = compute_diff(&lhs, &image(b"two"), mode, 120);
+            assert!(!different.is_identical);
+            assert!(different.raw_ansi.contains("Image bytes differ"));
+            assert!(!compute_diff(&image(b""), &image(b""), mode, 120).is_identical);
+            assert!(!compute_diff(&lhs, &empty_text, mode, 120).is_identical);
+        }
     }
 
     #[test]

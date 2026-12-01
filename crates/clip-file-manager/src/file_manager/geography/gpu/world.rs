@@ -23,10 +23,13 @@ pub(super) fn ray_region(canvas: egui::Rect, visible: egui::Rect) -> [f32; 4] {
     ]
 }
 
+type TextureKey = (Id, [i32; 2]);
+type CachedTexture = (glow::Texture, Weak<[u8]>);
+
 #[derive(Default)]
 pub(super) struct Renderer {
     program: Option<(glow::Program, glow::VertexArray)>,
-    textures: HashMap<(Id, [i32; 2]), (glow::Texture, Weak<[u8]>)>,
+    textures: HashMap<TextureKey, CachedTexture>,
 }
 
 impl Renderer {

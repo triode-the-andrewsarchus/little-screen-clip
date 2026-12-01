@@ -12,7 +12,9 @@
 //! - [`time_ruler_interval`] & [`format_time_label`]: Standardized timeline ruler helpers.
 
 use egui::{self, Color32, CornerRadius, Pos2, Rect, Stroke};
+use little_clip_core::jobs::{BackgroundJobs, task::Task};
 use little_clip_ops::hf_audio::{HfSpectrogramConfig, render_hf_viewport_spectrogram};
+use std::{sync::Arc, time::Duration};
 
 /// Returns frequency label ticks and values in descending order for the spectrogram axis.
 ///
@@ -115,13 +117,28 @@ pub fn format_time_label(t: f32, interval_sec: f32) -> String {
     }
 }
 
+type ViewportKey = (u32, u32, usize, usize, i32, i32, i32);
+
 /// Cache for dynamic high-resolution STFT viewport spectrogram textures.
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub struct ViewportSpectrogramCache {
     /// Loaded egui texture handle for the active visible viewport.
     pub texture: Option<egui::TextureHandle>,
     /// Cache key tracking: `(start_ms, dur_ms, target_width_px, fft_size, gain_x10, range_x10, contrast_x100)`.
-    pub last_key: Option<(u32, u32, usize, usize, i32, i32, i32)>,
+    pub last_key: Option<ViewportKey>,
+    source: Option<(Arc<[f32]>, u32)>,
+    pending: Option<(ViewportKey, Task<egui::ColorImage>)>,
+}
+
+impl Clone for ViewportSpectrogramCache {
+    fn clone(&self) -> Self {
+        Self {
+            texture: self.texture.clone(),
+            last_key: self.last_key,
+            source: self.source.clone(),
+            pending: None,
+        }
+    }
 }
 
 impl std::fmt::Debug for ViewportSpectrogramCache {
@@ -136,29 +153,36 @@ impl std::fmt::Debug for ViewportSpectrogramCache {
 impl ViewportSpectrogramCache {
     /// Invalidate and clear the cached viewport texture and key.
     pub fn clear(&mut self) {
-        self.texture = None;
-        self.last_key = None;
+        *self = Self::default();
     }
 
     /// Updates or retrieves the cached viewport spectrogram texture.
     ///
     /// If the visible viewport parameters or spectrogram configuration changed since the last
-    /// invocation, recomputes the STFT across the visible duration and uploads a fresh
-    /// texture to the egui context.
+    /// invocation, computes the STFT on a worker and uploads the current result.
+    /// The caller can paint the overview while the requested viewport is pending.
     #[allow(clippy::too_many_arguments)]
     pub fn get_or_update(
         &mut self,
         ctx: &egui::Context,
         texture_id: impl Into<String>,
-        samples: &[f32],
+        samples: &Arc<[f32]>,
         sample_rate: u32,
         v_start: f32,
         v_dur: f32,
         track_width_px: f32,
         config: HfSpectrogramConfig,
     ) -> Option<&egui::TextureHandle> {
+        if !self
+            .source
+            .as_ref()
+            .is_some_and(|(source, rate)| *rate == sample_rate && Arc::ptr_eq(source, samples))
+        {
+            self.clear();
+            self.source = Some((Arc::clone(samples), sample_rate));
+        }
         if samples.is_empty() {
-            return self.texture.as_ref();
+            return None;
         }
 
         let target_w = (track_width_px as usize).clamp(200, 2048);
@@ -177,22 +201,45 @@ impl ViewportSpectrogramCache {
             contrast_x100,
         );
 
-        if self.last_key != Some(current_key) || self.texture.is_none() {
-            let (tex_w, tex_h, rgba) = render_hf_viewport_spectrogram(
-                samples,
-                sample_rate,
-                v_start,
-                v_dur,
-                target_w,
-                config,
-            );
-            let color_img = egui::ColorImage::from_rgba_unmultiplied([tex_w, tex_h], &rgba);
-            self.texture =
-                Some(ctx.load_texture(texture_id, color_img, egui::TextureOptions::LINEAR));
-            self.last_key = Some(current_key);
+        // Keep at most one render in flight per viewport. After a pan or zoom,
+        // accept only a result for the currently visible range and settings.
+        if let Some((key, task)) = &self.pending
+            && let Some(result) = task.poll()
+        {
+            if *key == current_key
+                && let Ok(image) = result
+            {
+                self.texture =
+                    Some(ctx.load_texture(texture_id, image, egui::TextureOptions::LINEAR));
+                self.last_key = Some(current_key);
+            }
+            self.pending = None;
         }
 
-        self.texture.as_ref()
+        if self.last_key == Some(current_key) {
+            return self.texture.as_ref();
+        }
+        if self.pending.is_none() {
+            let samples = Arc::clone(samples);
+            let task = Task::start(
+                BackgroundJobs::global(),
+                Duration::from_secs(30),
+                move |_| {
+                    let (width, height, rgba) = render_hf_viewport_spectrogram(
+                        &samples,
+                        sample_rate,
+                        v_start,
+                        v_dur,
+                        target_w,
+                        config,
+                    );
+                    egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba)
+                },
+            );
+            self.pending = Some((current_key, task));
+        }
+        ctx.request_repaint_after(Duration::from_millis(40));
+        None
     }
 }
 
@@ -295,7 +342,7 @@ pub fn render_and_paint_spectrogram(
     v_dur: f32,
     total_dur: f32,
     sample_rate: u32,
-    samples: &[f32],
+    samples: &Arc<[f32]>,
     overview_texture: Option<&egui::TextureHandle>,
     config: HfSpectrogramConfig,
     bg_color: Color32,
@@ -382,10 +429,43 @@ mod tests {
     }
 
     #[test]
+    fn viewport_worker_delivers_only_the_current_range_and_source() {
+        let ctx = egui::Context::default();
+        let mut cache = ViewportSpectrogramCache::default();
+        let samples: Arc<[f32]> = vec![0.0; 9600].into();
+        let replacement: Arc<[f32]> = vec![0.1; 9600].into();
+        let config = HfSpectrogramConfig {
+            fft_size: 256,
+            gain_db: 0.0,
+            range_db: 80.0,
+            contrast: 1.0,
+        };
+        let update = |cache: &mut ViewportSpectrogramCache, source, start| {
+            cache
+                .get_or_update(&ctx, "viewport", source, 48_000, start, 0.1, 200.0, config)
+                .map(egui::TextureHandle::id)
+        };
+        assert!(update(&mut cache, &samples, 0.0).is_none());
+        assert!(update(&mut cache, &samples, 0.1).is_none());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while update(&mut cache, &samples, 0.1).is_none() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(cache.last_key.unwrap().0, 100);
+        assert!(update(&mut cache, &replacement, 0.1).is_none());
+        assert!(cache.texture.is_none());
+        let cancel = cache.pending.as_ref().unwrap().1.token.clone();
+        cache.clear();
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    #[test]
     fn test_viewport_cache_clear() {
         let mut cache = ViewportSpectrogramCache {
             texture: None,
             last_key: Some((0, 100, 500, 1024, 0, 800, 100)),
+            ..Default::default()
         };
         cache.clear();
         assert!(cache.texture.is_none());

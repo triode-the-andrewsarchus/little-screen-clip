@@ -512,7 +512,7 @@ impl ProjectPreviews {
             ));
         }
         if self.images.is_none() {
-            ctx.request_repaint_after(super::raster_task::REPAINT_INTERVAL);
+            ctx.request_repaint_after(crate::file_manager::read_job::RASTER_REPAINT);
         }
     }
 }

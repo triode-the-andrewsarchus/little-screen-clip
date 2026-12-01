@@ -208,6 +208,35 @@ fn raster(bytes: &[u8]) -> Result<(String, u32, u32), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::{self, File};
+
+    fn with_render_fixture<T>(
+        root: &Path,
+        name: &str,
+        run: impl FnOnce(&mut File, &Path) -> T,
+    ) -> T {
+        let source = root.join(name);
+        if name != "load/relativePaths.xopp" {
+            return run(&mut File::open(&source).unwrap(), &source);
+        }
+
+        // Preserve the reference pixels and Unicode filename with a confined copy of
+        // the upstream notebook, whose original reference traverses out of its folder.
+        let sandbox = tempfile::tempdir().unwrap();
+        fs::create_dir(sandbox.path().join("cjk")).unwrap();
+        fs::copy(
+            root.join("cjk/测试.pdf"),
+            sandbox.path().join("cjk/测试.pdf"),
+        )
+        .unwrap();
+        let mut xml = String::new();
+        flate2::read::GzDecoder::new(File::open(source).unwrap())
+            .read_to_string(&mut xml)
+            .unwrap();
+        let confined = sandbox.path().join("relativePaths.xopp");
+        fs::write(&confined, xml.replace("./././../cjk/", "./cjk/")).unwrap();
+        run(&mut File::open(&confined).unwrap(), &confined)
+    }
 
     #[test]
     fn retained_crops_match_authored_order_with_images_highlights_and_ink() {
@@ -222,15 +251,9 @@ mod tests {
             ("load/pages.xopp", 11),
             ("load/relativePaths.xopp", 1),
         ] {
-            let source = root.join(name);
-            let svg = with_page_svg(
-                &mut std::fs::File::open(&source).unwrap(),
-                &source,
-                page,
-                512,
-                &cancel,
-                Ok,
-            )
+            let svg = with_render_fixture(&root, name, |input, source| {
+                with_page_svg(input, source, page, 512, &cancel, Ok)
+            })
             .unwrap();
             let scene = RetainedPage::new(&svg, &cancel).unwrap();
             vector::verify_crops(&scene, &svg, &cancel, name);
@@ -249,14 +272,9 @@ mod tests {
         for case in cases.as_array().unwrap() {
             let name = case["source"].as_str().unwrap();
             let page = case["page"].as_u64().unwrap() as usize;
-            let path = root.join(name);
-            let result = render(
-                &mut std::fs::File::open(&path).unwrap(),
-                &path,
-                page,
-                800,
-                &AtomicBool::new(false),
-            );
+            let result = with_render_fixture(&root, name, |input, source| {
+                render(input, source, page, 800, &AtomicBool::new(false))
+            });
             let (png, width, height) = match result {
                 Ok(image) => image,
                 Err(error) => {

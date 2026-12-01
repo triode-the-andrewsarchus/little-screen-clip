@@ -33,7 +33,7 @@ impl Placement {
     }
 }
 
-static RESOLVED_X11_PLACEMENT: OnceLock<Placement> = OnceLock::new();
+static RESOLVED_PLACEMENT: OnceLock<Placement> = OnceLock::new();
 
 #[derive(Deserialize)]
 struct Output {
@@ -247,7 +247,7 @@ fn focus_existing() {
 
 pub(crate) fn center_when_mapped() {
     if detect_session_kind() != SessionKind::X11 && has_env("NIRI_SOCKET") {
-        let expected_size = discover_size().unwrap_or(FALLBACK_SIZE);
+        let expected_size = discover_placement().size;
         std::thread::spawn(move || {
             if let Some(id) = wait_for_window(Some(std::process::id()), Some(expected_size)) {
                 niri_action("CenterWindow", id);
@@ -282,26 +282,25 @@ fn discover_size() -> Result<Vec2, String> {
 }
 
 fn discover_placement() -> Placement {
-    if detect_session_kind() != SessionKind::X11 && has_env("NIRI_SOCKET") {
-        let size = discover_size().unwrap_or_else(|err| {
-            tracing::warn!(%err, "Using fallback workbench popup size");
-            FALLBACK_SIZE
-        });
-        return Placement {
-            size,
-            logical_position: None,
-            physical_position: None,
-        };
-    }
-    if detect_session_kind() == SessionKind::X11 {
-        return *RESOLVED_X11_PLACEMENT.get_or_init(|| {
-            x11::discover_placement().unwrap_or_else(|err| {
-                tracing::warn!(%err, "Using fallback X11 workbench popup placement");
-                Placement::fallback()
-            })
-        });
-    }
-    Placement::fallback()
+    // The mapping worker and the viewport must agree even if focus moves to
+    // another output or the first query falls back to the default size.
+    *RESOLVED_PLACEMENT.get_or_init(|| match detect_session_kind() {
+        SessionKind::X11 => x11::discover_placement().unwrap_or_else(|err| {
+            tracing::warn!(%err, "Using fallback X11 workbench popup placement");
+            Placement::fallback()
+        }),
+        _ if has_env("NIRI_SOCKET") => {
+            let size = discover_size().unwrap_or_else(|err| {
+                tracing::warn!(%err, "Using fallback workbench popup size");
+                FALLBACK_SIZE
+            });
+            Placement {
+                size,
+                ..Placement::fallback()
+            }
+        }
+        _ => Placement::fallback(),
+    })
 }
 
 fn fixed_viewport(viewport: ViewportBuilder, size: Vec2) -> ViewportBuilder {
@@ -333,6 +332,71 @@ pub(crate) fn window_builder(viewport: ViewportBuilder) -> ViewportBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn niri_viewport_reuses_the_first_placement_after_output_ipc_ends() {
+        use std::io::{BufRead, BufReader};
+        use std::os::unix::net::UnixListener;
+        const CHILD: &str = "LITTLE_CLIP_TEST_NIRI_PLACEMENT";
+        if std::env::var_os(CHILD).is_some() {
+            let expected = Vec2::new(1177.0, 662.0);
+            assert_eq!(discover_placement().size, expected);
+            let viewport = window_builder(ViewportBuilder::default());
+            assert_eq!(viewport.inner_size, Some(expected));
+            assert_eq!(viewport.min_inner_size, Some(expected));
+            assert_eq!(viewport.max_inner_size, Some(expected));
+            return;
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("niri.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let worker = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "Niri output query never arrived");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("Niri fixture accept failed: {error}"),
+                }
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut request = String::new();
+            BufReader::new(&mut stream).read_line(&mut request).unwrap();
+            assert_eq!(request.trim(), r#""FocusedOutput""#);
+            drop(listener);
+            writeln!(
+                stream,
+                "{}",
+                serde_json::json!({
+                    "Ok": { "FocusedOutput": { "logical": { "width": 1280, "height": 720 } } }
+                })
+            )
+            .unwrap();
+        });
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "popup::tests::niri_viewport_reuses_the_first_placement_after_output_ipc_ends",
+            ])
+            .env(CHILD, "1")
+            .env("WAYLAND_DISPLAY", "test-wayland")
+            .env("NIRI_SOCKET", socket)
+            .output()
+            .unwrap();
+        worker.join().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+    }
 
     #[test]
     fn native_ipc_frames_requests_and_decodes_split_replies() {

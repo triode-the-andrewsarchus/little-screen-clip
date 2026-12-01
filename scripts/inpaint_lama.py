@@ -12,115 +12,165 @@ import sys
 import tempfile
 import time
 
-# Auto-reexec inside little-screen-clip venv if onnxruntime is not in current environment
-try:
-    import onnxruntime  # noqa: F401
-    import numpy  # noqa: F401
-    import PIL  # noqa: F401
-except ImportError:
-    user_venv = os.path.expanduser("~/.local/share/little-screen-clip/nobg-venv/bin/python")
-    if os.path.exists(user_venv) and sys.executable != user_venv:
-        os.execv(user_venv, [user_venv] + sys.argv)
-    else:
-        sys.stderr.write(
-            "ERROR: Required packages (onnxruntime, numpy, pillow) not found.\n"
-            "Install them via:\n"
-            "  uv pip install --python ~/.local/share/little-screen-clip/nobg-venv/bin/python onnxruntime numpy pillow\n"
-        )
-        sys.exit(1)
-
 import argparse
+import fcntl
+import hashlib
+import json
+from pathlib import Path
+import urllib.parse
 import urllib.request
-import numpy as np
-from PIL import Image
-import onnxruntime as ort
 
-MODEL_CACHE_DIR = os.path.expanduser("~/.cache/little-screen-clip/models")
-DEFAULT_MODEL_NAME = "big-lama.onnx"
-DEFAULT_MODEL_URL = "https://huggingface.co/smile-forge/big-lama-onnx/resolve/main/inpainter/inpainter.onnx"
-FALLBACK_MODEL_NAME = "carve-lama-fp32.onnx"
-FALLBACK_MODEL_URL = "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
+MODEL_CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "little-screen-clip/models"
+MODEL_PINS = json.loads(Path(__file__).with_name("lama_models.json").read_text())
+MAX_OVERRIDE_BYTES = 512 * 1024 * 1024
 
 
-def ensure_model_path(model_arg: str | None, model_url: str | None = None) -> str:
-    if model_arg and os.path.exists(model_arg):
-        return model_arg
+def require_https(url):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        raise ValueError("LaMa model downloads require HTTPS")
+    return url
 
-    os.makedirs(MODEL_CACHE_DIR, exist_ok=True)
-    for model_name in (DEFAULT_MODEL_NAME, FALLBACK_MODEL_NAME):
-        model_path = os.path.join(MODEL_CACHE_DIR, model_name)
-        if os.path.exists(model_path) and os.path.getsize(model_path) > 1_000_000:
-            return model_path
+
+class HttpsRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, code, msg, headers, require_https(newurl))
+
+
+def model_spec(url):
+    for pin in MODEL_PINS:
+        if url == pin["url"] or url in pin["aliases"]:
+            return pin
+    require_https(url)
+    key = hashlib.sha256(url.encode()).hexdigest()
+    return {
+        "name": f"lama-override-{key}.onnx",
+        "url": url,
+        "bytes": None,
+        "sha256": None,
+        "byte_scale": False,
+    }
+
+
+def cached_model_valid(path, model):
+    try:
+        with path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            if model["bytes"] is None:
+                return 1_000_000 < size <= MAX_OVERRIDE_BYTES
+            if size != model["bytes"]:
+                return False
+            checksum = hashlib.sha256()
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                checksum.update(block)
+            return checksum.hexdigest() == model["sha256"]
+    except FileNotFoundError:
+        return False
+
+
+def fetch_model(model, target, deadline):
+    opener = urllib.request.build_opener(HttpsRedirect())
+    request = urllib.request.Request(require_https(model["url"]), headers={"User-Agent": "little-screen-clip/1.0"})
+    size = 0
+    checksum = hashlib.sha256()
+    temporary = None
+    maximum = model["bytes"] or MAX_OVERRIDE_BYTES
+    last_report = time.monotonic()
+    try:
+        with opener.open(request, timeout=30) as response, tempfile.NamedTemporaryFile(
+            dir=target.parent, prefix=f"{target.name}.", suffix=".tmp", delete=False
+        ) as output:
+            temporary = Path(output.name)
+            declared = response.headers.get("Content-Length")
+            declared = int(declared) if declared is not None else None
+            if declared is not None and not 0 < declared <= maximum:
+                raise ValueError("Unexpected LaMa download size")
+            while True:
+                block = response.read1(64 * 1024)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("LaMa download exceeded ten minutes")
+                if not block:
+                    break
+                size += len(block)
+                if size > maximum:
+                    raise ValueError("LaMa download exceeded its size limit")
+                output.write(block)
+                checksum.update(block)
+                if declared and time.monotonic() - last_report >= 1:
+                    print(f"Downloading LaMa: {size / declared:.0%}", file=sys.stderr, flush=True)
+                    last_report = time.monotonic()
+            if declared is not None and size != declared:
+                raise ValueError("Incomplete LaMa download")
+            if model["bytes"] is not None:
+                if size != model["bytes"] or checksum.hexdigest() != model["sha256"]:
+                    raise ValueError("LaMa download failed size or SHA-256 verification")
+            elif size <= 1_000_000:
+                raise ValueError("LaMa override model is too small")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def prepare_cached_model(target, model):
+    deadline = time.monotonic() + 600
+    with target.with_name(f"{target.name}.lock").open("a+b") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("LaMa cache lock timed out")
+                time.sleep(0.05)
+        if not cached_model_valid(target, model):
+            print(f"Downloading LaMa model to {target}...", file=sys.stderr, flush=True)
+            fetch_model(model, target, deadline)
+
+
+def ensure_model_path(model_arg: str | None, model_url: str | None = None):
+    if model_arg:
+        if not os.path.isfile(model_arg):
+            raise FileNotFoundError(model_arg)
+        local = Path(model_arg)
+        byte_scale = any(
+            pin["byte_scale"] and cached_model_valid(local, pin)
+            for pin in MODEL_PINS
+        )
+        return model_arg, byte_scale
 
     env_url = os.environ.get("LAMA_MODEL_URL") or os.environ.get("BIG_LAMA_MODEL_URL")
-    target_urls = []
-    if model_url and model_url.strip():
-        target_urls.append(model_url.strip())
-    if env_url and env_url.strip() and env_url.strip() not in target_urls:
-        target_urls.append(env_url.strip())
-    for default_url in [DEFAULT_MODEL_URL, FALLBACK_MODEL_URL]:
-        if default_url not in target_urls:
-            target_urls.append(default_url)
-
-    for url in target_urls:
-        model_name = FALLBACK_MODEL_NAME if url == FALLBACK_MODEL_URL else DEFAULT_MODEL_NAME
-        model_path = os.path.join(MODEL_CACHE_DIR, model_name)
-        sys.stderr.write(f"Downloading LaMa model to {model_path}...\n")
-        sys.stderr.flush()
-        temporary_path = None
-        deadline = time.monotonic() + 600
+    candidates = [model_spec(url.strip()) for url in (model_url, env_url) if url and url.strip()]
+    candidates.extend(MODEL_PINS)
+    MODEL_CACHE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    attempted = set()
+    for model in candidates:
+        name = model["name"]
+        if name in attempted:
+            continue
+        attempted.add(name)
+        target = MODEL_CACHE_DIR / name
         try:
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": "little-screen-clip/1.0"},
-            )
-            with (
-                urllib.request.urlopen(req, timeout=30) as resp,
-                tempfile.NamedTemporaryFile(
-                    dir=MODEL_CACHE_DIR, prefix=model_name + ".", suffix=".tmp", delete=False
-                ) as out_file,
-            ):
-                temporary_path = out_file.name
-                total_bytes = int(resp.headers.get("Content-Length", 0))
-                downloaded = 0
-                last_report = time.monotonic()
-                while True:
-                    chunk = resp.read1(65536)
-                    now = time.monotonic()
-                    if now >= deadline:
-                        raise TimeoutError("LaMa model download exceeded ten minutes")
-                    if not chunk:
-                        break
-                    out_file.write(chunk)
-                    downloaded += len(chunk)
-                    if total_bytes > 0 and now - last_report > 1.0:
-                        pct = (downloaded / total_bytes) * 100.0
-                        sys.stderr.write(f"Downloading: {pct:.1f}% ({downloaded // (1024*1024)}MB / {total_bytes // (1024*1024)}MB)\n")
-                        sys.stderr.flush()
-                        last_report = now
+            prepare_cached_model(target, model)
+            return str(target), model["byte_scale"]
+        except (OSError, ValueError) as error:
+            print(f"Warning: Could not prepare {name}: {error}", file=sys.stderr, flush=True)
+    raise RuntimeError("Failed to prepare a LaMa model from all available sources")
 
-                if total_bytes and downloaded != total_bytes:
-                    raise OSError(f"Incomplete LaMa download: {downloaded} of {total_bytes} bytes")
 
-            os.replace(temporary_path, model_path)
-            temporary_path = None
-            sys.stderr.write("Model download complete.\n")
-            sys.stderr.flush()
-            return model_path
-        except Exception as err:
-            sys.stderr.write(f"Warning: Failed downloading from {url}: {err}\n")
-            sys.stderr.flush()
-        finally:
-            if temporary_path is not None:
-                try:
-                    os.unlink(temporary_path)
-                except OSError:
-                    pass
-
-    if os.path.exists(model_path) and os.path.getsize(model_path) > 1_000_000:
-        return model_path
-
-    raise RuntimeError("Failed to download LaMa inpainting model from all available sources.")
+def load_inference_dependencies():
+    try:
+        import numpy as np
+        from PIL import Image
+        import onnxruntime as ort
+    except ImportError:
+        interpreter = os.path.expanduser("~/.local/share/little-screen-clip/nobg-venv/bin/python")
+        if os.path.exists(interpreter) and sys.executable != interpreter:
+            os.execv(interpreter, [interpreter] + sys.argv)
+        raise RuntimeError("LaMa requires onnxruntime, numpy and pillow") from None
+    return np, Image, ort
 
 
 def inpaint(
@@ -129,9 +179,13 @@ def inpaint(
     output_path: str,
     model_path: str | None = None,
     model_url: str | None = None,
+    output_scale: str | None = None,
 ):
     t0 = time.time()
-    model_file = ensure_model_path(model_path, model_url)
+    np, Image, ort = load_inference_dependencies()
+    model_file, byte_scale = ensure_model_path(model_path, model_url)
+    if output_scale is not None:
+        byte_scale = output_scale == "byte"
 
     # Available execution providers
     available_providers = ort.get_available_providers()
@@ -214,9 +268,6 @@ def inpaint(
     if out_tensor.shape != img_tensor.shape:
         raise ValueError(f"Unexpected LaMa output dimensions: {out_tensor.shape}")
     out_rgb = out_tensor[0, :, :infer_h, :infer_w].transpose((1, 2, 0))
-    # The bundled fallback emits byte-scale RGB, including on very dark
-    # images. Use the observed range for older cached and custom models.
-    byte_scale = os.path.basename(model_file) == FALLBACK_MODEL_NAME or np.any(out_rgb > 2.0)
     out_rgb = np.clip(out_rgb if byte_scale else out_rgb * 255.0, 0, 255).astype(np.uint8)
     if infer_size != (orig_w, orig_h):
         out_rgb = np.asarray(Image.fromarray(out_rgb).resize((orig_w, orig_h), Image.Resampling.BICUBIC))
@@ -251,6 +302,8 @@ def main():
         "--model-url", default=None, help="Custom download URL for the LaMa ONNX model"
     )
 
+    parser.add_argument("--model-output-scale", choices=("unit", "byte"), help="Output range of a custom model")
+
     args = parser.parse_args()
 
     image_path = args.image or args.pos_image
@@ -270,7 +323,7 @@ def main():
         sys.exit(1)
 
     try:
-        inpaint(image_path, mask_path, output_path, args.model, args.model_url)
+        inpaint(image_path, mask_path, output_path, args.model, args.model_url, args.model_output_scale)
     except Exception as err:
         sys.stderr.write(f"ERROR: Inpainting failed: {err}\n")
         sys.exit(1)

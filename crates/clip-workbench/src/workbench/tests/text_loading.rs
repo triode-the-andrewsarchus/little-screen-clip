@@ -262,11 +262,7 @@ fn dropping_workbench_cancels_queued_image_load() {
         Err::<ImageLoadResult, String>("obsolete image load".into())
     });
     let mut app = test_workbench_app(None, VecDeque::new());
-    app.image_load_job = Some(ImageLoadJob {
-        key: None,
-        ticket,
-        receiver,
-    });
+    app.image_load_job = Some(ImageLoadJob { ticket, receiver });
 
     drop(app);
     release_blocker_and_wait_for_queue_to_drain(&jobs, release);
@@ -409,4 +405,77 @@ fn replacing_clipboard_source_waits_for_accepted_copy_completion() {
     }
     app.replace_viewer(None);
     assert!(app.viewer.is_none());
+}
+
+#[test]
+fn palette_discovers_text_and_midi_files_for_the_current_selection() {
+    let scratch = tempfile::tempdir().unwrap();
+    let markdown = scratch.path().join("notes.md");
+    let midi = scratch.path().join("score.MID");
+    std::fs::write(&markdown, "# Notes").unwrap();
+    std::fs::write(&midi, b"MThd\0").unwrap();
+
+    let mut app = test_workbench_app(None, VecDeque::new());
+    let slot = SlotId::LeftHand;
+    let set_path = |app: &mut WorkbenchApp, path: &std::path::Path| {
+        *Arc::make_mut(&mut app.state).get_mut(slot).unwrap() =
+            Some(ClipItem::from_text(path.to_str().unwrap().to_owned()));
+    };
+    set_path(&mut app, &markdown);
+    assert_eq!(
+        app.check_inspector_text_preview(),
+        Some((slot, None, false))
+    );
+    ready_palette_actions(&mut app);
+    assert_eq!(
+        app.check_inspector_text_preview(),
+        Some((slot, Some(markdown), true))
+    );
+
+    set_path(&mut app, &midi);
+    assert!(app.palette_item(app.state.get(slot).unwrap()).is_none());
+    ready_palette_actions(&mut app);
+    let discovered = app.palette_item(app.state.get(slot).unwrap()).unwrap();
+    assert_eq!(discovered.midi.as_deref(), Some(midi.as_path()));
+    assert!(discovered.text_file.is_none());
+
+    let missing = scratch.path().join("missing.mid");
+    set_path(&mut app, &missing);
+    ready_palette_actions(&mut app);
+    let discovered = app.palette_item(app.state.get(slot).unwrap()).unwrap();
+    assert!(discovered.midi.is_none());
+}
+
+#[test]
+fn clipboard_path_preview_preserves_extensionless_files_and_literal_text() {
+    let scratch = tempfile::tempdir().unwrap();
+    let file = scratch.path().join("README");
+    std::fs::write(&file, "On disk").unwrap();
+    let mut app = test_workbench_app(Some(gallery_viewer()), VecDeque::new());
+    app.open_slot_text_preview(file.to_str().unwrap().to_owned(), "clipboard");
+    assert!(app.text_load_job.is_some());
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::ComponentGallery(_))
+    ));
+    wait_for_text_load(&mut app);
+    let Some(ViewerSession::Text(preview)) = &app.viewer else {
+        panic!("missing file preview");
+    };
+    assert_eq!(preview.path.as_deref(), Some(file.as_path()));
+    assert_eq!(preview.content.as_str(), "On disk");
+
+    let missing = scratch
+        .path()
+        .join("missing.txt")
+        .to_str()
+        .unwrap()
+        .to_owned();
+    app.open_slot_preview_modal(&ClipItem::from_text(missing.clone()));
+    wait_for_text_load(&mut app);
+    let Some(ViewerSession::Text(preview)) = &app.viewer else {
+        panic!("missing literal text preview");
+    };
+    assert!(preview.path.is_none());
+    assert_eq!(preview.content.as_str(), missing);
 }

@@ -33,7 +33,7 @@ use std::sync::{Arc, LazyLock, OnceLock, mpsc::Receiver};
 use std::time::{Duration, Instant};
 use syntect::easy::HighlightLines;
 use syntect::highlighting::ThemeSet;
-use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::parsing::SyntaxReference;
 
 /// Maps syntax highlighting hues into the fixed application palette harmonies.
 pub fn map_syntect_color_to_theme(
@@ -47,8 +47,7 @@ pub fn map_syntect_color_to_theme(
     readable(hex_to_c32(hex))
 }
 
-pub static SYNTAX_SET: LazyLock<SyntaxSet> =
-    LazyLock::new(|| little_clip_render::syntax::build_syntax_set(true));
+pub use little_clip_core::syntax::SYNTAX_WITH_NEWLINES as SYNTAX_SET;
 pub static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
 const MINIMAP_COLUMNS: usize = 96;
@@ -704,15 +703,7 @@ impl TextPreviewState {
 
 /// Helper to find syntax definition for language string.
 pub fn find_syntax(lang: &str) -> &'static SyntaxReference {
-    let ps = &*SYNTAX_SET;
-    ps.find_syntax_by_token(lang)
-        .or_else(|| ps.find_syntax_by_extension(lang))
-        .or_else(|| {
-            let fallback = little_clip_core::syntax::syntect_fallback(lang);
-            ps.find_syntax_by_token(fallback)
-                .or_else(|| ps.find_syntax_by_extension(fallback))
-        })
-        .unwrap_or_else(|| ps.find_syntax_plain_text())
+    little_clip_core::syntax::highlight_syntax(lang, true)
 }
 #[cfg(test)]
 mod tests;

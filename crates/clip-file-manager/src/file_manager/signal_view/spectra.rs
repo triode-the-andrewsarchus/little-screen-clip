@@ -1,5 +1,5 @@
 use super::{inputs::Samples, take_query_result, timeline};
-use crate::file_manager::{preview_job::Task, scope_view::reads::RawChannel};
+use crate::file_manager::{preview_job::Task, read_job::KeyedJob, scope_view::reads::RawChannel};
 use egui::Context;
 use little_clip_core::BackgroundJobs;
 use little_clip_core::engineering::{
@@ -221,7 +221,7 @@ pub(in crate::file_manager) struct Spectra {
     pub kind: LaneKind,
     pub region: Region,
     pub only: bool,
-    task: Option<(Query, Task<Result<Option<SpectralSurvey>, String>>)>,
+    task: KeyedJob<Query, Option<SpectralSurvey>>,
     result: Option<(Query, Result<Option<SpectralSurvey>, String>)>,
     requested: Option<Query>,
     request_after: f64,

@@ -72,6 +72,62 @@ fn ambiguous_xml_and_elixir_names_keep_their_normal_handling_without_sampler_con
     }
 }
 #[test]
+fn external_audition_and_sfz_includes_cannot_leave_the_instrument_directory() {
+    let folder = tempfile::tempdir().unwrap();
+    let bank = folder.path().join("bank");
+    std::fs::create_dir(&bank).unwrap();
+    let outside = folder.path().join("external.wav");
+    std::fs::copy(fixture("soft.wav"), &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, bank.join("alias.wav")).unwrap();
+    let token = AtomicBool::new(false);
+    let document = read(&fixture("harbor.sfz"), &token).unwrap().document;
+    let mut region = document.instruments[0].regions[0].clone();
+    for path in [
+        outside.to_str().unwrap(),
+        "../external.wav",
+        "alias.wav",
+        "file:external.wav",
+    ] {
+        region.sample = path.into();
+        assert!(audition::prepare(&document, &region, &bank, None, &token).is_err());
+    }
+    std::fs::copy(&outside, bank.join("local.wav")).unwrap();
+    region.sample = "folder/../local.wav".into();
+    assert!(audition::prepare(&document, &region, &bank, None, &token).is_ok());
+
+    let outside_include = folder.path().join("external.inc");
+    std::fs::write(&outside_include, "<region> sample=local.wav").unwrap();
+    std::os::unix::fs::symlink(&outside_include, bank.join("alias.inc")).unwrap();
+    let preset = bank.join("preset.sfz");
+    for include in ["../external.inc", "alias.inc"] {
+        std::fs::write(&preset, format!("#include \"{include}\"")).unwrap();
+        assert!(sfz_source::read(&preset, &token).is_err());
+    }
+}
+
+#[test]
+fn deferred_sample_audition_rechecks_the_original_preview_observation() {
+    let path = fixture("harbor.sfz");
+    let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
+    viewer.set_check(crate::file_source::ReadCheck::new(|_| {
+        Err("source context expired".into())
+    }));
+    viewer.trigger(surface::Strike {
+        key: 60,
+        velocity: 63,
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let result = loop {
+        if let Some(result) = viewer.task.as_ref().unwrap().poll() {
+            break result.unwrap();
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(result.err().as_deref(), Some("source context expired"));
+}
+
+#[test]
 fn selected_external_and_embedded_samples_decode_to_bounded_raw_audio() {
     use rodio::Source;
     for name in [

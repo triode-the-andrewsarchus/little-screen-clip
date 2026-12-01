@@ -960,9 +960,8 @@ impl Decoder {
                     events,
                     self.settings.mode,
                     &mut show_samples,
-                    pins,
+                    pins.zip(self.request.as_ref()),
                     selection.unwrap_or(span),
-                    self.request.as_ref(),
                     selected,
                 );
                 coverage(ui, output, span);
@@ -1011,9 +1010,8 @@ fn decoded_controls(
     events: &[Event],
     mode: Mode,
     show_samples: &mut bool,
-    pins: Option<&mut Pins>,
+    pins: Option<(&mut Pins, &Key)>,
     selection: &Range<f64>,
-    request: Option<&Key>,
     selected: Option<usize>,
 ) -> Option<Event> {
     if events.is_empty() {
@@ -1042,7 +1040,7 @@ fn decoded_controls(
                 ui.ctx().copy_text(plot.tsv(events));
             }
             clip_ui::buttons::toggle(ui, show_samples, plot.label());
-            if let Some((pins, key)) = pins.zip(request) {
+            if let Some((pins, key)) = pins {
                 let recipe = PinRecipe {
                     inputs: key.inputs,
                     decoded_span: key.span.clone(),

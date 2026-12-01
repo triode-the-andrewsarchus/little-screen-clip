@@ -206,7 +206,11 @@ fn collect_panels(
         let Some(image) = read(plugin, model) else {
             continue;
         };
-        let aspect = f64::from(image.width()) / f64::from(image.height());
+        let (width, height) = (image.width(), image.height());
+        if width == 0 || height == 0 {
+            continue;
+        }
+        let aspect = f64::from(width) / f64::from(height);
         let image = resize_panel(image, viewer, pixel_budget);
         let panel = if viewer {
             PanelImage::Viewer(image.into_rgba8())
@@ -1070,7 +1074,10 @@ fn decode_panel(bytes: &[u8], format: Option<image::ImageFormat>) -> Option<imag
     limits.max_image_height = Some(4096);
     limits.max_alloc = Some(32 * 1024 * 1024);
     reader.limits(limits);
-    reader.decode().ok()
+    reader
+        .decode()
+        .ok()
+        .filter(|image| image.width() != 0 && image.height() != 0)
 }
 
 fn resize_panel(
@@ -1104,4 +1111,30 @@ fn is_safe_slug(s: &str) -> bool {
         && !s.contains("..")
         && s.bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_collection_skips_empty_images_and_keeps_the_next_panel() {
+        let modules = ["no-width", "no-height", "no-pixels", "valid"]
+            .map(|model| ("Fixture".into(), model.into()));
+        for viewer in [false, true] {
+            let panels = collect_panels(&modules, viewer, &AtomicBool::new(false), |_, model| {
+                let (width, height) = match model {
+                    "no-width" => (0, 32),
+                    "no-height" => (16, 0),
+                    "no-pixels" => (0, 0),
+                    _ => (16, 32),
+                };
+                Some(image::DynamicImage::new_rgba8(width, height))
+            });
+            for model in ["no-width", "no-height", "no-pixels"] {
+                assert_eq!(panels.aspect("Fixture", model), None);
+            }
+            assert_eq!(panels.aspect("Fixture", "valid"), Some(0.5));
+        }
+    }
 }

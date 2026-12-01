@@ -99,6 +99,62 @@ fn browser_workers_reject_bad_arguments_before_opening_a_window() {
 }
 
 #[test]
+fn search_reader_limits_are_active_before_stdin_is_closed() {
+    use little_clip_core::process::CommandRequest;
+    use rustix::process::Resource;
+    use std::{
+        io::Write,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let executable = env!("CARGO_BIN_EXE_clip-file-manager");
+    let mut reader = CommandRequest::new(executable)
+        .resource_limit(Resource::Cpu, 10)
+        .arg("--internal-file-search-reader")
+        .build_command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let limits_path = format!("/proc/{}/limits", reader.id());
+    let start = Instant::now();
+    let limited = loop {
+        let limits = std::fs::read_to_string(&limits_path).unwrap_or_default();
+        let limit_is = |name: &str, expected| {
+            limits.lines().any(|line| {
+                line.strip_prefix(name)
+                    .is_some_and(|tail| tail.split_whitespace().take(2).eq([expected, expected]))
+            })
+        };
+        if limit_is("Max address space", "2147483648") && limit_is("Max core file size", "0") {
+            break true;
+        }
+        if start.elapsed() > Duration::from_secs(5) {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let request = serde_json::to_vec(&serde_json::json!({"Probe": directory.path()})).unwrap();
+    let sent = reader.stdin.take().unwrap().write_all(&request);
+    let result = reader.wait_with_output().unwrap();
+    assert!(
+        limited,
+        "reader began waiting for stdin without setting process limits"
+    );
+    sent.unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let reply: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(reply["Ok"]["Root"].is_object(), "{reply}");
+}
+
+#[test]
 fn extracted_store_restores_through_the_application_reader_with_inherited_handles() {
     use clip_search::store::TestFixture;
     use little_clip_core::{config::FileSearchLimits, process::CommandRequest};

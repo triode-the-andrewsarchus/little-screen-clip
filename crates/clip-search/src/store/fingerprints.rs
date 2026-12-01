@@ -72,29 +72,45 @@ impl Store {
         let Some((file, coverage)) = cached else {
             return Ok(None);
         };
-        let segments = read_segments(&self.connection, file, pipeline)?;
+        let segments =
+            read_segments(&self.connection, file, pipeline).map_err(|error| match error {
+                SegmentReadError::Invalid(message) => message,
+                SegmentReadError::Storage(error) => {
+                    record_storage_fault(&self.storage_fault, error)
+                }
+            })?;
         Ok(Some((segments, coverage)))
     }
 }
 
-pub fn read_segments(
+#[derive(Debug)]
+pub(super) enum SegmentReadError {
+    Invalid(String),
+    Storage(rusqlite::Error),
+}
+
+pub(super) fn read_segments(
     connection: &rusqlite::Connection,
     file: i64,
     pipeline: &str,
-) -> Result<Vec<Segment>, String> {
-    let mut statement = connection.prepare("SELECT modality,location,text,input_hash,vector FROM segments WHERE file_id=?1 AND pipeline=?2 ORDER BY id LIMIT 2049").map_err(|e| e.to_string())?;
+) -> Result<Vec<Segment>, SegmentReadError> {
+    let mut statement = connection.prepare("SELECT modality,location,text,input_hash,vector FROM segments WHERE file_id=?1 AND pipeline=?2 ORDER BY id LIMIT 2049").map_err(SegmentReadError::Storage)?;
     let mut rows = statement
         .query(params![file, pipeline])
-        .map_err(|e| e.to_string())?;
+        .map_err(SegmentReadError::Storage)?;
     let mut segments = Vec::new();
-    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+    while let Some(row) = rows.next().map_err(SegmentReadError::Storage)? {
         if segments.len() == 2048 {
-            return Err("Invalid full-source reuse segment count".into());
+            return Err(SegmentReadError::Invalid(
+                "Invalid full-source reuse segment count".into(),
+            ));
         }
-        segments.push(decode_segment(row)?);
+        segments.push(decode_segment(row).map_err(SegmentReadError::Invalid)?);
     }
     if segments.is_empty() {
-        return Err("Invalid full-source reuse segment count".into());
+        return Err(SegmentReadError::Invalid(
+            "Invalid full-source reuse segment count".into(),
+        ));
     }
     Ok(segments)
 }
@@ -249,7 +265,10 @@ mod tests {
             let error = read_segments(&fixture.store.connection, fixture.file, "model")
                 .err()
                 .unwrap();
-            assert!(error.contains("staging budget"), "{column}: {error}");
+            assert!(
+                matches!(&error, SegmentReadError::Invalid(message) if message.contains("staging budget")),
+                "{column}: {error:?}"
+            );
         }
         assert_eq!(
             std::fs::read_to_string(&fixture.entry.path).unwrap(),

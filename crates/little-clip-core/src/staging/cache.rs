@@ -1,36 +1,59 @@
 //! Budgeted eviction for committed, regenerable cache entries.
+use std::time::{Duration, Instant};
 use std::{ffi::OsStr, fs, io, os::unix::fs::MetadataExt, path::Path, sync::Mutex};
+
+const SWEEP_AFTER_BYTES: u64 = 32 * 1024 * 1024;
+const SWEEP_INTERVAL: Duration = Duration::from_secs(2);
 
 pub(crate) struct CacheBudget {
     bytes: u64,
     usage: Mutex<Usage>,
 }
 struct Usage {
-    written: Option<u64>,
-    over_budget: bool,
+    written: u64,
+    retry: bool,
+    last_attempt: Option<Instant>,
+    sweeping: bool,
 }
 impl CacheBudget {
     pub(crate) const fn new(bytes: u64) -> Self {
         Self {
             bytes,
             usage: Mutex::new(Usage {
-                written: None,
-                over_budget: false,
+                written: 0,
+                retry: false,
+                last_attempt: None,
+                sweeping: false,
             }),
         }
     }
     pub(crate) fn maintain(&self, directory: &Path, written: u64, eligible: fn(&OsStr) -> bool) {
-        const SWEEP_AFTER_BYTES: u64 = 32 * 1024 * 1024;
-        let mut usage = self.usage.lock().unwrap_or_else(|error| error.into_inner());
-        let written = usage
-            .written
-            .map_or(SWEEP_AFTER_BYTES, |bytes| bytes.saturating_add(written));
-        if usage.over_budget || written >= SWEEP_AFTER_BYTES {
-            usage.over_budget = sweep(directory, self.bytes, eligible).unwrap_or(false);
-            usage.written = Some(0);
-        } else {
-            usage.written = Some(written);
+        self.maintain_at(Instant::now(), written, || {
+            sweep(directory, self.bytes, eligible)
+        });
+    }
+
+    fn maintain_at(&self, now: Instant, written: u64, sweep: impl FnOnce() -> io::Result<bool>) {
+        {
+            let mut usage = self.usage.lock().unwrap_or_else(|error| error.into_inner());
+            usage.written = usage.written.saturating_add(written);
+            if usage.sweeping
+                || usage.last_attempt.is_some_and(|last| {
+                    now.saturating_duration_since(last) < SWEEP_INTERVAL
+                        || (!usage.retry && usage.written < SWEEP_AFTER_BYTES)
+                })
+            {
+                return;
+            }
+            usage.sweeping = true;
+            usage.last_attempt = Some(now);
+            // Writes during the scan belong to the following budget check.
+            usage.written = 0;
         }
+        let retry = sweep().unwrap_or(true);
+        let mut usage = self.usage.lock().unwrap_or_else(|error| error.into_inner());
+        usage.retry = retry;
+        usage.sweeping = false;
     }
 }
 
@@ -94,10 +117,29 @@ mod tests {
         let reader = fs::File::open(&path).unwrap();
         reader.try_lock_shared().unwrap();
         let budget = CacheBudget::new(0);
-        budget.maintain(root.path(), 0, |_| true);
+        let now = Instant::now();
+        let sweep_now = || sweep(root.path(), 0, |_| true);
+        budget.maintain_at(now, 0, sweep_now);
         assert!(path.exists());
         reader.unlock().unwrap();
-        budget.maintain(root.path(), 0, |_| true);
+        budget.maintain_at(now, 0, || panic!("retried before the sweep interval"));
+        budget.maintain_at(now + SWEEP_INTERVAL, 0, sweep_now);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn sweep_does_not_hold_the_usage_lock_or_lose_concurrent_writes() {
+        let budget = CacheBudget::new(0);
+        let now = Instant::now();
+        budget.maintain_at(now, 0, || {
+            budget.maintain_at(now, SWEEP_AFTER_BYTES, || panic!("overlapping sweep"));
+            Ok(false)
+        });
+        let mut ran = false;
+        budget.maintain_at(now + SWEEP_INTERVAL, 0, || {
+            ran = true;
+            Ok(false)
+        });
+        assert!(ran);
     }
 }

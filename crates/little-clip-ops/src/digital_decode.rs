@@ -119,15 +119,22 @@ pub fn downmix_to_mono(interleaved: &[f32], channels: u16) -> Vec<f32> {
 }
 
 /// Resamples a single-channel audio slice from `src_rate` to `dst_rate` using linear interpolation.
+/// Returns an empty buffer if either sample rate is zero or resampling cannot allocate the output.
 #[must_use]
 pub fn resample_linear(mono_samples: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
-    if mono_samples.is_empty() || src_rate == dst_rate {
+    if src_rate == 0 || dst_rate == 0 || mono_samples.is_empty() {
+        return Vec::new();
+    }
+    if src_rate == dst_rate {
         return mono_samples.to_vec();
     }
     let ratio = (src_rate as f64) / (dst_rate as f64);
     let src_len = mono_samples.len();
     let dst_len = ((src_len as f64) / ratio).round() as usize;
-    let mut resampled = Vec::with_capacity(dst_len);
+    let mut resampled = Vec::new();
+    if resampled.try_reserve_exact(dst_len).is_err() {
+        return resampled;
+    }
 
     for i in 0..dst_len {
         let src_pos = (i as f64) * ratio;
@@ -178,6 +185,9 @@ const DTMF_KEYS: [[char; 4]; 4] = [
 
 /// Computes the Goertzel filter power at a target frequency for a block of samples.
 fn goertzel_power(samples: &[f32], target_freq: f32, sample_rate: f32) -> f32 {
+    if samples.is_empty() || sample_rate == 0.0 {
+        return 0.0;
+    }
     let n = samples.len() as f32;
     let k = (0.5 + ((n * target_freq) / sample_rate)).floor();
     let omega = (2.0 * std::f32::consts::PI * k) / n;
@@ -202,7 +212,7 @@ fn goertzel_power(samples: &[f32], target_freq: f32, sample_rate: f32) -> f32 {
 /// * `sample_rate` - Sample rate in Hz (should be 8000).
 #[must_use]
 pub fn decode_dtmf(samples: &[f32], sample_rate: u32) -> Vec<DecodedSymbol> {
-    if samples.is_empty() {
+    if samples.is_empty() || sample_rate == 0 {
         return Vec::new();
     }
 
@@ -404,9 +414,10 @@ pub fn decode_dtmf(samples: &[f32], sample_rate: u32) -> Vec<DecodedSymbol> {
 // ----------------------------------------------------------------------------
 
 /// Detects the dominant audio tone frequency in the Morse telegraphy band (400..1200 Hz).
+/// Returns 700 Hz if the input is too short or has no sample rate.
 #[must_use]
 pub fn detect_cw_peak_frequency(samples: &[f32], sample_rate: u32) -> f32 {
-    if samples.len() < 256 {
+    if samples.len() < 256 || sample_rate == 0 {
         return 700.0;
     }
     let rate = sample_rate as f32;
@@ -626,13 +637,12 @@ pub fn decode_morse_cw(samples: &[f32], sample_rate: u32) -> Vec<DecodedSymbol> 
 /// Decodes Bell 202 AFSK / AX.25 / APRS frames using `yodel::tnc::TncReceiver`.
 #[must_use]
 pub fn decode_bell202_aprs(samples: &[f32], sample_rate: u32) -> Vec<DecodedSymbol> {
-    if samples.is_empty() {
-        return Vec::new();
-    }
-
     // Bell 202 in yodel operates cleanly at 48000 Hz or 44100 Hz
     let target_rate = 48000u32;
     let resampled = resample_linear(samples, sample_rate, target_rate);
+    if resampled.is_empty() {
+        return Vec::new();
+    }
     let i16_samples = f32_to_i16(&resampled);
 
     let sample_rate_val = match yodel::SampleRate::new(target_rate) {
@@ -759,6 +769,9 @@ pub fn decode_bell202_aprs(samples: &[f32], sample_rate: u32) -> Vec<DecodedSymb
 /// Decodes FT8 transmissions if the audio buffer contains at least 12.64 seconds of audio.
 #[must_use]
 pub fn decode_ft8(samples: &[f32], sample_rate: u32) -> Vec<DecodedSymbol> {
+    if sample_rate == 0 {
+        return Vec::new();
+    }
     let min_duration_sec = 12.64;
     let total_duration = samples.len() as f32 / sample_rate as f32;
     if total_duration < min_duration_sec {
@@ -767,6 +780,9 @@ pub fn decode_ft8(samples: &[f32], sample_rate: u32) -> Vec<DecodedSymbol> {
 
     // FT8 receive engine operates strictly on 12 kHz mono audio
     let resampled = resample_linear(samples, sample_rate, 12000);
+    if resampled.is_empty() {
+        return Vec::new();
+    }
     let i16_samples = f32_to_i16(&resampled);
 
     let config = match yodel::ft8::Ft8DecoderConfig::new(1500, 2000) {
@@ -802,6 +818,9 @@ pub fn decode_ft8(samples: &[f32], sample_rate: u32) -> Vec<DecodedSymbol> {
 /// Decodes WSPR transmissions if the audio buffer contains at least 110 seconds of audio.
 #[must_use]
 pub fn decode_wspr(samples: &[f32], sample_rate: u32) -> Vec<DecodedSymbol> {
+    if sample_rate == 0 {
+        return Vec::new();
+    }
     let min_duration_sec = 110.0;
     let total_duration = samples.len() as f32 / sample_rate as f32;
     if total_duration < min_duration_sec {
@@ -809,6 +828,9 @@ pub fn decode_wspr(samples: &[f32], sample_rate: u32) -> Vec<DecodedSymbol> {
     }
 
     let resampled = resample_linear(samples, sample_rate, 12000);
+    if resampled.is_empty() {
+        return Vec::new();
+    }
     let i16_samples = f32_to_i16(&resampled);
 
     let config = match yodel::wspr::WsprDecoderConfig::new(1500, 200) {
@@ -996,7 +1018,7 @@ fn scan_digital_decode_mono_streaming_enabled<F>(
 ) where
     F: FnMut(Vec<DecodedSymbol>),
 {
-    if mono.is_empty() {
+    if mono.is_empty() || sample_rate == 0 {
         return;
     }
 
@@ -1121,6 +1143,21 @@ mod tests {
         for &s in &resampled {
             assert!((s - 0.75).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn zero_sample_rates_produce_no_decoded_symbols() {
+        let samples = [0.75; 800];
+        assert!(resample_linear(&samples, 0, 8000).is_empty());
+        assert!(resample_linear(&samples, 8000, 0).is_empty());
+        assert!(resample_linear(&samples, 0, 0).is_empty());
+        assert_eq!(goertzel_power(&samples, 700.0, 0.0), 0.0);
+        assert_eq!(detect_cw_peak_frequency(&samples, 0), 700.0);
+        assert!(decode_dtmf(&samples, 0).is_empty());
+        assert!(decode_morse_cw(&samples, 0).is_empty());
+        assert!(decode_bell202_aprs(&samples, 0).is_empty());
+        assert!(decode_ft8(&samples, 0).is_empty());
+        assert!(decode_wspr(&samples, 0).is_empty());
     }
 
     #[test]

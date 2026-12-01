@@ -1,13 +1,10 @@
 //! Static FBX scene conversion. Texture files and animation are not loaded.
 use super::{Triangle, Vec3};
-use std::path::Path;
 
 const MAX_TRIANGLES: usize = 2_000_000;
 const IMPORT_MEMORY: usize = 256 * 1024 * 1024;
 
-pub(super) fn load(path: &Path) -> Result<Vec<Triangle>, String> {
-    let file = crate::kernel_interface::open_content(path, true)
-        .map_err(|error| format!("Failed to open FBX: {error}"))?;
+pub(super) fn load(stream: ufbx::Stream) -> Result<Vec<Triangle>, String> {
     let opts = ufbx::LoadOpts {
         file_format: ufbx::FileFormat::Fbx,
         ignore_animation: true,
@@ -27,7 +24,7 @@ pub(super) fn load(path: &Path) -> Result<Vec<Triangle>, String> {
         },
         ..Default::default()
     };
-    let scene = ufbx::load_stream(ufbx::Stream::File(file), opts)
+    let scene = ufbx::load_stream(stream, opts)
         .map_err(|error| format!("Failed to parse FBX: {error:?}"))?;
     let mut triangles = Vec::new();
     let mut indices = Vec::new();

@@ -1,6 +1,7 @@
 use super::{activity, duration};
-use crate::ui_appearance::WorkbenchColors;
-use egui::{Align2, FontId, Painter, PointerButton, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use crate::file_manager::engineering_plot::{self, Labels, Scale};
+use crate::{file_manager::navigation, ui_appearance::WorkbenchColors};
+use egui::{FontId, Painter, PointerButton, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use little_clip_core::engineering::can::intervals::{Gap, Report};
 use std::ops::Range;
 
@@ -97,11 +98,7 @@ impl Axes<'_> {
     }
 
     fn scale(&self, duration: f64) -> f64 {
-        if self.view.log {
-            duration.ln_1p()
-        } else {
-            duration
-        }
+        Scale::duration(self.view.log).position(duration)
     }
 
     fn draw(&self, painter: &Painter, report: &Report) {
@@ -120,47 +117,53 @@ impl Axes<'_> {
         let ink = self.view.colors.text_muted;
         let font = FontId::monospace(10.5);
         let grid = Stroke::new(0.6, ink.gamma_multiply(0.42));
-        for tick in 0..=3 {
-            let fraction = tick as f32 / 3.0;
-            let y = self.y(fraction);
-            painter.hline(self.rect.x_range(), y, grid);
+        let scale = Scale::duration(self.view.log);
+        let marks = engineering_plot::fractions(3).map(|fraction| {
             let scaled = self.scale(self.maximum) * f64::from(fraction);
-            let ns = if self.view.log {
-                scaled.exp_m1()
-            } else {
-                scaled
-            };
-            painter.text(
-                pos2(self.rect.left() - 5.0, y),
-                Align2::RIGHT_CENTER,
-                duration(ns.round() as u128),
-                font.clone(),
-                ink,
-            );
-        }
+            (
+                self.y(fraction),
+                duration(scale.value(scaled).round() as u128),
+            )
+        });
+        engineering_plot::y_ticks(
+            painter,
+            self.rect,
+            Labels {
+                font: font.clone(),
+                color: ink,
+                offset: 5.0,
+            },
+            grid,
+            0.0,
+            marks,
+        );
         let start = self.view.scope.start;
         let end = self.view.scope.end - 1;
         let middle = start.midpoint(end);
-        for (time, align) in [
-            (start, Align2::LEFT_TOP),
-            (middle, Align2::CENTER_TOP),
-            (end, Align2::RIGHT_TOP),
-        ] {
-            if (align == Align2::CENTER_TOP && (middle == start || middle == end))
-                || (align == Align2::RIGHT_TOP && start == end)
-            {
-                continue;
-            }
-            let x = activity::x(self.rect, self.view.scope, time);
-            painter.vline(x, self.rect.y_range(), grid);
-            painter.text(
-                pos2(x, self.rect.bottom() + 4.0),
-                align,
-                activity::time_label(time - self.view.origin),
-                font.clone(),
-                ink,
-            );
-        }
+        let marks = [(start, 0.0), (middle, 0.5), (end, 1.0)]
+            .into_iter()
+            .filter(|&(time, fraction)| {
+                fraction == 0.0 || (time != start && (fraction == 1.0 || time != end))
+            })
+            .map(|(time, fraction)| {
+                (
+                    activity::x(self.rect, self.view.scope, time),
+                    fraction,
+                    activity::time_label(time - self.view.origin),
+                )
+            });
+        engineering_plot::x_ticks(
+            painter,
+            self.rect.bottom(),
+            Labels {
+                font,
+                color: ink,
+                offset: 4.0,
+            },
+            std::iter::once(self.rect.y_range()),
+            grid,
+            marks,
+        );
     }
 
     fn bands(&self, painter: &Painter, report: &Report) {
@@ -192,28 +195,12 @@ impl Axes<'_> {
         let at = |point: egui::Pos2| {
             activity::at(self.rect, self.view.scope, point.x).min(self.view.scope.end - 1)
         };
-        if response.drag_started_by(PointerButton::Primary) {
-            *anchor = ui.input(|input| input.pointer.press_origin()).map(at);
-        }
-        let stopped = response.drag_stopped_by(PointerButton::Primary);
-        let pointer = response.interact_pointer_pos().or_else(|| {
-            stopped
-                .then(|| ui.input(|input| input.pointer.latest_pos()))
-                .flatten()
-        });
-        if stopped && pointer.is_none() {
-            *anchor = None;
-        }
-        let current = at(pointer?);
-        let start = (*anchor)?;
+        let (start, current, stopped) = navigation::brush(ui.ctx(), response, anchor, at)?;
         let span = start.min(current)..start.max(current) + 1;
         if stopped {
-            *anchor = None;
             return (start != current).then_some(span);
         }
-        if response.dragged_by(PointerButton::Primary) {
-            activity::highlight(painter, self.rect, self.view.scope, &span, self.view.colors);
-        }
+        activity::highlight(painter, self.rect, self.view.scope, &span, self.view.colors);
         None
     }
 }

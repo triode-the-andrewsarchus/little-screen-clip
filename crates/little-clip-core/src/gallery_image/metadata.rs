@@ -34,6 +34,13 @@ impl Metadata {
     }
 }
 
+// The envelope invalidates old cache entries in place. They could contain a
+// plausible orientation produced by narrowing an out-of-range source tag.
+#[derive(Serialize, Deserialize)]
+struct CachedMetadata {
+    metadata: Metadata,
+}
+
 /// Probes a photo whose directory-enumeration revision is not available.
 ///
 /// # Errors
@@ -71,8 +78,9 @@ pub fn probe_cancellable(
     if let Some(value) = cache
         .as_ref()
         .and_then(|p| std::fs::read(p).ok())
-        .and_then(|bytes| serde_json::from_slice::<Metadata>(&bytes).ok())
-        .filter(|value| value.width > 0 && value.height > 0)
+        .and_then(|bytes| serde_json::from_slice::<CachedMetadata>(&bytes).ok())
+        .map(|cached| cached.metadata)
+        .filter(|value| value.width > 0 && value.height > 0 && (1..=8).contains(&value.orientation))
     {
         source.check()?;
         return Ok(value);
@@ -135,6 +143,10 @@ fn raster_metadata(path: &Path) -> Result<Metadata, String> {
     })
 }
 
+fn exif_orientation(value: Option<u64>) -> u8 {
+    value.filter(|value| (1..=8).contains(value)).unwrap_or(1) as u8
+}
+
 fn read_exif(reader: &mut BufReader<std::fs::File>, mime: &str) -> (u8, Option<[f64; 2]>) {
     use image::ImageDecoder;
     if reader
@@ -148,8 +160,11 @@ fn read_exif(reader: &mut BufReader<std::fs::File>, mime: &str) -> (u8, Option<[
             .as_ref()
             .and_then(|exif| exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY))
             .and_then(|field| field.value.get_uint(0))
-            .unwrap_or(1) as u8;
-        return (orientation, exif.as_ref().and_then(location::exif));
+            .map(u64::from);
+        return (
+            exif_orientation(orientation),
+            exif.as_ref().and_then(location::exif),
+        );
     }
     if mime == "image/tiff"
         && let Ok(mut decoder) = tiff::decoder::Decoder::new(&mut *reader)
@@ -226,7 +241,7 @@ fn raw_metadata(path: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<M
     Ok(Metadata {
         width,
         height,
-        orientation: value["Orientation"].as_u64().unwrap_or(1) as u8,
+        orientation: exif_orientation(value["Orientation"].as_u64()),
         location: value["GPSLatitude"]
             .as_f64()
             .zip(value["GPSLongitude"].as_f64())
@@ -235,9 +250,8 @@ fn raw_metadata(path: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<M
 }
 
 fn cache_path(path: &Path, revision: u64) -> Option<PathBuf> {
-    let root = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
+    let root = crate::config::absolute_env_dir("XDG_CACHE_HOME")
+        .or_else(|| crate::config::absolute_env_dir("HOME").map(|home| home.join(".cache")))?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut hash);
     revision.hash(&mut hash);
@@ -255,7 +269,7 @@ fn save_cache(path: &Path, metadata: Metadata) {
     };
     let _ = std::fs::create_dir_all(parent);
     if let Ok(mut file) = tempfile::NamedTempFile::new_in(parent)
-        && serde_json::to_writer(file.as_file_mut(), &metadata).is_ok()
+        && serde_json::to_writer(file.as_file_mut(), &CachedMetadata { metadata }).is_ok()
     {
         let _ = file.persist(path);
     }
@@ -265,6 +279,25 @@ fn save_cache(path: &Path, metadata: Metadata) {
 mod tests {
     use super::*;
     use image::{ImageEncoder, codecs::jpeg::JpegEncoder};
+
+    #[test]
+    fn jpeg_orientation_is_validated_before_narrowing_to_one_byte() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("orientation.jpg");
+        for (tag, expected) in [(0_u16, 1), (6, 6), (9, 1), (262, 1)] {
+            let mut exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+            exif.extend_from_slice(&tag.to_le_bytes());
+            exif.extend_from_slice(&[0; 6]);
+            let mut encoder = JpegEncoder::new(std::fs::File::create(&path).unwrap());
+            encoder.set_exif_metadata(exif).unwrap();
+            encoder
+                .write_image(&[128; 8 * 4 * 3], 8, 4, image::ExtendedColorType::Rgb8)
+                .unwrap();
+            assert_eq!(raster_metadata(&path).unwrap().orientation, expected);
+        }
+        assert_eq!(exif_orientation(Some(u64::MAX)), 1);
+        assert_eq!(exif_orientation(Some(8)), 8);
+    }
 
     fn gps_exif(latitude_ref: [u8; 4], longitude_ref: [u8; 4]) -> Vec<u8> {
         let mut exif = b"II*\0\x08\0\0\0".to_vec();

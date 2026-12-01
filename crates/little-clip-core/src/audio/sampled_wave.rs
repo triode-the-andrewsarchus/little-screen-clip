@@ -162,8 +162,11 @@ impl Reader {
                 .decoder
                 .decode(&packet)
                 .map_err(|error| error.to_string())?;
-            let start = (next - packet.ts()) as usize;
-            let stop = ((range.end - packet.ts()) as usize).min(audio.frames());
+            let start = usize::try_from(next - packet.ts())
+                .map_err(|_| "Audio sample packet offset is too large")?;
+            let stop = usize::try_from(range.end - packet.ts())
+                .unwrap_or(usize::MAX)
+                .min(audio.frames());
             if start >= stop {
                 return Err("Audio sample packet length does not match its timestamp".into());
             }
@@ -173,7 +176,7 @@ impl Reader {
                 audio,
                 channel,
                 start..stop,
-            );
+            )?;
             next += (stop - start) as u64;
         }
         Ok(samples)
@@ -186,25 +189,21 @@ fn append_plane(
     audio: AudioBufferRef<'_>,
     channel: usize,
     rows: Range<usize>,
-) {
+) -> Result<(), String> {
+    let spec = *audio.spec();
+    let frames = audio.frames();
+    if channel >= spec.channels.count() || rows.start > rows.end || rows.end > frames {
+        return Err("Audio sample window exceeds the decoded packet".into());
+    }
     if let AudioBufferRef::F32(planar) = audio {
         output.extend_from_slice(&planar.chan(channel)[rows]);
-        return;
+        return Ok(());
     }
-    let frames = audio.frames();
-    let capacity = audio.capacity();
-    let spec = *audio.spec();
-    if conversion
-        .as_ref()
-        .is_none_or(|buffer| buffer.capacity() < capacity * spec.channels.count())
-    {
-        *conversion = Some(SampleBuffer::new(capacity as u64, spec));
-    }
-    if let Some(buffer) = conversion {
-        buffer.copy_planar_ref(audio);
-        let base = channel * frames;
-        output.extend_from_slice(&buffer.samples()[base + rows.start..base + rows.end]);
-    }
+    let buffer = super::decode::conversion_buffer(conversion, audio.capacity(), spec);
+    buffer.copy_planar_ref(audio);
+    let base = channel * frames;
+    output.extend_from_slice(&buffer.samples()[base + rows.start..base + rows.end]);
+    Ok(())
 }
 
 fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
@@ -219,6 +218,44 @@ fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::io::BufWriter;
+
+    #[test]
+    fn packet_plane_bounds_are_checked_for_float_and_converted_samples() {
+        use symphonia::core::audio::{AsAudioBufferRef, AudioBuffer, Channels, SignalSpec};
+        let spec = SignalSpec::new(48_000, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
+        let mut floats = AudioBuffer::<f32>::new(4, spec);
+        let mut integers = AudioBuffer::<i16>::new(4, spec);
+        floats.render_silence(Some(2));
+        integers.render_silence(Some(2));
+        floats.chan_mut(1).fill(0.5);
+        integers.chan_mut(1).fill(16_384);
+        for audio in [&floats as &dyn AsAudioBufferRef, &integers] {
+            let mut conversion = None;
+            let mut output = Vec::new();
+            for (channel, rows) in [(2, 0..1), (1, 0..3)] {
+                assert!(
+                    append_plane(
+                        &mut conversion,
+                        &mut output,
+                        audio.as_audio_buffer_ref(),
+                        channel,
+                        rows
+                    )
+                    .is_err()
+                );
+                assert!(output.is_empty());
+            }
+            append_plane(
+                &mut conversion,
+                &mut output,
+                audio.as_audio_buffer_ref(),
+                1,
+                0..2,
+            )
+            .unwrap();
+            assert_eq!(output, [0.5, 0.5]);
+        }
+    }
 
     #[test]
     fn stereo_windows_seek_back_and_keep_native_sample_values() {

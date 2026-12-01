@@ -30,6 +30,7 @@ pub struct Refresh {
 #[derive(Default)]
 pub struct Monitor {
     fd: Option<Arc<File>>,
+    watch_retry_after: Option<Instant>,
     roots: BTreeMap<i64, RootWatch>,
     expected: HashMap<PathBuf, SourceRoot>,
     watches: HashMap<i32, Vec<(i64, PathBuf)>>,
@@ -39,6 +40,7 @@ impl Monitor {
     /// Retire notification coverage without forgetting the expected sources.
     pub fn reset_watches(&mut self) {
         self.fd = None;
+        self.watch_retry_after = None;
         self.watches.clear();
         self.invalidations.clear();
         self.roots.clear();
@@ -149,6 +151,12 @@ impl Monitor {
         }
     }
     pub fn prepare_watch(&mut self, pending: usize) -> Result<Arc<File>, String> {
+        if self
+            .watch_retry_after
+            .is_some_and(|retry| Instant::now() < retry)
+        {
+            return Err("Watch registration is waiting for periodic reconciliation".into());
+        }
         // Even a known pathname may now refer to a different inode. Reserve
         // space for every unaccepted registration, including replacements.
         if self.watches.len().saturating_add(pending) >= WATCH_LIMIT {
@@ -216,7 +224,9 @@ impl Monitor {
             Err(error) => {
                 // A lost helper reply or failed post-install validation can
                 // conceal a watch change. Retire only these uncertain outcomes.
-                self.retire_instance(Instant::now());
+                let now = Instant::now();
+                self.watch_retry_after = Some(now + PERIODIC);
+                self.retire_instance(now);
                 Err(error)
             }
         }
@@ -503,12 +513,17 @@ mod tests {
                 .is_err()
         );
         assert!(monitor.watches.is_empty());
+        assert!(monitor.prepare_watch(0).is_err());
         assert_eq!(monitor.poll(), [(1, None)]);
         assert!(
             monitor.due(&HashSet::new(), Instant::now())[0]
                 .directories
                 .is_none()
         );
+        // Reconciliation immediately after a coverage gap uses inventory only.
+        // The next periodic scan can try registering watches again.
+        monitor.watch_retry_after = Some(Instant::now());
+        assert!(monitor.prepare_watch(0).is_ok());
     }
 
     #[test]

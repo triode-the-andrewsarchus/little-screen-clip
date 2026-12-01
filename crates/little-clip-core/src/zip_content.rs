@@ -100,7 +100,7 @@ pub fn entry<R: Read + Seek>(
     }
     let mut bytes = Vec::new();
     file.by_ref()
-        .take(limit as u64 + 1)
+        .take((limit as u64).saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() > limit {
@@ -139,6 +139,10 @@ mod tests {
         let mut zip = archive_file(file.try_clone().unwrap(), bytes.len() as u64).unwrap();
         assert_eq!(
             entry(&mut zip, "mimetype", 64).unwrap(),
+            b"application/epub+zip"
+        );
+        assert_eq!(
+            entry(&mut zip, "mimetype", usize::MAX).unwrap(),
             b"application/epub+zip"
         );
         assert!(entry(&mut zip, "Books/main.opf", 10).is_err());

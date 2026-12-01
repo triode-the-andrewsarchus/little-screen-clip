@@ -15,29 +15,10 @@
 /// ```
 pub fn parse_hex_color(s: &str) -> Option<(u8, u8, u8, String)> {
     let s = s.trim();
-    if !s.starts_with('#') {
-        return None;
-    }
-    let hex = &s[1..];
-    if hex.len() == 6 {
-        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-        return Some((r, g, b, format!("#{}", hex.to_uppercase())));
-    }
-    if hex.len() == 3 {
-        let r = u8::from_str_radix(&hex[0..1].repeat(2), 16).ok()?;
-        let g = u8::from_str_radix(&hex[1..2].repeat(2), 16).ok()?;
-        let b = u8::from_str_radix(&hex[2..3].repeat(2), 16).ok()?;
-        return Some((r, g, b, format!("#{}", hex.to_uppercase())));
-    }
-    if hex.len() == 8 {
-        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-        return Some((r, g, b, format!("#{}", hex[0..6].to_uppercase())));
-    }
-    None
+    let hex = s.strip_prefix('#')?;
+    let (r, g, b, _) = parse_hex_color_rgba_strict(s)?;
+    let rgb = &hex[..hex.len().min(6)];
+    Some((r, g, b, format!("#{}", rgb.to_ascii_uppercase())))
 }
 
 /// Strictly parses `#RGB`, `#RRGGBB`, or `#RRGGBBAA` into `(r, g, b, a)`.
@@ -46,6 +27,9 @@ pub fn parse_hex_color(s: &str) -> Option<(u8, u8, u8, String)> {
 pub fn parse_hex_color_rgba_strict(s: &str) -> Option<(u8, u8, u8, u8)> {
     let s = s.trim();
     let s = s.strip_prefix('#').unwrap_or(s);
+    if !s.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
     if s.len() == 6 {
         Some((
             u8::from_str_radix(&s[0..2], 16).ok()?,
@@ -83,6 +67,22 @@ pub fn parse_hex_color_rgba_or_white(s: &str) -> (u8, u8, u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn color_parsers_require_hex_digits_before_slicing() {
+        for input in ["#1é123", "#1é12345", "#1é", "#+a00cc", "##faf"] {
+            assert_eq!(parse_hex_color(input), None);
+            assert_eq!(parse_hex_color_rgba_strict(input), None);
+        }
+        assert_eq!(
+            parse_hex_color("#ab12fe50"),
+            Some((171, 18, 254, "#AB12FE".into()))
+        );
+        assert_eq!(
+            parse_hex_color_rgba_strict("ab12fe50"),
+            Some((171, 18, 254, 80))
+        );
+    }
 
     #[test]
     fn test_parse_hex_color() {

@@ -1,3 +1,4 @@
+use crate::engineering::support::ActivityBuckets;
 use std::{cmp::Reverse, collections::BTreeMap, ops::Range, sync::atomic::AtomicBool};
 
 use super::{
@@ -8,7 +9,6 @@ use super::{
 const PREVIEW_BYTES: u64 = 2 * 1024 * 1024;
 const PREVIEW_ROWS: u64 = 4096;
 const PREVIEW_DETAILS: u64 = 48;
-const MAX_BINS: i128 = 1024;
 const MAX_IDS: usize = 4096;
 const MAX_CHANNELS: usize = 256;
 const MAX_CHECKPOINTS: usize = 32768;
@@ -361,7 +361,7 @@ struct Aggregate {
     errors: u64,
     channels: BTreeMap<Channel, Count>,
     identifiers: BTreeMap<(Channel, Identifier), u64>,
-    activity: Activity,
+    activity: ActivityBuckets<Count>,
     omitted_channel_frames: u64,
     omitted_identifier_frames: u64,
 }
@@ -389,7 +389,7 @@ impl Aggregate {
                 self.omitted_identifier_frames += 1;
             }
         }
-        self.activity.push(frame.timestamp_ns, count);
+        self.activity.push(frame.timestamp_ns, count, Count::merge);
     }
 
     fn finish(
@@ -423,10 +423,21 @@ impl Aggregate {
             format,
             frames: self.frames,
             errors: self.errors,
-            time_bounds_ns: self.activity.bounds,
+            time_bounds_ns: self.activity.bounds(),
             channels,
             identifiers,
-            activity: self.activity.bins(),
+            activity: self
+                .activity
+                .bins()
+                .map(|(time_ns, count)| ActivityBin {
+                    time_ns,
+                    first_row: count.first,
+                    last_row: count.last,
+                    frames: count.frames,
+                    error_frames: count.errors,
+                    payload_bytes: count.bytes,
+                })
+                .collect(),
             sample: Vec::new(),
             omitted_channel_frames: self.omitted_channel_frames,
             omitted_identifier_frames: self.omitted_identifier_frames,
@@ -467,52 +478,5 @@ impl Count {
         self.errors += other.errors;
         self.bytes += other.bytes;
         self.last = self.last.max(other.last);
-    }
-}
-
-#[derive(Default)]
-struct Activity {
-    bounds: Option<[i128; 2]>,
-    shift: u32,
-    bins: BTreeMap<i128, Count>,
-}
-
-impl Activity {
-    fn push(&mut self, time: i128, count: Count) {
-        let [first, last] = self.bounds.unwrap_or([time; 2]);
-        let first = first.min(time);
-        let last = last.max(time);
-        self.bounds = Some([first, last]);
-        let old_shift = self.shift;
-        while (last >> self.shift) - (first >> self.shift) >= MAX_BINS {
-            self.shift += 1;
-        }
-        if self.shift != old_shift {
-            let difference = self.shift - old_shift;
-            for (bin, values) in std::mem::take(&mut self.bins) {
-                self.bins
-                    .entry(bin >> difference)
-                    .or_default()
-                    .merge(values);
-            }
-        }
-        self.bins
-            .entry(time >> self.shift)
-            .or_default()
-            .merge(count);
-    }
-
-    fn bins(self) -> Vec<ActivityBin> {
-        self.bins
-            .into_iter()
-            .map(|(bin, count)| ActivityBin {
-                time_ns: (bin << self.shift)..((bin + 1) << self.shift),
-                first_row: count.first,
-                last_row: count.last,
-                frames: count.frames,
-                error_frames: count.errors,
-                payload_bytes: count.bytes,
-            })
-            .collect()
     }
 }

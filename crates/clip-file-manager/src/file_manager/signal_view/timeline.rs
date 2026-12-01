@@ -1,9 +1,11 @@
-use egui::{Context, PointerButton, Rect, Response};
+use egui::{PointerButton, Rect, Response};
 use little_clip_core::engineering::analysis::Clock;
 use std::ops::Range;
 
-use crate::file_manager::scope_view::plot;
-use crate::ui_ext::scale_about;
+use crate::file_manager::{
+    navigation::{self, Wheel},
+    scope_view::plot,
+};
 
 pub(in crate::file_manager) struct Link {
     pub domain: Range<f64>,
@@ -174,40 +176,40 @@ pub(in crate::file_manager) fn fit(
     requested: Range<f64>,
     interval: f64,
 ) -> Range<f64> {
-    let duration = domain.end - domain.start;
-    let width = (requested.end - requested.start).clamp((interval * 4.0).min(duration), duration);
-    let left = requested
-        .start
-        .clamp(domain.start, (domain.end - width).max(domain.start));
-    left..left + width
+    navigation::fit_span(domain, requested, interval * 4.0)
 }
 
 pub(in crate::file_manager) fn navigate(
-    ctx: &Context,
     rect: Rect,
     response: &Response,
     span: &Range<f64>,
+    domain: &Range<f64>,
+    interval: f64,
     linked: bool,
 ) -> Option<Range<f64>> {
-    let pointer = response.hover_pos().filter(|p| rect.contains(*p))?;
-    let (mut scroll, drag) = ctx.input(|input| (input.smooth_scroll_delta, input.pointer.delta()));
-    if linked && ctx.input(|input| input.modifiers.shift) {
-        // Leave Shift+wheel available to scroll the stack of source lanes.
-        scroll = egui::Vec2::ZERO;
-    } else if scroll != egui::Vec2::ZERO && linked {
-        ctx.input_mut(|input| input.smooth_scroll_delta = egui::Vec2::ZERO);
-    }
+    let ctx = &response.ctx;
+    let policy = if linked {
+        Wheel::LinkedBothAxes
+    } else {
+        Wheel::Observe
+    };
+    // Leave Shift+wheel available to scroll the stack of linked source lanes.
+    let (pointer, scroll) = navigation::hover_wheel(ctx, rect, response, policy)?;
     let drag = if response.dragged_by(PointerButton::Middle) {
-        drag.x
+        ctx.input(|input| input.pointer.delta().x)
     } else {
         0.0
     };
-    let motion = -f64::from((scroll.x + drag) / rect.width().max(1.0)) * (span.end - span.start);
+    let motion = navigation::motion(scroll.x + drag, rect.width(), span.end - span.start);
     (scroll.y != 0.0 || motion != 0.0).then(|| {
-        let anchor = plot::at(rect, span, pointer.x);
-        let scale = f64::from((-scroll.y * 0.012).exp()).clamp(0.1, 10.0);
-        scale_about(span.start, anchor, scale) + motion
-            ..scale_about(span.end, anchor, scale) + motion
+        navigation::zoom_span(
+            span,
+            domain,
+            interval * 4.0,
+            plot::at(rect, span, pointer.x),
+            navigation::time_wheel_scale(scroll.y),
+            motion,
+        )
     })
 }
 

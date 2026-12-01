@@ -11,6 +11,7 @@ use lyon_tessellation::{
     path::{Path, math::point},
 };
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     f64::consts::TAU,
     sync::atomic::{AtomicBool, Ordering},
@@ -26,7 +27,26 @@ pub(super) struct Drawing {
     size: [u32; 2],
     y_down: bool,
     background: Color32,
-    objects: Vec<Object>,
+    batches: Vec<Batch>,
+    screen: RefCell<Option<ScreenGeometry>>,
+}
+
+struct ScreenGeometry {
+    drawn: Rect,
+    clip: Rect,
+    shapes: Vec<Shape>,
+}
+
+enum Batch {
+    Fill {
+        bounds: [f64; 4],
+        mesh: Mesh,
+    },
+    Outline {
+        bounds: [f64; 4],
+        primitive: Prim,
+        color: Color32,
+    },
 }
 
 struct Object {
@@ -108,7 +128,8 @@ impl Drawing {
             size: raster_size(bounds, max_size).ok_or("Invalid drawing bounds")?,
             y_down,
             background: Color32::from_rgb(r, g, b),
-            objects: builder.objects,
+            batches: prepare_batches(bounds, builder.objects)?,
+            screen: RefCell::new(None),
         })
     }
 
@@ -123,36 +144,110 @@ impl Drawing {
         let (drawn, _) = fit_preview(rect, size, zoom, pan);
         let mapping = RasterMapping::new(drawn, self.size, self.bounds, self.y_down)?;
         painter.rect_filled(rect, 3.0, self.background);
-        let mut mesh = Mesh::default();
-        for object in &self.objects {
-            let [x, y, x1, y1] = object.bounds;
-            let screen_bounds =
-                Rect::from_two_pos(mapping.screen([x, y]), mapping.screen([x1, y1]));
-            if !screen_bounds.expand(2.0).intersects(painter.clip_rect()) {
-                continue;
-            }
-            match &object.geometry {
-                Geometry::Fill { origin, vertices } => {
-                    let base = mesh.vertices.len() as u32;
-                    let anchor = mapping.screen(*origin);
-                    for &[x, y] in &vertices.vertices {
-                        mesh.colored_vertex(
-                            anchor + mapping.offset([f64::from(x), f64::from(y)]),
-                            object.color,
-                        );
+        let clip = painter.clip_rect();
+        let mut cache = self.screen.borrow_mut();
+        if cache
+            .as_ref()
+            .is_none_or(|cached| cached.drawn != drawn || cached.clip != clip)
+        {
+            let mut shapes = Vec::new();
+            for batch in &self.batches {
+                let [x, y, x1, y1] = *match batch {
+                    Batch::Fill { bounds, .. } | Batch::Outline { bounds, .. } => bounds,
+                };
+                let screen_bounds =
+                    Rect::from_two_pos(mapping.screen([x, y]), mapping.screen([x1, y1]));
+                if !screen_bounds.expand(2.0).intersects(clip) {
+                    continue;
+                }
+                match batch {
+                    Batch::Fill { mesh, .. } => {
+                        // The worker has already built indices and colors in paint order.
+                        // Move only positions into the canvas coordinate system.
+                        let mut screen = mesh.clone();
+                        for vertex in &mut screen.vertices {
+                            vertex.pos = mapping.center
+                                + mapping
+                                    .offset([f64::from(vertex.pos.x), f64::from(vertex.pos.y)]);
+                        }
+                        shapes.push(Shape::mesh(screen));
                     }
-                    mesh.indices
-                        .extend(vertices.indices.iter().map(|&idx| base + idx));
-                }
-                Geometry::Outline(primitive) => {
-                    flush_mesh(painter, &mut mesh);
-                    paint_outline(painter, &mapping, primitive, object.color);
+                    Batch::Outline {
+                        primitive, color, ..
+                    } => {
+                        outline_shapes(&mut shapes, &mapping, primitive, *color);
+                    }
                 }
             }
+            *cache = Some(ScreenGeometry {
+                drawn,
+                clip,
+                shapes,
+            });
         }
-        flush_mesh(painter, &mut mesh);
+        painter.extend(cache.as_ref().unwrap().shapes.iter().cloned());
         Some(mapping)
     }
+}
+
+fn prepare_batches(bounds: [f64; 4], objects: Vec<Object>) -> Result<Vec<Batch>, String> {
+    const BATCH_VERTICES: usize = 2048;
+
+    let center = [
+        bounds[0] * 0.5 + bounds[2] * 0.5,
+        bounds[1] * 0.5 + bounds[3] * 0.5,
+    ];
+    let mut batches = Vec::new();
+    for object in objects {
+        let Object {
+            bounds,
+            color,
+            geometry,
+        } = object;
+        match geometry {
+            Geometry::Outline(primitive) => batches.push(Batch::Outline {
+                bounds,
+                primitive,
+                color,
+            }),
+            Geometry::Fill { origin, vertices } if !vertices.indices.is_empty() => {
+                if !batches.last().is_some_and(|batch| matches!(batch,
+                    Batch::Fill { mesh, .. } if mesh.vertices.len() + vertices.vertices.len() <= BATCH_VERTICES))
+                {
+                    batches.push(Batch::Fill { bounds, mesh: Mesh::default() });
+                }
+                let Some(Batch::Fill {
+                    bounds: combined,
+                    mesh,
+                }) = batches.last_mut()
+                else {
+                    unreachable!("fill batches are appended before accumulation");
+                };
+                *combined = [
+                    combined[0].min(bounds[0]),
+                    combined[1].min(bounds[1]),
+                    combined[2].max(bounds[2]),
+                    combined[3].max(bounds[3]),
+                ];
+                let base = mesh.vertices.len() as u32;
+                let offset = [origin[0] - center[0], origin[1] - center[1]];
+                for [x, y] in vertices.vertices {
+                    let point = egui::pos2(
+                        (offset[0] + f64::from(x)) as f32,
+                        (offset[1] + f64::from(y)) as f32,
+                    );
+                    if !point.x.is_finite() || !point.y.is_finite() {
+                        return Err("Drawing coordinates exceed the retained mesh range".into());
+                    }
+                    mesh.colored_vertex(point, color);
+                }
+                mesh.indices
+                    .extend(vertices.indices.into_iter().map(|index| base + index));
+            }
+            Geometry::Fill { .. } => {}
+        }
+    }
+    Ok(batches)
 }
 
 #[derive(Default)]
@@ -281,22 +376,16 @@ impl Builder {
     }
 }
 
-fn flush_mesh(painter: &Painter, mesh: &mut Mesh) {
-    if !mesh.indices.is_empty() {
-        painter.add(Shape::mesh(std::mem::take(mesh)));
-    }
-}
-
-fn paint_outline(painter: &Painter, map: &RasterMapping, prim: &Prim, color: Color32) {
+fn outline_shapes(shapes: &mut Vec<Shape>, map: &RasterMapping, prim: &Prim, color: Color32) {
     let scale = map.points_per_mm[0];
     let width = |width: f64| Stroke::new((width * scale) as f32, color);
-    let line = |points: &[[f64; 2]], w: f64, close| {
+    let mut line = |points: &[[f64; 2]], w: f64, close| {
         if points.len() < 2 {
             return;
         }
         let points: Vec<_> = points.iter().map(|&p| map.screen(p)).collect();
         let stroke = Stroke::new(width(w).width.max(0.75), color);
-        painter.add(if close {
+        shapes.push(if close {
             Shape::closed_line(points, stroke)
         } else {
             Shape::line(points, stroke)
@@ -331,12 +420,12 @@ fn paint_outline(painter: &Painter, map: &RasterMapping, prim: &Prim, color: Col
             } else {
                 Stroke::NONE
             };
-            painter.circle(
-                map.screen(*center),
-                (*radius * scale).abs() as f32,
-                if *fill { color } else { Color32::TRANSPARENT },
+            shapes.push(Shape::Circle(egui::epaint::CircleShape {
+                center: map.screen(*center),
+                radius: (*radius * scale).abs() as f32,
+                fill: if *fill { color } else { Color32::TRANSPARENT },
                 stroke,
-            );
+            }));
         }
         Prim::Arc {
             center,
@@ -358,7 +447,7 @@ fn paint_outline(painter: &Painter, map: &RasterMapping, prim: &Prim, color: Col
                     ])
                 })
                 .collect();
-            painter.add(Shape::line(
+            shapes.push(Shape::line(
                 points,
                 Stroke::new((*width * scale).max(0.75) as f32, color),
             ));
@@ -385,21 +474,69 @@ mod tests {
     }
 
     fn color_at(drawing: &Drawing, [x, y]: [f64; 2]) -> Option<Color32> {
-        drawing.objects.iter().rev().find_map(|object| {
-            let Geometry::Fill { origin, vertices } = &object.geometry else {
+        let bounds = drawing.bounds;
+        let x = (x - (bounds[0] * 0.5 + bounds[2] * 0.5)) as f32;
+        let y = (y - (bounds[1] * 0.5 + bounds[3] * 0.5)) as f32;
+        drawing.batches.iter().rev().find_map(|batch| {
+            let Batch::Fill { mesh, .. } = batch else {
                 return None;
             };
-            let [x, y] = [(x - origin[0]) as f32, (y - origin[1]) as f32];
-            let inside = vertices.indices.as_chunks::<3>().0.iter().any(|triangle| {
-                let [a, b, c] = triangle.map(|index| vertices.vertices[index as usize]);
-                let side = |a: [f32; 2], b: [f32; 2]| {
-                    (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
-                };
-                let signs = [side(a, b), side(b, c), side(c, a)];
-                signs.iter().all(|s| *s <= 0.0) || signs.iter().all(|s| *s >= 0.0)
-            });
-            inside.then_some(object.color)
+            mesh.indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .rev()
+                .find_map(|triangle| {
+                    let [a, b, c] = triangle.map(|index| mesh.vertices[index as usize]);
+                    let side = |a: egui::Pos2, b: egui::Pos2| {
+                        (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
+                    };
+                    let signs = [side(a.pos, b.pos), side(b.pos, c.pos), side(c.pos, a.pos)];
+                    (signs.iter().all(|s| *s <= 0.0) || signs.iter().all(|s| *s >= 0.0))
+                        .then_some(a.color)
+                })
         })
+    }
+
+    #[test]
+    fn repaint_reuses_the_screen_mesh_and_zoom_reuses_its_triangles() {
+        let drawing = prepare(
+            "square.gbr",
+            "%FSLAX46Y46*%\n%MOMM*%\n%ADD10R,10X10*%\nD10*\nX0Y0D03*\nM02*\n",
+        );
+        let context = egui::Context::default();
+        let frame = |zoom, pan| {
+            let output = clip_ui::test_support::run_frame(
+                &context,
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 300.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        let rect = ui.max_rect();
+                        drawing.paint(ui.painter(), rect, zoom, pan);
+                    })
+                },
+            );
+            output
+                .shapes
+                .into_iter()
+                .find_map(|shape| match shape.shape {
+                    Shape::Mesh(mesh) => Some(mesh),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let initial = frame(1.0, Vec2::ZERO);
+        let repeat = frame(1.0, Vec2::ZERO);
+        assert!(std::sync::Arc::ptr_eq(&initial, &repeat));
+        let zoomed = frame(2.0, egui::vec2(6.0, 2.0));
+        assert_eq!(initial.indices, zoomed.indices);
+        assert_ne!(initial.vertices[0].pos, zoomed.vertices[0].pos);
     }
 
     #[test]

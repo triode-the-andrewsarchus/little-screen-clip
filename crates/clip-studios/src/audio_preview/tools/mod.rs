@@ -5,6 +5,7 @@ pub(crate) mod hf_analysis;
 mod inspect;
 pub(crate) mod spectrogram_view;
 mod stem_separation;
+mod waveform_geometry;
 pub(super) use digital_decode::DigitalDecodeState;
 pub(super) use export_image::{render_spectrum_image, render_waveform_image};
 #[allow(unused_imports)]

@@ -1,5 +1,6 @@
 //! Shared power, spectrum, and sample-coordinate drawing for I/Q views.
 use super::spectrum::strongest_bin;
+use crate::file_manager::engineering_plot::{self, Labels};
 use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, pos2};
 use little_clip_core::engineering::{
     iq::{DBFS_FLOOR, PowerOverview, Spectrum},
@@ -12,25 +13,38 @@ const FONT: FontId = FontId::monospace(10.0);
 pub(super) const SIGNAL: Color32 = Color32::from_rgb(113, 218, 230);
 
 pub(super) fn sample_at(rect: Rect, span: &Range<u64>, x: f32) -> u64 {
-    sample_fraction(span, ((x - rect.left()) / rect.width()).clamp(0.0, 1.0))
+    sample_fraction(span, x_fraction(rect, x))
+}
+
+pub(super) fn x_fraction(rect: Rect, x: f32) -> f32 {
+    ((x - rect.left()) / rect.width().max(f32::EPSILON)).clamp(0.0, 1.0)
 }
 
 pub(super) fn sample_fraction(span: &Range<u64>, fraction: f32) -> u64 {
-    span.start
-        + (f64::from(fraction.clamp(0.0, 1.0)) * (span.end - span.start) as f64).round() as u64
+    let width = span.end.saturating_sub(span.start);
+    let offset = (f64::from(fraction.clamp(0.0, 1.0)) * width as f64).round() as u64;
+    span.start + offset.min(width)
 }
 
 pub(super) fn x_at(rect: Rect, span: &Range<u64>, sample: u64) -> f32 {
-    let fraction = sample.saturating_sub(span.start).min(span.end - span.start) as f64
-        / (span.end - span.start).max(1) as f64;
+    let width = span.end.saturating_sub(span.start);
+    let fraction = sample.saturating_sub(span.start).min(width) as f64 / width.max(1) as f64;
     egui::lerp(rect.x_range(), fraction as f32)
 }
 
 pub(super) fn sample_label(sample: u64, rate: Option<f64>) -> String {
-    rate.map_or_else(
-        || format!("{sample} samples"),
-        |rate| display_value(sample as f64 / rate, "s"),
-    )
+    rate.filter(|rate| rate.is_finite() && *rate > 0.0)
+        .map_or_else(
+            || format!("{sample} samples"),
+            |rate| display_value(sample as f64 / rate, "s"),
+        )
+}
+
+pub(super) fn density_offset(frame: &Spectrum) -> Option<f32> {
+    frame
+        .noise_bandwidth_hz
+        .filter(|bandwidth| bandwidth.is_finite() && *bandwidth > 0.0)
+        .map(|bandwidth| (-10.0 * bandwidth.log10()) as f32)
 }
 
 pub(super) fn power_scale(overview: &PowerOverview) -> Range<f32> {
@@ -62,35 +76,30 @@ pub(super) fn draw_activity(
     threshold: Option<f32>,
 ) {
     let paint = painter.with_clip_rect(rect);
-    let mut mean = Vec::with_capacity(overview.bins.len());
-    for bin in &overview.bins {
-        if bin.samples.end <= span.start || bin.samples.start >= span.end {
-            continue;
-        }
-        let sample = bin.samples.start + (bin.samples.end - bin.samples.start) / 2;
-        let x = x_at(rect, span, sample);
-        if let (Some(minimum), Some(peak)) = (bin.minimum_dbfs, bin.peak_dbfs) {
-            let alpha = if bin.exact() { 0.42 } else { 0.25 };
-            paint.line_segment(
-                [
-                    pos2(x, y_at(rect, scale, minimum)),
-                    pos2(x, y_at(rect, scale, peak)),
-                ],
-                Stroke::new(1.0, SIGNAL.gamma_multiply(alpha)),
-            );
-        }
-        if let Some(value) = bin.mean_dbfs {
-            mean.push(pos2(x, y_at(rect, scale, value)));
-        } else if mean.len() > 1 {
-            paint.add(egui::Shape::line(
-                std::mem::take(&mut mean),
-                Stroke::new(1.0, SIGNAL),
-            ));
-        }
-    }
-    if mean.len() > 1 {
-        paint.add(egui::Shape::line(mean, Stroke::new(1.0, SIGNAL)));
-    }
+    let bins = overview
+        .bins
+        .iter()
+        .filter(|bin| bin.samples.end > span.start && bin.samples.start < span.end);
+    engineering_plot::runs(
+        bins,
+        |bin| {
+            let sample = bin.samples.start + (bin.samples.end - bin.samples.start) / 2;
+            let x = x_at(rect, span, sample);
+            if let (Some(minimum), Some(peak)) = (bin.minimum_dbfs, bin.peak_dbfs) {
+                let alpha = if bin.exact() { 0.42 } else { 0.25 };
+                paint.line_segment(
+                    [
+                        pos2(x, y_at(rect, scale, minimum)),
+                        pos2(x, y_at(rect, scale, peak)),
+                    ],
+                    Stroke::new(1.0, SIGNAL.gamma_multiply(alpha)),
+                );
+            }
+            bin.mean_dbfs.map(|value| pos2(x, y_at(rect, scale, value)))
+        },
+        |_, _| false,
+        |run| engineering_plot::paint_run(&paint, run, Stroke::new(1.0, SIGNAL), 0.0),
+    );
     if let Some(level) = threshold.filter(|level| scale.contains(level)) {
         paint.hline(
             rect.x_range(),
@@ -128,20 +137,22 @@ pub(super) fn time_ticks(
     rate: Option<f64>,
     color: Color32,
 ) {
-    for (fraction, align) in [
-        (0.0, Align2::LEFT_TOP),
-        (0.5, Align2::CENTER_TOP),
-        (1.0, Align2::RIGHT_TOP),
-    ] {
+    let marks = engineering_plot::fractions(2).map(|fraction| {
         let at = sample_fraction(span, fraction);
-        painter.text(
-            pos2(egui::lerp(rect.x_range(), fraction), rect.bottom() + 2.0),
-            align,
+        (
+            egui::lerp(rect.x_range(), fraction),
+            fraction,
             sample_label(at, rate),
-            FONT,
-            color,
-        );
-    }
+        )
+    });
+    engineering_plot::x_ticks(
+        painter,
+        rect.bottom(),
+        Labels::mono(color, 2.0),
+        std::iter::empty(),
+        Stroke::NONE,
+        marks,
+    );
 }
 
 pub(super) fn spectrum(
@@ -153,14 +164,9 @@ pub(super) fn spectrum(
     ink: Color32,
     density: bool,
 ) {
-    let shift = if density {
-        frame
-            .noise_bandwidth_hz
-            .map_or(0.0, |bandwidth| (-10.0 * bandwidth.log10()) as f32)
-    } else {
-        0.0
-    };
-    let unit = if density { "dBFS/Hz" } else { "dBFS" };
+    let offset = density.then(|| density_offset(frame)).flatten();
+    let shift = offset.unwrap_or(0.0);
+    let unit = if offset.is_some() { "dBFS/Hz" } else { "dBFS" };
     let finite = frame
         .bins_dbfs
         .iter()
@@ -168,7 +174,7 @@ pub(super) fn spectrum(
         .filter(|value| value.is_finite());
     let peak = finite.clone().fold(DBFS_FLOOR, f32::max) + shift;
     let scale = (peak - 85.0)..(peak + 4.0);
-    for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+    for fraction in engineering_plot::fractions(4) {
         let y = egui::lerp(rect.y_range(), fraction);
         painter.hline(
             rect.x_range(),
@@ -179,16 +185,16 @@ pub(super) fn spectrum(
     let paint = painter.with_clip_rect(rect);
     let bins = &frame.bins_dbfs;
     let columns = column_count(rect, bins.len());
-    let plot = (0..columns)
-        .filter_map(|column| {
+    engineering_plot::runs(
+        0..columns,
+        |&column| {
             let bin = column_peak(bins, columns, column)?;
             let x = egui::lerp(rect.x_range(), bin_fraction(column, columns));
             Some(pos2(x, y_at(rect, &scale, bins[bin] + shift)))
-        })
-        .collect::<Vec<_>>();
-    if plot.len() > 1 {
-        paint.add(egui::Shape::line(plot, Stroke::new(1.25, SIGNAL)));
-    }
+        },
+        |_, _| false,
+        |run| engineering_plot::paint_run(&paint, run, Stroke::new(1.25, SIGNAL), 0.0),
+    );
     if let Some(cursor) = frequency_cursor {
         paint.vline(
             egui::lerp(
@@ -199,9 +205,11 @@ pub(super) fn spectrum(
             Stroke::new(1.0, Color32::GOLD),
         );
     }
-    if let Some(bin) = crossed {
+    if let Some(bin) = crossed
+        && let Some(&amplitude) = bins.get(bin).filter(|amplitude| amplitude.is_finite())
+    {
         let x = egui::lerp(rect.x_range(), plotted_bin_fraction(rect, bin, bins.len()));
-        let level = bins[bin] + shift;
+        let level = amplitude + shift;
         crate::file_manager::scope_view::hover::paint_trace_readout(
             &paint,
             rect,
@@ -267,27 +275,32 @@ pub(super) fn frequency_ticks(
     absolute: bool,
     ink: Color32,
 ) {
-    for (fraction, align) in [
-        (0.0, Align2::LEFT_TOP),
-        (0.5, Align2::CENTER_TOP),
-        (1.0, Align2::RIGHT_TOP),
-    ] {
-        if fraction == 0.5 && rect.width() < 255.0 {
-            continue;
-        }
+    let divisions = if rect.width() >= 255.0 { 2 } else { 1 };
+    let marks = engineering_plot::fractions(divisions).map(|fraction| {
         let bin = bin_at_fraction(fraction, frame.bins_dbfs.len());
-        painter.text(
-            pos2(egui::lerp(rect.x_range(), fraction), rect.bottom() + 2.0),
-            align,
+        (
+            egui::lerp(rect.x_range(), fraction),
+            fraction,
             frequency_label(frame, bin, absolute),
-            FONT,
-            ink,
-        );
-    }
+        )
+    });
+    engineering_plot::x_ticks(
+        painter,
+        rect.bottom(),
+        Labels::mono(ink, 2.0),
+        std::iter::empty(),
+        Stroke::NONE,
+        marks,
+    );
 }
 
 pub(super) fn frequency_axis(spectrum: &Spectrum, absolute: bool) -> &'static str {
-    match (spectrum.sample_rate_hz, spectrum.frequency_hz_at(0)) {
+    match (
+        spectrum
+            .sample_rate_hz
+            .filter(|rate| rate.is_finite() && *rate > 0.0),
+        spectrum.frequency_hz_at(0),
+    ) {
         (Some(_), Some(_)) if absolute => "RF frequency",
         (Some(_), _) => "Baseband offset",
         (None, _) => "Normalized baseband",
@@ -301,7 +314,9 @@ pub(super) fn frequency_label(spectrum: &Spectrum, bin: usize, absolute: bool) -
         .flatten()
         .or_else(|| spectrum.relative_hz_at(bin));
     match (hz, spectrum.sample_rate_hz) {
-        (Some(hz), Some(rate)) => display_axis_value(hz, rate / size, "Hz"),
+        (Some(hz), Some(rate)) if hz.is_finite() && rate.is_finite() && rate > 0.0 => {
+            display_axis_value(hz, rate / size, "Hz")
+        }
         _ => {
             let normalized = bin as f64 / size - 0.5;
             format!("{normalized:+.5} cy/smp")
@@ -350,5 +365,30 @@ mod tests {
             frequency_label(&frame, 321, true)
         );
         assert_eq!(frequency_label(&frame, 320, false), "4.096 kHz");
+    }
+
+    #[test]
+    fn degenerate_geometry_and_invalid_frequency_metadata_keep_labels_finite() {
+        let rect = Rect::from_min_max(pos2(10.0, 0.0), pos2(10.0, 30.0));
+        assert_eq!(sample_at(rect, &(4..4), 10.0), 4);
+        assert_eq!(sample_at(rect, &(4..8), 10.0), 4);
+        assert_eq!(sample_fraction(&(u64::MAX - 652..u64::MAX), 1.0), u64::MAX);
+        let mut frame = Spectrum {
+            samples: 0..512,
+            sample_rate_hz: Some(0.0),
+            center_hz: Some(915_000_000.0),
+            crosses_tuning: false,
+            finite_samples: 512,
+            noise_bandwidth_hz: None,
+            bins_dbfs: vec![0.0; 512],
+        };
+        for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            frame.sample_rate_hz = Some(invalid);
+            frame.noise_bandwidth_hz = Some(invalid);
+            assert_eq!(sample_label(1, Some(invalid)), "1 samples");
+            assert_eq!(density_offset(&frame), None);
+            assert_eq!(frequency_axis(&frame, true), "Normalized baseband");
+            assert_eq!(frequency_label(&frame, 256, true), "+0.00000 cy/smp");
+        }
     }
 }

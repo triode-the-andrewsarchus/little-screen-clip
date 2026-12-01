@@ -108,11 +108,15 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
                     state.destroy_offer(&offer);
                     return;
                 }
+                if let Some(previous) = state.incoming.take()
+                    && previous.offer != offer
+                {
+                    state.destroy_offer(&previous.offer);
+                }
                 state.incoming = Some(Incoming {
                     offer: offer.clone(),
                     point: egui::pos2(x as f32, y as f32),
                     action: Action::Copy,
-                    dropped: false,
                 });
                 offer.accept(serial, Some(MIME.into()));
                 state.update_drop_action();
@@ -124,9 +128,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
                 state.update_drop_action();
             }
             wl_data_device::Event::Leave => {
-                if let Some(incoming) = state.incoming.take()
-                    && !incoming.dropped
-                {
+                if let Some(incoming) = state.incoming.take() {
                     state.destroy_offer(&incoming.offer);
                 }
             }
@@ -152,12 +154,9 @@ impl State {
         }
     }
     fn read_drop(&mut self) {
-        let Some(incoming) = &mut self.incoming else {
+        let Some(incoming) = self.incoming.take() else {
             return;
         };
-        if incoming.dropped {
-            return;
-        }
         let reference = self
             .reference_targets
             .iter()
@@ -166,6 +165,7 @@ impl State {
             || (reference && !self.copy_offers.contains(&incoming.offer.id()))
             || (!reference && !matches!(incoming.action, Action::Copy | Action::Move))
         {
+            self.destroy_offer(&incoming.offer);
             return;
         }
         if reference {
@@ -174,17 +174,16 @@ impl State {
             // The source explicitly offers Copy and receives these requests in order.
             incoming.offer.set_actions(Action::Copy, Action::Copy);
         }
-        incoming.dropped = true;
         self.next += 1;
         let token = self.next;
         self.events.push(Event::Drop(token, incoming.point));
-        let offer = incoming.offer.clone();
+        let offer = incoming.offer;
         self.offers.retain(|existing| existing != &offer);
         let result = UnixStream::pair().map_err(|e| e.to_string());
         let (reader, writer) = match result {
             Ok(pair) => pair,
             Err(error) => {
-                offer.destroy();
+                self.destroy_offer(&offer);
                 self.events.push(Event::Failed(token, error));
                 return;
             }
@@ -321,3 +320,53 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for State {
     }
 }
 delegate_noop!(State: ignore wl_data_device_manager::WlDataDeviceManager);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drops_release_the_incoming_offer_without_a_leave_event() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let backend = connection.backend().downgrade();
+        let queue = connection.new_event_queue();
+        let state = State::new(wl_surface::WlSurface::inert(backend.clone()));
+        let mut drag = WaylandDrag {
+            connection,
+            queue,
+            state,
+        };
+
+        for advertised_uri in [false, true] {
+            let offer = wl_data_offer::WlDataOffer::inert(backend.clone());
+            drag.state.offers.push(offer.clone());
+            if advertised_uri {
+                drag.state.uri_offers.push(offer.id());
+            }
+            drag.state.incoming = Some(Incoming {
+                offer,
+                point: egui::pos2(12.0, 30.0),
+                action: Action::Copy,
+            });
+
+            assert!(drag.busy());
+            drag.state.read_drop();
+            assert!(drag.drag_position().is_none());
+            assert!(drag.state.offers.is_empty());
+            assert_eq!(drag.state.reading.len(), usize::from(advertised_uri));
+            drag.state.read_drop();
+            assert_eq!(drag.state.reading.len(), usize::from(advertised_uri));
+
+            // The inert source cannot send data. The failed read is retired
+            // independently of the old incoming slot, without any Leave event.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while drag.busy() {
+                assert!(Instant::now() < deadline);
+                drag.tick();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(drag.state.uri_offers.is_empty());
+        }
+    }
+}

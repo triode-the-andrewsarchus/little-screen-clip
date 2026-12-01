@@ -114,8 +114,8 @@ impl<'a> ScreenMirrorWidget<'a> {
         );
 
         let hovered_slot = response.hover_pos().map(|pos| {
-            let native_x =
-                ((pos.x - rect.min.x) / rect.width() * SCREEN_WIDTH).clamp(0.0, SCREEN_WIDTH - 1.0);
+            let native_x = ((pos.x - rect.min.x) / rect.width().max(1.0) * SCREEN_WIDTH)
+                .clamp(0.0, SCREEN_WIDTH - 1.0);
             slot_at_x(native_x, self.left_priors)
         });
         self.paint(ui, palette, rect, hovered_slot);

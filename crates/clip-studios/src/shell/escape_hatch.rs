@@ -6,8 +6,8 @@
 
 use crate::icons::Icon;
 use crate::ui_ext::StatusToast;
+use little_clip_core::CommandRequest;
 use std::path::Path;
-use std::process::Command;
 
 /// Configuration for an external application escape hatch button.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,10 +83,7 @@ impl EscapeHatchLauncher {
         file_path: &Path,
         fallback_command: &str,
     ) -> Result<String, String> {
-        let mut cmd = Command::new(command);
-        cmd.arg(file_path);
-
-        match cmd.spawn() {
+        match CommandRequest::new(command).arg(file_path).launch_handoff() {
             Ok(_) => {
                 let file_name = file_path
                     .file_name()
@@ -96,9 +93,9 @@ impl EscapeHatchLauncher {
             }
             Err(_) => {
                 // Try xdg-open fallback
-                if Command::new(fallback_command)
+                if CommandRequest::new(fallback_command)
                     .arg(file_path)
-                    .spawn()
+                    .launch_handoff()
                     .is_ok()
                 {
                     Ok("Opened in default application via xdg-open".to_string())

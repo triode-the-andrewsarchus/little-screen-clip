@@ -30,8 +30,7 @@ pub(super) type Guide<'a> = (f64, &'a str, Color32);
 
 pub(super) struct PlotInteraction {
     pub smith_pick: Option<TracePoint>,
-    pub frequency: Rect,
-    pub frequency_hit: Response,
+    pub frequency: Option<(Rect, Response)>,
 }
 
 pub(super) fn primary(projection: Projection) -> bool {
@@ -109,6 +108,9 @@ pub(super) fn smith_probe(
     reference: Option<f64>,
     color: Color32,
 ) {
+    let Some(position) = chart.screen(point.value) else {
+        return;
+    };
     let units = if reference.is_some() { "Ω" } else { "Z/Z₀" };
     let z = impedance(point.value, reference.unwrap_or(1.0)).map_or_else(
         || "Z —".to_owned(),
@@ -116,7 +118,7 @@ pub(super) fn smith_probe(
     );
     crate::file_manager::scope_view::hover::paint_point_readout(
         painter,
-        chart.screen(point.value),
+        position,
         format!("{} · {z}", display_value(point.frequency_hz, "Hz")),
         color,
     );
@@ -172,34 +174,41 @@ pub(super) fn companions(
             colors.text_secondary,
         );
     }
-    let smith_hit = ui.interact(smith_rect, frame.id.with("Smith"), Sense::click_and_drag());
-    let frequency_hit = ui.interact(
-        impedance_rect,
-        frame.id.with("Impedance"),
-        Sense::click_and_drag(),
-    );
-    let smith_pick = smith_chart(
-        &painter,
-        smith_rect,
-        smith_hit,
-        window.visible,
-        sweeps,
-        markers,
-        colors,
-    );
-    impedance_plot(
-        &painter,
-        impedance_rect,
-        window,
-        sweeps,
-        markers,
-        guides,
-        colors,
-    );
+    let smith_pick = smith_rect
+        .is_positive()
+        .then(|| {
+            let hit = ui.interact(smith_rect, frame.id.with("Smith"), Sense::click_and_drag());
+            smith_chart(
+                &painter,
+                smith_rect,
+                hit,
+                window.visible,
+                sweeps,
+                markers,
+                colors,
+            )
+        })
+        .flatten();
+    let frequency = impedance_rect.is_positive().then(|| {
+        let hit = ui.interact(
+            impedance_rect,
+            frame.id.with("Impedance"),
+            Sense::click_and_drag(),
+        );
+        impedance_plot(
+            &painter,
+            impedance_rect,
+            window,
+            sweeps,
+            markers,
+            guides,
+            colors,
+        );
+        (impedance_rect, hit)
+    });
     PlotInteraction {
         smith_pick,
-        frequency: impedance_rect,
-        frequency_hit,
+        frequency,
     }
 }
 
@@ -237,20 +246,15 @@ fn smith_chart(
         );
     }
     let pointer = hit.hover_pos().filter(|pointer| rect.contains(*pointer))?;
-    let (picked, sweep) = sweeps
+    let (picked, sweep, _) = sweeps
         .iter()
         .filter_map(|sweep| {
             let points = plot::visible(sweep.points, band, false);
-            chart
-                .nearest(pointer, points.iter().copied())
-                .map(|point| (point, sweep))
+            let point = chart.nearest(pointer, points.iter().copied())?;
+            let distance = chart.screen(point.value)?.distance_sq(pointer);
+            Some((point, sweep, distance))
         })
-        .min_by(|(a, _), (b, _)| {
-            chart
-                .screen(a.value)
-                .distance_sq(pointer)
-                .total_cmp(&chart.screen(b.value).distance_sq(pointer))
-        })?;
+        .min_by(|(_, _, a), (_, _, b)| a.total_cmp(b))?;
     smith_probe(&painter, &chart, picked, Some(sweep.reference), sweep.color);
     (hit.clicked_by(PointerButton::Primary) && !hit.double_clicked_by(PointerButton::Primary))
         .then_some(picked)
@@ -351,4 +355,47 @@ fn impedance_range(band: Band, curves: &[(ImpedanceCurves, Color32)]) -> Band {
         });
     let pad = ((hi - lo) * 0.05).max(0.1);
     [lo - pad, hi + pad]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn impedance_interaction_returns_when_the_panel_has_room_again() {
+        let ctx = egui::Context::default();
+        let palette =
+            crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
+        let colors = WorkbenchColors::from_palette(&palette);
+        for (width, height, expected) in [
+            (80.0, 100.0, false),
+            (340.0, 40.0, false),
+            (340.0, 100.0, true),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 180.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let interaction = companions(
+                    ui,
+                    Window {
+                        visible: [1e6, 2e6],
+                        selected: None,
+                    },
+                    height,
+                    &[],
+                    &[],
+                    &[],
+                    colors,
+                );
+                assert_eq!(interaction.frequency.is_some(), expected);
+                if let Some((rect, response)) = interaction.frequency {
+                    assert!(rect.is_positive());
+                    assert!(response.rect.is_positive());
+                }
+            });
+            output.textures_delta.clear();
+        }
+    }
 }

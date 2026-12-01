@@ -1,5 +1,8 @@
-use crate::ui_ext::PlotAxis;
-use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, pos2};
+use crate::{
+    file_manager::engineering_plot::{self, Labels},
+    ui_ext::PlotAxis,
+};
+use egui::{Color32, FontId, Painter, Pos2, Rect, Stroke, pos2};
 use little_clip_core::engineering::{
     scope::Channel,
     waveforms::{
@@ -79,25 +82,24 @@ pub(in crate::file_manager) fn x_axis_with_grid(
 ) {
     let divisions = x_divisions(rect);
     let spacing = (span.end - span.start) / divisions as f64;
-    for bin in 0..=divisions {
-        let fraction = bin as f32 / divisions as f32;
-        let x = rect.left() + rect.width() * fraction;
-        for range in grid.clone() {
-            painter.vline(x, range, Stroke::new(1.0, foreground.gamma_multiply(0.21)));
-        }
-        let align = match bin {
-            0 => Align2::LEFT_TOP,
-            bin if bin == divisions => Align2::RIGHT_TOP,
-            _ => Align2::CENTER_TOP,
-        };
-        painter.text(
-            pos2(x, rect.bottom() + 2.0),
-            align,
-            display_axis_value((bin as f64).mul_add(spacing, span.start), spacing, unit),
-            FontId::monospace(10.0),
-            foreground,
-        );
-    }
+    let marks = engineering_plot::fractions(divisions)
+        .enumerate()
+        .map(|(index, fraction)| {
+            let value = (index as f64).mul_add(spacing, span.start);
+            (
+                egui::lerp(rect.x_range(), fraction),
+                fraction,
+                display_axis_value(value, spacing, unit),
+            )
+        });
+    engineering_plot::x_ticks(
+        painter,
+        rect.bottom(),
+        Labels::mono(foreground, 2.0),
+        grid,
+        Stroke::new(1.0, foreground.gamma_multiply(0.21)),
+        marks,
+    );
 }
 
 pub(super) fn overview(painter: &Painter, rect: Rect, overview: &Overview) {
@@ -232,36 +234,40 @@ fn draw_native_bins(
     painter.add(mesh);
 }
 
+pub(in crate::file_manager) struct SampleSeries<'a> {
+    pub start: f64,
+    pub step: f64,
+    pub values: &'a [f32],
+}
+
 pub(in crate::file_manager) fn draw_raw(
     painter: &Painter,
     rect: Rect,
     span: &Range<f64>,
-    start: f64,
-    step: f64,
-    values: &[f32],
+    series: SampleSeries<'_>,
     bounds: Peak,
     color: Color32,
 ) {
+    let SampleSeries {
+        start,
+        step,
+        values,
+    } = series;
     if values.is_empty() || !bounds.valid() {
         return;
     }
-    let mut first = 0;
-    for segment in values.split(|value| !value.is_finite()) {
-        let points = segment
-            .iter()
-            .enumerate()
-            .map(|(index, &value)| {
-                let time = start + (first + index) as f64 * step;
-                pos2(x_at(rect, span, time), y_at(rect, bounds, value))
-            })
-            .collect::<Vec<Pos2>>();
-        if points.len() == 1 {
-            painter.circle_filled(points[0], 2.0, color);
-        } else if !points.is_empty() {
-            painter.add(egui::Shape::line(points, Stroke::new(1.3, color)));
-        }
-        first += segment.len() + 1;
-    }
+    engineering_plot::runs(
+        values.iter().copied().enumerate(),
+        |&(index, value)| {
+            if !value.is_finite() {
+                return None;
+            }
+            let time = start + index as f64 * step;
+            Some(pos2(x_at(rect, span, time), y_at(rect, bounds, value)))
+        },
+        |_, _| false,
+        |run| engineering_plot::paint_run(painter, run, Stroke::new(1.3, color), 2.0),
+    );
 }
 
 pub(in crate::file_manager) fn paint_y_scale(
@@ -274,21 +280,28 @@ pub(in crate::file_manager) fn paint_y_scale(
     if !bounds.valid() {
         return;
     }
-    let tick = |y, value| {
-        painter.text(
-            pos2(rect.left() - 6.0, y),
-            Align2::RIGHT_CENTER,
-            display_value(f64::from(value), unit),
-            FontId::monospace(11.0),
-            color,
-        );
-    };
-    if bounds.min == bounds.max {
-        tick(rect.center().y, bounds.min);
+    let top_bottom = [(rect.top(), bounds.max), (rect.bottom(), bounds.min)];
+    let center = [(rect.center().y, bounds.min)];
+    let ticks: &[(f32, f32)] = if bounds.min == bounds.max {
+        &center
     } else {
-        tick(rect.top(), bounds.max);
-        tick(rect.bottom(), bounds.min);
-    }
+        &top_bottom
+    };
+    let marks = ticks
+        .iter()
+        .map(|&(y, value)| (y, display_value(f64::from(value), unit)));
+    engineering_plot::y_ticks(
+        painter,
+        rect,
+        Labels {
+            font: FontId::monospace(11.0),
+            color,
+            offset: 6.0,
+        },
+        Stroke::NONE,
+        0.0,
+        marks,
+    );
     if bounds.min <= 0.0 && bounds.max >= 0.0 {
         painter.hline(
             rect.x_range(),

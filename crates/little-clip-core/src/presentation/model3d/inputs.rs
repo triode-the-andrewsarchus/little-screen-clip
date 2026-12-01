@@ -1,19 +1,21 @@
 //! Descriptor-backed views for path-based asset parsers and their resources.
 use super::materials;
+use crate::kernel_interface::DocumentResources;
 use std::{
     borrow::Cow,
     collections::HashMap,
     fs::File,
-    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    io::{BufRead, BufReader, Seek, SeekFrom, Write},
     os::fd::AsRawFd,
     path::{Path, PathBuf},
 };
 
-const MAX_SOURCE: u64 = 512 * 1024 * 1024;
-const MAX_RESOURCES: usize = 4096;
+pub(super) const MAX_SOURCE: usize = 512 * 1024 * 1024;
+pub(super) const MAX_RESOURCES: usize = 4096;
 
 pub(super) struct Prepared {
     source: File,
+    directory: DocumentResources,
     resources: HashMap<PathBuf, File>,
     material_order: Vec<PathBuf>,
 }
@@ -23,21 +25,18 @@ fn descriptor(file: &File) -> PathBuf {
 fn error(error: impl ToString) -> String {
     error.to_string()
 }
-fn bounded(path: &Path) -> Result<Vec<u8>, String> {
-    let file = crate::kernel_interface::open_content(path, true).map_err(error)?;
-    let mut bytes = Vec::new();
-    file.take(MAX_SOURCE + 1)
-        .read_to_end(&mut bytes)
-        .map_err(error)?;
-    if bytes.len() as u64 > MAX_SOURCE {
-        return Err("Model source exceeds the 512 MiB import limit".into());
-    }
-    Ok(bytes)
+pub(super) fn open(path: &Path) -> Result<File, String> {
+    crate::kernel_interface::open_content(path, true).map_err(error)
+}
+pub(super) fn bounded(input: &mut File, limit: usize) -> Result<Vec<u8>, String> {
+    input.rewind().map_err(error)?;
+    crate::kernel_interface::read_bounded(input, limit).map_err(error)
 }
 impl Prepared {
-    fn new() -> Result<Self, String> {
+    fn new(path: &Path) -> Result<Self, String> {
         Ok(Self {
             source: tempfile::tempfile().map_err(error)?,
+            directory: DocumentResources::new(path).map_err(error)?,
             resources: HashMap::new(),
             material_order: Vec::new(),
         })
@@ -50,37 +49,31 @@ impl Prepared {
             if self.resources.len() >= MAX_RESOURCES {
                 return Err("Model exceeds the 4096-resource import limit".into());
             }
-            let file = match crate::kernel_interface::open_content(path, true) {
+            let file = match self.directory.open(path) {
                 Ok(file) => file,
                 Err(error) if missing_material && error.kind() == std::io::ErrorKind::NotFound => {
                     tempfile::tempfile().map_err(self::error)?
                 }
                 Err(error) => return Err(error.to_string()),
             };
-            if file.metadata().map_err(error)?.len() > MAX_SOURCE {
+            if file.metadata().map_err(error)?.len() > MAX_SOURCE as u64 {
                 return Err("Model resource exceeds the 512 MiB import limit".into());
             }
             self.resources.insert(path.into(), file);
         }
         Ok(descriptor(&self.resources[path]))
     }
-    pub fn obj(path: &Path) -> Result<Self, String> {
-        let mut prepared = Self::new()?;
-        let bytes = bounded(path)?;
-        let base = path.parent().unwrap_or_else(|| Path::new("."));
+    pub fn obj(path: &Path, input: &mut File, limit: usize) -> Result<Self, String> {
+        let mut prepared = Self::new(path)?;
+        let bytes = bounded(input, limit.min(MAX_SOURCE))?;
         for line in BufReader::new(bytes.as_slice()).lines() {
             let line = line.map_err(error)?;
-            let trimmed = line.trim();
-            if trimmed.split_whitespace().next() == Some("mtllib")
-                && !trimmed[6..].trim().is_empty()
-            {
-                // Match tobj's complete remainder, including spaces in filenames.
-                let library = base.join(trimmed[6..].trim());
-                let pinned = prepared.resource(&library, true)?;
+            if let Some(library) = materials::obj_library(&line)? {
+                let pinned = prepared.resource(library, true)?;
                 if prepared.material_order.len() >= MAX_RESOURCES {
                     return Err("OBJ exceeds the 4096-material-reference limit".into());
                 }
-                prepared.material_order.push(library);
+                prepared.material_order.push(library.into());
                 writeln!(prepared.source, "mtllib {}", pinned.display()).map_err(error)?;
             } else {
                 writeln!(prepared.source, "{line}").map_err(error)?;
@@ -93,29 +86,29 @@ impl Prepared {
         self.material_order
             .iter()
             .flat_map(|path| {
-                materials::load(&descriptor(&self.resources[path])).unwrap_or_default()
+                materials::load_with_resources(&descriptor(&self.resources[path]), None)
+                    .unwrap_or_default()
             })
             .map(|material| (material.name.clone(), material))
             .collect()
     }
-    pub fn gltf(path: &Path) -> Result<Self, String> {
-        let mut prepared = Self::new()?;
-        let bytes = bounded(path)?;
+    pub fn gltf(path: &Path, input: &mut File, limit: usize) -> Result<Self, String> {
+        let mut prepared = Self::new(path)?;
+        let bytes = bounded(input, limit.min(MAX_SOURCE))?;
         let binary = bytes.starts_with(b"glTF");
         if binary {
             let mut glb = gltf::binary::Glb::from_slice(&bytes).map_err(error)?;
-            glb.json = Cow::Owned(prepared.rewrite_json(path, &glb.json)?);
+            glb.json = Cow::Owned(prepared.rewrite_json(&glb.json)?);
             glb.to_writer(&mut prepared.source).map_err(error)?;
         } else {
-            let json = prepared.rewrite_json(path, &bytes)?;
+            let json = prepared.rewrite_json(&bytes)?;
             prepared.source.write_all(&json).map_err(error)?;
         }
         prepared.source.seek(SeekFrom::Start(0)).map_err(error)?;
         Ok(prepared)
     }
-    fn rewrite_json(&mut self, path: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    fn rewrite_json(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
         let mut document: serde_json::Value = serde_json::from_slice(bytes).map_err(error)?;
-        let base = path.parent().unwrap_or_else(|| Path::new("."));
         for group in ["buffers", "images"] {
             if let Some(entries) = document
                 .get_mut(group)
@@ -132,7 +125,7 @@ impl Prepared {
                     if uri.starts_with("data:") {
                         continue;
                     }
-                    let resource = resource_path(base, &uri)?;
+                    let resource = resource_path(&uri)?;
                     let pinned = self.resource(&resource, false)?;
                     if group == "images"
                         && entry.get("mimeType").is_none_or(serde_json::Value::is_null)
@@ -158,20 +151,13 @@ impl Prepared {
         serde_json::to_vec(&document).map_err(error)
     }
 }
-fn resource_path(base: &Path, uri: &str) -> Result<PathBuf, String> {
-    if let Some(path) = uri
-        .strip_prefix("file://")
-        .or_else(|| uri.strip_prefix("file:"))
-    {
-        return Ok(PathBuf::from(path));
-    }
-    if uri.contains(':') {
-        return Err("Unsupported model resource URI scheme".into());
-    }
+pub(super) fn resource_path(uri: &str) -> Result<PathBuf, String> {
     let decoded = percent_encoding::percent_decode_str(uri)
         .decode_utf8()
         .map_err(error)?;
-    Ok(base.join(decoded.as_ref()))
+    DocumentResources::relative(&decoded)
+        .map(Path::to_owned)
+        .map_err(error)
 }
 
 #[cfg(test)]
@@ -188,16 +174,21 @@ mod tests {
         )
         .unwrap();
         std::fs::write(&library, "newmtl Red\nKd 1 0 0\n").unwrap();
-        let input = Prepared::obj(&path).unwrap();
+        let input = Prepared::obj(&path, &mut open(&path).unwrap(), MAX_SOURCE).unwrap();
         std::fs::rename(&library, temp.path().join("original.mtl")).unwrap();
         std::os::unix::fs::symlink("/dev/null", &library).unwrap();
         let asset = scenix_loader::obj::load_with_materials(input.path()).unwrap();
         assert_eq!(asset.geometries.len(), 1);
         assert_eq!(input.materials()["Red"].diffuse, [1.0, 0.0, 0.0]);
-        assert!(Prepared::obj(&path).is_err());
+        assert!(Prepared::obj(&path, &mut open(&path).unwrap(), MAX_SOURCE).is_err());
         std::fs::remove_file(&library).unwrap();
         assert!(
-            scenix_loader::obj::load_with_materials(Prepared::obj(&path).unwrap().path()).is_ok()
+            scenix_loader::obj::load_with_materials(
+                Prepared::obj(&path, &mut open(&path).unwrap(), MAX_SOURCE)
+                    .unwrap()
+                    .path()
+            )
+            .is_ok()
         );
     }
     #[test]
@@ -207,7 +198,7 @@ mod tests {
         let buffer = temp.path().join("buffer space.bin");
         std::fs::write(&buffer, b"original bytes").unwrap();
         std::fs::write(&path,r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"buffer%20space.bin","byteLength":14}]}"#).unwrap();
-        let input = Prepared::gltf(&path).unwrap();
+        let input = Prepared::gltf(&path, &mut open(&path).unwrap(), MAX_SOURCE).unwrap();
         std::fs::rename(&buffer, temp.path().join("original.bin")).unwrap();
         std::os::unix::fs::symlink("/proc/uptime", &buffer).unwrap();
         let document: serde_json::Value =
@@ -217,13 +208,10 @@ mod tests {
             std::fs::read(uri.strip_prefix("file:").unwrap()).unwrap(),
             b"original bytes"
         );
-        assert!(Prepared::gltf(&path).is_err());
-        assert_eq!(
-            resource_path(temp.path(), "a?b#c.bin").unwrap(),
-            temp.path().join("a?b#c.bin")
-        );
-        assert!(resource_path(temp.path(), "https://example.com/x").is_err());
-        assert!(resource_path(temp.path(), "%FF.bin").is_err());
+        assert!(Prepared::gltf(&path, &mut open(&path).unwrap(), MAX_SOURCE).is_err());
+        assert_eq!(resource_path("a?b#c.bin").unwrap(), Path::new("a?b#c.bin"));
+        assert!(resource_path("https://example.com/x").is_err());
+        assert!(resource_path("%FF.bin").is_err());
     }
     #[test]
     fn gltf_and_glb_vendor_imports_keep_external_buffers_and_images_pinned() {
@@ -241,7 +229,7 @@ mod tests {
         let mut json = serde_json::json!({"asset":{"version":"2.0"},"buffers":[{"uri":"geometry.bin","byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0,"images":[{"uri":"texture.png"}]});
         let path = temp.path().join("mesh.gltf");
         std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
-        let input = Prepared::gltf(&path).unwrap();
+        let input = Prepared::gltf(&path, &mut open(&path).unwrap(), MAX_SOURCE).unwrap();
         json["buffers"][0].as_object_mut().unwrap().remove("uri");
         let binary = gltf::binary::Glb {
             header: gltf::binary::Header {
@@ -254,7 +242,7 @@ mod tests {
         };
         let glb = temp.path().join("mesh.glb");
         binary.to_writer(File::create(&glb).unwrap()).unwrap();
-        let glb_input = Prepared::gltf(&glb).unwrap();
+        let glb_input = Prepared::gltf(&glb, &mut open(&glb).unwrap(), MAX_SOURCE).unwrap();
         for (path, original) in [(&buffer, "old.bin"), (&texture, "old.png")] {
             std::fs::rename(path, temp.path().join(original)).unwrap();
             std::os::unix::fs::symlink("/dev/null", path).unwrap();
@@ -265,8 +253,8 @@ mod tests {
                 .unwrap();
             assert_eq!(asset.meshes.len(), 1);
         }
-        assert!(Prepared::gltf(&path).is_err());
-        assert!(Prepared::gltf(&glb).is_err());
+        assert!(Prepared::gltf(&path, &mut open(&path).unwrap(), MAX_SOURCE).is_err());
+        assert!(Prepared::gltf(&glb, &mut open(&glb).unwrap(), MAX_SOURCE).is_err());
     }
     #[test]
     fn obj_material_name_overrides_follow_original_library_order() {
@@ -280,7 +268,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            Prepared::obj(&path).unwrap().materials()["Shared"].diffuse,
+            Prepared::obj(&path, &mut open(&path).unwrap(), MAX_SOURCE)
+                .unwrap()
+                .materials()["Shared"]
+                .diffuse,
             [1.0, 0.0, 0.0]
         );
     }

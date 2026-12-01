@@ -4,13 +4,17 @@
 //! virtual filesystems under `$XDG_RUNTIME_DIR/fuse-binwalk/<binary_name>-<hash>/`.
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::ErrorKind;
+use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use little_clip_core::{
     BackgroundJobs, JobError, JobTicket,
-    process::{CommandError, CommandOutput, CommandRequest},
+    kernel_interface::{self, MountIdentity},
+    process::{CommandError, CommandOutput, CommandRequest, duplicate_inherited_handle},
 };
 use sha2::{Digest, Sha256};
 
@@ -193,6 +197,7 @@ pub(super) fn run_fusermount(mount_point: &Path) -> Result<CommandOutput, Comman
     let run = |program| {
         super::mounts::mount_command(program)
             .arg("-u")
+            .arg("--")
             .arg(mount_point)
             .run()
     };
@@ -220,22 +225,56 @@ fn unmount_fuse(mount_point: &Path) -> Result<(), String> {
 /// Mounts the specified binary file at its designated runtime mount point using the
 /// built-in `--internal-fuse-binwalk-daemon` worker.
 pub fn mount_fuse_binwalk(binary_path: &Path, writable: bool) -> Result<PathBuf, String> {
-    if !binary_path.is_file() {
-        return Err(format!("'{}' is not a regular file", binary_path.display()));
-    }
-
+    let source = kernel_interface::open_content(binary_path, true)
+        .map_err(|error| format!("Cannot open binary '{}': {error}", binary_path.display()))?;
     let mount_point = mount_point_for_binary(binary_path);
+    match std::fs::symlink_metadata(&mount_point) {
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err(format!(
+                "Mount point is not a directory: '{}'",
+                mount_point.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
     if is_fuse_binwalk_mounted(&mount_point) {
         unmount_fuse_binwalk(&mount_point)?;
     }
 
-    std::fs::create_dir_all(&mount_point).map_err(|e| {
+    let directory = kernel_interface::create_content_directory(&mount_point).map_err(|e| {
         format!(
             "Failed to create mount directory '{}': {e}",
             mount_point.display()
         )
     })?;
+    let directory_identity =
+        MountIdentity::pinned(&directory).map_err(|error| error.to_string())?;
+    let cleanup = || {
+        if MountIdentity::directory(&mount_point).ok() == Some(directory_identity) {
+            let _ = std::fs::remove_dir(&mount_point);
+        }
+    };
+    if let Err(error) = launch_mount_worker(&source, &directory, writable) {
+        cleanup();
+        return Err(error);
+    }
 
+    // The worker forks before the daemon registers the FUSE mount.
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(3) {
+        if is_fuse_binwalk_mounted(&mount_point) {
+            return Ok(mount_point);
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    cleanup();
+    Err("Timed out waiting for FUSE mount to become ready (check /dev/fuse permissions)".into())
+}
+
+fn launch_mount_worker(source: &File, directory: &File, writable: bool) -> Result<(), String> {
     let current_exe =
         std::env::current_exe().map_err(|e| format!("Failed to locate current executable: {e}"))?;
     // The launcher scans before it forks. Its service daemon enters a
@@ -249,44 +288,71 @@ pub fn mount_fuse_binwalk(binary_path: &Path, writable: bool) -> Result<PathBuf,
         cmd = cmd.arg("-w");
     }
 
+    let (cmd, source_fd) = cmd
+        .inherit_handle(source)
+        .map_err(|error| error.to_string())?;
+    let (cmd, directory_fd) = cmd
+        .inherit_handle(directory)
+        .map_err(|error| error.to_string())?;
     let output = cmd
-        .arg(binary_path)
-        .arg(&mount_point)
+        .arg("--")
+        .arg(source_fd.to_string())
+        .arg(directory_fd.to_string())
         .run()
         .map_err(|e| format!("Failed to execute mount worker: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
 
-    if !output.status.success() {
-        let _ = std::fs::remove_dir(&mount_point);
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if !stderr.is_empty() {
-            return Err(stderr);
-        }
-        return Err(format!(
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.trim().is_empty() {
+        Err(format!(
             "Mount worker exited with code {:?}",
             output.status.code()
-        ));
+        ))
+    } else {
+        Err(stderr.trim().into())
     }
-
-    // Poll `/proc/mounts` until the daemon's `spawn_mount2` registers the mount.
-    let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_secs(3) {
-        if is_fuse_binwalk_mounted(&mount_point) {
-            return Ok(mount_point);
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    }
-
-    let _ = std::fs::remove_dir(&mount_point);
-    Err("Timed out waiting for FUSE mount to become ready (check /dev/fuse permissions)".into())
 }
 
 /// Runs the internal daemon for `fuse_binwalk` mounting (invoked by `--internal-fuse-binwalk-daemon`).
 pub fn run_fuse_binwalk_daemon(
-    binary_path: &Path,
-    mount_point: &Path,
+    source_fd: RawFd,
+    directory_fd: RawFd,
     writable: bool,
 ) -> Result<(), String> {
-    fuse_binwalk::run_mount_daemon(binary_path, mount_point, writable).map_err(|e| format!("{e:#}"))
+    let source = duplicate_inherited_handle(source_fd).map_err(|error| error.to_string())?;
+    let directory = duplicate_inherited_handle(directory_fd).map_err(|error| error.to_string())?;
+    if kernel_interface::classify_handle(&source)
+        .map_err(|error| error.to_string())?
+        .protected()
+        || !source
+            .metadata()
+            .map_err(|error| error.to_string())?
+            .is_file()
+    {
+        return Err("Source descriptor is not ordinary file content".into());
+    }
+    if kernel_interface::classify_handle(&directory)
+        .map_err(|error| error.to_string())?
+        .protected()
+        || !directory
+            .metadata()
+            .map_err(|error| error.to_string())?
+            .is_dir()
+    {
+        return Err("Mount descriptor is not an ordinary directory".into());
+    }
+    // The writable store reopens this descriptor view throughout the daemon's
+    // lifetime. Keep both descriptors owned across the library's daemon fork.
+    let binary_view = format!("/proc/self/fd/{}", source.as_raw_fd());
+    let directory_view = format!("/proc/self/fd/{}", directory.as_raw_fd());
+    fuse_binwalk::run_mount_daemon(
+        Path::new(&binary_view),
+        Path::new(&directory_view),
+        writable,
+    )
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Completion outcome produced by [`MountManager::tick`].
@@ -421,6 +487,29 @@ impl MountManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_rejects_protected_and_wrong_kind_descriptors_before_mounting() {
+        let directory = tempfile::tempdir().unwrap();
+        let ordinary = kernel_interface::pin_content_directory(directory.path()).unwrap();
+        let source = tempfile::tempfile().unwrap();
+        let proc_file = kernel_interface::pin(Path::new("/proc/uptime"), true).unwrap();
+        let proc_dir = kernel_interface::pin(Path::new("/proc"), true).unwrap();
+        for source in [&proc_file, &ordinary] {
+            assert!(
+                run_fuse_binwalk_daemon(source.as_raw_fd(), ordinary.as_raw_fd(), false)
+                    .unwrap_err()
+                    .contains("Source descriptor")
+            );
+        }
+        for target in [&proc_dir, &source] {
+            assert!(
+                run_fuse_binwalk_daemon(source.as_raw_fd(), target.as_raw_fd(), true)
+                    .unwrap_err()
+                    .contains("Mount descriptor")
+            );
+        }
+    }
 
     #[test]
     fn test_mount_menu_label_respects_shift() {

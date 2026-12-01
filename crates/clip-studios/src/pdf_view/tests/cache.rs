@@ -158,6 +158,22 @@ fn inline_preview_fits_non_square_pdf_raster_without_distortion() {
 }
 
 #[test]
+fn invalid_page_numbers_do_not_schedule_or_replace_a_decode() {
+    let ctx = egui::Context::default();
+    let mut state = raster_state(1, 16);
+    state.selected_page = Some(0);
+    state.decode_requests.extend([0, usize::MAX]);
+    state.schedule_page_decode(&ctx);
+    assert!(state.decode_job.is_none());
+
+    assert!(state.ensure_page_texture(1, &ctx).is_none());
+    state.schedule_page_decode(&ctx);
+    assert_eq!(state.decode_job.as_ref().unwrap().raster.page_num(), 1);
+    state.schedule_page_decode(&ctx);
+    assert!(!state.decode_job.as_ref().unwrap().cancelled);
+}
+
+#[test]
 fn decode_requests_are_bounded_deduplicated_and_selected_first() {
     let ctx = egui::Context::default();
     let mut state = raster_state(100, 16);

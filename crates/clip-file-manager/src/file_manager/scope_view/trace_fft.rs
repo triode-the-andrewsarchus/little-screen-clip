@@ -1,5 +1,6 @@
 use super::{Viewer, plot, spectrum_input};
 use crate::file_manager::signal_view::filter_editor::filter_ink;
+use crate::file_manager::signal_view::frequency_plot::SpectrumRequest;
 pub(super) use crate::file_manager::signal_view::frequency_plot::TraceSpectrum;
 use egui::{Rect, Ui};
 use little_clip_core::engineering::analysis::Clock;
@@ -79,11 +80,13 @@ impl Viewer {
                 rect,
                 ("scope-trace-fft", trace),
                 color,
-                input,
-                interval,
-                self.spectrum_window,
-                self.spectrum_db,
-                clock,
+                SpectrumRequest {
+                    input,
+                    interval,
+                    window: self.spectrum_window,
+                    db: self.spectrum_db,
+                    clock,
+                },
             );
             if evidence.is_some() {
                 self.inline_fft_evidence = evidence;
