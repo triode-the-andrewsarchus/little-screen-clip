@@ -494,7 +494,7 @@ fn renamed_source(
     let destination = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
     let source = crate::file_source::FileSource::capture_file(file)
         .map_err(|e| format!("Rename completed, but its new identity is unavailable: {e}"))?;
-    let installed = crate::file_source::open_regular_file(&destination, false)
+    let installed = little_clip_core::kernel_interface::pin(&destination, false)
         .map_err(|e| format!("Rename completed, but its destination is unavailable: {e}"))?;
     if crate::file_source::FileSource::capture_file(&installed).map_err(|e| {
         format!("Rename completed, but its destination identity is unavailable: {e}")
@@ -518,7 +518,7 @@ fn relocate(path: &mut PathBuf, source: &Path, destination: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     #[test]
     fn rename_result_uses_the_pinned_directory_after_parent_replacement() {
@@ -545,6 +545,12 @@ mod tests {
         let source = renamed_source(&directory, &file, name).unwrap();
         assert_eq!(source.path(), moved.join(name));
         assert_eq!(std::fs::read(source.path()).unwrap(), b"original bytes");
+
+        std::fs::set_permissions(source.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            renamed_source(&directory, &file, name).unwrap().path(),
+            source.path()
+        );
 
         std::fs::rename(moved.join(name), moved.join("again.txt")).unwrap();
         std::fs::write(moved.join(name), b"replacement entry").unwrap();
