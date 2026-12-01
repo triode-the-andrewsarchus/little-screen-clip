@@ -1,5 +1,6 @@
 //! Shared power, spectrum, and sample-coordinate drawing for I/Q views.
 use super::spectrum::strongest_bin;
+use crate::file_manager::engineering_plot::{self, Labels};
 use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, pos2};
 use little_clip_core::engineering::{
     iq::{DBFS_FLOOR, PowerOverview, Spectrum},
@@ -75,35 +76,30 @@ pub(super) fn draw_activity(
     threshold: Option<f32>,
 ) {
     let paint = painter.with_clip_rect(rect);
-    let mut mean = Vec::with_capacity(overview.bins.len());
-    for bin in &overview.bins {
-        if bin.samples.end <= span.start || bin.samples.start >= span.end {
-            continue;
-        }
-        let sample = bin.samples.start + (bin.samples.end - bin.samples.start) / 2;
-        let x = x_at(rect, span, sample);
-        if let (Some(minimum), Some(peak)) = (bin.minimum_dbfs, bin.peak_dbfs) {
-            let alpha = if bin.exact() { 0.42 } else { 0.25 };
-            paint.line_segment(
-                [
-                    pos2(x, y_at(rect, scale, minimum)),
-                    pos2(x, y_at(rect, scale, peak)),
-                ],
-                Stroke::new(1.0, SIGNAL.gamma_multiply(alpha)),
-            );
-        }
-        if let Some(value) = bin.mean_dbfs {
-            mean.push(pos2(x, y_at(rect, scale, value)));
-        } else if mean.len() > 1 {
-            paint.add(egui::Shape::line(
-                std::mem::take(&mut mean),
-                Stroke::new(1.0, SIGNAL),
-            ));
-        }
-    }
-    if mean.len() > 1 {
-        paint.add(egui::Shape::line(mean, Stroke::new(1.0, SIGNAL)));
-    }
+    let bins = overview
+        .bins
+        .iter()
+        .filter(|bin| bin.samples.end > span.start && bin.samples.start < span.end);
+    engineering_plot::runs(
+        bins,
+        |bin| {
+            let sample = bin.samples.start + (bin.samples.end - bin.samples.start) / 2;
+            let x = x_at(rect, span, sample);
+            if let (Some(minimum), Some(peak)) = (bin.minimum_dbfs, bin.peak_dbfs) {
+                let alpha = if bin.exact() { 0.42 } else { 0.25 };
+                paint.line_segment(
+                    [
+                        pos2(x, y_at(rect, scale, minimum)),
+                        pos2(x, y_at(rect, scale, peak)),
+                    ],
+                    Stroke::new(1.0, SIGNAL.gamma_multiply(alpha)),
+                );
+            }
+            bin.mean_dbfs.map(|value| pos2(x, y_at(rect, scale, value)))
+        },
+        |_, _| false,
+        |run| engineering_plot::paint_run(&paint, run, Stroke::new(1.0, SIGNAL), 0.0),
+    );
     if let Some(level) = threshold.filter(|level| scale.contains(level)) {
         paint.hline(
             rect.x_range(),
@@ -141,20 +137,22 @@ pub(super) fn time_ticks(
     rate: Option<f64>,
     color: Color32,
 ) {
-    for (fraction, align) in [
-        (0.0, Align2::LEFT_TOP),
-        (0.5, Align2::CENTER_TOP),
-        (1.0, Align2::RIGHT_TOP),
-    ] {
+    let marks = engineering_plot::fractions(2).map(|fraction| {
         let at = sample_fraction(span, fraction);
-        painter.text(
-            pos2(egui::lerp(rect.x_range(), fraction), rect.bottom() + 2.0),
-            align,
+        (
+            egui::lerp(rect.x_range(), fraction),
+            fraction,
             sample_label(at, rate),
-            FONT,
-            color,
-        );
-    }
+        )
+    });
+    engineering_plot::x_ticks(
+        painter,
+        rect.bottom(),
+        Labels::mono(color, 2.0),
+        std::iter::empty(),
+        Stroke::NONE,
+        marks,
+    );
 }
 
 pub(super) fn spectrum(
@@ -176,7 +174,7 @@ pub(super) fn spectrum(
         .filter(|value| value.is_finite());
     let peak = finite.clone().fold(DBFS_FLOOR, f32::max) + shift;
     let scale = (peak - 85.0)..(peak + 4.0);
-    for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+    for fraction in engineering_plot::fractions(4) {
         let y = egui::lerp(rect.y_range(), fraction);
         painter.hline(
             rect.x_range(),
@@ -187,16 +185,16 @@ pub(super) fn spectrum(
     let paint = painter.with_clip_rect(rect);
     let bins = &frame.bins_dbfs;
     let columns = column_count(rect, bins.len());
-    let plot = (0..columns)
-        .filter_map(|column| {
+    engineering_plot::runs(
+        0..columns,
+        |&column| {
             let bin = column_peak(bins, columns, column)?;
             let x = egui::lerp(rect.x_range(), bin_fraction(column, columns));
             Some(pos2(x, y_at(rect, &scale, bins[bin] + shift)))
-        })
-        .collect::<Vec<_>>();
-    if plot.len() > 1 {
-        paint.add(egui::Shape::line(plot, Stroke::new(1.25, SIGNAL)));
-    }
+        },
+        |_, _| false,
+        |run| engineering_plot::paint_run(&paint, run, Stroke::new(1.25, SIGNAL), 0.0),
+    );
     if let Some(cursor) = frequency_cursor {
         paint.vline(
             egui::lerp(
@@ -277,23 +275,23 @@ pub(super) fn frequency_ticks(
     absolute: bool,
     ink: Color32,
 ) {
-    for (fraction, align) in [
-        (0.0, Align2::LEFT_TOP),
-        (0.5, Align2::CENTER_TOP),
-        (1.0, Align2::RIGHT_TOP),
-    ] {
-        if fraction == 0.5 && rect.width() < 255.0 {
-            continue;
-        }
+    let divisions = if rect.width() >= 255.0 { 2 } else { 1 };
+    let marks = engineering_plot::fractions(divisions).map(|fraction| {
         let bin = bin_at_fraction(fraction, frame.bins_dbfs.len());
-        painter.text(
-            pos2(egui::lerp(rect.x_range(), fraction), rect.bottom() + 2.0),
-            align,
+        (
+            egui::lerp(rect.x_range(), fraction),
+            fraction,
             frequency_label(frame, bin, absolute),
-            FONT,
-            ink,
-        );
-    }
+        )
+    });
+    engineering_plot::x_ticks(
+        painter,
+        rect.bottom(),
+        Labels::mono(ink, 2.0),
+        std::iter::empty(),
+        Stroke::NONE,
+        marks,
+    );
 }
 
 pub(super) fn frequency_axis(spectrum: &Spectrum, absolute: bool) -> &'static str {

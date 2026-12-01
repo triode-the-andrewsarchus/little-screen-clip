@@ -2,7 +2,10 @@ use egui::{Align2, FontId, Painter, Rect, Stroke, pos2};
 use little_clip_core::engineering::packets::ActivityBin;
 use std::ops::Range;
 
-use crate::ui_appearance::WorkbenchColors;
+use crate::{
+    file_manager::engineering_plot::{self, ActivityBar},
+    ui_appearance::WorkbenchColors,
+};
 
 pub(super) type Bounds = [i128; 2];
 
@@ -11,13 +14,11 @@ pub(super) fn bounds(bins: &[ActivityBin]) -> Option<Bounds> {
 }
 
 pub(super) fn at(rect: Rect, [start, end]: Bounds, x: f32) -> i128 {
-    let fraction = ((x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
-    start + ((end - start) as f64 * f64::from(fraction)) as i128
+    start.saturating_add(engineering_plot::tick_offset(rect, end.saturating_sub(start), x) as i128)
 }
 
 pub(super) fn x_at(rect: Rect, [start, end]: Bounds, time: i128) -> f32 {
-    let fraction = (time - start) as f64 / (end - start).max(1) as f64;
-    rect.left() + rect.width() * fraction as f32
+    engineering_plot::tick_x(rect, start, end, time)
 }
 
 pub(super) fn nearest(bins: &[ActivityBin], ns: i128) -> Option<ActivityBin> {
@@ -62,23 +63,19 @@ pub(super) fn draw(painter: &Painter, rect: Rect, bins: &[ActivityBin], colors: 
         );
         return;
     };
-    let mut mesh = egui::Mesh::default();
-    let highest = bins.iter().map(|bin| bin.packets).max().unwrap_or(1);
-    let baseline = rect.bottom() - 2.0;
-    let height = (rect.height() - 6.0).max(0.0);
-    for bin in bins {
-        let start = x_at(rect, bounds, bin.start_ns);
-        let width = (x_at(rect, bounds, bin.end_ns) - start).max(1.0);
-        let count = ((bin.packets as f64).ln_1p() / (highest as f64).ln_1p()) as f32;
-        mesh.add_colored_rect(
-            Rect::from_min_max(
-                pos2(start, baseline - height * count),
-                pos2((start + width).min(rect.right()), baseline),
-            ),
-            colors.accent,
-        );
-    }
-    painter.with_clip_rect(rect).add(mesh);
+    engineering_plot::activity_bars(
+        painter,
+        rect,
+        bounds[0]..bounds[1],
+        bins.iter().map(|bin| ActivityBar {
+            time: bin.start_ns..bin.end_ns,
+            count: bin.packets,
+            alert: false,
+        }),
+        [4.0, 2.0],
+        colors.accent,
+        colors.warning,
+    );
 }
 
 pub(super) fn mark(

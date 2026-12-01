@@ -1,4 +1,5 @@
 use super::Task;
+use crate::file_manager::engineering_plot::{self, Scale};
 use crate::file_manager::read_job::{KeyedJob, RASTER_REPAINT, poll_current};
 use crate::{
     file_manager::{
@@ -373,15 +374,12 @@ impl Graph {
         }
         let painter = painter.with_clip_rect(plot);
         for (color, points) in &self.curves {
-            let screen = |&[a, b]: &[f64; 2]| pos2(x.screen_at(a), y.screen_at(b));
-            if let [point] = points.as_slice() {
-                painter.circle_filled(screen(point), 3.0, *color);
-            } else {
-                painter.add(egui::Shape::line(
-                    points.iter().map(screen).collect(),
-                    Stroke::new(1.6, *color),
-                ));
-            }
+            engineering_plot::runs(
+                points,
+                |&&[a, b]| Some(pos2(x.screen_at(a), y.screen_at(b))),
+                |_, _| false,
+                |run| engineering_plot::paint_run(&painter, run, Stroke::new(1.6, *color), 3.0),
+            );
         }
         if let Some(pointer) = response
             .hover_pos()
@@ -389,7 +387,7 @@ impl Graph {
         {
             painter.vline(pointer.x, plot.y_range(), Stroke::new(1.0, Color32::GRAY));
             let x = x.value_at(pointer.x);
-            let x = if self.log_x { 10_f64.powf(x) } else { x };
+            let x = Scale::decades(self.log_x).value(x);
             ui.label(format!("X {x:.6e}"));
         }
     }
@@ -407,7 +405,7 @@ fn curves(pair: [Option<Sweep<'_>>; 2], phase: bool, log_x: bool) -> Vec<(Color3
                 run.iter()
                     .map(|point| {
                         [
-                            if log_x { point.x.log10() } else { point.x },
+                            Scale::decades(log_x).position(point.x),
                             point.ordinate(phase && sweep.plot.is_complex),
                         ]
                     })

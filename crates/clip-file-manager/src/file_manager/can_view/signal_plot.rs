@@ -1,4 +1,5 @@
 use super::{Capture, JOBS, activity, database};
+use crate::file_manager::engineering_plot::{self, Labels};
 use crate::{
     file_manager::{
         capture_browse::{Job, keyed_poll, start},
@@ -6,7 +7,7 @@ use crate::{
     },
     ui_appearance::WorkbenchColors,
 };
-use egui::{Align2, FontId, Painter, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Align2, FontId, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
 use little_clip_core::engineering::can::{
     Channel, Identifier, Index,
     dbc::Database,
@@ -346,24 +347,26 @@ fn paint_time_axis(
     if !rect.is_positive() {
         return;
     }
-    let divisions: i128 = if rect.width() >= 460.0 { 4 } else { 1 };
+    let divisions = if rect.width() >= 460.0 { 4 } else { 1 };
     let width = span.end.saturating_sub(1) - span.start;
-    for tick in 0..=divisions {
-        let time = span.start + width * tick / divisions;
-        let x = rect.left() + rect.width() * tick as f32 / divisions as f32;
-        let align = match tick {
-            0 => Align2::LEFT_TOP,
-            tick if tick == divisions => Align2::RIGHT_TOP,
-            _ => Align2::CENTER_TOP,
-        };
-        painter.text(
-            pos2(x, rect.top()),
-            align,
-            activity::time_label(time - origin),
-            FontId::monospace(10.0),
-            colors.text_muted,
-        );
-    }
+    let marks = engineering_plot::fractions(divisions)
+        .enumerate()
+        .map(|(tick, fraction)| {
+            let time = span.start + width * tick as i128 / divisions as i128;
+            (
+                egui::lerp(rect.x_range(), fraction),
+                fraction,
+                activity::time_label(time - origin),
+            )
+        });
+    engineering_plot::x_ticks(
+        painter,
+        rect.top(),
+        Labels::mono(colors.text_muted, 0.0),
+        std::iter::empty(),
+        Stroke::NONE,
+        marks,
+    );
 }
 
 fn pick_signal_point(
@@ -541,40 +544,35 @@ fn paint_series(
             .add(gaps);
     }
     let scale = ValueScale::from_points(&series.points)?;
-    let font = FontId::monospace(10.0);
     let ticks: &[f64] = if scale.width == 0.0 {
         &[0.5]
     } else {
         &[0.0, 0.5, 1.0]
     };
-    for &tick in ticks {
+    let marks = ticks.iter().map(|&tick| {
         let y = rect.bottom() - rect.height() * tick as f32;
-        painter.hline(
-            rect.x_range(),
-            y,
-            Stroke::new(0.5, colors.text_muted.gamma_multiply(0.35)),
-        );
-        painter.text(
-            pos2(rect.left() - 4.0, y),
-            Align2::RIGHT_CENTER,
-            database::physical(scale.width.mul_add(tick, scale.floor) * scale.gain, unit),
-            font.clone(),
-            colors.text_muted,
-        );
-    }
+        let value = database::physical(scale.width.mul_add(tick, scale.floor) * scale.gain, unit);
+        (y, value)
+    });
+    engineering_plot::y_ticks(
+        painter,
+        rect,
+        Labels::mono(colors.text_muted, 4.0),
+        Stroke::new(0.5, colors.text_muted.gamma_multiply(0.35)),
+        0.0,
+        marks,
+    );
     let plot = painter.with_clip_rect(rect.expand(2.0).intersect(painter.clip_rect()));
-    let mut points: Vec<egui::Pos2> = Vec::new();
     let mut dots = egui::Mesh::default();
-    for point in &series.points {
-        if let Some(value) = finite_value(point) {
-            let y = scale.y(rect, value);
-            let x = activity::x(rect, span, point.time_ns);
-            points.push(pos2(x, y));
-        } else {
-            paint_points(&plot, &mut points, &mut dots, colors.accent, series.reduced);
-        }
-    }
-    paint_points(&plot, &mut points, &mut dots, colors.accent, series.reduced);
+    engineering_plot::runs(
+        &series.points,
+        |point| {
+            finite_value(point)
+                .map(|value| pos2(activity::x(rect, span, point.time_ns), scale.y(rect, value)))
+        },
+        |_, _| false,
+        |run| paint_points(&plot, run, &mut dots, colors.accent, series.reduced),
+    );
     if !dots.is_empty() {
         plot.add(dots);
     }
@@ -587,23 +585,22 @@ fn missing_y(rect: Rect) -> f32 {
 
 fn paint_points(
     painter: &Painter,
-    points: &mut Vec<egui::Pos2>,
+    points: Vec<egui::Pos2>,
     dots: &mut egui::Mesh,
     color: egui::Color32,
     reduced: bool,
 ) {
     if reduced || points.len() <= 1 {
-        for point in points.drain(..) {
+        for point in points {
             dots.add_colored_rect(Rect::from_center_size(point, vec2(2.6, 2.6)), color);
         }
     } else {
-        let line = std::mem::take(points);
-        if line.len() <= 160 {
-            for &point in &line {
+        if points.len() <= 160 {
+            for &point in &points {
                 painter.circle_filled(point, 1.7, color);
             }
         }
-        painter.add(Shape::line(line, Stroke::new(1.1, color)));
+        engineering_plot::paint_run(painter, points, Stroke::new(1.1, color), 0.0);
     }
 }
 

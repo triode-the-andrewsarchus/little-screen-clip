@@ -19,6 +19,7 @@ mod eda;
 mod edit_ui;
 mod edits;
 mod embroidery;
+mod engineering_plot;
 mod external;
 mod filesystem;
 mod font_strip;

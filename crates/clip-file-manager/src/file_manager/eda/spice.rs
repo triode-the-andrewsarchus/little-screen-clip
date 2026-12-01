@@ -2,8 +2,11 @@
 //! SPICE/LTspice simulation waveforms (`.raw`), and LTspice plot settings (`.plt`).
 
 use super::ViewerState;
-use crate::ui_appearance::WorkbenchColors;
 use crate::ui_ext::PlotAxis;
+use crate::{
+    file_manager::engineering_plot::{self, Labels, Scale},
+    ui_appearance::WorkbenchColors,
+};
 use egui::{Align2, Color32, FontId, Rect, Stroke, Ui, pos2, vec2};
 use little_clip_core::eda::spice::{
     LtspicePlotDocument, RawAnalysisKind, SpiceNetlistDocument, SpicePreviewSample,
@@ -431,7 +434,7 @@ pub(super) fn paint_raw_center(
         return format!("{} · No finite axis samples", plot.kind.label());
     };
     let log_x = plot.log_x();
-    let [xmin, xmax] = x_range.map(|x| axis_position(x, log_x));
+    let [xmin, xmax] = x_range.map(|x| Scale::decades(log_x).position(x));
     let (ymin, ymax) = compute_y_bounds(plot, state);
     let plot_rect = raw_plot_rect(rect);
     if plot_rect.width() <= 4.0 || plot_rect.height() <= 4.0 {
@@ -448,10 +451,6 @@ pub(super) fn paint_raw_center(
     paint_trace_curves(&painter, plot_rect, plot, [x, y], state);
     paint_axis_labels(&painter, plot_rect, [x, y], log_x, colors);
     hover_readout(ui, &painter, plot_rect, plot, [x, y], state)
-}
-
-fn axis_position(x: f64, log_x: bool) -> f64 {
-    if log_x { x.log10() } else { x }
 }
 
 fn compute_y_bounds(plot: &SpiceRawPlot, state: &ViewerState) -> (f64, f64) {
@@ -502,7 +501,7 @@ fn paint_trace_curves(
     let log_x = plot.log_x();
     let point = |sample: &SpicePreviewSample| {
         pos2(
-            x.screen_at(axis_position(sample.x, log_x)),
+            x.screen_at(Scale::decades(log_x).position(sample.x)),
             y.screen_at(sample.ordinate(phase)),
         )
     };
@@ -517,11 +516,12 @@ fn paint_trace_curves(
             .sweeps()
             .flat_map(|sweep| sweep.chunk_by(SpicePreviewSample::shares_run_with))
         {
-            if let [sample] = run {
-                scope_painter.circle_filled(point(sample), stroke.width * 0.5, stroke.color);
-            } else {
-                scope_painter.add(egui::Shape::line(run.iter().map(point).collect(), stroke));
-            }
+            engineering_plot::runs(
+                run,
+                |sample| Some(point(sample)),
+                |_, _| false,
+                |run| engineering_plot::paint_run(&scope_painter, run, stroke, stroke.width * 0.5),
+            );
         }
     }
 }
@@ -533,24 +533,22 @@ pub(in crate::file_manager) fn paint_axis_labels(
     log_x: bool,
     colors: WorkbenchColors,
 ) {
-    let [x0, x1] = [rect.left(), rect.right()].map(|pixel| {
-        let value = x.value_at(pixel);
-        if log_x { 10_f64.powf(value) } else { value }
+    let scale = Scale::decades(log_x);
+    let marks = [(rect.left(), 0.0), (rect.right(), 1.0)].map(|(pixel, fraction)| {
+        let value = scale.value(x.value_at(pixel));
+        (pixel, fraction, format!("{value:.3e}"))
     });
-    let font = FontId::proportional(10.0);
-    painter.text(
-        pos2(rect.left(), rect.bottom() + 4.0),
-        Align2::LEFT_TOP,
-        format!("{x0:.3e}"),
-        font.clone(),
-        colors.text_secondary,
-    );
-    painter.text(
-        pos2(rect.right(), rect.bottom() + 4.0),
-        Align2::RIGHT_TOP,
-        format!("{x1:.3e}"),
-        font,
-        colors.text_secondary,
+    engineering_plot::x_ticks(
+        painter,
+        rect.bottom(),
+        Labels {
+            font: FontId::proportional(10.0),
+            color: colors.text_secondary,
+            offset: 4.0,
+        },
+        std::iter::empty(),
+        Stroke::NONE,
+        marks,
     );
     paint_ordinate_labels(painter, rect, y, colors.text_secondary);
 }
@@ -645,7 +643,7 @@ fn hover_readout(
     let axis = x.value_at(pos.x);
     let log_x = plot.log_x();
     let phase = state.show_phase && plot.is_complex;
-    let x_actual = if log_x { 10_f64.powf(axis) } else { axis };
+    let x_actual = Scale::decades(log_x).value(axis);
     let Some([lo, hi]) = plot.x_range else {
         return default_hint.into();
     };
@@ -714,7 +712,7 @@ fn sweep_crossings(
         if !a.shares_run_with(&b) {
             return None;
         }
-        let [x0, x1] = [a.x, b.x].map(|x| axis_position(x, log_x));
+        let [x0, x1] = [a.x, b.x].map(|x| Scale::decades(log_x).position(x));
         if x0 == x1 || !(x0.min(x1)..=x0.max(x1)).contains(&target) {
             return None;
         }
@@ -722,7 +720,7 @@ fn sweep_crossings(
         Some(a.ordinate(phase) * (1.0 - fraction) + b.ordinate(phase) * fraction)
     });
     let exact = sweep.iter().filter_map(move |sample| {
-        (axis_position(sample.x, log_x) == target).then_some(sample.ordinate(phase))
+        (Scale::decades(log_x).position(sample.x) == target).then_some(sample.ordinate(phase))
     });
     pairs.chain(exact).filter(|value| value.is_finite())
 }

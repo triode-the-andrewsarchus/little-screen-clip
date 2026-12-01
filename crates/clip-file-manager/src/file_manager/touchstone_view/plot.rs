@@ -1,6 +1,9 @@
 use super::capture::Band;
 use crate::{
-    file_manager::navigation::{self, Wheel},
+    file_manager::{
+        engineering_plot::{self, Labels},
+        navigation::{self, Wheel},
+    },
     ui_ext::PlotAxis,
 };
 use egui::{
@@ -196,29 +199,23 @@ pub(super) fn visible(data: &[TracePoint], band: Band, outside: bool) -> &[Trace
 
 pub(super) fn axes(painter: &Painter, rect: Rect, band: Band, ink: Color32) {
     let count = (rect.width() / 135.0).floor().clamp(1.0, 6.0) as usize;
-    let line = Stroke::new(1.0, ink.gamma_multiply(0.20));
-    for tick in 0..=count {
-        let x = rect.left() + rect.width() * tick as f32 / count as f32;
-        painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], line);
-        let align = if tick == 0 {
-            Align2::LEFT_TOP
-        } else if tick == count {
-            Align2::RIGHT_TOP
-        } else {
-            Align2::CENTER_TOP
-        };
-        painter.text(
-            pos2(x, rect.bottom() + 3.0),
-            align,
-            display_axis_value(
-                hz_at(rect, band, x),
-                (band[1] - band[0]) / count as f64,
-                "Hz",
-            ),
-            FontId::monospace(10.0),
-            ink,
-        );
-    }
+    let spacing = (band[1] - band[0]) / count as f64;
+    let marks = engineering_plot::fractions(count).map(|fraction| {
+        let x = egui::lerp(rect.x_range(), fraction);
+        (
+            x,
+            fraction,
+            display_axis_value(hz_at(rect, band, x), spacing, "Hz"),
+        )
+    });
+    engineering_plot::x_ticks(
+        painter,
+        rect.bottom(),
+        Labels::mono(ink, 3.0),
+        std::iter::once(rect.y_range()),
+        Stroke::new(1.0, ink.gamma_multiply(0.20)),
+        marks,
+    );
 }
 
 pub(super) fn trace(
@@ -307,26 +304,21 @@ pub(super) fn paint_curve(
     wrap_phase: bool,
     color: Color32,
 ) {
-    let mut segment = Vec::with_capacity(data.len());
-    let mut previous: Option<f64> = None;
-    for (frequency_hz, value) in data {
-        if !value.is_finite()
-            || (wrap_phase && previous.is_some_and(|previous| (value - previous).abs() > 180.0))
-        {
-            draw_line(inside, std::mem::take(&mut segment), color);
-        }
-        if value.is_finite() {
+    engineering_plot::runs(
+        data,
+        |&(frequency_hz, value)| {
+            if !frequency_hz.is_finite() || !value.is_finite() {
+                return None;
+            }
             let height = fraction(values, value).clamp(-10.0, 11.0);
-            segment.push(pos2(
+            Some(pos2(
                 x_at(rect, band, frequency_hz),
                 rect.bottom() - rect.height() * height,
-            ));
-            previous = Some(value);
-        } else {
-            previous = None;
-        }
-    }
-    draw_line(inside, segment, color);
+            ))
+        },
+        |last, current| wrap_phase && (current.1 - last.1).abs() > 180.0,
+        |run| engineering_plot::paint_run(inside, run, Stroke::new(1.25, color), 1.9),
+    );
 }
 
 fn trace_scale(painter: &Painter, rect: Rect, values: Band, projection: Projection) {
@@ -347,35 +339,20 @@ fn trace_scale(painter: &Painter, rect: Rect, values: Band, projection: Projecti
 pub(super) fn scale(painter: &Painter, rect: Rect, values: Band, label: impl Fn(f64) -> String) {
     let ctx = painter.ctx();
     let ink = ctx.style_of(ctx.theme()).visuals.weak_text_color();
-    for step in 0..=4 {
-        let ratio = step as f32 / 4.0;
-        let y = rect.top() + rect.height() * ratio;
-        let value = hz_at_fraction(values, 1.0 - ratio);
-        painter.line_segment(
-            [pos2(rect.left(), y), pos2(rect.right(), y)],
-            Stroke::new(1.0, ink.gamma_multiply(0.18)),
-        );
-        if rect.height() >= 10.0 {
-            painter.text(
-                pos2(
-                    rect.left() - 4.0,
-                    y.clamp(rect.top() + 5.0, rect.bottom() - 5.0),
-                ),
-                Align2::RIGHT_CENTER,
-                label(value),
-                FontId::monospace(10.0),
-                ink,
-            );
-        }
-    }
-}
-
-fn draw_line(painter: &Painter, points: Vec<Pos2>, color: Color32) {
-    if points.len() > 1 {
-        painter.add(Shape::line(points, Stroke::new(1.25, color)));
-    } else if let Some(point) = points.first() {
-        painter.circle_filled(*point, 1.9, color);
-    }
+    let marks = engineering_plot::fractions(4).map(|ratio| {
+        (
+            egui::lerp(rect.y_range(), ratio),
+            label(hz_at_fraction(values, 1.0 - ratio)),
+        )
+    });
+    engineering_plot::y_ticks(
+        painter,
+        rect,
+        Labels::mono(ink, 4.0),
+        Stroke::new(1.0, ink.gamma_multiply(0.18)),
+        5.0,
+        marks,
+    );
 }
 
 pub(super) fn highlight(
@@ -646,15 +623,12 @@ impl Smith {
     }
 
     pub fn trace(&self, painter: &Painter, data: &[TracePoint], color: Color32) {
-        let mut segment = Vec::with_capacity(data.len());
-        for point in data {
-            if let Some(position) = self.screen(point.value) {
-                segment.push(position);
-            } else {
-                draw_line(painter, std::mem::take(&mut segment), color);
-            }
-        }
-        draw_line(painter, segment, color);
+        engineering_plot::runs(
+            data,
+            |point| self.screen(point.value),
+            |_, _| false,
+            |run| engineering_plot::paint_run(painter, run, Stroke::new(1.25, color), 1.9),
+        );
     }
 
     pub fn mark(&self, painter: &Painter, value: Complex64, label: &str, color: Color32) {

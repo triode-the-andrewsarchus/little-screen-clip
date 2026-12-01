@@ -1,8 +1,11 @@
 use crate::{
-    file_manager::navigation::{self, TickOffset},
+    file_manager::{
+        engineering_plot::{self, ActivityBar},
+        navigation::{self, TickOffset},
+    },
     ui_appearance::WorkbenchColors,
 };
-use egui::{Painter, Rect, Stroke, pos2, vec2};
+use egui::{Painter, Rect, Stroke, pos2};
 use little_clip_core::engineering::{
     can::{ActivityBin, Summary},
     waveforms::display_value,
@@ -21,13 +24,13 @@ pub(super) fn time_label(time: i128) -> String {
 }
 
 pub(super) fn at(rect: Rect, span: &Domain, x: f32) -> i128 {
-    let fraction = ((x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
-    span.start + ((span.end - span.start) as f64 * f64::from(fraction)).round() as i128
+    span.start.saturating_add(
+        engineering_plot::tick_offset(rect, span.end.saturating_sub(span.start), x).round() as i128,
+    )
 }
 
 pub(super) fn x(rect: Rect, span: &Domain, time: i128) -> f32 {
-    let fraction = (time - span.start) as f64 / (span.end - span.start).max(1) as f64;
-    rect.left() + rect.width() * (fraction as f32).clamp(0.0, 1.0)
+    engineering_plot::tick_x(rect, span.start, span.end, time).clamp(rect.left(), rect.right())
 }
 
 pub(super) fn nearest(bins: &[ActivityBin], time: i128) -> Option<&ActivityBin> {
@@ -77,19 +80,19 @@ pub(super) fn draw(
     let first = bins.partition_point(|bin| bin.time_ns.end <= span.start);
     let count = bins[first..].partition_point(|bin| bin.time_ns.start < span.end);
     let bins = &bins[first..first + count];
-    let peak = bins.iter().map(|bin| bin.frames).max().unwrap_or(1) as f32;
-    for bin in bins {
-        let left = x(rect, span, bin.time_ns.start);
-        let right = x(rect, span, bin.time_ns.end.max(bin.time_ns.start));
-        let width = (right - left).max(1.0).min(rect.right() - left);
-        let height = ((bin.frames as f32).ln_1p() / peak.ln_1p() * rect.height()).max(1.0);
-        let bar = Rect::from_min_size(pos2(left, rect.bottom() - height), vec2(width, height));
-        painter.rect_filled(bar, 0.0, colors.accent.gamma_multiply(0.82));
-        if bin.error_frames > 0 {
-            let tip = Rect::from_min_size(bar.min, vec2(width, height.min(3.0)));
-            painter.rect_filled(tip, 0.0, colors.warning);
-        }
-    }
+    engineering_plot::activity_bars(
+        painter,
+        rect,
+        span.clone(),
+        bins.iter().map(|bin| ActivityBar {
+            time: bin.time_ns.clone(),
+            count: bin.frames,
+            alert: bin.error_frames > 0,
+        }),
+        [0.0, 0.0],
+        colors.accent.gamma_multiply(0.82),
+        colors.warning,
+    );
 }
 
 pub(super) fn highlight(
