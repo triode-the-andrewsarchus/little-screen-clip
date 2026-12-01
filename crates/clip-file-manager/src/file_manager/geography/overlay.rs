@@ -1,7 +1,7 @@
 //! Prepared document paths and their projection onto the interactive map.
 use super::{
-    Hit, interpolate_instant,
     radiation::{DoseScale, dose_rate},
+    timeline::interpolate_instant,
 };
 use crate::ui_appearance::WorkbenchColors;
 use chrono::{DateTime, Utc};
@@ -10,6 +10,13 @@ use little_clip_core::geography::{
     Document, Kind, Point, Sample,
     basemap::{GlobeCamera, wrap_lon_delta},
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Hit {
+    pub(super) feature: usize,
+    pub(super) path: usize,
+    pub(super) point: usize,
+}
 
 const ARC_STEP_M: f64 = 220_000.0;
 const MAX_ARC_INSERTIONS: f64 = 65_536.0;

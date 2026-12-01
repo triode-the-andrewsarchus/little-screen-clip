@@ -1,4 +1,4 @@
-use crate::file_manager::geography::interpolate_instant;
+use super::interpolate_instant;
 use chrono::{DateTime, TimeDelta, Utc};
 
 const LOCAL_STEP: TimeDelta = TimeDelta::minutes(12);

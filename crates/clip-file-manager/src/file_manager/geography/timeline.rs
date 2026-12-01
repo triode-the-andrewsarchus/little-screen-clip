@@ -3,7 +3,7 @@ mod scale;
 mod scrub;
 
 use super::{map_camera, solar};
-use chrono::{DateTime, Months, Utc};
+use chrono::{DateTime, Months, TimeDelta, Utc};
 use egui::{Align2, Color32, FontId, Mesh, Painter, Rect, Sense, Stroke, pos2, vec2};
 use little_clip_core::geography::Document;
 pub(super) use scrub::Preview;
@@ -15,6 +15,22 @@ const DEFAULT_SCALE: f64 = 200.0;
 const MAX_SCALE: f64 = scale::EARTH_YEAR;
 const FILE_RANGE: Color32 = Color32::from_rgb(108, 222, 183);
 const PLAYHEAD: Color32 = Color32::from_rgb(255, 225, 166);
+
+pub(super) fn interpolate_instant(
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    fraction: f64,
+) -> DateTime<Utc> {
+    if fraction >= 1.0 {
+        return to;
+    }
+    let delta = to - from;
+    if let Some(nanos) = delta.num_nanoseconds() {
+        from + TimeDelta::nanoseconds((nanos as f64 * fraction).round() as i64)
+    } else {
+        from + TimeDelta::milliseconds((delta.num_milliseconds() as f64 * fraction).round() as i64)
+    }
+}
 
 pub(super) struct Timeline {
     fixed: Option<DateTime<Utc>>,

@@ -3,9 +3,10 @@ mod sight;
 
 pub(super) use sight::Sight;
 
-use super::{Document, sky, solar};
+use super::{sky, solar};
 use crate::icons::Icon;
 use clip_search::name_match::navigation_rank;
+use little_clip_core::geography::Document;
 use little_clip_core::geography::places::{PLACES, Place, PlaceKind};
 use little_clip_core::{BackgroundJobs, JobError, jobs::task::Task};
 use serde::de::DeserializeOwned;
