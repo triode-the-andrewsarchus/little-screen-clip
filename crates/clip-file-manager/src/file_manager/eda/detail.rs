@@ -1,13 +1,13 @@
 //! Bounded, world-aligned raster detail for the visible EDA viewport.
 
-use super::raster_task::poll_matching;
 use super::*;
+use crate::file_manager::read_job::{KeyedJob, poll_matching};
 
 const TILE_SIDE: u32 = 1024;
 const MAX_TILES: usize = 48;
 
 pub(in crate::file_manager) struct TileCache<K, Image, Texture> {
-    pub(in crate::file_manager) pending: RasterTask<K, Image>,
+    pub(in crate::file_manager) pending: KeyedJob<K, Image>,
     visible: Vec<K>,
     cache: std::collections::VecDeque<(K, Result<Texture, String>)>,
 }
@@ -72,7 +72,7 @@ impl<K: Clone + PartialEq + Send + 'static, Image: Send + 'static, Texture>
                     render(work, cancelled)
                 }),
             ));
-            ctx.request_repaint_after(REPAINT_INTERVAL);
+            ctx.request_repaint_after(RASTER_REPAINT);
         }
     }
 

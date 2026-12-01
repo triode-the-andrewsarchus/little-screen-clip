@@ -1,8 +1,8 @@
+use crate::file_manager::read_job::{KeyedJob, RASTER_REPAINT, poll_current};
 use crate::file_manager::{
     eda::{
         self,
         detail::{TileCache, detail_regions},
-        raster_task::{REPAINT_INTERVAL, RasterTask, poll_current},
     },
     preview_job::Task,
 };
@@ -41,7 +41,7 @@ pub(super) struct View {
     tolerance_um: u16,
     zoom: f32,
     pan: Vec2,
-    pending: RasterTask<OverviewKey, Prepared>,
+    pending: KeyedJob<OverviewKey, Prepared>,
     display: Option<(OverviewKey, Result<Display, String>)>,
     detail: TileCache<(RasterRegion, HiddenLayers), ArtworkRaster, Textures>,
     hidden_layers: HiddenLayers,
@@ -102,7 +102,7 @@ struct Textures {
 }
 
 struct RasterCache<K> {
-    pending: RasterTask<K, ArtworkRaster>,
+    pending: KeyedJob<K, ArtworkRaster>,
     display: Option<(K, Textures)>,
     failed: Option<(K, String)>,
 }
@@ -396,7 +396,7 @@ impl View {
                 })
             }),
         ));
-        ctx.request_repaint_after(REPAINT_INTERVAL);
+        ctx.request_repaint_after(RASTER_REPAINT);
     }
 }
 
@@ -481,7 +481,7 @@ impl<K: Clone + PartialEq + Send + 'static> RasterCache<K> {
                 render(wanted, cancel)
             }),
         ));
-        ctx.request_repaint_after(REPAINT_INTERVAL);
+        ctx.request_repaint_after(RASTER_REPAINT);
     }
 }
 

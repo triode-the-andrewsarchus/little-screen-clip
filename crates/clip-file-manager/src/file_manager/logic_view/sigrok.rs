@@ -1,6 +1,7 @@
 mod provider;
 
-use super::{Task, event_list, protocols::Source};
+use super::{event_list, protocols::Source};
+use crate::file_manager::read_job::{self, Job};
 use crate::file_manager::signal_view::{lane_range::Scope, timeline};
 use egui::{Context, Ui};
 use little_clip_core::{
@@ -17,7 +18,7 @@ use std::{collections::BTreeMap, ops::Range, sync::LazyLock, time::Duration};
 static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
 const DEADLINE: Duration = Duration::from_secs(24);
 
-type Pending<T> = Option<Task<Result<T, String>>>;
+type Pending<T> = Option<Job<T>>;
 
 #[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -87,7 +88,7 @@ impl Panel {
     pub fn open(&mut self, ctx: &Context) {
         self.settings.active = true;
         if self.catalog.is_none() && self.probe.is_none() {
-            self.probe = Some(Task::start(&JOBS, DEADLINE, provider::catalog));
+            self.probe = Some(read_job::start(&JOBS, ctx, DEADLINE, provider::catalog));
             ctx.request_repaint();
         }
     }
@@ -201,7 +202,7 @@ impl Panel {
             };
             let source = source();
             let lanes = lanes.to_vec();
-            self.decode = Some(Task::start(&JOBS, DEADLINE, move |cancel| {
+            self.decode = Some(read_job::start(&JOBS, ui.ctx(), DEADLINE, move |cancel| {
                 provider::decode(&source, &lanes, request, cancel)
             }));
             ui.ctx().request_repaint();
@@ -410,16 +411,8 @@ fn deliver<T: Send + 'static>(
     job: &mut Pending<T>,
     target: &mut Option<Result<T, String>>,
 ) {
-    let Some(pending) = job else { return };
-    if let Some(result) = pending.poll() {
-        *target = Some(
-            result
-                .map_err(|error| error.to_string())
-                .and_then(|value| value),
-        );
-        *job = None;
-    } else {
-        ctx.request_repaint_after(Duration::from_millis(40));
+    if let Some(result) = read_job::poll_waiting(ctx, job, Duration::from_millis(40)) {
+        *target = Some(result);
     }
 }
 

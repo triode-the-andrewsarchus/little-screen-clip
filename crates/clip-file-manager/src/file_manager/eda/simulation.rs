@@ -1,4 +1,5 @@
-use super::{ViewerState, raster_task::REPAINT_INTERVAL, render_with_panels};
+use super::{ViewerState, render_with_panels};
+use crate::file_manager::read_job::RASTER_REPAINT;
 use crate::{file_manager::preview_job::Task, file_source::FileSource};
 use egui::Ui;
 use little_clip_core::{
@@ -70,7 +71,7 @@ impl View {
                 self.cancelled = true;
                 task.token.store(true, Ordering::Relaxed);
             }
-            ui.ctx().request_repaint_after(REPAINT_INTERVAL);
+            ui.ctx().request_repaint_after(RASTER_REPAINT);
             return;
         }
 
@@ -90,7 +91,7 @@ impl View {
             self.result = None;
             self.show_result = false;
             self.run = Some(Task::start_unbounded(&JOBS, move |cancel| deck.run(cancel)));
-            ui.ctx().request_repaint_after(REPAINT_INTERVAL);
+            ui.ctx().request_repaint_after(RASTER_REPAINT);
         }
     }
 

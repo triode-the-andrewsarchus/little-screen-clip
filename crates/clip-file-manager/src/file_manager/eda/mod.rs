@@ -3,12 +3,12 @@
 pub(super) mod detail;
 mod hpgl_canvas;
 mod kicad;
-pub(super) mod raster_task;
 mod retained;
 mod simulation;
 pub(super) mod spice;
 mod spice_schematic;
 
+use super::read_job::{KeyedJob, RASTER_REPAINT, poll_current, poll_matching};
 use super::{
     filesystem::Entry,
     media::PreviewData,
@@ -34,13 +34,9 @@ use little_clip_core::eda::{
 };
 use little_clip_core::jobs::{BackgroundJobs, task::Task};
 use little_clip_core::palette::AppPalette;
-use raster_task::{REPAINT_INTERVAL, RasterTask, poll_current};
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::{
-    Arc, LazyLock,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, LazyLock, atomic::AtomicBool};
 use std::task::Poll;
 #[cfg(test)]
 use std::time::Duration;
@@ -999,7 +995,7 @@ impl RasterRequest {
 
 #[derive(Default)]
 struct ViewerRaster {
-    pending: RasterTask<RasterRequest, egui::ColorImage>,
+    pending: KeyedJob<RasterRequest, egui::ColorImage>,
     display: Option<(RasterRequest, Result<TextureHandle, String>)>,
 }
 
@@ -1042,18 +1038,11 @@ impl ViewerRaster {
                 request.render(&document, cancelled)
             }),
         ));
-        ctx.request_repaint_after(REPAINT_INTERVAL);
+        ctx.request_repaint_after(RASTER_REPAINT);
     }
 
     fn retire_pending(&mut self, ctx: &egui::Context) {
-        if let Some((_, task)) = &self.pending {
-            task.token.store(true, Ordering::Relaxed);
-            if task.poll().is_some() {
-                self.pending = None;
-            } else {
-                ctx.request_repaint_after(REPAINT_INTERVAL);
-            }
-        }
+        let _ = poll_matching(ctx, &mut self.pending, |_| false);
     }
 
     fn texture(&self) -> Option<&TextureHandle> {

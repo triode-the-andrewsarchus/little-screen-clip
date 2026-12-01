@@ -3,8 +3,8 @@
 mod measure;
 mod power;
 
-use super::{Capture, Source, alignment, evidence, take_query_result, timeline};
-use crate::file_manager::preview_job::Task;
+use super::{Capture, Source, alignment, evidence, timeline};
+use crate::file_manager::read_job::{self, KeyedJob, QUERY_REPAINT};
 use egui::{Context, Ui};
 use little_clip_core::{
     BackgroundJobs,
@@ -380,29 +380,26 @@ type Outcome = Result<Measurement, String>;
 
 #[derive(Default)]
 struct Query {
-    pending: Option<(Request, Task<Outcome>)>,
+    pending: KeyedJob<Request, Measurement>,
     result: Option<(Request, Outcome)>,
 }
 
 impl Query {
     fn update(&mut self, ctx: &Context, request: &Request) {
-        self.pending.take_if(|(key, _)| *key != *request);
+        read_job::cancel_unless(&mut self.pending, Some(request));
         self.result.take_if(|(key, _)| !key.same_waveform(request));
-        if let Some(result) = take_query_result(&mut self.pending) {
+        if let Some(result) = read_job::poll_query(&mut self.pending) {
             self.result = Some(result);
         }
         if self.pending.is_none() && self.result.as_ref().is_none_or(|(key, _)| key != request) {
             let load = request.clone();
-            let repaint = ctx.clone();
-            let job = Task::start(&JOBS, Duration::from_secs(20), move |cancel| {
-                let result = load.input.read(load.native, load.power, cancel);
-                repaint.request_repaint();
-                result
+            let job = read_job::start(&JOBS, ctx, Duration::from_secs(20), move |cancel| {
+                load.input.read(load.native, load.power, cancel)
             });
             self.pending = Some((request.clone(), job));
         }
         if self.pending.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(24));
+            ctx.request_repaint_after(QUERY_REPAINT);
         }
     }
 }

@@ -1,9 +1,9 @@
 use super::Task;
+use crate::file_manager::read_job::{KeyedJob, RASTER_REPAINT, poll_current};
 use crate::{
     file_manager::{
         eda::{
             eda_pan_zoom_canvas,
-            raster_task::{REPAINT_INTERVAL, RasterTask, poll_current},
             spice::{paint_axis_labels, paint_ordinate_labels, paint_scope_grid, raw_plot_rect},
         },
         scope_view::plot::labelled_x_axis,
@@ -50,7 +50,7 @@ struct TraceKey {
 #[derive(Default)]
 pub(super) struct View {
     pair: Option<[usize; 2]>,
-    pending: RasterTask<[usize; 2], RawComparison>,
+    pending: KeyedJob<[usize; 2], RawComparison>,
     data: Option<Result<RawComparison, String>>,
     selection: TraceKey,
     graph: Option<(TraceKey, Result<Graph, &'static str>)>,
@@ -141,7 +141,7 @@ impl View {
                         RawComparison::load(files.each_ref(), cancel)
                     }),
                 ));
-                ctx.request_repaint_after(REPAINT_INTERVAL);
+                ctx.request_repaint_after(RASTER_REPAINT);
             }
         }
     }

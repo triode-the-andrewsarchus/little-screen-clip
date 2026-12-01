@@ -98,20 +98,7 @@ pub(super) fn supports_entry(entry: &super::filesystem::Entry) -> bool {
     }
 }
 
-// A saturated read queue is retried by the caller with its current query.
-pub(super) fn take_query_result<K, T: Send + 'static>(
-    pending: &mut Option<(K, Task<Result<T, String>>)>,
-) -> Option<(K, Result<T, String>)> {
-    let result = pending.as_ref()?.1.poll()?;
-    let (key, _) = pending.take()?;
-    if matches!(result, Err(little_clip_core::JobError::QueueFull)) {
-        return None;
-    }
-    let result = result
-        .map_err(|error| error.to_string())
-        .and_then(|result| result);
-    Some((key, result))
-}
+pub(super) use super::read_job::poll_query as take_query_result;
 
 impl Viewer {
     pub(super) fn load(path: &Path, format: Format, cancel: &AtomicBool) -> Result<Self, String> {

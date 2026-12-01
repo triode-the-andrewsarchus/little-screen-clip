@@ -11,7 +11,10 @@ mod read;
 pub(super) mod strip;
 mod time_domain;
 
-use super::{preview_copy::Copies, preview_job::Task};
+use super::{
+    preview_copy::Copies,
+    read_job::{self, Job, keyed_poll as poll},
+};
 use crate::{file_source::ReadCheck, ui_appearance::WorkbenchColors};
 use capture::{Band, Capture, Trace};
 use egui::{Context, PointerButton, Rect, Response, Sense, Ui, vec2};
@@ -29,7 +32,6 @@ use std::{
 };
 
 static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(3, 5));
-type Job<T> = Task<Result<T, String>>;
 
 struct Indexed {
     index: Arc<Index>,
@@ -915,23 +917,7 @@ fn read_job<T: Send + 'static>(
     timeout: Duration,
     work: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
 ) -> Job<T> {
-    let ctx = ctx.clone();
-    Task::start(&JOBS, timeout, move |cancel| {
-        let result = work(cancel);
-        ctx.request_repaint();
-        result
-    })
-}
-
-fn poll<K, T: Send + 'static>(job: &mut Option<(K, Job<T>)>) -> Option<(K, Result<T, String>)> {
-    let result = job.as_ref()?.1.poll()?;
-    let (key, _) = job.take()?;
-    Some((
-        key,
-        result
-            .map_err(|error| error.to_string())
-            .and_then(|result| result),
-    ))
+    read_job::start(&JOBS, ctx, timeout, work)
 }
 
 fn marker_value(

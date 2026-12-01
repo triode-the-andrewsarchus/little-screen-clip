@@ -1,8 +1,8 @@
 use super::{
     CompanionLink, LARGE_SPICE_JOBS, SPICE_LAYOUT_SECONDS, ViewerState, eda_pan_zoom_canvas,
-    raster_task::{REPAINT_INTERVAL, RasterTask, poll_current},
     retained::Drawing,
 };
+use crate::file_manager::read_job::{KeyedJob, RASTER_REPAINT, poll_current};
 use crate::{file_manager::preview_job::Task, file_source::FileSource, shell::StudioPanelLayout};
 use egui::{Color32, Rect, Stroke, Ui, Vec2};
 use little_clip_core::{
@@ -35,7 +35,7 @@ pub(super) struct View {
     pan: Vec2,
     zoom: f32,
     active: Option<(SheetKey, Result<Ready, String>)>,
-    pending: RasterTask<SheetKey, Ready>,
+    pending: KeyedJob<SheetKey, Ready>,
 }
 
 struct Ready {
@@ -220,7 +220,7 @@ impl View {
             Task::start(pool, timeout, work).with_response_deadline(timeout)
         };
         self.pending = Some((key, task));
-        ctx.request_repaint_after(REPAINT_INTERVAL);
+        ctx.request_repaint_after(RASTER_REPAINT);
     }
 }
 
