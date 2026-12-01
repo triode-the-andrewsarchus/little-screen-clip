@@ -200,16 +200,25 @@ pub(super) struct Metrics<'a> {
     pub marker: f64,
 }
 
+pub(super) struct MarkerDisplay {
+    pub compatible: bool,
+    pub projection: Projection,
+    pub linked: bool,
+}
+
 pub(super) fn marker(
     ui: &mut Ui,
     sources: &[Source; 2],
     order: [usize; 2],
     traces: TraceKeys,
     values: Outcome<'_, Option<Sample>>,
-    compatible: bool,
-    projection: Projection,
-    linked: bool,
+    display: MarkerDisplay,
 ) -> Option<f64> {
+    let MarkerDisplay {
+        compatible,
+        projection,
+        linked,
+    } = display;
     let result = values.and_then(Result::ok);
     let selected = sweep_columns(ui, order, "marker", |ui, index| {
         let Some(trace) = traces[index] else {

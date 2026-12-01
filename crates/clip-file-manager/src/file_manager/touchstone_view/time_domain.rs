@@ -22,6 +22,14 @@ pub(super) const GATE_COLOR: Color32 = Color32::from_rgb(231, 168, 88);
 const LIGHT_SPEED_METERS_PER_SECOND: f64 = 299_792_458.0;
 type GateResponse = Arc<Vec<TracePoint>>;
 
+pub(super) struct SweepInput<'a> {
+    pub trace: Trace,
+    pub viewport: Band,
+    pub full: Band,
+    pub capture: &'a Arc<Capture>,
+    pub index: Option<&'a Arc<Index>>,
+}
+
 pub(super) struct TimeDomain {
     band: Option<Band>,
     window: SpectrumWindow,
@@ -114,14 +122,17 @@ impl TimeDomain {
     pub(super) fn content(
         &mut self,
         ui: &mut Ui,
-        trace: Trace,
-        viewport: Band,
-        full: Band,
-        capture: &Arc<Capture>,
-        index: Option<&Arc<Index>>,
+        input: SweepInput<'_>,
         colors: WorkbenchColors,
         copies: &mut Copies,
     ) {
+        let SweepInput {
+            trace,
+            viewport,
+            full,
+            capture,
+            index,
+        } = input;
         let reflection = trace[0] == trace[1];
         self.controls(ui, viewport, copies, reflection);
         let Some(index) = index else {
@@ -330,9 +341,11 @@ impl TimeDomain {
             &clipped,
             rect,
             &span,
-            start,
-            step,
-            &response.magnitudes,
+            plot::SampleSeries {
+                start,
+                step,
+                values: &response.magnitudes,
+            },
             response.bounds,
             colors.accent,
         );

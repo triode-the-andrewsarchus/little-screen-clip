@@ -1,5 +1,6 @@
 use super::{Copies, Drag, Link, Rect, Sense, Ui, Viewer, plot, timeline, timing};
 use crate::file_manager::scope_view::{Lane, TraceInteraction, lanes::coverage_note, trace_header};
+use crate::file_manager::signal_view::ComparisonTrace;
 use egui::{Color32, Painter, PointerButton, Stroke, vec2};
 
 impl Viewer {
@@ -36,16 +37,16 @@ impl Viewer {
         self.request_lanes(ui.ctx(), lanes);
     }
 
-    pub(in crate::file_manager) fn comparison_trace<T: Copy + Send + Sync + 'static>(
+    pub(in crate::file_manager) fn comparison_trace(
         &mut self,
         ui: &mut Ui,
         area: Rect,
-        index: usize,
         source: &str,
         active: bool,
         link: &Link,
-        key: T,
+        key: ComparisonTrace,
     ) -> TraceInteraction {
+        let index = key.channel;
         let visible = self.comparison_visible(index);
         let Some((lane, mut heading)) =
             Lane::comparison_heading(ui, area, visible, "logic-heading")

@@ -253,11 +253,13 @@ impl Viewer {
             let index = self.matching_index().map(|indexed| indexed.index.clone());
             self.time_domain.content(
                 ui,
-                self.trace,
-                self.viewport,
-                self.full,
-                &self.capture,
-                index.as_ref(),
+                time_domain::SweepInput {
+                    trace: self.trace,
+                    viewport: self.viewport,
+                    full: self.full,
+                    capture: &self.capture,
+                    index: index.as_ref(),
+                },
                 colors,
                 copies,
             );

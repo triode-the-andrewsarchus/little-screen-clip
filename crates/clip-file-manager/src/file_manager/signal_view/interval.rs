@@ -19,6 +19,12 @@ use std::{collections::BTreeMap, ops::Range, sync::LazyLock, time::Duration};
 static JOBS: LazyLock<BackgroundJobs> =
     LazyLock::new(|| BackgroundJobs::new(2, super::MAX_SOURCES));
 
+pub(super) struct WorkspaceView<'a> {
+    pub span: &'a mut Range<f64>,
+    pub domain: &'a Range<f64>,
+    pub scroll: f32,
+}
+
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Pin {
     pub source: u64,
@@ -169,10 +175,13 @@ impl Shared {
         source: &Source,
         shared: Option<&Range<f64>>,
         clock: Clock,
-        view: &mut Range<f64>,
-        domain: &Range<f64>,
-        scroll: f32,
+        view: WorkspaceView<'_>,
     ) -> Option<Range<f64>> {
+        let WorkspaceView {
+            span: view,
+            domain,
+            scroll,
+        } = view;
         let native = self.pin.as_ref()?.native_for(source.id, clock, shared?);
         let scope = self
             .power_comparison

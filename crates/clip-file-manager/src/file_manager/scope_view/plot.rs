@@ -234,16 +234,25 @@ fn draw_native_bins(
     painter.add(mesh);
 }
 
+pub(in crate::file_manager) struct SampleSeries<'a> {
+    pub start: f64,
+    pub step: f64,
+    pub values: &'a [f32],
+}
+
 pub(in crate::file_manager) fn draw_raw(
     painter: &Painter,
     rect: Rect,
     span: &Range<f64>,
-    start: f64,
-    step: f64,
-    values: &[f32],
+    series: SampleSeries<'_>,
     bounds: Peak,
     color: Color32,
 ) {
+    let SampleSeries {
+        start,
+        step,
+        values,
+    } = series;
     if values.is_empty() || !bounds.valid() {
         return;
     }

@@ -58,6 +58,7 @@ pub(super) struct Viewport<'a> {
     pub selection: Option<activity::Domain>,
     pub cursor: Option<FrameCursor>,
     pub origin: i128,
+    pub colors: WorkbenchColors,
 }
 
 struct Chart<'a> {
@@ -123,7 +124,6 @@ impl Plot {
         database: &Arc<Database>,
         index: Option<&Arc<Index>>,
         viewport: Viewport<'_>,
-        colors: WorkbenchColors,
         copies: &mut Copies,
     ) -> Option<Hit> {
         if !self.active() {
@@ -140,7 +140,7 @@ impl Plot {
             span: self.interval.as_ref().unwrap_or(viewport.span),
             cursor: viewport.cursor,
             origin: viewport.origin,
-            colors,
+            colors: viewport.colors,
             paired: self.comparison.is_some(),
         };
         let row = self.primary.as_mut()?.show(ui, &chart, copies, true);
@@ -154,7 +154,7 @@ impl Plot {
             data_rect(axis),
             chart.span,
             chart.origin,
-            colors,
+            chart.colors,
         );
         row.or(comparison_row)
     }

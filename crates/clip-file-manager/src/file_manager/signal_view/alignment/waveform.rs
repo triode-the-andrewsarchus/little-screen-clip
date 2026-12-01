@@ -3,7 +3,7 @@ use super::super::inputs::{Input, Signature};
 use super::{PairKey, Suggestion, measure};
 use crate::file_manager::{
     capture_browse::{Job, poll, start},
-    scope_view::plot::draw_raw,
+    scope_view::plot::{SampleSeries, draw_raw},
 };
 use egui::{Align2, Color32, Context, FontId, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 use little_clip_core::{
@@ -325,9 +325,11 @@ fn compare_traces(ui: &mut Ui, report: &Report, offset: usize) {
             &plot,
             rect,
             &report.interval,
-            report.interval.start,
-            report.step,
-            &values,
+            SampleSeries {
+                start: report.interval.start,
+                step: report.step,
+                values: &values,
+            },
             bounds,
             color,
         );

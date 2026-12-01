@@ -455,15 +455,12 @@ impl Viewer {
             selection: self.selected_span(),
             cursor: self.frame_cursor(),
             origin: full.start,
-        };
-        if let Some(hit) = self.database.plot(
-            ui,
-            &self.capture,
-            self.index.as_ref(),
-            viewport,
             colors,
-            copies,
-        ) {
+        };
+        if let Some(hit) =
+            self.database
+                .plot(ui, &self.capture, self.index.as_ref(), viewport, copies)
+        {
             self.follow_signal_hit(hit);
             self.reveal_detail = true;
             ui.ctx().request_repaint();

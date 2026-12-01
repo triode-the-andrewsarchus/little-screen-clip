@@ -133,9 +133,11 @@ impl Display<'_> {
             &clip,
             rect,
             span,
-            hz(first),
-            stride as f64 * spectrum.bin_hz,
-            &peaks,
+            plot::SampleSeries {
+                start: hz(first),
+                step: stride as f64 * spectrum.bin_hz,
+                values: &peaks,
+            },
             bounds,
             self.color,
         );
@@ -513,6 +515,14 @@ pub(in crate::file_manager) struct TraceSpectrum {
     marker: Option<f64>,
 }
 
+pub(in crate::file_manager) struct SpectrumRequest {
+    pub input: Option<Input>,
+    pub interval: Range<f64>,
+    pub window: SpectrumWindow,
+    pub db: bool,
+    pub clock: Clock,
+}
+
 impl TraceSpectrum {
     pub fn toggle_button(ui: &mut Ui, fft: bool) -> bool {
         let (label, width) = if fft {
@@ -542,12 +552,15 @@ impl TraceSpectrum {
         rect: Rect,
         id: impl egui::AsIdSalt,
         color: Color32,
-        input: Option<Input>,
-        interval: Range<f64>,
-        window: SpectrumWindow,
-        db: bool,
-        clock: Clock,
+        request: SpectrumRequest,
     ) -> Option<Range<f64>> {
+        let SpectrumRequest {
+            input,
+            interval,
+            window,
+            db,
+            clock,
+        } = request;
         self.spectra.update(ui.ctx(), input, Some(interval), window);
         let plot = Rect::from_min_max(rect.min, rect.max - vec2(0.0, 14.0));
         let response = ui.interact(plot, ui.make_persistent_id(id), Sense::click_and_drag());

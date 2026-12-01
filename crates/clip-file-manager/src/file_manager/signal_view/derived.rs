@@ -349,8 +349,7 @@ impl Derived {
         domain: &Range<f64>,
         inputs: &[Input],
         probe: Option<f64>,
-        reference: Option<f64>,
-        shared: Option<&Range<f64>>,
+        timeline: super::LinkedTimeline<'_>,
     ) -> Option<f64> {
         if !self.open() {
             return None;
@@ -389,7 +388,15 @@ impl Derived {
         }
         let frame = frame?;
         let pointed = self.time_plot(
-            ui, &plots, &frame, span, domain, probe, reference, band, shared,
+            ui,
+            &plots,
+            &frame,
+            span,
+            domain,
+            probe,
+            timeline.reference,
+            band,
+            timeline.shared,
         );
         let reveal = self.frequency.take_reveal();
         let spectrum = ui.scope(|ui| {

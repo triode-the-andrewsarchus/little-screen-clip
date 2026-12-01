@@ -259,12 +259,11 @@ impl Panel {
         capture: &Arc<Capture>,
         index: Option<&Arc<Index>>,
         viewport: signal_plot::Viewport<'_>,
-        colors: WorkbenchColors,
         copies: &mut Copies,
     ) -> Option<signal_plot::Hit> {
         let (_, database) = self.database.as_ref()?;
         self.plot
-            .show(ui, capture, database, index, viewport, colors, copies)
+            .show(ui, capture, database, index, viewport, copies)
     }
 
     pub(super) fn inspect(

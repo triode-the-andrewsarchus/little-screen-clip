@@ -45,6 +45,12 @@ pub(super) struct Highlights<'a> {
     pub rates: Option<&'a Overlay>,
 }
 
+struct VisibleNode {
+    rect: Rect,
+    index: usize,
+    endpoint: bool,
+}
+
 impl Highlights<'_> {
     fn wire_active(&self, edge: usize, link: &Connection) -> bool {
         marked(self.traced_links, edge)
@@ -232,12 +238,14 @@ impl Scene<'_> {
                 let endpoint = endpoints.is_some_and(|ports| ports.contains(&index));
                 self.node(
                     &painter,
-                    node,
-                    index,
+                    VisibleNode {
+                        rect: node,
+                        index,
+                        endpoint,
+                    },
                     highlighted,
                     colors,
                     overview,
-                    endpoint,
                 );
             }
         }
@@ -295,13 +303,16 @@ impl Scene<'_> {
     fn node(
         &self,
         painter: &Painter,
-        rect: Rect,
-        index: usize,
+        node: VisibleNode,
         highlighted: &Highlights<'_>,
         colors: WorkbenchColors,
         overview: bool,
-        endpoint: bool,
     ) {
+        let VisibleNode {
+            rect,
+            index,
+            endpoint,
+        } = node;
         let block = &self.graph.blocks[index];
         let selected = highlighted.selected == Some(Selection::Block(index));
         let color = if selected {

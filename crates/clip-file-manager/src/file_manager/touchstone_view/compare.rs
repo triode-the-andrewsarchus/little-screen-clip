@@ -504,9 +504,11 @@ impl Viewer {
             self.order,
             self.traces,
             samples,
-            compatible,
-            self.projection,
-            linked,
+            panels::MarkerDisplay {
+                compatible,
+                projection: self.projection,
+                linked,
+            },
         );
         if let Some(hz) = metric_jump.or(marker_jump) {
             self.jump(hz);

@@ -12,9 +12,9 @@ use egui::{Align, Button, PointerButton, Rect, Response, Sense, Ui, pos2, vec2};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(super) struct Trace {
+pub(in crate::file_manager) struct Trace {
     source: u64,
-    channel: usize,
+    pub(in crate::file_manager) channel: usize,
 }
 
 struct TraceRow {
@@ -498,15 +498,8 @@ impl Viewer {
         let active = self.comparison.active == Some(key);
         let (interaction, filtered) = match &mut source.capture {
             Capture::Analog(view) => {
-                let interaction = view.comparison_trace(
-                    &mut trace_ui,
-                    rect,
-                    key.channel,
-                    &name,
-                    active,
-                    link,
-                    key,
-                );
+                let interaction =
+                    view.comparison_trace(&mut trace_ui, rect, &name, active, link, key);
                 let filtered = filter
                     .map(|area| {
                         view.comparison_filtered_trace(
@@ -523,15 +516,8 @@ impl Viewer {
                 (interaction, filtered)
             }
             Capture::Digital(view) => {
-                let interaction = view.comparison_trace(
-                    &mut trace_ui,
-                    rect,
-                    key.channel,
-                    &name,
-                    active,
-                    link,
-                    key,
-                );
+                let interaction =
+                    view.comparison_trace(&mut trace_ui, rect, &name, active, link, key);
                 row.visible = view.comparison_visible(key.channel);
                 (interaction, Default::default())
             }

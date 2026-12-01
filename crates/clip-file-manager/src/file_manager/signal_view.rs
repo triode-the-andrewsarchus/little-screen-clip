@@ -2,6 +2,7 @@
 
 mod alignment;
 mod comparison;
+pub(super) use comparison::Trace as ComparisonTrace;
 mod derived;
 mod evidence;
 pub(super) mod filter_editor;
@@ -443,8 +444,7 @@ impl Viewer {
                     &self.domain,
                     &inputs,
                     self.probe,
-                    timeline.reference,
-                    timeline.shared,
+                    timeline,
                 )
                 .or(next_probe);
         });
@@ -542,9 +542,11 @@ impl Viewer {
             source,
             timeline.shared,
             clock,
-            &mut self.span,
-            &self.domain,
-            self.session.scroll.offset(),
+            interval::WorkspaceView {
+                span: &mut self.span,
+                domain: &self.domain,
+                scroll: self.session.scroll.offset(),
+            },
         );
         let mut reveal_input = self
             .reveal_input

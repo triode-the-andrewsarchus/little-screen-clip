@@ -726,9 +726,11 @@ fn draw_output(
             painter,
             lane,
             span,
-            start,
-            output.samples.raw.step,
-            samples,
+            plot::SampleSeries {
+                start,
+                step: output.samples.raw.step,
+                values: samples,
+            },
             bounds,
             color,
         );

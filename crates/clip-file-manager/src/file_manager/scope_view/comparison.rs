@@ -1,6 +1,7 @@
 use super::{
     Copies, Drag, Link, PlottedChannel, Scope, ScopeTrace, Viewer, lanes::Lane, plot, timeline,
 };
+use crate::file_manager::signal_view::ComparisonTrace;
 use egui::{Rect, Sense, Ui};
 use little_clip_core::engineering::waveforms::Peak;
 
@@ -74,16 +75,16 @@ impl Viewer {
         self.update_source(ui);
     }
 
-    pub(in crate::file_manager) fn comparison_trace<T: Copy + Send + Sync + 'static>(
+    pub(in crate::file_manager) fn comparison_trace(
         &mut self,
         ui: &mut Ui,
         area: Rect,
-        index: usize,
         source: &str,
         active: bool,
         link: &Link,
-        key: T,
+        key: ComparisonTrace,
     ) -> TraceInteraction {
+        let index = key.channel;
         let visible = self.comparison_visible(index);
         let Some((lane, mut heading)) =
             Lane::comparison_heading(ui, area, visible, "trace-heading")

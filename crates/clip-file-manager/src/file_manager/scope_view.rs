@@ -705,8 +705,7 @@ impl Viewer {
         self.paint_hover(
             clipped,
             rect,
-            ui.visuals().text_color(),
-            ui.visuals().window_fill(),
+            ui.visuals(),
             Link::clock(link),
             channels,
             &time_plots,
@@ -946,7 +945,16 @@ impl Viewer {
         if let Some(raw) = detail.and_then(|detail| detail.raw(index)) {
             let (start, samples) = raw.visible(&self.span);
             plot::draw_raw(
-                &clipped, plot, &self.span, start, raw.step, samples, bounds, color,
+                &clipped,
+                plot,
+                &self.span,
+                plot::SampleSeries {
+                    start,
+                    step: raw.step,
+                    values: samples,
+                },
+                bounds,
+                color,
             );
         } else {
             let envelopes = match detail {
@@ -1134,9 +1142,11 @@ impl Viewer {
                 &clip.with_clip_rect(lane.plot),
                 lane.plot,
                 &self.span,
-                start,
-                raw.step * stride as f64,
-                &display,
+                plot::SampleSeries {
+                    start,
+                    step: raw.step * stride as f64,
+                    values: &display,
+                },
                 *bounds,
                 MATH_COLOR,
             );

@@ -223,13 +223,14 @@ impl Viewer {
         &self,
         painter: &Painter,
         rect: Rect,
-        ink: Color32,
-        fill: Color32,
+        visuals: &egui::Visuals,
         clock: little_clip_core::engineering::analysis::Clock,
         channels: &[PlottedChannel],
         time_plots: &[Rect],
     ) {
         let Some(time) = self.hover.time else { return };
+        let ink = visuals.text_color();
+        let fill = visuals.window_fill();
         let x = plot::x_at(rect, &self.span, time);
         let Some(layout) = ProbeLayout::new(painter, rect, x) else {
             return;
