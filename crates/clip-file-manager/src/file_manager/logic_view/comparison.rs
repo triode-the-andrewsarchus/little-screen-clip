@@ -94,8 +94,10 @@ impl Viewer {
             Sense::click_and_drag(),
         );
         let previous = self.span.clone();
-        if let Some(span) = timeline::navigate(ui.ctx(), rect, &hit, &self.span, true) {
-            self.span = timeline::fit(&link.domain, span, self.interval());
+        if let Some(span) =
+            timeline::navigate(rect, &hit, &self.span, &link.domain, self.interval(), true)
+        {
+            self.span = span;
         }
         let pointer_select =
             hit.clicked_by(PointerButton::Primary) || hit.drag_started_by(PointerButton::Primary);

@@ -596,11 +596,12 @@ impl Viewer {
             .collect();
         let time_at = |point| lanes.iter().find(|(_, plot)| plot.contains(point));
         let over_time = response.hover_pos().and_then(time_at).is_some();
+        let domain = link.map_or(&self.overview.span, |link| &link.domain);
         if over_time
-            && let Some(span) = timeline::navigate(ui.ctx(), rect, &response, &self.span, true)
+            && let Some(span) =
+                timeline::navigate(rect, &response, &self.span, domain, self.interval(), true)
         {
-            let domain = link.map_or(&self.overview.span, |link| &link.domain);
-            self.span = timeline::fit(domain, span, self.interval());
+            self.span = span;
         }
         let draft = self.brush(ui, &response, lanes.iter().copied());
         let painter = ui.painter_at(outer);

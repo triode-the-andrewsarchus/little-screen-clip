@@ -306,8 +306,8 @@ impl TimeDomain {
         let step = response.impulse.step_seconds();
         let domain = start..start + response.magnitudes.len() as f64 * step;
         let mut span = self.view.clone().unwrap_or_else(|| domain.clone());
-        if let Some(requested) = timeline::navigate(ui.ctx(), rect, &hit, &span, false) {
-            span = timeline::fit(&domain, requested, step);
+        if let Some(next) = timeline::navigate(rect, &hit, &span, &domain, step, false) {
+            span = next;
             self.view = Some(span.clone());
         }
         self.brush(ui, rect, &hit, &span);

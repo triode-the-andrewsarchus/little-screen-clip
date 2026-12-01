@@ -1,4 +1,7 @@
-use crate::ui_appearance::WorkbenchColors;
+use crate::{
+    file_manager::navigation::{self, TickOffset},
+    ui_appearance::WorkbenchColors,
+};
 use egui::{Painter, Rect, Stroke, pos2, vec2};
 use little_clip_core::engineering::{
     can::{ActivityBin, Summary},
@@ -46,14 +49,18 @@ pub(super) fn nearest(bins: &[ActivityBin], time: i128) -> Option<&ActivityBin> 
 }
 
 pub(super) fn zoom(full: &Domain, span: &Domain, anchor: i128, delta: f32) -> Domain {
-    let full_width = full.end - full.start;
-    let old = (span.end - span.start).max(1);
-    let factor = f64::from((-delta * 0.003).clamp(-1.2, 1.2).exp());
-    let new = ((old as f64 * factor).round() as i128).clamp(full_width.min(1_000), full_width);
-    let fraction = (anchor - span.start) as f64 / old as f64;
-    let start =
-        (anchor - (new as f64 * fraction).round() as i128).clamp(full.start, full.end - new);
-    start..start + new
+    let width = (span.end - span.start).max(1);
+    let scale = f64::from((-delta * 0.003).clamp(-1.2, 1.2).exp());
+    let fraction = (anchor - span.start) as f64 / width as f64;
+    navigation::zoom_ticks(
+        full,
+        width,
+        1_000,
+        anchor,
+        fraction,
+        scale,
+        TickOffset::Nearest,
+    )
 }
 
 pub(super) fn draw(

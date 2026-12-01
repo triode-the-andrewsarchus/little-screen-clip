@@ -55,7 +55,6 @@ fn frequency_domain(spectrum: &Spectrum) -> Option<Range<f64>> {
 impl Display<'_> {
     pub fn navigate(
         &mut self,
-        ui: &Ui,
         rect: Rect,
         response: &egui::Response,
         survey: &SpectralSurvey,
@@ -73,8 +72,15 @@ impl Display<'_> {
                 || domain.clone(),
                 |range| timeline::fit(&domain, range.clone(), spectrum.bin_hz * 0.25),
             );
-        if let Some(next) = timeline::navigate(ui.ctx(), rect, response, &span, linked) {
-            span = timeline::fit(&domain, next, spectrum.bin_hz * 0.25);
+        if let Some(next) = timeline::navigate(
+            rect,
+            response,
+            &span,
+            &domain,
+            spectrum.bin_hz * 0.25,
+            linked,
+        ) {
+            span = next;
             *self.span = Some(span.clone());
         }
         if (response.clicked() || response.secondary_clicked())
@@ -455,7 +461,7 @@ pub(in crate::file_manager) fn paint_measurement(
         return None;
     };
     let channel = input.channel();
-    *span = display.navigate(ui, rect, response, survey, true);
+    *span = display.navigate(rect, response, survey, true);
     display.paint(ui, rect, survey, span, &channel.unit)
 }
 
@@ -657,10 +663,7 @@ mod tests {
             };
             assert_eq!(display.paint(ui, rect, &survey, &reversed, "V"), None);
             let mut assert_unplottable = |survey: &SpectralSurvey| {
-                assert_eq!(
-                    display.navigate(ui, rect, &response, survey, true),
-                    0.0..0.0
-                );
+                assert_eq!(display.navigate(rect, &response, survey, true), 0.0..0.0);
                 assert_eq!(display.paint(ui, rect, survey, &(0.0..1.0), "V"), None);
             };
             for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX] {

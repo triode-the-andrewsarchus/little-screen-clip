@@ -1,5 +1,5 @@
 use super::{activity, duration};
-use crate::ui_appearance::WorkbenchColors;
+use crate::{file_manager::navigation, ui_appearance::WorkbenchColors};
 use egui::{Align2, FontId, Painter, PointerButton, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use little_clip_core::engineering::can::intervals::{Gap, Report};
 use std::ops::Range;
@@ -192,28 +192,12 @@ impl Axes<'_> {
         let at = |point: egui::Pos2| {
             activity::at(self.rect, self.view.scope, point.x).min(self.view.scope.end - 1)
         };
-        if response.drag_started_by(PointerButton::Primary) {
-            *anchor = ui.input(|input| input.pointer.press_origin()).map(at);
-        }
-        let stopped = response.drag_stopped_by(PointerButton::Primary);
-        let pointer = response.interact_pointer_pos().or_else(|| {
-            stopped
-                .then(|| ui.input(|input| input.pointer.latest_pos()))
-                .flatten()
-        });
-        if stopped && pointer.is_none() {
-            *anchor = None;
-        }
-        let current = at(pointer?);
-        let start = (*anchor)?;
+        let (start, current, stopped) = navigation::brush(ui.ctx(), response, anchor, at)?;
         let span = start.min(current)..start.max(current) + 1;
         if stopped {
-            *anchor = None;
             return (start != current).then_some(span);
         }
-        if response.dragged_by(PointerButton::Primary) {
-            activity::highlight(painter, self.rect, self.view.scope, &span, self.view.colors);
-        }
+        activity::highlight(painter, self.rect, self.view.scope, &span, self.view.colors);
         None
     }
 }

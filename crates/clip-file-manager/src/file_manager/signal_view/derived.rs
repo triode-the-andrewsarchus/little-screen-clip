@@ -571,10 +571,10 @@ impl Derived {
         let rect = plots.first()?.rect.union(plots.last()?.rect);
         let mut pointed = None;
         for plot in plots {
-            if let Some(requested) =
-                timeline::navigate(ui.ctx(), plot.rect, &plot.response, span, true)
+            if let Some(next) =
+                timeline::navigate(plot.rect, &plot.response, span, domain, frame.step, true)
             {
-                *span = timeline::fit(domain, requested, frame.step);
+                *span = next;
                 ui.ctx().request_repaint();
             }
             if let Some(point) = plot.response.hover_pos() {

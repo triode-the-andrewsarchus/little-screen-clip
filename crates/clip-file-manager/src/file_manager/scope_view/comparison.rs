@@ -146,12 +146,15 @@ impl Viewer {
             ui.make_persistent_id(("trace-time", trace)),
             Sense::click_and_drag(),
         );
-        if let Some(span) = timeline::navigate(ui.ctx(), rect, &response, &self.span, true) {
-            self.span = timeline::fit(
-                &link.domain,
-                span,
-                self.overview.channels[index].interval_seconds,
-            );
+        if let Some(span) = timeline::navigate(
+            rect,
+            &response,
+            &self.span,
+            &link.domain,
+            self.overview.channels[index].interval_seconds,
+            true,
+        ) {
+            self.span = span;
             interaction.span_changed = true;
         }
         if response.clicked()

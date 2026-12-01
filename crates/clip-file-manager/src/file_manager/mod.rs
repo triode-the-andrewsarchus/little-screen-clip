@@ -40,6 +40,7 @@ pub(crate) mod mounts;
 mod multisample;
 mod music;
 mod native_drag;
+mod navigation;
 mod notebook;
 use little_clip_core::path_serde;
 mod pdf_strip;

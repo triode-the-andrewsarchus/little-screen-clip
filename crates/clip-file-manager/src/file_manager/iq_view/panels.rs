@@ -3,7 +3,10 @@ use super::{
     spectrum::{MAX_PEAK_WINDOWS, Measurement},
     waterfall,
 };
-use crate::file_manager::preview_copy;
+use crate::file_manager::{
+    navigation::{self, TickOffset, Wheel},
+    preview_copy,
+};
 use egui::{Align2, Color32, FontId, PointerButton, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use little_clip_core::engineering::{
     iq::{DBFS_FLOOR, Spectrum},
@@ -423,16 +426,16 @@ impl Viewer {
         if response.dragged_by(PointerButton::Middle) {
             let delta = ui.input(|input| input.pointer.delta().y);
             let width = (span.end - span.start).min(count);
-            let shift = (-f64::from(delta / rect.height()) * width as f64).round() as i64;
+            let shift = navigation::motion(delta, rect.height(), width as f64).round() as i64;
             let start = span.start.saturating_add_signed(shift).min(count - width);
             self.view = start..start + width;
             self.delay(ui);
-        } else if let Some(point) = response.hover_pos() {
-            let zoom = ui.input(|input| input.smooth_scroll_delta().y);
-            if zoom.abs() > 0.01 {
-                self.view = zoom_at(&span, waterfall::time_fraction(rect, point), zoom, count);
-                self.delay(ui);
-            }
+        } else if let Some((point, wheel)) =
+            navigation::hover_wheel(ui.ctx(), rect, response, Wheel::Observe)
+            && wheel.y.abs() > 0.01
+        {
+            self.view = zoom_at(&span, waterfall::time_fraction(rect, point), wheel.y, count);
+            self.delay(ui);
         }
     }
 
@@ -823,14 +826,17 @@ fn window_around(count: u64, sample: u64, width: u64) -> Range<u64> {
 }
 
 fn zoom_at(span: &Range<u64>, fraction: f32, zoom: f32, count: u64) -> Range<u64> {
-    let anchor = plot::sample_fraction(span, fraction);
-    let factor = (-f64::from(zoom) * 0.0028).exp();
-    let width = ((span.end - span.start) as f64 * factor).round() as u64;
-    let width = width.clamp(2.min(count), count);
-    let left = anchor
-        .saturating_sub((width as f64 * f64::from(fraction)) as u64)
-        .min(count - width);
-    left..left + width
+    let anchor = i128::from(plot::sample_fraction(span, fraction));
+    let zoomed = navigation::zoom_ticks(
+        &(0..i128::from(count)),
+        i128::from(span.end - span.start),
+        2,
+        anchor,
+        f64::from(fraction),
+        (-f64::from(zoom) * 0.0028).exp(),
+        TickOffset::Truncated,
+    );
+    zoomed.start as u64..zoomed.end as u64
 }
 
 fn paint_selection(

@@ -595,15 +595,18 @@ impl Viewer {
             .collect::<Vec<_>>();
         let in_fft_lane = |point| fft_lanes.iter().any(|lane| lane.contains(point));
         let hover_in_fft = ui.input(|input| input.pointer.hover_pos().is_some_and(in_fft_lane));
+        let domain = link.map_or(&self.domain, |link| &link.domain);
         if !hover_in_fft
-            && let Some(span) = timeline::navigate(ui.ctx(), rect, &response, &self.span, true)
-        {
-            let domain = link.map_or(&self.domain, |link| &link.domain);
-            self.span = timeline::fit(
+            && let Some(span) = timeline::navigate(
+                rect,
+                &response,
+                &self.span,
                 domain,
-                span,
                 self.overview.channels[self.active].interval_seconds,
-            );
+                true,
+            )
+        {
+            self.span = span;
         }
         if response.interact_pointer_pos().is_some() || self.drag.is_some() {
             let all = ui.input(|input| input.modifiers.shift);

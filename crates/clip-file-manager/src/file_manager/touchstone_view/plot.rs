@@ -1,5 +1,8 @@
 use super::capture::Band;
-use crate::ui_ext::{PlotAxis, scale_about};
+use crate::{
+    file_manager::navigation::{self, Wheel},
+    ui_ext::PlotAxis,
+};
 use egui::{
     Align2, Color32, FontId, Id, Painter, PointerButton, Pos2, Rect, Response, Sense, Shape,
     Stroke, Ui, pos2, vec2,
@@ -122,15 +125,10 @@ pub(super) fn pad_single([first, last]: Band) -> Band {
 
 pub(super) fn fit_band(band: Band, full: Band) -> Band {
     let [start, end] = band;
-    if !start.is_finite() || !end.is_finite() {
-        return full;
-    }
-    let limit = full[1] - full[0];
-    let width = (end - start).abs().clamp(limit * 1e-9, limit);
-    let left = start
-        .min(end)
-        .clamp(full[0], (full[1] - width).max(full[0]));
-    [left, (left + width).min(full[1])]
+    let domain = full[0]..full[1];
+    let range = if start > end { end..start } else { start..end };
+    let fitted = navigation::fit_span(&domain, range, (full[1] - full[0]) * 1e-9);
+    [fitted.start, fitted.end]
 }
 
 pub(super) fn navigate(
@@ -141,27 +139,30 @@ pub(super) fn navigate(
     full: Band,
     in_scroll_area: bool,
 ) -> Band {
+    let policy = if in_scroll_area {
+        Wheel::LinkedVertical
+    } else {
+        Wheel::Observe
+    };
     if response.dragged_by(PointerButton::Middle) {
         let width = viewport[1] - viewport[0];
-        let delta = f64::from(response.drag_delta().x / rect.width()) * width;
-        viewport = fit_band(viewport.map(|edge| edge - delta), full);
+        let delta = navigation::motion(response.drag_delta().x, rect.width(), width);
+        viewport = fit_band(viewport.map(|edge| edge + delta), full);
     }
-    if let Some(pos) = response.hover_pos().filter(|pos| rect.contains(*pos)) {
-        let scroll = ui.input_mut(|input| {
-            if in_scroll_area && input.modifiers.shift {
-                return 0.0;
-            }
-            let scroll = input.smooth_scroll_delta().y;
-            if in_scroll_area {
-                input.smooth_scroll_delta.y = 0.0;
-            }
-            scroll
-        });
-        if scroll != 0.0 {
-            let anchor = hz_at(rect, viewport, pos.x);
-            let factor = f64::from((-scroll * 0.003).clamp(-2.0, 2.0).exp());
-            viewport = fit_band(viewport.map(|edge| scale_about(edge, anchor, factor)), full);
-        }
+    if let Some((pos, scroll)) = navigation::hover_wheel(ui.ctx(), rect, response, policy)
+        && scroll.y != 0.0
+    {
+        let anchor = hz_at(rect, viewport, pos.x);
+        let factor = f64::from((-scroll.y * 0.003).clamp(-2.0, 2.0).exp());
+        let fitted = navigation::zoom_span(
+            &(viewport[0]..viewport[1]),
+            &(full[0]..full[1]),
+            (full[1] - full[0]) * 1e-9,
+            anchor,
+            factor,
+            0.0,
+        );
+        viewport = [fitted.start, fitted.end];
     }
     viewport
 }
@@ -482,17 +483,17 @@ impl Smith {
         if hit.double_clicked_by(PointerButton::Primary) {
             camera.zoom = 1.0;
             camera.offset = egui::Vec2::ZERO;
-        } else if let Some(point) = hit.hover_pos().filter(|p| rect.contains(*p)) {
-            let wheel = ctx.input_mut(|input| {
-                let wheel = input.smooth_scroll_delta().y;
-                if wheel != 0.0 {
-                    input.smooth_scroll_delta().y = 0.0;
-                }
-                wheel
-            });
-            let zoom = (camera.zoom * (wheel * 0.004).exp()).clamp(1.0, 24.0);
-            let anchor = (point - rect.center()) / radius;
-            camera.offset = scale_about(camera.offset, anchor, zoom / camera.zoom);
+        } else if let Some((point, scroll)) =
+            navigation::hover_wheel(ctx, rect, hit, Wheel::Vertical)
+        {
+            let zoom = (camera.zoom * (scroll.y * 0.004).exp()).clamp(1.0, 24.0);
+            let transform = navigation::CanvasTransform {
+                world: Pos2::ZERO,
+                screen: camera.offset.to_pos2(),
+                scale: camera.zoom,
+            };
+            let anchor = ((point - rect.center()) / radius).to_pos2();
+            camera.offset = transform.zoom_screen(anchor, zoom).to_vec2();
             camera.zoom = zoom;
         }
         if hit.dragged_by(PointerButton::Middle) && camera.zoom > 1.0 {

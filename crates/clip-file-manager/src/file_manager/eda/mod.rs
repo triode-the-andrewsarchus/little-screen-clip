@@ -8,6 +8,7 @@ mod simulation;
 pub(super) mod spice;
 mod spice_schematic;
 
+use super::navigation::CanvasTransform;
 use super::read_job::{KeyedJob, RASTER_REPAINT, poll_current, poll_matching};
 use super::{
     filesystem::Entry,
@@ -815,10 +816,17 @@ pub(super) fn eda_pan_zoom_canvas(
 
     let prev_zoom = *zoom;
     let next_zoom = (prev_zoom * factor).clamp(EDA_MIN_ZOOM, EDA_MAX_ZOOM);
-    let ratio = next_zoom / prev_zoom.max(f32::EPSILON);
+    let camera = CanvasTransform {
+        world: Pos2::ZERO,
+        screen: pan.to_pos2(),
+        scale: prev_zoom.max(f32::EPSILON),
+    };
     let anchor = ui.input(|i| i.pointer.hover_pos()).unwrap_or(center) - center;
     let clamped_pan = rect.size() * next_zoom.max(1.0) * 8.0;
-    *pan = crate::ui_ext::scale_about(*pan, anchor, ratio).clamp(-clamped_pan, clamped_pan);
+    *pan = camera
+        .zoom_screen(anchor.to_pos2(), next_zoom)
+        .to_vec2()
+        .clamp(-clamped_pan, clamped_pan);
     *zoom = next_zoom;
 }
 

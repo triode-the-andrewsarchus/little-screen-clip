@@ -328,7 +328,7 @@ impl Digital {
                     let time = event.as_ref().and_then(|(time, inputs)| {
                         (self.cursor.is_some() && inputs.contains(&index)).then_some(time)
                     });
-                    self.shown[index].then(|| self.lane_plot(ui, index, span, clock, time))
+                    self.shown[index].then(|| self.lane_plot(ui, index, span, domain, clock, time))
                 })
                 .inner;
             if let Some((next, pick)) = result {
@@ -353,7 +353,7 @@ impl Digital {
             ui.ctx().request_repaint();
         }
         if let Some(next) = next_span {
-            *span = timeline::fit(domain, next, 0.0);
+            *span = next;
             ui.ctx().request_repaint();
         }
     }
@@ -369,6 +369,7 @@ impl Digital {
         ui: &mut Ui,
         index: usize,
         span: &Range<f64>,
+        domain: &Range<f64>,
         clock: Clock,
         event: Option<&Range<f64>>,
     ) -> (Option<Range<f64>>, bool) {
@@ -408,7 +409,7 @@ impl Digital {
             );
         }
         (
-            timeline::navigate(ui.ctx(), rect, &response, span, true),
+            timeline::navigate(rect, &response, span, domain, 0.0, true),
             pick,
         )
     }

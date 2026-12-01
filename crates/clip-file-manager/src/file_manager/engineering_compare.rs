@@ -4,7 +4,13 @@ mod eda_fields;
 mod facts;
 mod raw;
 mod tag_memory;
-use super::{preview_job::Task, scope_view, shelf::preview, tags_view};
+use super::{
+    navigation::{self, Wheel},
+    preview_job::Task,
+    scope_view,
+    shelf::preview,
+    tags_view,
+};
 use crate::file_source::{FileSource, ReadCheck};
 use clip_studios::binary_diff_view::BinaryDiffViewState;
 use egui::{FontId, Rect, Sense, Ui, pos2, vec2};
@@ -514,28 +520,19 @@ impl Viewer {
                                     ui.visuals().text_color(),
                                 );
                             }
-                            let scroll = if response.hovered() {
-                                ui.input_mut(|input| {
-                                    std::mem::take(&mut input.smooth_scroll_delta.y)
-                                })
-                            } else {
-                                0.0
-                            };
-                            if scroll != 0.0
-                                && let Some(point) = response.hover_pos()
+                            if let Some((point, scroll)) =
+                                navigation::hover_wheel(ui.ctx(), plot, &response, Wheel::Vertical)
+                                && scroll.y != 0.0
                             {
                                 let at = scope_view::plot::at(plot, &self.waveform, point.x);
-                                let width = ((self.waveform.end - self.waveform.start)
-                                    * f64::from((-0.01 * scroll).exp()))
-                                .clamp(
-                                    channel.interval_seconds.min(self.waveform_end),
-                                    self.waveform_end,
-                                );
-                                let relative = ((point.x - plot.left()) / plot.width().max(1.0))
-                                    .clamp(0.0, 1.0);
-                                let start = (at - width * f64::from(relative))
-                                    .clamp(0.0, self.waveform_end - width);
-                                zoom = Some(start..start + width);
+                                zoom = Some(navigation::zoom_span(
+                                    &self.waveform,
+                                    &(0.0..self.waveform_end),
+                                    channel.interval_seconds,
+                                    at,
+                                    f64::from((-0.01 * scroll.y).exp()),
+                                    0.0,
+                                ));
                             }
                         }
                     }
