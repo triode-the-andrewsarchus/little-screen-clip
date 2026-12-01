@@ -89,6 +89,12 @@
 - **Root cause / impact**: Bypassing `CommandRequest` risks missing fd inheritance/closing, admission slots, timeout/kill-on-cancel/drop, and PATH/cwd hardening (to be individually audited in Sections 4, 6, 7, 8, 9, 10, 11).
 - **Fix direction**: Migrate subprocess invocations that spawn tools/decoders/helpers onto `CommandRequest::build_command` or document intentionally detached GUI/terminal launchers explicitly.
 
+**Verification on Antigravity-Review**
+
+The listed production worker, decoder, capture, and application launch paths now construct subprocesses through `CommandRequest`, directly or through their shared request builders. Watched helpers retain their admission and cleanup owners. Desktop application handoffs use `launch_handoff`, which discards standard streams and reaps children without bounding the external application's lifetime.
+
+The remaining direct Rust constructors under `crates/` are the shared `CommandRequest` builder, the Cargo build script's Go and Python tools, and test fixtures. The cited extraction sandbox constructor is part of its subprocess isolation test. Its production extraction worker uses `CommandRequest`.
+
 ### S0-2 (`P2` / `maintainability`) — Severe God-File & High Cyclomatic Complexity Hotspots
 - **Location**: 38 `.rs` files in `crates/` exceed 1,500 LOC; top `architecture_hotspots` (first-party) flags:
   - `crates/clip-studios/src/audio_preview/tools/inspect/waveform.rs:78-1514` (`render_waveform_canvas`, CCN=205)
