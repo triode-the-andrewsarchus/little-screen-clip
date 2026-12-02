@@ -1,66 +1,25 @@
-//! Screen-relative sizing for the fixed-size workbench popup.
+//! Single-instance locking and existing-window focus for the workbench popup.
 
 mod x11;
 
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{Pos2, Vec2, ViewportBuilder};
 use little_clip_core::{SessionKind, detect_session_kind};
-use serde::Deserialize;
 
-const SCREEN_FRACTION: f32 = 0.92;
-const FALLBACK_SIZE: Vec2 = Vec2::new(960.0, 540.0);
-
-#[derive(Clone, Copy, Debug)]
-struct Placement {
-    size: Vec2,
-    logical_position: Option<Pos2>,
-    physical_position: Option<(i32, i32)>,
-}
-
-impl Placement {
-    fn fallback() -> Self {
-        Self {
-            size: FALLBACK_SIZE,
-            logical_position: None,
-            physical_position: None,
-        }
-    }
-}
-
-static RESOLVED_PLACEMENT: OnceLock<Placement> = OnceLock::new();
-
-#[derive(Deserialize)]
-struct Output {
-    logical: Option<LogicalOutput>,
-}
-
-#[derive(Deserialize)]
-struct LogicalOutput {
-    width: u32,
-    height: u32,
-}
-
-#[derive(Deserialize)]
-struct NiriWindow {
-    id: u64,
-    app_id: Option<String>,
-    pid: Option<u32>,
-    layout: Option<NiriWindowLayout>,
-}
-
-#[derive(Deserialize)]
-struct NiriWindowLayout {
-    window_size: [u32; 2],
-}
+const IPC_TIMEOUT: Duration = Duration::from_millis(250);
+const MAX_IPC_REPLY_BYTES: usize = 16 * 1024;
+const SWAY_IPC_MAGIC: &[u8; 6] = b"i3-ipc";
+const SWAY_IPC_RUN_COMMAND: u32 = 0;
+const WORKBENCH_FOCUS_COMMAND: &str = r#"[app_id="little-clip-workbench"] focus"#;
 
 fn instance_lock_path() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             std::env::temp_dir().join(format!(
@@ -105,484 +64,192 @@ pub(crate) fn claim_instance() -> Option<File> {
     }
 }
 
-fn window_id(
-    windows: Vec<NiriWindow>,
-    pid: Option<u32>,
-    expected_size: Option<Vec2>,
-) -> Option<u64> {
-    windows
+fn sway_socket_path() -> Option<OsString> {
+    ["SCROLLSOCK", "SWAYSOCK", "I3SOCK"]
         .into_iter()
-        .find(|window| {
-            window.app_id.as_deref() == Some("little-clip-workbench")
-                && pid.is_none_or(|pid| window.pid == Some(pid))
-                && expected_size.is_none_or(|size| {
-                    window.layout.as_ref().is_some_and(|layout| {
-                        (layout.window_size[0] as f32 - size.x).abs() <= 2.0
-                            && (layout.window_size[1] as f32 - size.y).abs() <= 2.0
-                    })
-                })
-        })
-        .map(|window| window.id)
+        .find_map(|name| std::env::var_os(name).filter(|value| !value.is_empty()))
 }
 
-#[derive(Deserialize)]
-enum NiriResponse {
-    Windows(Vec<NiriWindow>),
-    FocusedOutput(Option<Output>),
-    Handled,
-}
-
-fn niri_request(request: &serde_json::Value, limit: usize) -> Result<NiriResponse, String> {
-    let deadline = Instant::now() + Duration::from_millis(250);
-    let path = std::env::var_os("NIRI_SOCKET").ok_or("Niri IPC is unavailable")?;
-    let address =
-        rustix::net::SocketAddrUnix::new(PathBuf::from(path)).map_err(|error| error.to_string())?;
-    // A full Unix-socket backlog must fail promptly rather than block popup
-    // creation. No subprocess or visible probe window is needed.
+fn send_sway_command(socket_path: &Path, command: &str) -> Result<Vec<u8>, String> {
+    let deadline = Instant::now() + IPC_TIMEOUT;
+    let address = rustix::net::SocketAddrUnix::new(socket_path).map_err(|err| err.to_string())?;
     let socket = rustix::net::socket_with(
         rustix::net::AddressFamily::UNIX,
         rustix::net::SocketType::STREAM,
         rustix::net::SocketFlags::CLOEXEC | rustix::net::SocketFlags::NONBLOCK,
         None,
     )
-    .map_err(|error| error.to_string())?;
-    rustix::net::connect(&socket, &address).map_err(|error| error.to_string())?;
+    .map_err(|err| err.to_string())?;
+    rustix::net::connect(&socket, &address).map_err(|err| err.to_string())?;
     let stream = UnixStream::from(socket);
     stream
         .set_nonblocking(false)
-        .map_err(|error| error.to_string())?;
-    niri_exchange(stream, request, limit, deadline)
+        .map_err(|err| err.to_string())?;
+    sway_ipc_exchange(stream, command, MAX_IPC_REPLY_BYTES, deadline)
 }
 
-fn niri_exchange(
-    mut stream: UnixStream,
-    request: &serde_json::Value,
-    limit: usize,
+fn remaining_time(deadline: Instant) -> Result<Duration, String> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|duration| !duration.is_zero())
+        .ok_or_else(|| "i3-ipc timed out".to_owned())
+}
+
+fn read_exact_with_deadline(
+    stream: &mut UnixStream,
+    mut buf: &mut [u8],
     deadline: Instant,
-) -> Result<NiriResponse, String> {
-    let remaining = || {
-        deadline
-            .checked_duration_since(Instant::now())
-            .filter(|duration| !duration.is_zero())
-            .ok_or("Niri IPC timed out".to_owned())
-    };
-    stream
-        .set_write_timeout(Some(remaining()?))
-        .map_err(|error| error.to_string())?;
-    let mut encoded = serde_json::to_vec(request).map_err(|error| error.to_string())?;
-    encoded.push(b'\n');
-    stream
-        .write_all(&encoded)
-        .map_err(|error| error.to_string())?;
-    let mut reply = Vec::new();
-    let mut buffer = [0_u8; 4096];
-    loop {
+) -> Result<(), String> {
+    while !buf.is_empty() {
         stream
-            .set_read_timeout(Some(remaining()?))
-            .map_err(|error| error.to_string())?;
-        // Bound memory even if a peer never terminates its reply line.
-        let capacity = buffer.len().min(limit.saturating_sub(reply.len()));
-        if capacity == 0 {
-            return Err("Niri IPC response exceeds its size limit".into());
+            .set_read_timeout(Some(remaining_time(deadline)?))
+            .map_err(|err| err.to_string())?;
+        match stream.read(buf) {
+            Ok(0) => return Err("i3-ipc disconnected before completing its reply".into()),
+            Ok(count) => buf = &mut buf[count..],
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.to_string()),
         }
-        let count = match stream.read(&mut buffer[..capacity]) {
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            result => result.map_err(|error| error.to_string())?,
-        };
-        if count == 0 {
-            return Err("Niri IPC disconnected before completing its response".into());
-        }
-        if let Some(end) = buffer[..count].iter().position(|byte| *byte == b'\n') {
-            reply.extend_from_slice(&buffer[..end]);
-            let reply: Result<NiriResponse, String> =
-                serde_json::from_slice(&reply).map_err(|error| error.to_string())?;
-            return reply;
-        }
-        reply.extend_from_slice(&buffer[..count]);
     }
+    Ok(())
 }
 
-fn niri_window_id(pid: Option<u32>, expected_size: Option<Vec2>) -> Option<u64> {
-    let NiriResponse::Windows(windows) =
-        niri_request(&serde_json::json!("Windows"), 1024 * 1024).ok()?
-    else {
-        return None;
-    };
-    window_id(windows, pid, expected_size)
-}
+fn sway_ipc_exchange(
+    mut stream: UnixStream,
+    command: &str,
+    max_reply_bytes: usize,
+    deadline: Instant,
+) -> Result<Vec<u8>, String> {
+    let payload_len =
+        u32::try_from(command.len()).map_err(|_| "i3-ipc command exceeds u32 length".to_owned())?;
+    let mut frame = Vec::with_capacity(14 + command.len());
+    frame.extend_from_slice(SWAY_IPC_MAGIC);
+    frame.extend_from_slice(&payload_len.to_le_bytes());
+    frame.extend_from_slice(&SWAY_IPC_RUN_COMMAND.to_le_bytes());
+    frame.extend_from_slice(command.as_bytes());
 
-fn niri_action(action: &str, id: u64) {
-    let request = serde_json::json!({"Action": {action: {"id": id}}});
-    match niri_request(&request, 4096) {
-        Ok(NiriResponse::Handled) => {}
-        Ok(_) => tracing::warn!(%action, "Unexpected Niri popup action response"),
-        Err(error) => tracing::warn!(%error, %action, "Niri popup action failed"),
+    stream
+        .set_write_timeout(Some(remaining_time(deadline)?))
+        .map_err(|err| err.to_string())?;
+    stream.write_all(&frame).map_err(|err| err.to_string())?;
+
+    let mut header = [0_u8; 14];
+    read_exact_with_deadline(&mut stream, &mut header, deadline)?;
+    if &header[..6] != SWAY_IPC_MAGIC {
+        return Err("Invalid i3-ipc reply header".into());
     }
-}
-
-fn wait_for_window(pid: Option<u32>, expected_size: Option<Vec2>) -> Option<u64> {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline {
-        if let Some(id) = niri_window_id(pid, expected_size) {
-            return Some(id);
-        }
-        std::thread::sleep(Duration::from_millis(30));
+    let reply_len = u32::from_le_bytes([header[6], header[7], header[8], header[9]]) as usize;
+    if reply_len > max_reply_bytes {
+        return Err("i3-ipc reply exceeds size limit".into());
     }
-    None
-}
-
-fn has_env(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+    let mut reply = vec![0_u8; reply_len];
+    read_exact_with_deadline(&mut stream, &mut reply, deadline)?;
+    Ok(reply)
 }
 
 fn focus_existing() {
-    if detect_session_kind() != SessionKind::X11 && has_env("NIRI_SOCKET") {
-        if let Some(id) = wait_for_window(None, None) {
-            niri_action("FocusWindow", id);
-        }
-    } else if detect_session_kind() == SessionKind::X11 {
+    if detect_session_kind() == SessionKind::X11 {
         x11::focus_existing();
-    }
-}
-
-pub(crate) fn center_when_mapped() {
-    if detect_session_kind() != SessionKind::X11 && has_env("NIRI_SOCKET") {
-        let expected_size = discover_placement().size;
-        std::thread::spawn(move || {
-            if let Some(id) = wait_for_window(Some(std::process::id()), Some(expected_size)) {
-                niri_action("CenterWindow", id);
-            }
-        });
-    } else if detect_session_kind() == SessionKind::X11
-        && let Some(pos) = discover_placement().physical_position
+    } else if let Some(socket) = sway_socket_path()
+        && let Err(error) = send_sway_command(Path::new(&socket), WORKBENCH_FOCUS_COMMAND)
     {
-        x11::center_when_mapped(pos);
+        tracing::warn!(%error, "Failed to focus existing workbench window");
     }
-}
-
-fn size_from_output(output: Option<Output>) -> Result<Vec2, String> {
-    let logical = output
-        .and_then(|output| output.logical)
-        .filter(|logical| logical.width > 0 && logical.height > 0)
-        .ok_or_else(|| "no active logical output".to_owned())?;
-    // Niri already accounts for scale and rotation in these dimensions.
-    Ok(Vec2::new(
-        (logical.width as f32 * SCREEN_FRACTION).floor().max(1.0),
-        (logical.height as f32 * SCREEN_FRACTION).floor().max(1.0),
-    ))
-}
-
-fn discover_size() -> Result<Vec2, String> {
-    let NiriResponse::FocusedOutput(output) =
-        niri_request(&serde_json::json!("FocusedOutput"), 64 * 1024)?
-    else {
-        return Err("Unexpected Niri output response".into());
-    };
-    size_from_output(output)
-}
-
-fn discover_placement() -> Placement {
-    // The mapping worker and the viewport must agree even if focus moves to
-    // another output or the first query falls back to the default size.
-    *RESOLVED_PLACEMENT.get_or_init(|| match detect_session_kind() {
-        SessionKind::X11 => x11::discover_placement().unwrap_or_else(|err| {
-            tracing::warn!(%err, "Using fallback X11 workbench popup placement");
-            Placement::fallback()
-        }),
-        _ if has_env("NIRI_SOCKET") => {
-            let size = discover_size().unwrap_or_else(|err| {
-                tracing::warn!(%err, "Using fallback workbench popup size");
-                FALLBACK_SIZE
-            });
-            Placement {
-                size,
-                ..Placement::fallback()
-            }
-        }
-        _ => Placement::fallback(),
-    })
-}
-
-fn fixed_viewport(viewport: ViewportBuilder, size: Vec2) -> ViewportBuilder {
-    viewport
-        .with_inner_size(size)
-        .with_min_inner_size(size)
-        .with_max_inner_size(size)
-        .with_resizable(false)
-        .with_decorations(false)
-        .with_maximized(false)
-        .with_maximize_button(false)
-}
-
-pub(crate) fn window_builder(viewport: ViewportBuilder) -> ViewportBuilder {
-    let placement = discover_placement();
-    tracing::info!(
-        width = placement.size.x,
-        height = placement.size.y,
-        "Opening fixed workbench popup"
-    );
-    // This hook runs after eframe's initial size selection, before native creation.
-    let mut builder = fixed_viewport(viewport, placement.size);
-    if let Some(position) = placement.logical_position {
-        builder = builder.with_position(position);
-    }
-    builder
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn niri_viewport_reuses_the_first_placement_after_output_ipc_ends() {
-        use std::io::{BufRead, BufReader};
-        use std::os::unix::net::UnixListener;
-        const CHILD: &str = "LITTLE_CLIP_TEST_NIRI_PLACEMENT";
-        if std::env::var_os(CHILD).is_some() {
-            let expected = Vec2::new(1177.0, 662.0);
-            assert_eq!(discover_placement().size, expected);
-            let viewport = window_builder(ViewportBuilder::default());
-            assert_eq!(viewport.inner_size, Some(expected));
-            assert_eq!(viewport.min_inner_size, Some(expected));
-            assert_eq!(viewport.max_inner_size, Some(expected));
-            return;
-        }
-
-        let directory = tempfile::tempdir().unwrap();
-        let socket = directory.path().join("niri.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let worker = std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(Instant::now() < deadline, "Niri output query never arrived");
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(error) => panic!("Niri fixture accept failed: {error}"),
-                }
-            };
-            stream
-                .set_read_timeout(Some(Duration::from_secs(1)))
-                .unwrap();
-            let mut request = String::new();
-            BufReader::new(&mut stream).read_line(&mut request).unwrap();
-            assert_eq!(request.trim(), r#""FocusedOutput""#);
-            drop(listener);
-            writeln!(
-                stream,
-                "{}",
-                serde_json::json!({
-                    "Ok": { "FocusedOutput": { "logical": { "width": 1280, "height": 720 } } }
-                })
-            )
-            .unwrap();
-        });
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "popup::tests::niri_viewport_reuses_the_first_placement_after_output_ipc_ends",
-            ])
-            .env(CHILD, "1")
-            .env("WAYLAND_DISPLAY", "test-wayland")
-            .env("NIRI_SOCKET", socket)
-            .output()
-            .unwrap();
-        worker.join().unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stdout)
-        );
+    fn write_sway_reply(stream: &mut UnixStream, msg_type: u32, payload: &[u8]) {
+        let len = u32::try_from(payload.len()).unwrap();
+        stream.write_all(SWAY_IPC_MAGIC).unwrap();
+        stream.write_all(&len.to_le_bytes()).unwrap();
+        stream.write_all(&msg_type.to_le_bytes()).unwrap();
+        stream.write_all(payload).unwrap();
     }
 
     #[test]
-    fn native_ipc_frames_requests_and_decodes_split_replies() {
-        use std::io::{BufRead, BufReader};
+    fn sway_ipc_frames_run_command_and_reads_reply() {
         let (client, mut server) = UnixStream::pair().unwrap();
         let worker = std::thread::spawn(move || {
-            let mut line = String::new();
-            BufReader::new(server.try_clone().unwrap())
-                .read_line(&mut line)
-                .unwrap();
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&line).unwrap(),
-                serde_json::json!({"Action": {"FocusWindow": {"id": 42}}})
-            );
-            server.write_all(br#"{"Ok":"Han"#).unwrap();
-            server.write_all(b"dled\"}\n").unwrap();
+            let mut header = [0_u8; 14];
+            server.read_exact(&mut header).unwrap();
+            assert_eq!(&header[..6], SWAY_IPC_MAGIC);
+            let len = u32::from_le_bytes(header[6..10].try_into().unwrap()) as usize;
+            let msg_type = u32::from_le_bytes(header[10..14].try_into().unwrap());
+            assert_eq!(msg_type, SWAY_IPC_RUN_COMMAND);
+            let mut payload = vec![0_u8; len];
+            server.read_exact(&mut payload).unwrap();
+            assert_eq!(payload, WORKBENCH_FOCUS_COMMAND.as_bytes());
+            write_sway_reply(&mut server, SWAY_IPC_RUN_COMMAND, br#"[{"success":true}]"#);
         });
-        assert!(matches!(
-            niri_exchange(
-                client,
-                &serde_json::json!({"Action": {"FocusWindow": {"id": 42}}}),
-                4096,
-                Instant::now() + Duration::from_secs(1)
-            ),
-            Ok(NiriResponse::Handled)
-        ));
+        let reply = sway_ipc_exchange(
+            client,
+            WORKBENCH_FOCUS_COMMAND,
+            MAX_IPC_REPLY_BYTES,
+            Instant::now() + Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!(reply, br#"[{"success":true}]"#);
         worker.join().unwrap();
     }
 
     #[test]
-    fn native_ipc_reports_errors_bad_json_and_unterminated_or_oversized_replies() {
-        for (reply, limit, expected) in [
-            (b"{\"Err\":\"denied\"}\n".as_slice(), 4096, "denied"),
-            (b"invalid\n".as_slice(), 4096, "expected"),
-            (b"{\"Ok\":\"Handled\"}".as_slice(), 4096, "disconnected"),
-            (b"xxxxxxxxxxxxxxxx".as_slice(), 8, "size limit"),
+    fn sway_ipc_rejects_bad_magic_and_oversized_replies() {
+        for (raw_reply, max_bytes, expected) in [
+            (
+                b"badmag\x00\x00\x00\x00\x00\x00\x00\x00".as_slice(),
+                64,
+                "Invalid i3-ipc",
+            ),
+            (
+                b"i3-ipc\x20\x00\x00\x00\x00\x00\x00\x00".as_slice(),
+                8,
+                "size limit",
+            ),
+            (b"i3-ipc".as_slice(), 64, "disconnected"),
         ] {
             let (client, mut server) = UnixStream::pair().unwrap();
             let worker = std::thread::spawn(move || {
-                // Consume the request so closing the peer does not reset unread data.
-                let mut request = [0; 64];
-                let _ = server.read(&mut request);
-                server.write_all(reply).unwrap();
+                let mut req = [0_u8; 128];
+                let _ = server.read(&mut req);
+                server.write_all(raw_reply).unwrap();
             });
-            let error = niri_exchange(
+            let error = sway_ipc_exchange(
                 client,
-                &serde_json::json!("Windows"),
-                limit,
+                WORKBENCH_FOCUS_COMMAND,
+                max_bytes,
                 Instant::now() + Duration::from_secs(1),
             )
-            .err()
-            .unwrap();
+            .unwrap_err();
             assert!(error.contains(expected), "{error}");
             worker.join().unwrap();
         }
     }
 
     #[test]
-    fn native_ipc_has_a_total_deadline_even_when_bytes_keep_arriving() {
+    fn sway_ipc_respects_total_deadline() {
         let (client, mut server) = UnixStream::pair().unwrap();
         let worker = std::thread::spawn(move || {
-            for _ in 0..50 {
-                if server.write_all(b" ").is_err() {
+            let mut req = [0_u8; 128];
+            let _ = server.read(&mut req);
+            for _ in 0..30 {
+                if server.write_all(b"i").is_err() {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
         });
         let started = Instant::now();
-        assert!(
-            niri_exchange(
-                client,
-                &serde_json::json!("Windows"),
-                4096,
-                started + Duration::from_millis(60)
-            )
-            .is_err()
-        );
-        assert!(started.elapsed() < Duration::from_secs(1));
+        let err = sway_ipc_exchange(
+            client,
+            WORKBENCH_FOCUS_COMMAND,
+            MAX_IPC_REPLY_BYTES,
+            started + Duration::from_millis(60),
+        )
+        .unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(1), "{err}");
         worker.join().unwrap();
-    }
-
-    #[test]
-    fn native_ipc_decodes_window_and_output_responses() {
-        let windows: Result<NiriResponse, String> = serde_json::from_str(r#"{"Ok":{"Windows":[{"id":42,"app_id":"little-clip-workbench","pid":123,"layout":{"window_size":[800,600]}}]}}"#).unwrap();
-        let NiriResponse::Windows(windows) = windows.unwrap() else {
-            panic!("wrong response")
-        };
-        assert_eq!(
-            window_id(windows, Some(123), Some(Vec2::new(800.0, 600.0))),
-            Some(42)
-        );
-        let output: Result<NiriResponse, String> = serde_json::from_str(
-            r#"{"Ok":{"FocusedOutput":{"logical":{"width":1280,"height":720}}}}"#,
-        )
-        .unwrap();
-        let NiriResponse::FocusedOutput(output) = output.unwrap() else {
-            panic!("wrong response")
-        };
-        assert_eq!(size_from_output(output).unwrap(), Vec2::new(1177.0, 662.0));
-    }
-
-    #[test]
-    fn waits_for_scaled_window_to_reach_final_logical_size() {
-        let expected = Vec2::new(2355.0, 1324.0);
-        let startup = br#"[{"id":42,"app_id":"little-clip-workbench","pid":123,"layout":{"window_size":[4710,2648]}}]"#;
-        let mapped = br#"[{"id":42,"app_id":"little-clip-workbench","pid":123,"layout":{"window_size":[2355,1324]}}]"#;
-        assert_eq!(
-            window_id(
-                serde_json::from_slice(startup).unwrap(),
-                Some(123),
-                Some(expected)
-            ),
-            None
-        );
-        assert_eq!(
-            window_id(
-                serde_json::from_slice(mapped).unwrap(),
-                Some(123),
-                Some(expected)
-            ),
-            Some(42)
-        );
-        assert_eq!(
-            window_id(
-                serde_json::from_slice(mapped).unwrap(),
-                Some(456),
-                Some(expected)
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn uses_logical_dimensions_without_applying_output_scale_twice() {
-        let size = size_from_output(
-            serde_json::from_slice(br#"{"modes":[{"width":3840,"height":2160}],"logical":{"width":2560,"height":1440,"scale":1.5}}"#).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(size, Vec2::new(2355.0, 1324.0));
-    }
-
-    #[test]
-    fn retains_output_proportions_and_fits_small_screens() {
-        for (width, height) in [(1280, 720), (1920, 1200), (3440, 1440), (640, 480)] {
-            let json = format!(r#"{{"logical":{{"width":{width},"height":{height}}}}}"#);
-            let size = size_from_output(serde_json::from_str(&json).unwrap()).unwrap();
-            assert!(size.x < width as f32 && size.y < height as f32);
-            assert!((size.x / size.y - width as f32 / height as f32).abs() < 0.01);
-        }
-    }
-
-    #[test]
-    fn rejects_missing_disabled_and_invalid_outputs() {
-        for json in [
-            "null",
-            r#"{"logical":null}"#,
-            r#"{"logical":{"width":0,"height":1080}}"#,
-            r#"{"logical":{"width":1920,"height":0}}"#,
-            "invalid JSON",
-        ] {
-            assert!(
-                serde_json::from_str(json)
-                    .map_err(|error| error.to_string())
-                    .and_then(size_from_output)
-                    .is_err()
-            );
-        }
-    }
-
-    #[test]
-    fn fixed_constraints_override_previous_geometry_before_opening() {
-        let size = Vec2::new(1177.0, 662.0);
-        let viewport = fixed_viewport(
-            ViewportBuilder::default()
-                .with_inner_size([3000.0, 2000.0])
-                .with_resizable(true)
-                .with_maximized(true),
-            size,
-        );
-        assert_eq!(viewport.inner_size, Some(size));
-        assert_eq!(viewport.min_inner_size, Some(size));
-        assert_eq!(viewport.max_inner_size, Some(size));
-        assert_eq!(viewport.resizable, Some(false));
-        assert_eq!(viewport.decorations, Some(false));
-        assert_eq!(viewport.maximized, Some(false));
-        assert_eq!(viewport.maximize_button, Some(false));
     }
 }

@@ -1151,11 +1151,13 @@ fn run_prompt_modal(
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([560.0, 240.0])
-            .with_resizable(false)
+            .with_min_inner_size([360.0, 180.0])
+            .with_resizable(true)
             .with_decorations(true)
             .with_app_id("little-clip-prompt")
             .with_window_type(egui::viewport::X11WindowType::Dialog)
             .with_title(format!("Little Screen Clip — {}", title)),
+        persist_window: false,
         ..Default::default()
     };
 
@@ -1285,17 +1287,17 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_resizable(false)
+            .with_inner_size([960.0, 540.0])
+            .with_min_inner_size([640.0, 400.0])
+            .with_resizable(true)
             .with_decorations(false)
             .with_app_id("little-clip-workbench")
             .with_window_type(egui::viewport::X11WindowType::Dialog)
             .with_title("Little Screen Clip — Crafting Workbench"),
-        window_builder: Some(Box::new(popup::window_builder)),
         persist_window: false,
         ..Default::default()
     };
 
-    popup::center_when_mapped();
     eframe::run_native(
         "clip-workbench",
         options,
