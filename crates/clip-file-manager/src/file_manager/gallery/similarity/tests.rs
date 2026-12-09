@@ -1301,3 +1301,50 @@ fn test_canvas_grid_allowance_conversion_and_monotonicity() {
         "Inverted threshold should increase (closer to 0) as allowance increases"
     );
 }
+
+#[test]
+fn test_zero_copy_pca_matches_dense_and_honours_cancellation() {
+    use super::embedding::{FeatureVector, project_feature_vectors_to_2d, project_features_to_2d};
+
+    let mut vectors = Vec::new();
+    for i in 0..8 {
+        let mut dense = vec![0.0f32; 64];
+        dense[i % 8] = 1.0 + (i as f32) * 0.1;
+        dense[(i + 16) % 64] = -0.5;
+        vectors.push(FeatureVector::Dense(dense.into()));
+    }
+    let expanded: Vec<Vec<f32>> = vectors.iter().map(FeatureVector::to_vec).collect();
+
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let zero_copy = project_feature_vectors_to_2d(&vectors, &cancel);
+    let legacy = project_features_to_2d(&expanded, &cancel);
+    assert_eq!(zero_copy.len(), legacy.len());
+    for (a, b) in zero_copy.iter().zip(legacy.iter()) {
+        assert!((a.0 - b.0).abs() < 1e-4, "x mismatch: {a:?} vs {b:?}");
+        assert!((a.1 - b.1).abs() < 1e-4, "y mismatch: {a:?} vs {b:?}");
+    }
+
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    assert!(project_feature_vectors_to_2d(&vectors, &cancelled).is_empty());
+}
+
+#[test]
+fn test_sync_clamps_recursive_limit_and_delays_hashing_until_scan_completes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("photo.png"), b"fixture").unwrap();
+    let directory = crate::file_manager::filesystem::read_directory(
+        dir.path(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    let visible: Vec<usize> = (0..directory.entries.len()).collect();
+
+    let mut canvas = SimilarityCanvas::default();
+    canvas.sync(&directory, &visible, true, false, 10_000_000, 16, 60);
+    assert!(canvas.is_scanning());
+    assert!(
+        !canvas.is_hashing(),
+        "recursive scan must finish before starting SigLIP hashing"
+    );
+    canvas.retire();
+}

@@ -24,7 +24,7 @@ pub(super) struct Sort {
 }
 
 impl Sort {
-    pub fn apply(self, directory: &Directory, visible: &mut Vec<usize>) {
+    pub fn apply(self, directory: &Directory, visible: &mut [usize]) {
         // Normalize once per entry, rather than allocating inside O(n log n)
         // comparisons. Type categories reuse the browser's path classifiers.
         let mut keys: Vec<_> = visible
@@ -55,7 +55,28 @@ impl Sort {
                 .then_with(|| natural_cmp(&a.2, &b.2))
                 .then_with(|| a.1.path.cmp(&b.1.path))
         });
-        *visible = keys.into_iter().map(|(index, ..)| index).collect();
+        for (slot, (index, ..)) in visible.iter_mut().zip(keys) {
+            *slot = index;
+        }
+    }
+}
+
+/// Applies per-family file-column sort overrides inside an already Type-grouped slice.
+pub(super) fn apply_group_sorts(
+    group_sorts: &std::collections::HashMap<Category, Sort>,
+    directory: &Directory,
+    visible: &mut [usize],
+) {
+    if group_sorts.is_empty() {
+        return;
+    }
+    for group in visible
+        .chunk_by_mut(|&a, &b| family(&directory.entries[a]) == family(&directory.entries[b]))
+    {
+        let group_family = family(&directory.entries[group[0]]);
+        if let Some(&sort) = group_sorts.get(&group_family) {
+            sort.apply(directory, group);
+        }
     }
 }
 
@@ -279,6 +300,7 @@ impl FileManager {
             self.metadata
                 .toggle_sort(family, super::metadata::Field::Filename);
         }
+        self.group_sorts.clear();
         if let Some(folder) = self.search.answers.current_mut() {
             folder.sort = None;
         }
@@ -301,6 +323,30 @@ impl FileManager {
                 },
                 descending: self.sort.descending,
             });
+        }
+        self.finish_sort();
+    }
+
+    pub(super) fn sort_group_by(&mut self, family: Category, column: Column) {
+        let previous_file_sort = self.metadata.sort(family).is_none().then(|| {
+            self.group_sorts.get(&family).copied().unwrap_or(Sort {
+                column: Column::Name,
+                descending: false,
+            })
+        });
+        self.metadata
+            .toggle_sort(family, super::metadata::Field::Filename);
+        let descending = if let Some(prev) = previous_file_sort
+            && prev.column == column
+        {
+            !prev.descending
+        } else {
+            matches!(column, Column::Modified | Column::Created)
+        };
+        if column == Column::Name && !descending {
+            self.group_sorts.remove(&family);
+        } else {
+            self.group_sorts.insert(family, Sort { column, descending });
         }
         self.finish_sort();
     }

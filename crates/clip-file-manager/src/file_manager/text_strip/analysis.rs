@@ -60,6 +60,7 @@ fn prepare(
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("");
+    let has_extension = path.extension().is_some();
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -69,18 +70,29 @@ fn prepare(
         .prefix
         .floor_char_boundary(shape.prefix.len().min(8192))];
     let detected = little_clip_core::syntax::detect_language(prefix, Some(&extension));
-    let syntax = SYNTAX_SET
-        .find_syntax_by_extension(filename)
-        .or_else(|| SYNTAX_SET.find_syntax_by_extension(&extension))
+    let explicit_plain_ext = matches!(extension.as_str(), "txt" | "text" | "log");
+    let syntax = (!has_extension)
+        .then(|| SYNTAX_SET.find_syntax_by_extension(filename))
+        .flatten()
+        .or_else(|| (detected != "txt").then(|| crate::text_preview::find_syntax(detected)))
         .or_else(|| {
-            SYNTAX_SET.find_syntax_by_first_line(
-                shape
-                    .prefix
-                    .trim_start_matches('\u{feff}')
-                    .lines()
-                    .next()
-                    .unwrap_or(""),
-            )
+            (!explicit_plain_ext)
+                .then(|| SYNTAX_SET.find_syntax_by_extension(&extension))
+                .flatten()
+        })
+        .or_else(|| {
+            (!explicit_plain_ext)
+                .then(|| {
+                    SYNTAX_SET.find_syntax_by_first_line(
+                        shape
+                            .prefix
+                            .trim_start_matches('\u{feff}')
+                            .lines()
+                            .next()
+                            .unwrap_or(""),
+                    )
+                })
+                .flatten()
         })
         .unwrap_or_else(|| crate::text_preview::find_syntax(detected));
     let bins = shape.lines.clamp(1, BINS as u64) as usize;
@@ -88,7 +100,9 @@ fn prepare(
         && little_clip_core::diagram::Format::from_source_extension(&extension, prefix).is_none();
     let document = Document {
         lines: shape.lines,
-        language: if syntax.name == "Configuration" {
+        language: if syntax.name == "Configuration"
+            || (detected != "txt" && syntax.name != "Plain Text")
+        {
             let language = little_clip_core::syntax::language_display_name(detected);
             if language == "Text" {
                 syntax.name.clone()
@@ -100,7 +114,10 @@ fn prepare(
         } else {
             syntax.name.clone()
         },
-        badge: if extension.len() <= 5 && SYNTAX_SET.find_syntax_by_extension(&extension).is_some()
+        badge: if extension.len() <= 5
+            && (detected != "txt"
+                || (!explicit_plain_ext
+                    && SYNTAX_SET.find_syntax_by_extension(&extension).is_some()))
         {
             extension.to_uppercase()
         } else {

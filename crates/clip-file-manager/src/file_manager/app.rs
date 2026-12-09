@@ -9,18 +9,25 @@ use crate::{ui_appearance, ui_ext};
 fn central_panel_mode<R>(
     root: &mut egui::Ui,
     fullscreen: bool,
+    browser_chrome: bool,
+    colors: ui_appearance::WorkbenchColors,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
     let mut panel = egui::CentralPanel::default();
     if fullscreen {
         panel = panel.frame(egui::Frame::NONE.fill(egui::Color32::BLACK));
+    } else if browser_chrome {
+        panel = panel.frame(egui::Frame::NONE.fill(colors.canvas));
     }
     panel.show(root, add_contents)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum DropDestination {
     Directory(PathBuf),
     Bookmark,
+    ShelfCollected,
+    ShelfHand(little_clip_core::HandSide),
     Pad(usize, bool),
 }
 
@@ -33,6 +40,19 @@ impl DropDestination {
     ) -> Option<Self> {
         if let Some((_, index)) = pads.iter().find(|(rect, _)| rect.contains(point)) {
             return Some(Self::Pad(*index, append));
+        }
+        if let Some((_, hand)) = browser
+            .shelf_hand_drop_rects
+            .iter()
+            .find(|(rect, _)| rect.contains(point))
+        {
+            return Some(Self::ShelfHand(*hand));
+        }
+        if browser
+            .shelf_collected_drop_rect
+            .is_some_and(|rect| rect.contains(point))
+        {
+            return Some(Self::ShelfCollected);
         }
         if browser
             .bookmark_drop_rect
@@ -213,6 +233,13 @@ impl FileManagerApp {
             .browser
             .bookmark_drop_rect
             .into_iter()
+            .chain(self.browser.shelf_collected_drop_rect)
+            .chain(
+                self.browser
+                    .shelf_hand_drop_rects
+                    .iter()
+                    .map(|(rect, _)| *rect),
+            )
             .chain(pad_targets.iter().map(|(rect, _)| *rect))
             .map(|rect| {
                 egui::Rect::from_min_max(rect.min * ctx.zoom_factor(), rect.max * ctx.zoom_factor())
@@ -245,6 +272,12 @@ impl FileManagerApp {
                         }
                         Some(DropDestination::Bookmark) if !moving => {
                             self.browser.bookmarks.add(paths, Some(token))
+                        }
+                        Some(DropDestination::ShelfCollected) if !moving => {
+                            self.browser.shelf.add_native_files(paths, token)
+                        }
+                        Some(DropDestination::ShelfHand(hand)) if !moving => {
+                            self.browser.shelf.send_native_files(paths, hand, token)
                         }
                         Some(DropDestination::Directory(destination)) => self
                             .browser
@@ -282,6 +315,9 @@ impl FileManagerApp {
             native.finish(token, success);
         }
         for (token, success) in self.browser.bookmarks.native_results.drain(..) {
+            native.finish(token, success);
+        }
+        for (token, success) in self.browser.shelf.native_results.drain(..) {
             native.finish(token, success);
         }
         for (token, success) in self.browser.transfers.native_results.drain(..) {
@@ -502,86 +538,93 @@ impl FileManagerApp {
     }
 
     fn main_content(&mut self, root: &mut egui::Ui) {
-        central_panel_mode(root, self.viewers.video_fullscreen(), |ui| {
-            let ctx = &ui.ctx().clone();
-            if self.viewers.active() {
-                self.viewers
-                    .sync_video_timeline(&mut self.browser.video_previews, ctx);
-                self.browser.previews.retire();
-                self.browser.music_previews.retire();
-                let closed = self
-                    .viewers
-                    .ui(ui, &self.palette, &mut self.browser.preview_copies);
-                if closed {
-                    self.restore_browser_after_viewer(ctx);
-                }
-            } else {
-                self.browser.ui(ui, &self.palette);
-                if self.try_open_selection(ctx) {
-                    return;
-                }
-                if let Some(request) = self.browser.constellation.studio_request.take() {
-                    self.browser.stop_previews();
+        let colors = ui_appearance::WorkbenchColors::from_palette(&self.palette);
+        central_panel_mode(
+            root,
+            self.viewers.video_fullscreen(),
+            !self.viewers.active(),
+            colors,
+            |ui| {
+                let ctx = &ui.ctx().clone();
+                if self.viewers.active() {
                     self.viewers
-                        .open_pad_audio(request.path.clone(), request.trim);
-                    self.pad_studio = Some(request);
-                }
-                if let Some(path) = self.browser.take_available_open_file() {
-                    self.browser.containers.retire();
-                    self.viewers.source_guard = self.browser.search_source_guard(&path);
-                    self.viewers.archive_location =
-                        self.browser.archives.context(&path).map(|snapshot| {
-                            (
-                                snapshot.root.clone(),
-                                self.browser
-                                    .archives
-                                    .label(&snapshot.root)
-                                    .unwrap_or_else(|| snapshot.source.path().to_path_buf()),
-                            )
-                        });
-                    self.viewers.archive_export_directory =
-                        self.browser.archives.export_directory(&path);
-                    let document_start = self
-                        .browser
-                        .document_start
-                        .take()
-                        .filter(|(source, _)| source == &path);
-                    if little_clip_core::audio::is_audio_path(&path)
-                        || little_clip_core::animation::is_video_path(&path)
-                        || path.extension().is_some_and(|e| {
-                            e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi")
-                        })
-                    {
+                        .sync_video_timeline(&mut self.browser.video_previews, ctx);
+                    self.browser.previews.retire();
+                    self.browser.music_previews.retire();
+                    let closed =
+                        self.viewers
+                            .ui(ui, &self.palette, &mut self.browser.preview_copies);
+                    if closed {
+                        self.restore_browser_after_viewer(ctx);
+                    }
+                } else {
+                    self.browser.ui(ui, &self.palette);
+                    if self.try_open_selection(ctx) {
+                        return;
+                    }
+                    if let Some(request) = self.browser.constellation.studio_request.take() {
                         self.browser.stop_previews();
+                        self.viewers
+                            .open_pad_audio(request.path.clone(), request.trim);
+                        self.pad_studio = Some(request);
                     }
-                    let start = self
-                        .browser
-                        .video_start
-                        .take()
-                        .filter(|(source, _)| source == &path);
-                    let explicit_inspection =
-                        self.browser.inspect_file.take().as_ref() == Some(&path);
-                    let system = explicit_inspection
-                        || self.browser.directory.as_ref().is_some_and(|directory| {
-                            directory
-                                .entries
-                                .iter()
-                                .any(|entry| entry.path == path && entry.system.is_some())
-                        });
-                    if system {
-                        self.viewers.open_system(path);
-                    } else if let Some((_, position)) = document_start {
-                        self.viewers.open_document_at(path, position);
-                    } else if let Some((_, seconds)) = start {
-                        self.viewers.open_video_at(path, seconds);
-                    } else {
-                        let collection = self.browser.photo_collection(&path);
-                        let guards = self.browser.search_source_guards(&collection);
-                        self.viewers.open_collection(path, collection, guards);
+                    if let Some(path) = self.browser.take_available_open_file() {
+                        self.browser.containers.retire();
+                        self.viewers.source_guard = self.browser.search_source_guard(&path);
+                        self.viewers.archive_location =
+                            self.browser.archives.context(&path).map(|snapshot| {
+                                (
+                                    snapshot.root.clone(),
+                                    self.browser
+                                        .archives
+                                        .label(&snapshot.root)
+                                        .unwrap_or_else(|| snapshot.source.path().to_path_buf()),
+                                )
+                            });
+                        self.viewers.archive_export_directory =
+                            self.browser.archives.export_directory(&path);
+                        let document_start = self
+                            .browser
+                            .document_start
+                            .take()
+                            .filter(|(source, _)| source == &path);
+                        if little_clip_core::audio::is_audio_path(&path)
+                            || little_clip_core::animation::is_video_path(&path)
+                            || path.extension().is_some_and(|e| {
+                                e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi")
+                            })
+                        {
+                            self.browser.stop_previews();
+                        }
+                        let start = self
+                            .browser
+                            .video_start
+                            .take()
+                            .filter(|(source, _)| source == &path);
+                        let explicit_inspection =
+                            self.browser.inspect_file.take().as_ref() == Some(&path);
+                        let system = explicit_inspection
+                            || self.browser.directory.as_ref().is_some_and(|directory| {
+                                directory
+                                    .entries
+                                    .iter()
+                                    .any(|entry| entry.path == path && entry.system.is_some())
+                            });
+                        if system {
+                            self.viewers.open_system(path);
+                        } else if let Some((_, position)) = document_start {
+                            self.viewers.open_document_at(path, position);
+                        } else if let Some((_, seconds)) = start {
+                            self.viewers.open_video_at(path, seconds);
+                        } else {
+                            let collection = self.browser.photo_collection(&path);
+                            let guards = self.browser.search_source_guards(&collection);
+                            self.viewers.open_collection(path, collection, guards);
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
     }
     fn open_requested_comparison(&mut self) -> bool {
         let Some(paths) = self.browser.compare_files.take() else {
@@ -936,6 +979,8 @@ impl eframe::App for FileManagerApp {
             });
             self.browser.drop_targets.clear();
             self.browser.bookmark_drop_rect = None;
+            self.browser.shelf_collected_drop_rect = None;
+            self.browser.shelf_hand_drop_rects.clear();
         }
         self.native_tick(ctx);
         self.browser.handle_address_escape(ctx);
@@ -1076,5 +1121,44 @@ mod media_view_removal_tests {
             assert_eq!(app.browser.music.current(), Some(&path));
             app.browser.music.stop();
         }
+    }
+
+    #[test]
+    fn drop_destination_resolves_shelf_collected_and_hands_for_copy_targets() {
+        let mut browser = FileManager::default();
+        let collected_rect =
+            egui::Rect::from_min_size(egui::pos2(10.0, 500.0), egui::vec2(500.0, 80.0));
+        let left_hand_rect =
+            egui::Rect::from_min_size(egui::pos2(100.0, 410.0), egui::vec2(196.0, 70.0));
+        let right_hand_rect =
+            egui::Rect::from_min_size(egui::pos2(304.0, 410.0), egui::vec2(196.0, 70.0));
+        browser.shelf_collected_drop_rect = Some(collected_rect);
+        browser.shelf_hand_drop_rects = vec![
+            (left_hand_rect, little_clip_core::HandSide::Left),
+            (right_hand_rect, little_clip_core::HandSide::Right),
+        ];
+
+        assert_eq!(
+            DropDestination::at(&browser, &[], collected_rect.center(), false),
+            Some(DropDestination::ShelfCollected)
+        );
+        assert_eq!(
+            DropDestination::at(&browser, &[], left_hand_rect.center(), false),
+            Some(DropDestination::ShelfHand(little_clip_core::HandSide::Left))
+        );
+        assert_eq!(
+            DropDestination::at(&browser, &[], right_hand_rect.center(), false),
+            Some(DropDestination::ShelfHand(
+                little_clip_core::HandSide::Right
+            ))
+        );
+        assert!(
+            browser
+                .shelf
+                .add_native_files(vec![PathBuf::from("/tmp/native_drop.txt")], 77),
+            "Native non-moving drop onto Collected should add file references and queue ack"
+        );
+        assert_eq!(browser.shelf.native_results, vec![(77, true)]);
+        assert_eq!(browser.shelf.len(), 1);
     }
 }

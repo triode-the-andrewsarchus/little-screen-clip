@@ -252,13 +252,19 @@ impl FileManager {
         self.complete_address_on_input(ui);
         let id = address_id();
         let suffix_space = self.address_completion.suffix_space;
+        let margin = (suffix_space > 0).then(|| {
+            let mut margin = egui::Margin::from(ui.spacing().button_padding);
+            margin.right = margin.right.saturating_add(suffix_space);
+            margin
+        });
+        let extra = margin.map_or(ui.spacing().button_padding.x * 2.0, |margin| {
+            margin.left as f32 + margin.right as f32
+        });
         let mut edit = TextEdit::singleline(&mut self.address)
             .id(id)
             .hint_text("Directory path [Ctrl+L]")
-            .desired_width(width);
-        if suffix_space > 0 {
-            let mut margin = egui::Margin::from(ui.spacing().button_padding);
-            margin.right = margin.right.saturating_add(suffix_space);
+            .desired_width((width - extra).max(1.0));
+        if let Some(margin) = margin {
             edit = edit.margin(margin);
         }
         let mut output = edit.show(ui);

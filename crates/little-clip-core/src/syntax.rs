@@ -1261,4 +1261,66 @@ mod tests {
         assert_eq!(syntect_fallback("kt"), "java");
         assert_eq!(syntect_fallback("zig"), "c");
     }
+
+    #[test]
+    fn highlight_syntax_disambiguates_shadowed_extensions_and_fences() {
+        for newlines in [false, true] {
+            assert_eq!(highlight_syntax("c", newlines).name, "C");
+            assert_eq!(highlight_syntax("h", newlines).name, "C");
+            assert_eq!(highlight_syntax("cpp", newlines).name, "C++");
+            assert_eq!(highlight_syntax("hpp", newlines).name, "C++");
+            assert_eq!(highlight_syntax("rs", newlines).name, "Rust");
+            assert_eq!(highlight_syntax("py", newlines).name, "Python");
+            assert_eq!(highlight_syntax("js", newlines).name, "JavaScript");
+            assert_eq!(highlight_syntax("jsx", newlines).name, "JavaScript");
+            assert_eq!(highlight_syntax("mjs", newlines).name, "JavaScript");
+            assert_eq!(highlight_syntax("ts", newlines).name, "TypeScript");
+            assert_eq!(
+                highlight_syntax("sh", newlines).name,
+                "Bourne Again Shell (bash)"
+            );
+            assert_eq!(
+                highlight_syntax("shell", newlines).name,
+                "Bourne Again Shell (bash)"
+            );
+            assert_eq!(
+                highlight_syntax("ksh", newlines).name,
+                "Bourne Again Shell (bash)"
+            );
+            assert_eq!(highlight_syntax("json", newlines).name, "JSON");
+            assert_eq!(highlight_syntax("toml", newlines).name, "Configuration");
+            assert_eq!(highlight_syntax("yaml", newlines).name, "YAML");
+            assert_eq!(highlight_syntax("md", newlines).name, "Markdown");
+            assert_eq!(highlight_syntax("css", newlines).name, "CSS");
+            assert_eq!(highlight_syntax("sass", newlines).name, "CSS");
+            assert_eq!(highlight_syntax("scss", newlines).name, "CSS");
+            assert_eq!(highlight_syntax("less", newlines).name, "CSS");
+            assert_eq!(highlight_syntax("s", newlines).name, "C");
+            assert_eq!(highlight_syntax("asm", newlines).name, "C");
+            assert_eq!(highlight_syntax("re", newlines).name, "OCaml");
+            assert_eq!(highlight_syntax("objc", newlines).name, "Objective-C");
+            assert_eq!(highlight_syntax("mm", newlines).name, "Objective-C++");
+            assert_eq!(highlight_syntax("golang", newlines).name, "Go");
+            assert_eq!(highlight_syntax("csharp", newlines).name, "C#");
+            assert_eq!(highlight_syntax("rust,no_run", newlines).name, "Rust");
+            assert_eq!(highlight_syntax("c title=\"foo.c\"", newlines).name, "C");
+        }
+
+        for spec in LANGUAGES {
+            if spec.id != "txt" && spec.fallback != "txt" {
+                let with_nl = highlight_syntax(spec.id, true);
+                let without_nl = highlight_syntax(spec.id, false);
+                assert_ne!(
+                    with_nl.name, "Plain Text",
+                    "language '{}' fell back to Plain Text",
+                    spec.id
+                );
+                assert_eq!(
+                    with_nl.name, without_nl.name,
+                    "language '{}' resolved differently by newline policy",
+                    spec.id
+                );
+            }
+        }
+    }
 }

@@ -162,11 +162,11 @@ video_subtitles_enabled = false
 photo_mode = "similarity"
 photo_recurse = true
 # Maximum photos loaded by recursive similarity scans (default: 10000).
-photo_recursive_limit = 1000000
+photo_recursive_limit = 10000
 # Maximum subdirectory depth for recursive similarity scans (default: 16).
-photo_recursive_depth = 64
+photo_recursive_depth = 16
 # Similarity scan and indexing timeout in seconds; 0 disables it (default: 3600).
-photo_recursive_timeout_seconds = 0
+photo_recursive_timeout_seconds = 3600
 audio_spectrum = false
 audio_dadaspec = false
 

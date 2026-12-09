@@ -86,6 +86,37 @@ pub fn load_session(path: &std::path::Path) -> Result<ort::session::Session, Str
     load_session_with_options(path, Ok)
 }
 
+/// Conservative upper bound on CUDA EP arena allocation so desktop compositors keep headroom.
+const DEFAULT_CUDA_MEMORY_LIMIT_BYTES: usize = 3 * 1024 * 1024 * 1024 + 512 * 1024 * 1024;
+
+fn bounded_intra_threads() -> usize {
+    std::thread::available_parallelism().map_or(2, |count| (count.get() / 2).clamp(1, 4))
+}
+
+fn bounded_cuda_provider() -> ort::ep::CUDA {
+    ort::ep::CUDA::default()
+        .with_memory_limit(DEFAULT_CUDA_MEMORY_LIMIT_BYTES)
+        .with_arena_extend_strategy(ort::ep::ArenaExtendStrategy::SameAsRequested)
+        .with_conv_algorithm_search(ort::ep::cuda::ConvAlgorithmSearch::Heuristic)
+        .with_conv_max_workspace(false)
+}
+
+fn configure_bounded_session(
+    builder: ort::session::builder::SessionBuilder,
+) -> Result<ort::session::builder::SessionBuilder, String> {
+    builder
+        .with_memory_pattern(false)
+        .map_err(|e| e.to_string())?
+        .with_intra_threads(bounded_intra_threads())
+        .map_err(|e| e.to_string())?
+        .with_inter_threads(1)
+        .map_err(|e| e.to_string())?
+        .with_intra_op_spinning(false)
+        .map_err(|e| e.to_string())?
+        .with_inter_op_spinning(false)
+        .map_err(|e| e.to_string())
+}
+
 fn load_session_with_options(
     path: &std::path::Path,
     configure: impl Fn(
@@ -94,8 +125,8 @@ fn load_session_with_options(
 ) -> Result<ort::session::Session, String> {
     load_session_with_loader(
         &path.display().to_string(),
-        ort::ep::CUDA::default(),
-        configure,
+        bounded_cuda_provider(),
+        |builder| configure(configure_bounded_session(builder)?),
         |mut builder| builder.commit_from_file(path).map_err(|e| e.to_string()),
     )
 }

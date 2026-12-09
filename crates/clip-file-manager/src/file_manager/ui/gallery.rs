@@ -508,57 +508,160 @@ impl FileManager {
         let dpi = ui.ctx().pixels_per_point();
         let target_edge = (self.similarity_canvas.tile_size * self.similarity_canvas.zoom * dpi)
             .ceil()
-            .clamp(64.0, 2048.0) as u32;
+            .clamp(
+                super::super::previews::EntryPreviews::MIN_GALLERY_EDGE as f32,
+                super::super::previews::EntryPreviews::MAX_GALLERY_EDGE as f32,
+            ) as u32;
 
         let mut visible_paths = std::collections::BTreeSet::new();
         let mut hovered_path = None;
         let middle_down = ui.input(|i| i.pointer.button_down(egui::PointerButton::Middle));
+        let middle_active = middle_down || self.similarity_canvas.is_middle_panning;
 
-        for placement in &self.similarity_canvas.placements {
-            let Some(entry) = self.similarity_canvas.entries.get(placement.index) else {
-                continue;
-            };
+        let step = (self.similarity_canvas.tile_size + self.similarity_canvas.spacing)
+            * self.similarity_canvas.zoom;
+        let origin = canvas_rect.min + self.similarity_canvas.pan;
+        let visible_tiles: Vec<(usize, Rect)> = if step > 0.0 {
+            let col_min = ((clip_rect.left() - origin.x) / step).floor().max(0.0) as usize;
+            let col_max = ((clip_rect.right() - origin.x) / step).floor().max(0.0) as usize;
+            let row_min = ((clip_rect.top() - origin.y) / step).floor().max(0.0) as usize;
+            let row_max = ((clip_rect.bottom() - origin.y) / step).floor().max(0.0) as usize;
+            self.similarity_canvas
+                .placements
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| {
+                    p.col >= col_min && p.col <= col_max && p.row >= row_min && p.row <= row_max
+                })
+                .filter_map(|(idx, p)| {
+                    let tile_rect =
+                        self.similarity_canvas
+                            .tile_screen_rect(canvas_rect.min, p.col, p.row);
+                    tile_rect.intersects(clip_rect).then_some((idx, tile_rect))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
 
-            let tile_rect = self.similarity_canvas.tile_screen_rect(
-                canvas_rect.min,
-                placement.col,
-                placement.row,
-            );
+        let tile_px = self.similarity_canvas.tile_size * self.similarity_canvas.zoom;
+        let lod_mode = tile_px < 20.0 || visible_tiles.len() > 400;
 
-            if !tile_rect.intersects(clip_rect) {
-                continue;
+        if lod_mode {
+            let pointer_pos = ui
+                .input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
+                .filter(|p| clip_rect.contains(*p));
+            let mut hovered_lod = None;
+            let painter = ui.painter();
+            for &(placement_idx, tile_rect) in &visible_tiles {
+                let placement = &self.similarity_canvas.placements[placement_idx];
+                let Some(entry) = self.similarity_canvas.entries.get(placement.index) else {
+                    continue;
+                };
+                let marked = selected.is_some_and(|s| s.contains(&entry.path));
+                painter.rect_filled(
+                    tile_rect,
+                    0.0,
+                    if marked {
+                        colors.accent
+                    } else {
+                        colors.recessed
+                    },
+                );
+                if pointer_pos.is_some_and(|p| tile_rect.contains(p)) {
+                    hovered_lod = Some((placement_idx, tile_rect));
+                }
+            }
+            if let Some((placement_idx, tile_rect)) = hovered_lod
+                && let Some(entry) = self
+                    .similarity_canvas
+                    .entries
+                    .get(self.similarity_canvas.placements[placement_idx].index)
+            {
+                let placement = &self.similarity_canvas.placements[placement_idx];
+                let tile_response = ui.interact(
+                    tile_rect,
+                    Id::unique(("sim_tile", &entry.path, placement.col, placement.row)),
+                    Sense::click_and_drag(),
+                );
+                let marked = selected.is_some_and(|s| s.contains(&entry.path));
+                ui.painter().rect_stroke(
+                    tile_rect.shrink(1.0),
+                    0.0,
+                    egui::Stroke::new(2.0_f32, if marked { check_color } else { colors.focus }),
+                    egui::StrokeKind::Inside,
+                );
+                if !middle_active {
+                    actions.row(ui, &tile_response, entry, selected, can_edit, count);
+                }
+                if tile_response.hovered() && !super::popup_open(ui.ctx()) {
+                    tile_response.on_hover_text(&entry.name);
+                }
+            }
+        } else {
+            const MAX_REQUESTS_PER_FRAME: usize = 24;
+            let center = clip_rect.center();
+            let mut priority: Vec<(usize, Rect, f32)> = visible_tiles
+                .iter()
+                .map(|&(idx, rect)| (idx, rect, rect.center().distance_sq(center)))
+                .collect();
+            priority.sort_by(|a, b| a.2.total_cmp(&b.2));
+
+            let mut submitted = 0usize;
+            for &(placement_idx, _, _) in &priority {
+                if submitted >= MAX_REQUESTS_PER_FRAME {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(16));
+                    break;
+                }
+                let placement = &self.similarity_canvas.placements[placement_idx];
+                if let Some(entry) = self.similarity_canvas.entries.get(placement.index) {
+                    let prev_size = self.gallery_previews.gallery_size(&entry.path);
+                    let needs_request = !self.gallery_previews.is_ready(entry)
+                        || target_edge > prev_size
+                        || target_edge * 2 <= prev_size;
+                    if needs_request {
+                        self.gallery_previews
+                            .request_gallery(entry, target_edge, None);
+                        submitted += 1;
+                    }
+                }
             }
 
-            visible_paths.insert(entry.path.clone());
-            self.gallery_previews
-                .request_gallery(entry, target_edge, None);
+            for (placement_idx, tile_rect) in visible_tiles {
+                let placement = &self.similarity_canvas.placements[placement_idx];
+                let Some(entry) = self.similarity_canvas.entries.get(placement.index) else {
+                    continue;
+                };
 
-            let tile_response = ui.interact(
-                tile_rect,
-                Id::unique(("sim_tile", &entry.path, placement.col, placement.row)),
-                Sense::click_and_drag(),
-            );
+                visible_paths.insert(entry.path.clone());
 
-            let marked = selected.is_some_and(|s| s.contains(&entry.path));
-            paint_gallery_tile(
-                ui,
-                &tile_response,
-                entry,
-                marked,
-                colors,
-                check_color,
-                Some(&mut self.gallery_previews),
-                Some(&mut self.gallery_hover),
-                &mut hovered_path,
-            );
+                let tile_response = ui.interact(
+                    tile_rect,
+                    Id::unique(("sim_tile", &entry.path, placement.col, placement.row)),
+                    Sense::click_and_drag(),
+                );
 
-            let middle_active = middle_down
-                || self.similarity_canvas.is_middle_panning
-                || tile_response.clicked_by(egui::PointerButton::Middle)
-                || tile_response.dragged_by(egui::PointerButton::Middle);
+                let marked = selected.is_some_and(|s| s.contains(&entry.path));
+                paint_gallery_tile(
+                    ui,
+                    &tile_response,
+                    entry,
+                    marked,
+                    colors,
+                    check_color,
+                    Some(&mut self.gallery_previews),
+                    Some(&mut self.gallery_hover),
+                    &mut hovered_path,
+                );
 
-            if !middle_active {
-                actions.row(ui, &tile_response, entry, selected, can_edit, count);
+                let tile_middle_active = middle_active
+                    || tile_response.clicked_by(egui::PointerButton::Middle)
+                    || tile_response.dragged_by(egui::PointerButton::Middle);
+
+                if !tile_middle_active {
+                    actions.row(ui, &tile_response, entry, selected, can_edit, count);
+                }
             }
         }
 

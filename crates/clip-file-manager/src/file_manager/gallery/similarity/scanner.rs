@@ -12,6 +12,11 @@ use std::{
 
 use super::super::super::filesystem::{Entry, read_entry};
 
+/// Hard safety ceiling on photos loaded by a recursive scan, regardless of config.
+pub(super) const HARD_MAX_PHOTOS: usize = 24_000;
+/// Hard safety ceiling on distinct directories visited by a recursive scan.
+const HARD_MAX_DIRS: usize = 50_000;
+
 /// Recursively scans a directory for image files.
 ///
 /// Avoids symlink cycles, bind mount recursion, and kernel filesystems. Returns early
@@ -24,6 +29,7 @@ pub fn scan_recursive_photos(
     max_depth: usize,
     cancelled: &AtomicBool,
 ) -> Vec<Entry> {
+    let effective_limit = photo_limit.min(HARD_MAX_PHOTOS);
     let Ok(anchor) = pin(root, false) else {
         return Vec::new();
     };
@@ -39,7 +45,10 @@ pub fn scan_recursive_photos(
     let mut results = Vec::new();
 
     while let Some((relative, depth)) = directories.pop() {
-        if cancelled.load(Ordering::Relaxed) || results.len() >= photo_limit {
+        if cancelled.load(Ordering::Relaxed)
+            || results.len() >= effective_limit
+            || visited.len() >= HARD_MAX_DIRS
+        {
             break;
         }
         let Some(directory) = scan_directory(&anchor, &relative, &mut visited) else {
@@ -50,7 +59,7 @@ pub fn scan_recursive_photos(
             continue;
         };
         for child in reader.flatten() {
-            if cancelled.load(Ordering::Relaxed) || results.len() >= photo_limit {
+            if cancelled.load(Ordering::Relaxed) || results.len() >= effective_limit {
                 break;
             }
             let name = child.file_name();
@@ -61,7 +70,10 @@ pub fn scan_recursive_photos(
                 continue;
             }
             let relative_child = relative.join(name);
-            if kind.is_dir() && depth < max_depth {
+            if kind.is_dir()
+                && depth < max_depth
+                && visited.len() + directories.len() < HARD_MAX_DIRS
+            {
                 directories.push((relative_child, depth + 1));
             } else if kind.is_file() {
                 let mut entry = read_entry(child, false);

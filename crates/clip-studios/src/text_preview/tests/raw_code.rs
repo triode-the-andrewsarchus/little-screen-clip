@@ -915,3 +915,222 @@ fn test_gutter_text_alignment() {
         );
     }
 }
+
+fn rendered_line_section_colors(
+    output: &egui::FullOutput,
+    line_substring: &str,
+) -> Vec<egui::Color32> {
+    for shape in &output.shapes {
+        if let egui::epaint::Shape::Text(text) = &shape.shape
+            && text.galley.text().contains(line_substring)
+        {
+            return text
+                .galley
+                .job
+                .sections
+                .iter()
+                .map(|s| s.format.color)
+                .collect();
+        }
+    }
+    panic!("missing rendered line containing {line_substring:?}");
+}
+
+#[test]
+fn c_and_header_raw_and_inline_views_highlight_multiline_block_comments_and_terminate_line_comments()
+ {
+    let palette = AppPalette::default();
+    let comment_job = build_highlighted_layout_job("/* ref */\n", find_syntax("c"), &palette, &[]);
+    let comment_color = comment_job.sections[0].format.color;
+
+    let code_job = build_highlighted_layout_job("int token;\n", find_syntax("c"), &palette, &[]);
+    let keyword_color = code_job.sections[0].format.color;
+    assert_ne!(comment_color, keyword_color);
+
+    let source = concat!(
+        "/*\n",
+        " * middle_comment_line\n",
+        " */\n",
+        "// single_line_comment\n",
+        "#include <stdio.h>\n",
+        "int after_comments = 1;\n",
+    );
+
+    for ext in ["c", "h"] {
+        let data = TextPreviewData::from_source(Arc::new(source.to_owned()), Some(ext));
+        assert_eq!(data.language, "c");
+
+        let mut state = TextPreviewState::from_data(Arc::clone(&data), None, &AppConfig::default());
+        let ctx = egui::Context::default();
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(700.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        state.render_raw_code_view(ui, &palette);
+                    });
+                });
+            },
+        );
+        assert_eq!(
+            rendered_line_section_colors(&output, "/*"),
+            vec![comment_color],
+            "{ext} opener should use comment color"
+        );
+        assert!(
+            rendered_line_section_colors(&output, "middle_comment_line")
+                .iter()
+                .all(|&c| c == comment_color),
+            "{ext} middle comment line must retain comment scope"
+        );
+        assert!(
+            rendered_line_section_colors(&output, "*/")
+                .iter()
+                .all(|&c| c == comment_color),
+            "{ext} closing */ must use comment color (not stray-comment-end error)"
+        );
+        assert_eq!(
+            rendered_line_section_colors(&output, "after_comments")[0],
+            keyword_color,
+            "{ext} code after // and #include must not stay in comment/preprocessor scope"
+        );
+
+        let mut inline = InlineTextPreview::new(data, egui::vec2(600.0, 300.0));
+        let inline_output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(700.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        inline.show(ui, &palette);
+                    });
+                });
+            },
+        );
+        assert!(
+            rendered_line_section_colors(&inline_output, "middle_comment_line")
+                .iter()
+                .all(|&c| c == comment_color),
+            "{ext} InlineTextPreview middle comment line must retain comment scope"
+        );
+        assert!(
+            rendered_line_section_colors(&inline_output, "*/")
+                .iter()
+                .all(|&c| c == comment_color),
+            "{ext} InlineTextPreview closing */ must retain comment scope"
+        );
+    }
+}
+
+#[test]
+fn scrolled_c_view_and_long_continuation_fragment_preserve_multiline_comment_state() {
+    let palette = AppPalette::default();
+    let comment_job = build_highlighted_layout_job("/* ref */\n", find_syntax("c"), &palette, &[]);
+    let comment_color = comment_job.sections[0].format.color;
+
+    // 1. Scroll deep past line 0 (across checkpoint stride 128) into a 250-line block comment.
+    let mut lines = vec!["/*".to_string()];
+    for i in 1..250 {
+        lines.push(format!(" * comment_body_line_{i}"));
+    }
+    lines.push(" */".to_string());
+    lines.push("int post_comment = 7;".to_string());
+    let content = lines.join("\n") + "\n";
+
+    let data = TextPreviewData::from_source(Arc::new(content), Some("c"));
+    let mut state = TextPreviewState::from_data(data, None, &AppConfig::default());
+    state.scroll_to_line = Some(151);
+
+    let ctx = egui::Context::default();
+    let output = clip_ui::test_support::run_frame(
+        &ctx,
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(700.0, 260.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    state.render_raw_code_view(ui, &palette);
+                });
+            });
+        },
+    );
+    assert!(
+        rendered_line_section_colors(&output, "comment_body_line_150")
+            .iter()
+            .all(|&c| c == comment_color),
+        "scrolled viewport past line 128 checkpoint must still keep block-comment state"
+    );
+
+    // 2. Single line > 4 KiB split across continuation fragments inside /* ... */
+    let long_comment = format!("/* {} */", "word_in_long_comment ".repeat(260));
+    let long_data = TextPreviewData::from_source(Arc::new(long_comment), Some("c"));
+    assert!(long_data.code_fragments.len() >= 2);
+    let mut cache = SyntaxStateCache::default();
+    let rows = cache.highlight_visible_rows(
+        &long_data.content,
+        &long_data.code_fragments,
+        &long_data.line_first_fragment,
+        0..long_data.code_fragments.len(),
+        find_syntax("c"),
+        &palette,
+    );
+    assert_eq!(rows.len(), long_data.code_fragments.len());
+    for (_, spans) in rows {
+        assert!(
+            spans.iter().all(|&(_, _, c)| c == comment_color),
+            "every continuation fragment inside /* ... */ must remain comment colored"
+        );
+    }
+
+    // 3. CRLF C and Python files terminate line comments cleanly before the next line.
+    let crlf_c = "/* crlf_open\r\n * crlf_body\r\n */\r\n// crlf_line\r\nint crlf_code = 1;\r\n";
+    let crlf_job = build_highlighted_layout_job(crlf_c, find_syntax("c"), &palette, &[]);
+    assert_eq!(crlf_job.text, crlf_c);
+    let int_offset = crlf_c.find("int crlf_code").unwrap();
+    let int_color = crlf_job
+        .sections
+        .iter()
+        .find(|s| {
+            usize::from(s.byte_range.start) <= int_offset
+                && int_offset < usize::from(s.byte_range.end)
+        })
+        .unwrap()
+        .format
+        .color;
+    assert_ne!(int_color, comment_color);
+
+    let crlf_py = "# py line comment\r\ndef ok():\r\n    return 1\r\n";
+    let py_ref = build_highlighted_layout_job("def ok():\n", find_syntax("py"), &palette, &[]);
+    let py_job = build_highlighted_layout_job(crlf_py, find_syntax("py"), &palette, &[]);
+    assert_eq!(py_job.text, crlf_py);
+    let def_offset = crlf_py.find("def ok").unwrap();
+    let def_color = py_job
+        .sections
+        .iter()
+        .find(|s| {
+            usize::from(s.byte_range.start) <= def_offset
+                && def_offset < usize::from(s.byte_range.end)
+        })
+        .unwrap()
+        .format
+        .color;
+    assert_eq!(def_color, py_ref.sections[0].format.color);
+}

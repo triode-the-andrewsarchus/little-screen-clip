@@ -325,7 +325,17 @@ impl FileManager {
         let columns = self.search_columns(ui, fields, colors).for_family(family);
         let sort = self.list_sort();
         let clicked = if family.is_some() {
-            group_header(ui, header, family, columns, sort, &self.metadata, colors).1
+            group_header(
+                ui,
+                header,
+                family,
+                columns,
+                sort,
+                None,
+                &self.metadata,
+                colors,
+            )
+            .1
         } else {
             columns
                 .sort_header(ui, fields, sort, colors, true)
@@ -417,6 +427,7 @@ impl FileManager {
         let mut hash_priority = Vec::new();
         let metadata = &self.metadata;
         let search = &self.search;
+        let group_sorts = &self.group_sorts;
         let images = &self.search.images;
         let answers = &self.search.answers;
         let mut answer_priority = Vec::new();
@@ -432,6 +443,7 @@ impl FileManager {
                     Some(family),
                     columns.for_family(Some(family)),
                     sort,
+                    Some(group_sorts),
                     metadata,
                     colors,
                 )
@@ -445,8 +457,16 @@ impl FileManager {
                     .filter(|_| grouped)
                     .and_then(|sort| sort.group_at(directory, &self.visible, index));
                 previews.columns = columns;
-                let (rect, clicked) =
-                    group_header(ui, rect, family, columns, sort, metadata, colors);
+                let (rect, clicked) = group_header(
+                    ui,
+                    rect,
+                    family,
+                    columns,
+                    sort,
+                    Some(group_sorts),
+                    metadata,
+                    colors,
+                );
                 let marked = selected.is_some_and(|paths| paths.contains(&entry.path));
                 let (rect, detail) = search.result_row(ui, rect, entry, colors);
                 let (mut response, engaged) =
@@ -545,6 +565,10 @@ impl FileManager {
 #[derive(Clone, Copy)]
 enum GroupSort {
     File(super::super::sorting::Column),
+    GroupFile(
+        super::super::sorting::Category,
+        super::super::sorting::Column,
+    ),
     Metadata(
         super::super::sorting::Category,
         super::super::metadata::Field,
@@ -555,7 +579,9 @@ impl GroupSort {
         let scroll = manager.location().map_or(0.0, |location| location.scroll);
         match self {
             Self::File(column) => manager.sort_by(column),
+            Self::GroupFile(family, column) => manager.sort_group_by(family, column),
             Self::Metadata(family, field) => {
+                manager.group_sorts.remove(&family);
                 manager.metadata.toggle_sort(family, field);
                 if manager.single_family.is_some()
                     && field == super::super::metadata::Field::Filename
@@ -578,12 +604,19 @@ impl GroupSort {
         manager.reveal_selection = false;
     }
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Group header renderer receives geometry, family, columns, sort state, and theme context explicitly"
+)]
 fn group_header(
     ui: &mut Ui,
     rect: Rect,
     family: Option<super::super::sorting::Category>,
     columns: ListColumns,
     sort: Option<super::super::sorting::Sort>,
+    group_sorts: Option<
+        &std::collections::HashMap<super::super::sorting::Category, super::super::sorting::Sort>,
+    >,
     metadata: &super::super::metadata::Metadata,
     colors: WorkbenchColors,
 ) -> (Rect, Option<GroupSort>) {
@@ -614,12 +647,35 @@ fn group_header(
         colors.text_primary,
     );
     let header = Rect::from_min_max(pos2(rect.left(), title.bottom()), rect.max);
-    let file_sort = metadata.sort(family).map_or(sort, |_| None);
+    let file_sort = if let Some(group_sorts) = group_sorts {
+        metadata.sort(family).map_or_else(
+            || {
+                Some(
+                    group_sorts
+                        .get(&family)
+                        .copied()
+                        .unwrap_or(super::super::sorting::Sort {
+                            column: super::super::sorting::Column::Name,
+                            descending: false,
+                        }),
+                )
+            },
+            |_| None,
+        )
+    } else {
+        metadata.sort(family).map_or(sort, |_| None)
+    };
     let clicked = ui
         .push_id(("family_header", family), |ui| {
             let file = columns
                 .sort_header(ui, header, file_sort, colors, false)
-                .map(GroupSort::File);
+                .map(|column| {
+                    if group_sorts.is_some() {
+                        GroupSort::GroupFile(family, column)
+                    } else {
+                        GroupSort::File(column)
+                    }
+                });
             metadata
                 .paint_header(ui, columns, header, family, colors)
                 .map(|field| GroupSort::Metadata(family, field))
@@ -1283,6 +1339,7 @@ mod tests {
                         manager.single_family,
                         columns,
                         manager.list_sort(),
+                        None,
                         &manager.metadata,
                         colors,
                     );
@@ -1341,5 +1398,101 @@ mod tests {
             visible_names(&manager),
             ["alpha.vcv", "beta.vcv", "delta.vcvss", "gamma.vcv"]
         );
+    }
+
+    #[test]
+    fn subgroup_file_sorts_preserve_global_type_grouping_and_other_groups() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("alpha.txt"), "1").unwrap();
+        std::fs::write(root.path().join("zeta.txt"), "111111").unwrap();
+        std::fs::write(root.path().join("alpha.png"), "1").unwrap();
+        std::fs::write(root.path().join("beta.png"), "11").unwrap();
+
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.sort_by(Column::Type);
+        assert!(manager.grouped_by_type());
+
+        let visible_names = |manager: &FileManager| {
+            let directory = manager.directory.as_ref().unwrap();
+            manager
+                .visible
+                .iter()
+                .map(|&index| directory.entries[index].name.clone())
+                .collect::<Vec<_>>()
+        };
+        let initial = visible_names(&manager);
+        let initial_images: Vec<_> = initial
+            .iter()
+            .filter(|n| n.ends_with(".png"))
+            .cloned()
+            .collect();
+        let initial_texts: Vec<_> = initial
+            .iter()
+            .filter(|n| n.ends_with(".txt"))
+            .cloned()
+            .collect();
+        assert_eq!(initial_images, vec!["alpha.png", "beta.png"]);
+        assert_eq!(initial_texts, vec!["alpha.txt", "zeta.txt"]);
+
+        // Clicking Name in the Images subgroup reverses ONLY Images and keeps Column::Type!
+        GroupSort::GroupFile(Category::Image, Column::Name).apply(&mut manager);
+        assert_eq!(manager.sort.column, Column::Type);
+        assert!(manager.grouped_by_type());
+        let after_rev = visible_names(&manager);
+        assert_eq!(
+            after_rev
+                .iter()
+                .filter(|n| n.ends_with(".png"))
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec!["beta.png", "alpha.png"]
+        );
+        assert_eq!(
+            after_rev
+                .iter()
+                .filter(|n| n.ends_with(".txt"))
+                .cloned()
+                .collect::<Vec<_>>(),
+            initial_texts
+        );
+
+        // Switching Images subgroup to Size keeps global Type grouping intact.
+        GroupSort::GroupFile(Category::Image, Column::Size).apply(&mut manager);
+        assert_eq!(manager.sort.column, Column::Type);
+        assert_eq!(
+            visible_names(&manager)
+                .iter()
+                .filter(|n| n.ends_with(".png"))
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec!["alpha.png", "beta.png"]
+        );
+
+        // Switching from a metadata sort back to Name gives ascending Name and keeps Type grouping.
+        GroupSort::Metadata(Category::Image, Field::Width).apply(&mut manager);
+        GroupSort::GroupFile(Category::Image, Column::Name).apply(&mut manager);
+        assert_eq!(manager.sort.column, Column::Type);
+        assert!(manager.metadata.sort(Category::Image).is_none());
+        assert_eq!(
+            visible_names(&manager)
+                .iter()
+                .filter(|n| n.ends_with(".png"))
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec!["alpha.png", "beta.png"]
+        );
+
+        // Clicking the global Name header still changes global sort and clears subgroup overrides.
+        GroupSort::File(Column::Name).apply(&mut manager);
+        assert_eq!(manager.sort.column, Column::Name);
+        assert!(!manager.grouped_by_type());
     }
 }

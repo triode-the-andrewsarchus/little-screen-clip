@@ -4,7 +4,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::Sender,
+        mpsc::SyncSender,
     },
 };
 
@@ -33,13 +33,13 @@ pub(super) fn index_images(
     entries: Vec<(PathBuf, u64)>,
     context: &PreviewContext,
     cancelled: &AtomicBool,
-    output: Sender<Batch>,
+    output: SyncSender<Batch>,
 ) {
     let cache = FeatureCache::open().map_err(|error| {
         tracing::warn!(%error, "Photo embedding cache unavailable; indexing without persistence");
     }).ok();
     index_with_cache(entries, context, cancelled, output, cache, || {
-        SiglipEmbedder::try_new()
+        SiglipEmbedder::try_new_cancellable(cancelled)
             .map_err(|error| {
                 tracing::warn!(%error, "SigLIP initialization failed; using perceptual hashes");
             })
@@ -51,7 +51,7 @@ fn index_with_cache(
     entries: Vec<(PathBuf, u64)>,
     context: &PreviewContext,
     cancelled: &AtomicBool,
-    output: Sender<Batch>,
+    output: SyncSender<Batch>,
     cache: Option<FeatureCache>,
     mut initialize: impl FnMut() -> Option<SiglipEmbedder>,
 ) {
@@ -62,8 +62,12 @@ fn index_with_cache(
         if cancelled.load(Ordering::Relaxed) {
             break;
         }
-        let (mut results, missing) =
-            cached_features(chunk, cache.as_ref(), encoder.as_ref(), context, cancelled);
+        let (mut results, missing) = match cache.as_ref() {
+            Some(c) => c.with_batch(|| {
+                cached_features(chunk, Some(c), encoder.as_ref(), context, cancelled)
+            }),
+            None => cached_features(chunk, None, encoder.as_ref(), context, cancelled),
+        };
         if cancelled.load(Ordering::Relaxed) {
             return;
         }
@@ -239,7 +243,7 @@ mod tests {
                 )
                 .is_ok()
         );
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(8);
         index_with_cache(
             vec![(path, entry.revision)],
             &PreviewContext::empty_results(),
@@ -279,7 +283,7 @@ mod tests {
             .store(&path, &source, encoder.as_deref(), &feature)
             .unwrap();
         drop(cache);
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(8);
         index_with_cache(
             vec![(path.clone(), entry.revision)],
             &PreviewContext::default(),
@@ -301,7 +305,7 @@ mod tests {
 
     #[test]
     fn cancelled_index_does_not_initialize_inference_or_publish() {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(8);
         index_with_cache(
             vec![(PathBuf::from("unused"), 0)],
             &PreviewContext::default(),

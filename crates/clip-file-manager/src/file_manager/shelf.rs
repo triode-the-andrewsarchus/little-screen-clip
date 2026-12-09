@@ -18,6 +18,7 @@ struct Entry {
 }
 enum ResultValue {
     Payload(Payload, String),
+    Place(Payload, std::path::PathBuf),
     Summary(SlotStateSummary),
     Sent,
     Checked(Vec<(uuid::Uuid, String)>),
@@ -26,6 +27,62 @@ type Receiver = mpsc::Receiver<Result<Result<ResultValue, String>, JobError>>;
 struct Pending {
     receiver: Receiver,
     sending: bool,
+    native_token: Option<u64>,
+}
+
+#[derive(Clone)]
+pub(super) enum ShelfDrag {
+    Collected {
+        #[expect(
+            dead_code,
+            reason = "Retained for card identity alongside label and payload"
+        )]
+        id: uuid::Uuid,
+        label: String,
+        payload: Payload,
+    },
+    Slot {
+        slot: SlotId,
+        item_id: uuid::Uuid,
+        title: String,
+        detail: String,
+    },
+}
+
+impl ShelfDrag {
+    pub(super) fn title(&self) -> &str {
+        match self {
+            Self::Collected { label, .. } => label,
+            Self::Slot { title, .. } => title,
+        }
+    }
+
+    pub(super) fn detail(&self) -> &str {
+        match self {
+            Self::Collected { .. } => "Shelf item",
+            Self::Slot { detail, .. } => detail,
+        }
+    }
+
+    pub(super) fn is_files(&self) -> bool {
+        matches!(
+            self,
+            Self::Collected {
+                payload: Payload::Files { .. },
+                ..
+            }
+        )
+    }
+
+    pub(super) fn collected_file_paths(&self) -> Option<&[std::path::PathBuf]> {
+        match self {
+            Self::Collected {
+                payload: Payload::Files { paths, .. },
+                ..
+            } => Some(paths),
+            _ => None,
+        }
+    }
 }
 
 pub(super) struct Shelf {
@@ -38,6 +95,8 @@ pub(super) struct Shelf {
     pending: Option<Pending>,
     inventory_pending: Option<Receiver>,
     summary: Option<SlotStateSummary>,
+    pub pending_placements: Vec<(Payload, std::path::PathBuf)>,
+    pub native_results: Vec<(u64, bool)>,
     pub notice: Option<String>,
 }
 
@@ -53,6 +112,8 @@ impl Default for Shelf {
             pending: None,
             inventory_pending: None,
             summary: None,
+            pending_placements: Vec::new(),
+            native_results: Vec::new(),
             notice: None,
         }
     }
@@ -134,8 +195,79 @@ impl Shelf {
             },
             work,
         );
-        self.pending = Some(Pending { receiver, sending });
+        self.pending = Some(Pending {
+            receiver,
+            sending,
+            native_token: None,
+        });
         self.notice = None;
+    }
+
+    pub(super) fn add_native_files(&mut self, paths: Vec<std::path::PathBuf>, token: u64) -> bool {
+        if paths.is_empty() {
+            return false;
+        }
+        let previous = self.entries.len();
+        self.add(Payload::Files { paths, cut: false }, "File group".into());
+        if self.entries.len() == previous
+            && self
+                .notice
+                .as_deref()
+                .is_some_and(|notice| notice.starts_with("Shelf is full"))
+        {
+            return false;
+        }
+        self.native_results.push((token, true));
+        true
+    }
+
+    pub(super) fn send_payload(&mut self, payload: Payload, hand: HandSide) {
+        self.submit(true, move || send_payload_blocking(payload, hand));
+    }
+
+    pub(super) fn send_slot_to_hand(&mut self, slot: SlotId, expected: uuid::Uuid, hand: HandSide) {
+        self.submit(true, move || match ipc(IpcRequest::GetSlotItem(slot))? {
+            IpcResponse::SlotItem(Some(item)) if item.id == expected => {
+                let payload = from_item(&item)?;
+                send_payload_blocking(payload, hand)
+            }
+            _ => Err("Shared slot changed or is empty; refresh inventory and try again.".into()),
+        });
+    }
+
+    pub(super) fn send_native_files(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        hand: HandSide,
+        token: u64,
+    ) -> bool {
+        if paths.is_empty() || self.busy() {
+            if self.busy() {
+                self.notice = Some("Wait for the current Shelf request to finish.".into());
+            }
+            return false;
+        }
+        self.send_payload(Payload::Files { paths, cut: false }, hand);
+        if let Some(pending) = &mut self.pending {
+            pending.native_token = Some(token);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn place_slot(
+        &mut self,
+        slot: SlotId,
+        expected: uuid::Uuid,
+        destination: std::path::PathBuf,
+    ) {
+        self.submit(false, move || match ipc(IpcRequest::GetSlotItem(slot))? {
+            IpcResponse::SlotItem(Some(item)) if item.id == expected => {
+                Ok(ResultValue::Place(from_item(&item)?, destination))
+            }
+            _ => Err("Shared slot changed or is empty; refresh inventory and try again.".into()),
+        });
     }
 
     pub fn tick(&mut self) {
@@ -146,9 +278,16 @@ impl Shelf {
         let Some(result) = super::poll_job(&pending.receiver) else {
             return;
         };
+        let native_token = pending.native_token;
         self.pending = None;
+        if let Some(token) = native_token {
+            self.native_results.push((token, result.is_ok()));
+        }
         match result {
             Ok(ResultValue::Payload(payload, label)) => self.add(payload, label),
+            Ok(ResultValue::Place(payload, destination)) => {
+                self.pending_placements.push((payload, destination));
+            }
             Ok(ResultValue::Summary(_)) => {}
             Ok(ResultValue::Sent) => {
                 self.notice = Some("Sent to the shared hand.".into());
@@ -313,6 +452,8 @@ enum Selected {
 enum Action {
     Select(Selected),
     Place(Payload),
+    PlaceSlot(SlotId, uuid::Uuid),
+    CollectDrag(Vec<std::path::PathBuf>),
     Remove(Selected),
     CollectSlot(SlotId, uuid::Uuid),
     CollectSelection,
@@ -320,6 +461,17 @@ enum Action {
     Check,
     Refresh,
     Send(Payload, HandSide),
+    SendSlot(SlotId, uuid::Uuid, HandSide),
+}
+
+fn send_payload_blocking(payload: Payload, hand: HandSide) -> Result<ResultValue, String> {
+    let request = send_request(payload, hand)?;
+    match ipc(request)
+        .map_err(|error| format!("Send not confirmed: {error}. Check the hand before retrying."))?
+    {
+        IpcResponse::Success { .. } => Ok(ResultValue::Sent),
+        _ => Err("Unexpected hand response; inspect the hand before retrying.".into()),
+    }
 }
 
 /// Preserve references while translating a chosen Shelf payload for IPC.

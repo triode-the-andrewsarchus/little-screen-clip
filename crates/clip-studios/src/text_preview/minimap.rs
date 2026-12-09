@@ -65,9 +65,10 @@ pub(super) fn minimap_source_shape(
         if bytes_until_cancel_check == MINIMAP_CANCELLATION_CHECK_BYTES {
             bytes_until_cancel_check = 0;
         }
-        if *byte == b'\n' {
+        if *byte == b'\n' || (*byte == b'\r' && source.as_bytes().get(index + 1) != Some(&b'\n')) {
             line_count += 1;
-            neutral_fallback |= index - line_start > MINIMAP_MAX_SYNTAX_LINE_BYTES;
+            let body_len = source[line_start..index].trim_end_matches('\r').len();
+            neutral_fallback |= body_len > MINIMAP_MAX_SYNTAX_LINE_BYTES;
             line_start = index + 1;
         }
     }
@@ -112,7 +113,12 @@ pub(super) fn build_minimap_lines(
             let chunk_end = (line_end + MINIMAP_CANCELLATION_CHECK_BYTES).min(source.len());
             if let Some(offset) = source.as_bytes()[line_end..chunk_end]
                 .iter()
-                .position(|byte| *byte == b'\n')
+                .enumerate()
+                .position(|(rel, byte)| {
+                    *byte == b'\n'
+                        || (*byte == b'\r'
+                            && source.as_bytes().get(line_end + rel + 1) != Some(&b'\n'))
+                })
             {
                 line_end += offset;
                 break;
@@ -120,6 +126,7 @@ pub(super) fn build_minimap_lines(
             line_end = chunk_end;
         }
         let next_cursor = (line_end + usize::from(line_end < source.len())).min(source.len());
+        let body_end = cursor + source[cursor..line_end].trim_end_matches('\r').len();
         if neutral_fallback {
             // Skipping syntax for only the oversized line would leave the
             // parser state unknown for every line after it.
@@ -129,7 +136,7 @@ pub(super) fn build_minimap_lines(
             if source_line % stride == 0 {
                 lines.push((
                     source_line,
-                    build_neutral_minimap_line(&source[cursor..line_end]),
+                    build_neutral_minimap_line(&source[cursor..body_end]),
                 ));
             }
             cursor = next_cursor;
@@ -138,16 +145,16 @@ pub(super) fn build_minimap_lines(
         }
         line_buffer.clear();
         let mut copy_cursor = cursor;
-        while copy_cursor < line_end {
+        while copy_cursor < body_end {
             if cancelled.load(Ordering::Acquire) {
                 return MinimapResult::Cancelled;
             }
-            let mut copy_end = (copy_cursor + MINIMAP_CANCELLATION_CHECK_BYTES).min(line_end);
+            let mut copy_end = (copy_cursor + MINIMAP_CANCELLATION_CHECK_BYTES).min(body_end);
             while !source.is_char_boundary(copy_end) {
                 copy_end -= 1;
             }
             if copy_end == copy_cursor {
-                copy_end = (copy_cursor + 4).min(line_end);
+                copy_end = (copy_cursor + 4).min(body_end);
                 while !source.is_char_boundary(copy_end) {
                     copy_end += 1;
                 }
@@ -155,11 +162,9 @@ pub(super) fn build_minimap_lines(
             line_buffer.push_str(&source[copy_cursor..copy_end]);
             copy_cursor = copy_end;
         }
-        if next_cursor > line_end {
-            // The syntax set uses newline-aware grammars. Python comments and
-            // other line scopes need the source newline to terminate.
-            line_buffer.push('\n');
-        }
+        // The syntax set uses newline-aware grammars. Python/C line comments and
+        // other line scopes need a trailing `\n` to terminate cleanly.
+        line_buffer.push('\n');
         cursor = next_cursor;
         // Syntect needs a complete logical line to preserve grammar state. Do
         // not keep the full document Arc alive while that line is highlighted.

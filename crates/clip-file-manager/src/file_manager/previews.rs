@@ -216,7 +216,15 @@ impl EntryPreviews {
             super::system::event_revision()
         };
         self.refresh_systems(ctx, now, event, systems);
-        let changed = self.cache.poll(ctx);
+        let (changed, evicted) = self.cache.poll_evicting(ctx);
+        if !evicted.is_empty() {
+            let evicted_set: BTreeSet<_> = evicted.into_iter().collect();
+            self.gallery_sizes.retain(|path, _| {
+                self.identities
+                    .get(path)
+                    .is_some_and(|(_, id)| !evicted_set.contains(id))
+            });
+        }
         if changed {
             for (path, (revision, id)) in &self.identities {
                 if let Some(ready) = self.cache.get(*id) {
@@ -1069,9 +1077,11 @@ impl EntryPreviews {
         self.cache.has_pending()
     }
 
-    pub const MIN_GALLERY_EDGE: u32 = 128;
-    pub const MAX_GALLERY_EDGE: u32 = 4096;
-    pub const GALLERY_EDGE_STEP: u32 = 128;
+    pub const MIN_GALLERY_EDGE: u32 = 64;
+    pub const MAX_GALLERY_EDGE: u32 = 1024;
+    pub const GALLERY_EDGE_STEP: u32 = 64;
+    pub const MAX_GALLERY_ENTRIES: usize = 512;
+    pub const MAX_GALLERY_TEXTURE_BYTES: usize = 128 * 1024 * 1024;
 
     pub fn gallery_size(&self, path: &std::path::Path) -> u32 {
         self.gallery_sizes.get(path).copied().unwrap_or(0)
@@ -1085,13 +1095,16 @@ impl EntryPreviews {
     }
 
     pub fn request_gallery(&mut self, entry: &Entry, edge: u32, orientation: Option<u8>) {
+        self.cache
+            .ensure_default_budget(Self::MAX_GALLERY_ENTRIES, Self::MAX_GALLERY_TEXTURE_BYTES);
         let id = self.identity(entry);
         let edge = edge
             .clamp(Self::MIN_GALLERY_EDGE, Self::MAX_GALLERY_EDGE)
             .div_ceil(Self::GALLERY_EDGE_STEP)
             * Self::GALLERY_EDGE_STEP;
         let previous = self.gallery_sizes.entry(entry.path.clone()).or_default();
-        let refresh = edge > *previous;
+        let downgrade = edge * 2 <= *previous && !self.cache.is_pending(id);
+        let refresh = edge > *previous || downgrade;
         if !refresh && !self.cache.needs(id) {
             return;
         }
@@ -1128,6 +1141,9 @@ impl EntryPreviews {
     }
     fn show_inner(&mut self, ui: &mut egui::Ui, rect: egui::Rect, entry: &Entry, gallery: bool) {
         let id = self.identity(entry);
+        if gallery {
+            self.cache.touch(id);
+        }
         if !gallery && self.cache.needs(id) {
             self.cache.request(
                 id,
@@ -2135,5 +2151,53 @@ mod tests {
         );
         assert_eq!(ready.data.pdf_info.as_ref().unwrap().page_count, 1);
         assert_eq!(ready.data.icon, crate::icons::Icon::Pdf);
+    }
+
+    #[test]
+    fn gallery_lru_budget_evicts_oldest_entries_and_releases_cpu_rgba() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut previews = EntryPreviews::default();
+        let mut entries = Vec::new();
+        for name in ["a", "b", "c"] {
+            let sub = dir.path().join(name);
+            std::fs::create_dir(&sub).unwrap();
+            let path = sub.join("photo.png");
+            image::RgbaImage::new(8, 8).save(&path).unwrap();
+            entries.push(single_entry(&sub));
+        }
+
+        for entry in &entries[..2] {
+            previews.request_gallery(entry, 64, None);
+            wait_for_preview(|| {
+                previews.poll(&ctx);
+                previews.cached(entry).is_some()
+            });
+            let ready = previews.cached(entry).unwrap();
+            assert!(ready.texture.is_some());
+            assert!(
+                ready.data.image.is_none(),
+                "gallery preview must release duplicate CPU RGBA after GPU upload"
+            );
+        }
+
+        // Touch entry 0 so entry 1 is strictly the least-recently-used.
+        let id0 = previews.identity(&entries[0]);
+        previews.cache.touch(id0);
+        previews.cache.set_budget(2, usize::MAX);
+
+        previews.request_gallery(&entries[2], 64, None);
+        wait_for_preview(|| {
+            previews.poll(&ctx);
+            previews.cached(&entries[2]).is_some()
+        });
+
+        assert!(previews.cached(&entries[0]).is_some());
+        assert!(previews.cached(&entries[2]).is_some());
+        assert!(
+            previews.cached(&entries[1]).is_none(),
+            "oldest gallery entry must be evicted once LRU budget is exceeded"
+        );
+        assert_eq!(previews.gallery_size(&entries[1].path), 0);
     }
 }

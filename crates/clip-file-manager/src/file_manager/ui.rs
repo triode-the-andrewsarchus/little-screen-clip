@@ -63,6 +63,8 @@ impl FileManager {
     pub(crate) fn ui(&mut self, ui: &mut Ui, palette: &AppPalette) {
         self.drop_targets.clear();
         self.bookmark_drop_rect = None;
+        self.shelf_collected_drop_rect = None;
+        self.shelf_hand_drop_rects.clear();
         self.sync_preview_context();
         let settle_focus = self.sync_browser_focus(ui.ctx());
         let focus_handoff = self.focus_list;
@@ -71,9 +73,13 @@ impl FileManager {
             ui.disable();
         }
         let colors = WorkbenchColors::from_palette(palette);
-        let header = egui::Frame::NONE
-            .fill(colors.panel)
-            .inner_margin(egui::Margin::symmetric(8, 6))
+        let header = egui::Panel::top("file_manager_header")
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::NONE
+                    .fill(colors.panel)
+                    .inner_margin(egui::Margin::symmetric(8, 6)),
+            )
             .show(ui, |ui| {
                 self.toolbar(ui, palette);
                 self.search_ui(ui, palette);
@@ -216,7 +222,9 @@ impl FileManager {
     fn docked_panels(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let colors = WorkbenchColors::from_palette(palette);
         if self.shelf.open {
-            let height = (ui.available_height() * 0.38).clamp(144.0, 224.0);
+            let height = (ui.available_height() * 0.40)
+                .clamp(196.0, 264.0)
+                .min(ui.available_height());
             let shelf_panel = egui::Panel::bottom("file_manager_shelf")
                 .exact_size(height)
                 .frame(egui::Frame::NONE.fill(colors.recessed).inner_margin(8.0))
@@ -619,28 +627,40 @@ impl FileManager {
             ) {
                 self.parent();
             }
-            let address_width = (ui.available_width() - 255.0).max(80.0);
-            self.address_ui(ui, address_width);
-            self.index_ui(ui);
-            if nav_button(ui, Icon::Repeat, "Refresh [F5]", true, palette) {
-                self.refresh();
-            }
-            if ui
-                .add(ui_ext::mode_tab_button_icon(
-                    Some(Icon::Eye),
-                    if self.show_hidden {
-                        "Hidden: on"
-                    } else {
-                        "Hidden: off"
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(ui_ext::mode_tab_button_icon(
+                        Some(Icon::Eye),
+                        if self.show_hidden {
+                            "Hidden: on"
+                        } else {
+                            "Hidden: off"
+                        },
+                        self.show_hidden,
+                        palette,
+                    ))
+                    .on_hover_text("Show hidden files [Ctrl+H]")
+                    .clicked()
+                {
+                    self.toggle_hidden();
+                }
+                if nav_button(ui, Icon::Repeat, "Refresh [F5]", true, palette) {
+                    self.refresh();
+                }
+                self.index_ui(ui);
+                let address_outer = ui.available_width().max(80.0);
+                let row_rect = Rect::from_min_size(
+                    ui.available_rect_before_wrap().min,
+                    vec2(address_outer, ui_ext::CONTROL_HEIGHT),
+                );
+                ui.allocate_ui_with_layout(
+                    row_rect.size(),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        self.address_ui(ui, address_outer);
                     },
-                    self.show_hidden,
-                    palette,
-                ))
-                .on_hover_text("Show hidden files [Ctrl+H]")
-                .clicked()
-            {
-                self.toggle_hidden();
-            }
+                );
+            });
         });
     }
 
@@ -851,6 +871,18 @@ impl FileManager {
         if actions.transfer.is_none() {
             actions.transfer = drop_files(ui, background, self.path());
         }
+        if actions.shelf_drop.is_none() {
+            actions.shelf_drop = drop_shelf(ui, background, self.path()).or_else(|| {
+                (ui.is_enabled()
+                    && ui.rect_contains_pointer(background.rect)
+                    && ui.input(|input| input.pointer.any_released()))
+                .then(|| {
+                    egui::DragAndDrop::take_payload::<super::shelf::ShelfDrag>(ui.ctx())
+                        .map(|drag| (drag.as_ref().clone(), self.path().into()))
+                })
+                .flatten()
+            });
+        }
         self.apply_list_actions(actions);
     }
 
@@ -861,6 +893,9 @@ impl FileManager {
         }
         if let Some((paths, destination, moving)) = actions.transfer {
             self.queue_drag_transfer(paths, destination, moving);
+        }
+        if let Some((drag, destination)) = actions.shelf_drop {
+            self.place_shelf_drag(drag, destination);
         }
         if let Some((path, additive, range)) = actions.selection {
             self.select_with(path, additive, range);
@@ -1088,6 +1123,9 @@ impl FileManager {
             Some(TreeAction::Transfer(paths, destination, moving)) => {
                 self.queue_drag_transfer(paths, destination, moving)
             }
+            Some(TreeAction::ShelfDrop(drag, destination)) => {
+                self.place_shelf_drag(drag, destination)
+            }
             None => {}
         }
     }
@@ -1194,6 +1232,9 @@ impl FileManager {
         }
         if let Some((paths, destination, moving)) = drop_files(ui, &response, &row.path) {
             return Some(TreeAction::Transfer(paths, destination, moving));
+        }
+        if let Some((drag, destination)) = drop_shelf(ui, &response, &row.path) {
+            return Some(TreeAction::ShelfDrop(drag, destination));
         }
         if arrow.clicked() {
             return Some(TreeAction::Toggle(row.path.clone()));
@@ -1788,6 +1829,7 @@ enum TreeAction {
     Toggle(std::path::PathBuf),
     Open(std::path::PathBuf),
     Transfer(super::transfers::FileDrag, PathBuf, bool),
+    ShelfDrop(super::shelf::ShelfDrag, PathBuf),
 }
 
 // Collect row events before mutating browser state, so virtual rendering borrows
@@ -1812,6 +1854,7 @@ struct ListActions {
     open_trash: bool,
     clear: bool,
     transfer: Option<(super::transfers::FileDrag, PathBuf, bool)>,
+    shelf_drop: Option<(super::shelf::ShelfDrag, PathBuf)>,
     mount_binary: Option<(PathBuf, bool)>,
     unmount_binary: Option<PathBuf>,
     search_similar: Option<PathBuf>,
@@ -1924,7 +1967,12 @@ impl ListActions {
     ) {
         let marked = self.row_selection(ui, response, entry, selected);
         if entry.directory {
-            self.transfer = drop_files(ui, response, &entry.path);
+            if let Some(transfer) = drop_files(ui, response, &entry.path) {
+                self.transfer = Some(transfer);
+            }
+            if let Some(shelf_drop) = drop_shelf(ui, response, &entry.path) {
+                self.shelf_drop = Some(shelf_drop);
+            }
         }
         let rename = (!marked || selection_count == 1).then_some(entry.path.as_path());
         self.row_context_menu(
@@ -2176,7 +2224,9 @@ fn drop_files(
     response: &egui::Response,
     destination: &std::path::Path,
 ) -> Option<(super::transfers::FileDrag, PathBuf, bool)> {
-    if !ui.is_enabled() {
+    if !ui.is_enabled()
+        || !egui::DragAndDrop::has_payload_of_type::<super::transfers::FileDrag>(ui.ctx())
+    {
         return None;
     }
     response
@@ -2188,6 +2238,67 @@ fn drop_files(
                 !drag.copy_only && !ui.input(|i| i.modifiers.ctrl),
             )
         })
+}
+
+fn drop_shelf(
+    ui: &Ui,
+    response: &egui::Response,
+    destination: &std::path::Path,
+) -> Option<(super::shelf::ShelfDrag, PathBuf)> {
+    if !ui.is_enabled()
+        || !egui::DragAndDrop::has_payload_of_type::<super::shelf::ShelfDrag>(ui.ctx())
+    {
+        return None;
+    }
+    response
+        .dnd_release_payload::<super::shelf::ShelfDrag>()
+        .map(|drag| (drag.as_ref().clone(), destination.into()))
+}
+
+impl FileManager {
+    pub(super) fn place_shelf_drag(&mut self, drag: super::shelf::ShelfDrag, destination: PathBuf) {
+        if self.directory.is_none() {
+            return;
+        }
+        if self.archives.context(&destination).is_some() {
+            self.set_error(
+                "Archive snapshots are read-only; copy files to an ordinary folder first",
+            );
+            return;
+        }
+        match drag {
+            super::shelf::ShelfDrag::Collected { payload, .. } => {
+                self.place_shelf_payload(payload, destination);
+            }
+            super::shelf::ShelfDrag::Slot { slot, item_id, .. } => {
+                self.shelf.place_slot(slot, item_id, destination);
+            }
+        }
+    }
+
+    pub(super) fn place_shelf_payload(
+        &mut self,
+        payload: super::content::Payload,
+        destination: PathBuf,
+    ) {
+        if self.directory.is_none() {
+            return;
+        }
+        if self.archives.context(&destination).is_some() {
+            self.set_error(
+                "Archive snapshots are read-only; copy files to an ordinary folder first",
+            );
+            return;
+        }
+        match payload {
+            super::content::Payload::Files { paths, cut } => {
+                self.queue_transfer(paths, destination, cut);
+            }
+            super::content::Payload::Content(content) => {
+                self.name_content(content, destination);
+            }
+        }
+    }
 }
 
 // File, music, and video rows share variable-height virtualization.
@@ -2583,5 +2694,101 @@ mod tests {
             });
         });
         assert!(!hovered_while_open);
+    }
+
+    #[test]
+    fn shelf_drag_dropped_on_browser_folder_queues_transfer() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("sample.txt");
+        let target = dir.path().join("dest");
+        std::fs::write(&src, b"data").unwrap();
+        std::fs::create_dir(&target).unwrap();
+
+        let mut manager = FileManager::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        manager.directory =
+            Some(super::super::filesystem::read_directory(dir.path(), &cancel).unwrap());
+        manager.pending = None;
+
+        manager.place_shelf_drag(
+            super::super::shelf::ShelfDrag::Collected {
+                id: uuid::Uuid::new_v4(),
+                label: "Group".into(),
+                payload: super::super::content::Payload::Files {
+                    paths: vec![src.clone()],
+                    cut: false,
+                },
+            },
+            target,
+        );
+        assert!(
+            manager.transfers.busy(),
+            "Placing a Collected file group in a folder should queue a transfer"
+        );
+    }
+
+    #[test]
+    fn browser_header_spans_full_width_and_toolbar_fills_right_edge() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut manager = FileManager::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        manager.directory =
+            Some(super::super::filesystem::read_directory(dir.path(), &cancel).unwrap());
+        manager.pending = None;
+        manager.shelf.open = false;
+
+        let palette = little_clip_core::config::WorkbenchAppearance::Dark;
+        let palette = crate::ui_appearance::palette(palette);
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(&palette);
+        let ctx = egui::Context::default();
+        clip_ui::ui_ext::configure_workbench_style(&ctx);
+
+        let window_width = 960.0_f32;
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(window_width, 600.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE.fill(colors.canvas))
+                        .show(ui, |ui| {
+                            manager.ui(ui, &palette);
+                        });
+                });
+            },
+        );
+
+        let header_bg = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Rect(rect_shape)
+                    if rect_shape.fill == colors.panel && rect_shape.rect.top() <= 1.0 =>
+                {
+                    Some(rect_shape.rect)
+                }
+                _ => None,
+            })
+            .max_by(|a, b| a.width().total_cmp(&b.width()))
+            .expect("header background painted");
+        assert!(
+            header_bg.left() <= 0.1 && (header_bg.right() - window_width).abs() <= 0.5,
+            "file manager header bar should span edge-to-edge (0..{window_width}): {header_bg:?}"
+        );
+
+        let address_resp = ctx
+            .read_response(address_id())
+            .expect("address TextEdit rendered");
+        assert!(
+            address_resp.rect.width() > 400.0,
+            "address input should expand cleanly across available width: {:?}",
+            address_resp.rect
+        );
     }
 }

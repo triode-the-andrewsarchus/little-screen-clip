@@ -334,6 +334,7 @@ pub(crate) struct FileManager {
     single_family: Option<sorting::Category>,
     list_groups: Vec<(usize, sorting::Category)>,
     sort: sorting::Sort,
+    group_sorts: std::collections::HashMap<sorting::Category, sorting::Sort>,
     metadata: metadata::Metadata,
     pending: Option<Request>,
     error: Option<String>,
@@ -346,6 +347,8 @@ pub(crate) struct FileManager {
     archives: archive_browse::Archives,
     bookmarks: bookmarks::Bookmarks,
     bookmark_drop_rect: Option<egui::Rect>,
+    shelf_collected_drop_rect: Option<egui::Rect>,
+    shelf_hand_drop_rects: Vec<(egui::Rect, little_clip_core::HandSide)>,
     native_drag_point: Option<egui::Pos2>,
     restore_scroll: bool,
     reveal_selection: bool,
@@ -434,6 +437,7 @@ impl FileManager {
             single_family: None,
             list_groups: Vec::new(),
             sort: sorting::Sort::default(),
+            group_sorts: std::collections::HashMap::new(),
             metadata: metadata::Metadata::default(),
             pending: None,
             error: None,
@@ -456,6 +460,8 @@ impl FileManager {
             watch: None,
             watch_started: std::time::Instant::now(),
             drop_targets: Vec::new(),
+            shelf_collected_drop_rect: None,
+            shelf_hand_drop_rects: Vec::new(),
             was_modal: false,
             shelf: shelf::Shelf::default(),
             open_file: None,
@@ -666,6 +672,9 @@ impl FileManager {
         self.tick_view_preferences(&view_preferences::IO);
         self.tick_search(jobs);
         self.shelf.tick();
+        for (payload, destination) in std::mem::take(&mut self.shelf.pending_placements) {
+            self.place_shelf_payload(payload, destination);
+        }
         self.bookmarks.tick(jobs);
         self.constellation.tick();
         if self.view == BrowserView::Constellation
@@ -942,6 +951,9 @@ impl FileManager {
             self.search.answers.sort(directory, &mut self.visible);
             self.metadata.reconcile(directory, &self.visible);
             if self.single_family.is_some() || self.grouped_by_type() {
+                if self.grouped_by_type() {
+                    sorting::apply_group_sorts(&self.group_sorts, directory, &mut self.visible);
+                }
                 self.metadata.order(directory, &mut self.visible);
             }
             self.search.paginate(&mut self.visible);

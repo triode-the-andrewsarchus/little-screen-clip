@@ -20,8 +20,10 @@ use crate::{
     },
 };
 
-/// Batch size for SigLIP 2 vision inference.
+/// Outer chunk size for SigLIP 2 batch accounting & caching.
 pub const SIGLIP_BATCH_SIZE: usize = 32;
+/// Inner micro-batch size passed to ONNX `session.run` to bound activation VRAM/RAM.
+const INFERENCE_MICRO_BATCH: usize = 2;
 /// Pixel dimension (width and height) for input images fed to the SigLIP 2 vision encoder.
 pub const SIGLIP_INPUT_SIZE: u32 = 256;
 /// Maximum sequence length for tokenized text inputs.
@@ -43,9 +45,22 @@ impl SiglipEmbedder {
     ///
     /// Returns an error if the model file cannot be located, downloaded, or initialized into an
     /// ONNX Runtime session.
+    #[cfg(test)]
     pub fn try_new() -> Result<Self, String> {
+        Self::try_new_cancellable(&AtomicBool::new(false))
+    }
+
+    /// Attempts to load the SigLIP 2 Giant ONNX vision model, checking `cancelled`
+    /// before and after asset acquisition and before ONNX session initialization.
+    pub(super) fn try_new_cancellable(cancelled: &AtomicBool) -> Result<Self, String> {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
         let model_path = ensure_model(SIGLIP2_GIANT_MODEL_NAME, None)
             .map_err(|e| format!("Failed to ensure SigLIP 2 model: {e}"))?;
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
 
         let encoder_revision =
             super::cache::model_revision().ok_or("Cannot identify SigLIP vision model")?;
@@ -83,49 +98,70 @@ impl SiglipEmbedder {
         context: &PreviewContext,
         cancelled: &AtomicBool,
     ) -> Result<Vec<FeatureVector>, String> {
-        let b = paths.len();
-        if b == 0 {
+        if paths.is_empty() {
             return Ok(Vec::new());
         }
 
-        // 1. Preprocess images into [B, 3, 256, 256] array
-        let mut batch_arr =
-            Array4::<f32>::zeros((b, 3, SIGLIP_INPUT_SIZE as usize, SIGLIP_INPUT_SIZE as usize));
+        let mut all_embeddings = Vec::with_capacity(paths.len());
+        for chunk in paths.chunks(INFERENCE_MICRO_BATCH) {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
+            let b = chunk.len();
+            let mut batch_arr = Array4::<f32>::zeros((
+                b,
+                3,
+                SIGLIP_INPUT_SIZE as usize,
+                SIGLIP_INPUT_SIZE as usize,
+            ));
 
-        for (idx, path) in paths.iter().enumerate() {
+            for (idx, path) in chunk.iter().enumerate() {
+                if cancelled.load(Ordering::Relaxed) {
+                    return Err("Cancelled".into());
+                }
+
+                let thumb = context.read(path, cancelled, || {
+                    thumbnail::load(path, SIGLIP_INPUT_SIZE, 1, cancelled)
+                        .ok_or_else(|| format!("Failed to load thumbnail for {}", path.display()))
+                })?;
+
+                write_image_input(batch_arr.index_axis_mut(Axis(0), idx), &thumb)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+            }
+
             if cancelled.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
             }
 
-            let thumb = context.read(path, cancelled, || {
-                thumbnail::load(path, SIGLIP_INPUT_SIZE, 1, cancelled)
-                    .ok_or_else(|| format!("Failed to load thumbnail for {}", path.display()))
-            })?;
+            let input_tensor = Tensor::from_array(batch_arr)
+                .map_err(|e| format!("ORT tensor conversion failed: {e}"))?;
 
-            write_image_input(batch_arr.index_axis_mut(Axis(0), idx), &thumb)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
+            let outputs = self
+                .session
+                .run(ort::inputs![input_tensor])
+                .map_err(|e| format!("SigLIP 2 inference failed: {e}"))?;
+
+            let embeddings = extract_normalized_embeddings(&output_tensor(&outputs)?, b)?;
+            all_embeddings.extend(
+                embeddings
+                    .into_iter()
+                    .map(|embedding| FeatureVector::Dense(embedding.into())),
+            );
         }
 
-        if cancelled.load(Ordering::Relaxed) {
-            return Err("Cancelled".into());
-        }
-
-        // 2. Run ONNX Runtime inference
-        let input_tensor = Tensor::from_array(batch_arr)
-            .map_err(|e| format!("ORT tensor conversion failed: {e}"))?;
-
-        let outputs = self
-            .session
-            .run(ort::inputs![input_tensor])
-            .map_err(|e| format!("SigLIP 2 inference failed: {e}"))?;
-
-        // 3. Extract and L2-normalize embeddings for each image in batch
-        let embeddings = extract_normalized_embeddings(&output_tensor(&outputs)?, b)?;
-        Ok(embeddings
-            .into_iter()
-            .map(|embedding| FeatureVector::Dense(embedding.into()))
-            .collect())
+        Ok(all_embeddings)
     }
+}
+
+fn looks_like_oom(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("out of memory")
+        || lower.contains("cudaerrormemoryallocation")
+        || lower.contains("failed to allocate memory")
+        || lower.contains("bad_alloc")
+        || lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == "oom")
 }
 
 fn embed_with_isolation(
@@ -136,16 +172,33 @@ fn embed_with_isolation(
     match embed(paths) {
         Ok(features) => features.into_iter().map(Some).collect(),
         Err(error) => {
+            if looks_like_oom(&error) {
+                tracing::warn!(%error, "SigLIP batch ran out of memory; aborting batch without retry");
+                return vec![None; paths.len()];
+            }
             tracing::warn!(%error, "SigLIP batch failed; isolating individual images");
-            paths
-                .iter()
-                .map(|path| {
-                    if cancelled.load(Ordering::Relaxed) {
-                        return None;
+            let mut results = Vec::with_capacity(paths.len());
+            for path in paths {
+                if cancelled.load(Ordering::Relaxed) {
+                    results.resize(paths.len(), None);
+                    break;
+                }
+                match embed(std::slice::from_ref(path)) {
+                    Ok(mut single) => results.push(single.pop()),
+                    Err(single_error) => {
+                        results.push(None);
+                        if looks_like_oom(&single_error) {
+                            tracing::warn!(
+                                %single_error,
+                                "SigLIP individual retry hit OOM; aborting remaining batch items"
+                            );
+                            results.resize(paths.len(), None);
+                            break;
+                        }
                     }
-                    embed(std::slice::from_ref(path)).ok()?.into_iter().next()
-                })
-                .collect()
+                }
+            }
+            results
         }
     }
 }
@@ -286,10 +339,20 @@ fn reuse_text_encoder<T>(
         .ok_or_else(|| "Text encoder unavailable".into())
 }
 
+static TEXT_ENCODER_CACHE: Mutex<Option<(TextRevision, SiglipTextEmbedder)>> = Mutex::new(None);
+
+/// Releases any cached SigLIP text encoder ONNX session when similarity mode retires.
+pub(super) fn clear_text_encoder_cache() {
+    if let Ok(mut cached) = TEXT_ENCODER_CACHE.lock() {
+        *cached = None;
+    }
+}
+
 /// Reuses the serialized text worker's loaded session across concept searches.
 pub(super) fn embed_query(prompt: &str, cancelled: &AtomicBool) -> Result<Vec<f32>, String> {
-    static CACHE: Mutex<Option<(TextRevision, SiglipTextEmbedder)>> = Mutex::new(None);
-    let mut cached = CACHE.lock().map_err(|_| "Text encoder cache unavailable")?;
+    let mut cached = TEXT_ENCODER_CACHE
+        .lock()
+        .map_err(|_| "Text encoder cache unavailable")?;
     if cancelled.load(Ordering::Relaxed) {
         return Err("Search cancelled".into());
     }
@@ -486,6 +549,21 @@ mod tests {
         assert!(features[0].is_some());
         assert!(features[1].is_none());
         assert!(features[2].is_some());
+    }
+
+    #[test]
+    fn oom_aborts_isolation_without_per_image_retries() {
+        let paths = [PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")];
+        let mut calls = 0usize;
+        let features = embed_with_isolation(&paths, &AtomicBool::new(false), |_| {
+            calls += 1;
+            Err("CUDA failure: out of memory".into())
+        });
+        assert_eq!(
+            calls, 1,
+            "OOM error must abort batch without retrying each item"
+        );
+        assert_eq!(features, vec![None, None, None]);
     }
 
     /// Requires the cached vision model and a working CUDA runtime. Unlike provider

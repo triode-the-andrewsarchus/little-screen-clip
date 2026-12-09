@@ -41,11 +41,25 @@ impl FileManager {
                     ui.interact(rect, Id::unique("files_bookmark_drop"), Sense::hover()),
                 )
             });
-        if let Some((_, response)) = &drop
-            && let Some(payload) =
-                response.dnd_release_payload::<super::super::transfers::FileDrag>()
-        {
-            self.bookmarks.add(payload.paths.clone(), None);
+        if let Some((_, response)) = &drop {
+            let file_drag = egui::DragAndDrop::has_payload_of_type::<
+                super::super::transfers::FileDrag,
+            >(ui.ctx());
+            let shelf_files =
+                egui::DragAndDrop::payload::<super::super::shelf::ShelfDrag>(ui.ctx())
+                    .is_some_and(|drag| drag.is_files());
+            if file_drag
+                && let Some(payload) =
+                    response.dnd_release_payload::<super::super::transfers::FileDrag>()
+            {
+                self.bookmarks.add(payload.paths.clone(), None);
+            } else if shelf_files
+                && let Some(payload) =
+                    response.dnd_release_payload::<super::super::shelf::ShelfDrag>()
+                && let Some(paths) = payload.collected_file_paths()
+            {
+                self.bookmarks.add(paths.to_vec(), None);
+            }
         }
 
         if !self.mounts.entries.is_empty() {
@@ -72,7 +86,13 @@ impl FileManager {
             let hovering = self
                 .native_drag_point
                 .is_some_and(|point| rect.contains(point))
-                || (response.contains_pointer() && egui::DragAndDrop::has_any_payload(ui.ctx()));
+                || (response.contains_pointer()
+                    && (egui::DragAndDrop::has_payload_of_type::<super::super::transfers::FileDrag>(
+                        ui.ctx(),
+                    ) || egui::DragAndDrop::payload::<super::super::shelf::ShelfDrag>(
+                        ui.ctx(),
+                    )
+                    .is_some_and(|drag| drag.is_files())));
             if hovering {
                 ui.painter().rect_filled(rect, 0.0, colors.recessed);
                 ui.painter().rect_stroke(

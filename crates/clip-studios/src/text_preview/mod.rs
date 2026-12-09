@@ -88,6 +88,252 @@ pub struct TextPreviewData {
     line_first_fragment: Arc<Vec<usize>>,
 }
 
+const SYNTAX_CHECKPOINT_STRIDE: usize = 128;
+const MAX_SYNTAX_LINE_BYTES: usize = 64 * 1024;
+
+#[derive(Default)]
+struct SyntaxStateCache {
+    syntax_name: Option<String>,
+    checkpoints: Vec<(
+        syntect::highlighting::HighlightState,
+        syntect::parsing::ParseState,
+    )>,
+    scratch: String,
+    active_line: Option<usize>,
+    active_spans: Vec<(usize, usize, Color32)>,
+}
+
+impl SyntaxStateCache {
+    fn reset_if_needed(
+        &mut self,
+        syntax: &'static SyntaxReference,
+        syn_theme: &'static syntect::highlighting::Theme,
+    ) {
+        if self.syntax_name.as_deref() != Some(&syntax.name) || self.checkpoints.is_empty() {
+            self.syntax_name = Some(syntax.name.clone());
+            self.checkpoints.clear();
+            let initial = HighlightLines::new(syntax, syn_theme);
+            self.checkpoints.push(initial.state());
+            self.active_line = None;
+            self.active_spans.clear();
+        }
+    }
+
+    fn normalized_line_input<'a>(
+        content: &'a str,
+        line_start: usize,
+        raw_end: usize,
+        scratch: &'a mut String,
+    ) -> &'a str {
+        let raw = &content[line_start..raw_end];
+        if raw.ends_with('\n') && !raw.ends_with("\r\n") {
+            raw
+        } else {
+            scratch.clear();
+            scratch.push_str(raw.trim_end_matches(['\r', '\n']));
+            scratch.push('\n');
+            scratch.as_str()
+        }
+    }
+
+    fn line_raw_bounds(
+        content: &str,
+        code_fragments: &[CodeFragment],
+        line_first_fragment: &[usize],
+        source_line: usize,
+    ) -> (usize, usize, usize) {
+        let first_frag = line_first_fragment[source_line];
+        let line_start = code_fragments[first_frag].start_byte;
+        let next_line_start = line_first_fragment
+            .get(source_line + 1)
+            .map_or(content.len(), |&next| code_fragments[next].start_byte);
+        let trimmed_end = line_start
+            + content[line_start..next_line_start]
+                .trim_end_matches(['\r', '\n'])
+                .len();
+        (line_start, trimmed_end, next_line_start)
+    }
+
+    fn highlighter_at_line(
+        &mut self,
+        content: &str,
+        code_fragments: &[CodeFragment],
+        line_first_fragment: &[usize],
+        syntax: &'static SyntaxReference,
+        source_line: usize,
+    ) -> HighlightLines<'static> {
+        let syn_theme = &THEME_SET.themes["base16-eighties.dark"];
+        self.reset_if_needed(syntax, syn_theme);
+
+        let target_checkpoint = source_line / SYNTAX_CHECKPOINT_STRIDE;
+        while self.checkpoints.len() <= target_checkpoint {
+            let start_line = (self.checkpoints.len() - 1) * SYNTAX_CHECKPOINT_STRIDE;
+            let end_line = start_line + SYNTAX_CHECKPOINT_STRIDE;
+            let (hl_state, parse_state) = self.checkpoints.last().unwrap().clone();
+            let mut highlighter = HighlightLines::from_state(syn_theme, hl_state, parse_state);
+            for line_idx in start_line..end_line {
+                let (line_start, trimmed_end, next_line_start) =
+                    Self::line_raw_bounds(content, code_fragments, line_first_fragment, line_idx);
+                if trimmed_end - line_start > MAX_SYNTAX_LINE_BYTES {
+                    let _ = highlighter.highlight_line("\n", &SYNTAX_SET);
+                } else {
+                    let input = Self::normalized_line_input(
+                        content,
+                        line_start,
+                        next_line_start,
+                        &mut self.scratch,
+                    );
+                    let _ = highlighter.highlight_line(input, &SYNTAX_SET);
+                    if self.scratch.capacity() > MAX_SYNTAX_LINE_BYTES {
+                        self.scratch = String::new();
+                    }
+                }
+            }
+            self.checkpoints.push(highlighter.state());
+        }
+
+        let base_line = target_checkpoint * SYNTAX_CHECKPOINT_STRIDE;
+        let (hl_state, parse_state) = self.checkpoints[target_checkpoint].clone();
+        let mut highlighter = HighlightLines::from_state(syn_theme, hl_state, parse_state);
+        for line_idx in base_line..source_line {
+            let (line_start, trimmed_end, next_line_start) =
+                Self::line_raw_bounds(content, code_fragments, line_first_fragment, line_idx);
+            if trimmed_end - line_start > MAX_SYNTAX_LINE_BYTES {
+                let _ = highlighter.highlight_line("\n", &SYNTAX_SET);
+            } else {
+                let input = Self::normalized_line_input(
+                    content,
+                    line_start,
+                    next_line_start,
+                    &mut self.scratch,
+                );
+                let _ = highlighter.highlight_line(input, &SYNTAX_SET);
+                if self.scratch.capacity() > MAX_SYNTAX_LINE_BYTES {
+                    self.scratch = String::new();
+                }
+            }
+        }
+        highlighter
+    }
+
+    pub(super) fn highlight_visible_rows(
+        &mut self,
+        content: &str,
+        code_fragments: &[CodeFragment],
+        line_first_fragment: &[usize],
+        rows: std::ops::Range<usize>,
+        syntax: &'static SyntaxReference,
+        palette: &AppPalette,
+    ) -> Vec<(usize, Vec<(usize, usize, Color32)>)> {
+        if rows.is_empty() || code_fragments.is_empty() || line_first_fragment.is_empty() {
+            return Vec::new();
+        }
+        let first_source_line = line_first_fragment
+            .partition_point(|first_frag| *first_frag <= rows.start)
+            .saturating_sub(1);
+        let mut highlighter = self.highlighter_at_line(
+            content,
+            code_fragments,
+            line_first_fragment,
+            syntax,
+            first_source_line,
+        );
+        let fallback_color = hex_to_c32(&palette.colors.text_primary);
+        self.active_line = None;
+        self.active_spans.clear();
+
+        let mut results = Vec::with_capacity(rows.len());
+        let mut current_line = first_source_line;
+        let mut line_computed = false;
+        for row in rows {
+            let fragment = code_fragments[row];
+            let source_line = line_first_fragment
+                .partition_point(|first_frag| *first_frag <= row)
+                .saturating_sub(1);
+            if !line_computed || source_line != current_line {
+                while current_line + 1 < source_line {
+                    current_line += 1;
+                    let (ls, te, nls) = Self::line_raw_bounds(
+                        content,
+                        code_fragments,
+                        line_first_fragment,
+                        current_line,
+                    );
+                    if te - ls > MAX_SYNTAX_LINE_BYTES {
+                        let _ = highlighter.highlight_line("\n", &SYNTAX_SET);
+                    } else {
+                        let input =
+                            Self::normalized_line_input(content, ls, nls, &mut self.scratch);
+                        let _ = highlighter.highlight_line(input, &SYNTAX_SET);
+                    }
+                }
+                current_line = source_line;
+                let (line_start, trimmed_end, next_line_start) = Self::line_raw_bounds(
+                    content,
+                    code_fragments,
+                    line_first_fragment,
+                    source_line,
+                );
+                self.active_spans.clear();
+                if trimmed_end - line_start > MAX_SYNTAX_LINE_BYTES {
+                    let _ = highlighter.highlight_line("\n", &SYNTAX_SET);
+                    self.active_spans
+                        .push((line_start, trimmed_end, fallback_color));
+                } else {
+                    let input = Self::normalized_line_input(
+                        content,
+                        line_start,
+                        next_line_start,
+                        &mut self.scratch,
+                    );
+                    let mut cursor = line_start;
+                    for (style, token) in highlighter
+                        .highlight_line(input, &SYNTAX_SET)
+                        .unwrap_or_default()
+                    {
+                        let remaining = trimmed_end.saturating_sub(cursor);
+                        if remaining == 0 {
+                            break;
+                        }
+                        let take = token.len().min(remaining);
+                        if take > 0 {
+                            let fg = map_syntect_color_to_theme(style.foreground, palette);
+                            self.active_spans.push((cursor, cursor + take, fg));
+                            cursor += take;
+                        }
+                    }
+                    if cursor < trimmed_end {
+                        self.active_spans
+                            .push((cursor, trimmed_end, fallback_color));
+                    }
+                }
+                if self.scratch.capacity() > MAX_SYNTAX_LINE_BYTES {
+                    self.scratch = String::new();
+                }
+                self.active_line = Some(source_line);
+                line_computed = true;
+            }
+
+            let mut frag_spans = Vec::new();
+            for &(s_start, s_end, fg) in &self.active_spans {
+                if s_end <= fragment.start_byte {
+                    continue;
+                }
+                if s_start >= fragment.end_byte {
+                    break;
+                }
+                frag_spans.push((
+                    s_start.max(fragment.start_byte),
+                    s_end.min(fragment.end_byte),
+                    fg,
+                ));
+            }
+            results.push((row, frag_spans));
+        }
+        results
+    }
+}
+
 /// Compact, virtualized text preview for embedding in another view.
 ///
 /// Each instance has its own scroll identity while sharing immutable source
@@ -97,6 +343,7 @@ pub struct InlineTextPreview {
     host_size: Vec2,
     id: egui::Id,
     scroll_offset: f32,
+    syntax_cache: SyntaxStateCache,
 }
 
 impl InlineTextPreview {
@@ -117,6 +364,7 @@ impl InlineTextPreview {
                 NEXT_INLINE_TEXT_ID.fetch_add(1, Ordering::Relaxed),
             )),
             scroll_offset: 0.0,
+            syntax_cache: SyntaxStateCache::default(),
         }
     }
 
@@ -141,6 +389,7 @@ impl InlineTextPreview {
         let data = Arc::clone(&self.data);
         let id = self.id;
         let scroll_offset = self.scroll_offset;
+        let syntax_cache = &mut self.syntax_cache;
         let output = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::Frame::NONE
                 .fill(hex_to_c32(&palette.colors.surface_recessed))
@@ -165,11 +414,24 @@ impl InlineTextPreview {
                             let viewport_origin = ui.max_rect().min;
                             let row_width = ui.available_width();
                             let first_row = rows.start;
-                            for row in rows {
+                            let row_spans = syntax_cache.highlight_visible_rows(
+                                &data.content,
+                                fragments,
+                                &data.line_first_fragment,
+                                rows.clone(),
+                                syntax,
+                                palette,
+                            );
+                            for (row, spans) in row_spans {
                                 let fragment = fragments[row];
-                                let source = &data.content[fragment.start_byte..fragment.end_byte];
-                                let mut job =
-                                    build_highlighted_layout_job(source, syntax, palette, &[]);
+                                let mut job = raw_code::build_fragment_layout_job(
+                                    &data.content,
+                                    fragment.start_byte,
+                                    fragment.end_byte,
+                                    &spans,
+                                    palette,
+                                    &[],
+                                );
                                 job.wrap.max_width = f32::INFINITY;
                                 let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
                                 let row_rect = egui::Rect::from_min_size(
@@ -502,6 +764,7 @@ pub struct TextPreviewState {
     scroll_to_offset: Option<f32>,
     code_fragments: Arc<Vec<CodeFragment>>,
     line_first_fragment: Arc<Vec<usize>>,
+    syntax_cache: SyntaxStateCache,
     code_rows: CodeRowHeights,
     code_scroll_offset: f32,
     code_selection: Option<(usize, usize)>,
@@ -641,6 +904,7 @@ impl TextPreviewState {
             scroll_to_offset: None,
             code_fragments: Arc::clone(&data.code_fragments),
             line_first_fragment: Arc::clone(&data.line_first_fragment),
+            syntax_cache: SyntaxStateCache::default(),
             code_rows: CodeRowHeights::default(),
             code_scroll_offset: 0.0,
             code_selection: None,
@@ -669,7 +933,19 @@ impl TextPreviewState {
         } else {
             little_clip_ops::read_text_file_preview(path_ref, 2 * 1024 * 1024)?
         };
-        let ext = little_clip_core::diagram::Format::source_extension_hint(path_ref);
+        let ext =
+            little_clip_core::diagram::Format::source_extension_hint(path_ref).or_else(|| {
+                path_ref
+                    .extension()
+                    .is_none()
+                    .then(|| {
+                        path_ref
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .map(|name| name.trim_start_matches('.'))
+                    })
+                    .flatten()
+            });
         let data = TextPreviewData::from_source(Arc::new(content), ext);
         let title = path_ref
             .file_name()

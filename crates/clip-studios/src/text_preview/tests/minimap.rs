@@ -254,12 +254,43 @@ fn test_minimap_parses_unsampled_lines_to_preserve_syntax_state() {
 
     let mut expected_highlighter =
         HighlightLines::new(find_syntax("rs"), &THEME_SET.themes["base16-eighties.dark"]);
-    let _ = expected_highlighter.highlight_line("let first = 1;", &SYNTAX_SET);
-    let _ = expected_highlighter.highlight_line("/*", &SYNTAX_SET);
-    let expected = build_minimap_line("comment body", &mut expected_highlighter);
+    let _ = expected_highlighter.highlight_line("let first = 1;\n", &SYNTAX_SET);
+    let _ = expected_highlighter.highlight_line("/*\n", &SYNTAX_SET);
+    let expected = build_minimap_line("comment body\n", &mut expected_highlighter);
     assert_eq!(
         lines[1].1.segments, expected.segments,
         "the unsampled block-comment opener must update syntect state"
+    );
+}
+
+#[test]
+fn test_minimap_terminates_line_comments_on_crlf_sources() {
+    let c_text = Arc::new("// comment\r\nint code_after = 1;\r\n".to_owned());
+    let MinimapResult::Lines(c_lines) = build_minimap_lines(
+        &Arc::downgrade(&c_text),
+        find_syntax("c"),
+        &AtomicBool::new(false),
+    ) else {
+        panic!("c fixture should complete")
+    };
+    assert_eq!(c_lines.len(), 3);
+    assert_ne!(
+        c_lines[0].1.segments[0].color, c_lines[1].1.segments[0].color,
+        "CRLF // line comment must not bleed into next C code line"
+    );
+
+    let py_text = Arc::new("# py comment\r\ndef value():\r\n".to_owned());
+    let MinimapResult::Lines(py_lines) = build_minimap_lines(
+        &Arc::downgrade(&py_text),
+        find_syntax("py"),
+        &AtomicBool::new(false),
+    ) else {
+        panic!("python fixture should complete")
+    };
+    assert_eq!(py_lines.len(), 3);
+    assert_ne!(
+        py_lines[0].1.segments[0].color, py_lines[1].1.segments[0].color,
+        "CRLF # line comment must not bleed into Python def line"
     );
 }
 

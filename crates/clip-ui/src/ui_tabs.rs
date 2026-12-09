@@ -2,15 +2,15 @@
 use crate::icons::Icon;
 use crate::ui_appearance::WorkbenchColors;
 use crate::ui_ext::{
-    BUTTON_PADDING_X, COMPACT_CONTROL_HEIGHT, CONTROL_CORNER_RADIUS, CONTROL_HEIGHT,
-    CONTROL_ICON_SIZE, SPACE_SM, SPACE_XS, contrast_text_c32,
+    BUTTON_PADDING_X, CONTROL_CORNER_RADIUS, CONTROL_HEIGHT, CONTROL_ICON_SIZE, SPACE_SM, SPACE_XS,
+    contrast_text_c32,
 };
 use egui::{Color32, CornerRadius, Id, Key, Rect, Response, Sense, Stroke, TextStyle, Ui, Vec2};
 use little_clip_core::palette::AppPalette;
 
 const CLOSE_BUTTON_WIDTH: f32 = 22.0;
-const OVERFLOW_MENU_WIDTH: f32 = 28.0;
-const OVERFLOW_CHEVRON_WIDTH: f32 = 22.0;
+const OVERFLOW_BTN_SIZE: f32 = 24.0;
+const OVERFLOW_GAP: f32 = SPACE_XS;
 
 pub struct Tab<'a, T> {
     value: T,
@@ -294,6 +294,84 @@ fn tab_close_button(
     response.on_hover_text(format!("Remove {label}")).clicked()
 }
 
+/// Fixed-footprint icon button for horizontal tab-bar overflow controls.
+///
+/// Uses `ui.interact` directly instead of `egui::Button` so button padding
+/// never pushes the controls wider than their reserved slots.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Overflow control helper keeps target rect, ID, icon, enabled state, fill, tooltip, and palette explicit"
+)]
+fn overflow_icon_button(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    icon: Icon,
+    enabled: bool,
+    base_fill: Color32,
+    tooltip: &str,
+    palette: &AppPalette,
+) -> Response {
+    let ui_enabled = ui.is_enabled() && enabled;
+    let sense = if ui_enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui_enabled, tooltip));
+    let colors = WorkbenchColors::from_palette(palette);
+    let active_highlight = ui_enabled && (response.hovered() || response.has_focus());
+    let fill = if !ui_enabled {
+        base_fill.gamma_multiply(0.5)
+    } else if response.is_pointer_button_down_on() {
+        colors.accent.gamma_multiply(0.22)
+    } else if response.hovered() || response.has_focus() {
+        colors.raised
+    } else {
+        base_fill
+    };
+    let stroke_color = if !ui_enabled {
+        colors.border_subtle.gamma_multiply(0.55)
+    } else if response.has_focus() {
+        colors.focus
+    } else if response.hovered() {
+        colors.border
+    } else {
+        colors.border_subtle
+    };
+    let icon_color = if !ui_enabled {
+        colors.text_muted.gamma_multiply(0.55)
+    } else if active_highlight {
+        colors.text_primary
+    } else {
+        colors.text_secondary
+    };
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let radius = CornerRadius::from(CONTROL_CORNER_RADIUS);
+    painter.rect(
+        rect,
+        radius,
+        fill,
+        Stroke::new(1.0_f32, stroke_color),
+        egui::StrokeKind::Inside,
+    );
+    if response.has_focus() {
+        let focus_rect = rect.shrink(1.5);
+        if focus_rect.is_positive() {
+            painter.rect_stroke(
+                focus_rect,
+                CornerRadius::from((CONTROL_CORNER_RADIUS - 1.5).max(1.0)),
+                Stroke::new(1.5_f32, colors.focus),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    icon.image_tinted(13.0, icon_color)
+        .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(13.0)));
+    response.on_hover_text(tooltip)
+}
+
 /// A single-row scrollable/overflowing tab strip, or a vertical tool rail.
 /// Returns only actual selection changes.
 pub struct TabBar<'a, T> {
@@ -485,21 +563,21 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
 
                     let show_chevrons = available >= 140.0;
                     let left_ctrl_w = if show_chevrons {
-                        OVERFLOW_CHEVRON_WIDTH
+                        OVERFLOW_BTN_SIZE + OVERFLOW_GAP
                     } else {
                         0.0
                     };
                     let right_ctrl_w = if show_chevrons {
-                        OVERFLOW_CHEVRON_WIDTH + OVERFLOW_MENU_WIDTH + SPACE_XS
+                        OVERFLOW_GAP + OVERFLOW_BTN_SIZE + OVERFLOW_GAP + OVERFLOW_BTN_SIZE
                     } else {
-                        OVERFLOW_MENU_WIDTH
+                        OVERFLOW_GAP + OVERFLOW_BTN_SIZE
                     };
-                    let viewport_w =
-                        (row_rect.width() - left_ctrl_w - right_ctrl_w - SPACE_XS).max(1.0);
+                    let viewport_w = (row_rect.width() - left_ctrl_w - right_ctrl_w).max(1.0);
                     let viewport_rect = Rect::from_min_size(
                         egui::pos2(row_rect.left() + left_ctrl_w, row_rect.top()),
                         Vec2::new(viewport_w, CONTROL_HEIGHT),
                     );
+                    let btn_y = row_rect.center().y - OVERFLOW_BTN_SIZE * 0.5;
 
                     let mut offsets = Vec::with_capacity(self.tabs.len());
                     let mut cursor_x = 0.0_f32;
@@ -520,12 +598,9 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
                         && prev_idx != Some(sel_idx)
                     {
                         let (tab_start, tab_w) = offsets[sel_idx];
-                        let tab_end = tab_start + tab_w;
-                        if tab_start < scroll_x {
-                            scroll_x = tab_start;
-                        } else if tab_end > scroll_x + viewport_w {
-                            scroll_x = (tab_end - viewport_w).max(0.0);
-                        }
+                        scroll_x = scroll_tab_into_view(
+                            scroll_x, tab_start, tab_w, viewport_w, max_scroll,
+                        );
                     }
 
                     if ui.rect_contains_pointer(viewport_rect) {
@@ -538,32 +613,21 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
 
                     let step = (viewport_w * 0.6).max(64.0);
                     if show_chevrons {
-                        let left_rect = Rect::from_min_size(
-                            row_rect.min,
-                            Vec2::new(OVERFLOW_CHEVRON_WIDTH, COMPACT_CONTROL_HEIGHT),
+                        let left_btn = Rect::from_min_size(
+                            egui::pos2(row_rect.left(), btn_y),
+                            Vec2::splat(OVERFLOW_BTN_SIZE),
                         );
-                        let left_btn = Rect::from_center_size(
-                            egui::pos2(left_rect.center().x, row_rect.center().y),
-                            Vec2::splat(OVERFLOW_CHEVRON_WIDTH),
-                        );
-                        let mut left_ui =
-                            ui.new_child(egui::UiBuilder::new().max_rect(left_btn).layout(
-                                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-                            ));
                         let can_left = scroll_x > 0.5;
-                        let resp = left_ui
-                            .add_enabled(
-                                can_left,
-                                crate::ui_ext::icon_button(
-                                    Icon::ArrowLeft,
-                                    13.0,
-                                    colors.panel,
-                                    None,
-                                    self.palette,
-                                )
-                                .min_size(Vec2::splat(OVERFLOW_CHEVRON_WIDTH)),
-                            )
-                            .on_hover_text("Scroll tabs left");
+                        let resp = overflow_icon_button(
+                            ui,
+                            left_btn,
+                            self.id.with("overflow_left"),
+                            Icon::ArrowLeft,
+                            can_left,
+                            colors.panel,
+                            "Scroll tabs left",
+                            self.palette,
+                        );
                         if resp.clicked() {
                             scroll_x = (scroll_x - step).max(0.0);
                         }
@@ -623,68 +687,53 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
                         );
                     }
 
+                    let menu_rect = Rect::from_min_size(
+                        egui::pos2(row_rect.right() - OVERFLOW_BTN_SIZE, btn_y),
+                        Vec2::splat(OVERFLOW_BTN_SIZE),
+                    );
                     if show_chevrons {
-                        let right_pos = egui::pos2(
-                            viewport_rect.right() + SPACE_XS * 0.5,
-                            row_rect.center().y - OVERFLOW_CHEVRON_WIDTH * 0.5,
+                        let right_btn = Rect::from_min_size(
+                            egui::pos2(menu_rect.left() - OVERFLOW_GAP - OVERFLOW_BTN_SIZE, btn_y),
+                            Vec2::splat(OVERFLOW_BTN_SIZE),
                         );
-                        let right_btn =
-                            Rect::from_min_size(right_pos, Vec2::splat(OVERFLOW_CHEVRON_WIDTH));
-                        let mut right_ui =
-                            ui.new_child(egui::UiBuilder::new().max_rect(right_btn).layout(
-                                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-                            ));
                         let can_right = scroll_x < max_scroll - 0.5;
-                        let resp = right_ui
-                            .add_enabled(
-                                can_right,
-                                crate::ui_ext::icon_button(
-                                    Icon::ArrowRight,
-                                    13.0,
-                                    colors.panel,
-                                    None,
-                                    self.palette,
-                                )
-                                .min_size(Vec2::splat(OVERFLOW_CHEVRON_WIDTH)),
-                            )
-                            .on_hover_text("Scroll tabs right");
+                        let resp = overflow_icon_button(
+                            ui,
+                            right_btn,
+                            self.id.with("overflow_right"),
+                            Icon::ArrowRight,
+                            can_right,
+                            colors.panel,
+                            "Scroll tabs right",
+                            self.palette,
+                        );
                         if resp.clicked() {
                             scroll_x = (scroll_x + step).min(max_scroll);
                         }
                     }
 
-                    // Overflow menu listing all tabs
-                    let menu_rect = Rect::from_min_size(
-                        egui::pos2(
-                            row_rect.right() - OVERFLOW_MENU_WIDTH,
-                            row_rect.center().y - COMPACT_CONTROL_HEIGHT * 0.5,
-                        ),
-                        Vec2::new(OVERFLOW_MENU_WIDTH, COMPACT_CONTROL_HEIGHT),
+                    // Overflow menu listing remaining (cut-off / off-screen) tabs
+                    let (left_hidden, right_hidden) =
+                        overflow_tab_indices(&offsets, scroll_x, viewport_w);
+                    let menu_btn = overflow_icon_button(
+                        ui,
+                        menu_rect,
+                        self.id.with("overflow_menu"),
+                        Icon::ArrowDown,
+                        true,
+                        colors.raised,
+                        "More tabs",
+                        self.palette,
                     );
-                    let mut menu_ui =
-                        ui.new_child(egui::UiBuilder::new().max_rect(menu_rect).layout(
-                            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-                        ));
-                    let menu_btn = menu_ui
-                        .add(
-                            crate::ui_ext::icon_button(
-                                Icon::ArrowDown,
-                                13.0,
-                                colors.raised,
-                                None,
-                                self.palette,
-                            )
-                            .min_size(Vec2::new(OVERFLOW_MENU_WIDTH, COMPACT_CONTROL_HEIGHT)),
-                        )
-                        .on_hover_text("All tabs");
                     egui::Popup::menu(&menu_btn)
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| {
                             egui::ScrollArea::vertical()
                                 .max_height(320.0)
                                 .show(ui, |ui| {
                                     ui.set_min_width(180.0);
-                                    for (idx, tab) in self.tabs.iter().enumerate() {
+                                    let mut render_row = |ui: &mut Ui, idx: usize| {
+                                        let tab = &self.tabs[idx];
                                         let is_selected = Some(idx) == selected_idx;
                                         ui.horizontal(|ui| {
                                             let row_btn = if let Some(icon) = tab.icon {
@@ -701,8 +750,16 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
                                             } else {
                                                 egui::Button::selectable(is_selected, tab.label)
                                             };
-                                            if ui.add(row_btn).clicked() && !is_selected {
-                                                changed = Some(tab.value);
+                                            if ui.add(row_btn).clicked() {
+                                                if !is_selected {
+                                                    changed = Some(tab.value);
+                                                } else {
+                                                    let (tab_start, tab_w) = offsets[idx];
+                                                    scroll_x = scroll_tab_into_view(
+                                                        scroll_x, tab_start, tab_w, viewport_w,
+                                                        max_scroll,
+                                                    );
+                                                }
                                                 ui.close();
                                             }
                                             if closable
@@ -723,6 +780,22 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
                                                 closed = Some(tab.value);
                                             }
                                         });
+                                    };
+
+                                    if left_hidden.is_empty() && right_hidden.is_empty() {
+                                        for idx in 0..self.tabs.len() {
+                                            render_row(ui, idx);
+                                        }
+                                    } else {
+                                        for &idx in &left_hidden {
+                                            render_row(ui, idx);
+                                        }
+                                        if !left_hidden.is_empty() && !right_hidden.is_empty() {
+                                            ui.separator();
+                                        }
+                                        for &idx in &right_hidden {
+                                            render_row(ui, idx);
+                                        }
                                     }
                                 });
                         });
@@ -789,6 +862,47 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
             }
         })
     }
+}
+
+/// Returns `(left_hidden, right_hidden)` tab indices that are cut off or off-screen.
+///
+/// Any tab fully contained within `[scroll_x - 0.5, scroll_x + viewport_w + 0.5]` is omitted.
+/// A single tab wider than `viewport_w` is placed in `left_hidden` (if clipped on the left) or
+/// `right_hidden` without duplicating it across both lists.
+fn overflow_tab_indices(
+    offsets: &[(f32, f32)],
+    scroll_x: f32,
+    viewport_w: f32,
+) -> (Vec<usize>, Vec<usize>) {
+    const VISIBILITY_EPS: f32 = 0.5;
+    let mut left_hidden = Vec::new();
+    let mut right_hidden = Vec::new();
+    for (idx, &(offset_x, tab_w)) in offsets.iter().enumerate() {
+        if offset_x < scroll_x - VISIBILITY_EPS {
+            left_hidden.push(idx);
+        } else if offset_x + tab_w > scroll_x + viewport_w + VISIBILITY_EPS {
+            right_hidden.push(idx);
+        }
+    }
+    (left_hidden, right_hidden)
+}
+
+fn scroll_tab_into_view(
+    scroll_x: f32,
+    tab_start: f32,
+    tab_w: f32,
+    viewport_w: f32,
+    max_scroll: f32,
+) -> f32 {
+    let tab_end = tab_start + tab_w;
+    let next = if tab_start < scroll_x {
+        tab_start
+    } else if tab_end > scroll_x + viewport_w {
+        (tab_end - viewport_w).max(0.0)
+    } else {
+        scroll_x
+    };
+    next.clamp(0.0, max_scroll)
 }
 
 #[cfg(test)]
@@ -1191,6 +1305,276 @@ mod tests {
         assert!(
             !painted_narrow.iter().any(|t| t == "Creative FX"),
             "expected overflow below compact width {narrow_width}: {painted_narrow:?}"
+        );
+    }
+
+    #[test]
+    fn overflow_controls_align_and_never_overlap() {
+        let ctx = egui::Context::default();
+        crate::ui_ext::configure_workbench_style(&ctx);
+        let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
+        let tabs: Vec<_> = [
+            "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, label)| Tab::new(i, label).icon(Icon::Image))
+        .collect();
+
+        let mut strip_rect = Rect::NOTHING;
+        let _ = crate::test_support::run_frame(
+            &ctx,
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 200.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        ui.set_width(360.0);
+                        let before_top = ui.cursor().top();
+                        let min_x = ui.available_rect_before_wrap().left();
+                        let width = ui.available_width();
+                        TabBar::new("overflow_align", 0, &tabs, &palette)
+                            .fill_width()
+                            .show(ui);
+                        strip_rect = Rect::from_min_size(
+                            Pos2::new(min_x, before_top),
+                            Vec2::new(width, CONTROL_HEIGHT),
+                        );
+                    });
+                });
+            },
+        );
+
+        let bar_id = Id::unique("overflow_align");
+        let left_resp = ctx
+            .read_response(bar_id.with("overflow_left"))
+            .expect("left chevron rendered");
+        let right_resp = ctx
+            .read_response(bar_id.with("overflow_right"))
+            .expect("right chevron rendered");
+        let menu_resp = ctx
+            .read_response(bar_id.with("overflow_menu"))
+            .expect("overflow menu rendered");
+
+        for (name, rect) in [
+            ("left", left_resp.rect),
+            ("right", right_resp.rect),
+            ("menu", menu_resp.rect),
+        ] {
+            assert_eq!(rect.size(), Vec2::splat(OVERFLOW_BTN_SIZE), "{name}");
+            assert!(
+                rect.left() >= strip_rect.left() - 0.1
+                    && rect.right() <= strip_rect.right() + 0.1
+                    && rect.top() >= strip_rect.top() - 0.1
+                    && rect.bottom() <= strip_rect.bottom() + 0.1,
+                "{name} rect {rect:?} escapes strip {strip_rect:?}"
+            );
+        }
+        assert!((left_resp.rect.top() - right_resp.rect.top()).abs() < 0.01);
+        assert!((right_resp.rect.top() - menu_resp.rect.top()).abs() < 0.01);
+        assert!(left_resp.rect.right() < right_resp.rect.left());
+        assert!(
+            right_resp.rect.right() + OVERFLOW_GAP <= menu_resp.rect.left() + 0.01,
+            "right {:?} and menu {:?} overlap or lack gap",
+            right_resp.rect,
+            menu_resp.rect
+        );
+    }
+
+    #[test]
+    fn overflow_tab_indices_tracks_clipped_and_hidden_tabs_without_duplicating_wide_tabs() {
+        let offsets = [(0.0, 100.0), (100.0, 100.0), (200.0, 100.0), (300.0, 100.0)];
+
+        // Scrolled to start: tab 0 & 1 visible; tab 2 clipped on right edge, tab 3 completely off.
+        assert_eq!(
+            overflow_tab_indices(&offsets, 0.0, 240.0),
+            (vec![], vec![2, 3])
+        );
+        // Exact viewport fit for first two tabs.
+        assert_eq!(
+            overflow_tab_indices(&offsets, 0.0, 200.0),
+            (vec![], vec![2, 3])
+        );
+        // Scrolled to end: tab 0 off-screen, tab 1 clipped on left; tab 2 & 3 visible.
+        assert_eq!(
+            overflow_tab_indices(&offsets, 160.0, 240.0),
+            (vec![0, 1], vec![])
+        );
+        // Middle scroll: tab 0 hidden left, tab 3 hidden right; middle tabs visible.
+        assert_eq!(
+            overflow_tab_indices(&offsets, 100.0, 200.0),
+            (vec![0], vec![3])
+        );
+        // Single tab wider than viewport appears only once even when exceeding both edges.
+        assert_eq!(
+            overflow_tab_indices(&[(0.0, 320.0), (320.0, 80.0)], 20.0, 200.0),
+            (vec![0], vec![1])
+        );
+        assert_eq!(
+            overflow_tab_indices(&[(0.0, 320.0), (320.0, 80.0)], 0.0, 200.0),
+            (vec![], vec![0, 1])
+        );
+    }
+
+    #[test]
+    fn overflow_menu_lists_remaining_tabs_and_selects_them() {
+        let ctx = egui::Context::default();
+        crate::ui_ext::configure_workbench_style(&ctx);
+        let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
+        let labels = [
+            "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota",
+        ];
+        let tabs: Vec<_> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| Tab::new(i, label).icon(Icon::Image))
+            .collect();
+
+        let mut selected = 0usize;
+        let run = |events: Vec<Event>, selected: &mut usize| -> egui::FullOutput {
+            crate::test_support::run_frame(
+                &ctx,
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 400.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            ui.set_width(340.0);
+                            if let Some(next) =
+                                TabBar::new("overflow_menu_list", *selected, &tabs, &palette)
+                                    .fill_width()
+                                    .show(ui)
+                            {
+                                *selected = next;
+                            }
+                        });
+                    });
+                },
+            )
+        };
+
+        // Frame 1: locate the overflow_menu button.
+        let _ = run(Vec::new(), &mut selected);
+        let bar_id = Id::unique("overflow_menu_list");
+        let menu_pos = ctx
+            .read_response(bar_id.with("overflow_menu"))
+            .expect("overflow menu button rendered")
+            .rect
+            .center();
+
+        // Click the overflow menu button, then draw the popup frame.
+        let _ = run(
+            vec![
+                Event::PointerMoved(menu_pos),
+                Event::PointerButton {
+                    pos: menu_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+                Event::PointerButton {
+                    pos: menu_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            &mut selected,
+        );
+        let popup_output = run(Vec::new(), &mut selected);
+
+        let popup_items: Vec<(String, Rect)> = popup_output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::epaint::Shape::Text(text) => Some((
+                    text.galley.text().to_owned(),
+                    Rect::from_min_size(text.pos, text.galley.size()),
+                )),
+                _ => None,
+            })
+            .collect();
+
+        // Popup must contain trailing off-screen tabs and must not duplicate fully visible Alpha.
+        let alpha_count = popup_items.iter().filter(|(t, _)| t == "Alpha").count();
+        assert_eq!(
+            alpha_count, 1,
+            "fully visible Alpha should only appear once (in the bar, not in the overflow menu): {popup_items:?}"
+        );
+        let iota_rect = popup_items
+            .iter()
+            .rev()
+            .find(|(t, _)| t == "Iota")
+            .map(|(_, r)| *r)
+            .expect("off-screen trailing tab Iota must appear in overflow menu");
+
+        // Click "Iota" inside the popup and confirm selection changes to tab 8.
+        let iota_center = iota_rect.center();
+        let _ = run(
+            vec![
+                Event::PointerMoved(iota_center),
+                Event::PointerButton {
+                    pos: iota_center,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+                Event::PointerButton {
+                    pos: iota_center,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            &mut selected,
+        );
+        assert_eq!(
+            selected, 8,
+            "clicking Iota in overflow menu should select it"
+        );
+
+        // Re-open overflow menu while scrolled to the end (Iota visible, Alpha hidden).
+        let _ = run(Vec::new(), &mut selected);
+        let _ = run(
+            vec![
+                Event::PointerMoved(menu_pos),
+                Event::PointerButton {
+                    pos: menu_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+                Event::PointerButton {
+                    pos: menu_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            &mut selected,
+        );
+        let end_popup_output = run(Vec::new(), &mut selected);
+        let end_texts: Vec<String> = end_popup_output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            end_texts.iter().any(|t| t == "Alpha"),
+            "now-hidden leading tab Alpha must appear in overflow menu: {end_texts:?}"
+        );
+        let iota_count = end_texts.iter().filter(|t| t.as_str() == "Iota").count();
+        assert_eq!(
+            iota_count, 1,
+            "fully visible active tab Iota should only appear in the bar, not in overflow menu: {end_texts:?}"
         );
     }
 }

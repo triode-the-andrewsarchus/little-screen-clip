@@ -2,8 +2,8 @@
 //! Dense feature buffers are shared, so snapshot capture never clones image embeddings.
 use super::{
     canvas::{CanvasGrid, normalized_feature},
-    embedding::{FeatureVector, project_features_to_2d},
-    grid::{GridPlacement, grid_dimensions, snap_to_grid},
+    embedding::{FeatureVector, project_feature_vectors_to_2d},
+    grid::{GridPlacement, grid_dimensions, snap_to_grid_cancellable},
 };
 use crate::file_manager::filesystem::Entry;
 use std::collections::HashMap;
@@ -64,23 +64,23 @@ impl LayoutSnapshot {
             return;
         }
         let n = self.entries.len();
-        // Compute base placements if needed
+        // Compute base placements if needed without copying dense 1536-d buffers.
         if self.base_placements.len() != n {
-            let features: Vec<Vec<f32>> = self
+            let features: Vec<FeatureVector> = self
                 .entries
                 .iter()
                 .enumerate()
                 .map(|(i, e)| {
                     self.hashes
                         .get(&e.path)
-                        .map(|(f, _)| f.to_vec())
-                        .unwrap_or_else(|| FeatureVector::DHash(i as u64).to_vec())
+                        .map(|(f, _)| f.clone())
+                        .unwrap_or(FeatureVector::DHash(i as u64))
                 })
                 .collect();
 
-            let coords_2d = project_features_to_2d(&features, cancelled);
+            let coords_2d = project_feature_vectors_to_2d(&features, cancelled);
             if !cancelled.load(Ordering::Relaxed) {
-                self.base_placements = snap_to_grid(&coords_2d);
+                self.base_placements = snap_to_grid_cancellable(&coords_2d, cancelled);
             }
         }
     }

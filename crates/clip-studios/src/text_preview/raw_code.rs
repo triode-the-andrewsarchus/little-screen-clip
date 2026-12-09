@@ -165,6 +165,25 @@ impl TextPreviewState {
                                 let origin = ui.max_rect().min;
                                 let mut row =
                                     self.code_rows.row_at(viewport.top() + rounding_tolerance);
+                                let first_source_line = if row < total_rows {
+                                    self.line_first_fragment
+                                        .partition_point(|first_fragment| *first_fragment <= row)
+                                        .saturating_sub(1)
+                                } else {
+                                    0
+                                };
+                                let mut syn_highlighter = (row < total_rows).then(|| {
+                                    self.syntax_cache.highlighter_at_line(
+                                        &self.content,
+                                        &self.code_fragments,
+                                        &self.line_first_fragment,
+                                        syntax,
+                                        first_source_line,
+                                    )
+                                });
+                                let mut highlighted_line: Option<usize> = None;
+                                let mut cached_spans: Vec<(usize, usize, Color32)> = Vec::new();
+                                let fallback_color = hex_to_c32(&palette.colors.text_primary);
                                 let pointer = ui.ctx().pointer_interact_pos();
                                 let pressed = ui.input(|input| input.pointer.primary_pressed());
                                 let down = ui.input(|input| input.pointer.primary_down());
@@ -176,6 +195,90 @@ impl TextPreviewState {
                                         .line_first_fragment
                                         .partition_point(|first_fragment| *first_fragment <= row)
                                         .saturating_sub(1);
+                                    if highlighted_line != Some(source_line)
+                                        && let Some(highlighter) = syn_highlighter.as_mut()
+                                    {
+                                        if let Some(prev) = highlighted_line {
+                                            for skipped in (prev + 1)..source_line {
+                                                let (ls, te, nls) =
+                                                    SyntaxStateCache::line_raw_bounds(
+                                                        &self.content,
+                                                        &self.code_fragments,
+                                                        &self.line_first_fragment,
+                                                        skipped,
+                                                    );
+                                                if te - ls > MAX_SYNTAX_LINE_BYTES {
+                                                    let _ = highlighter
+                                                        .highlight_line("\n", &SYNTAX_SET);
+                                                } else {
+                                                    let input =
+                                                        SyntaxStateCache::normalized_line_input(
+                                                            &self.content,
+                                                            ls,
+                                                            nls,
+                                                            &mut self.syntax_cache.scratch,
+                                                        );
+                                                    let _ = highlighter
+                                                        .highlight_line(input, &SYNTAX_SET);
+                                                }
+                                            }
+                                        }
+                                        let (line_start, trimmed_end, next_line_start) =
+                                            SyntaxStateCache::line_raw_bounds(
+                                                &self.content,
+                                                &self.code_fragments,
+                                                &self.line_first_fragment,
+                                                source_line,
+                                            );
+                                        cached_spans.clear();
+                                        if trimmed_end - line_start > MAX_SYNTAX_LINE_BYTES {
+                                            let _ = highlighter.highlight_line("\n", &SYNTAX_SET);
+                                            cached_spans.push((
+                                                line_start,
+                                                trimmed_end,
+                                                fallback_color,
+                                            ));
+                                        } else {
+                                            let input = SyntaxStateCache::normalized_line_input(
+                                                &self.content,
+                                                line_start,
+                                                next_line_start,
+                                                &mut self.syntax_cache.scratch,
+                                            );
+                                            let mut cursor = line_start;
+                                            for (style, token) in highlighter
+                                                .highlight_line(input, &SYNTAX_SET)
+                                                .unwrap_or_default()
+                                            {
+                                                let remaining = trimmed_end.saturating_sub(cursor);
+                                                if remaining == 0 {
+                                                    break;
+                                                }
+                                                let take = token.len().min(remaining);
+                                                if take > 0 {
+                                                    let fg = map_syntect_color_to_theme(
+                                                        style.foreground,
+                                                        palette,
+                                                    );
+                                                    cached_spans.push((cursor, cursor + take, fg));
+                                                    cursor += take;
+                                                }
+                                            }
+                                            if cursor < trimmed_end {
+                                                cached_spans.push((
+                                                    cursor,
+                                                    trimmed_end,
+                                                    fallback_color,
+                                                ));
+                                            }
+                                        }
+                                        if self.syntax_cache.scratch.capacity()
+                                            > MAX_SYNTAX_LINE_BYTES
+                                        {
+                                            self.syntax_cache.scratch = String::new();
+                                        }
+                                        highlighted_line = Some(source_line);
+                                    }
                                     let highlight_result = self.matches.as_mut().map(|spool| {
                                         line_highlight_ranges_from_spool(
                                             spool,
@@ -192,9 +295,11 @@ impl TextPreviewState {
                                         ),
                                         None => (Vec::new(), None),
                                     };
-                                    let mut job = build_highlighted_layout_job(
-                                        &self.content[fragment.start_byte..fragment.end_byte],
-                                        syntax,
+                                    let mut job = build_fragment_layout_job(
+                                        &self.content,
+                                        fragment.start_byte,
+                                        fragment.end_byte,
+                                        &cached_spans,
                                         palette,
                                         &matches,
                                     );
@@ -457,6 +562,61 @@ pub(super) fn append_highlighted_token(
     }
 }
 
+pub(super) fn build_fragment_layout_job(
+    content: &str,
+    fragment_start: usize,
+    fragment_end: usize,
+    line_spans: &[(usize, usize, Color32)],
+    palette: &AppPalette,
+    match_ranges: &[(usize, usize, bool)],
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let fallback_color = hex_to_c32(&palette.colors.text_primary);
+    let mut covered = fragment_start;
+    for &(span_start, span_end, fg) in line_spans {
+        if span_end <= covered {
+            continue;
+        }
+        if span_start >= fragment_end {
+            break;
+        }
+        let s = span_start.max(covered);
+        let e = span_end.min(fragment_end);
+        if s > covered {
+            append_highlighted_token(
+                &mut job,
+                &content[covered..s],
+                covered - fragment_start,
+                fallback_color,
+                palette,
+                match_ranges,
+            );
+        }
+        if e > s {
+            append_highlighted_token(
+                &mut job,
+                &content[s..e],
+                s - fragment_start,
+                fg,
+                palette,
+                match_ranges,
+            );
+            covered = e;
+        }
+    }
+    if covered < fragment_end {
+        append_highlighted_token(
+            &mut job,
+            &content[covered..fragment_end],
+            covered - fragment_start,
+            fallback_color,
+            palette,
+            match_ranges,
+        );
+    }
+    job
+}
+
 /// Builds syntax highlighting with exact, precomputed search ranges.
 pub fn build_highlighted_layout_job(
     text: &str,
@@ -467,22 +627,68 @@ pub fn build_highlighted_layout_job(
     let mut job = egui::text::LayoutJob::default();
     let syn_theme = &THEME_SET.themes["base16-eighties.dark"];
     let mut highlighter = HighlightLines::new(syntax, syn_theme);
-    let mut byte_offset = 0;
-    for line in text.split_inclusive('\n') {
+    let fallback_color = hex_to_c32(&palette.colors.text_primary);
+    let mut scratch = String::new();
+    let bytes = text.as_bytes();
+    let mut line_start = 0usize;
+    let mut index = 0usize;
+    while index <= bytes.len() {
+        let is_end = index == bytes.len();
+        let is_eol = !is_end
+            && (bytes[index] == b'\n'
+                || (bytes[index] == b'\r' && bytes.get(index + 1) != Some(&b'\n')));
+        if !is_end && !is_eol {
+            index += 1;
+            continue;
+        }
+        let next_start = if is_end { bytes.len() } else { index + 1 };
+        if is_end && line_start == next_start {
+            break;
+        }
+        let raw_line = &text[line_start..next_start];
+        let body_len = raw_line.trim_end_matches(['\r', '\n']).len();
+        let input = if raw_line.ends_with('\n') && !raw_line.ends_with("\r\n") {
+            raw_line
+        } else {
+            scratch.clear();
+            scratch.push_str(&raw_line[..body_len]);
+            scratch.push('\n');
+            scratch.as_str()
+        };
+        let mut covered = 0usize;
         for (style, token) in highlighter
-            .highlight_line(line, &SYNTAX_SET)
+            .highlight_line(input, &SYNTAX_SET)
             .unwrap_or_default()
         {
+            let remaining = body_len.saturating_sub(covered);
+            if remaining == 0 {
+                break;
+            }
+            let take = token.len().min(remaining);
+            if take > 0 {
+                append_highlighted_token(
+                    &mut job,
+                    &raw_line[covered..covered + take],
+                    line_start + covered,
+                    map_syntect_color_to_theme(style.foreground, palette),
+                    palette,
+                    match_ranges,
+                );
+                covered += take;
+            }
+        }
+        if covered < raw_line.len() {
             append_highlighted_token(
                 &mut job,
-                token,
-                byte_offset,
-                map_syntect_color_to_theme(style.foreground, palette),
+                &raw_line[covered..],
+                line_start + covered,
+                fallback_color,
                 palette,
                 match_ranges,
             );
-            byte_offset += token.len();
         }
+        line_start = next_start;
+        index = next_start + usize::from(is_end);
     }
     job
 }

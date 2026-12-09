@@ -580,7 +580,8 @@ pub fn generate_unified_inline_diff(lhs: &DiffTarget, rhs: &DiffTarget) -> DiffR
         .or_else(|| THEME_SET.themes.values().next())
         .expect("default theme");
 
-    let mut highlighter = HighlightLines::new(syntax, theme);
+    let old_hl = prehighlight_lines(&old_lines, syntax, theme);
+    let new_hl = prehighlight_lines(&new_lines, syntax, theme);
 
     let max_line = old_lines.len().max(new_lines.len());
     let num_w = max_line.to_string().len().max(3);
@@ -612,8 +613,11 @@ pub fn generate_unified_inline_diff(lhs: &DiffTarget, rhs: &DiffTarget) -> DiffR
                     for offset in 0..*len {
                         let o_num = old_index + offset + 1;
                         let n_num = new_index + offset + 1;
-                        let line = old_lines.get(old_index + offset).copied().unwrap_or("");
-                        let hl_line = highlight_line_ansi(line, &mut highlighter, None);
+                        let ranges = old_hl
+                            .get(old_index + offset)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let hl_line = format_ranges_ansi(ranges, None);
                         out.push_str(&format!(
                             "\x1b[2;90m{:>w$} {:>w$} │\x1b[0m   {}\n",
                             o_num,
@@ -628,8 +632,11 @@ pub fn generate_unified_inline_diff(lhs: &DiffTarget, rhs: &DiffTarget) -> DiffR
                 } => {
                     for offset in 0..*old_len {
                         let o_num = old_index + offset + 1;
-                        let line = old_lines.get(old_index + offset).copied().unwrap_or("");
-                        let hl_line = highlight_line_ansi(line, &mut highlighter, Some("\x1b[41m"));
+                        let ranges = old_hl
+                            .get(old_index + offset)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let hl_line = format_ranges_ansi(ranges, Some("\x1b[41m"));
                         out.push_str(&format!(
                             "\x1b[91m{:>w$}\x1b[0m \x1b[2;90m{:>w$} │\x1b[0m \x1b[91m- \x1b[0m{}\n",
                             o_num,
@@ -644,8 +651,11 @@ pub fn generate_unified_inline_diff(lhs: &DiffTarget, rhs: &DiffTarget) -> DiffR
                 } => {
                     for offset in 0..*new_len {
                         let n_num = new_index + offset + 1;
-                        let line = new_lines.get(new_index + offset).copied().unwrap_or("");
-                        let hl_line = highlight_line_ansi(line, &mut highlighter, Some("\x1b[42m"));
+                        let ranges = new_hl
+                            .get(new_index + offset)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let hl_line = format_ranges_ansi(ranges, Some("\x1b[42m"));
                         out.push_str(&format!(
                             "\x1b[2;90m{:>w$}\x1b[0m \x1b[92m{:>w$}\x1b[0m \x1b[2;90m│\x1b[0m \x1b[92m+ \x1b[0m{}\n",
                             "",
@@ -667,13 +677,21 @@ pub fn generate_unified_inline_diff(lhs: &DiffTarget, rhs: &DiffTarget) -> DiffR
                     for offset in 0..*old_len {
                         let o_num = old_index + offset + 1;
                         let old_line = old_lines.get(old_index + offset).copied().unwrap_or("");
+                        let old_ranges = old_hl
+                            .get(old_index + offset)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
                         let hl_old = if offset < min_len {
                             let new_line = new_lines.get(new_index + offset).copied().unwrap_or("");
+                            let new_ranges = new_hl
+                                .get(new_index + offset)
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
                             let (h_old, _) =
-                                format_word_diff_syntax(old_line, new_line, &mut highlighter);
+                                format_word_diff_syntax(old_line, new_line, old_ranges, new_ranges);
                             h_old
                         } else {
-                            highlight_line_ansi(old_line, &mut highlighter, Some("\x1b[41m"))
+                            format_ranges_ansi(old_ranges, Some("\x1b[41m"))
                         };
                         out.push_str(&format!(
                             "\x1b[91m{:>w$}\x1b[0m \x1b[2;90m{:>w$} │\x1b[0m \x1b[91m- \x1b[0m{}\n",
@@ -688,13 +706,21 @@ pub fn generate_unified_inline_diff(lhs: &DiffTarget, rhs: &DiffTarget) -> DiffR
                     for offset in 0..*new_len {
                         let n_num = new_index + offset + 1;
                         let new_line = new_lines.get(new_index + offset).copied().unwrap_or("");
+                        let new_ranges = new_hl
+                            .get(new_index + offset)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
                         let hl_new = if offset < min_len {
                             let old_line = old_lines.get(old_index + offset).copied().unwrap_or("");
+                            let old_ranges = old_hl
+                                .get(old_index + offset)
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
                             let (_, h_new) =
-                                format_word_diff_syntax(old_line, new_line, &mut highlighter);
+                                format_word_diff_syntax(old_line, new_line, old_ranges, new_ranges);
                             h_new
                         } else {
-                            highlight_line_ansi(new_line, &mut highlighter, Some("\x1b[42m"))
+                            format_ranges_ansi(new_ranges, Some("\x1b[42m"))
                         };
                         out.push_str(&format!(
                             "\x1b[2;90m{:>w$}\x1b[0m \x1b[92m{:>w$}\x1b[0m \x1b[2;90m│\x1b[0m \x1b[92m+ \x1b[0m{}\n",
@@ -733,15 +759,6 @@ fn format_hunk_header(group: &[similar::DiffOp]) -> Option<String> {
     ))
 }
 
-/// Appends syntax highlighted tokens as 24-bit TrueColor ANSI escape sequences.
-fn append_highlighted_tokens(out: &mut String, ranges: &[(syntect::highlighting::Style, &str)]) {
-    for (style, token_str) in ranges {
-        let (r, g, b) = (style.foreground.r, style.foreground.g, style.foreground.b);
-        out.push_str(&format!("\x1b[38;2;{};{};{}m{}", r, g, b, token_str));
-    }
-}
-
-/// Identifies character index spans corresponding to intra-line deletions and insertions.
 type WordSpans = Vec<(usize, usize)>;
 
 fn compute_word_diff_spans(word_diff: &similar::TextDiff<'_, '_, str>) -> (WordSpans, WordSpans) {
@@ -770,60 +787,114 @@ fn compute_word_diff_spans(word_diff: &similar::TextDiff<'_, '_, str>) -> (WordS
     (old_spans, new_spans)
 }
 
-/// Highlights a line using Syntect syntax highlighting with an optional background ANSI color.
-fn highlight_line_ansi(
-    line: &str,
-    highlighter: &mut HighlightLines,
+/// Pre-highlights every line from line 0 in order so multiline scopes
+/// persist cleanly across skipped hunk context and never leak across sides.
+fn prehighlight_lines(
+    lines: &[&str],
+    syntax: &syntect::parsing::SyntaxReference,
+    theme: &syntect::highlighting::Theme,
+) -> Vec<Vec<(syntect::highlighting::Style, String)>> {
+    let mut highlighter = HighlightLines::new(syntax, theme);
+    lines
+        .iter()
+        .map(|line| {
+            highlighter
+                .highlight_line(line, &SYNTAX_SET)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(style, token)| (style, token.to_owned()))
+                .collect()
+        })
+        .collect()
+}
+
+/// Appends syntax highlighted tokens as 24-bit TrueColor ANSI escape sequences.
+fn append_highlighted_tokens(out: &mut String, ranges: &[(syntect::highlighting::Style, String)]) {
+    for (style, token_str) in ranges {
+        let (r, g, b) = (style.foreground.r, style.foreground.g, style.foreground.b);
+        out.push_str(&format!("\x1b[38;2;{};{};{}m{}", r, g, b, token_str));
+    }
+}
+
+/// Formats pre-highlighted syntax tokens with an optional background ANSI color.
+fn format_ranges_ansi(
+    ranges: &[(syntect::highlighting::Style, String)],
     line_bg_ansi: Option<&str>,
 ) -> String {
-    let ranges = highlighter
-        .highlight_line(line, &SYNTAX_SET)
-        .unwrap_or_default();
     let mut out = String::new();
-
     if let Some(bg) = line_bg_ansi {
         out.push_str(bg);
     }
-
-    append_highlighted_tokens(&mut out, &ranges);
-
+    append_highlighted_tokens(&mut out, ranges);
     out.push_str("\x1b[0m");
     out
 }
 
-/// Highlights a line truncated or padded to a fixed target width for side-by-side alignment.
-fn highlight_line_ansi_fixed(
-    line: &str,
-    highlighter: &mut HighlightLines,
+/// Formats pre-highlighted tokens truncated or padded to a fixed target width for side-by-side alignment.
+fn format_ranges_ansi_fixed(
+    ranges: &[(syntect::highlighting::Style, String)],
+    changed_spans: &[(usize, usize)],
+    badge_bg: Option<&str>,
     line_bg_ansi: Option<&str>,
     target_w: usize,
 ) -> String {
-    let clean = line.replace('\t', "    ");
-    let (truncated, char_count) = if clean.chars().count() > target_w {
-        let s: String = clean
-            .chars()
-            .take(target_w.saturating_sub(1))
-            .chain(['…'])
-            .collect();
-        let c = s.chars().count();
-        (s, c)
+    let mut cells: Vec<(char, syntect::highlighting::Color, bool)> = Vec::new();
+    let mut clean_byte_offset = 0usize;
+    let in_changed = |byte_offset: usize| {
+        changed_spans
+            .iter()
+            .any(|&(s, e)| byte_offset >= s && byte_offset < e)
+    };
+    for (style, token) in ranges {
+        for ch in token.chars() {
+            if ch == '\t' {
+                for _ in 0..4 {
+                    cells.push((' ', style.foreground, in_changed(clean_byte_offset)));
+                    clean_byte_offset += 1;
+                }
+            } else {
+                cells.push((ch, style.foreground, in_changed(clean_byte_offset)));
+                clean_byte_offset += ch.len_utf8();
+            }
+        }
+    }
+
+    let char_count = cells.len();
+    let truncated = char_count > target_w;
+    let display_len = if truncated {
+        target_w.saturating_sub(1)
     } else {
-        let c = clean.chars().count();
-        (clean, c)
+        char_count
     };
 
-    let ranges = highlighter
-        .highlight_line(&truncated, &SYNTAX_SET)
-        .unwrap_or_default();
     let mut out = String::new();
-
-    if let Some(bg) = line_bg_ansi {
+    let bg = line_bg_ansi.unwrap_or("");
+    if !bg.is_empty() {
         out.push_str(bg);
     }
 
-    append_highlighted_tokens(&mut out, &ranges);
-
-    if char_count < target_w {
+    let mut last_fg: Option<syntect::highlighting::Color> = None;
+    for &(ch, fg, badged) in cells.iter().take(display_len) {
+        if badged && let Some(badge) = badge_bg {
+            out.push_str(badge);
+            out.push(ch);
+            out.push_str("\x1b[0m");
+            if !bg.is_empty() {
+                out.push_str(bg);
+            }
+            last_fg = None;
+        } else {
+            if last_fg != Some(fg) {
+                out.push_str(&format!("\x1b[38;2;{};{};{}m", fg.r, fg.g, fg.b));
+                last_fg = Some(fg);
+            }
+            out.push(ch);
+        }
+    }
+    if truncated && target_w > 0 {
+        let fg = cells[display_len].1;
+        out.push_str(&format!("\x1b[38;2;{};{};{}m…", fg.r, fg.g, fg.b));
+    } else if char_count < target_w {
         out.push_str(&" ".repeat(target_w - char_count));
     }
 
@@ -835,7 +906,7 @@ fn highlight_line_ansi_fixed(
 fn render_syntax_with_badges(
     text: &str,
     changed_spans: &[(usize, usize)],
-    ranges: &[(syntect::highlighting::Style, &str)],
+    ranges: &[(syntect::highlighting::Style, String)],
     badge_bg: &str,
     line_bg: &str,
 ) -> String {
@@ -887,38 +958,33 @@ fn render_syntax_with_badges(
 fn format_word_diff_syntax(
     old_line: &str,
     new_line: &str,
-    highlighter: &mut HighlightLines,
+    old_ranges: &[(syntect::highlighting::Style, String)],
+    new_ranges: &[(syntect::highlighting::Style, String)],
 ) -> (String, String) {
     let word_diff = similar::TextDiff::from_words(old_line, new_line);
 
     if word_diff.ratio() < 0.25 {
         return (
-            highlight_line_ansi(old_line, highlighter, Some("\x1b[41m")),
-            highlight_line_ansi(new_line, highlighter, Some("\x1b[42m")),
+            format_ranges_ansi(old_ranges, Some("\x1b[41m")),
+            format_ranges_ansi(new_ranges, Some("\x1b[42m")),
         );
     }
 
     let (old_spans, new_spans) = compute_word_diff_spans(&word_diff);
 
-    let old_ranges = highlighter
-        .highlight_line(old_line, &SYNTAX_SET)
-        .unwrap_or_default();
     let mut hl_old = render_syntax_with_badges(
         old_line,
         &old_spans,
-        &old_ranges,
+        old_ranges,
         "\x1b[1;97;101m",
         "\x1b[41m",
     );
     hl_old.push_str("\x1b[0m");
 
-    let new_ranges = highlighter
-        .highlight_line(new_line, &SYNTAX_SET)
-        .unwrap_or_default();
     let mut hl_new = render_syntax_with_badges(
         new_line,
         &new_spans,
-        &new_ranges,
+        new_ranges,
         "\x1b[1;97;102m",
         "\x1b[42m",
     );
@@ -931,81 +997,38 @@ fn format_word_diff_syntax(
 fn format_word_diff_split(
     old_line: &str,
     new_line: &str,
-    highlighter_lhs: &mut HighlightLines,
-    highlighter_rhs: &mut HighlightLines,
+    old_ranges: &[(syntect::highlighting::Style, String)],
+    new_ranges: &[(syntect::highlighting::Style, String)],
     target_w: usize,
 ) -> (String, String) {
     let old_clean = old_line.replace('\t', "    ");
     let new_clean = new_line.replace('\t', "    ");
 
-    let (old_trunc, old_char_count) = if old_clean.chars().count() > target_w {
-        let s: String = old_clean
-            .chars()
-            .take(target_w.saturating_sub(1))
-            .chain(['…'])
-            .collect();
-        let c = s.chars().count();
-        (s, c)
-    } else {
-        let c = old_clean.chars().count();
-        (old_clean, c)
-    };
-
-    let (new_trunc, new_char_count) = if new_clean.chars().count() > target_w {
-        let s: String = new_clean
-            .chars()
-            .take(target_w.saturating_sub(1))
-            .chain(['…'])
-            .collect();
-        let c = s.chars().count();
-        (s, c)
-    } else {
-        let c = new_clean.chars().count();
-        (new_clean, c)
-    };
-
-    let word_diff = similar::TextDiff::from_words(&old_trunc, &new_trunc);
-
+    let word_diff = similar::TextDiff::from_words(&old_clean, &new_clean);
     if word_diff.ratio() < 0.25 {
         return (
-            highlight_line_ansi_fixed(&old_trunc, highlighter_lhs, Some("\x1b[41m"), target_w),
-            highlight_line_ansi_fixed(&new_trunc, highlighter_rhs, Some("\x1b[42m"), target_w),
+            format_ranges_ansi_fixed(old_ranges, &[], None, Some("\x1b[41m"), target_w),
+            format_ranges_ansi_fixed(new_ranges, &[], None, Some("\x1b[42m"), target_w),
         );
     }
 
     let (old_spans, new_spans) = compute_word_diff_spans(&word_diff);
-
-    let old_ranges = highlighter_lhs
-        .highlight_line(&old_trunc, &SYNTAX_SET)
-        .unwrap_or_default();
-    let mut hl_old = render_syntax_with_badges(
-        &old_trunc,
-        &old_spans,
-        &old_ranges,
-        "\x1b[1;97;101m",
-        "\x1b[41m",
-    );
-    if old_char_count < target_w {
-        hl_old.push_str(&" ".repeat(target_w - old_char_count));
-    }
-    hl_old.push_str("\x1b[0m");
-
-    let new_ranges = highlighter_rhs
-        .highlight_line(&new_trunc, &SYNTAX_SET)
-        .unwrap_or_default();
-    let mut hl_new = render_syntax_with_badges(
-        &new_trunc,
-        &new_spans,
-        &new_ranges,
-        "\x1b[1;97;102m",
-        "\x1b[42m",
-    );
-    if new_char_count < target_w {
-        hl_new.push_str(&" ".repeat(target_w - new_char_count));
-    }
-    hl_new.push_str("\x1b[0m");
-
-    (hl_old, hl_new)
+    (
+        format_ranges_ansi_fixed(
+            old_ranges,
+            &old_spans,
+            Some("\x1b[1;97;101m"),
+            Some("\x1b[41m"),
+            target_w,
+        ),
+        format_ranges_ansi_fixed(
+            new_ranges,
+            &new_spans,
+            Some("\x1b[1;97;102m"),
+            Some("\x1b[42m"),
+            target_w,
+        ),
+    )
 }
 
 /// Generates a split side-by-side diff with syntax highlighting, column alignment, and word diff badges.
@@ -1049,8 +1072,8 @@ pub fn generate_split_diff(lhs: &DiffTarget, rhs: &DiffTarget, width: usize) -> 
         .or_else(|| THEME_SET.themes.values().next())
         .expect("default theme");
 
-    let mut highlighter_lhs = HighlightLines::new(syntax_lhs, theme);
-    let mut highlighter_rhs = HighlightLines::new(syntax_rhs, theme);
+    let lhs_hl = prehighlight_lines(&old_lines, syntax_lhs, theme);
+    let rhs_hl = prehighlight_lines(&new_lines, syntax_rhs, theme);
 
     // Calculate column widths
     // Each row has format: <LHS: col_w> │ <RHS: col_w>
@@ -1117,12 +1140,16 @@ pub fn generate_split_diff(lhs: &DiffTarget, rhs: &DiffTarget, width: usize) -> 
                     for offset in 0..*len {
                         let o_num = old_index + offset + 1;
                         let n_num = new_index + offset + 1;
-                        let old_line = old_lines.get(old_index + offset).copied().unwrap_or("");
-                        let new_line = new_lines.get(new_index + offset).copied().unwrap_or("");
-                        let hl_lhs =
-                            highlight_line_ansi_fixed(old_line, &mut highlighter_lhs, None, code_w);
-                        let hl_rhs =
-                            highlight_line_ansi_fixed(new_line, &mut highlighter_rhs, None, code_w);
+                        let lhs_ranges = lhs_hl
+                            .get(old_index + offset)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let rhs_ranges = rhs_hl
+                            .get(new_index + offset)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let hl_lhs = format_ranges_ansi_fixed(lhs_ranges, &[], None, None, code_w);
+                        let hl_rhs = format_ranges_ansi_fixed(rhs_ranges, &[], None, None, code_w);
 
                         out.push_str(&format!(
                             "\x1b[2;90m{:>w$}\x1b[0m   {} │ \x1b[2;90m{:>w$}\x1b[0m   {}\n",
@@ -1139,10 +1166,14 @@ pub fn generate_split_diff(lhs: &DiffTarget, rhs: &DiffTarget, width: usize) -> 
                 } => {
                     for offset in 0..*old_len {
                         let o_num = old_index + offset + 1;
-                        let old_line = old_lines.get(old_index + offset).copied().unwrap_or("");
-                        let hl = highlight_line_ansi_fixed(
-                            old_line,
-                            &mut highlighter_lhs,
+                        let lhs_ranges = lhs_hl
+                            .get(old_index + offset)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let hl = format_ranges_ansi_fixed(
+                            lhs_ranges,
+                            &[],
+                            None,
                             Some("\x1b[41m"),
                             code_w,
                         );
@@ -1163,10 +1194,14 @@ pub fn generate_split_diff(lhs: &DiffTarget, rhs: &DiffTarget, width: usize) -> 
                 } => {
                     for offset in 0..*new_len {
                         let n_num = new_index + offset + 1;
-                        let new_line = new_lines.get(new_index + offset).copied().unwrap_or("");
-                        let hl = highlight_line_ansi_fixed(
-                            new_line,
-                            &mut highlighter_rhs,
+                        let rhs_ranges = rhs_hl
+                            .get(new_index + offset)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let hl = format_ranges_ansi_fixed(
+                            rhs_ranges,
+                            &[],
+                            None,
                             Some("\x1b[42m"),
                             code_w,
                         );
@@ -1196,28 +1231,40 @@ pub fn generate_split_diff(lhs: &DiffTarget, rhs: &DiffTarget, width: usize) -> 
                         let (code_lhs, code_rhs) = if has_old && has_new {
                             let old_line = old_lines.get(old_index + offset).copied().unwrap_or("");
                             let new_line = new_lines.get(new_index + offset).copied().unwrap_or("");
+                            let old_ranges = lhs_hl
+                                .get(old_index + offset)
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
+                            let new_ranges = rhs_hl
+                                .get(new_index + offset)
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
                             format_word_diff_split(
-                                old_line,
-                                new_line,
-                                &mut highlighter_lhs,
-                                &mut highlighter_rhs,
-                                code_w,
+                                old_line, new_line, old_ranges, new_ranges, code_w,
                             )
                         } else if has_old {
-                            let old_line = old_lines.get(old_index + offset).copied().unwrap_or("");
-                            let hl = highlight_line_ansi_fixed(
-                                old_line,
-                                &mut highlighter_lhs,
+                            let lhs_ranges = lhs_hl
+                                .get(old_index + offset)
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
+                            let hl = format_ranges_ansi_fixed(
+                                lhs_ranges,
+                                &[],
+                                None,
                                 Some("\x1b[41m"),
                                 code_w,
                             );
                             let blank = " ".repeat(code_w);
                             (hl, blank)
                         } else {
-                            let new_line = new_lines.get(new_index + offset).copied().unwrap_or("");
-                            let hl = highlight_line_ansi_fixed(
-                                new_line,
-                                &mut highlighter_rhs,
+                            let rhs_ranges = rhs_hl
+                                .get(new_index + offset)
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
+                            let hl = format_ranges_ansi_fixed(
+                                rhs_ranges,
+                                &[],
+                                None,
                                 Some("\x1b[42m"),
                                 code_w,
                             );
@@ -1680,5 +1727,91 @@ cat "$2" "$5"
             panic!("expected image diff target");
         };
         assert_eq!(bytes, b"source bytes");
+    }
+
+    #[test]
+    fn inline_and_split_diffs_preserve_open_c_block_comments_across_hunks() {
+        let mut lhs_lines = vec![
+            "/* open block comment".to_string(),
+            " * context line 1".to_string(),
+            " * context line 2".to_string(),
+            " * context line 3".to_string(),
+            " * context line 4".to_string(),
+            " * context line 5".to_string(),
+            " * target_old unchanged_comment_tail".to_string(),
+            " * context line 7".to_string(),
+            " */".to_string(),
+            "int code_after = 1;".to_string(),
+        ];
+        let mut rhs_lines = lhs_lines.clone();
+        rhs_lines[6] = " * target_new unchanged_comment_tail".to_string();
+        let lhs_src = lhs_lines.join("\n");
+        let rhs_src = rhs_lines.join("\n");
+
+        // Compare ANSI color of inside-comment line vs normal code line via unified diff.
+        let unified = compute_diff(
+            &DiffTarget::ClipboardText {
+                label: "old.c".into(),
+                content: lhs_src.clone(),
+                ext_hint: Some("c".into()),
+            },
+            &DiffTarget::ClipboardText {
+                label: "new.c".into(),
+                content: rhs_src.clone(),
+                ext_hint: Some("c".into()),
+            },
+            DiffDisplayMode::Inline,
+            100,
+        )
+        .raw_ansi;
+
+        let theme = &THEME_SET.themes["base16-ocean.dark"];
+        let c_syntax = find_syntax("c");
+        let mut h = HighlightLines::new(c_syntax, theme);
+        let comment_style = h.highlight_line("/* x */", &SYNTAX_SET).unwrap()[0].0;
+        let expected_rgb = format!(
+            "\x1b[38;2;{};{};{}m",
+            comment_style.foreground.r, comment_style.foreground.g, comment_style.foreground.b
+        );
+        let modified_line = unified
+            .lines()
+            .find(|l| l.contains("unchanged_comment_tail") && l.contains('+'))
+            .expect("modified comment line present");
+        assert!(
+            modified_line.contains(&expected_rgb),
+            "hunk inside distant /* */ comment must retain comment ANSI color {expected_rgb:?}: {modified_line:?}"
+        );
+
+        // Side-by-side diff with a long single-line /* ... */ comment exceeding column width
+        // must still close the comment before subsequent code lines.
+        lhs_lines = vec![
+            format!("/* {} */", "very_long_comment ".repeat(8)),
+            "int after_long_comment = 42;".to_string(),
+        ];
+        rhs_lines = lhs_lines.clone();
+        rhs_lines[1] = "int after_long_comment = 99;".to_string();
+        let split = compute_diff(
+            &DiffTarget::ClipboardText {
+                label: "a.c".into(),
+                content: lhs_lines.join("\n"),
+                ext_hint: Some("c".into()),
+            },
+            &DiffTarget::ClipboardText {
+                label: "b.c".into(),
+                content: rhs_lines.join("\n"),
+                ext_hint: Some("c".into()),
+            },
+            DiffDisplayMode::SideBySide,
+            100,
+        )
+        .raw_ansi;
+        let code_line = split
+            .lines()
+            .find(|l| l.contains("after_long_comment"))
+            .expect("code line present in split diff");
+        assert!(
+            !code_line.contains(&expected_rgb),
+            "code line after truncated single-line /* ... */ must not stay colored as comment: {code_line:?}"
+        );
     }
 }

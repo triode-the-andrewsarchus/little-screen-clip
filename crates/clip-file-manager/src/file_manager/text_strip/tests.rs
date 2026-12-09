@@ -361,3 +361,35 @@ fn million_line_file_keeps_whole_document_with_bounded_retained_data() {
         image.premultiplied_rgba.len()
     );
 }
+
+#[test]
+fn shadowed_extensions_resolve_via_core_language_detection_and_highlight_c_block_comments() {
+    let header = document(
+        "header.h",
+        b"/*\n * block comment\n */\nint declare_thing(int x);\n",
+    );
+    assert_eq!(header.language, "C");
+    // All three lines of /* ... */ should share the comment color category, distinct from `int`.
+    let opener_cat = header.bins[0].excerpt[0].runs[0].1;
+    let middle_cat = header.bins[1].excerpt[0].runs[0].1;
+    let closer_cat = header.bins[2].excerpt[0].runs[0].1;
+    let keyword_cat = header.bins[3].excerpt[0].runs[0].1;
+    assert_eq!(middle_cat, opener_cat);
+    assert_eq!(closer_cat, opener_cat);
+    assert_ne!(keyword_cat, opener_cat);
+
+    let asm = document("boot.s", b".globl _start\n");
+    assert_eq!(asm.language, "Assembly");
+
+    let rescript = document("App.re", b"let make = () => 1;\n");
+    assert_eq!(rescript.language, "ReScript");
+
+    let sass = document("styles.sass", b"body { color: #123456; }\n");
+    assert_eq!(sass.language, "CSS");
+
+    let erd_xml = document("schema.erd", b"<diagram><node/></diagram>\n");
+    assert_eq!(erd_xml.language, "XML");
+
+    let multimarkdown = document("notes.mmd", b"# Notes\n\nPlain markdown paragraph.\n");
+    assert_eq!(multimarkdown.language, "Markdown");
+}

@@ -1,4 +1,5 @@
 //! Discrete 2D grid snapping via recursive median bipartition and local relaxation.
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const REFINE_PASSES: usize = 2;
 const SCALE_EPSILON: f32 = 1e-5;
@@ -28,9 +29,18 @@ pub fn grid_dimensions(n: usize) -> (usize, usize) {
 /// Assigns 2D points to discrete `(col, row)` grid cells with no overlaps and no holes.
 ///
 /// Returns a vector of [`GridPlacement`] corresponding to each input point index.
+#[cfg(test)]
 pub fn snap_to_grid(points: &[(f32, f32)]) -> Vec<GridPlacement> {
+    snap_to_grid_cancellable(points, &AtomicBool::new(false))
+}
+
+/// Assigns 2D points to discrete `(col, row)` grid cells, aborting cleanly if `cancelled` is set.
+pub fn snap_to_grid_cancellable(
+    points: &[(f32, f32)],
+    cancelled: &AtomicBool,
+) -> Vec<GridPlacement> {
     let n = points.len();
-    if n == 0 {
+    if n == 0 || cancelled.load(Ordering::Relaxed) {
         return Vec::new();
     }
     if n == 1 {
@@ -58,10 +68,22 @@ pub fn snap_to_grid(points: &[(f32, f32)]) -> Vec<GridPlacement> {
     let mut assignments = vec![(0usize, 0usize); n];
 
     // Recursive bipartition
-    partition(points, &mut item_indices, &valid_cells, &mut assignments);
+    partition(
+        points,
+        &mut item_indices,
+        &valid_cells,
+        &mut assignments,
+        cancelled,
+    );
+    if cancelled.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
 
     // Local 2-opt refinement pass to optimize metric smoothness
-    refine_grid(points, &mut assignments, cols, rows);
+    refine_grid(points, &mut assignments, cols, rows, cancelled);
+    if cancelled.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
 
     assignments
         .into_iter()
@@ -75,9 +97,10 @@ fn partition(
     items: &mut [usize],
     cells: &[(usize, usize)],
     assignments: &mut [(usize, usize)],
+    cancelled: &AtomicBool,
 ) {
     let count = items.len();
-    if count == 0 || cells.is_empty() {
+    if count == 0 || cells.is_empty() || cancelled.load(Ordering::Relaxed) {
         return;
     }
     if count == 1 {
@@ -112,8 +135,8 @@ fn partition(
             let (left_c, right_c) = cells.split_at(mid);
             items.sort_by(|&a, &b| points[a].0.total_cmp(&points[b].0));
             let (left_items, right_items) = items.split_at_mut(mid);
-            partition(points, left_items, left_c, assignments);
-            partition(points, right_items, right_c, assignments);
+            partition(points, left_items, left_c, assignments, cancelled);
+            partition(points, right_items, right_c, assignments, cancelled);
             return;
         }
 
@@ -126,8 +149,8 @@ fn partition(
                 .then_with(|| points[a].1.total_cmp(&points[b].1))
         });
         let (left_items, right_items) = items.split_at_mut(k);
-        partition(points, left_items, &left_cells, assignments);
-        partition(points, right_items, &right_cells, assignments);
+        partition(points, left_items, &left_cells, assignments, cancelled);
+        partition(points, right_items, &right_cells, assignments, cancelled);
     } else {
         // Split vertically along row
         let mid_r = min_r + span_r / 2;
@@ -145,8 +168,8 @@ fn partition(
             let (top_c, bottom_c) = cells.split_at(mid);
             items.sort_by(|&a, &b| points[a].1.total_cmp(&points[b].1));
             let (top_items, bottom_items) = items.split_at_mut(mid);
-            partition(points, top_items, top_c, assignments);
-            partition(points, bottom_items, bottom_c, assignments);
+            partition(points, top_items, top_c, assignments, cancelled);
+            partition(points, bottom_items, bottom_c, assignments, cancelled);
             return;
         }
 
@@ -159,8 +182,8 @@ fn partition(
                 .then_with(|| points[a].0.total_cmp(&points[b].0))
         });
         let (top_items, bottom_items) = items.split_at_mut(k);
-        partition(points, top_items, &top_cells, assignments);
-        partition(points, bottom_items, &bottom_cells, assignments);
+        partition(points, top_items, &top_cells, assignments, cancelled);
+        partition(points, bottom_items, &bottom_cells, assignments, cancelled);
     }
 }
 
@@ -170,6 +193,7 @@ fn refine_grid(
     assignments: &mut [(usize, usize)],
     cols: usize,
     rows: usize,
+    cancelled: &AtomicBool,
 ) {
     if points.len() <= 2 {
         return;
@@ -212,6 +236,9 @@ fn refine_grid(
     for _ in 0..REFINE_PASSES {
         let mut improved = false;
         for item_a in 0..points.len() {
+            if item_a & 255 == 0 && cancelled.load(Ordering::Relaxed) {
+                return;
+            }
             let (ca, ra) = assignments[item_a];
             let neighbors = [
                 (ca + 1, ra),

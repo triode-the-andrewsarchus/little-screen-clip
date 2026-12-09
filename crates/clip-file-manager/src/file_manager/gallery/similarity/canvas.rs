@@ -317,6 +317,7 @@ pub(in crate::file_manager) struct SimilarityCanvas {
     base_placements: Vec<GridPlacement>,
     layout_job: Option<Task<(u64, LayoutSnapshot)>>,
     layout_generation: u64,
+    last_progress_layout: Option<std::time::Instant>,
 }
 
 impl Default for SimilarityCanvas {
@@ -353,6 +354,7 @@ impl Default for SimilarityCanvas {
             base_placements: Vec::new(),
             layout_job: None,
             layout_generation: 0,
+            last_progress_layout: None,
         }
     }
 }
@@ -360,6 +362,14 @@ impl Default for SimilarityCanvas {
 fn worker_pool() -> &'static BackgroundJobs {
     static JOBS: std::sync::LazyLock<BackgroundJobs> =
         std::sync::LazyLock::new(|| BackgroundJobs::new(4, 16));
+    &JOBS
+}
+
+/// Strictly single-worker executor for heavy SigLIP 2 vision indexing so at most one
+/// multi-gigabyte ONNX session is ever active at once.
+fn vision_workers() -> &'static BackgroundJobs {
+    static JOBS: std::sync::LazyLock<BackgroundJobs> =
+        std::sync::LazyLock::new(|| BackgroundJobs::new(1, 2));
     &JOBS
 }
 
@@ -408,6 +418,7 @@ impl SimilarityCanvas {
         self.hash_job = None;
         self.layout_job = None;
         self.clear_pending_search();
+        super::siglip::clear_text_encoder_cache();
     }
 
     /// Stores a fixture feature vector for a path.
@@ -701,6 +712,7 @@ impl SimilarityCanvas {
         timeout_seconds: u64,
     ) {
         let recurse = recurse && !self.context.active();
+        let photo_limit = photo_limit.min(super::scanner::HARD_MAX_PHOTOS);
         let sig = ScanSignature {
             directory: directory.path.clone(),
             revision: directory.signature,
@@ -747,13 +759,20 @@ impl SimilarityCanvas {
             .filter(|entry| entry.is_photo())
             .cloned()
             .collect();
-        self.set_entries(photos);
+        // Wait for recursive scan completion before launching heavy SigLIP vision hashing
+        // so scan completion cannot spawn a second overlapping 2.3 GB session.
+        self.set_entries_internal(photos, !recurse);
     }
 
     pub fn set_entries(&mut self, entries: Vec<Entry>) {
+        self.set_entries_internal(entries, true);
+    }
+
+    fn set_entries_internal(&mut self, entries: Vec<Entry>, schedule_hash: bool) {
         // Search indices belong to the exact collection that submitted the query.
         self.clear_pending_search();
         self.layout_job = None;
+        self.hash_job = None;
         self.entries = entries.into();
         let revisions: HashMap<_, _> = self
             .entries
@@ -798,7 +817,11 @@ impl SimilarityCanvas {
             })
             .collect();
 
-        self.schedule_hashing();
+        if schedule_hash {
+            self.schedule_hashing();
+        } else {
+            self.hashing_progress = (0, 0);
+        }
     }
 
     fn schedule_hashing(&mut self) {
@@ -833,17 +856,18 @@ impl SimilarityCanvas {
             return;
         }
 
-        let (batch_tx, batch_rx) = mpsc::channel();
+        let (batch_tx, batch_rx) = mpsc::sync_channel(8);
         let context = self.context.clone();
         let index = move |cancelled: &std::sync::atomic::AtomicBool| {
             super::index::index_images(missing, &context, cancelled, batch_tx);
         };
         let task = if self.timeout_seconds == 0 {
-            Task::start_unbounded(worker_pool(), index)
+            Task::start_unbounded(vision_workers(), index)
         } else {
             let timeout = Duration::from_secs(self.timeout_seconds);
-            Task::start(worker_pool(), timeout, index).with_response_deadline(timeout)
+            Task::start(vision_workers(), timeout, index).with_response_deadline(timeout)
         };
+        self.last_progress_layout = None;
         self.hash_job = Some(HashJob { task, batch_rx });
     }
 
@@ -944,11 +968,17 @@ impl SimilarityCanvas {
             }
             if finished {
                 self.hash_job = None;
+                self.last_progress_layout = None;
                 self.base_placements.clear();
                 self.recompute_layout();
                 ctx.request_repaint();
             } else if received_any {
-                if self.grids.len() > 1 {
+                let now = std::time::Instant::now();
+                let due = self.last_progress_layout.is_none_or(|prev| {
+                    now.saturating_duration_since(prev) >= Duration::from_millis(500)
+                });
+                if self.grids.len() > 1 && due {
+                    self.last_progress_layout = Some(now);
                     self.recompute_layout();
                 }
                 ctx.request_repaint();

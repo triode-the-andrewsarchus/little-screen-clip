@@ -108,6 +108,17 @@ impl FeatureCache {
         })
     }
 
+    /// Executes `f` inside a single SQLite transaction so batch read-hit `last_used`
+    /// updates commit once instead of once per row.
+    pub(super) fn with_batch<T>(&self, f: impl FnOnce() -> T) -> T {
+        let begun = self.connection.execute_batch("BEGIN IMMEDIATE;").is_ok();
+        let result = f();
+        if begun {
+            let _ = self.connection.execute_batch("COMMIT;");
+        }
+        result
+    }
+
     pub(super) fn load(
         &self,
         path: &Path,

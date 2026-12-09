@@ -147,6 +147,14 @@ pub(in crate::file_manager) fn load_engineering(
 }
 
 impl Source {
+    fn is_gallery(&self) -> bool {
+        match self {
+            Self::Checked { source, .. } => source.is_gallery(),
+            Self::Gallery { .. } => true,
+            _ => false,
+        }
+    }
+
     pub fn checked(self, path: &Path, context: &super::super::search::PreviewContext) -> Self {
         if context.active() {
             Self::Checked {
@@ -600,11 +608,71 @@ impl Drop for Pending {
 pub(in crate::file_manager) struct Previews {
     ready: BTreeMap<uuid::Uuid, Ready>,
     pending: BTreeMap<uuid::Uuid, Pending>,
+    drop_cpu_images: BTreeSet<uuid::Uuid>,
+    last_used: BTreeMap<uuid::Uuid, u64>,
+    access_tick: u64,
+    max_ready_entries: Option<usize>,
+    max_ready_bytes: Option<usize>,
+}
+
+fn texture_bytes(ready: &Ready) -> usize {
+    let handle_bytes = |h: &Option<egui::TextureHandle>| -> usize {
+        h.as_ref().map_or(0, |t| {
+            let [w, h] = t.size();
+            w.saturating_mul(h).saturating_mul(4)
+        })
+    };
+    handle_bytes(&ready.texture)
+        + handle_bytes(&ready.spectrum_texture)
+        + ready.hash_textures.iter().map(handle_bytes).sum::<usize>()
 }
 
 impl Previews {
     pub fn has_pending(&self) -> bool {
         !self.pending.is_empty()
+    }
+    pub fn is_pending(&self, id: uuid::Uuid) -> bool {
+        self.pending.contains_key(&id)
+    }
+    pub fn set_budget(&mut self, max_entries: usize, max_bytes: usize) {
+        self.max_ready_entries = Some(max_entries);
+        self.max_ready_bytes = Some(max_bytes);
+    }
+    pub fn ensure_default_budget(&mut self, max_entries: usize, max_bytes: usize) {
+        if self.max_ready_entries.is_none() {
+            self.set_budget(max_entries, max_bytes);
+        }
+    }
+    pub fn touch(&mut self, id: uuid::Uuid) {
+        if self.ready.contains_key(&id) {
+            self.access_tick = self.access_tick.wrapping_add(1);
+            self.last_used.insert(id, self.access_tick);
+        }
+    }
+    pub fn evict_to_budget(&mut self) -> Vec<uuid::Uuid> {
+        let Some(max_entries) = self.max_ready_entries else {
+            return Vec::new();
+        };
+        let max_bytes = self.max_ready_bytes.unwrap_or(usize::MAX);
+        let mut total_bytes: usize = self.ready.values().map(texture_bytes).sum();
+        let mut evicted = Vec::new();
+        while self.ready.len() > max_entries || (total_bytes > max_bytes && !self.ready.is_empty())
+        {
+            let oldest = self
+                .ready
+                .keys()
+                .min_by_key(|id| self.last_used.get(id).copied().unwrap_or(0))
+                .copied();
+            let Some(id) = oldest else {
+                break;
+            };
+            if let Some(removed) = self.ready.remove(&id) {
+                total_bytes = total_bytes.saturating_sub(texture_bytes(&removed));
+                self.last_used.remove(&id);
+                evicted.push(id);
+            }
+        }
+        evicted
     }
     pub fn needs(&self, id: uuid::Uuid) -> bool {
         !self.pending.contains_key(&id) && !self.ready.contains_key(&id)
@@ -612,10 +680,14 @@ impl Previews {
     pub fn clear(&mut self) {
         self.ready.clear();
         self.pending.clear();
+        self.drop_cpu_images.clear();
+        self.last_used.clear();
     }
     pub fn invalidate(&mut self, id: uuid::Uuid) {
         self.ready.remove(&id);
         self.pending.remove(&id);
+        self.drop_cpu_images.remove(&id);
+        self.last_used.remove(&id);
     }
 
     pub fn retain(&mut self, ids: &BTreeSet<uuid::Uuid>) {
@@ -629,7 +701,10 @@ impl Previews {
     ) {
         self.ready
             .retain(|id, _| visible.contains(id) || keep_ready(*id));
+        self.last_used.retain(|id, _| self.ready.contains_key(id));
         self.pending.retain(|id, _| visible.contains(id));
+        self.drop_cpu_images
+            .retain(|id| self.pending.contains_key(id));
     }
 
     pub fn get(&self, id: uuid::Uuid) -> Option<&Ready> {
@@ -676,6 +751,11 @@ impl Previews {
         {
             return false;
         }
+        if source.is_gallery() {
+            self.drop_cpu_images.insert(id);
+        } else {
+            self.drop_cpu_images.remove(&id);
+        }
         let cancelled = Arc::new(AtomicBool::new(false));
         let token = cancelled.clone();
         let response_deadline = source
@@ -697,6 +777,10 @@ impl Previews {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
+        self.poll_evicting(ctx).0
+    }
+
+    pub fn poll_evicting(&mut self, ctx: &egui::Context) -> (bool, Vec<uuid::Uuid>) {
         let mut completed = Vec::new();
         self.pending.retain(|id, pending| {
             let result =
@@ -719,10 +803,12 @@ impl Previews {
         for (id, result) in completed {
             self.complete(ctx, id, result);
         }
-        changed
+        let evicted = self.evict_to_budget();
+        (changed, evicted)
     }
 
     fn complete(&mut self, ctx: &egui::Context, id: uuid::Uuid, result: Result<Data, JobError>) {
+        let drop_cpu_image = self.drop_cpu_images.remove(&id);
         if let Err(error) = &result
             && self.keep_spice_summary(id, error)
         {
@@ -773,8 +859,8 @@ impl Previews {
             .as_ref()
             .or(data.image.as_ref())
             .map(|image| upload_texture(ctx, format!("shelf_preview_{id}"), image, options));
-        if data.embroidery.is_some() {
-            // Only the uploaded texture needs the packed stitch frames.
+        if (drop_cpu_image || data.embroidery.is_some()) && texture.is_some() {
+            // Only the uploaded GPU texture is needed; release duplicate CPU RGBA bytes.
             data.image = None;
         }
         let spectrum_texture = data.spectrum.as_ref().map(|image| {
@@ -808,6 +894,7 @@ impl Previews {
                 spectrum_texture,
             },
         );
+        self.touch(id);
         ctx.request_repaint();
     }
 
@@ -1212,7 +1299,7 @@ fn gallery_preview(
         }
     }
     // Header metadata stays independent of full image/Hilbert analysis.
-    data.photo_metadata = crate::file_source::read_file_bytes(path, 2 * 1024 * 1024, false, true)
+    data.photo_metadata = crate::file_source::read_file_bytes(path, 256 * 1024, false, true)
         .ok()
         .map(|bytes| little_clip_ops::metadata::extract_image_metadata(&bytes));
     if source.check().is_err()

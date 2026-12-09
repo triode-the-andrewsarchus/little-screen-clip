@@ -191,12 +191,19 @@ impl FileManager {
             .unwrap_or_else(|| current.clone());
         let viewport = ui.available_size();
         let viewport_id = ui.scope_id().with("miller-viewport");
-        let changed = ui.ctx().data_mut(|data| {
-            let old = data.get_temp::<(PathBuf, egui::Vec2)>(viewport_id);
-            let next = (current.clone(), viewport);
+        let (path_or_view_changed, resized) = ui.ctx().data_mut(|data| {
+            let old = data.get_temp::<(PathBuf, egui::Vec2, u64)>(viewport_id);
+            let next = (current.clone(), viewport, self.view_epoch);
             data.insert_temp(viewport_id, next.clone());
-            old != Some(next)
+            match old {
+                None => (true, false),
+                Some((old_path, old_size, old_epoch)) => (
+                    old_path != current || old_epoch != self.view_epoch,
+                    old_size != viewport,
+                ),
+            }
         });
+        let changed = path_or_view_changed || resized;
         // History owns its saved vertical offset. A window resize can reveal
         // the active row, but returning through history must not replace it.
         self.reveal_selection |= changed && !self.restore_scroll;
@@ -217,36 +224,41 @@ impl FileManager {
         );
         let content_width =
             widths.iter().map(|width| width + DIVIDER).sum::<f32>() + primary_width + DIVIDER;
-        let restore = self.restore_scroll;
         let height = (viewport.y - 30.0).max(0.0);
         let mut area = egui::ScrollArea::horizontal()
             .id_salt("miller-columns")
             .max_height(height)
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
-        if changed || restore {
+        if path_or_view_changed || resized {
             area = area.horizontal_scroll_offset((content_width - viewport.x).max(0.0));
         }
+        let mut shelf_drop = None;
         area.show_viewport(ui, |ui, viewport| {
             ui.set_min_width(content_width);
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.horizontal_top(|ui| {
                 for (index, (parent, width)) in route.iter().zip(&widths).enumerate() {
-                    ui.push_id(parent, |ui| {
+                    let panel = ui.push_id(parent, |ui| {
                         let selected = logical_route.get(index + 1).copied().unwrap_or(&logical);
                         let selected = parent.join(selected.file_name().unwrap_or_default());
                         self.column_panel(ui, parent, *width, viewport.height(), |browser, ui| {
-                            if let Some(target) = browser.column_ancestor(
-                                ui,
-                                parent,
-                                &selected,
-                                restore || changed,
-                                colors,
-                            ) {
+                            if let Some(target) =
+                                browser.column_ancestor(ui, parent, &selected, resized, colors)
+                            {
                                 navigation = Some(target);
                             }
-                        });
+                        })
                     });
+                    if ui.is_enabled()
+                        && ui.rect_contains_pointer(panel.response.rect)
+                        && ui.input(|input| input.pointer.any_released())
+                        && let Some(drag) = egui::DragAndDrop::take_payload::<
+                            super::super::shelf::ShelfDrag,
+                        >(ui.ctx())
+                    {
+                        shelf_drop = Some((drag.as_ref().clone(), parent.to_path_buf()));
+                    }
                     divider(ui, parent, *width, viewport.height(), colors);
                 }
                 // Keep the shared rich List as the last column, rather than a
@@ -272,6 +284,9 @@ impl FileManager {
                 divider(ui, &current, primary_width, viewport.height(), colors);
             });
         });
+        if let Some((drag, destination)) = shelf_drop {
+            self.place_shelf_drag(drag, destination);
+        }
         if let Some(path) = self.column_path_bar(ui, colors) {
             navigation = Some((path, true));
         }
@@ -297,7 +312,7 @@ impl FileManager {
         ui: &mut Ui,
         parent: &Path,
         current: &Path,
-        restore: bool,
+        reveal: bool,
         colors: WorkbenchColors,
     ) -> Option<(PathBuf, bool)> {
         if !ui.clip_rect().intersects(ui.max_rect()) {
@@ -336,24 +351,41 @@ impl FileManager {
             data.insert_temp(route_id, current.to_path_buf());
             changed
         });
+        let salt = "ancestor";
         let mut area = egui::ScrollArea::vertical()
-            .id_salt("ancestor")
+            .id_salt(salt)
             .auto_shrink([false, false]);
-        if (restore || changed_route)
+        if (reveal || changed_route)
             && let Some(index) = entries
                 .iter()
                 .position(|entry| current.starts_with(&entry.path))
         {
-            area = area
-                .vertical_scroll_offset(index as f32 * (ROW_HEIGHT + ui.spacing().item_spacing.y));
+            let id = ui.make_persistent_id(egui::IdSalt::new(salt));
+            let spacing = ui.spacing().item_spacing.y;
+            let stride = ROW_HEIGHT + spacing;
+            let height = ui.available_height();
+            let top = index as f32 * stride;
+            let max = (entries.len() as f32 * stride - spacing - height).max(0.0);
+            let target_offset = match egui::scroll_area::State::load(ui.ctx(), id) {
+                Some(state) => {
+                    let current_y = state.clamped_offset().y;
+                    let clamped = current_y
+                        .clamp((top + ROW_HEIGHT - height).max(0.0).min(top), top)
+                        .min(max);
+                    (clamped != state.unclamped_offset().y).then_some(clamped)
+                }
+                None => (top + ROW_HEIGHT > height)
+                    .then(|| (top - (height - ROW_HEIGHT) * 0.5).clamp(0.0, max)),
+            };
+            if let Some(offset) = target_offset {
+                egui::scroll_area::State::default().store(ui.ctx(), id);
+                area = area.vertical_scroll_offset(offset);
+            }
         }
         area.show_rows(ui, ROW_HEIGHT, entries.len(), |ui, range| {
             for entry in &entries[range] {
                 let on_route = current.starts_with(&entry.path);
                 let response = row(ui, entry, on_route, colors);
-                if restore && on_route {
-                    response.scroll_to_me(Some(egui::Align::Center));
-                }
                 if response.clicked() {
                     target = Some((entry.path.clone(), entry.directory));
                 }
@@ -525,6 +557,105 @@ mod tests {
                 },
             );
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "row099" && shape.clip_rect.contains_rect(Rect::from_min_size(text.pos, text.galley.size())))), "Selected current-column row disappeared at {width}x{height}");
+        }
+    }
+
+    #[test]
+    fn clicking_folder_does_not_rescroll_unaffected_or_visible_ancestor_columns() {
+        let root = tempfile::tempdir().unwrap();
+        for index in 0..40 {
+            let sub = root.path().join(format!("parent_{index:02}"));
+            std::fs::create_dir(&sub).unwrap();
+            if index == 25 {
+                for child_idx in 0..40 {
+                    std::fs::create_dir(sub.join(format!("child_{child_idx:02}"))).unwrap();
+                }
+            }
+        }
+        let parent_25 = root.path().join("parent_25");
+        let child_10 = parent_25.join("child_10");
+        let child_11 = parent_25.join("child_11");
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+
+        let mut browser = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        let mut root_branch = crate::file_manager::tree::Branch::default();
+        root_branch.directory =
+            Some(super::super::super::filesystem::read_directory(root.path(), &cancel).unwrap());
+        root_branch.expanded = true;
+        browser
+            .tree
+            .branches
+            .insert(root.path().to_path_buf(), root_branch);
+
+        let mut parent_branch = crate::file_manager::tree::Branch::default();
+        parent_branch.directory =
+            Some(super::super::super::filesystem::read_directory(&parent_25, &cancel).unwrap());
+        parent_branch.expanded = true;
+        browser
+            .tree
+            .branches
+            .insert(parent_25.clone(), parent_branch);
+        browser.commit(
+            super::super::super::filesystem::read_directory(&child_10, &cancel).unwrap(),
+            Navigation::New,
+        );
+        browser.set_view(super::super::super::BrowserView::Columns);
+
+        let ctx = egui::Context::default();
+        let row_y = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos.y),
+                _ => None,
+            })
+        };
+        let render_frame = |browser: &mut FileManager| {
+            browser.drop_targets.clear();
+            clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 320.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            browser.columns_ui(
+                                ui,
+                                WorkbenchColors::from_palette(&AppPalette::default()),
+                                &AppPalette::default(),
+                            )
+                        })
+                    });
+                },
+            )
+        };
+
+        // Initial settle renders parent_25 and child_10 centered in their columns.
+        let initial = render_frame(&mut browser);
+        let settled_parent_y = row_y(&initial, "parent_25").expect("parent_25 visible");
+        let settled_child_11_y = row_y(&initial, "child_11").expect("child_11 visible");
+
+        // Navigating to an already-visible sibling child_11 triggers restore_scroll = true,
+        // yet unaffected parent_25 and already-visible child_11 must not jump or animate!
+        browser.commit(
+            super::super::super::filesystem::read_directory(&child_11, &cancel).unwrap(),
+            Navigation::New,
+        );
+        for frame in 0..4 {
+            let output = render_frame(&mut browser);
+            assert_eq!(
+                row_y(&output, "parent_25"),
+                Some(settled_parent_y),
+                "unaffected ancestor column rescrolled on frame {frame}"
+            );
+            assert_eq!(
+                row_y(&output, "child_11"),
+                Some(settled_child_11_y),
+                "already-visible clicked ancestor item rescrolled on frame {frame}"
+            );
         }
     }
 }
