@@ -65,17 +65,32 @@ impl Viewer {
             Some((_, true)) => self.open_solar_system(solar::EARTH, ui.ctx()),
             _ => {
                 ui.horizontal_wrapped(|ui| {
-                    self.lunar_download(ui);
-                    self.body_assets(ui);
+                    self.lunar_download(ui, palette);
+                    self.body_assets(ui, palette);
                 })
                 .inner
             }
         }
     }
 
-    fn earth_toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+    pub(super) fn earth_toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         let terrain_available =
             self.downloader.status.has_gebco || self.downloader.status.local_hgt_count > 0;
+        let active_layers = [
+            self.show_country_borders,
+            self.show_state_borders,
+            self.labels.cities,
+            self.labels.detailed,
+            self.show_rivers,
+            self.show_roads,
+            self.show_contours && terrain_available,
+            self.sky.visible && self.sky.assets.is_some(),
+            self.sky.constellations,
+        ]
+        .into_iter()
+        .filter(|&on| on)
+        .count();
+
         ui.horizontal_wrapped(|ui| {
             for (label, mode) in [
                 ("Auto 3D→2D", ProjectionMode::Auto),
@@ -83,7 +98,10 @@ impl Viewer {
                 ("2D Map", ProjectionMode::Map2D),
             ] {
                 if ui
-                    .selectable_label(self.camera.mode == mode && !self.camera.orbit.active(), label)
+                    .selectable_label(
+                        self.camera.mode == mode && !self.camera.orbit.active(),
+                        label,
+                    )
                     .clicked()
                 {
                     self.camera.mode = mode;
@@ -102,7 +120,7 @@ impl Viewer {
                 if ui
                     .add_enabled(enabled, button)
                     .on_disabled_hover_text(
-                        "Load elevation data in Offline Assets to enable terrain shading.",
+                        "Load elevation data in Assets & Licenses to enable terrain shading.",
                     )
                     .clicked()
                 {
@@ -110,20 +128,31 @@ impl Viewer {
                 }
             }
             ui.separator();
-            ui.checkbox(&mut self.show_country_borders, "Countries")
-                .on_hover_text("Show country borders and coastline outlines.");
-            ui.checkbox(&mut self.show_state_borders, "States");
-            ui.checkbox(&mut self.labels.cities, "City names");
-            ui.checkbox(&mut self.labels.detailed, "Detailed names")
-                .on_hover_text("Show neighborhood, road, rail, and ferry names at close zoom. Transportation names follow the Roads layer.");
-            ui.checkbox(&mut self.show_rivers, "Rivers");
-            ui.checkbox(&mut self.show_roads, "Roads");
-            ui.add_enabled(
-                terrain_available,
-                egui::Checkbox::new(&mut self.show_contours, "Contours"),
-            )
-            .on_disabled_hover_text("Contours require GEBCO elevation or local HGT terrain.");
-            self.earth_sky_options(ui);
+            ui.menu_button(format!("Layers ({active_layers})"), |ui| {
+                clip_ui::ui_ext::section_header(ui, "Map Overlays", palette);
+                ui.checkbox(&mut self.show_country_borders, "Countries")
+                    .on_hover_text("Show country borders and coastline outlines.");
+                ui.checkbox(&mut self.show_state_borders, "States");
+                ui.checkbox(&mut self.show_rivers, "Rivers");
+                ui.checkbox(&mut self.show_roads, "Roads");
+                ui.add_enabled(
+                    terrain_available,
+                    egui::Checkbox::new(&mut self.show_contours, "Contours"),
+                )
+                .on_disabled_hover_text("Contours require GEBCO elevation or local HGT terrain.");
+
+                clip_ui::ui_ext::section_header(ui, "Labels", palette);
+                ui.checkbox(&mut self.labels.cities, "City names");
+                ui.checkbox(&mut self.labels.detailed, "Detailed names").on_hover_text(
+                    "Show neighborhood, road, rail, and ferry names at close zoom. Transportation names follow the Roads layer.",
+                );
+
+                clip_ui::ui_ext::section_header(ui, "Sky & Lighting", palette);
+                self.earth_sky_options(ui);
+                ui.checkbox(&mut self.sky.constellations, "Constellations").on_hover_text(
+                    "Show Stellarium’s Modern figures. The star catalog is available in Assets & Licenses.",
+                );
+            });
             ui.separator();
             if ui
                 .add(
@@ -146,19 +175,34 @@ impl Viewer {
             {
                 self.fit_document();
             }
-            self.shared_sky_controls(ui, palette);
+            if ui
+                .add(
+                    clip_ui::ui_ext::mode_tab_button(
+                        "Assets & Licenses…",
+                        self.show_assets_panel,
+                        palette,
+                    )
+                    .compact(),
+                )
+                .clicked()
+            {
+                self.show_assets_panel = !self.show_assets_panel;
+            }
         });
     }
 
     fn shared_sky_controls(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         ui.separator();
         ui.checkbox(&mut self.sky.constellations, "Constellations")
-            .on_hover_text("Show Stellarium’s Modern figures. The star catalog is available in Offline Assets.");
+            .on_hover_text("Show Stellarium’s Modern figures. The star catalog is available in Assets & Licenses.");
         if ui
             .add(
-                clip_ui::buttons::ButtonRole::Secondary
-                    .button("Offline Assets…", palette)
-                    .compact(),
+                clip_ui::ui_ext::mode_tab_button(
+                    "Assets & Licenses…",
+                    self.show_assets_panel,
+                    palette,
+                )
+                .compact(),
             )
             .clicked()
         {
@@ -168,7 +212,6 @@ impl Viewer {
 
     fn earth_sky_options(&mut self, ui: &mut egui::Ui) {
         if self.sky.assets.is_some() {
-            ui.separator();
             ui.checkbox(&mut self.sky.visible, "Sky and planets");
             ui.add_enabled(
                     self.sky.visible,
@@ -204,7 +247,7 @@ impl Viewer {
             if let Some(radius) = body.radius {
                 ui.label(format!("{radius:.1} km mean radius"));
             }
-            self.body_assets(ui);
+            self.body_assets(ui, palette);
             self.shared_sky_controls(ui, palette);
         });
     }

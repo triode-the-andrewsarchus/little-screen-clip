@@ -72,8 +72,12 @@ pub fn toggle<'a>(
     value: &mut bool,
     label: impl egui::IntoAtoms<'a>,
 ) -> egui::Response {
-    let next = !*value;
-    choice(ui, value, next, label)
+    let mut response = ui.add(egui::Button::new(label).selected(*value));
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    response
 }
 
 #[cfg(test)]
@@ -171,5 +175,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn toggle_reflects_pressed_state_and_flips_on_click() {
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let mut harness = Harness::builder()
+            .with_context_setup(configure_workbench_style)
+            .build_ui_state(
+                |ui, (flag, change_count): &mut (bool, usize)| {
+                    if toggle(ui, flag, "Grid").changed() {
+                        *change_count += 1;
+                    }
+                },
+                (false, 0),
+            );
+
+        harness.run();
+        assert!(!harness.state().0);
+        let has_selection_fill = |h: &Harness<'_, (bool, usize)>| {
+            let selection_fill = h.ctx.global_style().visuals.selection.bg_fill;
+            h.output().shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Rect(r) => r.fill == selection_fill,
+                _ => false,
+            })
+        };
+        assert!(
+            !has_selection_fill(&harness),
+            "OFF toggle should not paint selection fill"
+        );
+
+        harness.get_by_label("Grid").click();
+        harness.run();
+        assert!(harness.state().0);
+        assert_eq!(harness.state().1, 1);
+        assert!(
+            has_selection_fill(&harness),
+            "ON toggle must paint selection fill"
+        );
+
+        harness.get_by_label("Grid").click();
+        harness.run();
+        assert!(!harness.state().0);
+        assert_eq!(harness.state().1, 2);
+        assert!(
+            !has_selection_fill(&harness),
+            "OFF toggle must clear selection fill"
+        );
     }
 }

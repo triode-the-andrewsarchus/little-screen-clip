@@ -135,6 +135,7 @@ impl FileManager {
         if !self.search.open {
             return;
         }
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         let mut submit = false;
         let mut close = false;
         self.search.completion.keys(
@@ -143,7 +144,9 @@ impl FileManager {
             &mut self.search.draft,
             self.search.literal,
         );
+        ui.add_space(crate::ui_ext::SPACE_XS);
         let edit_output = ui.horizontal(|ui| {
+            crate::icons::Icon::Search.ui(ui, crate::ui_ext::CONTROL_ICON_SIZE, colors.accent);
             let label = ui.label(if self.search.automatic {
                 "Find · automatic scope"
             } else {
@@ -159,7 +162,7 @@ impl FileManager {
             let mut output = egui::TextEdit::singleline(&mut self.search.draft)
                 .id(input_id())
                 .hint_text(":image,10kb..2MB name  ·  :emb:\"description\"")
-                .desired_width((ui.available_width() - 300.0).max(80.0))
+                .desired_width((ui.available_width() - 320.0).max(80.0))
                 .show(ui);
             output.response.response = output.response.response.labelled_by(label.id);
             if self.search.automatic && output.response.changed() {

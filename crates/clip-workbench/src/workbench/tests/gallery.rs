@@ -34,6 +34,10 @@ fn contextual_palette_preview_actions_use_neutral_secondary_surface() {
                     saw_fill = true;
                     surface_colors.extend(mesh.vertices.iter().map(|vertex| vertex.color));
                 }
+                egui::Shape::Rect(rect) if rect.fill == expected_fill => {
+                    saw_fill = true;
+                    surface_colors.push(rect.fill);
+                }
                 egui::Shape::Text(text) if text.galley.text() == "Edit PDF" => {
                     saw_label = true;
                     for section in &text.galley.job.sections {

@@ -26,12 +26,12 @@ impl BaseColors {
         let (canvas, primary, secondary, muted, inverse_text, raised, panel, recessed, inverse) =
             match appearance {
                 WorkbenchAppearance::Dark => (
-                    "#1f1f1f", "#f2f2f2", "#d5d5d5", "#b5b5b5", "#181818", "#383838", "#2c2c2c",
-                    "#242424", "#d8d8d8",
+                    "#1f1f1f", "#f2f2f2", "#d5d5d5", "#b5b5b5", "#181818", "#333333", "#272727",
+                    "#181818", "#d8d8d8",
                 ),
                 WorkbenchAppearance::Light => (
-                    "#eeeeee", "#262626", "#484848", "#595959", "#ffffff", "#ffffff", "#e3e3e3",
-                    "#e9e9e9", "#484848",
+                    "#eeeeee", "#262626", "#484848", "#595959", "#ffffff", "#ffffff", "#f5f5f5",
+                    "#e4e4e4", "#484848",
                 ),
             };
         Self {
@@ -634,6 +634,23 @@ mod tests {
         let oklab = Oklab::from_rgb(r, g, b);
         let (out_r, out_g, out_b) = oklab.to_rgb();
         assert_eq!((r, g, b), (out_r, out_g, out_b));
+    }
+
+    #[test]
+    fn surface_elevation_is_monotonic_in_both_appearances() {
+        let luminance = |hex: &str| {
+            let (r, g, b, _) = parse_hex_color_rgba(hex);
+            relative_luminance(r, g, b)
+        };
+        let dark = BaseColors::for_appearance(WorkbenchAppearance::Dark);
+        assert!(luminance(&dark.surface_recessed) < luminance(&dark.canvas));
+        assert!(luminance(&dark.canvas) < luminance(&dark.surface_panel));
+        assert!(luminance(&dark.surface_panel) < luminance(&dark.surface_raised));
+
+        let light = BaseColors::for_appearance(WorkbenchAppearance::Light);
+        assert!(luminance(&light.surface_recessed) < luminance(&light.canvas));
+        assert!(luminance(&light.canvas) < luminance(&light.surface_panel));
+        assert!(luminance(&light.surface_panel) < luminance(&light.surface_raised));
     }
 
     #[test]

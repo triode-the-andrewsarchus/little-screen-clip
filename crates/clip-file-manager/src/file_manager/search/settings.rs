@@ -213,74 +213,87 @@ impl Settings {
         let outcome = state.outcome.as_ref();
         let mut open = self.open;
         let mut command = None;
-        egui::Window::new("Search settings").open(&mut open).default_width(540.0).default_height(600.0).show(ctx, |ui| {
-            egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
-                ui.label("Nothing is indexed until you enroll a folder with its Index button.");
-                ui.checkbox(&mut self.draft.paused, "Pause background indexing");
-                ui.checkbox(&mut self.draft.include_hidden, "Include eligible hidden files when indexing");
-                ui.checkbox(&mut self.draft.keep_model_loaded, "Keep the last-used model loaded").on_hover_text("Otherwise release the model after five idle minutes. Only one model is resident at a time.");
-                ui.small("Protected folders and credential files remain excluded.");
-                ui.separator();
-                ui.label("Automatic filename-search locations");
-                ui.small("One absolute folder address per line. These locations are searched after local matching fails; saving them does not index them.");
-                ui.add(egui::TextEdit::multiline(&mut self.locations).desired_rows(3).desired_width(f32::INFINITY));
-                ui.collapsing("Semantic relevance thresholds", |ui| {
-                    ui.small("Higher values omit weaker meaning matches. Filename and keyword matches remain available. Changing thresholds does not rebuild vectors.");
-                    for modality in ["text", "image", "audio"] {
-                        let default = FileSearchConfig::default_semantic_floor(modality);
-                        let value = self.draft.semantic_floors.entry(modality.into()).or_insert(default);
-                        clip_ui::sliders::render_context_slider(ui, modality, value, -1.0..=1.0, default, "", ui.spacing().slider_width, palette);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if ui.add(ButtonRole::Primary.button("Save preferences", palette)).clicked() {
-                        self.draft.excluded_paths = self.exclusions.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
-                        self.draft.always_search = self.locations.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
-                        match validate(&self.draft) {
-                            Ok(()) => { self.error = None; command = Some(Command::Preferences(self.draft.clone())); }
-                            Err(error) => self.error = Some(error),
+        let mut header_closed = false;
+        egui::Window::new("Search settings")
+            .title_bar(false)
+            .open(&mut open)
+            .default_width(540.0)
+            .default_height(600.0)
+            .frame(clip_ui::ui_ext::modal_window_frame(ctx, palette))
+            .show(ctx, |ui| {
+                header_closed = clip_ui::ui_ext::modal_header(
+                    ui,
+                    Some(crate::icons::Icon::Settings),
+                    "Search settings",
+                    palette,
+                );
+                egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
+                    ui.label("Nothing is indexed until you enroll a folder with its Index button.");
+                    ui.checkbox(&mut self.draft.paused, "Pause background indexing");
+                    ui.checkbox(&mut self.draft.include_hidden, "Include eligible hidden files when indexing");
+                    ui.checkbox(&mut self.draft.keep_model_loaded, "Keep the last-used model loaded").on_hover_text("Otherwise release the model after five idle minutes. Only one model is resident at a time.");
+                    ui.small("Protected folders and credential files remain excluded.");
+                    clip_ui::ui_ext::section_header(ui, "Automatic filename-search locations", palette);
+                    ui.small("One absolute folder address per line. These locations are searched after local matching fails; saving them does not index them.");
+                    ui.add(egui::TextEdit::multiline(&mut self.locations).desired_rows(3).desired_width(f32::INFINITY));
+                    ui.collapsing("Semantic relevance thresholds", |ui| {
+                        ui.small("Higher values omit weaker meaning matches. Filename and keyword matches remain available. Changing thresholds does not rebuild vectors.");
+                        for modality in ["text", "image", "audio"] {
+                            let default = FileSearchConfig::default_semantic_floor(modality);
+                            let value = self.draft.semantic_floors.entry(modality.into()).or_insert(default);
+                            clip_ui::sliders::render_context_slider(ui, modality, value, -1.0..=1.0, default, "", ui.spacing().slider_width, palette);
                         }
-                    }
-                    if ui.add(ButtonRole::Secondary.button("Close", palette)).clicked() { self.open = false; }
-                });
-                if let Some(error) = self.error.as_deref().or(error) {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                } else if !status.is_empty() { ui.small(status); }
-                ui.separator();
-                ui.collapsing("Excluded search paths", |ui| {
-                    ui.small("One exact absolute file or folder address per line. A folder excludes its descendants. Use the resolved address from the browser; no glob syntax. Source files are unchanged.");
-                    ui.add(egui::TextEdit::multiline(&mut self.exclusions).id_salt("search_excluded_paths").desired_rows(3).desired_width(f32::INFINITY));
-                    ui.small("Apply with Save preferences above. Protected exclusions cannot be removed.");
-                });
-                ui.separator();
-                ui.collapsing("Offline results", |ui| {
-                    ui.checkbox(&mut self.draft.show_offline_results, "Show offline results");
-                    ui.small("Embedding queries can include last-known matches from unavailable indexed folders. Results use a metadata list; reconnect and refresh before opening, copying or collecting them. Save preferences to apply.");
-                });
-                ui.label("Indexed folders");
-                if roots.is_empty() { ui.small("No enrolled folders"); }
-                for root in roots {
-                    ui.push_id(root.id, |ui| {
-                        ui.label(filesystem::display_path(&root.path));
-                        ui.small(format!("{} · {} files · {} vectors", root.state, root.files, root.vectors));
-                        if let Some(error) = &root.error { ui.small(error); }
-                        ui.horizontal(|ui| {
-                            if ui.add(ButtonRole::Secondary.button("Refresh index", palette)).clicked() { command = Some(Command::Rebuild(root.path.clone())); }
-                            if ui.add(ButtonRole::Destructive.button("Remove indexed folder", palette)).clicked() { command = Some(Command::Remove(root.path.clone())); }
-                        });
                     });
-                }
-                ui.collapsing("Index storage limits", |ui| {
-                    ui.small("Soft limits for the database, WAL and pending writes. Model weights are separate. Reaching a limit pauses indexing and preserves existing data.");
-                    ui.horizontal(|ui| { ui.label("MiB"); ui.add(egui::DragValue::new(&mut self.draft.limits.max_mib).range(16..=1_048_576)); });
-                    ui.horizontal(|ui| { ui.label("Vectors"); ui.add(egui::DragValue::new(&mut self.draft.limits.max_vectors).range(1..=100_000_000)); });
-                });
-                ui.collapsing("Index maintenance", |ui| {
-                    command = self.maintenance_ui(ui, busy, has_index, outcome, palette).or(command.take());
+                    ui.add_space(clip_ui::ui_ext::SPACE_XS);
+                    ui.horizontal(|ui| {
+                        if ui.add(ButtonRole::Primary.button("Save preferences", palette)).clicked() {
+                            self.draft.excluded_paths = self.exclusions.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
+                            self.draft.always_search = self.locations.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
+                            match validate(&self.draft) {
+                                Ok(()) => { self.error = None; command = Some(Command::Preferences(self.draft.clone())); }
+                                Err(error) => self.error = Some(error),
+                            }
+                        }
+                        if ui.add(ButtonRole::Secondary.button("Close", palette)).clicked() { self.open = false; }
+                    });
+                    if let Some(error) = self.error.as_deref().or(error) {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    } else if !status.is_empty() { ui.small(status); }
+                    ui.separator();
+                    ui.collapsing("Excluded search paths", |ui| {
+                        ui.small("One exact absolute file or folder address per line. A folder excludes its descendants. Use the resolved address from the browser; no glob syntax. Source files are unchanged.");
+                        ui.add(egui::TextEdit::multiline(&mut self.exclusions).id_salt("search_excluded_paths").desired_rows(3).desired_width(f32::INFINITY));
+                        ui.small("Apply with Save preferences above. Protected exclusions cannot be removed.");
+                    });
+                    ui.separator();
+                    ui.collapsing("Offline results", |ui| {
+                        ui.checkbox(&mut self.draft.show_offline_results, "Show offline results");
+                        ui.small("Embedding queries can include last-known matches from unavailable indexed folders. Results use a metadata list; reconnect and refresh before opening, copying or collecting them. Save preferences to apply.");
+                    });
+                    clip_ui::ui_ext::section_header(ui, "Indexed folders", palette);
+                    if roots.is_empty() { ui.small("No enrolled folders"); }
+                    for root in roots {
+                        ui.push_id(root.id, |ui| {
+                            ui.label(filesystem::display_path(&root.path));
+                            ui.small(format!("{} · {} files · {} vectors", root.state, root.files, root.vectors));
+                            if let Some(error) = &root.error { ui.small(error); }
+                            ui.horizontal(|ui| {
+                                if ui.add(ButtonRole::Secondary.button("Refresh index", palette)).clicked() { command = Some(Command::Rebuild(root.path.clone())); }
+                                if ui.add(ButtonRole::Destructive.button("Remove indexed folder", palette)).clicked() { command = Some(Command::Remove(root.path.clone())); }
+                            });
+                        });
+                    }
+                    ui.collapsing("Index storage limits", |ui| {
+                        ui.small("Soft limits for the database, WAL and pending writes. Model weights are separate. Reaching a limit pauses indexing and preserves existing data.");
+                        ui.horizontal(|ui| { ui.label("MiB"); ui.add(egui::DragValue::new(&mut self.draft.limits.max_mib).range(16..=1_048_576)); });
+                        ui.horizontal(|ui| { ui.label("Vectors"); ui.add(egui::DragValue::new(&mut self.draft.limits.max_vectors).range(1..=100_000_000)); });
+                    });
+                    ui.collapsing("Index maintenance", |ui| {
+                        command = self.maintenance_ui(ui, busy, has_index, outcome, palette).or(command.take());
+                    });
                 });
             });
-        });
-        self.open &= open;
+        self.open &= open && !header_closed;
         command
     }
 }

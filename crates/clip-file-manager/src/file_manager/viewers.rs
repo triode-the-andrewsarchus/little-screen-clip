@@ -727,10 +727,20 @@ impl Viewers {
     fn close_confirmation(&mut self, ui: &mut Ui, palette: &AppPalette) {
         if self.confirm_close {
             egui::Window::new("Unsaved edits")
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .frame(clip_ui::ui_ext::modal_window_frame(ui.ctx(), palette))
                 .show(ui.ctx(), |ui| {
+                    if clip_ui::ui_ext::modal_header(
+                        ui,
+                        Some(crate::icons::Icon::Alert),
+                        "Unsaved edits",
+                        palette,
+                    ) {
+                        self.confirm_close = false;
+                    }
                     ui.label(if self.pad_audio {
                         "Save an edited copy beside the original and replace this drum pad layer?"
                     } else {
@@ -742,6 +752,7 @@ impl Viewers {
                         if let Some(error) = state.save_error() {
                             ui.colored_label(ui.visuals().error_fg_color, error);
                         }
+                        ui.add_space(clip_ui::ui_ext::SPACE_XS);
                         if ui
                             .add_enabled(
                                 state.can_save_open_recipe(),
@@ -756,25 +767,28 @@ impl Viewers {
                             self.confirm_close = false;
                         }
                     }
-                    if self.pad_audio
-                        && ui
+                    if self.pad_audio {
+                        ui.add_space(clip_ui::ui_ext::SPACE_XS);
+                        if ui
                             .add(
                                 clip_ui::buttons::ButtonRole::Primary
                                     .button("Save copy and replace pad", palette),
                             )
                             .clicked()
-                        && let Some(ViewerSession::Audio(state)) = &mut self.session
-                    {
-                        match state.save_edited_sibling(ui.input(|input| input.time)) {
-                            Ok(()) => {
-                                self.audio_return_saving = true;
-                                self.confirm_close = false;
-                            }
-                            Err(error) => {
-                                self.error = Some(error);
+                            && let Some(ViewerSession::Audio(state)) = &mut self.session
+                        {
+                            match state.save_edited_sibling(ui.input(|input| input.time)) {
+                                Ok(()) => {
+                                    self.audio_return_saving = true;
+                                    self.confirm_close = false;
+                                }
+                                Err(error) => {
+                                    self.error = Some(error);
+                                }
                             }
                         }
                     }
+                    ui.add_space(clip_ui::ui_ext::SPACE_SM);
                     ui.horizontal(|ui| {
                         if ui
                             .add(

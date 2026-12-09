@@ -5,10 +5,8 @@ use super::*;
 use crate::file_manager::mounts::{MountEntry, MountKind};
 
 impl FileManager {
-    pub(super) fn mounts_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors) {
-        ui.add_space(4.0);
-        ui.heading("Mounts");
-        ui.separator();
+    pub(super) fn mounts_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
+        ui_ext::section_header(ui, "Mounts", palette);
 
         let mut open = None;
         let mut mount_target = None;

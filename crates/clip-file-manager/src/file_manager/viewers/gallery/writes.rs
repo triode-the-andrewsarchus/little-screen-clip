@@ -52,21 +52,36 @@ impl Collection {
         let ready = self.export_snapshots_ready(active.as_deref());
         let mut start = false;
         egui::Window::new("Export all edits")
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(clip_ui::ui_ext::modal_window_frame(ui.ctx(), palette))
             .show(ui.ctx(), |ui| {
+                if clip_ui::ui_ext::modal_header(
+                    ui,
+                    Some(crate::icons::Icon::Save),
+                    "Export all edits",
+                    palette,
+                ) {
+                    self.export_open = false;
+                }
                 ui.label("Export edited photos as PNG copies into one folder.");
                 ui.label(
-                    "Existing files are kept. Each successful export clears its Unsaved badge.",
+                    egui::RichText::new(
+                        "Existing files are kept. Each successful export clears its Unsaved badge.",
+                    )
+                    .small(),
                 );
                 if !ready {
                     ui.label("Waiting for pending image work…");
                     ui.ctx().request_repaint_after(Duration::from_millis(40));
                 }
+                ui.add_space(clip_ui::ui_ext::SPACE_XS);
                 ui.label("Output folder:");
                 ui.add(egui::TextEdit::singleline(&mut self.export_directory).desired_width(420.0));
-                ui.horizontal(|ui| {
+                ui.add_space(clip_ui::ui_ext::SPACE_SM);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     start = ui
                         .add_enabled(
                             ready,

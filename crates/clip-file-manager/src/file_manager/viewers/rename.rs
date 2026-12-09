@@ -82,10 +82,20 @@ impl Rename {
         }
         let mut submit = false;
         egui::Window::new("Rename file")
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(clip_ui::ui_ext::modal_window_frame(ui.ctx(), palette))
             .show(ui.ctx(), |ui| {
+                if clip_ui::ui_ext::modal_header(
+                    ui,
+                    Some(crate::icons::Icon::Pencil),
+                    "Rename file",
+                    palette,
+                ) {
+                    self.open = false;
+                }
                 ui.label("Filename (including extension):");
                 let field_id = egui::Id::unique("files_editor_rename_name");
                 ui.ctx().memory_mut(|memory| memory.request_focus(field_id));
@@ -104,7 +114,8 @@ impl Rename {
                 if !submit && !output.response.has_focus() {
                     output.response.request_focus();
                 }
-                ui.horizontal(|ui| {
+                ui.add_space(clip_ui::ui_ext::SPACE_SM);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     submit |= ui
                         .add(ButtonRole::Primary.button("Rename", palette))
                         .clicked();

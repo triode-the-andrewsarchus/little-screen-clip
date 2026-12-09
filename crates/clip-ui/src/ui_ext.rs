@@ -90,10 +90,10 @@ pub fn segment_hit(pointer: Pos2, from: Pos2, to: Pos2) -> (f32, f32) {
     (t, (from + delta * t).distance_sq(pointer))
 }
 
-pub const CONTROL_HEIGHT: f32 = 36.0;
+pub const CONTROL_HEIGHT: f32 = 30.0;
 /// Minimum hit height for compact toolbar actions at the standard text size.
 pub const COMPACT_CONTROL_HEIGHT: f32 = 24.0;
-pub const CONTROL_ICON_SIZE: f32 = 18.0;
+pub const CONTROL_ICON_SIZE: f32 = 16.0;
 /// Returns the unfiltered wheel movement for a canvas gesture.
 pub fn wheel_delta(ctx: &egui::Context) -> Vec2 {
     wheel_movement(ctx, false)
@@ -140,17 +140,18 @@ fn wheel_movement(ctx: &egui::Context, include_start: bool) -> Vec2 {
     })
 }
 
-pub const BODY_FONT_SIZE: f32 = 16.0;
+pub const SMALL_FONT_SIZE: f32 = 12.0;
+pub const BODY_FONT_SIZE: f32 = 14.0;
 pub const SPACE_XS: f32 = 4.0;
 pub const SPACE_SM: f32 = 8.0;
 pub const SPACE_MD: f32 = 12.0;
 pub const BUTTON_PADDING_X: f32 = 10.0;
-pub const BUTTON_PADDING_Y: f32 = 6.0;
+pub const BUTTON_PADDING_Y: f32 = 5.0;
 pub const ITEM_SPACING_X: f32 = 8.0;
 pub const ITEM_SPACING_Y: f32 = 6.0;
 pub const BADGE_PADDING_X: f32 = 6.0;
 pub const BADGE_PADDING_Y: f32 = 2.0;
-pub const PANEL_INSET: f32 = 14.0;
+pub const PANEL_INSET: f32 = 12.0;
 pub const CONTROL_GROUP_INSET_Y: f32 = 6.0;
 pub const CONTROL_ROW_INSET_Y: f32 = 5.0;
 pub const FOOTER_INSET_Y: f32 = 6.0;
@@ -224,9 +225,9 @@ pub fn on_hover_text_with_disabled_reason(
         .on_hover_text(hover_text)
         .on_disabled_hover_text(disabled_reason)
 }
-pub const HEADING_FONT_SIZE: f32 = 22.0;
-pub const SUBHEADING_FONT_SIZE: f32 = 19.0;
-pub const MONO_FONT_SIZE: f32 = 15.0;
+pub const HEADING_FONT_SIZE: f32 = 20.0;
+pub const SUBHEADING_FONT_SIZE: f32 = 16.0;
+pub const MONO_FONT_SIZE: f32 = 13.0;
 pub const CONTROL_CORNER_RADIUS: f32 = 6.0;
 
 /// A readable, content-sized annotation on an image or other preview canvas.
@@ -327,18 +328,26 @@ impl CanvasBadge<'_> {
 
 /// Draws the shared comparison handle and returns its matching hit radius.
 pub fn paint_split_handle(painter: &egui::Painter, center: Pos2, palette: &AppPalette) -> f32 {
-    let background = hex_to_c32(&palette.colors.surface_recessed);
-    let foreground = contrast_text_c32(
-        background,
-        Some(hex_to_c32(&palette.colors.text_primary)),
-        palette,
-    );
+    paint_split_handle_state(painter, center, false, palette)
+}
+
+/// Draws the comparison handle with optional hover/active emphasis and returns its hit radius.
+pub fn paint_split_handle_state(
+    painter: &egui::Painter,
+    center: Pos2,
+    active: bool,
+    palette: &AppPalette,
+) -> f32 {
+    let colors = WorkbenchColors::from_palette(palette);
+    let background = if active { colors.panel } else { colors.raised };
+    let foreground = contrast_text_c32(background, Some(colors.text_primary), palette);
     let radius = CONTROL_HEIGHT * 0.5;
+    let ring = if active { colors.focus } else { colors.accent };
     painter.circle(
         center,
         radius,
         background,
-        Stroke::new(2.0_f32, hex_to_c32(&palette.harmonies.base)),
+        Stroke::new(if active { 2.5_f32 } else { 1.5_f32 }, ring),
     );
     Icon::Swap.paint(
         painter,
@@ -414,7 +423,7 @@ pub fn configure_workbench_style(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
         style.text_styles.insert(
             TextStyle::Small,
-            FontId::new(BODY_FONT_SIZE, FontFamily::Proportional),
+            FontId::new(SMALL_FONT_SIZE, FontFamily::Proportional),
         );
         style.text_styles.insert(
             TextStyle::Body,
@@ -530,50 +539,87 @@ fn composited_rgb(fill: Color32, surface: Color32) -> (u8, u8, u8) {
     (result.r(), result.g(), result.b())
 }
 
-/// A native egui button with a shared raised surface. Native layout, input,
+/// A native egui button with a shared clean flat surface. Native layout, input,
 /// accessibility, and disabled-state fading stay with egui.
 pub struct StyledButton<'a> {
     button: egui::Button<'a>,
     fill: Color32,
+    hover_fill: Color32,
     shade: Color32,
     stroke: Stroke,
+    hover_border: Color32,
+    focus_color: Color32,
     rounding: CornerRadius,
 }
 
-impl<'a> StyledButton<'a> {
-    fn new(button: egui::Button<'a>, fill: Color32, foreground: Color32, border: Color32) -> Self {
-        let darkened = Color32::from(egui::lerp(
-            egui::Rgba::from(fill)..=egui::Rgba::from(Color32::from_black_alpha(fill.a())),
-            0.18,
-        ));
-        // Never spend the text contrast budget on decorative shading. Alpha
-        // surfaces retain a gentle shade away from their foreground.
-        let endpoint =
-            if little_clip_core::palette::relative_luminance(
-                foreground.r(),
-                foreground.g(),
-                foreground.b(),
-            ) > little_clip_core::palette::relative_luminance(fill.r(), fill.g(), fill.b())
-            {
-                Color32::from_black_alpha(fill.a())
-            } else {
-                Color32::from_white_alpha(fill.a())
-            };
-        let shade = if fill.a() == 255
-            && contrast_ratio(
-                (darkened.r(), darkened.g(), darkened.b()),
-                (foreground.r(), foreground.g(), foreground.b()),
-            ) >= 4.5
+fn tint_preserving_contrast(
+    fill: Color32,
+    target: Color32,
+    preferred_t: f32,
+    fallback_t: f32,
+    foreground: Color32,
+) -> Color32 {
+    let candidate = Color32::from(egui::lerp(
+        egui::Rgba::from(fill)..=egui::Rgba::from(target),
+        preferred_t,
+    ));
+    if fill.a() == 255
+        && contrast_ratio(
+            (candidate.r(), candidate.g(), candidate.b()),
+            (foreground.r(), foreground.g(), foreground.b()),
+        ) >= 4.5
+    {
+        return candidate;
+    }
+    let endpoint =
+        if little_clip_core::palette::relative_luminance(
+            foreground.r(),
+            foreground.g(),
+            foreground.b(),
+        ) > little_clip_core::palette::relative_luminance(fill.r(), fill.g(), fill.b())
         {
-            darkened
+            Color32::from_black_alpha(fill.a())
         } else {
-            egui::lerp(egui::Rgba::from(fill)..=egui::Rgba::from(endpoint), 0.09).into()
+            Color32::from_white_alpha(fill.a())
         };
+    egui::lerp(
+        egui::Rgba::from(fill)..=egui::Rgba::from(endpoint),
+        fallback_t,
+    )
+    .into()
+}
+
+impl<'a> StyledButton<'a> {
+    fn new(
+        button: egui::Button<'a>,
+        fill: Color32,
+        foreground: Color32,
+        border: Color32,
+        hover_border: Color32,
+        focus_color: Color32,
+    ) -> Self {
+        let fill_lum = little_clip_core::palette::relative_luminance(fill.r(), fill.g(), fill.b());
+        let hover_target = if fill_lum < 0.35 {
+            Color32::from_white_alpha(fill.a())
+        } else {
+            Color32::from_black_alpha(fill.a())
+        };
+        let hover_fill = tint_preserving_contrast(fill, hover_target, 0.08, 0.05, foreground);
+        let shade = tint_preserving_contrast(
+            fill,
+            Color32::from_black_alpha(fill.a()),
+            0.14,
+            0.09,
+            foreground,
+        );
         Self {
             button,
             fill,
+            hover_fill,
             shade,
             stroke: Stroke::new(1.0_f32, border),
+            hover_border,
+            focus_color,
             rounding: CornerRadius::from(CONTROL_CORNER_RADIUS),
         }
     }
@@ -619,30 +665,57 @@ impl egui::Widget for StyledButton<'_> {
                 .stroke(Stroke::NONE),
         );
         if ui.is_rect_visible(response.rect) {
-            let pressed = response.is_pointer_button_down_on();
-            let emphasized = response.hovered() || response.has_focus();
-            let stroke = Stroke::new(
-                if emphasized { 2.0 } else { self.stroke.width },
-                self.stroke.color,
-            );
             let rect = response.rect;
-            let (top, bottom) = if pressed {
-                (self.shade, self.fill)
-            } else {
-                (self.fill, self.shade)
-            };
-            ui.painter().set(
-                background,
-                egui::Shape::Vec(vec![
-                    egui::Shape::rect_filled(
-                        rect.translate(egui::vec2(0.0, 2.0)),
+            let mut shapes = Vec::with_capacity(2);
+            if !ui.is_enabled() {
+                let disabled_fill = ui.visuals().widgets.noninteractive.weak_bg_fill;
+                let disabled_stroke = Stroke::new(
+                    self.stroke.width,
+                    ui.visuals().widgets.noninteractive.bg_stroke.color,
+                );
+                shapes.push(egui::Shape::rect_filled(rect, self.rounding, disabled_fill));
+                if disabled_stroke.width > 0.0 {
+                    shapes.push(egui::Shape::rect_stroke(
+                        rect,
                         self.rounding,
-                        Color32::from_black_alpha(35),
-                    ),
-                    gradient_surface(rect, self.rounding.nw as f32, top, bottom, false),
-                    egui::Shape::rect_stroke(rect, self.rounding, stroke, egui::StrokeKind::Middle),
-                ]),
-            );
+                        disabled_stroke,
+                        egui::StrokeKind::Inside,
+                    ));
+                }
+            } else {
+                let pressed = response.is_pointer_button_down_on();
+                let hovered = response.hovered();
+                let fill = if pressed {
+                    self.shade
+                } else if hovered {
+                    self.hover_fill
+                } else {
+                    self.fill
+                };
+                let stroke = if hovered || pressed {
+                    Stroke::new(self.stroke.width.max(1.0), self.hover_border)
+                } else {
+                    self.stroke
+                };
+                shapes.push(egui::Shape::rect_filled(rect, self.rounding, fill));
+                if stroke.width > 0.0 {
+                    shapes.push(egui::Shape::rect_stroke(
+                        rect,
+                        self.rounding,
+                        stroke,
+                        egui::StrokeKind::Inside,
+                    ));
+                }
+                if response.has_focus() {
+                    shapes.push(egui::Shape::rect_stroke(
+                        rect.expand(1.5),
+                        CornerRadius::from(self.rounding.nw.saturating_add(1)),
+                        Stroke::new(2.0_f32, self.focus_color),
+                        egui::StrokeKind::Outside,
+                    ));
+                }
+            }
+            ui.painter().set(background, egui::Shape::Vec(shapes));
         }
         response
     }
@@ -700,12 +773,15 @@ pub fn themed_button<'a>(
     preferred_fg: Option<Color32>,
     palette: &AppPalette,
 ) -> StyledButton<'a> {
+    let colors = WorkbenchColors::from_palette(palette);
     let fg = contrast_text_c32(fill, preferred_fg, palette);
     StyledButton::new(
         egui::Button::new(RichText::new(text.into()).color(fg)),
         fill,
         fg,
-        WorkbenchColors::from_palette(palette).accent,
+        colors.border_subtle,
+        colors.accent,
+        colors.focus,
     )
 }
 
@@ -732,7 +808,12 @@ pub fn mode_tab_button_icon<'a>(
         (colors.raised, colors.text_secondary)
     };
     let fg = contrast_text_c32(bg, Some(pref_fg), palette);
-    let border_fg = if is_active { fg } else { colors.accent };
+    let border_fg = if is_active {
+        colors.accent
+    } else {
+        colors.border_subtle
+    };
+    let hover_border = if is_active { fg } else { colors.accent };
     let text = RichText::new(label.into()).strong().color(fg);
 
     let btn = if let Some(ic) = icon {
@@ -741,7 +822,8 @@ pub fn mode_tab_button_icon<'a>(
         egui::Button::new(text)
     };
 
-    StyledButton::new(btn, bg, fg, border_fg).min_size(Vec2::new(0.0, CONTROL_HEIGHT))
+    StyledButton::new(btn, bg, fg, border_fg, hover_border, colors.focus)
+        .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
 }
 
 /// Standard primary action button (e.g. Copy, Save, Apply) with guaranteed WCAG contrast.
@@ -760,18 +842,15 @@ pub fn action_button_icon<'a>(
     fill: Color32,
     palette: &AppPalette,
 ) -> StyledButton<'a> {
-    let fg = contrast_text_c32(
-        fill,
-        Some(WorkbenchColors::from_palette(palette).text_primary),
-        palette,
-    );
+    let colors = WorkbenchColors::from_palette(palette);
+    let fg = contrast_text_c32(fill, Some(colors.text_primary), palette);
     let text = RichText::new(label.into()).strong().color(fg);
     let btn = if let Some(ic) = icon {
         egui::Button::image_and_text(ic.image_tinted(CONTROL_ICON_SIZE, fg), text)
     } else {
         egui::Button::new(text)
     };
-    StyledButton::new(btn, fill, fg, WorkbenchColors::from_palette(palette).accent)
+    StyledButton::new(btn, fill, fg, fill, colors.accent, colors.focus)
         .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
 }
 
@@ -791,19 +870,23 @@ pub fn secondary_button_icon<'a>(
     fill: Color32,
     palette: &AppPalette,
 ) -> StyledButton<'a> {
-    let fg = contrast_text_c32(
-        fill,
-        Some(WorkbenchColors::from_palette(palette).text_secondary),
-        palette,
-    );
+    let colors = WorkbenchColors::from_palette(palette);
+    let fg = contrast_text_c32(fill, Some(colors.text_secondary), palette);
     let text = RichText::new(label.into()).color(fg);
     let btn = if let Some(ic) = icon {
         egui::Button::image_and_text(ic.image_tinted(CONTROL_ICON_SIZE, fg), text)
     } else {
         egui::Button::new(text)
     };
-    StyledButton::new(btn, fill, fg, hex_to_c32(&palette.right_hand_border))
-        .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
+    StyledButton::new(
+        btn,
+        fill,
+        fg,
+        colors.border_subtle,
+        colors.accent,
+        colors.focus,
+    )
+    .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
 }
 
 /// Standard danger / escape / dismiss button (e.g. Close, Delete, Burn) with guaranteed WCAG contrast.
@@ -822,18 +905,15 @@ pub fn danger_button_icon<'a>(
     fill: Color32,
     palette: &AppPalette,
 ) -> StyledButton<'a> {
-    let fg = contrast_text_c32(
-        fill,
-        Some(WorkbenchColors::from_palette(palette).text_primary),
-        palette,
-    );
+    let colors = WorkbenchColors::from_palette(palette);
+    let fg = contrast_text_c32(fill, Some(colors.text_primary), palette);
     let text = RichText::new(label.into()).strong().color(fg);
     let btn = if let Some(ic) = icon {
         egui::Button::image_and_text(ic.image_tinted(CONTROL_ICON_SIZE, fg), text)
     } else {
         egui::Button::new(text)
     };
-    StyledButton::new(btn, fill, fg, WorkbenchColors::from_palette(palette).danger)
+    StyledButton::new(btn, fill, fg, colors.danger, colors.danger, colors.focus)
         .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
 }
 
@@ -851,7 +931,9 @@ pub fn icon_button<'a>(
         egui::Button::image(icon.image_tinted(size, fg)),
         fill,
         fg,
+        colors.border_subtle,
         colors.accent,
+        colors.focus,
     )
     .min_size(Vec2::splat(CONTROL_HEIGHT))
 }
@@ -1081,7 +1163,7 @@ pub fn stat_pill(
 
 /// Width of a status pill, including both sides of its border.
 pub fn badge_pill_width(ui: &mut egui::Ui, label: &str) -> f32 {
-    let font = egui::TextStyle::Body.resolve(ui.style());
+    let font = egui::TextStyle::Small.resolve(ui.style());
     let text_width = ui.fonts_mut(|fonts| {
         fonts
             .layout_no_wrap(label.to_owned(), font, Color32::WHITE)
@@ -1099,14 +1181,134 @@ pub fn badge_pill(ui: &mut egui::Ui, label: &str, accent: Option<Color32>, palet
     egui::Frame::NONE
         .fill(bg)
         .corner_radius(CornerRadius::from(BADGE_CORNER_RADIUS))
-        .stroke(Stroke::new(1.0_f32, accent.unwrap_or(colors.border)))
+        .stroke(Stroke::new(1.0_f32, accent.unwrap_or(colors.border_subtle)))
         .inner_margin(egui::Margin::from(egui::vec2(
             BADGE_PADDING_X,
             BADGE_PADDING_Y,
         )))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(label).color(fg));
+            ui.label(egui::RichText::new(label).small().color(fg));
         });
+}
+
+/// Quiet uppercase section header with a subtle bottom hairline for sidebars and panels.
+pub fn section_header(ui: &mut egui::Ui, title: &str, palette: &AppPalette) {
+    let colors = WorkbenchColors::from_palette(palette);
+    ui.add_space(SPACE_XS);
+    ui.label(
+        egui::RichText::new(title.to_uppercase())
+            .small()
+            .color(colors.text_muted),
+    );
+    let rect = ui
+        .allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover())
+        .0;
+    ui.painter().line_segment(
+        [rect.left_center(), rect.right_center()],
+        Stroke::new(1.0_f32, colors.border_subtle),
+    );
+    ui.add_space(SPACE_XS);
+}
+
+/// Centered empty/unavailable view placeholder with muted icon, title, and optional subtitle.
+pub fn empty_state(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    title: &str,
+    subtitle: Option<&str>,
+    palette: &AppPalette,
+) {
+    let colors = WorkbenchColors::from_palette(palette);
+    let area = ui.available_rect_before_wrap();
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+        ui.vertical_centered(|ui| {
+            let content_h = if subtitle.is_some() { 76.0 } else { 52.0 };
+            let top_pad = ((area.height() - content_h) * 0.42).max(SPACE_MD);
+            ui.add_space(top_pad);
+            icon.ui(ui, 28.0, colors.text_muted);
+            ui.add_space(SPACE_SM);
+            ui.label(
+                egui::RichText::new(title)
+                    .size(SUBHEADING_FONT_SIZE)
+                    .color(colors.text_primary),
+            );
+            if let Some(subtitle) = subtitle {
+                ui.add_space(SPACE_XS);
+                ui.label(
+                    egui::RichText::new(subtitle)
+                        .small()
+                        .color(colors.text_muted),
+                );
+            }
+        });
+    });
+}
+
+/// Shared floating modal window frame with panel fill, subtle border, radius, and shadow.
+pub fn modal_window_frame(ctx: &egui::Context, palette: &AppPalette) -> egui::Frame {
+    let colors = WorkbenchColors::from_palette(palette);
+    egui::Frame::NONE
+        .fill(colors.panel)
+        .stroke(Stroke::new(1.0_f32, colors.border_subtle))
+        .corner_radius(CornerRadius::from(8.0))
+        .shadow(
+            ctx.style_of(if palette.is_dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            })
+            .visuals
+            .window_shadow,
+        )
+        .inner_margin(egui::Margin::same(14))
+}
+
+/// Shared modal header row with optional accent icon, title, right-aligned close button,
+/// and subtle bottom hairline. Returns `true` when the close button is clicked.
+pub fn modal_header(
+    ui: &mut egui::Ui,
+    icon: Option<Icon>,
+    title: &str,
+    palette: &AppPalette,
+) -> bool {
+    let colors = WorkbenchColors::from_palette(palette);
+    let mut close_clicked = false;
+    ui.horizontal(|ui| {
+        if let Some(icon) = icon {
+            icon.ui(ui, 18.0, colors.accent);
+        }
+        ui.label(
+            RichText::new(title)
+                .size(SUBHEADING_FONT_SIZE)
+                .strong()
+                .color(colors.text_primary),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            close_clicked = ui
+                .add(
+                    icon_button(
+                        Icon::Close,
+                        CONTROL_ICON_SIZE,
+                        colors.raised,
+                        Some(colors.text_secondary),
+                        palette,
+                    )
+                    .compact(),
+                )
+                .on_hover_text("Close (Esc)")
+                .clicked();
+        });
+    });
+    ui.add_space(SPACE_XS);
+    let line_rect = ui
+        .allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover())
+        .0;
+    ui.painter().line_segment(
+        [line_rect.left_center(), line_rect.right_center()],
+        Stroke::new(1.0_f32, colors.border_subtle),
+    );
+    ui.add_space(SPACE_SM);
+    close_clicked
 }
 
 /// Renders a standard labeled readout pair in sidebars (e.g. "Dimensions", "Duration").
@@ -1146,7 +1348,7 @@ pub fn zoom_control_bar(
 ) -> Option<ZoomAction> {
     let mut action = None;
     let colors = WorkbenchColors::from_palette(palette);
-    let btn_bg = colors.recessed;
+    let btn_bg = colors.raised;
     let zoom_in_btn = icon_button(Icon::ZoomIn, CONTROL_ICON_SIZE, btn_bg, None, palette);
     if ui
         .add(zoom_in_btn)
@@ -1559,23 +1761,23 @@ mod tests {
             image,
             center,
             radius,
-            16.0
+            10.0
         ));
         assert!(!split_handle_hit_test(
             Some(center + Vec2::splat(radius)),
             image,
             center,
             radius,
-            16.0
+            10.0
         ));
         assert!(split_handle_hit_test(
             Some(Pos2::new(center.x, image.top())),
             image,
             center,
             radius,
-            16.0
+            10.0
         ));
-        assert!(!split_handle_hit_test(None, image, center, radius, 16.0));
+        assert!(!split_handle_hit_test(None, image, center, radius, 10.0));
     }
 
     #[test]
@@ -1587,7 +1789,10 @@ mod tests {
             configure_workbench_style(&ctx);
             crate::ui_appearance::apply_visuals(&ctx, &palette);
             let style = ctx.global_style();
-            assert!(TextStyle::Small.resolve(&style).size >= BODY_FONT_SIZE);
+            assert_eq!(TextStyle::Small.resolve(&style).size, SMALL_FONT_SIZE);
+            assert!(SMALL_FONT_SIZE >= 12.0);
+            assert!(TextStyle::Small.resolve(&style).size < TextStyle::Body.resolve(&style).size);
+            assert!(TextStyle::Body.resolve(&style).size < TextStyle::Heading.resolve(&style).size);
             assert!(TextStyle::Button.resolve(&style).size >= BODY_FONT_SIZE);
             drop(style);
 
@@ -1864,5 +2069,45 @@ mod tests {
         let oversized = clamp_overlay_rect(Pos2::new(100.0, 90.0), Vec2::new(140.0, 20.0), bounds);
         assert_eq!(oversized.min.x, bounds.min.x);
         assert_eq!(oversized.max.y, bounds.max.y);
+    }
+
+    #[test]
+    fn modal_frame_and_header_render_in_both_appearances() {
+        for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
+            let palette = crate::ui_appearance::palette(appearance);
+            let ctx = egui::Context::default();
+            configure_workbench_style(&ctx);
+            let mut output = None;
+            for _ in 0..2 {
+                output = Some(crate::test_support::run_frame(
+                    &ctx,
+                    Default::default(),
+                    |ctx| {
+                        egui::Window::new("Modal check")
+                            .title_bar(false)
+                            .frame(modal_window_frame(ctx, &palette))
+                            .show(ctx, |ui| {
+                                let closed =
+                                    modal_header(ui, Some(Icon::Info), "Modal check", &palette);
+                                assert!(!closed);
+                                ui.label("Modal body");
+                            });
+                    },
+                ));
+            }
+            let mut texts = Vec::new();
+            fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+                match shape {
+                    egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                    _ => {}
+                }
+            }
+            for clipped in &output.unwrap().shapes {
+                collect(&clipped.shape, &mut texts);
+            }
+            assert!(texts.iter().any(|t| t == "Modal check"), "{texts:?}");
+            assert!(texts.iter().any(|t| t == "Modal body"), "{texts:?}");
+        }
     }
 }

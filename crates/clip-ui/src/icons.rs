@@ -636,12 +636,20 @@ pub struct IconLabel {
 
 impl IconLabel {
     pub fn show(self, ui: &mut Ui, color: Color32) {
-        let text = egui::RichText::new(self.text).color(color);
+        self.show_response(ui, color);
+    }
+
+    pub fn show_response(&self, ui: &mut Ui, color: Color32) -> egui::Response {
+        let text = egui::RichText::new(&self.text).color(color);
         if let Some(icon) = self.icon {
-            ui.add(icon.label(text));
+            ui.add(icon.label(text))
         } else {
-            ui.label(text);
+            ui.label(text)
         }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
     }
 }
 

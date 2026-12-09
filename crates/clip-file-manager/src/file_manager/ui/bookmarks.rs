@@ -2,18 +2,23 @@
 use super::*;
 
 impl FileManager {
-    pub(super) fn sidebar_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors) {
+    pub(super) fn sidebar_ui(
+        &mut self,
+        ui: &mut Ui,
+        colors: WorkbenchColors,
+        palette: &AppPalette,
+    ) {
         let bounds = ui.available_rect_before_wrap();
         let row = ROW_HEIGHT + ui.spacing().item_spacing.y;
         if !self.bookmarks.entries.is_empty() {
             let height =
-                (36.0 + self.bookmarks.entries.len() as f32 * row).min(bounds.height() * 0.35);
+                (28.0 + self.bookmarks.entries.len() as f32 * row).min(bounds.height() * 0.35);
             let panel = egui::Panel::bottom("files_bookmarks")
                 .exact_size(height)
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
                     ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                    self.bookmarks_ui(ui, colors);
+                    self.bookmarks_ui(ui, colors, palette);
                 });
             self.bookmark_drop_rect = Some(panel.response.rect.intersect(bounds));
         } else {
@@ -45,15 +50,15 @@ impl FileManager {
 
         if !self.mounts.entries.is_empty() {
             let available_height = ui.available_height();
-            let height = (36.0 + self.mounts.entries.len() as f32 * row)
+            let height = (28.0 + self.mounts.entries.len() as f32 * row)
                 .min(available_height * 0.4)
-                .max(36.0 + row);
+                .max(28.0 + row);
             egui::Panel::bottom("files_mounts")
                 .exact_size(height)
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
                     ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                    self.mounts_ui(ui, colors);
+                    self.mounts_ui(ui, colors, palette);
                 });
         }
 
@@ -61,7 +66,7 @@ impl FileManager {
             // Scroll areas allow a paint margin; keep it inside the space left
             // above Bookmarks and Mounts so tree rows cannot overlap its separator/header.
             ui.set_clip_rect(ui.clip_rect().intersect(ui.available_rect_before_wrap()));
-            self.tree_ui(ui, colors);
+            self.tree_ui(ui, colors, palette);
         });
         if let Some((rect, response)) = drop {
             let hovering = self
@@ -86,9 +91,8 @@ impl FileManager {
             }
         }
     }
-    fn bookmarks_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors) {
-        ui.add_space(4.0);
-        ui.heading("Bookmarks");
+    fn bookmarks_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
+        ui_ext::section_header(ui, "Bookmarks", palette);
         let mut open = None;
         let mut remove = None;
         egui::ScrollArea::vertical()

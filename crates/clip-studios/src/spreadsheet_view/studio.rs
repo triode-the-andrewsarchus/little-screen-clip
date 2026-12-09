@@ -141,6 +141,7 @@ impl SpreadsheetViewerState {
                         &tabs,
                         palette,
                     )
+                    .fill_width()
                     .show(ui)
                     {
                         self.active_sheet_idx = index;
@@ -148,10 +149,10 @@ impl SpreadsheetViewerState {
                         self.scroll_offset = Vec2::ZERO;
                     }
                     ui.add_space(crate::ui_ext::SPACE_XS);
+                } else {
+                    ui.separator();
+                    ui.add_space(crate::ui_ext::SPACE_XS);
                 }
-
-                ui.separator();
-                ui.add_space(crate::ui_ext::SPACE_XS);
 
                 // 3. Scrollable 2D X/Y Spreadsheet Table with Sticky Headers
                 let Some(sheet) = self.data.sheets.get(self.active_sheet_idx) else {

@@ -96,35 +96,38 @@ impl WorkbenchApp {
             self.update_mirror_texture(ctx);
         }
         // Top Header Panel: Mirror of Trofeo Screen + Tabs
-        let header_bg = hex_to_c32(&self.ui_palette.colors.surface_panel);
-        let brand_color = hex_to_c32(&self.ui_palette.left_hand_border);
-        let sub_color = hex_to_c32(&self.ui_palette.colors.text_secondary);
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(&self.ui_palette);
 
-        egui::Panel::top("header_panel")
+        let header = egui::Panel::top("header_panel")
             .frame(
                 egui::Frame::NONE
-                    .fill(header_bg)
+                    .fill(colors.panel)
                     .inner_margin(egui::Margin::from(egui::vec2(
                         crate::ui_ext::PANEL_INSET,
                         10.0,
                     ))),
             )
             .show(root, |ui| {
-                ui.horizontal_wrapped(|ui| {
+                let appearance_label = match self.config.workbench.appearance {
+                    WorkbenchAppearance::Dark => "Light mode [F4/F6]",
+                    WorkbenchAppearance::Light => "Dark mode [F4/F6]",
+                };
+                let paint_brand = |ui: &mut egui::Ui| {
                     let (brand_rect, _) = ui.allocate_exact_size(
                         egui::Vec2::splat(ui_ext::CONTROL_HEIGHT),
                         egui::Sense::hover(),
                     );
-                    ui.painter().rect_filled(
+                    let badge_radius = egui::CornerRadius::from(ui_ext::CARD_CORNER_RADIUS);
+                    ui.painter()
+                        .rect_filled(brand_rect, badge_radius, colors.recessed);
+                    ui.painter().rect_stroke(
                         brand_rect,
-                        egui::CornerRadius::from(ui_ext::CARD_CORNER_RADIUS),
-                        brand_color,
+                        badge_radius,
+                        egui::Stroke::new(1.0_f32, colors.border_subtle),
+                        egui::StrokeKind::Inside,
                     );
                     Icon::Clipboard
-                        .image_tinted(
-                            ui_ext::CONTROL_ICON_SIZE,
-                            ui_ext::contrast_text_c32(brand_color, None, &self.ui_palette),
-                        )
+                        .image_tinted(ui_ext::CONTROL_ICON_SIZE, colors.accent)
                         .paint_at(
                             ui,
                             egui::Rect::from_center_size(
@@ -132,50 +135,98 @@ impl WorkbenchApp {
                                 egui::Vec2::splat(ui_ext::CONTROL_ICON_SIZE),
                             ),
                         );
-                    ui.heading(
+                    ui.label(
                         egui::RichText::new("Little Screen Clip")
-                            .color(brand_color)
-                            .strong(),
+                            .size(ui_ext::SUBHEADING_FONT_SIZE)
+                            .strong()
+                            .color(colors.text_primary),
                     );
-                    ui.label(egui::RichText::new("Clipboard workbench").color(sub_color));
+                    ui.label(
+                        egui::RichText::new("Clipboard workbench")
+                            .size(ui_ext::SMALL_FONT_SIZE)
+                            .color(colors.text_muted),
+                    );
+                };
 
-                    let appearance_label = match self.config.workbench.appearance {
-                        WorkbenchAppearance::Dark => "Light mode [F4/F6]",
-                        WorkbenchAppearance::Light => "Dark mode [F4/F6]",
-                    };
-                    if ui
-                        .add(
-                            clip_ui::buttons::ButtonRole::Secondary
-                                .button(appearance_label, &self.ui_palette),
-                        )
-                        .on_hover_text(
-                            "Switch the workbench and little screen to the other color mode",
-                        )
-                        .clicked()
-                    {
-                        self.toggle_appearance(ctx);
-                    }
-                    self.render_mirror_presentation_controls(ui);
-                    if !self.state_loaded
-                        || (self.view == WorkbenchView::Palette
-                            && self.mirror_texture.is_none()
-                            && self.mirror_job.is_some())
-                    {
-                        ui.spinner();
-                        ui.label(if self.state_loaded {
-                            "Preparing preview…"
-                        } else {
-                            "Loading clipboard…"
+                if ui.available_width() >= 560.0 {
+                    ui.horizontal(|ui| {
+                        paint_brand(ui);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    clip_ui::buttons::ButtonRole::Secondary
+                                        .button(appearance_label, &self.ui_palette)
+                                        .compact(),
+                                )
+                                .on_hover_text(
+                                    "Switch the workbench and little screen to the other color mode",
+                                )
+                                .clicked()
+                            {
+                                self.toggle_appearance(ctx);
+                            }
+                            self.render_mirror_presentation_controls(ui);
                         });
-                    }
-                    if let Some(error) = &self.mirror_error {
-                        ui.label(format!("Preview unavailable: {error}"));
-                    }
-                    if self.spreadsheet_load_job.is_some() {
-                        ui.spinner();
-                        ui.label("Opening spreadsheet…");
-                    }
-                });
+                    });
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        paint_brand(ui);
+                        if ui
+                            .add(
+                                clip_ui::buttons::ButtonRole::Secondary
+                                    .button(appearance_label, &self.ui_palette)
+                                    .compact(),
+                            )
+                            .on_hover_text(
+                                "Switch the workbench and little screen to the other color mode",
+                            )
+                            .clicked()
+                        {
+                            self.toggle_appearance(ctx);
+                        }
+                        self.render_mirror_presentation_controls(ui);
+                    });
+                }
+
+                let mirror_pending = !self.state_loaded
+                    || (self.view == WorkbenchView::Palette
+                        && self.mirror_texture.is_none()
+                        && self.mirror_job.is_some());
+                if mirror_pending || self.mirror_error.is_some() || self.spreadsheet_load_job.is_some()
+                {
+                    ui.add_space(crate::ui_ext::SPACE_XS);
+                    ui.horizontal_wrapped(|ui| {
+                        if mirror_pending {
+                            ui.spinner();
+                            ui.label(
+                                egui::RichText::new(if self.state_loaded {
+                                    "Preparing preview…"
+                                } else {
+                                    "Loading clipboard…"
+                                })
+                                .size(ui_ext::SMALL_FONT_SIZE)
+                                .color(colors.text_muted),
+                            );
+                        }
+                        if let Some(error) = &self.mirror_error {
+                            ui.label(
+                                egui::RichText::new(format!("Preview unavailable: {error}"))
+                                    .size(ui_ext::SMALL_FONT_SIZE)
+                                    .color(colors.warning),
+                            );
+                        }
+                        if self.spreadsheet_load_job.is_some() {
+                            ui.spinner();
+                            ui.label(
+                                egui::RichText::new("Opening spreadsheet…")
+                                    .size(ui_ext::SMALL_FONT_SIZE)
+                                    .color(colors.text_muted),
+                            );
+                        }
+                    });
+                }
+
+                ui.add_space(crate::ui_ext::SPACE_XS);
 
                 // All workbench sections remain one click away on compact screens.
                 let tabs = [
@@ -192,6 +243,7 @@ impl WorkbenchApp {
                     &tabs,
                     &self.ui_palette,
                 )
+                .fill_width()
                 .show(ui)
                 {
                     self.view = view;
@@ -215,5 +267,10 @@ impl WorkbenchApp {
                     self.handle_mirror_action(mirror_action);
                 }
             });
+        let hr = header.response.rect;
+        root.painter().line_segment(
+            [hr.left_bottom(), hr.right_bottom()],
+            egui::Stroke::new(1.0_f32, colors.border_subtle),
+        );
     }
 }

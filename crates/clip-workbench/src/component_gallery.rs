@@ -526,7 +526,8 @@ impl ComponentGalleryState {
                         0.0..=1.0,
                         ui.spacing().slider_width,
                         palette,
-                    );
+                    )
+                    .on_hover_text("Level track slider");
                 });
 
                 render_section(&mut columns[0], "Bars and status", palette, |ui| {

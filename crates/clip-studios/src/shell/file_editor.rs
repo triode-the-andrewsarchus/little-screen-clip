@@ -63,9 +63,17 @@ impl FileEditor {
     }
     pub fn title_label(ui: &mut Ui, title: &str, tooltip: String, color: egui::Color32) {
         let can_rename = Self::current(ui.ctx()).is_some_and(|chrome| chrome.rename_enabled);
+        let bg = ui.painter().add(egui::Shape::Noop);
         let response = ui
-            .add(
-                egui::Label::new(egui::RichText::new(title).strong().size(22.0).color(color))
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let resp = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(title)
+                            .strong()
+                            .size(crate::ui_ext::HEADING_FONT_SIZE)
+                            .color(color),
+                    )
                     .truncate()
                     .selectable(!can_rename)
                     .sense(if can_rename {
@@ -73,18 +81,35 @@ impl FileEditor {
                     } else {
                         egui::Sense::hover()
                     }),
-            )
+                );
+                if can_rename && (resp.hovered() || resp.has_focus()) {
+                    crate::icons::Icon::Pencil.ui(ui, 13.0, ui.visuals().weak_text_color());
+                }
+                resp
+            })
+            .inner
             .on_hover_text(if can_rename {
                 format!("{tooltip}\nClick filename to rename")
             } else {
                 tooltip
             });
-        if can_rename
-            && response
+        if can_rename {
+            if response.hovered() {
+                ui.painter().set(
+                    bg,
+                    egui::Shape::rect_filled(
+                        response.rect.expand2(egui::vec2(4.0, 2.0)),
+                        4.0,
+                        ui.visuals().widgets.hovered.weak_bg_fill,
+                    ),
+                );
+            }
+            if response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
-        {
-            Self::request_rename(ui.ctx());
+            {
+                Self::request_rename(ui.ctx());
+            }
         }
     }
     pub fn request_rename(ctx: &Context) {
@@ -100,12 +125,13 @@ impl FileEditor {
         let Some(photo) = &mut chrome.photo else {
             return;
         };
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         ui.separator();
         ui.label(egui::RichText::new(format!("{} / {}", photo.index + 1, photo.count)).size(12.0));
         ui.add_enabled_ui(photo.enabled, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.spacing_mut().button_padding = egui::vec2(2.0, 1.0);
-            ui.spacing_mut().interact_size.y = 18.0;
+            ui.spacing_mut().interact_size.y = 20.0;
             if ui
                 .add(
                     clip_ui::buttons::ButtonRole::Secondary
@@ -120,13 +146,13 @@ impl FileEditor {
             }
             for rating in 1..=5 {
                 let color = if rating <= photo.rating {
-                    egui::Color32::from_rgb(245, 196, 85)
+                    colors.warning
                 } else {
-                    ui.visuals().weak_text_color()
+                    colors.text_muted
                 };
                 if ui
                     .add(
-                        egui::Button::image(crate::icons::Icon::Star.image_tinted(13.0, color))
+                        egui::Button::image(crate::icons::Icon::Star.image_tinted(14.0, color))
                             .frame(false),
                     )
                     .on_hover_text(format!("{rating} stars [{rating}]"))

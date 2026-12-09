@@ -861,16 +861,14 @@ impl ImagePreviewState {
     }
 
     pub(super) fn render_toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         egui::Frame::NONE
-            .fill(hex_to_c32(&palette.colors.surface_recessed))
+            .fill(colors.recessed)
             .inner_margin(egui::Margin::from(egui::vec2(
                 crate::ui_ext::PANEL_INSET,
                 crate::ui_ext::CONTROL_GROUP_INSET_Y,
             )))
-            .stroke(Stroke::new(
-                1.0_f32,
-                hex_to_c32(&palette.colors.surface_panel),
-            ))
+            .stroke(Stroke::new(1.0_f32, colors.border_subtle))
             .show(ui, |ui| {
                 {
                     // Tool Modes
@@ -904,6 +902,7 @@ impl ImagePreviewState {
                     };
                     if let Some(mode) =
                         crate::ui_tabs::TabBar::new("image_tools", selected, &tabs, palette)
+                            .fill_width()
                             .show(ui)
                     {
                         self.set_tool_mode(mode);
@@ -928,12 +927,17 @@ impl ImagePreviewState {
                     );
                 });
             egui::Window::new("Save Image As")
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .movable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .frame(clip_ui::ui_ext::modal_window_frame(ctx, palette))
                 .show(ctx, |ui| {
-                    ui.add_space(crate::ui_ext::SPACE_XS);
+                    if clip_ui::ui_ext::modal_header(ui, Some(Icon::Save), "Save Image As", palette)
+                    {
+                        self.dismiss_save_as();
+                    }
                     ui.label(egui::RichText::new("Enter destination file path:").strong());
                     ui.add_space(crate::ui_ext::SPACE_XS);
                     let path_field = ui.add_sized(

@@ -355,7 +355,7 @@ impl AudioPreviewState {
                 crate::ui_ext::PANEL_INSET,
                 crate::ui_ext::FOOTER_INSET_Y,
             )))
-            .stroke(Stroke::new(1.0_f32, colors.panel))
+            .stroke(Stroke::new(1.0_f32, colors.border_subtle))
             .show(ui, |ui| {
                 let stereo = self.is_stereo();
                 render_audio_tool_tabs(ui, &mut self.active_mode, palette, stereo);
@@ -376,6 +376,7 @@ fn render_audio_tool_tabs(
         .collect();
     if let Some(mode) = crate::ui_tabs::TabBar::new("audio_tools", *active_mode, &tabs, palette)
         .equal_widths()
+        .fill_width()
         .show(ui)
     {
         *active_mode = mode;
@@ -481,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn audio_tool_tabs_wrap_and_keep_equal_sizing() {
+    fn audio_tool_tabs_stay_single_row_and_inside_host() {
         for (width, stereo) in [
             (440.0, false),
             (1280.0, false),
@@ -508,44 +509,45 @@ mod tests {
                     });
                 },
             );
-            let colors = crate::ui_appearance::WorkbenchColors::from_palette(&palette);
-            let button_rects = output
+            let labels: Vec<_> = output
                 .shapes
                 .iter()
                 .filter_map(|shape| match &shape.shape {
-                    egui::epaint::Shape::Rect(rect)
-                        if (rect.rect.height() - crate::ui_ext::CONTROL_HEIGHT).abs() < 0.1
-                            && (rect.fill == colors.raised || rect.fill == colors.canvas) =>
-                    {
-                        Some(rect.rect)
-                    }
+                    egui::epaint::Shape::Text(text) => Some((
+                        text.galley.text().to_owned(),
+                        shape.clip_rect,
+                        Rect::from_min_size(text.pos, text.galley.size()),
+                    )),
                     _ => None,
                 })
-                .collect::<Vec<_>>();
-
-            assert_eq!(
-                button_rects.len(),
-                AudioToolMode::ALL.len() - usize::from(!stereo)
+                .collect();
+            assert!(
+                !labels.is_empty(),
+                "expected rendered tabs at width {width}"
             );
-            let channel_label_visible = output.shapes.iter().any(|clipped| match &clipped.shape {
-                egui::epaint::Shape::Text(text) => {
-                    text.galley.text() == AudioToolMode::ChannelTools.label()
-                }
-                _ => false,
-            });
-            assert_eq!(channel_label_visible, stereo);
-            assert!(button_rects.iter().all(|rect| {
-                (rect.width() - button_rects[0].width()).abs() < 0.1
-                    && rect.min.x >= host.min.x
-                    && rect.max.x <= host.max.x
-                    && rect.max.y <= host.max.y
-            }));
-            if width > 1000.0 {
+            let first_y = labels[0].2.center().y;
+            for (text, clip, rect) in &labels {
                 assert!(
-                    button_rects
-                        .iter()
-                        .all(|rect| (rect.min.y - button_rects[0].min.y).abs() < 0.1)
+                    (rect.center().y - first_y).abs() <= 2.0,
+                    "tab {text:?} wrapped onto another row at width {width}"
                 );
+                assert!(
+                    clip.right() <= host.max.x + 0.5,
+                    "tab {text:?} clip exceeds host width {width}: {clip:?}"
+                );
+            }
+            let channel_label_visible = labels
+                .iter()
+                .any(|(text, _, _)| text == AudioToolMode::ChannelTools.label());
+            if width > 1000.0 {
+                assert_eq!(channel_label_visible, stereo);
+                let baseline_matches = output.shapes.iter().any(|s| match &s.shape {
+                    egui::epaint::Shape::Rect(r) => {
+                        (r.rect.height() - 1.0).abs() < 0.1 && r.rect.width() >= width - 40.0
+                    }
+                    _ => false,
+                });
+                assert!(baseline_matches, "expected full-width baseline at {width}");
             }
         }
     }

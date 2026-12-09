@@ -103,19 +103,18 @@ impl eframe::App for WorkbenchApp {
         if self.view == WorkbenchView::Palette
             && let Some(strip) = &mut self.rolling_audio_strip
         {
+            let strip_colors =
+                crate::ui_appearance::WorkbenchColors::from_palette(&self.ui_palette);
             egui::Panel::bottom("rolling_audio_strip_panel")
                 .min_size(100.0)
                 .frame(
                     egui::Frame::NONE
-                        .fill(crate::hex_to_c32(&self.ui_palette.colors.canvas))
+                        .fill(strip_colors.canvas)
                         .inner_margin(egui::Margin::from(egui::vec2(
                             crate::ui_ext::PANEL_INSET,
                             crate::ui_ext::FOOTER_INSET_Y,
                         )))
-                        .stroke(egui::Stroke::new(
-                            1.0_f32,
-                            crate::hex_to_c32(&self.ui_palette.colors.surface_panel),
-                        )),
+                        .stroke(egui::Stroke::new(1.0_f32, strip_colors.border_subtle)),
                 )
                 .show(root, |ui| {
                     strip.render_ui(ui, &self.ui_palette, &mut host_action);
@@ -163,15 +162,17 @@ impl eframe::App for WorkbenchApp {
                     let mut open_midi_requested = None;
 
                     ui.horizontal_wrapped(|ui| {
+                        let palette_colors =
+                            crate::ui_appearance::WorkbenchColors::from_palette(&self.ui_palette);
                         ui.label(
                             egui::RichText::new(format!("Selected ({}): {}", self.selected_slots.len(), slot_labels.join(" + ")))
-                                .color(hex_to_c32(&self.ui_palette.harmonies.base))
+                                .color(palette_colors.accent)
                                 .strong(),
                         );
                         ui.label(
-                                egui::RichText::new(" • [Space] Hands  |  [1] L+L1  |  [2] L+L2  |  [3] 3 Left  |  [0] L only")
-                                    .color(hex_to_c32(&self.ui_palette.colors.text_muted))
-                                    .size(BODY_FONT_SIZE),
+                            egui::RichText::new("· [Space] Hands · [1] L+L1 · [2] L+L2 · [3] 3 Left · [0] L only")
+                                .color(palette_colors.text_muted)
+                                .small(),
                         );
 
                         if let Some((path, title)) = first_audio_item {
@@ -356,9 +357,12 @@ impl eframe::App for WorkbenchApp {
 
                     // Focus on entry, then leave keyboard focus under the user's control.
                     ui.horizontal(|ui| {
-                        ui.label(
+                        let search_colors =
+                            crate::ui_appearance::WorkbenchColors::from_palette(&self.ui_palette);
+                        Icon::Search.ui(ui, ui_ext::CONTROL_ICON_SIZE, search_colors.accent);
+                        let find_label = ui.label(
                             egui::RichText::new("Find action")
-                                .color(hex_to_c32(&self.ui_palette.harmonies.base))
+                                .color(search_colors.accent)
                                 .strong(),
                         );
                         let audio_region_active = self.is_audio_region_active();
@@ -367,10 +371,15 @@ impl eframe::App for WorkbenchApp {
                         if audio_region_active {
                             text_edit = text_edit.interactive(false);
                         }
-                        let response = ui.add_sized(
-                            [ui.available_width() - 20.0, ui_ext::CONTROL_HEIGHT],
-                            text_edit,
-                        );
+                        let response = ui
+                            .add_sized(
+                                [
+                                    (ui.available_width() - 20.0).max(80.0),
+                                    ui_ext::CONTROL_HEIGHT,
+                                ],
+                                text_edit,
+                            )
+                            .labelled_by(find_label.id);
                         let activate_from_audio = response.clicked()
                             || (response.hovered()
                                 && ctx.input(|i| i.pointer.primary_clicked()));
@@ -427,108 +436,113 @@ impl eframe::App for WorkbenchApp {
 impl WorkbenchApp {
     pub(crate) fn render_palette_action_list(&self, ui: &mut egui::Ui) -> Option<usize> {
         let filtered = self.filtered_actions();
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(&self.ui_palette);
         let mut clicked = None;
         let avail_h = ui.available_height().max(0.0);
-        egui::ScrollArea::vertical()
-            .max_height(avail_h)
-            .show(ui, |ui| {
-                if filtered.is_empty() {
-                    ui.add_space(10.0);
+        if filtered.is_empty() {
+            if !self.state_loaded || self.palette_ops_job.is_some() {
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.spinner();
                     ui.label(
                         egui::RichText::new(if !self.state_loaded {
                             "Loading clipboard…"
-                        } else if self.palette_ops_job.is_some() {
+                        } else {
                             "Preparing actions…"
-                        } else {
-                            "No matching actions or recipes found."
                         })
-                        .color(hex_to_c32(&self.ui_palette.colors.text_muted))
-                        .italics(),
+                        .color(colors.text_muted),
                     );
-                } else {
-                    for (idx, act) in filtered.iter().enumerate() {
-                        let is_selected = idx == self.selected_action_index;
-                        let bg = if is_selected {
-                            hex_to_c32(&self.ui_palette.colors.surface_panel)
-                        } else {
-                            hex_to_c32(&self.ui_palette.colors.surface_recessed)
-                        };
+                });
+            } else {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), avail_h.max(120.0)),
+                    egui::Layout::top_down(egui::Align::Center),
+                    |ui| {
+                        ui_ext::empty_state(
+                            ui,
+                            Icon::Search,
+                            "No matching actions or recipes found.",
+                            Some("Try another keyword or type / to browse recipes."),
+                            &self.ui_palette,
+                        );
+                    },
+                );
+            }
+            return None;
+        }
 
-                        let frame = egui::Frame::NONE
-                            .fill(bg)
-                            .inner_margin(egui::Margin::from(egui::vec2(
-                                crate::ui_ext::BUTTON_PADDING_X,
-                                crate::ui_ext::BUTTON_PADDING_Y,
-                            )))
-                            .corner_radius(crate::ui_ext::CONTROL_CORNER_RADIUS)
-                            .stroke(egui::Stroke::new(
-                                1.0_f32,
-                                if is_selected {
-                                    hex_to_c32(&self.ui_palette.harmonies.base)
-                                } else {
-                                    egui::Color32::TRANSPARENT
-                                },
-                            ));
+        egui::ScrollArea::vertical()
+            .max_height(avail_h)
+            .show(ui, |ui| {
+                for (idx, act) in filtered.iter().enumerate() {
+                    let is_selected = idx == self.selected_action_index;
+                    let bg = if is_selected {
+                        colors.panel
+                    } else {
+                        colors.recessed
+                    };
 
-                        let row = frame.show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                if is_selected {
-                                    Icon::Play.ui(
-                                        ui,
-                                        ui_ext::CONTROL_ICON_SIZE,
-                                        hex_to_c32(&self.ui_palette.harmonies.base),
-                                    );
-                                }
-                                let preferred_fg = if is_selected {
-                                    hex_to_c32(&self.ui_palette.colors.text_primary)
-                                } else {
-                                    hex_to_c32(&self.ui_palette.colors.text_secondary)
-                                };
-                                let label_color =
-                                    contrast_text_c32(bg, Some(preferred_fg), &self.ui_palette);
+                    let frame = egui::Frame::NONE
+                        .fill(bg)
+                        .inner_margin(egui::Margin::from(egui::vec2(
+                            crate::ui_ext::BUTTON_PADDING_X,
+                            crate::ui_ext::BUTTON_PADDING_Y,
+                        )))
+                        .corner_radius(crate::ui_ext::CONTROL_CORNER_RADIUS)
+                        .stroke(egui::Stroke::new(
+                            1.0_f32,
+                            if is_selected {
+                                colors.accent
+                            } else {
+                                colors.border_subtle
+                            },
+                        ));
 
-                                ui.label(
-                                    egui::RichText::new(act.label()).color(label_color).strong(),
-                                );
-                                let cat_color = if act.category() == "Recipe" {
-                                    hex_to_c32(&self.ui_palette.harmonies.triadic_1)
-                                } else {
-                                    hex_to_c32(&self.ui_palette.colors.text_secondary)
-                                };
-                                ui.label(
-                                    egui::RichText::new(format!("[{}]", act.category()))
-                                        .color(cat_color)
-                                        .size(BODY_FONT_SIZE)
-                                        .strong(),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(
-                                            egui::RichText::new(act.description())
-                                                .color(hex_to_c32(
-                                                    &self.ui_palette.colors.text_muted,
-                                                ))
-                                                .size(BODY_FONT_SIZE),
-                                        );
-                                    },
-                                );
-                            });
-                        });
-                        if self.daemon_mutation.is_none() {
-                            // Keyboard navigation remains owned by the palette.
-                            let sense = egui::Sense::CLICK;
-                            let id = ui.scope_id().with((idx, act.category(), act.label()));
-                            if ui
-                                .interact(row.response.rect, id, sense)
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked_by(egui::PointerButton::Primary)
-                            {
-                                clicked = Some(idx);
+                    let row = frame.show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if is_selected {
+                                Icon::Play.ui(ui, ui_ext::CONTROL_ICON_SIZE, colors.accent);
                             }
+                            let preferred_fg = if is_selected {
+                                colors.text_primary
+                            } else {
+                                colors.text_secondary
+                            };
+                            let label_color =
+                                contrast_text_c32(bg, Some(preferred_fg), &self.ui_palette);
+
+                            ui.label(egui::RichText::new(act.label()).color(label_color).strong());
+                            let cat_accent = (act.category() == "Recipe")
+                                .then_some(hex_to_c32(&self.ui_palette.harmonies.triadic_1));
+                            ui_ext::badge_pill(ui, act.category(), cat_accent, &self.ui_palette);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(act.description())
+                                                .small()
+                                                .color(colors.text_muted),
+                                        )
+                                        .truncate(),
+                                    );
+                                },
+                            );
+                        });
+                    });
+                    if self.daemon_mutation.is_none() {
+                        // Keyboard navigation remains owned by the palette.
+                        let sense = egui::Sense::CLICK;
+                        let id = ui.scope_id().with((idx, act.category(), act.label()));
+                        if ui
+                            .interact(row.response.rect, id, sense)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked_by(egui::PointerButton::Primary)
+                        {
+                            clicked = Some(idx);
                         }
-                        ui.add_space(2.0);
                     }
+                    ui.add_space(2.0);
                 }
             });
         clicked

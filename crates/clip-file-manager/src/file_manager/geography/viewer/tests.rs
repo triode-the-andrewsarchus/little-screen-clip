@@ -148,3 +148,174 @@ fn geojson_preview_and_null_geometry_selection_preserve_source_order() {
         Some(12.0)
     );
 }
+
+#[test]
+fn assets_modal_renders_all_tabs_and_filters_licenses() {
+    let mut viewer = Viewer::for_photos(AppConfig::default());
+    viewer.assets_job = None;
+    viewer.show_assets_panel = true;
+    let palette =
+        crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
+    let colors = WorkbenchColors::from_palette(&palette);
+    let ctx = egui::Context::default();
+    crate::ui_ext::configure_workbench_style(&ctx);
+
+    fn collect_texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+            egui::Shape::Vec(shapes) => {
+                for s in shapes {
+                    collect_texts(s, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let extract_texts = |output: &egui::FullOutput| -> Vec<String> {
+        let mut out = Vec::new();
+        for clipped in &output.shapes {
+            collect_texts(&clipped.shape, &mut out);
+        }
+        out
+    };
+
+    let render_modal_texts = |viewer: &mut Viewer| -> Vec<String> {
+        let mut last = None;
+        for _ in 0..2 {
+            last = Some(clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|_ui| {
+                        viewer.assets_modal(ctx, &palette, colors, true);
+                    });
+                },
+            ));
+        }
+        extract_texts(&last.unwrap())
+    };
+
+    for tab in [
+        AssetsDialogTab::BaseMaps,
+        AssetsDialogTab::Terrain,
+        AssetsDialogTab::Astronomy,
+        AssetsDialogTab::Licenses,
+    ] {
+        viewer.assets_tab = tab;
+        let texts = render_modal_texts(&mut viewer);
+        assert!(
+            texts.iter().any(|t| t == "Offline Assets & Licenses"),
+            "{tab:?}: {texts:?}"
+        );
+        match tab {
+            AssetsDialogTab::BaseMaps => assert!(
+                texts.iter().any(|t| t == "Natural Earth & Cities"),
+                "{texts:?}"
+            ),
+            AssetsDialogTab::Terrain => assert!(
+                texts.iter().any(|t| t == "GEBCO 15″ Global Terrain"),
+                "{texts:?}"
+            ),
+            AssetsDialogTab::Astronomy => assert!(
+                texts.iter().any(|t| t == "Sky & Earth Night Lighting"),
+                "{texts:?}"
+            ),
+            AssetsDialogTab::Licenses => {
+                assert!(
+                    texts.iter().any(|t| t == "EARTH BASEMAPS & TERRAIN")
+                        && texts.iter().any(|t| t == "Natural Earth"),
+                    "{texts:?}"
+                );
+            }
+        }
+    }
+
+    viewer.assets_tab = AssetsDialogTab::Licenses;
+    viewer.license_filter = "Stellarium".into();
+    let filtered_texts = render_modal_texts(&mut viewer);
+    assert!(
+        filtered_texts
+            .iter()
+            .any(|t| t == "Stellarium Modern Figures"),
+        "{filtered_texts:?}"
+    );
+    assert!(!filtered_texts.iter().any(|t| t == "Natural Earth"));
+
+    viewer.license_filter = "zzzz-no-such-source".into();
+    let empty_texts = render_modal_texts(&mut viewer);
+    assert!(
+        empty_texts.iter().any(|t| t == "No matching sources"),
+        "{empty_texts:?}"
+    );
+
+    let esc_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 720.0),
+        )),
+        events: vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..Default::default()
+    };
+    let _ = clip_ui::test_support::run_frame(&ctx, esc_input, |ctx| {
+        ctx.root_ui(|ui| {
+            let mut close = false;
+            viewer.ui(ui, &mut close, &palette);
+            assert!(!close, "Escape should close assets modal before viewer");
+        });
+    });
+    assert!(!viewer.show_assets_panel);
+}
+
+#[test]
+fn earth_toolbar_renders_cleanly_in_both_appearances() {
+    for appearance in [
+        little_clip_core::config::WorkbenchAppearance::Dark,
+        little_clip_core::config::WorkbenchAppearance::Light,
+    ] {
+        let mut viewer = Viewer::for_photos(AppConfig::default());
+        let palette = crate::ui_appearance::palette(appearance);
+        let ctx = egui::Context::default();
+        crate::ui_ext::configure_workbench_style(&ctx);
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 120.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        viewer.earth_toolbar(ui, &palette);
+                    });
+                });
+            },
+        );
+        let texts: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.iter().any(|t| t == "Auto 3D→2D"), "{texts:?}");
+        assert!(texts.iter().any(|t| t.starts_with("Layers (")), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Assets & Licenses…"), "{texts:?}");
+    }
+}

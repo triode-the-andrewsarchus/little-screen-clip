@@ -8,11 +8,10 @@ use super::escape_hatch::EscapeHatch;
 use super::panel::{
     PANEL_MAX_HEIGHT, PANEL_MAX_WIDTH, PANEL_MIN_HEIGHT, PANEL_MIN_WIDTH, PanelState,
 };
-use crate::hex_to_c32;
 use crate::ui_appearance::WorkbenchColors;
 use crate::ui_ext::{
-    CONTROL_CORNER_RADIUS, CONTROL_HEIGHT, CONTROL_ICON_SIZE, FOOTER_INSET_Y, PANEL_INSET,
-    SPACE_MD, SPACE_SM, SPACE_XS, StatusToast, contrast_text_c32, equal_button_width,
+    CONTROL_CORNER_RADIUS, CONTROL_HEIGHT, CONTROL_ICON_SIZE, FOOTER_INSET_Y, HEADING_FONT_SIZE,
+    PANEL_INSET, SPACE_MD, SPACE_SM, SPACE_XS, StatusToast,
 };
 use egui::{self, Color32, CornerRadius, Rect, Stroke, Vec2};
 use little_clip_core::palette::AppPalette;
@@ -90,6 +89,9 @@ impl StudioPanelLayout {
     pub fn with_panel_sizes(mut self, state: &PanelState) -> Self {
         self.left_width = state.left_width.clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH);
         self.right_width = state.right_width.clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH);
+        if state.right_collapsed {
+            self.right = false;
+        }
         self.bottom_height = state
             .bottom_height
             .clamp(PANEL_MIN_HEIGHT, PANEL_MAX_HEIGHT);
@@ -235,6 +237,19 @@ impl StudioPanelLayout {
         if response.clicked() || response.drag_started() {
             response.request_focus();
         }
+        if response.has_focus() {
+            ui.memory_mut(|memory| {
+                memory.set_focus_lock_filter(
+                    id,
+                    egui::EventFilter {
+                        horizontal_arrows: horizontal,
+                        vertical_arrows: !horizontal,
+                        ..Default::default()
+                    },
+                )
+            });
+        }
+        let colors = WorkbenchColors::from_palette(palette);
         let grip = Rect::from_center_size(
             rect.center(),
             if horizontal {
@@ -243,13 +258,14 @@ impl StudioPanelLayout {
                 Vec2::new(34.0, 3.0)
             },
         );
-        let color = if response.hovered() || response.dragged() {
-            &palette.harmonies.base
+        let color = if response.has_focus() {
+            colors.focus
+        } else if response.hovered() || response.dragged() {
+            colors.accent
         } else {
-            &palette.colors.text_muted
+            colors.border_subtle
         };
-        ui.painter()
-            .rect_filled(grip, CornerRadius::same(2), hex_to_c32(color));
+        ui.painter().rect_filled(grip, CornerRadius::same(2), color);
         response
     }
 
@@ -397,20 +413,20 @@ impl StudioPanelLayout {
         palette: &AppPalette,
         add_contents: impl FnOnce(&mut egui::Ui),
     ) {
+        let colors = WorkbenchColors::from_palette(palette);
+        let border = 1.0_f32;
+        let inset = (SPACE_SM + border) * 2.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             ui.set_clip_rect(rect);
             egui::Frame::NONE
-                .fill(hex_to_c32(&palette.colors.surface_recessed))
-                .stroke(Stroke::new(
-                    1.0_f32,
-                    hex_to_c32(&palette.colors.surface_panel),
-                ))
+                .fill(colors.recessed)
+                .stroke(Stroke::new(border, colors.border_subtle))
                 .corner_radius(CornerRadius::from(CONTROL_CORNER_RADIUS))
                 .inner_margin(egui::Margin::from(SPACE_SM))
                 .show(ui, |ui| {
-                    ui.set_width((rect.width() - SPACE_SM * 2.0).max(1.0));
-                    ui.set_max_width((rect.width() - SPACE_SM * 2.0).max(1.0));
-                    ui.set_height((rect.height() - SPACE_SM * 2.0).max(1.0));
+                    ui.set_width((rect.width() - inset).max(1.0));
+                    ui.set_max_width((rect.width() - inset).max(1.0));
+                    ui.set_height((rect.height() - inset).max(1.0));
                     egui::ScrollArea::vertical()
                         .id_salt(id)
                         .auto_shrink([false, false])
@@ -436,14 +452,12 @@ impl StudioPanelLayout {
         palette: &AppPalette,
         add_contents: impl FnOnce(&mut egui::Ui),
     ) {
+        let colors = WorkbenchColors::from_palette(palette);
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             ui.set_clip_rect(rect);
             egui::Frame::NONE
-                .fill(hex_to_c32(&palette.colors.surface_recessed))
-                .stroke(Stroke::new(
-                    1.0_f32,
-                    hex_to_c32(&palette.colors.surface_panel),
-                ))
+                .fill(colors.recessed)
+                .stroke(Stroke::new(1.0_f32, colors.border_subtle))
                 .corner_radius(CornerRadius::from(CONTROL_CORNER_RADIUS))
                 .inner_margin(egui::Margin::from(SPACE_SM))
                 .show(ui, add_contents);
@@ -562,31 +576,11 @@ impl<'a> StudioShell<'a> {
         }
         let palette = self.palette;
         let colors = WorkbenchColors::from_palette(palette);
-        let header_accent = match self.icon {
-            Some(Icon::Image | Icon::Diff) => hex_to_c32(&palette.right_hand_border),
-            Some(Icon::Midi | Icon::Model3d | Icon::BinaryDiff) => {
-                hex_to_c32(&palette.harmonies.triadic_1)
-            }
-            Some(Icon::Text | Icon::Book | Icon::Code | Icon::Pdf) => {
-                hex_to_c32(&palette.harmonies.tetradic_2)
-            }
-            _ => colors.accent,
-        };
         let mut clicked_hatch = None;
-        let hatch_width = equal_button_width(
-            ui,
-            &self
-                .escape_hatches
-                .iter()
-                .map(|hatch| hatch.label.as_str())
-                .collect::<Vec<_>>(),
-            true,
-        );
 
-        egui::Frame::NONE
+        let header = egui::Frame::NONE
             .fill(colors.panel)
             .inner_margin(egui::Margin::from(egui::vec2(PANEL_INSET, SPACE_SM)))
-            .stroke(Stroke::new(1.0_f32, colors.border))
             .show(ui, |ui| {
                 let (row_rect, _) = ui.allocate_exact_size(
                     Vec2::new(ui.available_width(), CONTROL_HEIGHT),
@@ -600,12 +594,12 @@ impl<'a> StudioShell<'a> {
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         text,
-                        egui::FontId::monospace(14.0),
+                        egui::FontId::monospace(crate::ui_ext::MONO_FONT_SIZE),
                         colors.accent,
                     );
                 }
-                // Allocate the functional controls first. Their width determines how much
-                // space the title can use; a long filename must never draw over them.
+                // Allocate the functional controls from the right edge inward.
+                // Close sits at the far-right corner, followed by escape hatches and studio actions.
                 let mut action_ui = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(row_rect)
@@ -614,36 +608,69 @@ impl<'a> StudioShell<'a> {
                 action_ui.set_clip_rect(row_rect);
                 {
                     let ui = &mut action_ui;
-                    // Place the actions at the far right of the title row.
-                    for (idx, hatch) in self.escape_hatches.iter().enumerate().rev() {
-                        let role = if hatch.is_primary {
-                            clip_ui::buttons::ButtonRole::Primary
-                        } else {
-                            clip_ui::buttons::ButtonRole::Secondary
-                        };
-                        let btn = role
-                            .button_with_icon(hatch.icon, &hatch.label, palette)
-                            .min_size(Vec2::new(hatch_width, CONTROL_HEIGHT));
-
-                        if ui.add(btn).on_hover_text(&hatch.tooltip).clicked() {
-                            clicked_hatch = Some(idx);
+                    if file_editor.is_none() {
+                        let close_btn = crate::ui_ext::icon_button(
+                            Icon::Close,
+                            CONTROL_ICON_SIZE,
+                            colors.raised,
+                            None,
+                            palette,
+                        )
+                        .min_size(Vec2::splat(CONTROL_HEIGHT));
+                        let resp = ui.add(close_btn).on_hover_text("Close (Esc)");
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Close")
+                        });
+                        if resp.clicked() {
+                            *self.close = true;
                         }
                         ui.add_space(SPACE_XS);
                     }
 
-                    right_actions(ui);
-
-                    if file_editor.is_none() {
-                        let close_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                            Some(Icon::Close),
-                            "Close (Esc)",
+                    if self.escape_hatches.len() == 1 {
+                        let hatch = &self.escape_hatches[0];
+                        let btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+                            hatch.icon.or(Some(Icon::Link)),
+                            &hatch.label,
                             palette,
                         );
-
-                        if ui.add(close_btn).clicked() {
-                            *self.close = true;
+                        if ui.add(btn).on_hover_text(&hatch.tooltip).clicked() {
+                            clicked_hatch = Some(0);
                         }
+                        ui.add_space(SPACE_XS);
+                    } else if self.escape_hatches.len() >= 2 {
+                        let open_btn = ui
+                            .add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+                                Some(Icon::Link),
+                                "Open in…",
+                                palette,
+                            ))
+                            .on_hover_text("Open file in an external application");
+                        egui::Popup::menu(&open_btn)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                            .show(|ui| {
+                                ui.set_min_width(170.0);
+                                for (idx, hatch) in self.escape_hatches.iter().enumerate() {
+                                    let icon = hatch.icon.unwrap_or(Icon::Link);
+                                    let resp = ui
+                                        .add(egui::Button::image_and_text(
+                                            icon.image_tinted(
+                                                CONTROL_ICON_SIZE,
+                                                colors.text_primary,
+                                            ),
+                                            &hatch.label,
+                                        ))
+                                        .on_hover_text(&hatch.tooltip);
+                                    if resp.clicked() {
+                                        clicked_hatch = Some(idx);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        ui.add_space(SPACE_XS);
                     }
+
+                    right_actions(ui);
                 }
 
                 let title_right = (action_ui.min_rect().left() - SPACE_SM).max(row_rect.left());
@@ -718,21 +745,23 @@ impl<'a> StudioShell<'a> {
                 if let Some(icon) = self.icon {
                     let (icon_rect, _) = name_ui
                         .allocate_exact_size(Vec2::splat(CONTROL_HEIGHT), egui::Sense::hover());
-                    name_ui.painter().rect_filled(
+                    name_ui.painter().rect(
                         icon_rect,
                         CornerRadius::from(CONTROL_CORNER_RADIUS),
-                        header_accent,
+                        colors.recessed,
+                        Stroke::new(1.0_f32, colors.border_subtle),
+                        egui::StrokeKind::Inside,
                     );
-                    icon.image_tinted(
-                        CONTROL_ICON_SIZE,
-                        contrast_text_c32(header_accent, None, palette),
-                    )
-                    .paint_at(
-                        &name_ui,
-                        Rect::from_center_size(icon_rect.center(), Vec2::splat(CONTROL_ICON_SIZE)),
-                    );
+                    icon.image_tinted(CONTROL_ICON_SIZE, colors.accent)
+                        .paint_at(
+                            &name_ui,
+                            Rect::from_center_size(
+                                icon_rect.center(),
+                                Vec2::splat(CONTROL_ICON_SIZE),
+                            ),
+                        );
                 }
-                let title_font = egui::FontId::proportional(22.0);
+                let title_font = egui::FontId::proportional(HEADING_FONT_SIZE);
                 let visible_title = self
                     .compact_title
                     .as_deref()
@@ -770,6 +799,11 @@ impl<'a> StudioShell<'a> {
                     colors.text_primary,
                 );
             });
+        let hr = header.response.rect;
+        ui.painter().line_segment(
+            [hr.left_bottom(), hr.right_bottom()],
+            Stroke::new(1.0_f32, colors.border_subtle),
+        );
 
         clicked_hatch
     }
@@ -802,7 +836,7 @@ impl<'a> StudioShell<'a> {
             center_width
         };
 
-        egui::Frame::NONE
+        let footer = egui::Frame::NONE
             .fill(colors.recessed)
             .inner_margin(egui::Margin::from(egui::vec2(PANEL_INSET, FOOTER_INSET_Y)))
             .show(ui, |ui| {
@@ -814,7 +848,7 @@ impl<'a> StudioShell<'a> {
                             }
                             ui.add(
                                 egui::Label::new(
-                                    egui::RichText::new(hints).color(colors.text_muted),
+                                    egui::RichText::new(hints).small().color(colors.text_muted),
                                 )
                                 .wrap_mode(if center_width > 0.0 {
                                     egui::TextWrapMode::Truncate
@@ -834,16 +868,21 @@ impl<'a> StudioShell<'a> {
                                         .monospace()
                                         .color(colors.accent),
                                 )
-                                .wrap(),
+                                .wrap_mode(if center_width > 0.0 {
+                                    egui::TextWrapMode::Truncate
+                                } else {
+                                    egui::TextWrapMode::Wrap
+                                }),
                             );
                         }
                     };
                     if center_width > 0.0 {
-                        let side_width = ((ui.available_width()
+                        let rest = (ui.available_width()
                             - center_width
                             - 2.0 * ui.spacing().item_spacing.x)
-                            / 2.0)
                             .max(0.0);
+                        let min_toast_w = if toast.is_some() { 150.0 } else { 0.0 };
+                        let side_width = (rest / 2.0).min((rest - min_toast_w).max(0.0)).max(0.0);
                         ui.allocate_ui_with_layout(
                             Vec2::new(side_width, 24.0),
                             egui::Layout::left_to_right(egui::Align::Center),
@@ -878,6 +917,11 @@ impl<'a> StudioShell<'a> {
                     );
                 });
             });
+        let fr = footer.response.rect;
+        ui.painter().line_segment(
+            [fr.left_top(), fr.right_top()],
+            Stroke::new(1.0_f32, colors.border_subtle),
+        );
     }
 }
 
@@ -1087,7 +1131,7 @@ mod tests {
     }
 
     #[test]
-    fn related_external_editor_actions_share_width() {
+    fn multiple_external_editors_collapse_to_open_in_menu() {
         let ctx = egui::Context::default();
         crate::ui_ext::configure_workbench_style(&ctx);
         let palette =
@@ -1105,45 +1149,16 @@ mod tests {
             });
         });
 
-        fn outline_width(shape: &egui::epaint::Shape, text_center: f32) -> Option<f32> {
-            match shape {
-                egui::epaint::Shape::Vec(shapes) => shapes
-                    .iter()
-                    .find_map(|shape| outline_width(shape, text_center)),
-                egui::epaint::Shape::Rect(rect)
-                    if rect.stroke.width > 0.0
-                        && (rect.rect.height() - crate::ui_ext::CONTROL_HEIGHT).abs() < 0.1
-                        && rect.rect.left() <= text_center
-                        && text_center <= rect.rect.right() =>
-                {
-                    Some(rect.rect.width())
-                }
-                _ => None,
-            }
-        }
-
-        let hatch_widths: Vec<_> = ["Krita", "Inkscape", "Nomacs"]
+        let texts: Vec<_> = output
+            .shapes
             .iter()
-            .map(|label| {
-                let text_center = output
-                    .shapes
-                    .iter()
-                    .find_map(|clipped| match &clipped.shape {
-                        egui::epaint::Shape::Text(text) if text.galley.text() == *label => {
-                            Some(text.pos.x + text.galley.size().x * 0.5)
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| panic!("missing hatch label {label}"));
-                output
-                    .shapes
-                    .iter()
-                    .find_map(|clipped| outline_width(&clipped.shape, text_center))
-                    .unwrap_or_else(|| panic!("missing button background for {label}"))
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
             })
             .collect();
-        assert_eq!(hatch_widths.len(), 3);
-        assert!(hatch_widths.iter().all(|width| *width == hatch_widths[0]));
+        assert!(texts.iter().any(|t| t == "Open in…"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "Krita"), "{texts:?}");
     }
 
     #[test]
@@ -1235,12 +1250,9 @@ mod tests {
                 "6000×6000 (1:1)",
                 "WEBP",
                 "554.4 KB",
-                "Close (Esc)",
                 "Save As...",
                 "Copy",
-                "Krita",
-                "Inkscape",
-                "Nomacs",
+                "Open in…",
             ];
             let visible: Vec<_> = labels.iter().map(|label| visible_text(label)).collect();
             for pair in visible.windows(2) {

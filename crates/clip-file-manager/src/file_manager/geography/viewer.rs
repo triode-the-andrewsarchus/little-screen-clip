@@ -41,6 +41,15 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum AssetsDialogTab {
+    #[default]
+    BaseMaps,
+    Terrain,
+    Astronomy,
+    Licenses,
+}
+
 pub(in crate::file_manager) struct Viewer {
     document: Document,
     overlay: overlay::Overlay,
@@ -72,6 +81,8 @@ pub(in crate::file_manager) struct Viewer {
     assets_job: Option<Task<(Arc<BasemapAssets>, u64, detail::Status)>>,
     prompt_dismissed: bool,
     show_assets_panel: bool,
+    assets_tab: AssetsDialogTab,
+    license_filter: String,
     tiles: tiles::Tiles,
     render_error: Option<String>,
     terrain_download: terrain_download::Regional,
@@ -208,6 +219,8 @@ impl Viewer {
             assets_job: Some(job),
             prompt_dismissed: false,
             show_assets_panel: false,
+            assets_tab: AssetsDialogTab::BaseMaps,
+            license_filter: String::new(),
             tiles: tiles::Tiles::default(),
             render_error: None,
             terrain_download: terrain_download::Regional::default(),
@@ -267,8 +280,8 @@ impl Viewer {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
-        StudioShell::new("Geography", Icon::Image, palette, close)
-            .render_header(ui, |ui| self.header_controls(ui));
+        StudioShell::new("Geography", Icon::Globe, palette, close)
+            .render_header(ui, |ui| self.header_controls(ui, palette));
         self.scene_ui(ui, palette, None);
     }
 
@@ -278,16 +291,24 @@ impl Viewer {
         palette: &AppPalette,
         photos: &mut PhotoLayer<'_>,
     ) {
-        ui.horizontal_wrapped(|ui| self.header_controls(ui));
+        ui.horizontal_wrapped(|ui| self.header_controls(ui, palette));
         self.scene_ui(ui, palette, Some(photos));
     }
 
-    fn header_controls(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Find").on_hover_text("Ctrl+F").clicked() {
+    fn header_controls(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        if ui
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .button_with_icon(Some(Icon::Search), "Find", palette)
+                    .compact(),
+            )
+            .on_hover_text("Ctrl+F")
+            .clicked()
+        {
             self.finder.open();
         }
-        if self.downloader.active == Some(DownloadPack::SolarSystem) {
-            self.download_progress(ui);
+        if self.downloader.active == Some(DownloadPack::SolarSystem) && !self.show_assets_panel {
+            self.download_progress(ui, palette);
         }
     }
 
@@ -298,14 +319,22 @@ impl Viewer {
         photos: Option<&mut PhotoLayer<'_>>,
     ) {
         self.timeline.preview(None);
+        if self.show_assets_panel
+            && ui
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.show_assets_panel = false;
+        }
         if ui.is_enabled() {
             self.finder.shortcut(ui.ctx());
         }
         let colors = WorkbenchColors::from_palette(palette);
         let showing_earth =
             self.solar_system.is_none() && self.world.is_none() && self.sight.is_none();
-        if showing_earth || self.show_assets_panel {
-            self.download_prompt_banner(ui, palette, colors, showing_earth);
+        self.download_prompt_banner(ui, palette, colors, showing_earth);
+        if self.show_assets_panel {
+            self.assets_modal(ui.ctx(), palette, colors, showing_earth);
         }
 
         if let Some(world) = self.world.as_mut() {

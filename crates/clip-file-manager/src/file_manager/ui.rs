@@ -70,12 +70,22 @@ impl FileManager {
         if self.browser_modal() {
             ui.disable();
         }
-        self.toolbar(ui, palette);
-        self.search_ui(ui, palette);
-        self.answer_columns_ui(ui, palette);
-        self.sync_preview_context();
-        self.media_view_toolbar(ui, palette);
-        ui.separator();
+        let colors = WorkbenchColors::from_palette(palette);
+        let header = egui::Frame::NONE
+            .fill(colors.panel)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                self.toolbar(ui, palette);
+                self.search_ui(ui, palette);
+                self.answer_columns_ui(ui, palette);
+                self.sync_preview_context();
+                self.media_view_toolbar(ui, palette);
+            });
+        let hr = header.response.rect;
+        ui.painter().line_segment(
+            [hr.left_bottom(), hr.right_bottom()],
+            egui::Stroke::new(1.0_f32, colors.border_subtle),
+        );
         self.docked_panels(ui, palette);
         // A coalesced header click can also clear focus during the later list
         // background interaction. Restore it only after that interaction ends.
@@ -207,13 +217,18 @@ impl FileManager {
         let colors = WorkbenchColors::from_palette(palette);
         if self.shelf.open {
             let height = (ui.available_height() * 0.38).clamp(144.0, 224.0);
-            egui::Panel::bottom("file_manager_shelf")
+            let shelf_panel = egui::Panel::bottom("file_manager_shelf")
                 .exact_size(height)
                 .frame(egui::Frame::NONE.fill(colors.recessed).inner_margin(8.0))
                 .show(ui, |ui| {
                     ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                     self.shelf_ui(ui, palette);
                 });
+            let sr = shelf_panel.response.rect;
+            ui.painter().line_segment(
+                [sr.left_top(), sr.right_top()],
+                egui::Stroke::new(1.0_f32, colors.border_subtle),
+            );
         }
         let last_active = self
             .last_status
@@ -231,11 +246,11 @@ impl FileManager {
                 .as_ref()
                 .is_some_and(|directory| directory.skipped > 0)
         {
-            egui::Panel::bottom("file_manager_status")
+            let status_panel = egui::Panel::bottom("file_manager_status")
                 .default_size(80.0)
                 .min_size(if self.error.is_some() { 80.0 } else { 56.0 })
                 .max_size(150.0)
-                .frame(egui::Frame::NONE.inner_margin(6.0))
+                .frame(egui::Frame::NONE.fill(colors.panel).inner_margin(6.0))
                 .show(ui, |ui| {
                     ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                     egui::ScrollArea::vertical()
@@ -243,13 +258,28 @@ impl FileManager {
                         .max_height(ui.available_height())
                         .show(ui, |ui| self.status(ui, colors, palette));
                 });
+            let st_r = status_panel.response.rect;
+            ui.painter().line_segment(
+                [st_r.left_top(), st_r.right_top()],
+                egui::Stroke::new(1.0_f32, colors.border_subtle),
+            );
         }
         if !self.is_photo_globe() {
-            egui::Panel::left("file_manager_folders")
+            let sidebar_panel = egui::Panel::left("file_manager_folders")
                 .default_size(240.0)
                 .size_range(150.0..=400.0)
                 .resizable(true)
-                .show(ui, |ui| self.sidebar_ui(ui, colors));
+                .frame(
+                    egui::Frame::NONE
+                        .fill(colors.recessed)
+                        .inner_margin(egui::Margin::same(6)),
+                )
+                .show(ui, |ui| self.sidebar_ui(ui, colors, palette));
+            let lr = sidebar_panel.response.rect;
+            ui.painter().line_segment(
+                [lr.right_top(), lr.right_bottom()],
+                egui::Stroke::new(1.0_f32, colors.border_subtle),
+            );
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(
@@ -589,19 +619,21 @@ impl FileManager {
             ) {
                 self.parent();
             }
-            let address_width = (ui.available_width() - 235.0).max(80.0);
+            let address_width = (ui.available_width() - 255.0).max(80.0);
             self.address_ui(ui, address_width);
             self.index_ui(ui);
             if nav_button(ui, Icon::Repeat, "Refresh [F5]", true, palette) {
                 self.refresh();
             }
             if ui
-                .add(clip_ui::buttons::ButtonRole::Secondary.button(
+                .add(ui_ext::mode_tab_button_icon(
+                    Some(Icon::Eye),
                     if self.show_hidden {
                         "Hidden: on"
                     } else {
                         "Hidden: off"
                     },
+                    self.show_hidden,
                     palette,
                 ))
                 .on_hover_text("Show hidden files [Ctrl+H]")
@@ -1003,9 +1035,8 @@ impl FileManager {
             self.restore_scroll = true;
         }
     }
-    fn tree_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors) {
-        ui.heading("Folders");
-        ui.separator();
+    fn tree_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
+        ui_ext::section_header(ui, "Folders", palette);
         let rows = self.tree.rows(self.show_hidden);
         let salt = "file_manager_tree";
         let mut scroll = egui::ScrollArea::both()
@@ -2330,7 +2361,8 @@ mod tests {
             .or_default()
             .directory =
             Some(super::super::filesystem::read_directory(&engineering, &cancel).unwrap());
-        let colors = WorkbenchColors::from_palette(&AppPalette::default());
+        let palette = AppPalette::default();
+        let colors = WorkbenchColors::from_palette(&palette);
         let ctx = egui::Context::default();
         let mut draw = |path: &std::path::Path| {
             browser.tree.reveal(path);
@@ -2342,7 +2374,8 @@ mod tests {
                 },
                 |ctx| {
                     ctx.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| browser.tree_ui(ui, colors))
+                        egui::CentralPanel::default()
+                            .show(ui, |ui| browser.tree_ui(ui, colors, &palette))
                     });
                 },
             )

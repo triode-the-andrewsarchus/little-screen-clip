@@ -3,10 +3,14 @@ use crate::file_manager::geography_downloader::{
     AssetDownloader, asset_workers,
     viewfinder::{self, Plan},
 };
+use crate::ui_appearance::WorkbenchColors;
+use clip_ui::buttons::ButtonRole::{Primary, Secondary};
+use clip_ui::ui_ext::{CONTROL_CORNER_RADIUS, SMALL_FONT_SIZE, SPACE_XS};
 use little_clip_core::{
     config::AppConfig,
     geography::basemap::{BasemapAssets, GlobeCamera},
     jobs::task::Task,
+    palette::AppPalette,
 };
 use std::sync::Arc;
 
@@ -75,11 +79,20 @@ impl Regional {
         assets: Option<&Arc<BasemapAssets>>,
         config: &AppConfig,
         downloader: &mut AssetDownloader,
+        palette: &AppPalette,
     ) {
+        let colors = WorkbenchColors::from_palette(palette);
         if let Some(job) = &self.job {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(80));
-            ui.label("Checking Viewfinder coverage and archive sizes…");
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    egui::RichText::new("Checking Viewfinder coverage and archive sizes…")
+                        .small()
+                        .color(colors.text_muted),
+                );
+            });
             if let Some(result) = job.poll() {
                 self.job = None;
                 match result {
@@ -89,21 +102,30 @@ impl Regional {
                 }
             }
         }
-        ui.separator();
-        ui.hyperlink_to(
-            "Viewfinder 1″ terrain (about 30 m)",
-            "https://viewfinderpanoramas.org/dem1d.html",
-        );
+        ui.horizontal_wrapped(|ui| {
+            ui.hyperlink_to(
+                "Viewfinder 1″ terrain (about 30 m)",
+                "https://viewfinderpanoramas.org/dem1d.html",
+            );
+        });
+        ui.add_space(SPACE_XS);
         if let Some(bounds) = bounds(camera, self.viewport).filter(|b| viewfinder::region_fits(*b))
         {
             match self.coverage(ui, assets, bounds) {
                 Some(true) => {
-                    ui.label("1″ terrain is already installed for this view.");
+                    ui.colored_label(
+                        colors.success,
+                        "1″ terrain is already installed for this view.",
+                    );
                 }
                 Some(false)
                     if self.job.is_none()
                         && ui
-                            .button("Find 1″ terrain downloads for this view…")
+                            .add(
+                                Secondary
+                                    .button("Find 1″ terrain downloads for this view…", palette)
+                                    .compact(),
+                            )
                             .clicked() =>
                 {
                     self.plan = None;
@@ -116,58 +138,105 @@ impl Regional {
                     ));
                 }
                 None => {
-                    ui.label("Checking installed 1″ terrain…");
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            egui::RichText::new("Checking installed 1″ terrain…")
+                                .small()
+                                .color(colors.text_muted),
+                        );
+                    });
                 }
                 _ => {}
             }
         } else {
             self.invalidate_coverage();
-            ui.label("Zoom in on a region in 2D Map to find 1″ terrain downloads.");
+            ui.label(
+                egui::RichText::new("Zoom in on a region in 2D Map to find 1″ terrain downloads.")
+                    .small()
+                    .color(colors.text_muted),
+            );
         }
+        let mut start_download = None;
         if let Some(plan) = &self.plan {
+            ui.add_space(SPACE_XS);
             let count = plan.archives.len();
-            if count == 0 {
-                ui.label(format!(
-                    "Viewfinder archives for the estimated region are already installed ({}).",
-                    plan.already_installed
-                ));
-            } else {
-                ui.label(format!("{count} archives · {} download · {} uncompressed terrain · up to {} additional space during installation", bytes(plan.download_bytes), bytes(plan.installed_bytes), bytes(plan.peak_bytes)));
-                ui.label("Terrain is stored compressed; disk estimates use its uncompressed upper bound.");
-                ui.label("Archives include surrounding terrain beyond the current view. Sizes come from server ZIP metadata; estimates are cached.");
-                ui.label(format!(
-                    "Archives: {}",
-                    plan.archives
-                        .iter()
-                        .map(|a| a.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-                let remaining = plan.free_bytes;
-                let allowed = plan.peak_bytes <= remaining;
-                if !allowed {
-                    ui.label(format!(
-                        "This estimate exceeds the {} available on the geography filesystem.",
-                        bytes(remaining)
-                    ));
-                }
-                if ui
-                    .add_enabled(
-                        allowed && downloader.active.is_none(),
-                        egui::Button::new(format!(
-                            "Download {} of 1″ terrain",
-                            bytes(plan.download_bytes)
-                        )),
-                    )
-                    .clicked()
-                {
-                    downloader.start_viewfinder(config, plan.clone());
-                    self.plan = None;
-                }
-            }
+            egui::Frame::NONE
+                .fill(colors.recessed)
+                .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
+                .corner_radius(egui::CornerRadius::from(CONTROL_CORNER_RADIUS))
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    if count == 0 {
+                        ui.label(format!(
+                            "Viewfinder archives for the estimated region are already installed ({}).",
+                            plan.already_installed
+                        ));
+                    } else {
+                        ui.strong(format!(
+                            "{count} archives · {} download · {} uncompressed · up to {} peak",
+                            bytes(plan.download_bytes),
+                            bytes(plan.installed_bytes),
+                            bytes(plan.peak_bytes)
+                        ));
+                        ui.label(
+                            egui::RichText::new(
+                                "Terrain is stored compressed; disk estimates use its uncompressed upper bound. Archives include surrounding terrain beyond the current view.",
+                            )
+                            .size(SMALL_FONT_SIZE)
+                            .color(colors.text_muted),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Archives: {}",
+                                plan.archives
+                                    .iter()
+                                    .map(|a| a.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ))
+                            .size(SMALL_FONT_SIZE)
+                            .color(colors.text_secondary),
+                        );
+                        let remaining = plan.free_bytes;
+                        let allowed = plan.peak_bytes <= remaining;
+                        if !allowed {
+                            ui.colored_label(
+                                colors.warning,
+                                format!(
+                                    "This estimate exceeds the {} available on the geography filesystem.",
+                                    bytes(remaining)
+                                ),
+                            );
+                        }
+                        ui.add_space(SPACE_XS);
+                        if ui
+                            .add_enabled(
+                                allowed && downloader.active.is_none(),
+                                Primary
+                                    .button(
+                                        format!(
+                                            "Download {} of 1″ terrain",
+                                            bytes(plan.download_bytes)
+                                        ),
+                                        palette,
+                                    )
+                                    .compact(),
+                            )
+                            .clicked()
+                        {
+                            start_download = Some(plan.clone());
+                        }
+                    }
+                });
+        }
+        if let Some(plan) = start_download {
+            downloader.start_viewfinder(config, plan);
+            self.plan = None;
         }
         if let Some(error) = &self.error {
-            ui.label(error);
+            ui.add_space(SPACE_XS);
+            ui.colored_label(colors.warning, error);
         }
     }
 }

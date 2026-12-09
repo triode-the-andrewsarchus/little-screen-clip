@@ -196,18 +196,44 @@ impl Transfers {
         };
         let mut decision = None;
         let mut cancel = false;
-        egui::Window::new("Destination already exists").id(egui::Id::unique("file_transfer_conflict"))
-            .collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        egui::Window::new("Destination already exists")
+            .id(egui::Id::unique("file_transfer_conflict"))
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(clip_ui::ui_ext::modal_window_frame(ctx, palette))
             .show(ctx, |ui| {
-                ui.label(format!("Source: {}", display_path(&conflict.source)));
-                ui.label(format!("Destination: {}", display_path(&conflict.destination)));
+                cancel |= clip_ui::ui_ext::modal_header(
+                    ui,
+                    Some(Icon::Alert),
+                    "Destination already exists",
+                    palette,
+                );
+                egui::Frame::NONE
+                    .fill(colors.recessed)
+                    .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
+                    .corner_radius(egui::CornerRadius::from(
+                        clip_ui::ui_ext::CONTROL_CORNER_RADIUS,
+                    ))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.label(format!("Source: {}", display_path(&conflict.source)));
+                        ui.label(format!(
+                            "Destination: {}",
+                            display_path(&conflict.destination)
+                        ));
+                    });
+                ui.add_space(clip_ui::ui_ext::SPACE_XS);
                 ui.colored_label(colors.warning, "Replace discards the previous destination, including its contents if it is a folder. It cannot be undone here.");
                 ui.checkbox(&mut running.apply_all, "Apply Replace or Skip to remaining conflicts in this batch");
+                ui.add_space(clip_ui::ui_ext::SPACE_XS);
                 ui.horizontal(|ui| {
                     if ui.add(ButtonRole::Destructive.button("Replace", palette)).clicked() { decision = Some(Decision::Replace); }
                     if ui.add(ButtonRole::Secondary.button("Skip", palette)).clicked() { decision = Some(Decision::Skip); }
-                    cancel = ui.add(ButtonRole::Secondary.button("Cancel batch", palette)).clicked();
+                    cancel |= ui.add(ButtonRole::Secondary.button("Cancel batch", palette)).clicked();
                 });
+                ui.add_space(clip_ui::ui_ext::SPACE_XS);
                 ui.horizontal(|ui| {
                     ui.label("Another name:");
                     ui.text_edit_singleline(&mut self.conflict_name);
@@ -253,10 +279,13 @@ impl Transfers {
             "Move to Trash?"
         };
         egui::Window::new(title)
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(clip_ui::ui_ext::modal_window_frame(ctx, palette))
             .show(ctx, |ui| {
+                cancel |= clip_ui::ui_ext::modal_header(ui, Some(Icon::Trash), title, palette);
                 ui.label(format!("{} selected items", confirmation.paths.len()));
                 if confirmation.permanent {
                     ui.colored_label(
@@ -264,11 +293,27 @@ impl Transfers {
                         "This removes these files and folders permanently. There is no Undo.",
                     );
                 }
-                ui.label("Enter confirms; Escape cancels.");
-                for path in confirmation.paths.iter().take(10) {
-                    ui.label(display_path(path));
-                }
-                ui.horizontal(|ui| {
+                ui.add_space(clip_ui::ui_ext::SPACE_XS);
+                egui::Frame::NONE
+                    .fill(colors.recessed)
+                    .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
+                    .corner_radius(egui::CornerRadius::from(
+                        clip_ui::ui_ext::CONTROL_CORNER_RADIUS,
+                    ))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        for path in confirmation.paths.iter().take(10) {
+                            ui.label(display_path(path));
+                        }
+                    });
+                ui.add_space(clip_ui::ui_ext::SPACE_XS);
+                ui.label(
+                    egui::RichText::new("Enter confirms · Escape cancels.")
+                        .small()
+                        .color(colors.text_muted),
+                );
+                ui.add_space(clip_ui::ui_ext::SPACE_SM);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     accept = ui
                         .add(ButtonRole::Destructive.button(
                             if confirmation.permanent {
@@ -279,7 +324,7 @@ impl Transfers {
                             palette,
                         ))
                         .clicked();
-                    cancel = ui
+                    cancel |= ui
                         .add(ButtonRole::Secondary.button("Cancel", palette))
                         .clicked();
                 });
@@ -312,26 +357,78 @@ impl Transfers {
         }
         let mut close = false;
         let mut restore = false;
-        egui::Window::new("Trash").default_size([640.0, 420.0]).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        egui::Window::new("Trash")
+            .title_bar(false)
+            .default_size([640.0, 420.0])
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(clip_ui::ui_ext::modal_window_frame(ctx, palette))
             .show(ctx, |ui| {
+                close |= clip_ui::ui_ext::modal_header(ui, Some(Icon::Trash), "Trash", palette);
                 ui.horizontal(|ui| {
-                    if ui.add(ButtonRole::Secondary.button("Refresh", palette)).clicked() { self.trash.invalidate(); }
-                    restore = ui.add_enabled(!self.trash.selected.is_empty(), ButtonRole::Primary.button("Restore selected", palette)).clicked();
-                    close = ui.add(ButtonRole::Secondary.button("Close", palette)).clicked();
-                });
-                ui.label("Restore returns files to their original folders and refuses to overwrite existing entries.");
-                if self.trash.pending.is_some() { ui.spinner(); }
-                if let Some(error) = &self.trash.error { ui.colored_label(colors.danger, error); }
-                egui::ScrollArea::vertical().max_height(320.0).show_rows(ui, 28.0, self.trash.items.len(), |ui, range| {
-                    for index in range {
-                        let item = &self.trash.items[index];
-                        let mut selected = self.trash.selected.contains(&item.id);
-                        if ui.checkbox(&mut selected, display_path(&item.original_path())).changed() {
-                            if selected { self.trash.selected.insert(item.id.clone()); } else { self.trash.selected.remove(&item.id); }
-                        }
+                    if ui
+                        .add(ButtonRole::Secondary.button("Refresh", palette).compact())
+                        .clicked()
+                    {
+                        self.trash.invalidate();
                     }
+                    restore = ui
+                        .add_enabled(
+                            !self.trash.selected.is_empty(),
+                            ButtonRole::Primary
+                                .button("Restore selected", palette)
+                                .compact(),
+                        )
+                        .clicked();
+                    close |= ui
+                        .add(ButtonRole::Secondary.button("Close", palette).compact())
+                        .clicked();
                 });
-                if self.trash.items.is_empty() && self.trash.pending.is_none() { ui.label("Trash is empty."); }
+                ui.add_space(clip_ui::ui_ext::SPACE_XS);
+                ui.label(
+                    egui::RichText::new(
+                        "Restore returns files to their original folders and refuses to overwrite existing entries.",
+                    )
+                    .small()
+                    .color(colors.text_muted),
+                );
+                if self.trash.pending.is_some() {
+                    ui.spinner();
+                }
+                if let Some(error) = &self.trash.error {
+                    ui.colored_label(colors.danger, error);
+                }
+                ui.add_space(clip_ui::ui_ext::SPACE_XS);
+                if self.trash.items.is_empty() && self.trash.pending.is_none() {
+                    clip_ui::ui_ext::empty_state(
+                        ui,
+                        Icon::Trash,
+                        "Trash is empty.",
+                        Some("Deleted files appear here for recovery."),
+                        palette,
+                    );
+                } else {
+                    egui::ScrollArea::vertical().max_height(300.0).show_rows(
+                        ui,
+                        28.0,
+                        self.trash.items.len(),
+                        |ui, range| {
+                            for index in range {
+                                let item = &self.trash.items[index];
+                                let mut selected = self.trash.selected.contains(&item.id);
+                                if ui
+                                    .checkbox(&mut selected, display_path(&item.original_path()))
+                                    .changed()
+                                {
+                                    if selected {
+                                        self.trash.selected.insert(item.id.clone());
+                                    } else {
+                                        self.trash.selected.remove(&item.id);
+                                    }
+                                }
+                            }
+                        },
+                    );
+                }
             });
         close |= ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
         if restore {

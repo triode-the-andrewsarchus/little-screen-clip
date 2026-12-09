@@ -144,6 +144,7 @@ impl PdfNavigation {
         ];
         if let Some(tab) = TabBar::new("pdf-left-tabs", self.left, &tabs, palette)
             .equal_widths()
+            .fill_width()
             .show(ui)
         {
             self.left = tab;
@@ -464,6 +465,7 @@ impl PdfEditorState {
         ];
         if let Some(tab) = TabBar::new("pdf-right-tabs", tab, &tabs, palette)
             .equal_widths()
+            .fill_width()
             .show(ui)
         {
             self.navigation.right = Some(tab);

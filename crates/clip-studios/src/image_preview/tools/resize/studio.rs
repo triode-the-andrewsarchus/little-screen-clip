@@ -25,6 +25,7 @@ impl ImagePreviewState {
         if let Some(mode) =
             crate::ui_tabs::TabBar::new("resize_modes", self.resize_state.sub_tab, &tabs, palette)
                 .equal_widths()
+                .fill_width()
                 .show(ui)
         {
             self.resize_state.sub_tab = mode;

@@ -121,18 +121,36 @@ impl ConstellationState {
         let Some(pending) = &self.duplicate_layers else {
             return;
         };
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         let mut decision = None;
         egui::Window::new("Duplicate sample layers")
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .frame(clip_ui::ui_ext::modal_window_frame(ctx, palette))
             .show(ctx, |ui| {
+                if clip_ui::ui_ext::modal_header(
+                    ui,
+                    Some(crate::icons::Icon::Alert),
+                    "Duplicate sample layers",
+                    palette,
+                ) {
+                    decision = Some(false);
+                }
                 ui.label(format!(
                     "Pad {} already contains this sample, or the drop includes it more than once.",
                     pending.drop.index + 1
                 ));
-                ui.label("Identical layers can increase loudness and reinforce the same sound.");
-                ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(
+                        "Identical layers can increase loudness and reinforce the same sound.",
+                    )
+                    .small()
+                    .color(colors.text_muted),
+                );
+                ui.add_space(clip_ui::ui_ext::SPACE_SM);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add(clip_ui::buttons::ButtonRole::Primary.button("Add anyway", palette))
                         .clicked()

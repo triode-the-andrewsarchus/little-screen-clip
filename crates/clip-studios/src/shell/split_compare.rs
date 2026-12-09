@@ -4,7 +4,7 @@
 //! with draggable dividing knob, contrast divider stroke, texture UV partitioning,
 //! and double-click center reset.
 
-use crate::ui_ext::{CONTROL_HEIGHT, paint_split_handle};
+use crate::ui_ext::{CONTROL_HEIGHT, CanvasBadge, paint_split_handle_state};
 use egui::{self, Color32, Pos2, Rect, Response, Stroke};
 use little_clip_core::palette::AppPalette;
 
@@ -83,12 +83,42 @@ impl<'a> SplitCompareView<'a> {
 
         // Draggable knob
         let knob_center = Pos2::new(split_x, img_rect.center().y);
-        let knob_radius = paint_split_handle(painter, knob_center, palette);
-
-        // Drag and click interaction
         let ptr_pos = response
             .hover_pos()
             .or_else(|| response.interact_pointer_pos());
+        let approx_radius = CONTROL_HEIGHT * 0.5;
+        let active_hover = crate::ui_ext::split_handle_hit_test(
+            ptr_pos,
+            img_rect,
+            knob_center,
+            approx_radius,
+            CONTROL_HEIGHT / 2.0,
+        );
+        let knob_radius = paint_split_handle_state(
+            painter,
+            knob_center,
+            active_hover || *self.is_dragging,
+            palette,
+        );
+
+        // Processing badge when preview is not ready yet
+        if self.proc_tex.is_none() {
+            CanvasBadge {
+                heading: "Processing…",
+                value: None,
+                accent: None,
+            }
+            .paint(
+                painter,
+                Pos2::new(img_rect.right() - 8.0, img_rect.top() + 8.0),
+                egui::Align2::RIGHT_TOP,
+                img_rect,
+                160.0,
+                palette,
+            );
+        }
+
+        // Drag and click interaction
         let near_divider = crate::ui_ext::split_handle_hit_test(
             ptr_pos,
             img_rect,
@@ -109,7 +139,7 @@ impl<'a> SplitCompareView<'a> {
             if response.dragged()
                 && let Some(pos) = ptr_pos
             {
-                let norm = ((pos.x - img_rect.min.x) / img_rect.width()).clamp(0.01, 0.99);
+                let norm = ((pos.x - img_rect.min.x) / img_rect.width()).clamp(0.02, 0.98);
                 *self.split_pos = norm;
             }
             if response.drag_stopped() {

@@ -64,21 +64,27 @@ impl ImagePreviewState {
                     );
                 } else if self.convert_state.is_running_optipng {
                     ui.add(egui::Spinner::new().size(13.0).color(accent));
-                    ui.label(
-                        egui::RichText::new("Optimizing PNG…")
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .color(accent),
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new("Optimizing PNG…")
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .color(accent),
+                        )
+                        .truncate(),
                     );
                 } else if self.convert_state.is_pending() {
                     ui.add(egui::Spinner::new().size(13.0).color(accent));
-                    ui.label(
-                        egui::RichText::new(if self.convert_state.is_encoding {
-                            "Encoding preview…"
-                        } else {
-                            "Waiting for changes…"
-                        })
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .color(accent),
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(if self.convert_state.is_encoding {
+                                "Encoding preview…"
+                            } else {
+                                "Waiting for changes…"
+                            })
+                            .size(crate::ui_ext::BODY_FONT_SIZE)
+                            .color(accent),
+                        )
+                        .truncate(),
                     );
                 }
             },
@@ -188,31 +194,47 @@ impl ImagePreviewState {
 
         if !self.convert_state.lossless {
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Quality")
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .strong()
-                        .color(text),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), 20.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
                     ui.label(
-                        egui::RichText::new(format!("{}%", self.convert_state.quality))
+                        egui::RichText::new("Quality")
                             .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .monospace()
-                            .color(accent),
+                            .strong()
+                            .color(text),
                     );
-                });
-            });
-            let mut quality = self.convert_state.quality;
-            ui.spacing_mut().slider_width = ui.available_width();
-            if ui
-                .add(egui::Slider::new(&mut quality, 1..=100).show_value(false))
-                .on_hover_text("Higher quality produces a larger file")
-                .changed()
-            {
-                self.convert_state.quality = quality;
-                changed = true;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{}%", self.convert_state.quality))
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .monospace()
+                                .color(accent),
+                        );
+                    });
+                },
+            );
+            let mut quality = self.convert_state.quality as f32;
+            let slider_width = ui.available_width().max(48.0);
+            let slider_response = clip_ui::sliders::render_track_slider(
+                ui,
+                &mut quality,
+                1.0..=100.0,
+                slider_width,
+                palette,
+            )
+            .on_hover_text("Higher quality produces a larger file; double-click to reset");
+            if slider_response.double_clicked() {
+                if self.convert_state.quality != 80 {
+                    self.convert_state.quality = 80;
+                    changed = true;
+                }
+            } else if slider_response.changed() {
+                let next = (quality.round() as u8).clamp(1, 100);
+                if next != self.convert_state.quality {
+                    self.convert_state.quality = next;
+                    changed = true;
+                }
             }
         }
 
@@ -340,8 +362,7 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_SM);
         ui.label(
             egui::RichText::new("Drag the canvas divider to compare before and after.")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .italics()
+                .small()
                 .color(muted),
         );
 
@@ -362,8 +383,7 @@ impl ImagePreviewState {
         }
 
         ui.add_space(crate::ui_ext::SPACE_XS);
-        let apply =
-            clip_ui::buttons::ButtonRole::Secondary.button("Apply to canvas (Enter)", palette);
+        let apply = clip_ui::buttons::ButtonRole::Secondary.button("Apply (Enter)", palette);
         if ui
             .add_enabled_ui(output_ready, |ui| {
                 ui.add_sized([ui.available_width(), crate::ui_ext::CONTROL_HEIGHT], apply)

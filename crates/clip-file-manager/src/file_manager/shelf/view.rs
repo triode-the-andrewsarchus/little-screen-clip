@@ -17,6 +17,7 @@ impl FileManager {
         }
         let mut action = None;
         self.shelf_header(ui, palette, &mut action);
+        ui.add_space(clip_ui::ui_ext::SPACE_XS);
         let height = ((ui.available_height() - 10.0) / 2.0).clamp(24.0, 96.0);
         self.shelf.rows_ui(ui, palette, height, &mut action);
         if let Some(action) = action {
@@ -26,9 +27,14 @@ impl FileManager {
 
     fn shelf_header(&mut self, ui: &mut Ui, palette: &AppPalette, action: &mut Option<Action>) {
         let colors = WorkbenchColors::from_palette(palette);
-        egui::ScrollArea::horizontal().id_salt("shelf_actions").max_height(28.0).show(ui, |ui| ui.horizontal(|ui| {
+        egui::ScrollArea::horizontal().id_salt("shelf_actions").max_height(32.0).show(ui, |ui| ui.horizontal(|ui| {
             ui.add(Icon::Layers.label(egui::RichText::new("Shelf").strong()));
-            ui.small(format!("{} collected", self.shelf.entries.len()));
+            clip_ui::ui_ext::badge_pill(
+                ui,
+                &format!("{} collected", self.shelf.entries.len()),
+                None,
+                palette,
+            );
             self.shelf.selected_controls(ui, self.directory.is_some(), action, palette);
             ui.menu_button("More", |ui| {
                 if ui.add_enabled(!self.shelf.busy(), egui::Button::new("Refresh hands and previews")).clicked() { *action = Some(Action::Refresh); ui.close(); }

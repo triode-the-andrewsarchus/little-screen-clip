@@ -123,8 +123,8 @@ impl EscapeHatchLauncher {
         now: f64,
     ) -> bool {
         match Self::spawn_with_fallback(app_name, command, file_path) {
-            Ok(_) => {
-                toast.clear();
+            Ok(msg) => {
+                toast.set(crate::ui_ext::StatusMessage::new(Icon::Link, msg), now);
                 true
             }
             Err(msg) => {

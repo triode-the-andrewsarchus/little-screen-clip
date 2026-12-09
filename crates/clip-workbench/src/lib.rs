@@ -832,33 +832,35 @@ fn render_auto_actions(
     config: &mut AppConfig,
     palette: &AppPalette,
 ) -> (Option<bool>, AutoActionsLayout) {
+    let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
     let mut layout = AutoActionsLayout::default();
     let mut changed = None;
     ui.add_space(crate::ui_ext::SPACE_XS);
     ui.horizontal_wrapped(|ui| {
-        Icon::Settings.ui(ui, 18.0, hex_to_c32(&palette.harmonies.base));
+        Icon::Settings.ui(ui, 18.0, colors.accent);
         layout.header = ui
-            .heading(
+            .label(
                 egui::RichText::new("Matched Auto-Actions")
-                    .color(hex_to_c32(&palette.harmonies.base))
+                    .size(crate::ui_ext::SUBHEADING_FONT_SIZE)
+                    .color(colors.text_primary)
                     .strong(),
             )
             .rect;
         layout.subtitle = ui
             .label(
-                egui::RichText::new("— Actions trigger automatically on clipboard match")
-                    .color(hex_to_c32(&palette.colors.text_secondary)),
+                egui::RichText::new("Actions trigger automatically on clipboard match")
+                    .small()
+                    .color(colors.text_muted),
             )
             .rect;
     });
     ui.add_space(crate::ui_ext::SPACE_SM);
 
     egui::ScrollArea::vertical().show(ui, |ui| {
-        let card_bg = hex_to_c32(&palette.colors.surface_raised);
-        let card_stroke = hex_to_c32(&palette.chrome_border);
+        let card_bg = colors.panel;
         let card = egui::Frame::NONE
             .fill(card_bg)
-            .stroke(egui::Stroke::new(1.0_f32, card_stroke))
+            .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
             .corner_radius(egui::CornerRadius::same(8))
             .inner_margin(egui::Margin::symmetric(16, 14))
             .show(ui, |ui| {
@@ -866,7 +868,7 @@ fn render_auto_actions(
                     let mut trim = config.auto_actions.trim_link_tracking;
                     let title_color = contrast_text_c32(
                         card_bg,
-                        Some(hex_to_c32(&palette.colors.text_primary)),
+                        Some(colors.text_primary),
                         palette,
                     );
                     let cb = ui.checkbox(
@@ -883,34 +885,18 @@ fn render_auto_actions(
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (status_text, badge_bg, pref_fg) = if trim {
-                            (
-                                "ENABLED",
-                                hex_to_c32(&palette.diff_add),
-                                hex_to_c32(&palette.colors.text_primary),
-                            )
-                        } else {
-                            (
-                                "DISABLED",
-                                hex_to_c32(&palette.colors.surface_panel),
-                                hex_to_c32(&palette.colors.text_secondary),
-                            )
-                        };
-                        let badge_fg = contrast_text_c32(badge_bg, Some(pref_fg), palette);
-                        egui::Frame::NONE
-                            .fill(badge_bg)
-                            .corner_radius(egui::CornerRadius::same(4))
-                            .inner_margin(egui::Margin::symmetric(8, 3))
-                            .show(ui, |ui| {
-                                layout.status = ui
-                                    .label(
-                                        egui::RichText::new(status_text)
-                                            .size(BODY_FONT_SIZE)
-                                            .strong()
-                                            .color(badge_fg),
-                                    )
-                                    .rect;
-                            });
+                        let status_text = if trim { "ENABLED" } else { "DISABLED" };
+                        layout.status = ui
+                            .scope(|ui| {
+                                ui_ext::badge_pill(
+                                    ui,
+                                    status_text,
+                                    trim.then_some(colors.success),
+                                    palette,
+                                );
+                            })
+                            .response
+                            .rect;
                     });
                 });
 
@@ -920,7 +906,7 @@ fn render_auto_actions(
                         egui::RichText::new(
                             "Automatically strips tracking queries (utm_source, utm_medium, fbclid, gclid, twclid, si, etc.) when any HTTP or HTTPS URL is copied to the clipboard.",
                         )
-                        .color(hex_to_c32(&palette.colors.text_primary)),
+                        .color(colors.text_primary),
                     )
                     .rect;
                 ui.add_space(crate::ui_ext::SPACE_XS);
@@ -929,8 +915,8 @@ fn render_auto_actions(
                         egui::RichText::new(
                             "↳ Behavior: Cleaned link is placed directly into the active hand; original untracked URL is preserved in Undo [Z] for instant bypass.",
                         )
-                        .size(BODY_FONT_SIZE)
-                        .color(hex_to_c32(&palette.colors.text_secondary)),
+                        .small()
+                        .color(colors.text_muted),
                     )
                     .rect;
             });

@@ -4,7 +4,8 @@ use crate::ui_appearance::WorkbenchColors;
 use egui::{self, Pos2, Rect, Stroke, Vec2};
 use little_clip_core::palette::AppPalette;
 
-/// Renders a labeled numeric slider with reference marks and double-click reset.
+/// Renders a unified labeled numeric slider with editable readout, default tick mark,
+/// and double-click reset.
 ///
 /// Returns whether the value changed. The caller supplies its units, range and
 /// reset value; this control does not own the surrounding document's undo state.
@@ -24,67 +25,115 @@ pub fn render_context_slider(
     let label = label.into();
     let mut changed = false;
     let colors = WorkbenchColors::from_palette(palette);
+    let width = slider_width.min(ui.available_width().max(48.0)).max(48.0);
+    let min_val = *range.start();
+    let max_val = *range.end();
+    let span = (max_val - min_val).abs().max(1e-5);
+
+    let def_display = if suffix == "%" {
+        format!("{:.0}%", default_val * 100.0)
+    } else if suffix.is_empty() {
+        format!("{:.2}", default_val)
+    } else {
+        format!("{:.2}{}", default_val, suffix)
+    };
 
     ui.vertical(|ui| {
-        label.show(ui, colors.text_secondary);
+        ui.set_max_width(width);
+        ui.allocate_ui_with_layout(
+            Vec2::new(width, 20.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                let label_resp = label.show_response(ui, colors.text_secondary);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut cur_val = *value;
+                    let drag = egui::DragValue::new(&mut cur_val)
+                        .range(range.clone())
+                        .speed(span * 0.005)
+                        .min_decimals(2)
+                        .max_decimals(2)
+                        .custom_parser(|text| {
+                            let text = text.trim();
+                            let parsed = text
+                                .strip_suffix(suffix.trim())
+                                .unwrap_or(text)
+                                .trim()
+                                .parse::<f64>()
+                                .ok()?;
+                            let parsed = if suffix == "%" {
+                                parsed / 100.0
+                            } else {
+                                parsed
+                            };
+                            parsed.is_finite().then_some(parsed)
+                        })
+                        .custom_formatter(|n, _| {
+                            if suffix.is_empty() {
+                                format!("{:.2}", n)
+                            } else if suffix == "%" {
+                                format!("{:.0}%", n * 100.0)
+                            } else {
+                                format!("{:.2}{}", n, suffix)
+                            }
+                        });
+                    let dv_resp = ui.add(drag).labelled_by(label_resp.id);
+                    if dv_resp.changed() {
+                        *value = cur_val;
+                        changed = true;
+                    }
+                });
+            },
+        );
 
-        ui.spacing_mut().slider_width = slider_width;
-        let mut cur_val = *value;
-        let slider = egui::Slider::new(&mut cur_val, range.clone())
-            .show_value(true)
-            .min_decimals(2)
-            .max_decimals(2)
-            .custom_parser(|text| {
-                let text = text.trim();
-                let value = text
-                    .strip_suffix(suffix.trim())
-                    .unwrap_or(text)
-                    .trim()
-                    .parse::<f64>()
-                    .ok()?;
-                let value = if suffix == "%" { value / 100.0 } else { value };
-                value.is_finite().then_some(value)
-            })
-            .custom_formatter(|n, _| {
-                if suffix.is_empty() {
-                    format!("{:.2}", n)
-                } else if suffix == "%" {
-                    format!("{:.0}%", n * 100.0)
-                } else {
-                    format!("{:.2}{}", n, suffix)
-                }
-            });
-
-        let slider_response = ui.add(slider);
-        if slider_response.changed() {
-            *value = cur_val;
+        let (rect, mut track_response) =
+            ui.allocate_exact_size(Vec2::new(width, 20.0), egui::Sense::click_and_drag());
+        let track = Rect::from_min_max(
+            Pos2::new(rect.min.x + 7.0, rect.center().y - 3.0),
+            Pos2::new(rect.max.x - 7.0, rect.center().y + 3.0),
+        );
+        let double_clicked = track_response.double_clicked();
+        if double_clicked {
+            if (*value - default_val).abs() > f32::EPSILON {
+                *value = default_val;
+                track_response.mark_changed();
+                changed = true;
+            } else {
+                *value = default_val;
+                changed = true;
+            }
+        } else if (track_response.clicked() || track_response.dragged())
+            && let Some(pointer) = track_response.interact_pointer_pos()
+        {
+            let next = track_value_at_x(pointer.x, track, &range);
+            if (*value - next).abs() > f32::EPSILON {
+                *value = next;
+                track_response.mark_changed();
+                changed = true;
+            }
+        }
+        if keyboard_step_slider(ui, &track_response, value, &range) {
+            track_response.mark_changed();
             changed = true;
         }
-
-        let def_display = if suffix == "%" {
-            format!("{:.0}%", default_val * 100.0)
-        } else if suffix.is_empty() {
-            format!("{:.2}", default_val)
-        } else {
-            format!("{:.2}{}", default_val, suffix)
-        };
-        let slider_response = slider_response
-            .on_hover_text(format!("Double-click to reset (default: {})", def_display));
-
-        let track_rect = render_slider_track(
-            ui,
+        track_response.widget_info(|| {
+            egui::WidgetInfo::slider(track_response.enabled(), f64::from(*value), label.text())
+        });
+        paint_slider_track_with_state(
+            ui.painter(),
+            track,
             *value,
             range.clone(),
             default_val,
-            slider_width,
+            Some(default_val),
+            if track_response.hovered() || track_response.dragged() {
+                6.0
+            } else {
+                5.0
+            },
+            track_response.has_focus(),
             palette,
         );
-
-        let interactive_rect = slider_response.rect.union(track_rect);
-        if slider_double_clicked_in(ui, &slider_response, interactive_rect) {
-            *value = default_val;
-            changed = true;
-        }
+        track_response.on_hover_text(format!("Double-click to reset (default: {})", def_display));
     });
 
     changed
@@ -139,6 +188,57 @@ pub fn render_slider_track(
     track_rect
 }
 
+fn keyboard_step_slider(
+    ui: &mut egui::Ui,
+    response: &egui::Response,
+    value: &mut f32,
+    range: &std::ops::RangeInclusive<f32>,
+) -> bool {
+    if !response.has_focus() {
+        return false;
+    }
+    ui.memory_mut(|memory| {
+        memory.set_focus_lock_filter(
+            response.id,
+            egui::EventFilter {
+                horizontal_arrows: true,
+                ..Default::default()
+            },
+        );
+    });
+    let span = (*range.end() - *range.start()).abs().max(1e-5);
+    let next = ui.input_mut(|input| {
+        let step = if input.modifiers.shift {
+            span * 0.1
+        } else {
+            span * 0.01
+        };
+        if input.consume_key(egui::Modifiers::NONE, egui::Key::Home) {
+            Some(*range.start())
+        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::End) {
+            Some(*range.end())
+        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)
+            || input.consume_key(egui::Modifiers::SHIFT, egui::Key::ArrowLeft)
+        {
+            Some(*value - step)
+        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)
+            || input.consume_key(egui::Modifiers::SHIFT, egui::Key::ArrowRight)
+        {
+            Some(*value + step)
+        } else {
+            None
+        }
+    });
+    if let Some(next) = next {
+        let clamped = next.clamp(*range.start(), *range.end());
+        if (*value - clamped).abs() > f32::EPSILON {
+            *value = clamped;
+            return true;
+        }
+    }
+    false
+}
+
 /// A compact interactive slider whose thumb and fill share the same track geometry.
 /// Its fixed allocation prevents neighboring header controls from moving at the endpoints.
 pub fn render_track_slider(
@@ -163,33 +263,23 @@ pub fn render_track_slider(
             response.mark_changed();
         }
     }
-    if response.has_focus() {
-        let next = ui.input_mut(|input| {
-            if input.consume_key(egui::Modifiers::NONE, egui::Key::Home) {
-                Some(*range.start())
-            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::End) {
-                Some(*range.end())
-            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
-                Some(*value - 1.0)
-            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
-                Some(*value + 1.0)
-            } else {
-                None
-            }
-        });
-        if let Some(next) = next {
-            *value = next.clamp(*range.start(), *range.end());
-            response.mark_changed();
-        }
+    if keyboard_step_slider(ui, &response, value, &range) {
+        response.mark_changed();
     }
-    paint_slider_track(
+    response.widget_info(|| egui::WidgetInfo::slider(response.enabled(), f64::from(*value), ""));
+    paint_slider_track_with_state(
         ui.painter(),
         track,
         *value,
         range.clone(),
         *range.start(),
         None,
-        5.0,
+        if response.hovered() || response.dragged() {
+            6.0
+        } else {
+            5.0
+        },
+        response.has_focus(),
         palette,
     );
     response
@@ -214,10 +304,35 @@ fn paint_slider_track(
     thumb_radius: f32,
     palette: &AppPalette,
 ) {
+    paint_slider_track_with_state(
+        painter,
+        track_rect,
+        value,
+        range,
+        fill_origin,
+        default_val,
+        thumb_radius,
+        false,
+        palette,
+    );
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Drawing keeps target, geometry, content, state and palette explicit at the rendering boundary"
+)]
+fn paint_slider_track_with_state(
+    painter: &egui::Painter,
+    track_rect: Rect,
+    value: f32,
+    range: std::ops::RangeInclusive<f32>,
+    fill_origin: f32,
+    default_val: Option<f32>,
+    thumb_radius: f32,
+    focused: bool,
+    palette: &AppPalette,
+) {
     let colors = WorkbenchColors::from_palette(palette);
-    let b_med = colors.recessed;
-    let base_c = colors.accent;
-    let f_low = colors.text_muted;
     let min_val = *range.start();
     let max_val = *range.end();
     let span = (max_val - min_val).max(1e-5);
@@ -225,53 +340,30 @@ fn paint_slider_track(
     let y_bar = track_rect.center().y;
     let x_start = track_rect.min.x;
     let x_end = track_rect.max.x;
-    let x_mid = (x_start + x_end) * 0.5;
 
-    // Baseline track
+    // Flat recessed baseline track
     let groove = Rect::from_min_max(
         Pos2::new(x_start, y_bar - 3.0),
         Pos2::new(x_end, y_bar + 3.0),
     );
-    painter.rect_filled(groove.translate(egui::vec2(0.0, 1.0)), 3.0, colors.raised);
-    painter.add(crate::ui_ext::gradient_surface(
+    painter.rect(
         groove,
         3.0,
-        colors.canvas,
-        b_med,
-        false,
-    ));
-
-    // Start tick (min)
-    painter.line_segment(
-        [
-            Pos2::new(x_start, y_bar - 2.5),
-            Pos2::new(x_start, y_bar + 2.5),
-        ],
-        Stroke::new(1.0_f32, f_low),
-    );
-
-    // End tick (max)
-    painter.line_segment(
-        [Pos2::new(x_end, y_bar - 2.5), Pos2::new(x_end, y_bar + 2.5)],
-        Stroke::new(1.0_f32, f_low),
-    );
-
-    // Center tick (midpoint of range)
-    painter.line_segment(
-        [Pos2::new(x_mid, y_bar - 2.0), Pos2::new(x_mid, y_bar + 2.0)],
-        Stroke::new(1.0_f32, f_low),
+        colors.recessed,
+        Stroke::new(1.0_f32, colors.border_subtle),
+        egui::StrokeKind::Inside,
     );
 
     if let Some(default_val) = default_val {
         let def_norm = ((default_val - min_val) / span).clamp(0.0, 1.0);
         let x_def = x_start + def_norm * (x_end - x_start);
         painter.line_segment(
-            [Pos2::new(x_def, y_bar - 3.5), Pos2::new(x_def, y_bar + 3.5)],
-            Stroke::new(1.5_f32, base_c),
+            [Pos2::new(x_def, y_bar - 4.0), Pos2::new(x_def, y_bar + 4.0)],
+            Stroke::new(1.5_f32, colors.border),
         );
     }
 
-    // Gauge fill line from default to current value
+    // Solid accent fill bar from fill_origin to current value
     let cur_norm = ((value - min_val) / span).clamp(0.0, 1.0);
     let x_cur = x_start + cur_norm * (x_end - x_start);
 
@@ -283,24 +375,20 @@ fn paint_slider_track(
             Pos2::new(g_start, y_bar - 2.0),
             Pos2::new(g_end, y_bar + 2.0),
         );
-        painter.add(crate::ui_ext::gradient_surface(
-            fill,
-            2.0,
-            base_c,
-            colors.focus,
-            true,
-        ));
+        painter.rect_filled(fill, 2.0, colors.accent);
     }
 
-    // Value indicator dot
+    // Clean elevated thumb
     let thumb = Pos2::new(x_cur, y_bar);
-    painter.circle_filled(
-        thumb + egui::vec2(0.0, 1.0),
-        thumb_radius + 1.0,
-        egui::Color32::from_black_alpha(55),
-    );
+    if focused {
+        painter.circle_stroke(
+            thumb,
+            thumb_radius + 2.5,
+            Stroke::new(1.5_f32, colors.focus),
+        );
+    }
     painter.circle_filled(thumb, thumb_radius, colors.raised);
-    painter.circle_stroke(thumb, thumb_radius, Stroke::new(1.5_f32, base_c));
+    painter.circle_stroke(thumb, thumb_radius, Stroke::new(1.5_f32, colors.accent));
 }
 
 #[cfg(test)]
@@ -401,12 +489,12 @@ mod tests {
         let mut val = 0.85f32;
         let default_val = 0.0f32;
 
-        // Pass 1: Initial layout
+        // Pass 1: Initial layout — discover the rendered slider track center
         let raw_input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
             ..Default::default()
         };
-        let _ = crate::test_support::run_frame(&ctx, raw_input.clone(), |ctx| {
+        let initial = crate::test_support::run_frame(&ctx, raw_input.clone(), |ctx| {
             ctx.root_ui(|ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     render_context_slider(
@@ -425,8 +513,15 @@ mod tests {
 
         assert_eq!(val, 0.85);
 
-        // Click 1 in the slider row below the full-size label.
-        let click_pos = Pos2::new(50.0, 27.0);
+        let track_rect = initial
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if (r.rect.height() - 6.0).abs() < 0.2 => Some(r.rect),
+                _ => None,
+            })
+            .expect("slider groove must be painted");
+        let click_pos = Pos2::new(track_rect.left() + 30.0, track_rect.center().y);
         let mut click1_down = raw_input.clone();
         click1_down.time = Some(0.01);
         click1_down.events.push(egui::Event::PointerButton {
@@ -549,8 +644,8 @@ mod tests {
             ..Default::default()
         };
 
-        // Pass 1: Initial layout
-        let _ = crate::test_support::run_frame(&ctx, raw_input.clone(), |ctx| {
+        // Pass 1: Initial layout — locate track center
+        let initial = crate::test_support::run_frame(&ctx, raw_input.clone(), |ctx| {
             ctx.root_ui(|ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     render_context_slider(
@@ -567,8 +662,15 @@ mod tests {
             });
         });
 
-        // Single Click at (50.0, 20.0)
-        let click_pos = Pos2::new(50.0, 20.0);
+        let track_rect = initial
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if (r.rect.height() - 6.0).abs() < 0.2 => Some(r.rect),
+                _ => None,
+            })
+            .expect("slider groove must be painted");
+        let click_pos = Pos2::new(track_rect.left() + 30.0, track_rect.center().y);
         let mut click_down = raw_input.clone();
         click_down.time = Some(0.01);
         click_down.events.push(egui::Event::PointerButton {

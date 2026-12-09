@@ -18,6 +18,7 @@ pub struct WorkbenchColors {
     pub text_secondary: Color32,
     pub text_muted: Color32,
     pub border: Color32,
+    pub border_subtle: Color32,
     pub accent: Color32,
     pub focus: Color32,
     pub link: Color32,
@@ -37,6 +38,11 @@ impl WorkbenchColors {
             text_secondary: hex_to_c32(&palette.colors.text_secondary),
             text_muted: hex_to_c32(&palette.colors.text_muted),
             border: hex_to_c32(&palette.chrome_border),
+            border_subtle: if palette.is_dark {
+                Color32::from_gray(58)
+            } else {
+                Color32::from_gray(208)
+            },
             accent: hex_to_c32(&palette.left_hand_border),
             focus: hex_to_c32(&palette.cursor_border),
             link: hex_to_c32(&palette.url_color),
@@ -65,9 +71,14 @@ pub fn apply_visuals(ctx: &egui::Context, palette: &AppPalette) {
     visuals.window_fill = colors.panel;
     visuals.extreme_bg_color = colors.recessed;
     visuals.faint_bg_color = colors.panel;
-    visuals.window_stroke = egui::Stroke::new(1.0_f32, colors.border);
+    visuals.window_stroke = egui::Stroke::new(1.0_f32, colors.border_subtle);
     visuals.window_corner_radius = egui::CornerRadius::from(crate::ui_ext::CARD_CORNER_RADIUS);
-    visuals.window_shadow = egui::epaint::Shadow::NONE;
+    visuals.window_shadow = egui::epaint::Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: Color32::from_black_alpha(if palette.is_dark { 90 } else { 36 }),
+    };
     visuals.popup_shadow = egui::epaint::Shadow {
         offset: [0, 4],
         blur: 12,
@@ -83,18 +94,23 @@ pub fn apply_visuals(ctx: &egui::Context, palette: &AppPalette) {
     visuals.widgets.noninteractive.weak_bg_fill = colors.canvas;
     visuals.widgets.noninteractive.fg_stroke.color =
         contrast_text_c32(colors.panel, Some(colors.text_primary), palette);
-    visuals.widgets.noninteractive.bg_stroke.color = colors.border;
+    visuals.widgets.noninteractive.bg_stroke.color = colors.border_subtle;
 
     visuals.widgets.inactive.bg_fill = colors.raised;
     visuals.widgets.inactive.weak_bg_fill = colors.raised;
     visuals.widgets.inactive.fg_stroke.color =
         contrast_text_c32(colors.raised, Some(colors.text_secondary), palette);
-    visuals.widgets.inactive.bg_stroke.color = colors.border;
+    visuals.widgets.inactive.bg_stroke.color = colors.border_subtle;
 
-    visuals.widgets.hovered.bg_fill = colors.panel;
-    visuals.widgets.hovered.weak_bg_fill = colors.panel;
+    let hover_fill = if palette.is_dark {
+        Color32::from_gray(64)
+    } else {
+        Color32::from_gray(244)
+    };
+    visuals.widgets.hovered.bg_fill = hover_fill;
+    visuals.widgets.hovered.weak_bg_fill = hover_fill;
     visuals.widgets.hovered.fg_stroke.color =
-        contrast_text_c32(colors.panel, Some(colors.text_primary), palette);
+        contrast_text_c32(hover_fill, Some(colors.text_primary), palette);
     visuals.widgets.hovered.bg_stroke.color = colors.accent;
 
     visuals.widgets.active.bg_fill = colors.raised;

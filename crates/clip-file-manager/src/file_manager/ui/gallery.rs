@@ -72,10 +72,12 @@ impl FileManager {
                         "files_media_views",
                         self.view,
                         &[
-                            Tab::new(super::super::BrowserView::List, "List"),
-                            Tab::new(super::super::BrowserView::Columns, "Columns"),
-                            Tab::new(super::super::BrowserView::Photos, "Photos"),
-                            Tab::new(super::super::BrowserView::Constellation, "Constellation"),
+                            Tab::new(super::super::BrowserView::List, "List").icon(Icon::Layers),
+                            Tab::new(super::super::BrowserView::Columns, "Columns")
+                                .icon(Icon::Grid),
+                            Tab::new(super::super::BrowserView::Photos, "Photos").icon(Icon::Image),
+                            Tab::new(super::super::BrowserView::Constellation, "Constellation")
+                                .icon(Icon::Sparkles),
                         ],
                         palette,
                     )

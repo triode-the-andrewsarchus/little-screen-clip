@@ -49,15 +49,42 @@ impl FileManager {
         let mut cancel = false;
         egui::Window::new(dialog.action.title())
             .id(Id::unique("file_manager_naming"))
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(clip_ui::ui_ext::modal_window_frame(ctx, palette))
             .show(ctx, |ui| {
-                ui.label(format!("In {}", display_path(&dialog.parent)));
+                cancel |= clip_ui::ui_ext::modal_header(
+                    ui,
+                    Some(Icon::Pencil),
+                    dialog.action.title(),
+                    palette,
+                );
+                ui.label(
+                    egui::RichText::new(format!("In {}", display_path(&dialog.parent)))
+                        .small()
+                        .color(colors.text_muted),
+                );
                 if let NamingAction::Content(content) = &dialog.action {
-                    ui.label(format!("Captured {} · {} bytes", content.mime, content.bytes.len()));
-                    ui.label("Creates a new file. Existing files are kept; choose another name on conflict.");
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Captured {} · {} bytes",
+                            content.mime,
+                            content.bytes.len()
+                        ))
+                        .small()
+                        .color(colors.text_muted),
+                    );
+                    ui.label(
+                        egui::RichText::new(
+                            "Creates a new file. Existing files are kept; choose another name on conflict.",
+                        )
+                        .small()
+                        .color(colors.text_muted),
+                    );
                 }
+                ui.add_space(clip_ui::ui_ext::SPACE_XS);
                 ui.label("Name:");
                 let mut output = egui::TextEdit::singleline(&mut dialog.name)
                     .id(Id::unique("file_manager_name"))
@@ -71,20 +98,31 @@ impl FileManager {
                     submit = key(ctx, Modifiers::NONE, Key::Enter);
                 }
                 ui.label(
-                    "One name; spaces are allowed. Literal backslash: \\\\; unusual bytes: \\xHH.",
+                    egui::RichText::new(
+                        "One name; spaces are allowed. Literal backslash: \\\\; unusual bytes: \\xHH.",
+                    )
+                    .small()
+                    .color(colors.text_muted),
                 );
                 if let Some(error) = &dialog.error {
+                    ui.add_space(clip_ui::ui_ext::SPACE_XS);
                     ui.add(Icon::Alert.label(egui::RichText::new(error).color(colors.danger)));
                 }
-                ui.horizontal(|ui| {
+                ui.add_space(clip_ui::ui_ext::SPACE_SM);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     submit |= ui
-                        .add(ButtonRole::Primary.button(if matches!(dialog.action, NamingAction::Rename(_)) {
-                            "Rename"
-                        } else {
-                            "Create"
-                        }, palette))
+                        .add(ButtonRole::Primary.button(
+                            if matches!(dialog.action, NamingAction::Rename(_)) {
+                                "Rename"
+                            } else {
+                                "Create"
+                            },
+                            palette,
+                        ))
                         .clicked();
-                    cancel |= ui.add(ButtonRole::Secondary.button("Cancel", palette)).clicked();
+                    cancel |= ui
+                        .add(ButtonRole::Secondary.button("Cancel", palette))
+                        .clicked();
                 });
             });
         cancel |= key(ctx, Modifiers::NONE, Key::Escape);
