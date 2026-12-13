@@ -67,7 +67,6 @@ pub(super) struct BitCalculator {
     input: Input,
     focus: bool,
     error: Option<String>,
-    float_colors: bool,
 }
 
 impl BitCalculator {
@@ -157,7 +156,7 @@ impl BitCalculator {
                             for i in (first..first + 4).rev() {
                                 let mask = 1u64 << i;
                                 let on = w.raw & mask != 0;
-                                let color = bit_color(ui, w.width, i, self.float_colors);
+                                let color = bit_color(ui, w.width, i);
                                 let digit = RichText::new(if on { "1" } else { "0" })
                                     .monospace()
                                     .size(19.)
@@ -171,7 +170,7 @@ impl BitCalculator {
                                     .fill(color)
                                 } else {
                                     let button = Button::new(digit.weak());
-                                    if self.float_colors && w.width >= 32 {
+                                    if w.width >= 32 {
                                         button.stroke((1., color))
                                     } else {
                                         button
@@ -294,16 +293,9 @@ impl BitCalculator {
                 }
             }
             let right = &mut cols[1];
-            right.horizontal(|ui| {
-                ui.strong("IEEE 754")
-                    .on_hover_text("Uses low bits, zero extending shorter words.");
-                if w.width >= 32 {
-                    ui.checkbox(
-                        &mut self.float_colors,
-                        format!("Color {}-bit fields", w.width),
-                    );
-                }
-            });
+            right
+                .strong("IEEE 754")
+                .on_hover_text("Uses low bits, zero extending shorter words.");
             for (width, value) in [
                 (32, format!("{:?}", f32::from_bits(w.raw as u32))),
                 (64, format!("{:?}", f64::from_bits(w.raw))),
@@ -378,7 +370,6 @@ impl BitCalculator {
                 match self.input.parse(&self.text, self.word) {
                     Ok(next) => {
                         self.change(next);
-                        self.float_colors = matches!(self.input, Input::Float(_));
                         self.text.clear();
                     }
                     Err(e) => self.error = Some(e),
@@ -454,8 +445,8 @@ fn readout(ui: &mut Ui, label: &str, value: &str) -> bool {
     })
     .inner
 }
-fn bit_color(ui: &Ui, width: u32, i: u32, float: bool) -> Color32 {
-    if float && width >= 32 {
+fn bit_color(ui: &Ui, width: u32, i: u32) -> Color32 {
+    if width >= 32 {
         if i == width - 1 {
             return if ui.visuals().dark_mode {
                 Color32::from_rgb(255, 139, 131)
@@ -486,12 +477,12 @@ fn float_fields(ui: &mut Ui, w: Word) {
     };
     ui.horizontal_wrapped(|ui| {
         ui.colored_label(
-            bit_color(ui, w.width, w.width - 1, true),
+            bit_color(ui, w.width, w.width - 1),
             if w.signed() < 0 { "Sign −" } else { "Sign +" },
         );
-        ui.colored_label(bit_color(ui, w.width, bits, true), class);
+        ui.colored_label(bit_color(ui, w.width, bits), class);
         ui.colored_label(
-            bit_color(ui, w.width, 0, true),
+            bit_color(ui, w.width, 0),
             format!("Fraction 0x{fraction:X}"),
         );
     });
