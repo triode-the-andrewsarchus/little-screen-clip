@@ -110,47 +110,65 @@ impl Difference {
         });
     }
 
+    pub(super) fn refresh_project(&mut self) {
+        match self.doc.to_json() {
+            Ok(json) => {
+                self.json = json;
+                self.json_edited = false;
+                self.import_error = None;
+            }
+            Err(err) => self.import_error = Some(err.to_string()),
+        }
+    }
+
     pub(super) fn project(&mut self, ui: &mut Ui) {
-        let Some(text) = &mut self.json else { return };
-        let mut open = true;
-        let mut loaded = false;
-        egui::Window::new("Difference equation project")
-            .open(&mut open)
-            .show(ui.ctx(), |ui| {
-                ui.label("Copy this project or paste another project's JSON to load it.");
-                ScrollArea::vertical().max_height(320.).show(ui, |ui| {
-                    ui.add(
-                        TextEdit::multiline(text)
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Copy JSON").clicked() {
+                ui.ctx().copy_text(self.json.clone());
+            }
+            if ui.button("Load project").clicked() {
+                match import(&self.json) {
+                    Ok(state) => {
+                        self.doc.state = state;
+                        self.views = Views::default();
+                        self.fit();
+                        self.page = Page::Equations;
+                        self.json_edited = false;
+                        self.import_error = None;
+                    }
+                    Err(e) => self.import_error = Some(e),
+                }
+            }
+            if self.json_edited {
+                if ui.button("Discard edits").clicked() {
+                    self.refresh_project();
+                }
+                ui.weak("Draft · Load to replace the current equations.");
+            } else {
+                ui.weak("Paste a project here and load it to replace the current equations.");
+            }
+        });
+        if let Some(e) = &self.import_error {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+        ScrollArea::both()
+            .id_salt("project_json")
+            .min_scrolled_height(0.)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if ui
+                    .add(
+                        TextEdit::multiline(&mut self.json)
                             .code_editor()
-                            .desired_width(550.)
+                            .desired_width(f32::INFINITY)
                             .char_limit(524288),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    if ui.button("Copy JSON").clicked() {
-                        ui.ctx().copy_text(text.clone());
-                    }
-                    if ui.button("Load project").clicked() {
-                        match import(text) {
-                            Ok(state) => {
-                                self.doc.state = state;
-                                loaded = true;
-                            }
-                            Err(e) => self.import_error = Some(e),
-                        }
-                    }
-                });
-                if let Some(e) = &self.import_error {
-                    ui.colored_label(ui.visuals().error_fg_color, e);
+                    )
+                    .changed()
+                {
+                    self.json_edited = true;
+                    self.import_error = None;
                 }
             });
-        if loaded {
-            self.views = Views::default();
-            self.fit();
-        }
-        if !open || loaded {
-            self.json = None;
-        }
     }
 }
 

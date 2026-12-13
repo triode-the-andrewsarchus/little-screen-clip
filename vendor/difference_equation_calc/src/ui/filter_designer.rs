@@ -17,7 +17,6 @@ pub enum DragTarget {
 
 #[derive(Debug, Clone)]
 pub struct FilterDesignerState {
-    pub is_open: bool,
     pub engine: FilterEngine,
     pub filter_type: FilterType,
     pub stimulus: StimulusType,
@@ -40,7 +39,6 @@ pub struct FilterDesignerState {
 impl Default for FilterDesignerState {
     fn default() -> Self {
         Self {
-            is_open: false,
             engine: FilterEngine::BiquadDirectForm2,
             filter_type: FilterType::Lowpass,
             stimulus: StimulusType::Step,
@@ -62,269 +60,20 @@ impl Default for FilterDesignerState {
     }
 }
 
-pub struct FilterDesignerResponse {
-    pub applied: bool,
-    pub export_code_requested: bool,
-}
-
-pub fn render_filter_designer_window(
-    ctx: &egui::Context,
-    state: &mut FilterDesignerState,
-    doc: &mut Document,
-) -> FilterDesignerResponse {
-    let mut response = FilterDesignerResponse {
-        applied: false,
-        export_code_requested: false,
-    };
-    if !state.is_open {
-        return response;
-    }
-
-    let mut is_open = state.is_open;
-    let mut close_requested = false;
-    let mut should_apply = false;
-
-    egui::Window::new("Digital Filter Designer")
-        .open(&mut is_open)
-        .resizable(true)
-        .default_size(vec2(1030.0, 655.0))
-        .min_size(vec2(620.0, 480.0))
-        .max_size(vec2(1200.0, 850.0)).vscroll(true)
-        .show(ctx, |ui| {
-            let mut state_changed = false;
-
-            // Row 1: Filter Type & Architecture
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("Filter:").strong());
-                for ft in FilterType::ALL {
-                    let is_active = state.filter_type == ft;
-                    if ui
-                        .selectable_label(is_active, ft.short_name())
-                        .on_hover_text(ft.name())
-                        .clicked()
-                        && !is_active
-                    {
-                        state.filter_type = ft;
-                        state_changed = true;
-                    }
-                }
-
-                ui.separator();
-
-                ui.label(egui::RichText::new("Engine:").strong());
-                for eng in FilterEngine::ALL {
-                    let is_eng = state.engine == eng;
-                    let label = match eng {
-                        FilterEngine::BiquadDirectForm2 => "Biquad DF2",
-                        FilterEngine::ChamberlinSvf => "Chamberlin SVF",
-                        FilterEngine::WindowedSincFir => "Windowed FIR",
-                        FilterEngine::MoogLadder => "Moog 24dB Ladder",
-                    };
-                    if ui
-                        .selectable_label(is_eng, label)
-                        .on_hover_text(eng.name())
-                        .clicked()
-                        && !is_eng
-                    {
-                        state.engine = eng;
-                        state_changed = true;
-                    }
-                }
-            });
-
+/// Returns whether the live-linked document needs updating.
+pub fn render_filter_designer(ui: &mut Ui, state: &mut FilterDesignerState) -> bool {
+    egui::ScrollArea::vertical()
+        .id_salt("filter_design")
+        .min_scrolled_height(0.)
+        .show(ui, |ui| {
+            let mut state_changed = filter_engine(ui, state);
             ui.separator();
-
-            // Row 2: Architecture Specific Controls (FIR Taps/Window vs Moog vs IIR Poles)
-            match state.engine {
-                FilterEngine::WindowedSincFir => {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new("FIR Taps:").strong());
-                        for taps in [15, 31, 47, 63] {
-                            let is_active = state.fir_taps == taps;
-                            if ui
-                                .selectable_label(is_active, format!("{taps} Taps"))
-                                .clicked()
-                                && !is_active
-                            {
-                                state.fir_taps = taps;
-                                state_changed = true;
-                            }
-                        }
-                        let mut taps = state.fir_taps;
-                        if ui
-                            .add(egui::Slider::new(&mut taps, 7..=99).step_by(2.0).text("Custom"))
-                            .changed()
-                        {
-                            state.fir_taps = if taps.is_multiple_of(2) { taps + 1 } else { taps };
-                            state_changed = true;
-                        }
-
-                        ui.separator();
-
-                        ui.label(egui::RichText::new("Window:").strong());
-                        for win in FirWindow::ALL {
-                            let is_active = state.fir_window == win;
-                            let short_name = match win {
-                                FirWindow::Rectangular => "Rect",
-                                FirWindow::Hann => "Hann",
-                                FirWindow::Hamming => "Hamming",
-                                FirWindow::Blackman => "Blackman",
-                            };
-                            if ui
-                                .selectable_label(is_active, short_name)
-                                .on_hover_text(win.name())
-                                .clicked()
-                                && !is_active
-                            {
-                                state.fir_window = win;
-                                state_changed = true;
-                            }
-                        }
-                    });
-                }
-                FilterEngine::MoogLadder => {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new("Moog Architecture:").strong());
-                        ui.label(
-                            egui::RichText::new(
-                                "4-Pole 24dB/octave Ladder (Stilson-Smith / Huovilainen simulation with feedback)",
-                            )
-                            .color(Color32::from_rgb(180, 210, 240)),
-                        );
-                    });
-                }
-                FilterEngine::BiquadDirectForm2 | FilterEngine::ChamberlinSvf => {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new("Poles:").strong());
-                        for p in [2, 4, 6, 8] {
-                            let is_active = state.pole_count == p;
-                            let label = format!("{}-Pole ({}dB)", p, p * 6);
-                            if ui
-                                .selectable_label(is_active, label)
-                                .on_hover_text(format!(
-                                    "Order {} ({} cascaded stages, {} dB/octave roll-off)",
-                                    p,
-                                    p / 2,
-                                    p * 6
-                                ))
-                                .clicked()
-                                && !is_active
-                            {
-                                state.pole_count = p;
-                                state_changed = true;
-                            }
-                        }
-
-                        ui.separator();
-
-                        if ui
-                            .checkbox(
-                                &mut state.allow_self_oscillation,
-                                "Self-Oscillation (|z| ≥ 1.0)",
-                            )
-                            .on_hover_text("Allow poles to move on/outside the unit circle for negative damping and autonomous limit cycles")
-                            .changed()
-                        {
-                            state_changed = true;
-                        }
-                    });
-                }
-            }
-
+            state_changed |= architecture_controls(ui, state);
             ui.separator();
-
-            // Row 2b: Creative Non-Linearity & Distortion (Between Poles / Feedback / Output)
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("Non-Linear / Distortion:").strong());
-                for nl in NonLinearityKind::ALL {
-                    let is_active = state.non_linearity == nl;
-                    let label = match nl {
-                        NonLinearityKind::Clean => "Clean",
-                        NonLinearityKind::Tanh => "Tanh Tape",
-                        NonLinearityKind::HardClip => "Hard Clip",
-                        NonLinearityKind::Wavefold => "Wavefold",
-                        NonLinearityKind::SoftAlgebraic => "Soft Drive",
-                        NonLinearityKind::AsymmetricHarmonic => "Asymmetric 2nd",
-                        NonLinearityKind::Bitcrush => "Bitcrush",
-                    };
-                    if ui
-                        .selectable_label(is_active, label)
-                        .on_hover_text(nl.name())
-                        .clicked()
-                        && !is_active
-                    {
-                        state.non_linearity = nl;
-                        state_changed = true;
-                    }
-                }
-            });
-
-            if state.non_linearity != NonLinearityKind::Clean {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Placement:");
-                    for pl in NonLinearPlacement::ALL {
-                        let is_active = state.non_linear_placement == pl;
-                        let label = match pl {
-                            NonLinearPlacement::FeedbackLoop => "In Feedback Loop",
-                            NonLinearPlacement::BetweenStages => "Between Poles",
-                            NonLinearPlacement::Output => "Post Output",
-                        };
-                        if ui
-                            .selectable_label(is_active, label)
-                            .on_hover_text(pl.name())
-                            .clicked()
-                            && !is_active
-                        {
-                            state.non_linear_placement = pl;
-                            state_changed = true;
-                        }
-                    }
-
-                    ui.separator();
-
-                    ui.label("Drive:");
-                    if ui
-                        .add(egui::Slider::new(&mut state.drive, 0.1..=5.0).step_by(0.1))
-                        .changed()
-                    {
-                        state_changed = true;
-                    }
-                });
-            }
-
+            state_changed |= distortion_controls(ui, state);
             ui.separator();
-
-            // Row 3: Stimulus and Live Link
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("Stimulus:").strong());
-                for stim in StimulusType::ALL {
-                    let is_active = state.stimulus == stim;
-                    if ui
-                        .selectable_label(is_active, stim.short_name())
-                        .on_hover_text(stim.name())
-                        .clicked()
-                        && !is_active
-                    {
-                        state.stimulus = stim;
-                        state_changed = true;
-                    }
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .checkbox(&mut state.live_preview, "Live Link")
-                        .on_hover_text("Continuously stream filter parameters and equations into simulation in real time")
-                        .changed()
-                        && state.live_preview
-                    {
-                        state_changed = true;
-                    }
-                });
-            });
-
-            ui.add_space(4.0);
-
-            // Compute cascade filter
+            state_changed |= stimulus_controls(ui, state);
+            ui.add_space(4.);
             let cascade = CascadeFilter::new(
                 state.filter_type,
                 state.pole_count,
@@ -345,372 +94,517 @@ pub fn render_filter_designer_window(
                 _ => cascade.max_pole_mag(),
             };
 
-            // Interactive Graphics Area: Z-Plane (Left) and Bode Plot (Right) using bounded columns
-            let canvas_h = 240.0;
-            ui.columns(2, |cols| {
-                // 1. Z-Domain Complex Unit Circle
-                let col0 = &mut cols[0];
-                let col0_w = col0.available_width();
-                let z_title = match state.engine {
-                    FilterEngine::WindowedSincFir => {
-                        format!("Z-Domain Plane (FIR: {} Taps, all poles at z=0)", state.fir_taps)
-                    }
-                    FilterEngine::MoogLadder => {
-                        format!(
-                            "Z-Domain Pole Plane (Moog 4-Pole, max |z| = {})",
-                            format_compact_value(max_pole_mag)
-                        )
-                    }
-                    _ => format!(
-                        "Z-Domain Pole-Zero Plane ({}-Pole, max |z| = {})",
-                        state.pole_count,
-                        format_compact_value(max_pole_mag)
-                    ),
-                };
-                col0.label(
-                    egui::RichText::new(z_title)
-                        .size(11.0)
-                        .color(Color32::from_rgb(180, 200, 230)),
-                );
+            state_changed |= response_plots(ui, state, &cascade, max_pole_mag);
+            ui.add_space(6.);
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| state_changed |= tuning_controls(ui, state, max_pole_mag));
+                ui.separator();
+                ui.vertical(|ui| stability_and_coefficients(ui, state, &cascade, max_pole_mag));
+            });
+            state_changed && state.live_preview
+        })
+        .inner
+}
 
-                let z_changed = render_zplane_canvas(
-                    col0,
-                    vec2(col0_w, canvas_h - 18.0),
-                    state,
-                    &cascade,
-                );
-                if z_changed {
+fn filter_engine(ui: &mut Ui, state: &mut FilterDesignerState) -> bool {
+    let mut state_changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new("Filter:").strong());
+        for ft in FilterType::ALL {
+            state_changed |= ui
+                .selectable_value(&mut state.filter_type, ft, ft.short_name())
+                .on_hover_text(ft.name())
+                .changed();
+        }
+
+        ui.separator();
+
+        ui.label(egui::RichText::new("Engine:").strong());
+        for eng in FilterEngine::ALL {
+            let label = match eng {
+                FilterEngine::BiquadDirectForm2 => "Biquad DF2",
+                FilterEngine::ChamberlinSvf => "Chamberlin SVF",
+                FilterEngine::WindowedSincFir => "Windowed FIR",
+                FilterEngine::MoogLadder => "Moog 24dB Ladder",
+            };
+            state_changed |= ui
+                .selectable_value(&mut state.engine, eng, label)
+                .on_hover_text(eng.name())
+                .changed();
+        }
+    });
+
+    state_changed
+}
+
+fn architecture_controls(ui: &mut Ui, state: &mut FilterDesignerState) -> bool {
+    let mut state_changed = false;
+    match state.engine {
+        FilterEngine::WindowedSincFir => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("FIR Taps:").strong());
+                for taps in [15, 31, 47, 63] {
+                    state_changed |= ui
+                        .selectable_value(&mut state.fir_taps, taps, format!("{taps} Taps"))
+                        .changed();
+                }
+                let mut taps = state.fir_taps;
+                if ui
+                    .add(
+                        egui::Slider::new(&mut taps, 7..=99)
+                            .step_by(2.0)
+                            .text("Custom"),
+                    )
+                    .changed()
+                {
+                    state.fir_taps = if taps.is_multiple_of(2) {
+                        taps + 1
+                    } else {
+                        taps
+                    };
                     state_changed = true;
                 }
-
-                // 2. Bode Frequency Response Plot
-                let col1 = &mut cols[1];
-                let col1_w = col1.available_width();
-                let hz = state.fc * state.sample_rate;
-                let bode_title = match state.engine {
-                    FilterEngine::WindowedSincFir => {
-                        format!("Magnitude Response (FIR Windowed Sinc, Cutoff: {:.0} Hz)", hz)
-                    }
-                    FilterEngine::MoogLadder => {
-                        format!("Magnitude Response (Moog 24dB Ladder, Cutoff: {:.0} Hz)", hz)
-                    }
-                    _ => format!(
-                        "Magnitude Response ({} dB/oct, Cutoff: {:.0} Hz)",
-                        state.pole_count * 6,
-                        hz
-                    ),
-                };
-                col1.label(
-                    egui::RichText::new(bode_title)
-                        .size(11.0)
-                        .color(Color32::from_rgb(180, 200, 230)),
-                );
-
-                render_bode_plot_canvas(
-                    col1,
-                    vec2(col1_w, canvas_h - 18.0),
-                    state,
-                    &cascade,
-                    state.fc,
-                    state.sample_rate,
-                );
-            });
-
-            ui.add_space(6.0);
-            ui.separator();
-
-            // Continuous Parameter Sliders
-            ui.horizontal_wrapped(|ui| {
-                ui.vertical(|ui| {
-                    // Cutoff frequency slider
-                    let hz = state.fc * state.sample_rate;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Cutoff Frequency fc:");
-                        let mut fc = state.fc;
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut fc, 0.005..=0.490)
-                                    .step_by(0.001)
-                                    .text(format!("{:.1} Hz", hz)),
-                            )
-                            .on_hover_text("Normalized cutoff frequency fc / fs")
-                            .changed()
-                        {
-                            state.fc = fc;
-                            state_changed = true;
-                        }
-                    });
-
-                    // Q / Resonance / Tap count slider depending on engine
-                    match state.engine {
-                        FilterEngine::WindowedSincFir => {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label("FIR Taps:");
-                                let mut taps = state.fir_taps;
-                                let taps_text = format!("{} taps (delay {})", taps, taps / 2);
-                                if ui
-                                    .add(
-                                        egui::Slider::new(&mut taps, 7..=99)
-                                            .step_by(2.0)
-                                            .text(taps_text),
-                                    )
-                                    .changed()
-                                {
-                                    state.fir_taps =
-                                        if taps.is_multiple_of(2) { taps + 1 } else { taps };
-                                    state_changed = true;
-                                }
-                            });
-                        }
-                        FilterEngine::MoogLadder => {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label("Resonance (r):");
-                                let mut r = (state.q / 25.0).clamp(0.0, 1.25);
-                                let desc = if r >= 1.0 {
-                                    "Self-Oscillation (4r >= 4.0)"
-                                } else if r > 0.75 {
-                                    "High Squelch"
-                                } else {
-                                    "Resonant"
-                                };
-                                if ui
-                                    .add(
-                                        egui::Slider::new(&mut r, 0.0..=1.20)
-                                            .step_by(0.01)
-                                            .text(desc),
-                                    )
-                                    .on_hover_text("Feedback resonance factor r (oscillates at r >= 1.0)")
-                                    .changed()
-                                {
-                                    state.q = r * 25.0;
-                                    state_changed = true;
-                                }
-                            });
-                        }
-                        _ => {
-                            ui.horizontal_wrapped(|ui| {
-                                let q_max = if state.allow_self_oscillation {
-                                    60.0
-                                } else {
-                                    25.0
-                                };
-                                let q_desc = if max_pole_mag >= 1.0 {
-                                    "Self-Oscillation (|z| ≥ 1.0)"
-                                } else if (state.q - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.05 {
-                                    "Butterworth (flat)"
-                                } else if state.q > 5.0 {
-                                    "High Resonance"
-                                } else if state.q < 0.5 {
-                                    "Overdamped"
-                                } else {
-                                    "Resonant"
-                                };
-
-                                ui.label("Resonance Q:");
-                                let mut q = state.q;
-                                if ui
-                                    .add(
-                                        egui::Slider::new(&mut q, 0.2..=q_max)
-                                            .logarithmic(true)
-                                            .text(q_desc),
-                                    )
-                                    .on_hover_text("Filter quality factor Q (resonance factor)")
-                                    .changed()
-                                {
-                                    state.q = q;
-                                    state_changed = true;
-                                }
-                            });
-                        }
-                    }
-                });
 
                 ui.separator();
 
-                // Coefficients readout & Stability Status
-                ui.vertical(|ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let (status_text, status_color) = if max_pole_mag < 0.999 {
-                            (
-                                format!(
-                                    "STABLE (max |z| = {} < 1.0)",
-                                    format_compact_value(max_pole_mag)
-                                ),
-                                Color32::from_rgb(80, 240, 140),
-                            )
-                        } else if max_pole_mag <= 1.002 {
-                            (
-                                format!(
-                                    "SELF-OSCILLATING / MARGINAL (|z| = {})",
-                                    format_compact_value(max_pole_mag)
-                                ),
-                                Color32::from_rgb(255, 200, 50),
-                            )
-                        } else {
-                            (
-                                format!(
-                                    "UNSTABLE / GROWING (max |z| = {} ≥ 1.0)",
-                                    format_compact_value(max_pole_mag)
-                                ),
-                                Color32::from_rgb(255, 80, 80),
-                            )
-                        };
-
-                        ui.label("Stability:");
-                        ui.label(
-                            egui::RichText::new(status_text)
-                                .strong()
-                                .color(status_color),
-                        );
-                    });
-
-                    match state.engine {
-                        FilterEngine::BiquadDirectForm2 => {
-                            if cascade.stages.len() == 1 {
-                                let c = &cascade.stages[0];
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "b0: {:+.4}   b1: {:+.4}   b2: {:+.4}\na1: {:+.4}   a2: {:+.4}",
-                                        c.b0, c.b1, c.b2, c.a1, c.a2
-                                    ))
-                                    .monospace()
-                                    .size(11.0)
-                                    .color(Color32::from_rgb(190, 200, 220)),
-                                );
-                            } else {
-                                let c1 = &cascade.stages[0];
-                                let c_last = cascade.stages.last().unwrap();
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "Stage 1: a1: {:+.4}, a2: {:+.4}\nStage {}: a1: {:+.4}, a2: {:+.4}",
-                                        c1.a1, c1.a2, cascade.stages.len(), c_last.a1, c_last.a2
-                                    ))
-                                    .monospace()
-                                    .size(11.0)
-                                    .color(Color32::from_rgb(190, 200, 220)),
-                                );
-                            }
-                        }
-                        FilterEngine::ChamberlinSvf => {
-                            let f_val = 2.0 * (PI * state.fc.clamp(0.01, 0.45)).sin();
-                            let q_damp = if state.allow_self_oscillation && state.q >= 25.0 {
-                                -(state.q - 25.0) * 0.015
-                            } else {
-                                1.0 / state.q.clamp(0.2, 25.0)
-                            };
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "f: {:.4} (2 sin(π fc))\nq: {:.4} (damping; <= 0 oscillates)",
-                                    f_val, q_damp
-                                ))
-                                .monospace()
-                                .size(11.0)
-                                .color(Color32::from_rgb(190, 200, 220)),
-                            );
-                        }
-                        FilterEngine::WindowedSincFir => {
-                            let coeffs = compute_fir_coeffs(
-                                state.filter_type,
-                                state.fir_taps,
-                                state.fc,
-                                state.fir_window,
-                            );
-                            let center_val = if !coeffs.is_empty() {
-                                coeffs[coeffs.len() / 2]
-                            } else {
-                                0.0
-                            };
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "M: {} taps   Window: {}\nCenter tap h[{}]: {:+.4}",
-                                    state.fir_taps,
-                                    state.fir_window.name(),
-                                    state.fir_taps / 2,
-                                    center_val
-                                ))
-                                .monospace()
-                                .size(11.0)
-                                .color(Color32::from_rgb(190, 200, 220)),
-                            );
-                        }
-                        FilterEngine::MoogLadder => {
-                            let f_param = 2.0 * PI * state.fc.clamp(0.01, 0.45);
-                            let r_param = (state.q / 25.0).clamp(0.0, 1.25);
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "f: {:.4} (cutoff rate)\nr: {:.4} (feedback; >= 1.0 oscillates)",
-                                    f_param, r_param
-                                ))
-                                .monospace()
-                                .size(11.0)
-                                .color(Color32::from_rgb(190, 200, 220)),
-                            );
-                        }
-                    }
-                });
+                ui.label(egui::RichText::new("Window:").strong());
+                for win in FirWindow::ALL {
+                    let short_name = match win {
+                        FirWindow::Rectangular => "Rect",
+                        FirWindow::Hann => "Hann",
+                        FirWindow::Hamming => "Hamming",
+                        FirWindow::Blackman => "Blackman",
+                    };
+                    state_changed |= ui
+                        .selectable_value(&mut state.fir_window, win, short_name)
+                        .on_hover_text(win.name())
+                        .changed();
+                }
             });
+        }
+        FilterEngine::MoogLadder => {
+            ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Moog Architecture:").strong());
+            ui.label(
+                egui::RichText::new(
+                    "4-Pole 24dB/octave Ladder (Stilson-Smith / Huovilainen simulation with feedback)",
+                )
+                .color(Color32::from_rgb(180, 210, 240)),
+            );
+        });
+        }
+        FilterEngine::BiquadDirectForm2 | FilterEngine::ChamberlinSvf => {
+            ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Poles:").strong());
+            for p in [2, 4, 6, 8] {
+                                let label = format!("{}-Pole ({}dB)", p, p * 6);
+                state_changed |= ui.selectable_value(&mut state.pole_count, p, label)
+                    .on_hover_text(format!(
+                        "Order {} ({} cascaded stages, {} dB/octave roll-off)",
+                        p,
+                        p / 2,
+                        p * 6
+                    )).changed();
+            }
 
-            ui.add_space(6.0);
             ui.separator();
 
-            // Bottom Buttons
-            ui.horizontal_wrapped(|ui| {
-                let apply_btn = egui::Button::new("Apply to Document");
-                if ui
-                    .add(apply_btn)
-                    .on_hover_text("Load this filter equations and stimulus into active document")
-                    .clicked()
-                {
-                    should_apply = true;
-                }
-
-                let export_btn = egui::Button::new("Export Code");
-                if ui
-                    .add(export_btn)
-                    .on_hover_text("Export filter equations directly to C, Rust, or Python")
-                    .clicked()
-                {
-                    should_apply = true;
-                    response.export_code_requested = true;
-                }
-
-                if ui.button("Reset Defaults").clicked() {
-                    state.fc = 0.10;
-                    state.q = 2.5;
-                    state.pole_count = 2;
-                    state.allow_self_oscillation = false;
-                    state.soft_saturation = false;
-                    state.non_linearity = NonLinearityKind::Clean;
-                    state.non_linear_placement = NonLinearPlacement::FeedbackLoop;
-                    state.drive = 1.0;
-                    state.fir_taps = 31;
-                    state.fir_window = FirWindow::Hamming;
-                    state_changed = true;
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
-                        close_requested = true;
-                    }
-                });
-            });
-
-            if state_changed && state.live_preview {
-                should_apply = true;
+            if ui
+                .checkbox(
+                    &mut state.allow_self_oscillation,
+                    "Self-Oscillation (|z| ≥ 1.0)",
+                )
+                .on_hover_text("Allow poles to move on/outside the unit circle for negative damping and autonomous limit cycles")
+                .changed()
+            {
+                state_changed = true;
             }
         });
-
-    if close_requested {
-        is_open = false;
-    }
-    state.is_open = is_open;
-
-    if should_apply {
-        apply_filter_to_document(state, doc);
-        response.applied = true;
+        }
     }
 
-    response
+    state_changed
+}
+
+fn distortion_controls(ui: &mut Ui, state: &mut FilterDesignerState) -> bool {
+    let mut state_changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new("Non-Linear / Distortion:").strong());
+        for nl in NonLinearityKind::ALL {
+            let label = match nl {
+                NonLinearityKind::Clean => "Clean",
+                NonLinearityKind::Tanh => "Tanh Tape",
+                NonLinearityKind::HardClip => "Hard Clip",
+                NonLinearityKind::Wavefold => "Wavefold",
+                NonLinearityKind::SoftAlgebraic => "Soft Drive",
+                NonLinearityKind::AsymmetricHarmonic => "Asymmetric 2nd",
+                NonLinearityKind::Bitcrush => "Bitcrush",
+            };
+            state_changed |= ui
+                .selectable_value(&mut state.non_linearity, nl, label)
+                .on_hover_text(nl.name())
+                .changed();
+        }
+    });
+
+    if state.non_linearity != NonLinearityKind::Clean {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Placement:");
+            for pl in NonLinearPlacement::ALL {
+                let label = match pl {
+                    NonLinearPlacement::FeedbackLoop => "In Feedback Loop",
+                    NonLinearPlacement::BetweenStages => "Between Poles",
+                    NonLinearPlacement::Output => "Post Output",
+                };
+                state_changed |= ui
+                    .selectable_value(&mut state.non_linear_placement, pl, label)
+                    .on_hover_text(pl.name())
+                    .changed();
+            }
+
+            ui.separator();
+
+            ui.label("Drive:");
+            if ui
+                .add(egui::Slider::new(&mut state.drive, 0.1..=5.0).step_by(0.1))
+                .changed()
+            {
+                state_changed = true;
+            }
+        });
+    }
+
+    state_changed
+}
+
+fn stimulus_controls(ui: &mut Ui, state: &mut FilterDesignerState) -> bool {
+    let mut state_changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new("Stimulus:").strong());
+        for stim in StimulusType::ALL {
+            state_changed |= ui
+                .selectable_value(&mut state.stimulus, stim, stim.short_name())
+                .on_hover_text(stim.name())
+                .changed();
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .checkbox(&mut state.live_preview, "Live link")
+                .on_hover_text("Apply each filter change to the equations as you edit")
+                .changed()
+                && state.live_preview
+            {
+                state_changed = true;
+            }
+        });
+    });
+
+    state_changed
+}
+
+fn response_plots(
+    ui: &mut Ui,
+    state: &mut FilterDesignerState,
+    cascade: &CascadeFilter,
+    max_pole_mag: f64,
+) -> bool {
+    let mut state_changed = false;
+    let canvas_h = (ui.available_height() - 135.).clamp(175., 320.);
+    ui.columns(2, |cols| {
+        // 1. Z-Domain Complex Unit Circle
+        let col0 = &mut cols[0];
+        let col0_w = col0.available_width();
+        let z_title = match state.engine {
+            FilterEngine::WindowedSincFir => {
+                format!(
+                    "Z-Domain Plane (FIR: {} Taps, all poles at z=0)",
+                    state.fir_taps
+                )
+            }
+            FilterEngine::MoogLadder => {
+                format!(
+                    "Z-Domain Pole Plane (Moog 4-Pole, max |z| = {})",
+                    format_compact_value(max_pole_mag)
+                )
+            }
+            _ => format!(
+                "Z-Domain Pole-Zero Plane ({}-Pole, max |z| = {})",
+                state.pole_count,
+                format_compact_value(max_pole_mag)
+            ),
+        };
+        col0.label(
+            egui::RichText::new(z_title)
+                .size(11.0)
+                .color(Color32::from_rgb(180, 200, 230)),
+        );
+
+        let z_changed = render_zplane_canvas(col0, vec2(col0_w, canvas_h - 18.0), state, cascade);
+        if z_changed {
+            state_changed = true;
+        }
+
+        // 2. Bode Frequency Response Plot
+        let col1 = &mut cols[1];
+        let col1_w = col1.available_width();
+        let hz = state.fc * state.sample_rate;
+        let bode_title = match state.engine {
+            FilterEngine::WindowedSincFir => {
+                format!(
+                    "Magnitude Response (FIR Windowed Sinc, Cutoff: {:.0} Hz)",
+                    hz
+                )
+            }
+            FilterEngine::MoogLadder => {
+                format!(
+                    "Magnitude Response (Moog 24dB Ladder, Cutoff: {:.0} Hz)",
+                    hz
+                )
+            }
+            _ => format!(
+                "Magnitude Response ({} dB/oct, Cutoff: {:.0} Hz)",
+                state.pole_count * 6,
+                hz
+            ),
+        };
+        col1.label(
+            egui::RichText::new(bode_title)
+                .size(11.0)
+                .color(Color32::from_rgb(180, 200, 230)),
+        );
+
+        render_bode_plot_canvas(
+            col1,
+            vec2(col1_w, canvas_h - 18.0),
+            state,
+            cascade,
+            state.fc,
+            state.sample_rate,
+        );
+    });
+
+    state_changed
+}
+
+fn tuning_controls(ui: &mut Ui, state: &mut FilterDesignerState, max_pole_mag: f64) -> bool {
+    let mut state_changed = false;
+    // Cutoff frequency slider
+    let hz = state.fc * state.sample_rate;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Cutoff Frequency fc:");
+        let mut fc = state.fc;
+        if ui
+            .add(
+                egui::Slider::new(&mut fc, 0.005..=0.490)
+                    .step_by(0.001)
+                    .text(format!("{:.1} Hz", hz)),
+            )
+            .on_hover_text("Normalized cutoff frequency fc / fs")
+            .changed()
+        {
+            state.fc = fc;
+            state_changed = true;
+        }
+    });
+
+    // Q / Resonance / Tap count slider depending on engine
+    match state.engine {
+        FilterEngine::WindowedSincFir => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("FIR Taps:");
+                let mut taps = state.fir_taps;
+                let taps_text = format!("{} taps (delay {})", taps, taps / 2);
+                if ui
+                    .add(
+                        egui::Slider::new(&mut taps, 7..=99)
+                            .step_by(2.0)
+                            .text(taps_text),
+                    )
+                    .changed()
+                {
+                    state.fir_taps = if taps.is_multiple_of(2) {
+                        taps + 1
+                    } else {
+                        taps
+                    };
+                    state_changed = true;
+                }
+            });
+        }
+        FilterEngine::MoogLadder => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Resonance (r):");
+                let mut r = (state.q / 25.0).clamp(0.0, 1.25);
+                let desc = if r >= 1.0 {
+                    "Self-Oscillation (4r >= 4.0)"
+                } else if r > 0.75 {
+                    "High Squelch"
+                } else {
+                    "Resonant"
+                };
+                if ui
+                    .add(
+                        egui::Slider::new(&mut r, 0.0..=1.20)
+                            .step_by(0.01)
+                            .text(desc),
+                    )
+                    .on_hover_text("Feedback resonance factor r (oscillates at r >= 1.0)")
+                    .changed()
+                {
+                    state.q = r * 25.0;
+                    state_changed = true;
+                }
+            });
+        }
+        _ => {
+            ui.horizontal_wrapped(|ui| {
+                let q_max = if state.allow_self_oscillation {
+                    60.0
+                } else {
+                    25.0
+                };
+                let q_desc = if max_pole_mag >= 1.0 {
+                    "Self-Oscillation (|z| ≥ 1.0)"
+                } else if (state.q - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.05 {
+                    "Butterworth (flat)"
+                } else if state.q > 5.0 {
+                    "High Resonance"
+                } else if state.q < 0.5 {
+                    "Overdamped"
+                } else {
+                    "Resonant"
+                };
+
+                ui.label("Resonance Q:");
+                let mut q = state.q;
+                if ui
+                    .add(
+                        egui::Slider::new(&mut q, 0.2..=q_max)
+                            .logarithmic(true)
+                            .text(q_desc),
+                    )
+                    .on_hover_text("Filter quality factor Q (resonance factor)")
+                    .changed()
+                {
+                    state.q = q;
+                    state_changed = true;
+                }
+            });
+        }
+    }
+
+    state_changed
+}
+fn stability_and_coefficients(
+    ui: &mut Ui,
+    state: &FilterDesignerState,
+    cascade: &CascadeFilter,
+    max_pole_mag: f64,
+) {
+    ui.horizontal_wrapped(|ui| {
+        let (status_text, status_color) = if max_pole_mag < 0.999 {
+            (
+                format!(
+                    "STABLE (max |z| = {} < 1.0)",
+                    format_compact_value(max_pole_mag)
+                ),
+                Color32::from_rgb(80, 240, 140),
+            )
+        } else if max_pole_mag <= 1.002 {
+            (
+                format!(
+                    "SELF-OSCILLATING / MARGINAL (|z| = {})",
+                    format_compact_value(max_pole_mag)
+                ),
+                Color32::from_rgb(255, 200, 50),
+            )
+        } else {
+            (
+                format!(
+                    "UNSTABLE / GROWING (max |z| = {} ≥ 1.0)",
+                    format_compact_value(max_pole_mag)
+                ),
+                Color32::from_rgb(255, 80, 80),
+            )
+        };
+
+        ui.label("Stability:");
+        ui.label(
+            egui::RichText::new(status_text)
+                .strong()
+                .color(status_color),
+        );
+    });
+    let coefficients = match state.engine {
+        FilterEngine::BiquadDirectForm2 => {
+            if cascade.stages.len() == 1 {
+                let c = &cascade.stages[0];
+                format!(
+                    "b0: {:+.4}   b1: {:+.4}   b2: {:+.4}\na1: {:+.4}   a2: {:+.4}",
+                    c.b0, c.b1, c.b2, c.a1, c.a2
+                )
+            } else {
+                let c1 = &cascade.stages[0];
+                let c_last = cascade.stages.last().unwrap();
+                format!(
+                    "Stage 1: a1: {:+.4}, a2: {:+.4}\nStage {}: a1: {:+.4}, a2: {:+.4}",
+                    c1.a1,
+                    c1.a2,
+                    cascade.stages.len(),
+                    c_last.a1,
+                    c_last.a2
+                )
+            }
+        }
+        FilterEngine::ChamberlinSvf => {
+            let f_val = 2.0 * (PI * state.fc.clamp(0.01, 0.45)).sin();
+            let q_damp = if state.allow_self_oscillation && state.q >= 25.0 {
+                -(state.q - 25.0) * 0.015
+            } else {
+                1.0 / state.q.clamp(0.2, 25.0)
+            };
+            format!(
+                "f: {:.4} (2 sin(π fc))\nq: {:.4} (damping; <= 0 oscillates)",
+                f_val, q_damp
+            )
+        }
+        FilterEngine::WindowedSincFir => {
+            let coeffs = compute_fir_coeffs(
+                state.filter_type,
+                state.fir_taps,
+                state.fc,
+                state.fir_window,
+            );
+            let center_val = if !coeffs.is_empty() {
+                coeffs[coeffs.len() / 2]
+            } else {
+                0.0
+            };
+            format!(
+                "M: {} taps   Window: {}\nCenter tap h[{}]: {:+.4}",
+                state.fir_taps,
+                state.fir_window.name(),
+                state.fir_taps / 2,
+                center_val
+            )
+        }
+        FilterEngine::MoogLadder => {
+            let f_param = 2.0 * PI * state.fc.clamp(0.01, 0.45);
+            let r_param = (state.q / 25.0).clamp(0.0, 1.25);
+            format!(
+                "f: {:.4} (cutoff rate)\nr: {:.4} (feedback; >= 1.0 oscillates)",
+                f_param, r_param
+            )
+        }
+    };
+    ui.label(
+        egui::RichText::new(coefficients)
+            .monospace()
+            .size(11.0)
+            .color(Color32::from_rgb(190, 200, 220)),
+    );
 }
 
 pub fn apply_filter_to_document(state: &FilterDesignerState, doc: &mut Document) {
@@ -756,7 +650,9 @@ pub fn apply_filter_to_document(state: &FilterDesignerState, doc: &mut Document)
     doc.state.equations = new_doc_state.equations;
     doc.state.initial_conditions = new_doc_state.initial_conditions;
     doc.state.parameters = new_doc_state.parameters;
-    doc.state.selection = new_doc_state.selection;
+    doc.state.selection = new_doc_state
+        .selection
+        .filter(|&(_, end)| end < doc.state.sample_count);
     doc.state.search_query = new_doc_state.search_query;
     doc.state.sweep_config = new_doc_state.sweep_config;
 }
