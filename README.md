@@ -28,7 +28,7 @@ Standard clipboard managers flatten everything into a single chronological list.
   - **Quick Action Palette**: Fuzzy search for instantaneous transforms (case changes, JSON formatting, URL cleaning, hashing, extraction).
   - **Language Tools** includes [Character lookup](crates/clip-workbench/assets/glyphs/README.md) with text search, sketch matching and a visual-to-language similarity slider. [Word lookup](crates/clip-workbench/assets/words/README.md) combines a dictionary, thesaurus and rhyme finder offline.
   - **[Networking Tools](docs/networking.md)** includes live latency, traffic and health graphs, socket inspection, DNS, LAN throughput, calculators and Wake-on-LAN.
-  - **[Calculators → Standard](docs/calculator.md)** combines Casette input, a calculation tape, interactive plots and side-by-side engine results. **[Difference equations](docs/difference-equations.md)** lets you edit systems and inspect their behavior live. F7 returns to the most recent tool category.
+  - **[Calculators → Standard](docs/calculator.md)** combines Casette input, a calculation tape, interactive plots and side-by-side engine results. **[Difference equations](docs/difference-equations.md)** lets you edit systems and inspect their behavior live. F1–F6 select Quick Palette, Auto Actions, Node Flows, Calculators, Language and Networking in that order.
   - **Node Flows**: Visual node canvas to build and execute multi-step pipelines (Python, Bash, ImageMagick, FFmpeg).
   - **Diff Viewers**: Interactive text/code diffs and Biodiff-style aligned binary hex comparisons.
   - **Big Text & Code Previewer (`Right-Click Text/Code Slot`)**: Full-screen inspection modal with Syntect syntax highlighting, rich Markdown rendering, toggleable line-wrapping, line numbers gutter, regex/find toolbar, text selection/copying, and configured editor escape hatch (`code`).
@@ -328,7 +328,7 @@ Edit `config.toml` in the project root (or `~/.config/little-screen-clip/config.
 
 - `[display]`: Screen rotation (180° for bottom-cable mounting), debug badge toggle, animation FPS limiter.
 - `[audio]`: Rolling waveform analysis thresholds and snippet lengths.
-- `[workbench]`: Preferred external text editor for script nodes and the saved shared `appearance` (`"dark"` or `"light"`). The appearance toggle in the workbench (or F4/F6) switches the workbench and little-screen display together.
+- `[workbench]`: Preferred external text editor for script nodes and the saved shared `appearance` (`"dark"` or `"light"`). The appearance toggle in the workbench switches the workbench and little-screen display together.
 
 The old `[colors]` section is retired. Its `theme`, `background`, `hero_card_bg`, `prior_card_bg`, `undo_card_bg`, slot/border keys (`undo_border`, `left_hand_border`, `left_prior1_border`, `left_prior2_border`, `left_prior3_border`, `right_prior2_border`, `right_prior1_border`, `right_hand_border`, `cursor_border`, `selected_border`), text keys (`title_color`, `subtitle_color`, `body_color`, `url_color`), and debug badge keys (`debug_badge_bg`, `debug_badge_text`) are ignored. The Hundred Rabbits theme browser and per-color override controls were removed from both workbench and display. The application leaves existing legacy entries in place when saving appearance; remove them manually if you want to clean an old config.
 

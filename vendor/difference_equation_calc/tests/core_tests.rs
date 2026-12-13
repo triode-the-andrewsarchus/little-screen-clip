@@ -1421,3 +1421,154 @@ fn test_2d_parameter_sweep_and_return_map_and_csv() {
     assert_eq!(lines[0], "n,a,b");
     assert_eq!(lines.len(), 11);
 }
+
+#[test]
+fn filter_curves_match_fourier_transform_of_generated_impulses() {
+    use difference_equation_calc::filter::*;
+    let verify = |mut doc: DocumentState, output: &str, expected: &dyn Fn(f64) -> (f64, f64)| {
+        // A low input level tests the ladder at its linearization point.
+        doc.equations[0].source = "x[n+1] = cond(n == 0, 0.00001, 0.0)".into();
+        let (eqs, errors) = doc.get_parsed_equations();
+        assert!(errors.is_empty(), "{errors:?}");
+        let sim = run_simulation(
+            &eqs,
+            &doc.initial_conditions,
+            &doc.get_parameters_map(),
+            1024,
+        )
+        .unwrap();
+        assert!(sim.failure.is_none());
+        for w in [0., 0.18, 0.48, 0.8, 1.5] {
+            let mut h = Complex::ZERO;
+            for (i, &v) in sim.series[output].values[1..].iter().enumerate() {
+                h = h + Complex::from_polar(v / 0.00001, -w * i as f64);
+            }
+            let (db, phase) = expected(w);
+            if db <= -120. {
+                assert!(h.mag() <= 1.00001e-6, "below the display floor");
+                continue;
+            }
+            let target = Complex::from_polar(10f64.powf(db / 20.), phase);
+            assert!(
+                (h - target).mag() < 1e-7,
+                "{output} w={w} measured {h:?} vs {target:?}"
+            );
+        }
+    };
+    let impulse = StimulusType::Impulse;
+    for n in [2, 4] {
+        let svf = CascadeFilter::svf(n, 0.08, 2., false);
+        verify(
+            create_cascade_svf_doc_ext(
+                n,
+                0.08,
+                2.,
+                impulse,
+                false,
+                NonLinearityKind::Clean,
+                1.,
+                NonLinearPlacement::Output,
+            ),
+            "lp",
+            &|w| svf.eval_frequency_response(w),
+        );
+    }
+    for kind in FilterType::ALL {
+        let biquad = CascadeFilter::new(kind, 4, 0.08, 2., false);
+        verify(
+            create_cascade_biquad_doc_ext(
+                kind,
+                4,
+                0.08,
+                2.,
+                impulse,
+                false,
+                NonLinearityKind::Clean,
+                1.,
+                NonLinearPlacement::Output,
+            ),
+            "y",
+            &|w| biquad.eval_frequency_response(w),
+        );
+    }
+    for drive in [0.5, 1.5] {
+        verify(
+            create_moog_ladder_doc(0.08, 0.06, drive, impulse),
+            "y4",
+            &|w| ladder_response(0.08, 0.06, drive, w),
+        );
+    }
+}
+
+#[test]
+fn distortion_drive_scales_the_entire_sum_and_remains_editable() {
+    use difference_equation_calc::filter::*;
+    let doc = create_fir_filter_doc(
+        FilterType::Lowpass,
+        15,
+        0.1,
+        FirWindow::Hamming,
+        StimulusType::Step,
+        NonLinearityKind::Tanh,
+        1.,
+    );
+    let (eqs, errors) = doc.get_parsed_equations();
+    assert!(errors.is_empty());
+    let mut params = doc.get_parameters_map();
+    for drive in [0.4, 2.0] {
+        params.insert("drive".to_string(), drive);
+        let sim = run_simulation(&eqs, &doc.initial_conditions, &params, 64).unwrap();
+        assert!((sim.get_value("y", 63).unwrap() - drive.tanh()).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn spectrum_uses_one_window_and_counts_nyquist_once() {
+    use difference_equation_calc::measure::compute_spectrum;
+    let mut samples = vec![100.; 2048];
+    samples.extend((0..2048).map(|i| if i % 2 == 0 { 3. } else { -1. }));
+    let spec = compute_spectrum(&samples);
+    assert_eq!(spec.dc_offset, 1.);
+    assert!((spec.bins.last().unwrap().magnitude - 2.).abs() < 1e-10);
+    assert_eq!(spec.peak_freq, 0.5);
+    assert!((spec.peak_mag - 2.).abs() < 1e-10);
+    assert!(compute_spectrum(&[0., 1., f64::NAN, 2., 3.])
+        .bins
+        .is_empty());
+}
+
+#[test]
+fn pole_drag_round_trips_biquad_design() {
+    use difference_equation_calc::filter::*;
+    for (fc, q) in [(0.03, 1.), (0.25, 2.), (0.41, 5.)] {
+        let p = BiquadCoeffs::from_filter_params(FilterType::Lowpass, fc, q)
+            .poles()
+            .0;
+        let (frequency, resonance) = pole_to_fc_q(p.re, p.im);
+        assert!((frequency - fc).abs() < 1e-10 && (resonance - q).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn sweep_readout_does_not_interpolate_through_missing_results() {
+    use difference_equation_calc::sweep::{SweepPoint, SweepResult};
+    let points = [Some(1.), Some(4.), None, Some(10.)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, measurement_value)| SweepPoint {
+            param_value: i as f64,
+            measurement_value,
+        })
+        .collect();
+    let line = SweepResult {
+        points,
+        config: Default::default(),
+        min_measure: 1.,
+        max_measure: 10.,
+    };
+    assert_eq!(line.interpolate(0.5), Some(2.5));
+    assert_eq!(line.interpolate(1.5), None);
+    assert_eq!(line.interpolate(2.5), None);
+    assert_eq!(line.interpolate(3.), Some(10.));
+    assert_eq!(line.interpolate(-0.1), None);
+}

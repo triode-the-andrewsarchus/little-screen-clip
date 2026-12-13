@@ -305,7 +305,7 @@ fn rolling_audio_space_requires_selection_and_yields_to_focused_text() {
 }
 
 #[test]
-fn rolling_audio_f5_dispatches_one_snapshot_refresh_request() {
+fn rolling_audio_ctrl_r_dispatches_one_snapshot_refresh_request() {
     let mut app = test_workbench_app(None, VecDeque::new());
     app.rolling_audio_strip = Some(RollingAudioStripState::empty_test_strip());
     let ctx = egui::Context::default();
@@ -317,7 +317,10 @@ fn rolling_audio_f5_dispatches_one_snapshot_refresh_request() {
                 egui::Pos2::ZERO,
                 egui::vec2(900.0, 700.0),
             )),
-            events: vec![key_press_event(egui::Key::F5)],
+            events: vec![
+                egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+                key_press_event(egui::Key::R),
+            ],
             ..Default::default()
         },
         |ctx| {
@@ -448,7 +451,7 @@ fn auto_actions_escape_returns_to_palette_and_requests_search_focus() {
 }
 
 #[test]
-fn node_machine_catalog_and_save_overlays_hold_f1_f3_view_switches() {
+fn node_machine_catalog_and_save_overlays_hold_all_view_switches() {
     fn press_shortcut(app: &mut WorkbenchApp, key: egui::Key) {
         let ctx = egui::Context::default();
         let _ = clip_ui::test_support::run_frame(
@@ -467,7 +470,14 @@ fn node_machine_catalog_and_save_overlays_hold_f1_f3_view_switches() {
         );
     }
 
-    let shortcuts = [egui::Key::F1, egui::Key::F2, egui::Key::F3];
+    let shortcuts = [
+        egui::Key::F1,
+        egui::Key::F2,
+        egui::Key::F3,
+        egui::Key::F4,
+        egui::Key::F5,
+        egui::Key::F6,
+    ];
     for catalog_open in [true, false] {
         for shortcut in shortcuts {
             let mut app = test_workbench_app(None, VecDeque::new());
@@ -490,9 +500,9 @@ fn node_machine_catalog_and_save_overlays_hold_f1_f3_view_switches() {
             app.canvas_state.catalog_open = false;
             app.canvas_state.save_dialog_open = false;
             for (resume_key, expected_view) in [
-                (egui::Key::F2, WorkbenchView::Palette),
-                (egui::Key::F1, WorkbenchView::NodeMachine),
-                (egui::Key::F3, WorkbenchView::AutoActions),
+                (egui::Key::F1, WorkbenchView::Palette),
+                (egui::Key::F3, WorkbenchView::NodeMachine),
+                (egui::Key::F2, WorkbenchView::AutoActions),
             ] {
                 press_shortcut(&mut app, resume_key);
                 assert_eq!(app.view, expected_view);
@@ -509,7 +519,7 @@ fn node_machine_catalog_and_save_overlays_hold_f1_f3_view_switches() {
 }
 
 #[test]
-fn palette_f1_opens_node_machine_through_global_shortcuts() {
+fn palette_f3_opens_node_machine_through_global_shortcuts() {
     let mut app = test_workbench_app(None, VecDeque::new());
     assert_eq!(app.view, WorkbenchView::Palette);
     let graph_before = serde_json::to_string(&app.canvas_state.graph).unwrap();
@@ -517,7 +527,7 @@ fn palette_f1_opens_node_machine_through_global_shortcuts() {
     let _ = clip_ui::test_support::run_frame(
         &egui::Context::default(),
         egui::RawInput {
-            events: vec![key_press_event(egui::Key::F1)],
+            events: vec![key_press_event(egui::Key::F3)],
             ..Default::default()
         },
         |ctx| app.handle_global_shortcuts(ctx),
@@ -531,26 +541,19 @@ fn palette_f1_opens_node_machine_through_global_shortcuts() {
 }
 
 #[test]
-fn palette_f4_and_f6_switch_workbench_and_display_palettes_together() {
+fn appearance_button_switches_workbench_and_display_palettes_together() {
     let mut app = test_workbench_app(None, VecDeque::new());
     let ctx = egui::Context::default();
     let initial = app.config.workbench.appearance;
     let mut saved = Vec::new();
 
-    for (key, expected) in [(egui::Key::F4, initial.toggled()), (egui::Key::F6, initial)] {
-        let _ = clip_ui::test_support::run_frame(
-            &ctx,
-            egui::RawInput {
-                events: vec![key_press_event(key)],
-                ..Default::default()
-            },
-            |ctx| {
-                app.handle_appearance_shortcut_with(ctx, |appearance| {
-                    saved.push(appearance);
-                    Ok(())
-                });
-            },
-        );
+    for expected in [initial.toggled(), initial] {
+        let _ = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
+            app.toggle_appearance_with(ctx, |appearance| {
+                saved.push(appearance);
+                Ok(())
+            });
+        });
 
         let expected_palette = ui_appearance::palette(expected);
         assert_eq!(app.config.workbench.appearance, expected);
@@ -565,7 +568,7 @@ fn palette_f4_and_f6_switch_workbench_and_display_palettes_together() {
         assert_eq!(app.ui_palette.colors, expected_palette.colors);
         assert!(
             app.dirty_mirror,
-            "display mirror must be repainted on {key:?}"
+            "display mirror must be repainted on appearance change"
         );
         app.dirty_mirror = false;
     }
@@ -574,7 +577,7 @@ fn palette_f4_and_f6_switch_workbench_and_display_palettes_together() {
 }
 
 #[test]
-fn palette_f3_opens_auto_actions_through_global_shortcuts() {
+fn palette_f2_opens_auto_actions_through_global_shortcuts() {
     let mut app = test_workbench_app(None, VecDeque::new());
     assert_eq!(app.view, WorkbenchView::Palette);
     let graph_before = serde_json::to_string(&app.canvas_state.graph).unwrap();
@@ -582,7 +585,7 @@ fn palette_f3_opens_auto_actions_through_global_shortcuts() {
     let _ = clip_ui::test_support::run_frame(
         &egui::Context::default(),
         egui::RawInput {
-            events: vec![key_press_event(egui::Key::F3)],
+            events: vec![key_press_event(egui::Key::F2)],
             ..Default::default()
         },
         |ctx| app.handle_global_shortcuts(ctx),
@@ -611,10 +614,10 @@ fn node_canvas_state_persists_across_palette_and_auto_actions_routes() {
     let recipe_name = app.canvas_state.selected_recipe_name.clone();
 
     for (key, expected_view) in [
-        (egui::Key::F2, WorkbenchView::Palette),
-        (egui::Key::F3, WorkbenchView::AutoActions),
-        (egui::Key::F2, WorkbenchView::Palette),
-        (egui::Key::F1, WorkbenchView::NodeMachine),
+        (egui::Key::F1, WorkbenchView::Palette),
+        (egui::Key::F2, WorkbenchView::AutoActions),
+        (egui::Key::F1, WorkbenchView::Palette),
+        (egui::Key::F3, WorkbenchView::NodeMachine),
     ] {
         let ctx = egui::Context::default();
         let _ = clip_ui::test_support::run_frame(
@@ -695,7 +698,7 @@ fn node_machine_prompt_and_viewer_preempt_workbench_shortcuts_until_closed() {
         first_frame: true,
     });
     let prompt_graph = serde_json::to_string(&prompt_app.canvas_state.graph).unwrap();
-    assert!(frame_with_key(&mut prompt_app, egui::Key::F2));
+    assert!(frame_with_key(&mut prompt_app, egui::Key::F1));
     assert!(frame_with_key(&mut prompt_app, egui::Key::Delete));
     assert_eq!(prompt_app.view, WorkbenchView::NodeMachine);
     assert!(prompt_app.in_app_prompt.is_some());
@@ -706,7 +709,7 @@ fn node_machine_prompt_and_viewer_preempt_workbench_shortcuts_until_closed() {
     assert!(frame_with_key(&mut prompt_app, egui::Key::Escape));
     assert!(prompt_app.in_app_prompt.is_none());
     assert_eq!(prompt_app.view, WorkbenchView::NodeMachine);
-    assert!(!frame_with_key(&mut prompt_app, egui::Key::F2));
+    assert!(!frame_with_key(&mut prompt_app, egui::Key::F1));
     assert_eq!(prompt_app.view, WorkbenchView::Palette);
 
     let mut viewer_app = test_workbench_app(
@@ -723,7 +726,7 @@ fn node_machine_prompt_and_viewer_preempt_workbench_shortcuts_until_closed() {
         .first()
         .map(|node| node.id);
     let viewer_graph = serde_json::to_string(&viewer_app.canvas_state.graph).unwrap();
-    assert!(frame_with_key(&mut viewer_app, egui::Key::F2));
+    assert!(frame_with_key(&mut viewer_app, egui::Key::F1));
     assert!(frame_with_key(&mut viewer_app, egui::Key::Delete));
     assert_eq!(viewer_app.view, WorkbenchView::NodeMachine);
     assert!(viewer_app.viewer.is_some());
@@ -734,7 +737,7 @@ fn node_machine_prompt_and_viewer_preempt_workbench_shortcuts_until_closed() {
     assert!(frame_with_key(&mut viewer_app, egui::Key::Escape));
     assert!(viewer_app.viewer.is_none());
     assert_eq!(viewer_app.view, WorkbenchView::NodeMachine);
-    assert!(!frame_with_key(&mut viewer_app, egui::Key::F2));
+    assert!(!frame_with_key(&mut viewer_app, egui::Key::F1));
     assert_eq!(viewer_app.view, WorkbenchView::Palette);
     assert_eq!(
         serde_json::to_string(&viewer_app.canvas_state.graph).unwrap(),
@@ -743,17 +746,21 @@ fn node_machine_prompt_and_viewer_preempt_workbench_shortcuts_until_closed() {
 }
 
 #[test]
-fn tools_shortcut_opens_explorer_and_escape_returns_to_palette() {
+fn tool_shortcuts_select_categories_and_escape_returns_to_palette() {
     let mut app = test_workbench_app(None, VecDeque::new());
     let ctx = egui::Context::default();
     for (key, expected) in [
         (
-            egui::Key::F7,
+            egui::Key::F5,
             WorkbenchView::Tools(crate::tools::Category::Language),
         ),
         (egui::Key::Escape, WorkbenchView::Palette),
         (
-            egui::Key::F7,
+            egui::Key::F6,
+            WorkbenchView::Tools(crate::tools::Category::Networking),
+        ),
+        (
+            egui::Key::F4,
             WorkbenchView::Tools(crate::tools::Category::Calculator),
         ),
     ] {
@@ -766,6 +773,5 @@ fn tools_shortcut_opens_explorer_and_escape_returns_to_palette() {
             |ctx| app.handle_global_shortcuts(ctx),
         );
         assert_eq!(app.view, expected);
-        app.tools.category = crate::tools::Category::Calculator;
     }
 }

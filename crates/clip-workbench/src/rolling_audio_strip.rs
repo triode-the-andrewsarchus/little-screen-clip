@@ -388,7 +388,8 @@ impl RollingAudioStripState {
                 if refresh_btn.clicked() {
                     self.load_snapshot();
                 }
-                refresh_btn.on_hover_text("Reload latest rolling audio buffer from daemon (F5)");
+                refresh_btn
+                    .on_hover_text("Reload latest rolling audio buffer from daemon (Ctrl+R)");
 
                 if self.snapshot_job.is_some() && !self.is_loaded {
                     ui.label(
@@ -530,7 +531,7 @@ impl RollingAudioStripState {
                     painter.text(
                         Pos2::new(rect.center().x, center_y),
                         egui::Align2::CENTER_CENTER,
-                        "Capture buffer is currently silence — play audio and click Refresh (or press F5)",
+                        "Capture buffer is currently silence — play audio and click Refresh (or press Ctrl+R)",
                         egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
                         hex_to_c32(&palette.colors.text_secondary),
                     );

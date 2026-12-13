@@ -56,41 +56,35 @@ impl Axes {
     pub fn menu(&mut self, ui: &mut Ui, domain: [f64; 2]) -> bool {
         let before = *self;
         let mut reset = false;
-        ui.horizontal(|ui| {
-            let icon = crate::Icon::Settings.image_tinted(17., ui.visuals().text_color());
-            ui.menu_image_button(icon, |ui| {
-                ui.strong("Axis scales");
-                for (name, axis) in [("X", &mut self.x), ("Y", &mut self.y)] {
-                    ui.horizontal(|ui| {
-                        ui.strong(name);
-                        for (choice, label) in [
-                            (Scale::Linear, "Linear"),
-                            (Scale::Log, "Log (10)"),
-                            (Scale::Exp, "Exponential"),
-                        ] {
-                            ui.add_enabled_ui(
-                                name == "Y" || choice.domain(domain).is_some(),
-                                |ui| {
-                                    ui.selectable_value(axis, choice, label);
-                                },
-                            );
-                        }
-                    });
-                }
-                ui.small("Log uses positive values only. Exponential uses base 10.");
-                if ui.button("Reset view").clicked() {
-                    *self = Self::default();
-                    reset = true;
-                    ui.close();
-                }
-            })
-            .response
-            .on_hover_text("Graph settings");
-            if *self != Self::default() {
-                ui.strong(format!("X {}  ·  Y {}", self.x.name(), self.y.name()));
+        let icon = crate::Icon::Settings.image_tinted(17., ui.visuals().text_color());
+        ui.menu_image_button(icon, |ui| {
+            ui.strong("Axis scales");
+            for (name, axis) in [("X", &mut self.x), ("Y", &mut self.y)] {
+                ui.horizontal(|ui| {
+                    ui.strong(name);
+                    for (choice, label) in [
+                        (Scale::Linear, "Linear"),
+                        (Scale::Log, "Log (10)"),
+                        (Scale::Exp, "Exponential"),
+                    ] {
+                        ui.add_enabled_ui(name == "Y" || choice.domain(domain).is_some(), |ui| {
+                            ui.selectable_value(axis, choice, label);
+                        });
+                    }
+                });
             }
-            ui.small("Drag to pan  ·  Scroll to zoom  ·  Double-click to reset");
-        });
+            ui.small("Log uses positive values only. Exponential uses base 10.");
+            if ui.button("Reset view").clicked() {
+                *self = Self::default();
+                reset = true;
+                ui.close();
+            }
+        })
+        .response
+        .on_hover_text("Graph settings · Drag to pan · Scroll to zoom · Double-click to reset");
+        if *self != Self::default() {
+            ui.strong(format!("X {}  ·  Y {}", self.x.name(), self.y.name()));
+        }
         reset || *self != before
     }
     pub fn format(self, mut plot: Plot<'_>) -> Plot<'_> {

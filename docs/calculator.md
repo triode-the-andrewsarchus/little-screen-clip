@@ -1,6 +1,6 @@
 # Standard calculator
 
-Open **Calculators → Standard**. Type in the bottom input and press Enter. Up and Down recall previous inputs. Select a row for its individual engine results, copy buttons and follow-up commands.
+Press **F4** and select **Standard**. Type in the bottom input and press Enter. Up and Down recall previous inputs. Open **Examples** beside Calculate to load a starting expression. Select a row to copy its answer, edit the expression or open **Use result** for follow-up commands. When the engines agree, the tape shows one answer. Expand **Engine results** when you need the individual formats.
 
 | Try | Purpose |
 |---|---|
@@ -33,7 +33,7 @@ Use `onplot #1, x/3` to start a different combination from the plot in row 1. Se
 
 Neutral dots mark intersections between curves. Move the pointer within 18 screen points of one to snap to it and read its coordinates. The plot checks every pair of curves again after panning, zooming or changing scales. Crossings closer together than the sample spacing can be missed.
 
-![Crosshair snapped to the intersection of sine and cosine in a three-curve plot](assets/calculator-curves.png)
+![Crosshair snapped to the intersection of sine and cosine on the shared plot](assets/calculator-curves.png)
 
 ## Engines
 

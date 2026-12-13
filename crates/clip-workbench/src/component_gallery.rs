@@ -6,7 +6,6 @@ use crate::pdf_view::{self, InlinePdfPagePreview, PdfPageRasterResource};
 use crate::spreadsheet_view::InlineSpreadsheetPreview;
 use crate::text_preview::{InlineTextPreview, TextPreviewData};
 use crate::ui_appearance::WorkbenchColors;
-use crate::ui_ext::BODY_FONT_SIZE;
 use crate::ui_ext::{self, badge_pill};
 use clip_ui::buttons::ButtonRole;
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke, Vec2};
@@ -341,11 +340,6 @@ impl ComponentGalleryState {
                             {
                                 *close = true;
                             }
-                            ui.label(
-                                RichText::new("F6 switches Light / Dark")
-                                    .size(BODY_FONT_SIZE)
-                                    .color(colors.text_muted),
-                            );
                         });
                     });
                     ui.label(
@@ -592,12 +586,6 @@ impl ComponentGalleryState {
                         });
                 });
             });
-
-            ui.add_space(ui_ext::SPACE_MD);
-            ui.label(
-                RichText::new("Esc closes this page. F6 previews the other appearance.")
-                    .color(colors.text_muted),
-            );
         });
     }
 }

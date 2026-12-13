@@ -64,7 +64,7 @@ impl Row {
     }
     fn status(&self) -> String {
         if self.graph.is_some() {
-            return "Plot".into();
+            return String::new();
         }
         if self.pending() {
             return "Calculating…".into();
@@ -79,9 +79,9 @@ impl Row {
             Vote::Conflict => "Engines disagree".into(),
             _ if self.answers().any(|a| a.check == Check::Mismatch) => "Sample mismatch".into(),
             _ if self.questionable() => "Review result".into(),
-            Vote::Agreed => format!("{} engines agree", self.answers().count()),
+            Vote::Agreed => String::new(),
             Vote::Unknown => "Compare results".into(),
-            Vote::Single => "One engine".into(),
+            Vote::Single => "Only one result available".into(),
             Vote::Empty => "No result".into(),
         }
     }
@@ -106,7 +106,15 @@ impl Row {
                     .unwrap_or_default();
                 let line = RichText::new(format!("{name}   {}{decimal}", answer.plain)).monospace();
                 let majority = matches!(self.vote, Vote::Split(i, j) if idx == i || idx == j);
-                ui.label(if majority { line.strong() } else { line.weak() });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(if majority { line.strong() } else { line });
+                    if matches!(answer.check, Check::Mismatch | Check::Unstable) {
+                        ui.colored_label(ui.visuals().warn_fg_color, answer.check.label());
+                    }
+                    if !answer.warning.is_empty() {
+                        ui.colored_label(ui.visuals().warn_fg_color, &answer.warning);
+                    }
+                });
             }
         }
     }
@@ -117,22 +125,21 @@ impl Row {
                 .selectable_label(selected, format!("#{id}"))
                 .on_hover_text("Inspect this calculation")
                 .clicked();
+            clicked |= ui
+                .add(
+                    egui::Label::new(RichText::new(&self.text).monospace())
+                        .sense(egui::Sense::click()),
+                )
+                .clicked();
+            let status = self.status();
             if self.vote == Vote::Different {
-                ui.colored_label(ui.visuals().error_fg_color, self.status());
+                ui.colored_label(ui.visuals().error_fg_color, status);
             } else if self.questionable() {
-                ui.colored_label(ui.visuals().warn_fg_color, self.status());
-            } else {
-                ui.weak(self.status());
-            }
-            if self.answers().any(|a| a.check == Check::Passed) && !self.questionable() {
-                ui.weak("·  Samples passed");
+                ui.colored_label(ui.visuals().warn_fg_color, status);
+            } else if !status.is_empty() {
+                ui.weak(status);
             }
         });
-        clicked |= ui
-            .add(
-                egui::Label::new(RichText::new(&self.text).monospace()).sense(egui::Sense::click()),
-            )
-            .clicked();
         let visible = ui
             .clip_rect()
             .expand(160.)
@@ -254,9 +261,14 @@ impl Calculator {
                 egui::TextEdit::singleline(&mut self.prompt)
                     .font(egui::TextStyle::Monospace)
                     .hint_text("Expression, command or #row")
-                    .desired_width((ui.available_width() - 235.).max(100.)),
+                    .desired_width((ui.available_width() - 342.).max(100.)),
             );
-            if self.focus {
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if self.focus
+                || (self.tape.is_empty()
+                    && !egui::Popup::is_any_open(ui.ctx())
+                    && ui.memory(|m| m.focused().is_none()))
+            {
                 edit.request_focus();
                 self.focus = false;
             }
@@ -267,7 +279,7 @@ impl Calculator {
             if edit.has_focus() && !self.tape.is_empty() {
                 self.recall(ui)
             }
-            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+
             let calculate = ui
                 .add(clip_ui::buttons::ButtonRole::Primary.button("Calculate", palette))
                 .clicked();
@@ -275,6 +287,7 @@ impl Calculator {
                 self.error = self.submit().err();
                 edit.request_focus();
             }
+            ui.menu_button("Examples", |ui| self.examples(ui));
             if ui
                 .add_enabled(!self.tape.is_empty(), egui::Button::new("Clear tape"))
                 .clicked()
@@ -311,20 +324,6 @@ impl Calculator {
         if let Some(err) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, err);
         }
-        egui::Panel::right("calculator_details")
-            .exact_size(ui.available_width() * 0.34)
-            .resizable(false)
-            .show(ui, |ui| {
-                ScrollArea::vertical()
-                    .id_salt("details")
-                    .min_scrolled_height(0.)
-                    .show(ui, |ui| {
-                        if !self.tape.is_empty() {
-                            self.details(ui)
-                        }
-                        self.examples(ui);
-                    });
-            });
         ScrollArea::vertical()
             .id_salt("tape")
             .min_scrolled_height(0.)
@@ -337,7 +336,7 @@ impl Calculator {
                 if std::mem::take(&mut self.scroll_to_latest) {
                     ui.scroll_to_cursor(Some(egui::Align::TOP));
                 }
-                for (i, row) in self.tape.iter_mut().enumerate().rev() {
+                for i in (0..self.tape.len()).rev() {
                     ui.push_id(i, |ui| {
                         let selected = i == self.selected;
                         let fill = if selected {
@@ -351,10 +350,15 @@ impl Calculator {
                             .fill(hex_to_c32(fill))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
-                                row.card(ui, i + 1, selected)
+                                let clicked = self.tape[i].card(ui, i + 1, selected);
+                                if selected {
+                                    self.details(ui);
+                                }
+                                clicked
                             });
                         if card.inner
-                            || (row.graph.is_none()
+                            || (!selected
+                                && self.tape[i].graph.is_none()
                                 && card.response.interact(egui::Sense::click()).clicked())
                         {
                             self.selected = i;
@@ -366,10 +370,6 @@ impl Calculator {
     fn details(&mut self, ui: &mut Ui) {
         let id = self.selected + 1;
         let row = &self.tape[self.selected];
-        ui.heading(format!("Calculation #{id}"));
-        if !row.input.lowered.contains("__casette") {
-            ui.monospace(&row.input.lowered);
-        }
         let mut next = None;
         ui.horizontal_wrapped(|ui| {
             if ui.button("Edit").clicked() {
@@ -378,40 +378,29 @@ impl Calculator {
             if row.graph.is_some() && ui.button("Add curve").clicked() {
                 next = Some(format!("onplot #{id}, "));
             }
+            if !row.questionable()
+                && row.vote == Vote::Agreed
+                && let Some(result) = shared_result(&row.states)
+                    .or_else(|| row.states.iter().find(|s| s.answer().is_some()))
+            {
+                copy_buttons(ui, result);
+            }
             if self.scope.refs.entries().contains_key(&id) {
-                for (label, prefix) in [
-                    ("Use result", ""),
-                    ("Factor", "factor "),
-                    ("Plot", "plot "),
-                    ("Differentiate", "diff "),
-                    ("Integrate", "integral "),
-                ] {
-                    if ui.button(label).clicked() {
-                        let variable = row.input.expr.variable();
-                        let suffix = match prefix {
-                            "plot " => format!(", {variable}=-pi..pi"),
-                            "diff " | "integral " => format!(" wrt {variable}"),
-                            _ => String::new(),
-                        };
-                        next = Some(format!("{prefix}#{id}{suffix}"));
-                    }
-                }
+                next = followup(ui, id, row.input.expr.variable()).or_else(|| next.take());
             }
         });
-        if let Some(shared) = shared_result(&row.states) {
-            engine_details(ui, &ENGINES.map(workers::Engine::name).join(" · "), shared);
-        } else {
-            for (engine, state) in ENGINES.into_iter().zip(&row.states) {
-                engine_details(ui, engine.name(), state);
-            }
+        if row.graph.is_none() && (row.questionable() || shared_result(&row.states).is_none()) {
+            egui::CollapsingHeader::new("Engine results").show(ui, |ui| {
+                for (engine, state) in ENGINES.into_iter().zip(&row.states) {
+                    engine_details(ui, engine.name(), state);
+                }
+            });
         }
         if let Some(s) = next {
             self.fill(s)
         }
-        ui.separator();
     }
     fn examples(&mut self, ui: &mut Ui) {
-        ui.heading("Examples");
         for example in [
             "(3 + 4)^2 / 7",
             "factor x^4 - 1",
@@ -424,7 +413,8 @@ impl Calculator {
             "10 km to mi",
         ] {
             if ui.button(RichText::new(example).monospace()).clicked() {
-                self.fill(example.into())
+                self.fill(example.into());
+                ui.close();
             }
         }
     }
@@ -452,31 +442,59 @@ fn shared_result(states: &[State]) -> Option<&State> {
     )
 }
 
+fn followup(ui: &mut Ui, id: usize, variable: &str) -> Option<String> {
+    let mut next = None;
+    ui.menu_button("Use result", |ui| {
+        for (label, prefix) in [
+            ("Insert reference", ""),
+            ("Factor", "factor "),
+            ("Plot", "plot "),
+            ("Differentiate", "diff "),
+            ("Integrate", "integral "),
+        ] {
+            if ui.button(label).clicked() {
+                let suffix = match prefix {
+                    "plot " => format!(", {variable}=-pi..pi"),
+                    "diff " | "integral " => format!(" wrt {variable}"),
+                    _ => String::new(),
+                };
+                next = Some(format!("{prefix}#{id}{suffix}"));
+                ui.close();
+            }
+        }
+    });
+    next
+}
+
+fn copy_buttons(ui: &mut Ui, state: &State) {
+    if let Some(a) = state.answer()
+        && ui.button("Copy").clicked()
+    {
+        ui.ctx().copy_text(a.plain.clone());
+    }
+    if let Some(tex) = state
+        .answer()
+        .and_then(|a| a.latex.as_deref())
+        .filter(|t| !t.is_empty())
+        && ui.button("Copy LaTeX").on_hover_text(tex).clicked()
+    {
+        ui.ctx().copy_text(tex.to_owned());
+    }
+    if let Some(decimal) = state.answer().and_then(|a| a.approximation.as_ref())
+        && ui
+            .button("Copy ≈")
+            .on_hover_text("Copy decimal approximation")
+            .clicked()
+    {
+        ui.ctx().copy_text(decimal.clone());
+    }
+}
+
 fn engine_details(ui: &mut Ui, name: &str, state: &State) {
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         ui.strong(name);
-        if let Some(a) = state.answer()
-            && ui.button("Copy").clicked()
-        {
-            ui.ctx().copy_text(a.plain.clone());
-        }
-        if let Some(tex) = state
-            .answer()
-            .and_then(|a| a.latex.as_deref())
-            .filter(|t| !t.is_empty())
-            && ui.button("Copy LaTeX").on_hover_text(tex).clicked()
-        {
-            ui.ctx().copy_text(tex.to_owned());
-        }
-        if let Some(decimal) = state.answer().and_then(|a| a.approximation.as_ref())
-            && ui
-                .button("Copy ≈")
-                .on_hover_text("Copy decimal approximation")
-                .clicked()
-        {
-            ui.ctx().copy_text(decimal.clone());
-        }
+        copy_buttons(ui, state);
     });
     match state {
         State::Error(e) => {
@@ -505,29 +523,12 @@ fn engine_details(ui: &mut Ui, name: &str, state: &State) {
 
 fn welcome(ui: &mut Ui) {
     ui.add_space(12.);
-    ui.heading("Calculation tape");
-    ui.label("Enter an expression or choose an example, then press Enter.");
-    ui.add_space(12.);
-    for (title, body) in [
-        (
-            "Reuse a calculation",
-            "Use #1 + 5 to build on the first row, or assign A = 12 and try A^2.",
-        ),
-        (
-            "Explore a function",
-            "Plot one variable, drag to pan and zoom in to inspect the curve.",
-        ),
-        (
-            "Compare results",
-            "Woxi, Sage and Giac run independently. Select a row to see both answers. Sample checks can catch mistakes but cannot prove an answer.",
-        ),
-    ] {
-        ui.group(|ui| {
-            ui.set_min_width(ui.available_width());
-            ui.strong(title);
-            ui.label(body);
-        });
-    }
+    ui.vertical_centered(|ui| {
+        ui.add_space(ui.available_height().min(600.) * 0.24);
+        ui.heading("Standard calculator");
+        ui.weak("Type an expression below or open Examples.");
+        ui.add_space(10.);
+    });
 }
 
 #[cfg(test)]

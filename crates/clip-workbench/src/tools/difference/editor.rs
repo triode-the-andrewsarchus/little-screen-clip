@@ -215,7 +215,14 @@ fn parameters(
                 )
                 .on_hover_text(&p.name);
                 ui.spacing_mut().slider_width = track_width;
-                ui.add(Slider::new(&mut p.value, p.min..=p.max).step_by(p.step));
+                // The default slider rounds to the step even on an idle frame.
+                // Keep generated coefficients exact until the user edits them.
+                ui.add(
+                    Slider::new(&mut p.value, p.min..=p.max)
+                        .clamping(egui::SliderClamping::Edits)
+                        .step_by(p.step),
+                )
+                .on_hover_text(p.value.to_string());
                 ui.menu_button("Range", |ui| {
                     ui.label("Minimum");
                     ui.add(
@@ -231,6 +238,7 @@ fn parameters(
                     );
                     ui.label("Step");
                     ui.add(DragValue::new(&mut p.step).range(1e-10..=1e10).speed(0.001));
+                    p.value = p.value.clamp(p.min, p.max);
                     if ui.button("Remove parameter").clicked() {
                         remove = Some(i);
                         ui.close();
@@ -359,6 +367,21 @@ fn constants(ui: &mut Ui, source: &mut String, params: &mut Vec<ParameterDoc>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn displaying_filter_parameters_preserves_exact_coefficients() {
+        let mut calc = Difference::default();
+        calc.apply_filter();
+        let before = calc.doc.state.get_parameters_map();
+        let palette = crate::ui_appearance::palette(crate::WorkbenchAppearance::Dark);
+        let _ = clip_ui::test_support::run_frame(
+            &egui::Context::default(),
+            egui::RawInput::default(),
+            |ctx| {
+                ctx.root_ui(|ui| calc.editor(ui, &palette));
+            },
+        );
+        assert_eq!(before, calc.doc.state.get_parameters_map());
+    }
     #[test]
     fn constants_exclude_delays_and_variable_digits() {
         let src = "y2[n+1] = 0.25*x[n-3] + sin(2.5*n)";

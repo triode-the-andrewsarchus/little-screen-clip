@@ -309,8 +309,9 @@ pub struct SpectrumResult {
 
 /// Computes the Hann-windowed magnitude spectrum of a signal slice using a radix-2 FFT.
 pub fn compute_spectrum(values: &[f64]) -> SpectrumResult {
-    let finite: Vec<f64> = values.iter().copied().filter(|v| v.is_finite()).collect();
-    if finite.len() < 4 {
+    // Never splice gaps together or subtract a mean from a different window.
+    let finite = &values[values.len().saturating_sub(2048)..];
+    if finite.len() < 4 || !finite.iter().all(|x| x.is_finite()) {
         return SpectrumResult {
             bins: Vec::new(),
             peak_freq: 0.0,
@@ -325,29 +326,17 @@ pub fn compute_spectrum(values: &[f64]) -> SpectrumResult {
 
     // Choose FFT size as next power of two, at least 256 and at most 2048
     let fft_len = n_samples.next_power_of_two().clamp(256, 2048);
-    let use_len = n_samples.min(fft_len);
-
     let mut re = vec![0.0_f64; fft_len];
     let mut im = vec![0.0_f64; fft_len];
 
-    let mut window_sum = 0.0_f64;
-    for (i, &val) in finite.iter().take(use_len).enumerate() {
-        let w = if use_len > 1 {
-            0.5 - 0.5 * (2.0 * std::f64::consts::PI * (i as f64) / ((use_len - 1) as f64)).cos()
-        } else {
-            1.0
-        };
+    // Periodic Hann has coherent gain 1/2. Normalize by the actual
+    // sample count so zero padding cannot change the amplitude.
+    for (i, &val) in finite.iter().enumerate() {
+        let w = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n_samples as f64).cos();
         re[i] = (val - dc_offset) * w;
-        window_sum += w;
     }
-
     fft_in_place(&mut re, &mut im);
-
-    let scale = if window_sum > 1e-9 {
-        2.0 / window_sum
-    } else {
-        1.0
-    };
+    let scale = 4. / n_samples as f64;
     let half = fft_len / 2;
     let mut bins = Vec::with_capacity(half + 1);
     let mut peak_bin = 0usize;
@@ -355,13 +344,13 @@ pub fn compute_spectrum(values: &[f64]) -> SpectrumResult {
 
     for k in 0..=half {
         let freq = (k as f64) / (fft_len as f64);
-        let mag = re[k].hypot(im[k]) * scale;
-        let mag_db = if mag > 1e-5 {
-            (20.0 * mag.log10()).clamp(-100.0, 40.0)
-        } else {
-            -100.0
-        };
-        if k > 0 && mag > peak_mag {
+        // DC and Nyquist have no negative-frequency partner.
+        let mag = re[k].hypot(im[k]) * scale * if k == 0 || k == half { 0.5 } else { 1. };
+        let mag_db = (20. * mag.log10()).clamp(-100., 40.);
+        // For a bin-centered Nyquist tone the periodic Hann puts an
+        // equally tall sidelobe in the adjacent single-sided bin.
+        let nyquist_tie = k == half && peak_bin == half - 1 && mag >= peak_mag * (1. - 1e-12);
+        if k > 0 && (mag > peak_mag || nyquist_tie) {
             peak_mag = mag;
             peak_bin = k;
         }
@@ -390,11 +379,7 @@ pub fn compute_spectrum(values: &[f64]) -> SpectrumResult {
         ((peak_bin as f64) / (fft_len as f64), peak_mag)
     };
 
-    let peak_db = if peak_mag > 1e-5 {
-        (20.0 * peak_mag.log10()).clamp(-100.0, 40.0)
-    } else {
-        -100.0
-    };
+    let peak_db = (20. * peak_mag.log10()).clamp(-100., 40.);
 
     SpectrumResult {
         bins,

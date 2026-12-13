@@ -52,6 +52,7 @@ IMAGE_TOOL_KEYS = {
     "film-look": "l",
 }
 IMAGE_ACTION_KEYS = {"enter": "Return"}
+WORKBENCH_KEYS = {f"f{n}": ["-k", f"F{n}"] for n in range(1, 7)}
 KEY_ACTIONS = {
     **{str(number): ["-k", str(number)] for number in range(10)},
     "c": ["-k", "c"],
@@ -60,8 +61,7 @@ KEY_ACTIONS = {
     "ctrl-shift-z": ["-M", "ctrl", "-M", "shift", "-k", "z", "-m", "shift", "-m", "ctrl"],
     "ctrl-y": ["-M", "ctrl", "-k", "y", "-m", "ctrl"],
     "enter": ["-k", "Return"],
-    "f3": ["-k", "F3"],
-    "f6": ["-k", "F6"],
+    **WORKBENCH_KEYS,
     "r": ["-k", "r"],
     "t": ["-k", "t"],
     "escape": ["-k", "Escape"],
@@ -1350,8 +1350,8 @@ def capture_workbench(
             raise RuntimeError("fake PDF slot item was not initially hydrated by the workbench")
         time.sleep(0.3)
     if args.fake_node_machine:
-        run_checked(["wtype", "-k", "F1"], env=niri_env)
-        report["node_machine_route"] = "F1 sent through private Wayland keyboard input"
+        run_checked(["wtype", "-k", "F3"], env=niri_env)
+        report["node_machine_route"] = "F3 sent through private Wayland keyboard input"
         time.sleep(0.5)
     report["first_observed_windows"] = first_windows
     report["screenshots"]["first_observed"] = screenshot(
@@ -1775,8 +1775,8 @@ def validate_fixture_actions(args: argparse.Namespace) -> None:
         raise SystemExit(
             "--verify-midi-copy-pointer requires --midi and one --click, with no keyboard or return actions"
         )
-    if args.fake_reload_error and set(args.key_action or []) != {"f6"}:
-        raise SystemExit("--fake-reload-error requires only --key-action f6")
+    if args.fake_reload_error and (not args.click or args.key_action):
+        raise SystemExit("--fake-reload-error requires --click on the appearance button and no key action")
     if args.binary_diff_view and not args.fake_binary_diff:
         raise SystemExit("--binary-diff-view requires --fake-binary-diff")
     if args.verify_viewer_return:
@@ -1827,7 +1827,7 @@ def validate_keyboard_actions(args: argparse.Namespace) -> None:
     if args.capture_after_key_actions and not args.key_action:
         raise SystemExit("--capture-after-key-actions requires --key-action")
     keys = set(args.key_action or [])
-    if keys and not args.image and not keys <= {"f3", "f6"}:
+    if keys and not args.image and not keys <= WORKBENCH_KEYS.keys():
         supported = (
             (args.audio, {"c", "ctrl-z", "ctrl-y", "ctrl-s", *map(str, range(10))}),
             (args.fake_text_preview, {"f3", "ctrl-f"}),

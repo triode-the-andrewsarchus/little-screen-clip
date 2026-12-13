@@ -143,17 +143,23 @@ pub fn render_waveform_grid(
     ui.add_space(2.0);
 
     let total_width = ui.available_width().max(200.0);
-    let row_height = (ui.available_height() / rows.len() as f32).clamp(68.0, 400.0);
+    let row_height = ((ui.available_height() - 18.) / rows.len() as f32).max(68.);
     let total_height = if viewport.overlay_mode {
         ui.available_height().max(190.0)
     } else {
-        (rows.len() as f32) * row_height
+        (rows.len() as f32) * row_height + 18.
     };
 
     let (response, painter) =
         ui.allocate_painter(vec2(total_width, total_height), Sense::click_and_drag());
 
-    let canvas_rect = response.rect;
+    // Reserve label gutters outside the data area. Use this same rectangle
+    // for drawing, selection, zoom and dragging.
+    let canvas_rect = Rect::from_min_max(
+        response.rect.min + vec2(43., 0.),
+        response.rect.max - vec2(74., 18.),
+    );
+    painter.rect_filled(response.rect, 4., Color32::from_rgb(18, 20, 26));
 
     if response.double_clicked() {
         viewport.x_min = 0.0;
@@ -333,23 +339,23 @@ pub fn render_waveform_grid(
 
     // Handle mouse drag start: Alt+drag (Goal-Seek), Near n=0 (Initial Condition), or Range Selection
     let alt_down = ui.input(|i| i.modifiers.alt);
-    if response.drag_started_by(egui::PointerButton::Primary) {
-        if let Some(ptr) = response.interact_pointer_pos() {
-            if alt_down {
-                viewport.is_goal_seeking = true;
-            } else {
-                let x0 = x_to_screen(0.0);
-                if (ptr.x - x0).abs() <= 16.0 {
-                    if let Some(r_idx) = get_row_index(ptr.y) {
-                        viewport.is_dragging_init_cond =
-                            Some((rows[r_idx].name.to_string(), r_idx));
-                    }
-                } else {
-                    let n_raw = screen_to_x(ptr.x).round() as i64;
-                    let n_clamped = n_raw.clamp(0, (sample_count - 1) as i64) as usize;
-                    viewport.is_dragging_selection = true;
-                    viewport.drag_start_n = Some(n_clamped);
-                }
+    if let Some(ptr) = response
+        .interact_pointer_pos()
+        .filter(|_| response.drag_started_by(egui::PointerButton::Primary))
+    {
+        let row = get_row_index(ptr.y).filter(|_| !viewport.overlay_mode);
+        match row {
+            Some(_) if alt_down => viewport.is_goal_seeking = true,
+            Some(idx) if (ptr.x - x_to_screen(0.)).abs() <= 16. => {
+                viewport.is_dragging_init_cond = Some((rows[idx].name.to_string(), idx));
+            }
+            _ => {
+                viewport.is_dragging_selection = true;
+                viewport.drag_start_n = Some(
+                    screen_to_x(ptr.x)
+                        .round()
+                        .clamp(0., (sample_count - 1) as f64) as usize,
+                );
             }
         }
     }
@@ -534,7 +540,10 @@ fn handle_viewport_input(
         let pointer_x = response.hover_pos().map_or(canvas_rect.center().x, |p| p.x);
         let norm = (pointer_x - canvas_rect.left()) / canvas_rect.width();
         let current_span = viewport.x_max - viewport.x_min;
-        let new_span = (current_span * zoom_factor).clamp(10.0, (sample_count as f64) * 2.0);
+        let new_span = (current_span * zoom_factor).clamp(
+            10.0_f64.min(sample_count as f64),
+            (sample_count as f64) * 2.0,
+        );
 
         let center_n = viewport.x_min + (norm as f64) * current_span;
         viewport.x_min = center_n - (norm as f64) * new_span;
@@ -590,10 +599,10 @@ fn draw_time_grid(
                 );
                 // Grid label at bottom
                 painter.text(
-                    pos2(sx + 2.0, rect.bottom() - 12.0),
+                    pos2(sx + 2.0, rect.bottom() + 17.0),
                     egui::Align2::LEFT_BOTTOM,
                     format!("{:.0}", t),
-                    FontId::monospace(10.5),
+                    FontId::monospace(12.),
                     Color32::from_rgb(152, 165, 191),
                 );
             }
@@ -714,7 +723,7 @@ fn render_single_row(
             );
             if row.is_clamped {
                 painter.text(
-                    pos2(row_rect.right() - 6.0, top_rail_y + 2.0),
+                    pos2(row_rect.right() + 69.0, top_rail_y + 2.0),
                     egui::Align2::RIGHT_TOP,
                     format!("+{} [RAIL]", format_compact_value(th)),
                     FontId::monospace(8.5),
@@ -733,7 +742,7 @@ fn render_single_row(
             );
             if row.is_clamped {
                 painter.text(
-                    pos2(row_rect.right() - 6.0, bottom_rail_y - 2.0),
+                    pos2(row_rect.right() + 69.0, bottom_rail_y - 2.0),
                     egui::Align2::RIGHT_BOTTOM,
                     format!("-{} [RAIL]", format_compact_value(th)),
                     FontId::monospace(8.5),
@@ -745,7 +754,7 @@ fn render_single_row(
 
     // Variable badge / name
     painter.text(
-        pos2(row_rect.left() + 8.0, row_rect.top() + 6.0),
+        pos2(row_rect.left() - 39., row_rect.top() + 6.0),
         egui::Align2::LEFT_TOP,
         &row.name,
         FontId::proportional(14.0),
@@ -774,17 +783,17 @@ fn render_single_row(
 
     // Min / max labels
     painter.text(
-        pos2(row_rect.right() - 6.0, row_rect.top() + 4.0),
+        pos2(row_rect.right() + 69.0, row_rect.top() + 4.0),
         egui::Align2::RIGHT_TOP,
-        format!("+{}", format_compact_value(plot_max)),
-        FontId::monospace(10.5),
+        format_compact_value(plot_max),
+        FontId::monospace(12.),
         Color32::from_rgb(155, 164, 185),
     );
     painter.text(
-        pos2(row_rect.right() - 6.0, row_rect.bottom() - 4.0),
+        pos2(row_rect.right() + 69.0, row_rect.bottom() - 4.0),
         egui::Align2::RIGHT_BOTTOM,
         format_compact_value(plot_min),
-        FontId::monospace(10.5),
+        FontId::monospace(12.),
         Color32::from_rgb(155, 164, 185),
     );
 
@@ -792,18 +801,13 @@ fn render_single_row(
     if let Some(ghost) = row.ghost_values {
         let ghost_end = end_idx.min(ghost.len());
         let ghost_start = start_idx.min(ghost_end);
-        let sample_step = if (ghost_end - ghost_start) > 2000 {
-            2
-        } else {
-            1
-        };
         let mut ghost_points = Vec::new();
         let ghost_stroke = Stroke::new(
             1.2_f32,
             Color32::from_rgba_unmultiplied(row.color.r(), row.color.g(), row.color.b(), 75),
         );
 
-        for i in (ghost_start..ghost_end).step_by(sample_step) {
+        for i in ghost_start..ghost_end {
             let val = ghost[i];
             if val.is_finite() {
                 let sx = x_to_screen(i as f64);
@@ -827,7 +831,6 @@ fn render_single_row(
         for (f_idx, f_trace) in row.family_traces.iter().enumerate() {
             let f_end = end_idx.min(f_trace.len());
             let f_start = start_idx.min(f_end);
-            let sample_step = if (f_end - f_start) > 2000 { 2 } else { 1 };
             let alpha = 35 + ((f_idx * 45) / total_fam) as u8;
             let fam_stroke = Stroke::new(
                 1.0_f32,
@@ -835,7 +838,7 @@ fn render_single_row(
             );
 
             let mut f_points = Vec::new();
-            for i in (f_start..f_end).step_by(sample_step) {
+            for i in f_start..f_end {
                 let val = f_trace[i];
                 if val.is_finite() {
                     let sx = x_to_screen(i as f64);
@@ -857,9 +860,8 @@ fn render_single_row(
     // Build waveform polyline path with clipped peaks highlighted
     let mut points = Vec::new();
     let mut clipped_points = Vec::new();
-    let sample_step = if (end_idx - start_idx) > 2000 { 2 } else { 1 };
 
-    for i in (start_idx..end_idx).step_by(sample_step) {
+    for i in start_idx..end_idx {
         let val = values[i];
         if val.is_finite() {
             let sx = x_to_screen(i as f64);
@@ -930,13 +932,6 @@ fn render_single_row(
             Stroke::new(1.2_f32, Color32::from_rgb(255, 230, 80)),
         );
         painter.circle_filled(handle_pos, 3.5, Color32::from_rgb(70, 240, 150));
-        painter.text(
-            pos2(x0 + 7.0, y0 - 6.0),
-            egui::Align2::LEFT_BOTTOM,
-            format!("{}[0]", row.name),
-            FontId::monospace(10.5),
-            Color32::from_rgb(180, 220, 200),
-        );
     }
 }
 
@@ -980,15 +975,15 @@ fn render_overlay_rows(
     painter.text(
         pos2(rect.right() - 6.0, rect.top() + 4.0),
         egui::Align2::RIGHT_TOP,
-        format!("+{}", format_compact_value(global_max)),
-        FontId::monospace(10.5),
+        format_compact_value(global_max),
+        FontId::monospace(12.),
         Color32::from_rgb(155, 164, 185),
     );
     painter.text(
         pos2(rect.right() - 6.0, rect.bottom() - 4.0),
         egui::Align2::RIGHT_BOTTOM,
         format_compact_value(global_min),
-        FontId::monospace(10.5),
+        FontId::monospace(12.),
         Color32::from_rgb(155, 164, 185),
     );
 
@@ -1008,10 +1003,9 @@ fn render_overlay_rows(
         }
         let start_idx = (viewport.x_min.floor().max(0.0) as usize).min(values.len());
         let end_idx = (viewport.x_max.ceil().max(0.0) as usize).min(values.len());
-        let sample_step = if (end_idx - start_idx) > 2000 { 2 } else { 1 };
 
         let mut points = Vec::new();
-        for i in (start_idx..end_idx).step_by(sample_step) {
+        for i in start_idx..end_idx {
             let v = if let Some(th) = row.clamp_threshold {
                 values[i].clamp(-th, th)
             } else {
@@ -1129,7 +1123,7 @@ fn draw_cursor_readout(
                 pos2(box_x + 8.0, box_y + 22.0 + (i as f32) * 15.0),
                 egui::Align2::LEFT_TOP,
                 label,
-                FontId::monospace(10.5),
+                FontId::monospace(12.),
                 color,
             );
         }

@@ -1,6 +1,44 @@
 use super::*;
 
 impl WorkbenchApp {
+    pub(super) const SECTIONS: [(egui::Key, WorkbenchView, &'static str, Icon); 6] = [
+        (
+            egui::Key::F1,
+            WorkbenchView::Palette,
+            "Quick Palette [F1]",
+            Icon::Search,
+        ),
+        (
+            egui::Key::F2,
+            WorkbenchView::AutoActions,
+            "Auto Actions [F2]",
+            Icon::Settings,
+        ),
+        (
+            egui::Key::F3,
+            WorkbenchView::NodeMachine,
+            "Node Flows [F3]",
+            Icon::NodeTree,
+        ),
+        (
+            egui::Key::F4,
+            WorkbenchView::Tools(crate::tools::Category::Calculator),
+            "Calculators [F4]",
+            Icon::Grid,
+        ),
+        (
+            egui::Key::F5,
+            WorkbenchView::Tools(crate::tools::Category::Language),
+            "Language [F5]",
+            Icon::Book,
+        ),
+        (
+            egui::Key::F6,
+            WorkbenchView::Tools(crate::tools::Category::Networking),
+            "Networking [F6]",
+            Icon::Globe,
+        ),
+    ];
     fn render_mirror_presentation_controls(&mut self, ui: &mut egui::Ui) {
         if self.view == WorkbenchView::Palette
             && let Some(mode) = &mut self.native_mirror_mode
@@ -140,8 +178,8 @@ impl WorkbenchApp {
                     ui.label(egui::RichText::new("Clipboard workbench").color(sub_color));
 
                     let appearance_label = match self.config.workbench.appearance {
-                        WorkbenchAppearance::Dark => "Light mode [F4/F6]",
-                        WorkbenchAppearance::Light => "Dark mode [F4/F6]",
+                        WorkbenchAppearance::Dark => "Light mode",
+                        WorkbenchAppearance::Light => "Dark mode",
                     };
                     if ui
                         .add(
@@ -178,29 +216,8 @@ impl WorkbenchApp {
                 });
 
                 // All workbench sections remain one click away on compact screens.
-                let tabs = [
-                    crate::ui_tabs::Tab::new(WorkbenchView::AutoActions, "Auto-Actions [F3]")
-                        .icon(Icon::Settings),
-                    crate::ui_tabs::Tab::new(WorkbenchView::Palette, "Quick Palette [F2]")
-                        .icon(Icon::Search),
-                    crate::ui_tabs::Tab::new(WorkbenchView::NodeMachine, "Node Flows [F1]")
-                        .icon(Icon::NodeTree),
-                    crate::ui_tabs::Tab::new(
-                        WorkbenchView::Tools(crate::tools::Category::Language),
-                        "Language Tools",
-                    )
-                    .icon(Icon::Book),
-                    crate::ui_tabs::Tab::new(
-                        WorkbenchView::Tools(crate::tools::Category::Networking),
-                        "Networking Tools",
-                    )
-                    .icon(Icon::Globe),
-                    crate::ui_tabs::Tab::new(
-                        WorkbenchView::Tools(crate::tools::Category::Calculator),
-                        "Calculators",
-                    )
-                    .icon(Icon::Grid),
-                ];
+                let tabs = Self::SECTIONS
+                    .map(|(_, view, label, icon)| crate::ui_tabs::Tab::new(view, label).icon(icon));
                 if let Some(view) = crate::ui_tabs::TabBar::new(
                     "workbench_views",
                     self.view,

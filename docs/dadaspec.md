@@ -12,7 +12,7 @@ these are perceptual thumbnails, not absolute-level measurements.
   saved as `[file_manager] audio_dadaspec = true`; Waveform and Spectrum remain
   separate choices. The same preference selects Dadaspec in Shelf audio previews and constellation hover cards.
 - **Rolling audio:** enable **Dadaspec** in the rolling strip header. This displays
-  the frozen stereo snapshot; Refresh/F5 captures a new snapshot as before.
+  the frozen stereo snapshot; Refresh or Ctrl+R captures a new snapshot as before.
 - **Sample rack layer editor:** enable **Dadaspec** above the trim canvas. It
   defaults to the Files audio-view preference and keeps trim/pan/zoom controls.
 - **Little screen and its workbench mirror:** set `[audio] dadaspec = true` in

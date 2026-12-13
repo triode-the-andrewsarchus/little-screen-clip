@@ -130,10 +130,10 @@ fn show_workbench_footer(
 ) -> egui::Rect {
     let hint = match view {
         WorkbenchView::Palette => {
-            "[Enter] Execute & Paste  |  [F2 / Tab] Node Flows  |  [Esc] Dismiss"
+            "[Enter] Execute & Paste  |  [F3 / Tab] Node Flows  |  [Esc] Dismiss"
         }
         WorkbenchView::NodeMachine => {
-            "[Right/Mid Drag] Pan Canvas  |  [Scroll] Zoom  |  [F2] Quick Palette  |  [Esc] Dismiss"
+            "[Right/Mid Drag] Pan Canvas  |  [Scroll] Zoom  |  [F1] Quick Palette  |  [Esc] Dismiss"
         }
         WorkbenchView::Tools(_) => {
             return status_msg.map_or(egui::Rect::ZERO, |message| {
