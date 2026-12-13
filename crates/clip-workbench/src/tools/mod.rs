@@ -2,6 +2,7 @@
 mod index;
 mod map;
 mod preview;
+mod reflow;
 mod sketch;
 
 use crate::{AppPalette, BackgroundJobs, hex_to_c32};
@@ -18,11 +19,20 @@ const GLYPH_FRACTION: f32 = 0.76;
 
 type Catalog = Arc<Vec<Glyph>>;
 struct Matches {
+    query: Query,
     catalog: Catalog,
     indices: Vec<usize>,
 }
 
+impl Matches {
+    fn mapped(&self) -> bool {
+        matches!(self.query, Query::Similar(_) | Query::Sketch(_))
+            && self.indices.len() == map::CELLS
+    }
+}
+
 pub(super) struct Tools {
+    reflow: reflow::Reflow,
     data: Option<Matches>,
     pending: Option<Task<Matches>>,
     error: Option<String>,
@@ -46,6 +56,7 @@ impl Default for Tools {
     fn default() -> Self {
         Self {
             data: None,
+            reflow: Default::default(),
             pending: None,
             error: None,
             query: Query::Similar(START),
@@ -84,7 +95,11 @@ impl Tools {
                 if matches!(query, Query::Similar(_) | Query::Sketch(_)) {
                     map::arrange(&catalog, &mut indices, cancel);
                 }
-                Matches { catalog, indices }
+                Matches {
+                    catalog,
+                    indices,
+                    query,
+                }
             },
         ));
     }
@@ -103,6 +118,17 @@ impl Tools {
             match result {
                 Ok(data) => {
                     self.map_previews = Default::default();
+                    if let Some(old) = self.data.take()
+                        && old.mapped()
+                        && data.mapped()
+                        && old.indices != data.indices
+                        && ui.style().animation_time > 0.
+                    {
+                        self.reflow
+                            .begin(old.indices, &data.indices, ui.input(|i| i.time));
+                    } else {
+                        self.reflow = Default::default();
+                    }
                     self.data = Some(data);
                     self.reset_scroll = true;
                 }
@@ -299,20 +325,22 @@ impl Tools {
 
     fn results(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let data = self.data.as_ref().unwrap();
-        let mapped = matches!(self.query, Query::Similar(_) | Query::Sketch(_))
-            && data.indices.len() == map::CELLS;
+        let mapped = data.mapped();
         let count = data.indices.len();
         self.result_header(ui, mapped, count);
-        if self.pending.is_some() {
-            ui.ctx().request_repaint_after(Duration::from_millis(25));
-            return;
-        }
         if count == 0 {
             ui.label("No matches. Try a different name or category.");
             return;
         }
         if self.textures.len() > map::CELLS * 2 {
-            self.textures.clear();
+            let data = self.data.as_ref().unwrap();
+            let visible: std::collections::HashSet<_> = data
+                .indices
+                .iter()
+                .take(map::CELLS)
+                .map(|&i| data.catalog[i].ch)
+                .collect();
+            self.textures.retain(|ch, _| visible.contains(ch));
             self.map_previews = Default::default();
         }
         let action = if mapped {
@@ -331,7 +359,7 @@ impl Tools {
 
     fn result_header(&mut self, ui: &mut Ui, mapped: bool, count: usize) {
         ui.horizontal_wrapped(|ui| {
-            let title = match &self.query {
+            let title = match &self.data.as_ref().unwrap().query {
                 Query::Similar(_) => "Similar shapes",
                 Query::Block(block) => block.as_str(),
                 Query::Sketch(_) => "Sketch matches",
@@ -339,9 +367,7 @@ impl Tools {
                 Query::Text(_) => "Search results",
             };
             ui.strong(title);
-            if self.pending.is_some() {
-                ui.spinner();
-            } else if mapped {
+            if mapped {
                 if ui
                     .button(if self.zoom { "Overview" } else { "Zoom in" })
                     .clicked()
@@ -385,10 +411,8 @@ impl Tools {
                     for &i in data.indices.iter().skip(row * cols).take(cols) {
                         let g = &data.catalog[i];
                         let (_, rect) = ui.allocate_space(vec2(width, 48.));
-                        let response = glyph_tile(ui, &mut self.textures, g, rect, palette);
-                        if response.clicked() || response.secondary_clicked() {
-                            action = Some((g.ch, response.secondary_clicked()));
-                        }
+                        action =
+                            glyph_tile(ui, &mut self.textures, g, rect, palette, 1.).or(action);
                     }
                 });
             }
@@ -418,6 +442,12 @@ impl Tools {
         let mut action = None;
         scroll.show(ui, |ui| {
             let (_, area) = ui.allocate_space(extent.max(viewport));
+            let t = self.reflow.progress(ui.input(|i| i.time));
+            if t < 1. {
+                ui.ctx().request_repaint();
+            }
+            self.reflow.rects.resize(map::CELLS, Rect::NOTHING);
+            let mut moving = Vec::new();
             for (cell, &index) in data.indices.iter().enumerate() {
                 let g = &data.catalog[index];
                 let slot = map::TILES[cell];
@@ -426,19 +456,36 @@ impl Tools {
                 let rect =
                     Rect::from_center_size(area.center() + slot.center().to_vec2() * scale, size)
                         .shrink(gap / 2.);
-                let tile = glyph_tile(ui, &mut self.textures, g, rect, palette);
-                if cell == map::CENTER {
-                    ui.painter().rect_stroke(
-                        rect,
-                        5.,
-                        (2., hex_to_c32(&palette.harmonies.base)),
-                        egui::StrokeKind::Inside,
+                let (position, old, opacity) = self.reflow.tile(cell, rect, t);
+                if position != rect {
+                    moving.push((g, position));
+                    ui.painter()
+                        .rect_filled(rect, 5., hex_to_c32(&palette.colors.surface_panel));
+                } else {
+                    action =
+                        glyph_tile(ui, &mut self.textures, g, rect, palette, opacity).or(action);
+                }
+                if let Some(old) = old {
+                    let side = rect.size().min_elem() * GLYPH_FRACTION;
+                    paint(
+                        ui,
+                        &mut self.textures,
+                        &data.catalog[old],
+                        Rect::from_center_size(rect.center(), Vec2::splat(side)),
+                        hex_to_c32(&palette.colors.text_primary).gamma_multiply(1. - t),
                     );
                 }
-                if tile.clicked() || tile.secondary_clicked() {
-                    action = Some((g.ch, tile.secondary_clicked()));
-                }
             }
+            // Moving tiles pass over the stationary grid, with the selection on top.
+            for (g, position) in moving.into_iter().rev() {
+                action = glyph_tile(ui, &mut self.textures, g, position, palette, 1.).or(action);
+            }
+            ui.painter().rect_stroke(
+                self.reflow.rects[map::CENTER],
+                5.,
+                (2., hex_to_c32(&palette.harmonies.base)),
+                egui::StrokeKind::Inside,
+            );
         });
         action
     }
@@ -474,7 +521,8 @@ fn glyph_tile(
     g: &Glyph,
     rect: Rect,
     palette: &AppPalette,
-) -> egui::Response {
+    opacity: f32,
+) -> Option<(char, bool)> {
     let size = rect.size();
     let response = ui.interact(rect, ui.scope_id().with(g.ch), Sense::click());
     let response = response
@@ -484,7 +532,7 @@ fn glyph_tile(
             ui.label(format!("U+{:04X} · {}", g.ch as u32, g.block));
         });
     if !ui.is_rect_visible(rect) {
-        return response;
+        return None;
     }
     let fill = if response.hovered() {
         ui.visuals().widgets.hovered.bg_fill
@@ -494,8 +542,9 @@ fn glyph_tile(
     ui.painter().rect_filled(rect, 5., fill);
     let tile = Rect::from_center_size(rect.center(), Vec2::splat(size.min_elem() * GLYPH_FRACTION));
     let ink = hex_to_c32(&palette.colors.text_primary);
-    paint(ui, cache, g, tile, ink);
+    paint(ui, cache, g, tile, ink.gamma_multiply(opacity));
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &g.name));
-    response
+    (response.clicked() || response.secondary_clicked())
+        .then_some((g.ch, response.secondary_clicked()))
 }
