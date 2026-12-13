@@ -9,6 +9,7 @@ pub struct Glyph {
     pub ch: char,
     pub category: &'static str,
     pub name: String,
+    keywords: &'static str,
     pub script: String,
     pub block: String,
     pixels: [u8; 256],
@@ -46,6 +47,7 @@ impl Glyph {
             script: fields.next().unwrap().into(),
             block: fields.next().unwrap().into(),
             name: fields.next().unwrap().into(),
+            keywords: "",
             pixels,
             shape: [0; 4],
             solid: [0; 4],
@@ -84,6 +86,14 @@ pub fn load() -> Vec<Glyph> {
         let (pixels, rest) = bytes[newline + 1..].split_first_chunk().unwrap();
         glyphs.push(Glyph::parse(line, *pixels));
         bytes = rest;
+    }
+    // The available fonts can cover a different subset of CLDR on each rebuild.
+    for row in include_str!("../../assets/glyphs/keywords.tsv").lines() {
+        let (symbol, words) = row.split_once('\t').unwrap();
+        let ch = symbol.parse::<char>().unwrap();
+        if let Ok(i) = glyphs.binary_search_by_key(&ch, |glyph| glyph.ch) {
+            glyphs[i].keywords = words;
+        }
     }
     glyphs
 }
@@ -139,7 +149,7 @@ pub fn search(glyphs: &[Glyph], query: &Query, filter: &'static str) -> Vec<usiz
     let reference = match query {
         Query::Text(text) => {
             let text = text.trim();
-            let upper = text.to_ascii_uppercase();
+            let upper = text.to_uppercase();
             let exact = if text.chars().count() == 1 {
                 text.chars().next()
             } else {
@@ -153,6 +163,7 @@ pub fn search(glyphs: &[Glyph], query: &Query, filter: &'static str) -> Vec<usiz
                     }
                     words.iter().all(|word| {
                         g.name.contains(word)
+                            || g.keywords.contains(word)
                             || g.block.to_ascii_uppercase().contains(word)
                             || g.script.to_ascii_uppercase().contains(word)
                     })
@@ -216,4 +227,25 @@ fn full_atlas_supports_names_codes_blocks_and_visual_neighbors() {
         block.iter().map(|&i| glyphs[i].ch).collect::<String>(),
         "0123456789"
     );
+}
+
+#[test]
+fn emoji_search_accepts_common_names_and_keywords_alongside_unicode_names() {
+    let glyphs = load();
+    let find = |text: &str, filter| search(&glyphs, &Query::Text(text.into()), filter);
+    let eggplant = find("🍆", "All");
+    assert_eq!(eggplant.len(), 1);
+    assert_eq!(glyphs[eggplant[0]].name, "AUBERGINE");
+    for text in ["EggPlant", "aubergine", "eggplant vegetable", "U+1F346"] {
+        assert_eq!(find(text, "Symbols"), eggplant);
+    }
+    assert!(find("eggplant", "Letters").is_empty());
+    for (text, ch) in [
+        ("ladybug", '🐞'),
+        ("poop", '💩'),
+        ("laugh joy", '😂'),
+        ("thumbs up", '👍'),
+    ] {
+        assert!(find(text, "All").iter().any(|&i| glyphs[i].ch == ch));
+    }
 }

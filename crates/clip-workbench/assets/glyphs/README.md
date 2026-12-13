@@ -1,7 +1,8 @@
 # Character explorer
 
 Open Tools (F7) in the workbench. Paste a character, enter a code like U+18EE,
-or search by words from the Unicode name, script or block. Select a tile to
+or search by Unicode name, script, block or English emoji keywords.
+For example, both “eggplant” and “aubergine” find 🍆. Select a tile to
 explore its shape neighbors. Right-click a tile to copy it. Draw accepts multiple
 strokes and searches on release. Browse shows the full catalog in code point order.
 
@@ -29,6 +30,13 @@ The bundled atlas contains 74,718 individual characters. It was generated locall
 from Unicode 16.0 names and categories supplied by Python, script and block data
 from fontTools, and rendered specimens from the Noto family. No external
 similarity scores, embeddings, or service are needed at runtime.
+
+The separate `keywords.tsv` contains English short names and keywords for
+single characters from [Unicode CLDR 47](https://github.com/unicode-org/cldr/blob/release-47/common/annotations/en.xml)
+(© 1991–2024 Unicode, Inc., [Unicode License v3](Unicode-LICENSE)).
+To refresh it, download that XML and run
+`python3 scripts/build_glyph_keywords.py /path/to/en.xml`.
+This does not require regenerating the fonts or changing Unicode display names.
 
 Run `python3 scripts/build_glyph_index.py` from the repository root with Pillow,
 fontTools, zstd and the Arch packages noto-fonts, noto-fonts-cjk and
