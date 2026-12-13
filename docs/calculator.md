@@ -1,6 +1,6 @@
 # Standard calculator
 
-Open **Tools (F7) → Calculator → Standard**. Enter a calculation and press Enter. Up and Down recall previous inputs. Select a row for its individual engine results, copy buttons and follow-up commands.
+Open **Tools (F7) → Calculator → Standard**. Type in the bottom input and press Enter. Up and Down recall previous inputs. Select a row for its individual engine results, copy buttons and follow-up commands.
 
 | Try | Purpose |
 |---|---|
@@ -14,7 +14,9 @@ Open **Tools (F7) → Calculator → Standard**. Enter a calculation and press E
 
 The tape is local to this popup. Use `#1` for the first calculation. Up to 20 recent reusable expressions are available. References replay the math against each engine, with variable bindings expanded when the row is submitted. The calculator withholds flagged results from reuse. Clear tape also stops workers and clears assignments.
 
-![Interactive plot of the derivative from an earlier tape row](assets/calculator-plot.png)
+Move the pointer within 18 screen points horizontally of a local minimum, maximum or zero crossing to snap the crosshair to it.
+
+![Snapping to a maximum on a sine plot](assets/calculator-plot.png)
 
 ## Engines
 

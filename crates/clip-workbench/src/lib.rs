@@ -143,7 +143,12 @@ fn show_workbench_footer(
         WorkbenchView::NodeMachine => {
             "[Right/Mid Drag] Pan Canvas  |  [Scroll] Zoom  |  [F2] Quick Palette  |  [Esc] Dismiss"
         }
-        WorkbenchView::Tools => "[Arrow keys] Switch focused tabs  |  [Esc] Quick Palette",
+        WorkbenchView::Tools => {
+            return status_msg.map_or(egui::Rect::ZERO, |message| {
+                ui.colored_label(hex_to_c32(&palette.diff_del), message)
+                    .rect
+            });
+        }
         WorkbenchView::AutoActions => "[Click] Toggle Setting  |  [Esc] Dismiss",
     };
     let wrap_width = ui.available_width().max(1.0);

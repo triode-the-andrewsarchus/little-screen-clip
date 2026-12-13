@@ -243,9 +243,6 @@ impl Calculator {
                 edit.request_focus();
             }
         });
-        if let Some(err) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, err);
-        }
     }
     fn recall(&mut self, ui: &Ui) {
         let len = self.tape.len();
@@ -266,8 +263,14 @@ impl Calculator {
     }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
         self.poll(ui);
-        self.toolbar(ui, palette);
-        ui.separator();
+        egui::Panel::bottom("calculator_input")
+            .resizable(false)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 5)))
+            .exact_size(ui.spacing().interact_size.y + 10.)
+            .show(ui, |ui| self.toolbar(ui, palette));
+        if let Some(err) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, err);
+        }
         egui::Panel::right("calculator_details")
             .exact_size(ui.available_width() * 0.34)
             .resizable(false)
