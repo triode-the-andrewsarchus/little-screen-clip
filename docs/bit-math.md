@@ -8,7 +8,9 @@ Press **F4** and select **Bit math**. Click a bit to toggle it, or type an expre
 
 With **32 bit** selected, enter `0x12345678`. The big-endian row shows `12 34 56 78` and the little-endian row shows `78 56 34 12`. **Swap endianness** changes the word to `0x78563412`. Leading zero bytes participate in the swap. **Reverse bits** reverses the entire sequence of bits.
 
-Click either byte row to edit it or choose **Bytes BE** or **Bytes LE** beside the input. Paste 1, 2, 4 or 8 hex bytes. The number of bytes determines the word size. For example, `FF 00` in Bytes LE produces the 16-bit word `0x00FF`.
+Use the **Hex BE / LE** switch beside the input to choose how standalone hex values are read. Include the `0x` prefix. A single literal such as `0x1234` keeps the selected word width and reverses only the written bytes in LE. Masks inside expressions always keep their numeric value.
+
+Click a byte row to edit it, or enter 1, 2, 4 or 8 space-separated bytes with a leading `0x`. Separated bytes set the word size. For example, `0xFF 00` in LE produces the 16-bit word `0x00FF`.
 
 ## Parity and checksums
 
@@ -16,15 +18,19 @@ Parity describes the number of set bits. The even and odd bits are the bits to a
 
 For words of two bytes or more, **BE** and **LE** select the byte order used for the checksums without changing the word. The calculation uses the actual bytes, including leading zeros. Hover over each result for its constants. The algorithms are CRC-16/IBM-3740 (CCITT-FALSE), CRC-32/ISO-HDLC, CRC-32C (Castagnoli) and 32-bit FNV-1a.
 
+**CRC-8 (Custom)** and **CRC-16 (Custom)** use the same checksum byte order and also work on single bytes. Enter the polynomial without its highest term and the initial register value in hexadecimal, optionally prefixed with `0x`. The defaults are `07` / `00` and `1021` / `FFFF`. Both process the most significant bit first, without reflection or a final XOR. Valid settings are saved automatically in `bit-crc.json` in the user configuration directory.
+
 ## Unix time
 
 32- and 64-bit words show signed seconds since the Unix epoch in UTC. A 32-bit word with its high bit set also shows unsigned seconds. A 64-bit word also shows milliseconds. Dates outside the supported calendar range display as **Out of range**.
 
 ## Expressions
 
-In the input field, press **Up** and **Down** to browse the last 128 successful submissions and their input modes. Down past the latest submission restores your draft. Press Enter to evaluate the recalled expression against the current word and width.
+In the input field, press **Up** and **Down** to browse the last 128 successful submissions and their hex byte order. Down past the latest submission restores your draft. Press Enter to evaluate the recalled expression against the current word and width.
 
-Integer mode defaults to 32 bits. Changing the width preserves the low bits and fills any new high bits with zeros. Undo and Redo restore the word and its width.
+The initial width is 32 bits. A whole number such as `-1` uses integer arithmetic. A decimal or scientific literal such as `1.123` or `1e-3` uses Float64 at 64 bits and Float32 otherwise. Use `f32:1`, `f64:1`, `Q15:0.5` or `Q31:0.5` to specify a format.
+
+Changing the width preserves the low bits and fills any new high bits with zeros. Undo and Redo restore the word and its width.
 
 | Input | Effect |
 |---|---|
