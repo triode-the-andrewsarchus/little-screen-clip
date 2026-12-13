@@ -1,5 +1,5 @@
 use super::{Duration, Instant, Job, Ui, command};
-use egui::{ComboBox, TextEdit};
+use egui::TextEdit;
 use egui_extras::{Column, TableBuilder};
 
 struct Row {
@@ -72,8 +72,8 @@ impl Connections {
         if !self.paused {
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
-        self.job.status(ui);
         let Some(Ok(all)) = &self.job.result else {
+            self.job.status(ui);
             return;
         };
         let needle = self.filter.to_lowercase();
@@ -138,103 +138,6 @@ impl Connections {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Dns {
-    name: String,
-    kind: usize,
-    server: String,
-    job: Job<String>,
-}
-const TYPES: [&str; 10] = [
-    "A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "PTR", "SRV", "CAA",
-];
-fn lookup(
-    name: &str,
-    kind: &str,
-    server: &str,
-    cancel: &super::AtomicBool,
-) -> super::Result<String> {
-    let mut args = vec![
-        "-r",
-        "+time=2",
-        "+tries=1",
-        "+noall",
-        "+comments",
-        "+answer",
-        "+authority",
-        "+stats",
-    ];
-    let resolver = format!("@{server}");
-    if !server.is_empty() {
-        server
-            .parse::<std::net::IpAddr>()
-            .map_err(|_| "Enter the resolver's IP address")?;
-        args.push(&resolver);
-    }
-    if kind == "PTR" {
-        name.parse::<std::net::IpAddr>()
-            .map_err(|_| "PTR needs an IP address")?;
-        args.extend(["-x", name]);
-    } else {
-        if name.is_empty()
-            || name.len() > 254
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
-        {
-            return Err("Enter a DNS name, using punycode for international domains".into());
-        }
-        args.extend(["-t", kind, "-q", name]);
-    }
-    command("dig", &args, 6, cancel)
-}
-
-impl Dns {
-    pub fn show(&mut self, ui: &mut Ui) {
-        ui.heading("DNS lookup");
-        self.job.poll(ui);
-        ui.horizontal_wrapped(|ui| {
-            let field = ui.add(
-                TextEdit::singleline(&mut self.name)
-                    .desired_width(255.)
-                    .hint_text("Domain or reverse lookup IP"),
-            );
-            ComboBox::from_id_salt("dns_type")
-                .selected_text(TYPES[self.kind])
-                .show_ui(ui, |ui| {
-                    for (i, kind) in TYPES.iter().enumerate() {
-                        ui.selectable_value(&mut self.kind, i, *kind);
-                    }
-                });
-            ui.add(
-                TextEdit::singleline(&mut self.server)
-                    .hint_text("System resolver")
-                    .desired_width(190.),
-            );
-            if ui.button("Look up").clicked()
-                || field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
-            {
-                let (name, kind, server) = (
-                    self.name.trim().to_owned(),
-                    TYPES[self.kind],
-                    self.server.trim().to_owned(),
-                );
-                self.job.result = None;
-                self.job.start(move |c| lookup(&name, kind, &server, c));
-            }
-        });
-        self.job.status(ui);
-        if let Some(Ok(text)) = &self.job.result {
-            if ui.button("Copy response").clicked() {
-                ui.ctx().copy_text(text.clone());
-            }
-            ui.separator();
-            ui.monospace(text);
-        } else {
-            ui.weak("Uses dig. Leave the server field blank to use the machine’s resolver. Answers include TTL, class, type and value.");
-        }
-    }
-}
 #[test]
 fn socket_rows_keep_ipv6_and_optional_ownership() {
     let r = Row::parse("tcp LISTEN 0 12 [::]:22 [::]:*").unwrap();
@@ -246,16 +149,4 @@ fn socket_rows_keep_ipv6_and_optional_ownership() {
             .search
             .contains("my app,pid=32")
     );
-}
-
-#[test]
-fn malformed_dns_queries_are_rejected_before_launch() {
-    let cancel = super::AtomicBool::new(false);
-    for (name, kind, server) in [
-        ("-f /tmp/file", "A", ""),
-        ("example.org", "PTR", ""),
-        ("example.org", "TXT", "-v"),
-    ] {
-        assert!(lookup(name, kind, server, &cancel).is_err());
-    }
 }

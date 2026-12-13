@@ -69,36 +69,7 @@ impl Endpoint {
             Self::Web(agent, url) => {
                 agent.head(url.as_str()).call().map_err(|e| e.to_string())?;
             }
-            Self::Resolver => {
-                let response = command(
-                    "dig",
-                    &[
-                        "-r",
-                        "+time=1",
-                        "+tries=1",
-                        "+noall",
-                        "+comments",
-                        "+stats",
-                        ".",
-                        "NS",
-                    ],
-                    3,
-                    cancel,
-                )?;
-                if !response.contains("status: NOERROR") {
-                    return Err("Resolver did not return NOERROR".into());
-                }
-                return response
-                    .lines()
-                    .find_map(|s| {
-                        s.strip_prefix(";; Query time: ")?
-                            .split_whitespace()
-                            .next()?
-                            .parse()
-                            .ok()
-                    })
-                    .ok_or("Missing DNS timing".into());
-            }
+            Self::Resolver => return super::resolver::latency(cancel),
             Self::Echo(socket, data) => echo(socket, data, seq, at).map_err(|e| e.to_string())?,
         }
         Ok(at.elapsed().as_secs_f32() * 1000.)

@@ -78,19 +78,11 @@ fn environment(cancel: &AtomicBool) -> Environment {
         .ok()
         .filter(|s| !s.is_empty())
         .or_else(|| {
-            use std::io::Read;
-            let mut s = String::new();
-            little_clip_core::kernel_interface::open_content(
-                std::path::Path::new("/etc/resolv.conf"),
-                true,
-            )
-            .ok()?
-            .take(65536)
-            .read_to_string(&mut s)
-            .ok()?;
+            let servers = super::resolver::system_servers().ok()?;
             Some(
-                s.lines()
-                    .filter(|l| l.trim_start().starts_with("nameserver"))
+                servers
+                    .iter()
+                    .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join("\n"),
             )
@@ -146,6 +138,7 @@ pub(super) struct Links {
     next: Option<Instant>,
     details: Option<Instant>,
     wan: Job<String>,
+    total: History,
     wifi: Series,
 }
 impl Links {
@@ -153,7 +146,7 @@ impl Links {
         self.pending.task = None;
         self.next = None;
         self.details = None;
-        self.wan.task = None;
+        self.wan = Job::default();
     }
     pub fn gateway(&self) -> &str {
         &self.env.route.gateway
@@ -211,23 +204,40 @@ impl Links {
                 .map(|d| d.ifname.clone())
                 .unwrap_or_default();
         }
-        if let Some(last) = &self.last {
-            for dev in &data.devices {
-                let old = last
-                    .devices
-                    .iter()
-                    .find(|d| d.ifindex == dev.ifindex && d.ifname == dev.ifname);
-                if let (Some(a), Some(b)) = (old.and_then(|d| d.stats64.as_ref()), &dev.stats64) {
-                    self.history.entry(dev.ifname.clone()).or_default().push(
-                        data.at,
-                        data.at.duration_since(last.at).as_secs_f32(),
-                        a,
-                        b,
-                    );
+        self.record_rates(&data);
+        self.last = Some(data);
+    }
+    fn record_rates(&mut self, data: &Snapshot) {
+        let Some(last) = &self.last else { return };
+        let mut aggregate = [0f32; 2];
+        let mut measured = false;
+        for dev in &data.devices {
+            let old = last
+                .devices
+                .iter()
+                .find(|d| d.ifindex == dev.ifindex && d.ifname == dev.ifname);
+            if let (Some(a), Some(b)) = (old.and_then(|d| d.stats64.as_ref()), &dev.stats64) {
+                let history = self.history.entry(dev.ifname.clone()).or_default();
+                history.push(data.at, data.at.duration_since(last.at).as_secs_f32(), a, b);
+                if dev.ifname != "lo"
+                    && let (Some((_, Some(rx))), Some((_, Some(tx)))) =
+                        (history.rx.back(), history.tx.back())
+                {
+                    aggregate[0] += rx;
+                    aggregate[1] += tx;
+                    measured = true;
                 }
             }
         }
-        self.last = Some(data);
+        for (line, rate) in [&mut self.total.rx, &mut self.total.tx]
+            .into_iter()
+            .zip(aggregate)
+        {
+            line.push_back((data.at, measured.then_some(rate)));
+            if line.len() > 300 {
+                line.pop_front();
+            }
+        }
     }
     pub fn poll(&mut self, ui: &mut Ui, page: Page) {
         if self.pending.poll(ui) {
@@ -240,7 +250,7 @@ impl Links {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
         let now = Instant::now();
-        let delay = if matches!(page, Page::Info | Page::Wake) {
+        let delay = if matches!(page, Page::Wake) {
             Duration::from_secs(5)
         } else {
             Duration::from_secs(1)
@@ -277,7 +287,7 @@ impl Links {
             });
     }
     pub fn signal(&self, ui: &mut Ui, chart: &Chart) {
-        if self.selected == self.env.route.dev && !self.env.wifi.is_empty() {
+        if !self.env.wifi.is_empty() {
             Chart {
                 style: Style::Signal,
                 ceiling: 100.,
@@ -301,124 +311,180 @@ impl Links {
         let (end, rx) = h.rx.get(i)?;
         (end.duration_since(at) < Duration::from_secs(2)).then_some((*rx)? + h.tx[i].1?)
     }
-    pub fn traffic(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Interface traffic");
-            self.select(ui);
-            ui.weak("Last 2 minutes · 1 second samples");
-        });
-        self.bandwidth(
+    pub fn global(&self, ui: &mut Ui, chart: &Chart) {
+        chart.draw(
             ui,
-            &Chart {
-                end: Instant::now(),
-                seconds: 120.,
-                height: 205.,
-                style: Style::Traffic,
-                ceiling: 0.,
-            },
+            "Mbps",
+            &[
+                ("Receive", BLUE, &self.total.rx),
+                ("Send", GREEN, &self.total.tx),
+            ],
         );
-        ui.separator();
-        ui.strong("Counters since interface start");
-        egui::Grid::new("traffic_totals")
-            .striped(true)
-            .spacing([20., 6.])
-            .show(ui, |ui| {
-                for text in [
-                    "Interface",
-                    "Direction",
-                    "Bytes",
-                    "Packets",
-                    "Errors",
-                    "Dropped",
-                ] {
-                    ui.strong(text);
-                }
-                ui.end_row();
-                if let Some(last) = &self.last {
-                    for d in &last.devices {
-                        let Some(counts) = &d.stats64 else { continue };
-                        for (dir, c) in [("Receive", &counts.rx), ("Send", &counts.tx)] {
-                            ui.selectable_value(&mut self.selected, d.ifname.clone(), &d.ifname);
-                            ui.label(dir);
-                            for n in [c.bytes, c.packets, c.errors, c.dropped] {
-                                ui.monospace(n.to_string());
-                            }
-                            ui.end_row();
-                        }
-                    }
-                }
-            });
     }
+
     pub fn info(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Network details");
+            ui.heading("Network overview");
             if ui.button("Refresh").clicked() {
                 self.next = None;
                 self.details = None;
-            }
-            if self.pending.task.is_some() {
-                ui.spinner();
+                self.wan = Job::default();
             }
         });
         self.wan.poll(ui);
-        egui::Grid::new("net_details")
-            .spacing([20., 8.])
-            .show(ui, |ui| {
-                field(ui, "Default interface", &self.env.route.dev);
-                field(ui, "Gateway", self.gateway());
-                field(ui, "DNS servers", &self.env.dns);
-                if !self.env.wifi.is_empty() {
-                    field(ui, "Wi-Fi", self.env.wifi.trim());
-                }
-                ui.strong("WAN IPv4");
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(
-                            self.wan.task.is_none() && !self.gateway().is_empty(),
-                            egui::Button::new("Ask router"),
-                        )
-                        .clicked()
-                    {
-                        let gateway = self.gateway().to_owned();
-                        self.wan.start(move |cancel| wan_address(&gateway, cancel));
-                    }
-                    if let Some(Ok(ip)) = &self.wan.result {
-                        ui.monospace(ip);
-                    } else if self.wan.result.is_none() {
-                        ui.weak("Local router only · no public IP service");
-                    }
-                    self.wan.status(ui);
+        if self.wan.task.is_none() && self.wan.result.is_none() && !self.gateway().is_empty() {
+            let gateway = self.gateway().to_owned();
+            self.wan.start(move |cancel| wan_address(&gateway, cancel));
+        }
+        let (address, note) = match &self.wan.result {
+            Some(Ok(ip)) => (
+                ip.as_str(),
+                "Router-reported WAN IPv4. An upstream NAT can change your public IP.",
+            ),
+            Some(Err(e)) => ("Unavailable", e.as_str()),
+            None if self.wan.task.is_some() => ("Looking up…", "Querying the local router"),
+            None => ("—", "No IPv4 gateway"),
+        };
+        ui.columns(2, |cols| {
+            let ui = &mut cols[0];
+            egui::Grid::new("route")
+                .min_row_height(22.)
+                .striped(true)
+                .spacing([20., 6.])
+                .show(ui, |ui| {
+                    field(ui, "Default interface", &self.env.route.dev);
+                    field(ui, "Gateway", self.gateway());
+                    ui.weak("WAN IPv4");
+                    ui.monospace(address).on_hover_text(note);
+                    ui.end_row();
                 });
-                ui.end_row();
+            let ui = &mut cols[1];
+            ui.strong("DNS servers");
+            if self.env.dns.is_empty() {
+                ui.weak("Unavailable");
+            }
+            for line in self.env.dns.lines() {
+                ui.add(egui::Label::new(egui::RichText::new(line).monospace()).truncate())
+                    .on_hover_text(line);
+            }
+        });
+        if !self.env.wifi.is_empty() {
+            ui.collapsing("Wireless link", |ui| {
+                ui.monospace(&self.env.wifi);
             });
+        }
+        ui.add_space(6.);
         ui.separator();
-        for d in self.devices() {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(&d.ifname);
-                ui.weak(format!("{}   ·   MTU {}", d.operstate, d.mtu));
-                if !d.address.is_empty() && d.ifname != "lo" {
-                    ui.monospace(format!("MAC  {}", d.address));
+        let end = Instant::now();
+        let columns = if ui.available_width() >= 860. { 2 } else { 1 };
+        for group in self.devices().chunks(columns) {
+            ui.columns(columns, |cols| {
+                for (d, ui) in group.iter().zip(cols) {
+                    ui.push_id(d.ifindex, |ui| {
+                        egui::Frame::group(ui.style())
+                            .inner_margin(10)
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                d.details(ui);
+                                let empty = History::default();
+                                let h = self.history.get(&d.ifname).unwrap_or(&empty);
+                                Chart {
+                                    style: Style::Traffic,
+                                    end,
+                                    seconds: 60.,
+                                    height: 90.,
+                                    ceiling: 0.,
+                                }
+                                .draw(
+                                    ui,
+                                    "Mbps",
+                                    &[("Rx", BLUE, &h.rx), ("Tx", GREEN, &h.tx)],
+                                );
+                                if let Some(c) = &d.stats64 {
+                                    ui.collapsing("Interface counters", |ui| c.table(ui));
+                                }
+                            });
+                    });
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                for a in &d.addr_info {
-                    let label = format!("{}/{}", a.local, a.prefixlen);
-                    if ui.button(label).on_hover_text("Copy address").clicked() {
-                        ui.ctx().copy_text(a.local.clone());
-                    }
-                }
-            });
-            ui.separator();
+            ui.add_space(4.);
         }
     }
 }
+
+impl Device {
+    fn details(&self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.heading(&self.ifname);
+            let color = if self.operstate == "UP" {
+                GREEN
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            ui.colored_label(color, format!("● {}", self.operstate));
+            ui.weak(format!("MTU {}", self.mtu));
+        });
+        let width = (ui.available_width() - 100.).max(100.);
+        egui::Grid::new(ui.scope_id().with("addresses"))
+            .min_row_height(22.)
+            .striped(true)
+            .max_col_width(width)
+            .spacing([20., 5.])
+            .show(ui, |ui| {
+                field(ui, "MAC", &self.address);
+                for (family, v6) in [("IPv4", false), ("IPv6", true)] {
+                    let mut matches = self
+                        .addr_info
+                        .iter()
+                        .filter(|a| a.local.contains(':') == v6)
+                        .peekable();
+                    if matches.peek().is_none() {
+                        field(ui, family, "");
+                    }
+                    for a in matches {
+                        ui.weak(family);
+                        let text = format!("{}/{}", a.local, a.prefixlen);
+                        if ui
+                            .add(
+                                egui::Label::new(egui::RichText::new(&text).monospace())
+                                    .truncate()
+                                    .sense(egui::Sense::click()),
+                            )
+                            .on_hover_text(format!("{text} · Click to copy"))
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(a.local.clone());
+                        }
+                        ui.end_row();
+                    }
+                }
+            });
+        ui.add_space(4.);
+    }
+}
+impl Counts {
+    fn table(&self, ui: &mut Ui) {
+        egui::Grid::new(ui.scope_id().with("counters"))
+            .min_row_height(22.)
+            .striped(true)
+            .show(ui, |ui| {
+                for text in ["", "Bytes", "Packets", "Errors", "Dropped"] {
+                    ui.strong(text);
+                }
+                ui.end_row();
+                for (label, c) in [("Rx", &self.rx), ("Tx", &self.tx)] {
+                    ui.label(label);
+                    for n in [c.bytes, c.packets, c.errors, c.dropped] {
+                        ui.monospace(n.to_string());
+                    }
+                    ui.end_row();
+                }
+            });
+    }
+}
 fn field(ui: &mut Ui, key: &str, value: &str) {
-    ui.strong(key);
-    ui.monospace(if value.is_empty() {
-        "Unavailable"
-    } else {
-        value
-    });
+    ui.weak(key);
+    ui.monospace(if value.is_empty() { "—" } else { value });
     ui.end_row();
 }
 
@@ -436,9 +502,7 @@ fn wan_address(gateway: &str, cancel: &AtomicBool) -> Result<String> {
             })
         })
         .ok_or("Unavailable · router did not report a WAN address via NAT-PMP or UPnP")?;
-    Ok(format!(
-        "{ip}  ·  router reported, may be behind another NAT"
-    ))
+    Ok(ip.to_string())
 }
 fn nat_pmp(gateway: Ipv4Addr) -> Option<Ipv4Addr> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
