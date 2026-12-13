@@ -111,7 +111,11 @@ impl Difference {
     }
 
     pub(super) fn refresh_project(&mut self) {
-        match self.doc.to_json() {
+        match serde_json::to_value(&self.doc.state).and_then(|mut v| {
+            v["sample_rate"] = self.rate.into();
+            v["timed_axes"] = self.timed.into();
+            serde_json::to_string_pretty(&v)
+        }) {
             Ok(json) => {
                 self.json = json;
                 self.json_edited = false;
@@ -122,6 +126,7 @@ impl Difference {
     }
 
     pub(super) fn project(&mut self, ui: &mut Ui) {
+        self.project_files(ui);
         ui.horizontal_wrapped(|ui| {
             if ui.button("Copy JSON").clicked() {
                 ui.ctx().copy_text(self.json.clone());
@@ -129,9 +134,7 @@ impl Difference {
             if ui.button("Load project").clicked() {
                 match import(&self.json) {
                     Ok(state) => {
-                        self.doc.state = state;
-                        self.views = Views::default();
-                        self.fit();
+                        self.install_project(state, &self.json.clone());
                         self.page = Page::Equations;
                         self.json_edited = false;
                         self.import_error = None;
@@ -172,7 +175,7 @@ impl Difference {
     }
 }
 
-fn import(text: &str) -> Result<DocumentState, String> {
+pub(super) fn import(text: &str) -> Result<DocumentState, String> {
     let mut s: DocumentState = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if !(10..=16384).contains(&s.sample_count)
         || s.equations.len() > 128

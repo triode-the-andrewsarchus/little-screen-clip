@@ -53,6 +53,10 @@ impl std::fmt::Display for EvalError {
 impl std::error::Error for EvalError {}
 
 pub trait EvalContext {
+    /// Round intermediate results when simulating finite precision.
+    fn quantize(&self, value: f64) -> f64 {
+        value
+    }
     fn get_state(&self, variable: &str, offset: i64) -> Result<f64, EvalError>;
     fn get_parameter(&self, name: &str) -> Option<f64>;
 }
@@ -147,7 +151,7 @@ pub fn eval_expr<C: EvalContext>(expr: &Expr, ctx: &C) -> Result<f64, EvalError>
         ));
     }
 
-    Ok(result)
+    Ok(ctx.quantize(result))
 }
 
 fn eval_binary_op(op: BinaryOp, l: f64, r: f64) -> Result<f64, EvalError> {

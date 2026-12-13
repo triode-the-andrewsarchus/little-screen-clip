@@ -4,13 +4,21 @@ Press **F4** and select **Bit math**. Click a bit to toggle it, or type an expre
 
 ![Bit math in the workbench](assets/bit-math.png)
 
+## Inspect a field
+
+Drag across the bit buttons to select a range. The two endpoints are inclusive. Click the mask to copy it, or type a replacement and press **Set** to change only those bits. **Pin** compares the current word against a snapshot. Orange dots indicate changed bits and the Hamming distance counts them. Different widths compare with zero extension.
+
+![Bit selection with a pinned reference](assets/bit-selection.png)
+
+Use **Details** for signed or unsigned fixed-point values with a custom fractional width. Enter a value and press **Encode** to round it into the active word. Float details include the adjacent representable numbers, the spacing (ULP) and rounding error for decimal input. The color chip treats 24 bits as RGB and 32 bits as RGBA, with red in the highest byte. Hover for channels or click to copy.
+
 ## Byte order
 
 With **32 bit** selected, enter `0x12345678`. The big-endian row shows `12 34 56 78` and the little-endian row shows `78 56 34 12`. **Swap endianness** changes the word to `0x78563412`. Leading zero bytes participate in the swap. **Reverse bits** reverses the entire sequence of bits.
 
 Use the **Hex BE / LE** switch beside the input to choose how standalone hex values are read. Include the `0x` prefix. A single literal such as `0x1234` keeps the selected word width and reverses only the written bytes in LE. Masks inside expressions always keep their numeric value.
 
-Click a byte row to edit it, or enter 1, 2, 4 or 8 space-separated bytes with a leading `0x`. Separated bytes set the word size. For example, `0xFF 00` in LE produces the 16-bit word `0x00FF`.
+Click a byte row to edit it, or enter 1, 2, 3, 4 or 8 space-separated bytes with a leading `0x`. Separated bytes set the word size. For example, `0xFF 00` in LE produces the 16-bit word `0x00FF`.
 
 ## Parity and checksums
 
@@ -18,7 +26,7 @@ Parity describes the number of set bits. The even and odd bits are the bits to a
 
 For words of two bytes or more, **BE** and **LE** select the byte order used for the checksums without changing the word. The calculation uses the actual bytes, including leading zeros. Hover over each result for its constants. The algorithms are CRC-16/IBM-3740 (CCITT-FALSE), CRC-32/ISO-HDLC, CRC-32C (Castagnoli) and 32-bit FNV-1a.
 
-**CRC-8 (Custom)** and **CRC-16 (Custom)** use the same checksum byte order and also work on single bytes. Enter the polynomial without its highest term and the initial register value in hexadecimal, optionally prefixed with `0x`. The defaults are `07` / `00` and `1021` / `FFFF`. Both process the most significant bit first, without reflection or a final XOR. Valid settings are saved automatically in `bit-crc.json` in the user configuration directory.
+**CRC-8 (Custom)** and **CRC-16 (Custom)** use the same checksum byte order and also work on single bytes. Enter the polynomial without its highest term and the initial register value in hexadecimal, optionally prefixed with `0x`. The defaults are `07` / `00` and `1021` / `FFFF`. By default both process the most significant bit first. **Details** exposes input byte reflection, register reflection and final XOR. Valid settings are saved automatically in `bit-crc.json` in the user configuration directory.
 
 ## Unix time
 
@@ -30,7 +38,7 @@ In the input field, press **Up** and **Down** to browse the last 128 successful 
 
 The initial width is 32 bits. A whole number such as `-1` uses integer arithmetic. A decimal or scientific literal such as `1.123` or `1e-3` uses Float64 at 64 bits and Float32 otherwise. Use `f32:1`, `f64:1`, `Q15:0.5` or `Q31:0.5` to specify a format.
 
-Changing the width preserves the low bits and fills any new high bits with zeros. Undo and Redo restore the word and its width.
+Changing the width preserves the low bits. Widening fills new bits with zeros unless **Sign extend** is checked. Undo and Redo restore the word and its width.
 
 | Input | Effect |
 |---|---|
@@ -40,7 +48,7 @@ Changing the width preserves the low bits and fills any new high bits with zeros
 | `(x >> 4) & 0o17` | Extract bits 4 through 7 |
 | `~x` | Invert every bit |
 
-Integer arithmetic wraps to the active width. Division and right shift are unsigned. **SAR** copies the sign bit when shifting right. **ROL** and **ROR** rotate within the selected width.
+Integer arithmetic wraps to the active width. Use `%` for unsigned remainder. For the outer arithmetic operation, C reports unsigned carry (borrow on subtraction), V reports signed overflow, Z reports zero and N reports a set sign bit. Division and right shift are unsigned. **SAR** copies the sign bit when shifting right. **ROL** and **ROR** rotate within the selected width.
 
 ## Other interpretations
 

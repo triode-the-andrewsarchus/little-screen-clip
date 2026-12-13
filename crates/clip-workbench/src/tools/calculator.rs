@@ -1,6 +1,7 @@
 //! Standard calculator. The tape owns immutable input snapshots and worker replies.
 mod check;
 mod expression;
+mod panel;
 mod plot;
 mod workers;
 use super::{AppPalette, Ui, hex_to_c32};
@@ -14,6 +15,7 @@ type Result<T> = std::result::Result<T, String>;
 
 #[derive(Default)]
 pub(super) struct Calculator {
+    panel: panel::Panel,
     prompt: String,
     scope: Scope,
     tape: Vec<Row>,
@@ -118,7 +120,7 @@ impl Row {
             }
         }
     }
-    fn card(&mut self, ui: &mut Ui, id: usize, selected: bool) -> bool {
+    fn card(&mut self, ui: &mut Ui, id: usize, selected: bool, format: panel::Format) -> bool {
         let mut clicked = false;
         ui.horizontal_wrapped(|ui| {
             clicked = ui
@@ -161,7 +163,7 @@ impl Row {
                 }) {
                     ui.label(RichText::new(&a.plain).size(21.));
                 }
-                if let Some(decimal) = &a.approximation {
+                if let Some(decimal) = format.decimal(a) {
                     ui.label(RichText::new(format!("≈ {decimal}")).size(19.));
                 }
             });
@@ -230,13 +232,20 @@ impl Calculator {
             vote: Vote::Empty,
             preview: Default::default(),
         });
+        if let Some(row) = self.tape.last().filter(|r| r.graph.is_some()) {
+            self.panel.record(row);
+        }
         self.history = None;
         self.focus = true;
         Ok(())
     }
     fn poll(&mut self, ui: &Ui) {
         for (idx, row) in self.tape.iter_mut().enumerate() {
-            if row.poll() && !row.questionable() && row.answers().next().is_some() {
+            let done = row.poll();
+            if done {
+                self.panel.record(row);
+            }
+            if done && !row.questionable() && row.answers().next().is_some() {
                 let source = row.reference();
                 self.scope.refs.insert(idx + 1, source.clone());
                 if let Some(name) = &row.input.binding {
@@ -261,7 +270,7 @@ impl Calculator {
                 egui::TextEdit::singleline(&mut self.prompt)
                     .font(egui::TextStyle::Monospace)
                     .hint_text("Expression, command or #row")
-                    .desired_width((ui.available_width() - 342.).max(100.)),
+                    .desired_width((ui.available_width() - 465.).max(100.)),
             );
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if self.focus
@@ -287,12 +296,16 @@ impl Calculator {
                 self.error = self.submit().err();
                 edit.request_focus();
             }
+            ui.toggle_value(&mut self.panel.open, "Tools");
             ui.menu_button("Examples", |ui| self.examples(ui));
             if ui
                 .add_enabled(!self.tape.is_empty(), egui::Button::new("Clear tape"))
                 .clicked()
             {
-                *self = Self::default();
+                *self = Self {
+                    panel: std::mem::take(&mut self.panel),
+                    ..Default::default()
+                };
                 edit.request_focus();
             }
         });
@@ -315,12 +328,26 @@ impl Calculator {
             .unwrap_or_default();
     }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        self.panel.load();
         self.poll(ui);
         egui::Panel::bottom("calculator_input")
             .resizable(false)
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 5)))
             .exact_size(ui.spacing().interact_size.y + 10.)
             .show(ui, |ui| self.toolbar(ui, palette));
+        if self.panel.open {
+            if let Some(text) = self.panel.show(ui, &self.tape) {
+                if self.panel.inserting() {
+                    self.fill(format!("{}{text}", self.prompt));
+                } else {
+                    self.fill(text)
+                }
+            }
+            ui.separator();
+        }
+        if let Some(v) = self.scope.preview(&self.prompt) {
+            ui.monospace(format!("≈ {}", self.panel.format.render(v)));
+        }
         if let Some(err) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, err);
         }
@@ -350,7 +377,8 @@ impl Calculator {
                             .fill(hex_to_c32(fill))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
-                                let clicked = self.tape[i].card(ui, i + 1, selected);
+                                let clicked =
+                                    self.tape[i].card(ui, i + 1, selected, self.panel.format);
                                 if selected {
                                     self.details(ui);
                                 }
@@ -407,6 +435,8 @@ impl Calculator {
             "solve x^2 - 5*x + 6 = 0 for x",
             "diff sin(x^2) wrt x",
             "integral sin(x), x=0..pi",
+            "plot a*sin(b*x)",
+            "sin(30°)",
             "plot sin(x)",
             "onplot cos(x)",
             "det [1 2; 3 4]",

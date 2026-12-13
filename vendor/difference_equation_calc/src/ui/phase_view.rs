@@ -1,8 +1,8 @@
 use crate::ast::Equation;
 use crate::measure::compute_spectrum;
-use crate::sim::{compute_phase_field, compute_return_map_curve, SimulationResult};
+use crate::sim::{SimulationResult, compute_phase_field, compute_return_map_curve};
 use crate::ui::format::format_compact_value;
-use egui::{pos2, vec2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, Ui};
+use egui::{Color32, FontId, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -15,6 +15,7 @@ pub enum PhaseViewMode {
 
 #[derive(Debug, Clone)]
 pub struct PhaseViewState {
+    pub sample_rate: Option<f64>,
     pub mode: PhaseViewMode,
     pub var_x: String,
     pub var_y: String,
@@ -28,6 +29,7 @@ pub struct PhaseViewState {
 impl Default for PhaseViewState {
     fn default() -> Self {
         Self {
+            sample_rate: None,
             mode: PhaseViewMode::PhasePortrait,
             var_x: "a".to_string(),
             var_y: "b".to_string(),
@@ -920,7 +922,10 @@ fn render_spectrum_canvas(
         painter.text(
             pos2(sx, plot_rect.bottom() + 4.0),
             egui::Align2::CENTER_TOP,
-            format!("{f_tick:.2}"),
+            state.sample_rate.map_or_else(
+                || format!("{f_tick:.2}"),
+                |fs| format!("{:.0}", fs * f_tick),
+            ),
             FontId::monospace(11.5),
             Color32::from_rgb(110, 120, 140),
         );
@@ -1012,17 +1017,13 @@ fn render_spectrum_canvas(
             spec.peak_mag
         });
         painter.circle_filled(pos2(px, py), 4.0, Color32::from_rgb(255, 215, 70));
-        let period_str = if spec.peak_freq > 1e-4 {
-            format!("T={:.1}", 1.0 / spec.peak_freq)
-        } else {
-            "DC".to_string()
-        };
         painter.text(
             pos2(rect.right() - 8.0, rect.top() + 5.0),
             egui::Align2::RIGHT_TOP,
             format!(
-                "Peak f={:.4} cyc/step ({period_str}) · {:.1} dB",
-                spec.peak_freq, spec.peak_db
+                "Peak {} · {:.1} dB",
+                state.frequency(spec.peak_freq),
+                spec.peak_db
             ),
             FontId::monospace(12.),
             Color32::from_rgb(255, 225, 90),
@@ -1041,18 +1042,26 @@ fn render_spectrum_canvas(
                 ],
                 Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 130)),
             );
-            let period = if f_hover > 1e-4 {
-                format!("T={:.1} steps", 1.0 / f_hover)
-            } else {
-                "DC".to_string()
-            };
             painter.text(
                 pos2(rect.left() + pad_left + 4.0, rect.top() + 5.0),
                 egui::Align2::LEFT_TOP,
-                format!("Cursor: f={f_hover:.4} ({period})"),
+                state.frequency(f_hover),
                 FontId::monospace(12.),
                 Color32::from_rgb(180, 230, 255),
             );
+        }
+    }
+}
+
+impl PhaseViewState {
+    fn frequency(&self, f: f64) -> String {
+        if f == 0. {
+            return "DC".into();
+        }
+        if let Some(fs) = self.sample_rate {
+            format!("{:.2} Hz", fs * f)
+        } else {
+            format!("{f:.4} cyc/step (T={:.1})", 1. / f)
         }
     }
 }

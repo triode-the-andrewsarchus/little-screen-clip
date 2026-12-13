@@ -1,6 +1,10 @@
 //! Workbench host for the discrete-time simulator.
 mod compute;
+mod dsp;
 mod editor;
+mod files;
+mod lab;
+mod linear;
 mod views;
 
 use crate::AppPalette;
@@ -27,6 +31,7 @@ enum Page {
     Filter,
     Export,
     Project,
+    Lab,
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -40,6 +45,10 @@ enum View {
 #[derive(Default)]
 pub(super) struct Difference {
     doc: Document,
+    lab: lab::Lab,
+    project_file: files::Project,
+    rate: u32,
+    timed: bool,
     history: Cache<Model, History>,
     views: Views,
     page: Page,
@@ -81,12 +90,19 @@ impl Default for Sweeps {
 
 impl Difference {
     pub(super) fn suspend(&mut self) {
+        self.lab.suspend();
         self.history.cancel();
         self.views.sweep.data.cancel();
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        if self.rate == 0 {
+            self.rate = 48000;
+        }
+        self.filter.sample_rate = self.rate as f64;
         self.toolbar(ui);
+        self.views.viewport.sample_rate = self.timed.then_some(self.rate as f64);
+        self.views.phase.sample_rate = self.views.viewport.sample_rate;
         ui.separator();
         match self.page {
             Page::Equations => self.equations(ui, palette),
@@ -106,6 +122,7 @@ impl Difference {
                 }
             }
             Page::Project => self.project(ui),
+            Page::Lab => self.lab.show(ui, &self.doc.state, &mut self.rate),
         }
         if !ui.input(|i| i.pointer.any_down()) {
             self.doc.checkpoint();
@@ -163,6 +180,10 @@ impl Difference {
     fn apply_filter(&mut self) {
         apply_filter_to_document(&self.filter, &mut self.doc);
         let output = &self.doc.state.sweep_config.measurement.variable;
+        self.rate = self.filter.sample_rate.round() as u32;
+        self.timed = true;
+        self.lab.input = "x".into();
+        self.lab.output.clone_from(output);
         self.views.sweep.variable.clone_from(output);
         self.views.phase.var_x.clone_from(output);
         self.views.phase.var_y = "x".into();
@@ -182,8 +203,20 @@ impl Difference {
             let previous = self.page;
             ui.selectable_value(&mut self.page, Page::Equations, "Equations");
             ui.selectable_value(&mut self.page, Page::Filter, "Filter designer");
+            ui.selectable_value(&mut self.page, Page::Lab, "Signal lab");
             ui.selectable_value(&mut self.page, Page::Export, "Export");
             ui.selectable_value(&mut self.page, Page::Project, "Project JSON");
+            if matches!(self.page, Page::Equations | Page::Lab) {
+                ui.add(
+                    DragValue::new(&mut self.rate)
+                        .range(8000..=384000)
+                        .speed(100.)
+                        .suffix(" Hz"),
+                );
+                if self.page == Page::Equations {
+                    ui.toggle_value(&mut self.timed, "Seconds / Hz");
+                }
+            }
             if self.page != previous {
                 self.suspend();
                 if self.page == Page::Project && !self.json_edited {
@@ -209,6 +242,11 @@ impl Difference {
             self.apply_filter();
             self.page = Page::Equations;
         }
+        if ui.button("Measure response").clicked() {
+            self.apply_filter();
+            self.lab.sweep = true;
+            self.page = Page::Lab;
+        }
         if ui.button("Apply and export").clicked() {
             self.apply_filter();
             self.page = Page::Export;
@@ -217,6 +255,7 @@ impl Difference {
             let live_preview = self.filter.live_preview;
             self.filter = FilterDesignerState {
                 live_preview,
+                sample_rate: self.rate as f64,
                 ..Default::default()
             };
             if live_preview {
@@ -229,6 +268,7 @@ impl Difference {
         ui.menu_button("Presets", |ui| {
             for p in ALL_PRESETS {
                 if ui.button(p.name).on_hover_text(p.description).clicked() {
+                    self.lab = Default::default();
                     self.doc.state = (p.state_builder)();
                     self.views = Views::default();
                     self.views.phase.var_x = p.default_phase_pair.0.into();

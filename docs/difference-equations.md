@@ -18,13 +18,32 @@ Long equations wrap automatically without changing the formula. Try the Logistic
 
 ## Switch views
 
-The toolbar switches between four views in the same workspace. Select **Equations** to return to the editor and plots.
+The toolbar switches between five views in the same workspace. Select **Equations** to return to the editor and plots.
 
 - **Filter designer** builds a system from a filter and stimulus. **Live link to equations** updates the equations as you edit. Turn it off to experiment before choosing **Apply to equations** or **Apply and export**.
+- **Signal lab** auditions and measures the selected output.
 - **Export** copies CSV or generated C, Rust or Python to the clipboard.
 - **Project JSON** copies or loads the standalone calculator’s document format. You can switch views without losing a draft. **Discard edits** restores the current equations as JSON.
 
 ![Inline filter designer](assets/difference-filter.png)
+
+Use **Project JSON → Open file** or **Save file** with an absolute path. Files include the sample rate and time-axis preference. Only the opened or saved file may be replaced, and external edits are checked before saving. Loaded WAV samples and playback state stay in memory.
+
+Use **Seconds / Hz** to switch the signal timeline and spectrum to physical units. Filter designs use the project rate and enable timed axes on application.
+
+## Signal lab
+
+Choose the output variable. **Play output** uses a short fade and a peak limit of 0.25. Signals shorter than a quarter second repeat for about one second. Under **WAV files**, load an input to replace the selected source in the lab or save the output as a new mono float WAV at its original computed level. WAV import mixes channels to mono and accepts up to 262,144 frames, 16 MiB and 4,194,304 total simulated state samples. Use **Use equations** to restore the original stimulus.
+
+**Fixed point** compares a signed fixed-point run with the floating reference. Select word and fractional bits, saturation or wrapping, and rounding or truncation. The run quantizes scalar intermediate results at the selected width. The overflow count covers all equations. This models finite precision using floating-point operations and does not emulate a specific DSP instruction set.
+
+**Measure response** in the filter designer applies the model and opens **Tone sweep**. For each test frequency the lab drives the selected input with a sine, skips 2,048 samples and analyzes 1,024 samples with an FFT. Adjust the amplitude and inspect a frequency bin. Phase uses the fundamental. Group delay estimates the negative phase slope in samples. THD uses in-band harmonics below Nyquist. A very slow transient, phase changes over half a turn between bins or aliasing can bias these estimates.
+
+![Measured sweep of a biquad](assets/difference-response.png)
+
+Linear single-input recurrences and cascades show poles, zeros and the radial margin to the unit circle. These describe the floating linear equations. Coupled feedback, nonlinearity and delays beyond 64 steps are outside this analysis. Autonomous scalar first-order maps show a finite-time Lyapunov estimate in natural logarithms per step, using the last 80% of the run.
+
+## Limits
 
 Workbench edits live in the current popup session. Use 10–16,384 samples. Imported projects support up to 128 equations, 128 parameters and 512 sweep steps.
 

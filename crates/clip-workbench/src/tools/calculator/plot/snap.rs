@@ -212,13 +212,13 @@ fn hover_target(
     })
 }
 
-pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, graph: &super::Graph) {
+pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, graph: &super::Graph) -> Option<f64> {
     let curves = &graph.curves;
     let axes = graph.axes;
     let t = &plot.transform;
     let frame = t.frame().intersect(ui.clip_rect());
     if !frame.is_positive() {
-        return;
+        return None;
     }
     let painter = ui.painter().with_clip_rect(frame);
     let visible = frame.expand(0.5);
@@ -232,9 +232,7 @@ pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, graph: &super::Graph) {
         }
     }
     let intersection = nearest_intersection(ui, plot, graph, visible);
-    let Some(p) = plot.response.hover_pos().filter(|p| frame.contains(*p)) else {
-        return;
-    };
+    let p = plot.response.hover_pos().filter(|p| frame.contains(*p))?;
     let nearest = curves
         .iter()
         .filter_map(|curve| {
@@ -245,19 +243,12 @@ pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, graph: &super::Graph) {
                 .then_some((pos.distance_sq(p), target, curve.color))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0));
-    let Some((active, color)) =
-        intersection.or_else(|| nearest.map(|(_, target, color)| (target, color)))
-    else {
-        return;
-    };
-    let Some(pos) = active.screen(t, axes) else {
-        return;
-    };
-    let Some(raw_x) = axes.x.original(active.x) else {
-        return;
-    };
+    let (active, color) =
+        intersection.or_else(|| nearest.map(|(_, target, color)| (target, color)))?;
+    let pos = active.screen(t, axes)?;
+    let raw_x = axes.x.original(active.x)?;
     if !frame.expand(0.5).contains(pos) {
-        return;
+        return None;
     }
 
     let stroke = egui::Stroke::new(1., color.gamma_multiply(0.55));
@@ -285,6 +276,7 @@ pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, graph: &super::Graph) {
         Color32::from_gray(35),
     );
     painter.galley(origin + vec2(7., 4.), galley, Color32::WHITE);
+    Some(raw_x)
 }
 
 pub(super) fn number(x: f64) -> String {

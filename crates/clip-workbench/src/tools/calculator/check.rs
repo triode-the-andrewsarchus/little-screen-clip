@@ -33,7 +33,13 @@ fn unary(op: &str, x: f64) -> Option<f64> {
         "neg" => -x,
         "sin" => x.sin(),
         "cos" => x.cos(),
-        "tan" => x.tan(),
+        "tan" if x.cos().abs() > 1e-14 => x.tan(),
+        "floor" => x.floor(),
+        "ceil" | "ceiling" => x.ceil(),
+        "round" => x.round(),
+        "asin" | "arcsin" => x.asin(),
+        "acos" | "arccos" => x.acos(),
+        "atan" | "arctan" => x.atan(),
         "exp" => x.exp(),
         "sqrt" => x.sqrt(),
         "ln" | "log" => x.ln(),
@@ -115,6 +121,36 @@ pub fn test(e: &Expr, a: &Answer) -> Check {
     if primitive(e) || (matches!(e.0.as_str(), "diff" | "derivative") && e.1.len() == 2) {
         return slopes(e, a);
     }
+    if e.0 == "solve" {
+        return verify_roots(e, a);
+    }
+    integral(e, a)
+}
+fn verify_roots(e: &Expr, a: &Answer) -> Check {
+    if let Some(roots) = &a.roots
+        && let Some(eq) = e.1.first()
+        && eq.0 == "=="
+        && eq.1.len() == 2
+    {
+        let mut checked = 0;
+        for &x in roots {
+            if let (Some(l), Some(r)) = (
+                value(&eq.1[0], e.variable(), x),
+                value(&eq.1[1], e.variable(), x),
+            ) {
+                if !close(l, r) {
+                    return Check::Mismatch;
+                }
+                checked += 1;
+            }
+        }
+        if checked > 0 && checked == roots.len() {
+            return Check::Passed;
+        }
+    }
+    Check::None
+}
+fn integral(e: &Expr, a: &Answer) -> Check {
     if !matches!(e.0.as_str(), "integrate" | "integral" | "nintegrate") {
         return Check::None;
     }
@@ -172,7 +208,7 @@ fn slopes(e: &Expr, a: &Answer) -> Check {
         Check::None
     }
 }
-fn simpson(f: impl Fn(f64) -> Option<f64>, lo: f64, hi: f64, n: usize) -> Option<f64> {
+pub(super) fn simpson(f: impl Fn(f64) -> Option<f64>, lo: f64, hi: f64, n: usize) -> Option<f64> {
     let step = (hi - lo) / n as f64;
     let mut sum = f(lo)? + f(hi)?;
     for i in 1..n {
