@@ -13,6 +13,7 @@ pub struct Glyph {
     pub block: String,
     pixels: [u8; 256],
     pub shape: Shape,
+    solid: Shape,
 }
 
 pub const CATEGORIES: [&str; 6] = [
@@ -47,6 +48,7 @@ impl Glyph {
             name: fields.next().unwrap().into(),
             pixels,
             shape: [0; 4],
+            solid: [0; 4],
         };
         let mut coverage = [0u16; 256];
         for (i, a) in glyph.alpha().enumerate() {
@@ -54,6 +56,11 @@ impl Glyph {
         }
         let threshold = 240.min(*coverage.iter().max().unwrap()).max(1);
         for (i, a) in coverage.iter().enumerate() {
+            // Preserve solid strokes as a second layer. Dense fine lines can
+            // otherwise look identical to a filled shape at this scale.
+            if *a >= 8 * 85 {
+                glyph.solid[i / 64] |= 1 << (i % 64);
+            }
             if *a >= threshold {
                 glyph.shape[i / 64] |= 1 << (i % 64);
             }
@@ -111,12 +118,25 @@ fn score(a: Shape, b: Shape) -> u32 {
     shared * 65536 / ink.max(1)
 }
 
+pub(super) fn similarity(a: &Glyph, b: &Glyph) -> u32 {
+    let outline = score(a.shape, b.shape);
+    if a.solid == [0; 4] || b.solid == [0; 4] {
+        return outline;
+    }
+    (outline + score(a.solid, b.solid)) / 2
+}
+
+enum Reference<'a> {
+    Glyph(&'a Glyph),
+    Sketch(Shape),
+}
+
 pub fn search(glyphs: &[Glyph], query: &Query, filter: &'static str) -> Vec<usize> {
     let candidates = glyphs
         .iter()
         .enumerate()
         .filter(|(_, g)| filter == "All" || g.category == filter);
-    let shape = match query {
+    let reference = match query {
         Query::Text(text) => {
             let text = text.trim();
             let upper = text.to_ascii_uppercase();
@@ -146,16 +166,25 @@ pub fn search(glyphs: &[Glyph], query: &Query, filter: &'static str) -> Vec<usiz
                 .map(|(i, _)| i)
                 .collect();
         }
-        Query::Similar(ch) => glyphs[glyphs.binary_search_by_key(ch, |g| g.ch).unwrap()].shape,
-        Query::Sketch(shape) => *shape,
+        Query::Similar(ch) => {
+            Reference::Glyph(&glyphs[glyphs.binary_search_by_key(ch, |g| g.ch).unwrap()])
+        }
+        Query::Sketch(shape) => Reference::Sketch(*shape),
     };
     let mut scored: Vec<_> = candidates
         .filter(|(_, g)| !matches!(query, Query::Similar(c) if *c == g.ch))
-        .map(|(i, g)| (std::cmp::Reverse(score(shape, g.shape)), i))
+        .map(|(i, g)| {
+            let affinity = match reference {
+                Reference::Glyph(anchor) => similarity(anchor, g),
+                Reference::Sketch(sketch) => score(sketch, g.shape),
+            };
+            (std::cmp::Reverse(affinity), i)
+        })
         .collect();
-    if scored.len() > 256 {
-        scored.select_nth_unstable(256);
-        scored.truncate(256);
+    let limit = super::map::CELLS - usize::from(matches!(query, Query::Similar(_)));
+    if scored.len() > limit {
+        scored.select_nth_unstable(limit);
+        scored.truncate(limit);
     }
     scored.sort_unstable();
     scored.into_iter().map(|(_, i)| i).collect()
@@ -176,7 +205,7 @@ fn full_atlas_supports_names_codes_blocks_and_visual_neighbors() {
     }
     assert_eq!(glyphs[find("a")[0]].ch, 'a');
     let related = search(&glyphs, &Query::Similar(START), "All");
-    assert_eq!(related.len(), 256);
+    assert_eq!(related.len(), super::map::CELLS - 1);
     assert!(!related.contains(&base[0]));
     assert!(related[..10].iter().any(|&i| glyphs[i].ch == 'ᣦ'));
     let drawn = search(&glyphs, &Query::Sketch(glyph.shape), "Letters");

@@ -1,5 +1,6 @@
 //! Lazy, offline Unicode explorer for the Tools tab.
 mod index;
+mod map;
 mod preview;
 mod sketch;
 
@@ -35,6 +36,7 @@ pub(super) struct Tools {
     textures: HashMap<char, egui::TextureHandle>,
     copied: Option<Instant>,
     reset_scroll: bool,
+    zoom: bool,
 }
 
 impl Default for Tools {
@@ -55,6 +57,7 @@ impl Default for Tools {
             textures: HashMap::new(),
             copied: None,
             reset_scroll: false,
+            zoom: false,
         }
     }
 }
@@ -65,11 +68,21 @@ impl Tools {
         self.query = query.clone();
         let catalog = self.data.as_ref().map(|d| d.catalog.clone());
         let category = self.category;
-        self.pending = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
-            let catalog = catalog.unwrap_or_else(|| Arc::new(index::load()));
-            let indices = index::search(&catalog, &query, category);
-            Matches { catalog, indices }
-        }));
+        self.pending = Some(Task::start_unbounded(
+            BackgroundJobs::global(),
+            move |cancel| {
+                let catalog = catalog.unwrap_or_else(|| Arc::new(index::load()));
+                let mut indices = index::search(&catalog, &query, category);
+                if let Query::Similar(ch) = query {
+                    // The anchor remains visible even when filtering neighbors to another category.
+                    indices.insert(0, catalog.binary_search_by_key(&ch, |g| g.ch).unwrap());
+                }
+                if matches!(query, Query::Similar(_) | Query::Sketch(_)) {
+                    map::arrange(&catalog, &mut indices, cancel);
+                }
+                Matches { catalog, indices }
+            },
+        ));
     }
 
     fn navigate(&mut self, ch: char) {
@@ -281,6 +294,36 @@ impl Tools {
 
     fn results(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let data = self.data.as_ref().unwrap();
+        let mapped = matches!(self.query, Query::Similar(_) | Query::Sketch(_))
+            && data.indices.len() == map::CELLS;
+        let count = data.indices.len();
+        self.result_header(ui, mapped, count);
+        if self.pending.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(25));
+            return;
+        }
+        if count == 0 {
+            ui.label("No matches. Try a different name or category.");
+            return;
+        }
+        if self.textures.len() > 512 {
+            self.textures.clear();
+        }
+        let action = if mapped {
+            self.shape_map(ui, palette)
+        } else {
+            self.list(ui, palette)
+        };
+        if let Some((ch, copy)) = action {
+            if copy {
+                self.copy(ui, ch.to_string());
+            } else {
+                self.select(ch);
+            }
+        }
+    }
+
+    fn result_header(&mut self, ui: &mut Ui, mapped: bool, count: usize) {
         ui.horizontal_wrapped(|ui| {
             let title = match &self.query {
                 Query::Similar(_) => "Similar shapes",
@@ -292,8 +335,24 @@ impl Tools {
             ui.strong(title);
             if self.pending.is_some() {
                 ui.spinner();
+            } else if mapped {
+                if ui
+                    .button(if self.zoom { "Overview" } else { "Zoom in" })
+                    .clicked()
+                {
+                    self.zoom = !self.zoom;
+                    self.reset_scroll = true;
+                }
+                if self.zoom && ui.button("Recenter").clicked() {
+                    self.reset_scroll = true;
+                }
+                ui.weak(if self.zoom {
+                    "Drag to pan"
+                } else {
+                    "Closest matches surround the center"
+                });
             } else {
-                ui.weak(data.indices.len().to_string());
+                ui.weak(count.to_string());
             }
             if self
                 .copied
@@ -302,14 +361,10 @@ impl Tools {
                 ui.label("Copied");
             }
         });
-        if self.pending.is_some() {
-            ui.ctx().request_repaint_after(Duration::from_millis(25));
-            return;
-        }
-        if data.indices.is_empty() {
-            ui.label("No matches. Try a different name or category.");
-            return;
-        }
+    }
+
+    fn list(&mut self, ui: &mut Ui, palette: &AppPalette) -> Option<(char, bool)> {
+        let data = self.data.as_ref().unwrap();
         let mut scroll = egui::ScrollArea::vertical().id_salt("glyph_grid");
         if std::mem::take(&mut self.reset_scroll) {
             scroll = scroll.vertical_scroll_offset(0.);
@@ -317,16 +372,14 @@ impl Tools {
         let gap = ui.spacing().item_spacing.x;
         let cols = ((ui.available_width() - 16.) / (62. + gap)).floor().max(1.) as usize;
         let mut action = None;
-        if self.textures.len() > 512 {
-            self.textures.clear();
-        }
         scroll.show_rows(ui, 68., data.indices.len().div_ceil(cols), |ui, rows| {
             let width = (ui.available_width() - 16. + gap) / cols as f32 - gap;
             for row in rows {
                 ui.horizontal(|ui| {
                     for &i in data.indices.iter().skip(row * cols).take(cols) {
                         let g = &data.catalog[i];
-                        let response = glyph_tile(ui, &mut self.textures, g, width, palette);
+                        let (_, rect) = ui.allocate_space(vec2(width, 68.));
+                        let response = glyph_tile(ui, &mut self.textures, g, rect, palette);
                         if response.clicked() || response.secondary_clicked() {
                             action = Some((g.ch, response.secondary_clicked()));
                         }
@@ -334,13 +387,52 @@ impl Tools {
                 });
             }
         });
-        if let Some((ch, copy)) = action {
-            if copy {
-                self.copy(ui, ch.to_string());
-            } else {
-                self.select(ch);
-            }
+        action
+    }
+
+    fn shape_map(&mut self, ui: &mut Ui, palette: &AppPalette) -> Option<(char, bool)> {
+        let data = self.data.as_ref().unwrap();
+        let viewport = ui.available_size();
+        let dims = vec2(map::COLS as f32, map::ROWS as f32);
+        let fit = (viewport / dims).min_elem().floor();
+        let pitch = if self.zoom {
+            (fit * 1.65).max(74.)
+        } else {
+            fit.max(19.)
+        };
+        let extent = dims * pitch;
+        let margin = ((viewport - extent) * 0.5).max(Vec2::ZERO);
+        let mut scroll = egui::ScrollArea::both()
+            .id_salt("shape_map")
+            .auto_shrink([false, false])
+            .scroll_source(egui::scroll_area::ScrollSource::ALL);
+        if std::mem::take(&mut self.reset_scroll) {
+            scroll = scroll.scroll_offset(((extent - viewport) * 0.5).max(Vec2::ZERO));
         }
+        let mut action = None;
+        scroll.show(ui, |ui| {
+            let gap = (pitch * 0.08).round().clamp(2., 6.);
+            let (_, area) = ui.allocate_space(extent.max(viewport));
+            for (cell, &index) in data.indices.iter().enumerate() {
+                let g = &data.catalog[index];
+                let offset = vec2((cell % map::COLS) as f32, (cell / map::COLS) as f32) * pitch;
+                let rect = Rect::from_min_size(area.min + margin + offset, Vec2::splat(pitch))
+                    .shrink(gap / 2.);
+                let tile = glyph_tile(ui, &mut self.textures, g, rect, palette);
+                if cell == map::CENTER {
+                    ui.painter().rect_stroke(
+                        rect,
+                        5.,
+                        (2., hex_to_c32(&palette.harmonies.base)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                if tile.clicked() || tile.secondary_clicked() {
+                    action = Some((g.ch, tile.secondary_clicked()));
+                }
+            }
+        });
+        action
     }
 }
 
@@ -371,31 +463,43 @@ fn glyph_tile(
     ui: &mut Ui,
     cache: &mut HashMap<char, egui::TextureHandle>,
     g: &Glyph,
-    width: f32,
+    rect: Rect,
     palette: &AppPalette,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 68.), Sense::click());
+    let size = rect.size();
+    let response = ui.interact(rect, ui.scope_id().with(g.ch), Sense::click());
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_ui(|ui| {
+            ui.strong(&g.name);
+            ui.label(format!("U+{:04X} · {}", g.ch as u32, g.block));
+        });
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
     let fill = if response.hovered() {
         ui.visuals().widgets.hovered.bg_fill
     } else {
         hex_to_c32(&palette.colors.surface_panel)
     };
     ui.painter().rect_filled(rect, 5., fill);
-    let tile = Rect::from_center_size(rect.center() - vec2(0., 8.), Vec2::splat(36.));
+    let labels = size.y >= 60.;
+    let tile = if labels {
+        Rect::from_center_size(rect.center() - vec2(0., 8.), Vec2::splat(36.))
+    } else {
+        rect.shrink(size.x * 0.15)
+    };
     paint(ui, cache, g, tile, hex_to_c32(&palette.colors.text_primary));
-    ui.painter().text(
-        rect.center_bottom() - vec2(0., 4.),
-        egui::Align2::CENTER_BOTTOM,
-        format!("{:04X}", g.ch as u32),
-        egui::FontId::monospace(11.),
-        hex_to_c32(&palette.colors.text_secondary),
-    );
+    if labels {
+        ui.painter().text(
+            rect.center_bottom() - vec2(0., 4.),
+            egui::Align2::CENTER_BOTTOM,
+            format!("{:04X}", g.ch as u32),
+            egui::FontId::monospace(11.),
+            hex_to_c32(&palette.colors.text_secondary),
+        );
+    }
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &g.name));
     response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_ui(|ui| {
-            ui.strong(&g.name);
-            ui.label(&g.block);
-        })
 }
