@@ -11,14 +11,23 @@ use difference_equation_calc::{
     sim::SimulationResult,
     sweep::SweepMode,
     ui::{
-        codegen_modal::{CodegenModalState, render_codegen_modal},
-        filter_designer::{FilterDesignerState, render_filter_designer_window},
+        export::{ExportState, render_export},
+        filter_designer::{FilterDesignerState, apply_filter_to_document, render_filter_designer},
         phase_view::PhaseViewState,
         waveforms::WaveformViewport,
     },
 };
 use egui::{DragValue, ScrollArea, Ui};
 use std::sync::Arc;
+
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Page {
+    #[default]
+    Equations,
+    Filter,
+    Export,
+    Project,
+}
 
 #[derive(Default, PartialEq, Clone, Copy)]
 enum View {
@@ -33,10 +42,12 @@ pub(super) struct Difference {
     doc: Document,
     history: Cache<Model, History>,
     views: Views,
-    export: CodegenModalState,
+    page: Page,
+    export: ExportState,
     filter: FilterDesignerState,
     parameter: String,
-    json: Option<String>,
+    json: String,
+    json_edited: bool,
     import_error: Option<String>,
 }
 #[derive(Default)]
@@ -77,6 +88,31 @@ impl Difference {
     pub(super) fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
         self.toolbar(ui);
         ui.separator();
+        match self.page {
+            Page::Equations => self.equations(ui, palette),
+            Page::Filter => {
+                if render_filter_designer(ui, &mut self.filter) {
+                    self.apply_filter();
+                }
+            }
+            Page::Export => {
+                if let Some(h) = self.history.get(
+                    ui,
+                    false,
+                    Model::new(&self.doc.state, false),
+                    Model::simulate,
+                ) {
+                    render_export(ui, &mut self.export, &self.doc.state, &h.eqs, &h.sim);
+                }
+            }
+            Page::Project => self.project(ui),
+        }
+        if !ui.input(|i| i.pointer.any_down()) {
+            self.doc.checkpoint();
+        }
+    }
+
+    fn equations(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let width = (ui.available_width() * 0.35).clamp(295., 440.);
         egui::Panel::left("difference_editor")
             .exact_size(width)
@@ -105,7 +141,6 @@ impl Difference {
                     Model::simulate,
                 ) {
                     self.views.show(ui, &mut self.doc, h);
-                    render_codegen_modal(ui.ctx(), &mut self.export, &self.doc.state, &h.sim);
                 } else if self.views.view == View::Waves
                     && let Some((previous, h)) = self.history.updating()
                 {
@@ -123,15 +158,11 @@ impl Difference {
                     ui.add_enabled_ui(false, |ui| self.views.waves(ui, &mut snapshot, h));
                 }
             });
-        let filter = render_filter_designer_window(ui.ctx(), &mut self.filter, &mut self.doc);
-        if filter.applied {
-            self.fit();
-        }
-        self.export.is_open |= filter.export_code_requested;
-        self.project(ui);
-        if !ui.input(|i| i.pointer.any_down()) {
-            self.doc.checkpoint();
-        }
+    }
+
+    fn apply_filter(&mut self) {
+        apply_filter_to_document(&self.filter, &mut self.doc);
+        self.fit();
     }
 
     fn fit(&mut self) {
@@ -144,61 +175,92 @@ impl Difference {
 
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.menu_button("Presets", |ui| {
-                for p in ALL_PRESETS {
-                    if ui.button(p.name).on_hover_text(p.description).clicked() {
-                        self.doc.state = (p.state_builder)();
-                        self.views = Views::default();
-                        self.views.phase.var_x = p.default_phase_pair.0.into();
-                        self.views.phase.var_y = p.default_phase_pair.1.into();
-                        self.fit();
-                        ui.close();
-                    }
+            let previous = self.page;
+            ui.selectable_value(&mut self.page, Page::Equations, "Equations");
+            ui.selectable_value(&mut self.page, Page::Filter, "Filter designer");
+            ui.selectable_value(&mut self.page, Page::Export, "Export");
+            ui.selectable_value(&mut self.page, Page::Project, "Project JSON");
+            if self.page != previous {
+                self.suspend();
+                if self.page == Page::Project && !self.json_edited {
+                    self.refresh_project();
                 }
-            });
-            if ui
-                .add_enabled(self.doc.can_undo(), egui::Button::new("Undo"))
-                .clicked()
-            {
-                self.doc.undo();
-                self.fit();
             }
-            if ui
-                .add_enabled(self.doc.can_redo(), egui::Button::new("Redo"))
-                .clicked()
-            {
-                self.doc.redo();
-                self.fit();
-            }
-            ui.separator();
-            ui.label("Samples");
-            if ui
-                .add(
-                    DragValue::new(&mut self.doc.state.sample_count)
-                        .range(10..=16384)
-                        .speed(5),
-                )
-                .changed()
-            {
-                let n = self.doc.state.sample_count;
-                self.doc.state.selection = self.doc.state.selection.filter(|&(_, end)| end < n);
-                self.fit();
-            }
-            ui.separator();
-            if ui.button("Filter designer").clicked() {
-                self.filter.is_open = true;
-            }
-            if ui
-                .button("Export")
-                .on_hover_text("Copy CSV, C, Python or Rust")
-                .clicked()
-            {
-                self.export.is_open = true;
-            }
-            if ui.button("Project JSON").clicked() {
-                self.json = self.doc.to_json().ok();
-                self.import_error = None;
+            match self.page {
+                Page::Equations => {
+                    ui.separator();
+                    self.equation_controls(ui);
+                }
+                Page::Filter => {
+                    ui.separator();
+                    self.filter_controls(ui);
+                }
+                _ => {}
             }
         });
+    }
+
+    fn filter_controls(&mut self, ui: &mut Ui) {
+        if ui.button("Apply to equations").clicked() {
+            self.apply_filter();
+            self.page = Page::Equations;
+        }
+        if ui.button("Apply and export").clicked() {
+            self.apply_filter();
+            self.page = Page::Export;
+        }
+        if ui.button("Reset filter").clicked() {
+            let live_preview = self.filter.live_preview;
+            self.filter = FilterDesignerState {
+                live_preview,
+                ..Default::default()
+            };
+            if live_preview {
+                self.apply_filter();
+            }
+        }
+    }
+
+    fn equation_controls(&mut self, ui: &mut Ui) {
+        ui.menu_button("Presets", |ui| {
+            for p in ALL_PRESETS {
+                if ui.button(p.name).on_hover_text(p.description).clicked() {
+                    self.doc.state = (p.state_builder)();
+                    self.views = Views::default();
+                    self.views.phase.var_x = p.default_phase_pair.0.into();
+                    self.views.phase.var_y = p.default_phase_pair.1.into();
+                    self.fit();
+                    ui.close();
+                }
+            }
+        });
+        if ui
+            .add_enabled(self.doc.can_undo(), egui::Button::new("Undo"))
+            .clicked()
+        {
+            self.doc.undo();
+            self.fit();
+        }
+        if ui
+            .add_enabled(self.doc.can_redo(), egui::Button::new("Redo"))
+            .clicked()
+        {
+            self.doc.redo();
+            self.fit();
+        }
+        ui.separator();
+        ui.label("Samples");
+        if ui
+            .add(
+                DragValue::new(&mut self.doc.state.sample_count)
+                    .range(10..=16384)
+                    .speed(5),
+            )
+            .changed()
+        {
+            let n = self.doc.state.sample_count;
+            self.doc.state.selection = self.doc.state.selection.filter(|&(_, end)| end < n);
+            self.fit();
+        }
     }
 }

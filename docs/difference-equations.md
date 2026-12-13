@@ -16,4 +16,14 @@ Open **Calculators → Difference equations**. The starting system is a coupled 
 
 Try the Logistic Map preset. The equation `x[n+1] = r * x[n] * (1 - x[n])` uses an initial value and an adjustable parameter `r`. Open an equation’s **…** menu to drag constants or promote one to a parameter. Choose **Range** to change a parameter’s minimum, maximum or step. Use `x[n-1]` for a delay and `cond(test, yes, no)` for branching. Equations can reference other variables at the same step if those dependencies are acyclic. Display limits only affect the graph.
 
-**Filter designer** builds a system from a filter and stimulus. **Export** copies CSV or generated C, Rust or Python to the clipboard. **Project JSON** copies or loads the standalone calculator’s document format. Workbench edits live in the current popup session. Use 10–16,384 samples. Imported projects support up to 128 equations, 128 parameters and 512 sweep steps.
+## Switch views
+
+The toolbar switches between four views in the same workspace. Select **Equations** to return to the editor and plots.
+
+- **Filter designer** builds a system from a filter and stimulus. **Live link** updates the equations as you edit. Turn it off to experiment before choosing **Apply to equations** or **Apply and export**.
+- **Export** copies CSV or generated C, Rust or Python to the clipboard.
+- **Project JSON** copies or loads the standalone calculator’s document format. You can switch views without losing a draft. **Discard edits** restores the current equations as JSON.
+
+![Inline filter designer](assets/difference-filter.png)
+
+Workbench edits live in the current popup session. Use 10–16,384 samples. Imported projects support up to 128 equations, 128 parameters and 512 sweep steps.
