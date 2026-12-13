@@ -43,7 +43,7 @@ impl Monitor {
         let mut targets: Vec<_> = self
             .targets
             .iter()
-            .take(if page == Page::Blip { 2 } else { 1 })
+            .take(if page == Page::Latency { 2 } else { 1 })
             .map(|s| s.trim())
             .collect();
         if page != Page::Health && targets.iter().all(|s| s.is_empty()) {
@@ -82,7 +82,7 @@ impl Monitor {
                 .char_limit(512)
                 .hint_text(hint),
         );
-        if page == Page::Blip {
+        if page == Page::Latency {
             ui.add(
                 TextEdit::singleline(&mut self.targets[1])
                     .desired_width(210.)
@@ -101,7 +101,7 @@ impl Monitor {
         ui.horizontal_wrapped(|ui| {
             ui.heading(match page {
                 Page::Ping => "Ping",
-                Page::Blip => "Blip",
+                Page::Latency => "Latency",
                 _ => "Latency checks",
             });
             let submitted = ui
@@ -171,7 +171,7 @@ impl Monitor {
             )
             .on_hover_text("Zero selects auto scale");
             self.window_control(ui);
-            if page == Page::Blip {
+            if page == Page::Latency {
                 ui.label("Traffic");
                 links.select(ui);
             }
@@ -184,7 +184,7 @@ impl Monitor {
                 220.,
                 egui::Color32::from_gray(if dark { 150 } else { 105 }),
             ),
-            Page::Blip => (Style::Dots, 130., GREEN),
+            Page::Latency => (Style::Dots, 130., GREEN),
             _ => (Style::Line, 130., GREEN),
         };
         (
@@ -266,7 +266,7 @@ impl Monitor {
         {
             ping_detail(ui, stream, end, self.window);
         }
-        if page == Page::Blip {
+        if page == Page::Latency {
             chart.style = Style::Traffic;
             chart.height = 105.;
             chart.ceiling = 0.;
