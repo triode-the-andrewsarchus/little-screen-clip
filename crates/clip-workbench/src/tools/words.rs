@@ -210,23 +210,29 @@ fn entry_ui(ui: &mut Ui, entry: &Entry) {
         });
     }
     if !entry.origin.is_empty() {
-        ui.collapsing("Etymology", |ui| {
-            ui.label(&entry.origin);
-        });
+        egui::CollapsingHeader::new("Etymology")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.label(&entry.origin);
+            });
     }
     if !entry.quotes.is_empty() {
-        ui.collapsing(format!("Quotations ({})", entry.quotes.len()), |ui| {
-            for quote in &entry.quotes {
-                ui.label(RichText::new(quote).italics());
-            }
-        });
+        egui::CollapsingHeader::new(format!("Quotations ({})", entry.quotes.len()))
+            .default_open(true)
+            .show(ui, |ui| {
+                for quote in &entry.quotes {
+                    ui.label(RichText::new(quote).italics());
+                }
+            });
     }
     if !entry.notes.is_empty() {
-        ui.collapsing("Usage notes", |ui| {
-            for note in &entry.notes {
-                ui.label(note);
-            }
-        });
+        egui::CollapsingHeader::new("Usage notes")
+            .default_open(true)
+            .show(ui, |ui| {
+                for note in &entry.notes {
+                    ui.label(note);
+                }
+            });
     }
 }
 
