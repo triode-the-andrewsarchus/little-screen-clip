@@ -27,3 +27,15 @@ The workbench derives 16 × 16 masks for ranked shape overlap and uses the
 same coordinate system for sketches. The top 256 are shown. Sizes, baseline,
 color, contextual shaping, emoji sequences and alternative font styles are
 outside this representation. The copied character uses the destination font.
+
+## Inspector previews
+
+[U+2B05 at 150% display scaling](../../../../docs/character-explorer/arrow-detail.png)
+
+The inspector rasterizes the selected character at the physical display size.
+The generator writes the source contours separately to `previews.bin`, in the
+same sorted order as the atlas. A little-endian u32 offset table locates
+independently compressed zstd pages of 256 records. Each record starts with
+its u32 byte length. Curve commands use signed 16-bit font coordinates.
+Bitmap-only emoji retain their native alpha masks. The grid and similarity
+search continue to use the small atlas.
