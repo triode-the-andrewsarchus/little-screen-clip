@@ -64,7 +64,11 @@ impl Lab {
                     .response
                     .on_disabled_hover_text("Choose different input and output signals");
                     ui.separator();
-                    ui.strong(format!("{} → {}", self.input, self.output));
+                    if self.sweep || self.wav.is_some() {
+                        ui.strong(format!("{} → {}", self.input, self.output));
+                    } else {
+                        ui.strong(format!("Output · {}", self.output));
+                    }
                     if self.fixed {
                         ui.label(format!(
                             "{} bits · {} fractional",
@@ -145,10 +149,29 @@ impl Lab {
         if !names.contains(&self.output) {
             self.output = names.last().unwrap().clone();
         }
+        let (source, explanation) = if self.sweep {
+            (
+                "Send tone to",
+                "The sine wave replaces this equation during the sweep.",
+            )
+        } else if self.files {
+            (
+                "Send WAV to",
+                "A loaded WAV replaces this equation during playback and analysis.",
+            )
+        } else {
+            (
+                "Analyze from",
+                "Sets the start of the path for pole and zero analysis. The waveform comes from your equations.",
+            )
+        };
         egui::Grid::new("lab_route")
             .min_col_width(68.)
             .show(ui, |ui| {
-                for (label, key) in [("Input", &mut self.input), ("Output", &mut self.output)] {
+                for (label, key) in [(source, &mut self.input), ("Output", &mut self.output)] {
+                    if label == source && names.len() == 1 {
+                        continue;
+                    }
                     ui.label(label);
                     egui::ComboBox::from_id_salt(label)
                         .width(143.)
@@ -161,6 +184,9 @@ impl Lab {
                     ui.end_row();
                 }
             });
+        if names.len() > 1 {
+            ui.weak(explanation);
+        }
         if self.input == self.output {
             self.sweep = false;
         }
