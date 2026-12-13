@@ -1,4 +1,5 @@
 /target
+/target-home-fallback/
 .*.little-clip-cargo.lock
 **/*.rs.bk
 .little-clipd.pid
