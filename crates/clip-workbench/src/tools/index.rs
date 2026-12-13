@@ -2,7 +2,7 @@
 use std::io::Read;
 
 pub const SIDE: usize = 32;
-pub const START: char = '\u{18ee}';
+pub const START: char = '\u{ffe9}';
 pub type Shape = [u64; 4];
 
 pub struct Glyph {
@@ -210,17 +210,18 @@ fn full_atlas_supports_names_codes_blocks_and_visual_neighbors() {
     let base = find("U+18EE");
     assert_eq!(base.len(), 1);
     let glyph = &glyphs[base[0]];
-    assert_eq!(glyph.ch, START);
+    assert_eq!(glyph.ch, 'ᣮ');
+    assert_eq!(glyphs[find("U+FFE9")[0]].ch, START);
     for text in ["#18ee", "18EE", "ᣮ", "carrier dene gee"] {
         assert_eq!(find(text), base);
     }
     assert_eq!(glyphs[find("a")[0]].ch, 'a');
-    let related = search(&glyphs, &Query::Similar(START), "All");
+    let related = search(&glyphs, &Query::Similar(glyph.ch), "All");
     assert_eq!(related.len(), super::map::CELLS - 1);
     assert!(!related.contains(&base[0]));
     assert!(related[..10].iter().any(|&i| glyphs[i].ch == 'ᣦ'));
     let drawn = search(&glyphs, &Query::Sketch(glyph.shape), "Letters");
-    assert_eq!(glyphs[drawn[0]].ch, START);
+    assert_eq!(glyphs[drawn[0]].ch, glyph.ch);
     assert!(drawn.iter().all(|&i| glyphs[i].category == "Letters"));
     let block = search(&glyphs, &Query::Block("Basic Latin".into()), "Numbers");
     assert_eq!(

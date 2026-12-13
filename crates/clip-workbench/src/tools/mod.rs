@@ -239,7 +239,7 @@ impl Characters {
             let input = ui.add(
                 egui::TextEdit::singleline(&mut self.text)
                     .id_salt("glyph_search")
-                    .hint_text("Name, character or U+18EE")
+                    .hint_text("Name, character or U+FFE9")
                     .char_limit(100)
                     .desired_width((ui.available_width() - 278.).clamp(170., 440.)),
             );
