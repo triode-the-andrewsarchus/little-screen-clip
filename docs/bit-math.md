@@ -26,4 +26,4 @@ Integer arithmetic wraps to the active width. Division and right shift are unsig
 
 ## Other interpretations
 
-Click a numeric value to edit it or its copy icon to copy the displayed representation. Float32 and Float64 reinterpret the bits as IEEE 754. Q15 and Q31 interpret the low 16 and 32 bits as signed fractions. Shorter words are zero extended. Entering a float or fixed-point number selects its corresponding width. In Q formats, positive unity saturates at the largest representable fraction.
+Click a numeric value to edit it or its copy icon to copy the displayed representation. Float32 and Float64 reinterpret the bits as IEEE 754. The 32- and 64-bit grids always color the sign, exponent and fraction to match the readout. Q15 and Q31 interpret the low 16 and 32 bits as signed fractions. Shorter words are zero extended. Entering a float or fixed-point number selects its corresponding width. In Q formats, positive unity saturates at the largest representable fraction.
