@@ -22,6 +22,7 @@ pub struct WaveformViewport {
     pub is_goal_seeking: bool,
     pub overlay_mode: bool,
     pub show_sample_dots: bool,
+    pub wheel: WheelZoom,
 }
 
 impl Default for WaveformViewport {
@@ -35,6 +36,7 @@ impl Default for WaveformViewport {
             is_goal_seeking: false,
             overlay_mode: false,
             show_sample_dots: false,
+            wheel: WheelZoom::default(),
         }
     }
 }
@@ -485,6 +487,34 @@ pub fn render_waveform_grid(
     response_action
 }
 
+/// Signed wheel travel in points, weighted toward recent motion.
+#[derive(Debug, Clone, Default)]
+pub struct WheelZoom {
+    travel: f64,
+    last_time: f64,
+}
+
+impl WheelZoom {
+    fn scale(&mut self, delta: f64, now: f64) -> f64 {
+        // egui spreads a notch across frames. Accumulate distance, not frame
+        // count, and release the extra gain immediately on a reversal.
+        let elapsed = (now - self.last_time).max(0.);
+        self.last_time = now;
+        let previous = if self.travel.signum() == delta.signum() && elapsed < 0.3 {
+            self.travel.abs() * (-elapsed / 0.14).exp()
+        } else {
+            0.
+        };
+        let distance = delta.abs();
+        self.travel = (previous + distance).min(320.).copysign(delta);
+        // A single notch stays in the precision range. Estimate speed at
+        // the midpoint of this frame's motion, including batched notches.
+        let burst = ((previous + distance * 0.5 - 65.) / 115.).clamp(0., 1.);
+        let rate = 0.0011 + 0.0027 * burst;
+        (-delta * rate).clamp(-1., 1.).exp()
+    }
+}
+
 fn handle_viewport_input(
     ui: &Ui,
     response: &Response,
@@ -492,15 +522,15 @@ fn handle_viewport_input(
     sample_count: usize,
     canvas_rect: Rect,
 ) {
-    // egui can spread one notch across many frames. Use half the Standard
-    // calculator's zoom rate, scaling the visible span inversely.
     let scroll_delta = if response.hovered() {
         ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y))
     } else {
         0.0
     };
     if scroll_delta != 0.0 {
-        let zoom_factor = (-f64::from(scroll_delta) * 0.0008).clamp(-1.0, 1.0).exp();
+        let zoom_factor = viewport
+            .wheel
+            .scale(f64::from(scroll_delta), ui.input(|i| i.time));
         let pointer_x = response.hover_pos().map_or(canvas_rect.center().x, |p| p.x);
         let norm = (pointer_x - canvas_rect.left()) / canvas_rect.width();
         let current_span = viewport.x_max - viewport.x_min;
@@ -1103,5 +1133,32 @@ fn draw_cursor_readout(
                 color,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WheelZoom;
+
+    #[test]
+    fn rapid_wheel_motion_accelerates_and_resets_after_pause_or_reversal() {
+        let mut zoom = WheelZoom::default();
+        let single = zoom.scale(80., 0.);
+        let next = zoom.scale(80., 0.05);
+        let rapid = zoom.scale(80., 0.10);
+        assert!(single > 0.9 && single < 0.94);
+        assert!(rapid < next && next < single);
+        assert!((zoom.scale(-80., 0.15) * single - 1.).abs() < 1e-12);
+        assert_eq!(zoom.scale(80., 0.2), single);
+        zoom.scale(80., 0.25);
+        assert_eq!(zoom.scale(80., 0.7), single);
+    }
+
+    #[test]
+    fn smoothed_notch_stays_precise_and_fast_zoom_is_bounded() {
+        let mut zoom = WheelZoom::default();
+        let split: f64 = (0..8).map(|i| zoom.scale(10., i as f64 / 120.)).product();
+        assert!((split - WheelZoom::default().scale(80., 0.)).abs() < 1e-12);
+        assert!(zoom.scale(10000., 0.1) >= (-1.0f64).exp());
     }
 }
