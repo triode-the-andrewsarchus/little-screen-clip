@@ -398,8 +398,12 @@ impl Calculator {
                 }
             }
         });
-        for (engine, state) in ENGINES.into_iter().zip(&row.states) {
-            engine_details(ui, engine.name(), state);
+        if let Some(shared) = shared_result(&row.states) {
+            engine_details(ui, &ENGINES.map(workers::Engine::name).join(" · "), shared);
+        } else {
+            for (engine, state) in ENGINES.into_iter().zip(&row.states) {
+                engine_details(ui, engine.name(), state);
+            }
         }
         if let Some(s) = next {
             self.fill(s)
@@ -425,9 +429,27 @@ impl Calculator {
         }
     }
 }
+// Numerical agreement alone does not imply identical clipboard text.
+fn shared_result(states: &[State]) -> Option<&State> {
+    let [first, second, third] = states else {
+        return None;
+    };
+    let a = first.answer()?;
+    for other in [second.answer()?, third.answer()?] {
+        if a.plain != other.plain
+            || a.approximation != other.approximation
+            || a.warning != other.warning
+            || a.check != other.check
+        {
+            return None;
+        }
+    }
+    Some(first)
+}
+
 fn engine_details(ui: &mut Ui, name: &str, state: &State) {
     ui.separator();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.strong(name);
         if let Some(a) = state.answer()
             && ui.button("Copy").clicked()
@@ -506,6 +528,27 @@ mod tests {
     }
     fn number(n: f64) -> Answer {
         serde_json::from_value(serde_json::json!({"value":n,"plain":n.to_string()})).unwrap()
+    }
+    #[test]
+    fn copy_controls_merge_only_identical_completed_results() {
+        let five = || State::Done(number(5.));
+        let mut states = [five(), five(), five()];
+        assert!(shared_result(&states).is_some());
+        assert!(shared_result(&states[..2]).is_none());
+        for (plain, decimal, warning) in [
+            ("5.0", None, ""),
+            ("5", Some("5.000"), ""),
+            ("5", None, "Inconclusive"),
+        ] {
+            let mut answer = number(5.);
+            answer.plain = plain.into();
+            answer.approximation = decimal.map(str::to_owned);
+            answer.warning = warning.into();
+            states[2] = State::Done(answer);
+            assert!(shared_result(&states).is_none());
+        }
+        states[2] = State::Error("Unavailable".into());
+        assert!(shared_result(&states).is_none());
     }
     #[test]
     fn examples_lower_to_structured_math() {
