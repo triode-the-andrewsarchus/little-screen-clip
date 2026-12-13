@@ -1,4 +1,5 @@
 //! Interactive fixed-width calculator. Edits do not mutate the word until committed.
+mod custom;
 mod inspect;
 mod word;
 use super::AppPalette;
@@ -28,6 +29,26 @@ impl Input {
             Self::Fixed(16) => "Q15",
             Self::Fixed(_) => "Q31",
         }
+    }
+    fn auto(text: &str, current: Word, little: bool) -> Result<Word, String> {
+        let text = text.trim();
+        if let Some((prefix, value)) = text.split_once(':') {
+            let kind = match prefix.to_ascii_lowercase().as_str() {
+                "f32" => Self::Float(32),
+                "f64" => Self::Float(64),
+                "q15" => Self::Fixed(16),
+                "q31" => Self::Fixed(32),
+                _ => return Err("Use f32:, f64:, Q15: or Q31: before a value.".into()),
+            };
+            return kind.parse(value, current);
+        }
+        if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+            return current.hex_input(hex, little);
+        }
+        if text.contains(['.', 'e', 'E']) && text.parse::<f64>().is_ok() {
+            return Self::Float(current.width.max(32)).parse(text, current);
+        }
+        current.eval(text)
     }
     fn parse(self, text: &str, current: Word) -> Result<Word, String> {
         let text = text.trim();
@@ -62,13 +83,14 @@ impl Input {
 pub(super) struct BitCalculator {
     word: Word,
     check_little: bool,
-    history: Vec<(Input, String)>,
-    browsing: Option<(usize, Input, String)>,
+    custom: Option<custom::Custom>,
+    history: Vec<(bool, String)>,
+    browsing: Option<(usize, bool, String)>,
     undo: Vec<Word>,
     redo: Vec<Word>,
     count: u32,
     text: String,
-    input: Input,
+    little: bool,
     focus: bool,
     error: Option<String>,
 }
@@ -95,7 +117,6 @@ impl BitCalculator {
                     .clicked()
                 {
                     self.change(Word::new(self.word.raw, width));
-                    self.input = Input::Integer;
                     self.browsing = None;
                 }
             }
@@ -256,8 +277,20 @@ impl BitCalculator {
     fn editable(&mut self, ui: &mut Ui, kind: Input, label: &str, text: String) {
         if readout(ui, label, &text, true) {
             self.browsing = None;
-            self.input = kind;
-            self.text = text;
+            self.text = match kind {
+                Input::Bytes { little } => {
+                    self.little = little;
+                    format!("0x{text}")
+                }
+                Input::Integer => {
+                    if text.starts_with("0x") {
+                        self.little = false;
+                    }
+                    text
+                }
+                Input::Float(width) => format!("f{width}:{text}"),
+                Input::Fixed(_) => format!("{}:{text}", kind.name()),
+            };
             self.focus = true;
             self.error = None;
         }
@@ -285,7 +318,7 @@ impl BitCalculator {
     }
     fn formats(&mut self, ui: &mut Ui) {
         let w = self.word;
-        ui.spacing_mut().interact_size.y = ((ui.available_height() - 44.) / 9.).clamp(23., 35.);
+        ui.spacing_mut().interact_size.y = ((ui.available_height() - 78.) / 9.).clamp(20., 35.);
         ui.spacing_mut().item_spacing.y = 2.;
         ui.spacing_mut().button_padding.y = 1.;
         let columns = if w.width > 8 && ui.available_width() >= 1110. {
@@ -358,17 +391,17 @@ impl BitCalculator {
         let (index, mode, draft) = self
             .browsing
             .take()
-            .unwrap_or_else(|| (len, self.input, self.text.clone()));
+            .unwrap_or_else(|| (len, self.little, self.text.clone()));
         let next = if older {
             index.saturating_sub(1)
         } else {
             index + 1
         };
         if let Some(entry) = self.history.get(next) {
-            (self.input, self.text) = entry.clone();
+            (self.little, self.text) = entry.clone();
             self.browsing = Some((next, mode, draft));
         } else {
-            (self.input, self.text) = (mode, draft);
+            (self.little, self.text) = (mode, draft);
         }
         self.error = None;
     }
@@ -393,35 +426,14 @@ impl BitCalculator {
         ui.horizontal(|ui| {
             let id = ui.make_persistent_id("bit_expression");
             self.history_keys(ui, id);
-            egui::ComboBox::from_id_salt("bit_input")
-                .selected_text(self.input.name())
-                .width(112.)
-                .show_ui(ui, |ui| {
-                    for kind in [
-                        Input::Integer,
-                        Input::Bytes { little: false },
-                        Input::Bytes { little: true },
-                        Input::Float(32),
-                        Input::Float(64),
-                        Input::Fixed(16),
-                        Input::Fixed(32),
-                    ] {
-                        if ui
-                            .selectable_value(&mut self.input, kind, kind.name())
-                            .changed()
-                        {
-                            self.browsing = None;
-                            self.error = None;
-                        }
-                    }
-                });
-            let hint = match self.input {
-                Input::Integer => "Expression   ·   (x & 0xFF) << 8   ·   x is the current word",
-                Input::Bytes { little: true } => "Little-endian hex bytes   ·   78 56 34 12",
-                Input::Bytes { little: false } => "Big-endian hex bytes   ·   12 34 56 78",
-                Input::Float(_) => "Floating-point value, e.g. -3.5",
-                Input::Fixed(_) => "Fraction from −1 to 1",
-            };
+            ui.label("Hex");
+            for (little,label) in [(false,"BE"),(true,"LE")] {
+                if ui.selectable_value(&mut self.little, little,label).on_hover_text("Byte order for standalone 0x input. Expression masks keep their numeric value.").changed() {
+                    self.browsing = None;
+                    self.error = None;
+                }
+            }
+            let hint = "-1   ·   1.25   ·   0x1234   ·   (x & 0xFF) << 8";
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.text)
                     .id(id)
@@ -445,7 +457,7 @@ impl BitCalculator {
                 .clicked()
                 || enter
             {
-                match self.input.parse(&self.text, self.word) {
+                match Input::auto(&self.text, self.word, self.little) {
                     Ok(next) => {
                         self.change(next);
                         self.browsing = None;
@@ -453,7 +465,7 @@ impl BitCalculator {
                             self.history.remove(0);
                         }
                         self.history
-                            .push((self.input, std::mem::take(&mut self.text)));
+                            .push((self.little, std::mem::take(&mut self.text)));
                     }
                     Err(e) => self.error = Some(e),
                 }
@@ -466,8 +478,10 @@ impl BitCalculator {
                 ui.monospace("0xFF   0b1010   0o77   -1   x");
                 ui.monospace("~   &   |   ^   <<   >>   +   -   *   /   ( )");
                 ui.label("Division and >> are unsigned. SAR preserves the sign.");
-                ui.label("Float and Q inputs select their own word size.");
-                ui.label("Bytes BE / LE accepts 1, 2, 4 or 8 hex bytes.");
+                ui.label("Decimals use Float64 at 64 bits and Float32 otherwise.");
+                ui.monospace("f32:1   f64:1   Q15:0.5   Q31:-0.5");
+                ui.label("Hex BE / LE applies to standalone 0x input only.");
+                ui.monospace("0x1234   0x12 34   0x12 0x34");
             });
         });
     }
@@ -489,6 +503,12 @@ impl BitCalculator {
                 self.operations(ui);
                 ui.separator();
                 self.formats(ui);
+                ui.separator();
+                self.custom.get_or_insert_with(custom::Custom::load).show(
+                    ui,
+                    self.word,
+                    self.check_little,
+                );
             });
     }
 }
@@ -582,10 +602,7 @@ mod tests {
     #[test]
     fn recall_restores_input_mode_and_draft_without_changing_word() {
         let mut calc = BitCalculator {
-            history: vec![
-                (Input::Float(32), "1.5".into()),
-                (Input::Integer, "x + 1".into()),
-            ],
+            history: vec![(true, "0x1234".into()), (false, "x + 1".into())],
             text: "unfinished".into(),
             ..Default::default()
         };
@@ -593,13 +610,31 @@ mod tests {
         assert_eq!(calc.text, "x + 1");
         calc.recall(true);
         calc.recall(true);
-        assert!(calc.input == Input::Float(32));
-        assert_eq!(calc.text, "1.5");
+        assert!(calc.little);
+        assert_eq!(calc.text, "0x1234");
         calc.recall(false);
         calc.recall(false);
         assert_eq!(calc.text, "unfinished");
-        assert!(calc.input == Input::Integer);
+        assert!(!calc.little);
         assert_eq!(calc.word, Word::default());
+    }
+
+    #[test]
+    fn automatic_literals_follow_width_and_preserve_expression_masks() {
+        let parse = |s, width, le| Input::auto(s, Word::new(0, width), le).unwrap();
+        assert_eq!(
+            parse("1.123", 32, false),
+            Word::new(1.123f32.to_bits().into(), 32)
+        );
+        assert_eq!(parse("1e-3", 64, false), Word::new(1e-3f64.to_bits(), 64));
+        assert_eq!(parse("-1", 16, true).raw, 65535);
+        assert_eq!(parse("0x1234", 32, true).raw, 0x3412);
+        assert_eq!(parse("0x12 0x34", 32, true), Word::new(0x3412, 16));
+        assert_eq!(parse("0xFF00 | x", 32, true).raw, 0xff00);
+        assert_eq!(parse("0xDEAD", 32, false).raw, 0xdead);
+        assert_eq!(parse("Q15:0.5", 32, false).raw, 16384);
+        assert_eq!(parse("f64:1", 32, false).raw, 1f64.to_bits());
+        assert!(Input::auto("12 34", Word::default(), false).is_err());
     }
 
     #[test]

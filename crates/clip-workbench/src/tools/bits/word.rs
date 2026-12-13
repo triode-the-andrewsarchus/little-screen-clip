@@ -56,6 +56,27 @@ impl Word {
             .collect::<Vec<_>>()
             .join(" ")
     }
+    pub fn hex_input(self, hex: &str, little: bool) -> Result<Self, String> {
+        if hex.contains(['+', '-', '*', '/', '&', '|', '^', '<', '>', ')']) {
+            return self.eval(&format!("0x{hex}"));
+        }
+        if hex.contains(char::is_whitespace) || hex.contains(',') {
+            return Self::parse_bytes(&format!("0x{hex}"), little);
+        }
+        let digits = hex.replace('_', "");
+        let raw =
+            u64::from_str_radix(&digits, 16).map_err(|_| "Enter up to 16 hex digits after 0x.")?;
+        if digits.len() > 16 {
+            return Err("Enter up to 16 hex digits after 0x.".into());
+        }
+        let bytes = digits.len().div_ceil(2);
+        let value = if little {
+            raw.swap_bytes() >> (8 * (8 - bytes))
+        } else {
+            raw
+        };
+        Ok(Self::new(value, self.width))
+    }
     pub fn parse_bytes(text: &str, little: bool) -> Result<Self, String> {
         let error = "Enter 1, 2, 4 or 8 hex bytes, such as 00 12 34 FF.";
         let mut digits = String::new();
