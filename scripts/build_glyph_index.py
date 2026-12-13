@@ -18,6 +18,8 @@ def sources():
     yield NOTO / "NotoSans-Regular.ttf"
     yield from sorted(NOTO.glob("NotoSans*-Regular.ttf"))
     yield from sorted(NOTO.glob("Noto*-Regular.ttf"))
+    # Monochrome contours preserve face details without color-strike shading.
+    yield OUTPUT.parents[2] / "little-clip-render/assets/fonts/NotoEmoji-Regular.ttf"
     yield NOTO / "NotoColorEmoji.ttf"
     yield NOTO.parent / "noto-cjk/NotoSansCJK-Regular.ttc"
 
@@ -103,7 +105,7 @@ def collect():
             codes = sorted(cmap.keys() - tiles.keys())
             if not codes:
                 continue
-            bitmap = "Emoji" in path.name
+            bitmap = path.name == "NotoColorEmoji.ttf"
             glyphs = None if bitmap else face.getGlyphSet()
             font = ImageFont.truetype(path, 109 if bitmap else 64,
                                       layout_engine=ImageFont.Layout.BASIC)
