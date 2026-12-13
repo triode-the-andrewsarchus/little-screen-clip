@@ -34,22 +34,23 @@ impl Difference {
         let mut remove = None;
         for (i, row) in s.equations.iter_mut().enumerate() {
             ui.push_id(row.id, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_top(|ui| {
                     let (rect, _) = ui.allocate_exact_size(
                         egui::vec2(4., ui.spacing().interact_size.y),
                         egui::Sense::hover(),
                     );
-                    ui.painter().rect_filled(
-                        rect,
-                        2.,
-                        TRACE_COLORS[row.color_idx % TRACE_COLORS.len()],
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut row.source)
+                    let field = ui.add(
+                        TextEdit::multiline(&mut row.source)
+                            .desired_rows(1)
                             .font(egui::TextStyle::Monospace)
                             .desired_width((ui.available_width() - 45.).max(80.))
                             .hint_text("x[n+1] = …")
                             .char_limit(8192),
+                    );
+                    ui.painter().rect_filled(
+                        egui::Rect::from_x_y_ranges(rect.x_range(), field.rect.y_range()),
+                        2.,
+                        TRACE_COLORS[row.color_idx % TRACE_COLORS.len()],
                     );
                     ui.menu_button("…", |ui| {
                         constants(ui, &mut row.source, &mut s.parameters);
