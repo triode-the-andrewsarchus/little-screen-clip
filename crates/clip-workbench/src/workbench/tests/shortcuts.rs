@@ -747,8 +747,15 @@ fn tools_shortcut_opens_explorer_and_escape_returns_to_palette() {
     let mut app = test_workbench_app(None, VecDeque::new());
     let ctx = egui::Context::default();
     for (key, expected) in [
-        (egui::Key::F7, WorkbenchView::Tools),
+        (
+            egui::Key::F7,
+            WorkbenchView::Tools(crate::tools::Category::Language),
+        ),
         (egui::Key::Escape, WorkbenchView::Palette),
+        (
+            egui::Key::F7,
+            WorkbenchView::Tools(crate::tools::Category::Calculator),
+        ),
     ] {
         let _ = clip_ui::test_support::run_frame(
             &ctx,
@@ -759,5 +766,6 @@ fn tools_shortcut_opens_explorer_and_escape_returns_to_palette() {
             |ctx| app.handle_global_shortcuts(ctx),
         );
         assert_eq!(app.view, expected);
+        app.tools.category = crate::tools::Category::Calculator;
     }
 }

@@ -2055,6 +2055,7 @@ version = "0.1.0"
 dependencies = [
  "clip-studios",
  "clip-ui",
+ "difference_equation_calc",
  "eframe",
  "egui",
  "egui_extras",
@@ -3215,6 +3216,16 @@ dependencies = [
  "rustc_version",
  "syn 2.0.119",
  "unicode-xid",
+]
+
+[[package]]
+name = "difference_equation_calc"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "nom 7.1.3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

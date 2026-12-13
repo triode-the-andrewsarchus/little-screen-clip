@@ -558,7 +558,7 @@ fn shared_workbench_status_is_visible_in_every_host_view() {
         WorkbenchView::Palette,
         WorkbenchView::NodeMachine,
         WorkbenchView::AutoActions,
-        WorkbenchView::Tools,
+        WorkbenchView::Tools(crate::tools::Category::Language),
     ] {
         let ctx = egui::Context::default();
         let mut toast = ui_ext::StatusToast::new();

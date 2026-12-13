@@ -1,6 +1,6 @@
 # Workbench networking tools
 
-Open **Tools (F7) → Networking**, then pick a tool from the second row. Switching tools stops active monitors and speed tests. Session histories stay in memory. New monitoring sessions start with empty histories.
+Open **Networking Tools**, then pick a tool from the second row. Switching tools stops active monitors and speed tests. Session histories stay in memory. New monitoring sessions start with empty histories.
 
 ## Live views
 

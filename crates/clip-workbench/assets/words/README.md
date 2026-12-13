@@ -1,6 +1,6 @@
 # Word lookup
 
-Open **Tools (F7) → Language → Word lookup**. On first opening, Word lookup uses the first word from plain text or Markdown in the left hand. Otherwise the page starts empty. Enter an English word or phrase and press Enter. Click a suggestion, synonym or rhyme to follow it, or right-click to copy it. Back and Forward retrace your searches. Ctrl+F focuses the input.
+Open **Language Tools → Word lookup**. On first opening, Word lookup uses the first word from plain text or Markdown in the left hand. Otherwise the page starts empty. Enter an English word or phrase and press Enter. Click a suggestion, synonym or rhyme to follow it, or right-click to copy it. Back and Forward retrace your searches. Ctrl+F focuses the input.
 
 ![Word lookup showing definitions, related words and rhymes for happy](lookup.png)
 

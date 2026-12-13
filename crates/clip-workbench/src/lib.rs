@@ -106,7 +106,7 @@ enum WorkbenchView {
     NodeMachine,
     /// Automated action trigger rules configuration.
     AutoActions,
-    Tools,
+    Tools(tools::Category),
 }
 
 fn update_palette_search_focus(
@@ -138,12 +138,12 @@ fn show_workbench_footer(
 ) -> egui::Rect {
     let hint = match view {
         WorkbenchView::Palette => {
-            "[Enter] Execute & Paste  |  [F2 / Tab] Node Machine  |  [Esc] Dismiss"
+            "[Enter] Execute & Paste  |  [F2 / Tab] Node Flows  |  [Esc] Dismiss"
         }
         WorkbenchView::NodeMachine => {
             "[Right/Mid Drag] Pan Canvas  |  [Scroll] Zoom  |  [F2] Quick Palette  |  [Esc] Dismiss"
         }
-        WorkbenchView::Tools => {
+        WorkbenchView::Tools(_) => {
             return status_msg.map_or(egui::Rect::ZERO, |message| {
                 ui.colored_label(hex_to_c32(&palette.diff_del), message)
                     .rect
@@ -1209,7 +1209,7 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
         println!("      --sheet <PATH>   Open spreadsheet viewer directly");
         println!("  -t, --text <PATH>    Open text preview directly");
         println!("      --component-gallery  Open the UI component styling page directly");
-        println!("      --nodes          Open the Node Machine directly");
+        println!("      --nodes          Open Node Flows directly");
         println!("      --auto-actions   Open the Auto-Actions view directly");
         println!("  -l, --last           Re-execute last action (with modal prompt if needed)");
         println!("  -h, --help           Print help");
