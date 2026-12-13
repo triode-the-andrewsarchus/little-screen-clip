@@ -26,6 +26,7 @@ Standard clipboard managers flatten everything into a single chronological list.
 - **Undo Slot**: Dedicated preservation slot holding previous data before transformations.
 - **Crafting Workbench (`Mod+C`)**: An interactive GUI modal featuring:
   - **Quick Action Palette**: Fuzzy search for instantaneous transforms (case changes, JSON formatting, URL cleaning, hashing, extraction).
+  - **Tools (F7)** opens the [offline character explorer](crates/clip-workbench/assets/glyphs/README.md). Search by Unicode name or code point, sketch a shape, or click a glyph to find similar characters. Right-click to copy.
   - **The Big Node Machine**: Visual node canvas to build and execute multi-step pipelines (Python, Bash, ImageMagick, FFmpeg).
   - **Diff Viewers**: Interactive text/code diffs and Biodiff-style aligned binary hex comparisons.
   - **Big Text & Code Previewer (`Right-Click Text/Code Slot`)**: Full-screen inspection modal with Syntect syntax highlighting, rich Markdown rendering, toggleable line-wrapping, line numbers gutter, regex/find toolbar, text selection/copying, and configured editor escape hatch (`code`).

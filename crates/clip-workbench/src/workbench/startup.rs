@@ -89,6 +89,7 @@ impl WorkbenchApp {
                 && (start_with_diff || start_with_binary_diff))
                 .then_some(start_with_binary_diff),
             view,
+            tools: Default::default(),
             canvas_state,
             recipes,
             search_query: String::new(),

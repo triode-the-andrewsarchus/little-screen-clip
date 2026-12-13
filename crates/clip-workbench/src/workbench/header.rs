@@ -185,6 +185,7 @@ impl WorkbenchApp {
                         .icon(Icon::Search),
                     crate::ui_tabs::Tab::new(WorkbenchView::NodeMachine, "Big Node Machine [F1]")
                         .icon(Icon::NodeTree),
+                    crate::ui_tabs::Tab::new(WorkbenchView::Tools, "Tools [F7]").icon(Icon::Grid),
                 ];
                 if let Some(view) = crate::ui_tabs::TabBar::new(
                     "workbench_views",

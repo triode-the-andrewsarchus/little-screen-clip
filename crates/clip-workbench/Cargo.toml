@@ -11,6 +11,7 @@ ui-inspection = ["eframe/inspection"]
 
 [dependencies]
 rustix.workspace = true
+zstd.workspace = true
 clip-studios = { path = "../clip-studios" }
 clip-ui = { path = "../clip-ui" }
 little-clip-core = { path = "../little-clip-core" }
