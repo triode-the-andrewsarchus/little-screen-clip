@@ -59,6 +59,7 @@ impl Tools {
         ui: &mut Ui,
         palette: &AppPalette,
         config: &little_clip_core::config::WorkbenchConfig,
+        slots: Option<&crate::SlotManager>,
     ) {
         use crate::ui_tabs::{Tab, TabBar};
         let categories = [
@@ -85,7 +86,7 @@ impl Tools {
             ui.separator();
             match self.language {
                 Language::Characters => self.characters.show(ui, palette),
-                Language::Words => self.words.show(ui, palette),
+                Language::Words => self.words.show(ui, palette, slots),
             }
         }
     }

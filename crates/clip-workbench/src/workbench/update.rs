@@ -459,7 +459,12 @@ impl eframe::App for WorkbenchApp {
                         ctx.request_repaint();
                     }
                 }
-                WorkbenchView::Tools => self.tools.show(ui, &self.ui_palette, &self.config.workbench),
+                WorkbenchView::Tools => self.tools.show(
+                    ui,
+                    &self.ui_palette,
+                    &self.config.workbench,
+                    self.state_loaded.then_some(self.state.as_ref()),
+                ),
                 WorkbenchView::AutoActions => {
                     let previous_enabled = self.config.auto_actions.trim_link_tracking;
                     let changed = ui.add_enabled_ui(self.daemon_mutation.is_none(), |ui| {
