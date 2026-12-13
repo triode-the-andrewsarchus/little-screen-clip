@@ -5,6 +5,7 @@ mod network;
 mod preview;
 mod reflow;
 mod sketch;
+mod words;
 
 use crate::{AppPalette, BackgroundJobs, hex_to_c32};
 use egui::{Color32, Rect, Sense, Ui, Vec2, vec2};
@@ -42,6 +43,8 @@ enum Category {
 #[derive(Default)]
 pub(super) struct Tools {
     category: Category,
+    language: Language,
+    words: words::Words,
     network: network::Network,
     characters: Characters,
 }
@@ -71,17 +74,28 @@ impl Tools {
         if self.category == Category::Networking {
             self.network.show(ui, palette, config);
         } else {
-            TabBar::new(
-                "language_tool",
-                (),
-                &[Tab::new((), "Character lookup")],
-                palette,
-            )
-            .show(ui);
+            let tabs = [
+                Tab::new(Language::Characters, "Character lookup"),
+                Tab::new(Language::Words, "Word lookup"),
+            ];
+            if let Some(tab) = TabBar::new("language_tool", self.language, &tabs, palette).show(ui)
+            {
+                self.language = tab;
+            }
             ui.separator();
-            self.characters.show(ui, palette);
+            match self.language {
+                Language::Characters => self.characters.show(ui, palette),
+                Language::Words => self.words.show(ui, palette),
+            }
         }
     }
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Language {
+    #[default]
+    Characters,
+    Words,
 }
 
 struct Characters {
