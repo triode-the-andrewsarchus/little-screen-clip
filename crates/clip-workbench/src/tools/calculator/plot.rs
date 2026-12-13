@@ -1,10 +1,12 @@
 use super::{Result, check::value, expression::Expr};
 use egui_plot::{Line, Plot};
+mod snap;
 
 pub struct Graph {
     domain: [f64; 2],
     range: [f64; 2],
     segments: Vec<Vec<[f64; 2]>>,
+    targets: Vec<snap::Target>,
 }
 impl Graph {
     pub fn new(e: &Expr) -> Result<Self> {
@@ -26,6 +28,7 @@ impl Graph {
             domain,
             range: domain,
             segments: vec![],
+            targets: vec![],
         };
         g.sample(e, domain);
         if g.segments.is_empty() {
@@ -58,13 +61,24 @@ impl Graph {
         if line.len() > 1 {
             self.segments.push(line)
         }
+        self.targets.clear();
+        for segment in &self.segments {
+            snap::collect(
+                segment,
+                |x| value(&e.1[0], e.variable(), x),
+                &mut self.targets,
+            );
+        }
     }
     pub fn show(&mut self, ui: &mut egui::Ui, e: &Expr, id: usize) {
         ui.small("Drag to pan  ·  Ctrl + scroll to zoom  ·  Double-click to reset");
-        Plot::new(("calculator_plot", id))
+        let plot = Plot::new(("calculator_plot", id))
             .height(230.)
             .default_x_bounds(self.domain[0], self.domain[1])
             .allow_scroll(false)
+            .show_x(false)
+            .show_y(false)
+            .show_crosshair(false)
             .show(ui, |p| {
                 let b = p.plot_bounds();
                 let range = [b.min()[0], b.max()[0]];
@@ -79,6 +93,9 @@ impl Graph {
                     );
                 }
             });
+        snap::overlay(ui, &plot, &self.targets, |x| {
+            value(&e.1[0], e.variable(), x)
+        });
     }
 }
 fn crosses_pole(f: &Expr, var: &str, [px, py]: [f64; 2], x: f64, y: f64) -> bool {

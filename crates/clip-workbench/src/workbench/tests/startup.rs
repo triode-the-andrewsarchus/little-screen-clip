@@ -548,40 +548,33 @@ fn shared_workbench_status_is_visible_in_every_host_view() {
         WorkbenchView::Palette,
         WorkbenchView::NodeMachine,
         WorkbenchView::AutoActions,
+        WorkbenchView::Tools,
     ] {
         let ctx = egui::Context::default();
-        let mut status_height = 0.0;
-        let mut hint_height = 0.0;
-        let _ = clip_ui::test_support::run_frame(
-            &ctx,
-            egui::RawInput {
+        let measure = |status: Option<&str>| {
+            let mut height = 0.;
+            let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(900.0, 700.0),
                 )),
                 ..Default::default()
-            },
-            |ctx| {
+            };
+            let _ = clip_ui::test_support::run_frame(&ctx, input, |ctx| {
                 ctx.root_ui(|ui| {
                     egui::CentralPanel::default().show(ui, |ui| {
-                        status_height = show_workbench_footer(
-                            ui,
-                            view,
-                            Some("Image preview failed: invalid PNG header"),
-                            &palette,
-                        )
-                        .height();
+                        let available = ui.available_height();
+                        height = show_workbench_footer(ui, view, status, &palette).height();
+                        if view == WorkbenchView::Tools && status.is_none() {
+                            assert_eq!(ui.available_height(), available);
+                        }
                     })
                 });
-            },
-        );
-        let _ = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
-            ctx.root_ui(|ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    hint_height = show_workbench_footer(ui, view, None, &palette).height();
-                })
             });
-        });
+            height
+        };
+        let status_height = measure(Some("Image preview failed: invalid PNG header"));
+        let hint_height = measure(None);
         assert!(
             status_height > hint_height,
             "status was not reserved in {view:?}"
