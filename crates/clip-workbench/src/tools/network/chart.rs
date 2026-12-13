@@ -57,19 +57,21 @@ impl Chart {
             (peak * 11.).ceil() / 10.
         };
         ui.horizontal_wrapped(|ui| {
+            let title = match self.style {
+                Style::Traffic => "Throughput",
+                Style::Signal => "Wi-Fi signal",
+                _ => "Round trip",
+            };
+            ui.strong(format!("{title}  ·  {unit}"));
             for (name, color, values) in &visible {
                 let latest = match values.clone().next() {
                     Some((_, Some(v))) => format!("{:.2} {unit}", self.label(*v)),
-                    Some(_) if self.style == Style::Traffic => "—".into(),
-                    Some(_) => "lost".into(),
-                    None => "—".into(),
+                    Some(_) if !matches!(self.style, Style::Traffic | Style::Signal) => {
+                        "missed".into()
+                    }
+                    _ => "—".into(),
                 };
                 ui.colored_label(*color, format!("● {name}  {latest}"));
-            }
-            if lines.is_empty() {
-                ui.weak("Start to plot round trips in milliseconds");
-            } else if !matches!(self.style, Style::Traffic | Style::Signal) {
-                ui.colored_label(RED, "× missed");
             }
         });
         let (outer, response) = ui.allocate_exact_size(
@@ -78,11 +80,26 @@ impl Chart {
         );
         let p = ui.painter_at(outer);
         p.rect_filled(outer, 5., ui.visuals().extreme_bg_color);
-        let r = egui::Rect::from_min_max(outer.min + vec2(68., 12.), outer.max - vec2(14., 23.));
+        let r = egui::Rect::from_min_max(outer.min + vec2(91., 12.), outer.max - vec2(20., 23.));
         if !r.is_positive() {
             return;
         }
-        self.axes(ui, &p, r, max);
+        self.axes(ui, &p, r, max, unit);
+        if lines.is_empty() {
+            p.rect_filled(
+                outer,
+                5.,
+                ui.visuals().extreme_bg_color.gamma_multiply(0.73),
+            );
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                "Enter an IP or hostname and press Start",
+                FontId::proportional(16.),
+                ui.visuals().weak_text_color(),
+            );
+            return;
+        }
         let color = ui.visuals().weak_text_color();
         let hover = response.hover_pos().filter(|v| r.contains(*v));
         let mut details = Vec::new();
@@ -123,11 +140,16 @@ impl Chart {
         }
     }
 
-    fn axes(&self, ui: &Ui, p: &egui::Painter, r: egui::Rect, max: f32) {
+    fn axes(&self, ui: &Ui, p: &egui::Painter, r: egui::Rect, max: f32, unit: &str) {
         let color = ui.visuals().weak_text_color();
         let grid = Stroke::new(1., color.gamma_multiply(0.22));
-        for i in 0..=4 {
-            let t = i as f32 / 4.;
+        let steps = if r.height() < 85. || r.width() < 330. {
+            2
+        } else {
+            4
+        };
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
             let y = r.bottom() - r.height() * t;
             let x = r.right() - r.width() * t;
             p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], grid);
@@ -135,7 +157,7 @@ impl Chart {
             p.text(
                 pos2(r.left() - 6., y),
                 Align2::RIGHT_CENTER,
-                format!("{:.2}", self.label(max * t)),
+                format!("{:.2} {unit}", self.label(max * t)),
                 FontId::monospace(11.),
                 color,
             );
@@ -145,7 +167,11 @@ impl Chart {
                 if i == 0 {
                     "now".into()
                 } else {
-                    format!("−{:.1}s", self.seconds * t)
+                    format!("−{:.2}", self.seconds * t)
+                        .trim_end_matches('0')
+                        .trim_end_matches('.')
+                        .to_owned()
+                        + "s"
                 },
                 FontId::monospace(11.),
                 color,
@@ -199,6 +225,22 @@ impl Plot<'_> {
             hover,
             chart,
         } = *self;
+        if chart.style == Style::Bars {
+            let (mesh, near) = bar_mesh(
+                r,
+                p.pixels_per_point(),
+                hover,
+                ink,
+                samples.map(|&(t, value)| {
+                    let x = r.right()
+                        - chart.end.duration_since(t).as_secs_f32() / chart.seconds * r.width();
+                    (x, value)
+                }),
+                max,
+            );
+            p.add(mesh);
+            return near;
+        }
         let mut previous = None;
         let mut near = (f32::MAX, None);
         for &(at, value) in samples {
@@ -218,9 +260,7 @@ impl Plot<'_> {
             };
             let pt = pos2(x, r.bottom() - (v / max).min(1.) * r.height());
             match chart.style {
-                Style::Bars => {
-                    p.line_segment([pos2(x, r.bottom()), pt], (2., ink));
-                }
+                Style::Bars => unreachable!(),
                 Style::Dots => {
                     p.circle_filled(pt, 2., ink);
                 }
@@ -236,4 +276,63 @@ impl Plot<'_> {
 
         near
     }
+}
+
+// Samples arrive newest first. Shared, pixel-snapped edges keep the stepped
+// area solid even when a slow reply changes the time between observations.
+fn bar_mesh(
+    r: egui::Rect,
+    ppp: f32,
+    hover: Option<egui::Pos2>,
+    ink: Color32,
+    samples: impl Iterator<Item = (f32, Option<f32>)>,
+    max: f32,
+) -> (egui::Mesh, (f32, Option<f32>)) {
+    let mut bars = egui::Mesh::default();
+    let mut right = r.right();
+    let mut near = (f32::MAX, None);
+    for (x, value) in samples {
+        let left = ((x * ppp).round() / ppp).clamp(r.left(), right);
+        let height = value.map_or(1., |v| (v / max).clamp(0., 1.)) * r.height();
+        let top = (r.bottom() - height).min(r.bottom() - 1.);
+        if hover.is_some_and(|cursor| cursor.x >= left && cursor.x < right) {
+            near = (0., value);
+        }
+        if left < right {
+            bars.add_colored_rect(
+                egui::Rect::from_min_max(pos2(left, top), pos2(right, r.bottom())),
+                if value.is_some() { ink } else { RED },
+            );
+        }
+        right = left;
+    }
+    (bars, near)
+}
+
+#[test]
+fn irregular_ping_intervals_tile_the_graph_at_fractional_scale() {
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(100., 60.));
+    let samples = [
+        (90.2, Some(5.)),
+        (52.7, Some(8.)),
+        (42.1, None),
+        (0., Some(3.)),
+    ];
+    let (mesh, near) = bar_mesh(
+        rect,
+        1.5,
+        Some(pos2(65., 40.)),
+        GREEN,
+        samples.into_iter(),
+        10.,
+    );
+    assert_eq!(near.1, Some(8.));
+    let mut right = 100.;
+    for quad in mesh.vertices.as_chunks::<4>().0 {
+        let bounds = egui::Rect::from_points(&quad.map(|v| v.pos));
+        assert_eq!(bounds.right(), right);
+        right = bounds.left();
+    }
+    assert_eq!(right, 0.);
+    assert_eq!(mesh.vertices[8].color, RED);
 }

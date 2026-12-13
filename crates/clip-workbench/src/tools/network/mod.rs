@@ -1,11 +1,13 @@
 //! User-level network diagnostics. All external commands and probes run off the UI thread.
 mod calc;
 mod chart;
+mod dns;
 mod inspect;
 mod lan;
 mod links;
 mod monitor;
 mod probe;
+mod resolver;
 
 use crate::{
     AppPalette,
@@ -94,7 +96,6 @@ enum Page {
     Health,
     Blip,
     Ping,
-    Traffic,
     Connections,
     Dns,
     Speed,
@@ -108,7 +109,7 @@ pub(super) struct Network {
     links: links::Links,
     monitors: [monitor::Monitor; 3],
     connections: inspect::Connections,
-    dns: inspect::Dns,
+    dns: dns::Dns,
     speed: lan::Speed,
     wake: lan::Wake,
     calculators: calc::Calculators,
@@ -118,7 +119,7 @@ impl Network {
         for monitor in &mut self.monitors {
             monitor.stop();
         }
-        self.speed.stop();
+        self.speed.leave();
         self.links.suspend();
         self.connections.suspend();
     }
@@ -129,7 +130,6 @@ impl Network {
             Tab::new(Health, "Health"),
             Tab::new(Blip, "Blip"),
             Tab::new(Ping, "Ping"),
-            Tab::new(Traffic, "Traffic"),
             Tab::new(Connections, "Connections"),
             Tab::new(Dns, "DNS"),
             Tab::new(Speed, "LAN speed"),
@@ -141,7 +141,7 @@ impl Network {
             self.page = page;
         }
         ui.separator();
-        if matches!(self.page, Info | Health | Blip | Ping | Traffic | Wake) {
+        if matches!(self.page, Info | Health | Blip | Ping | Wake) {
             self.links.poll(ui, self.page);
         }
         egui::ScrollArea::vertical()
@@ -154,7 +154,6 @@ impl Network {
                     Health => self.monitors[0].show(ui, Health, &mut self.links),
                     Blip => self.monitors[1].show(ui, Blip, &mut self.links),
                     Ping => self.monitors[2].show(ui, Ping, &mut self.links),
-                    Traffic => self.links.traffic(ui),
                     Connections => self.connections.show(ui),
                     Dns => self.dns.show(ui),
                     Speed => self.speed.show(ui, config),
@@ -163,4 +162,23 @@ impl Network {
                 }
             });
     }
+}
+
+fn metrics(ui: &mut Ui, values: &[(&str, Option<String>)]) {
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .inner_margin(10)
+        .corner_radius(6)
+        .show(ui, |ui| {
+            ui.columns(values.len(), |cols| {
+                for (col, (label, value)) in cols.iter_mut().zip(values) {
+                    col.weak(*label);
+                    col.label(
+                        egui::RichText::new(value.as_deref().unwrap_or("—"))
+                            .strong()
+                            .size(18.),
+                    );
+                }
+            });
+        });
 }
