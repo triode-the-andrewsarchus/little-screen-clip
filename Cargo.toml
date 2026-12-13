@@ -1,5 +1,5 @@
 [workspace]
-exclude = ["vendor/excalidraw-render", "vendor/spark/rust", "vendor/dbml-rs", "vendor/plantuml-core", "vendor/document-svg-drawio", "vendor/structurizr-rs", "vendor/tikra", "vendor/minedmap", "vendor/remarkable-rm"]
+exclude = ["vendor/casette-compiler", "vendor/excalidraw-render", "vendor/spark/rust", "vendor/dbml-rs", "vendor/plantuml-core", "vendor/document-svg-drawio", "vendor/structurizr-rs", "vendor/tikra", "vendor/minedmap", "vendor/remarkable-rm"]
 resolver = "2"
 members = [
     "crates/clip-font-assets",
@@ -14,6 +14,7 @@ members = [
     "crates/little-clip-ops",
     "crates/little-clipd",
     "crates/clip-workbench",
+    "crates/clip-calc-engines",
     "crates/clip-ui",
     "crates/clip-inference",
     "crates/clip-transfers",

@@ -1,4 +1,5 @@
 //! Two-level tool navigation and the offline Unicode explorer.
+mod calculator;
 mod index;
 mod map;
 mod network;
@@ -38,6 +39,7 @@ enum Category {
     #[default]
     Language,
     Networking,
+    Calculator,
 }
 
 #[derive(Default)]
@@ -46,6 +48,7 @@ pub(super) struct Tools {
     language: Language,
     words: words::Words,
     network: network::Network,
+    calculator: calculator::Calculator,
     characters: Characters,
 }
 
@@ -65,6 +68,7 @@ impl Tools {
         let categories = [
             Tab::new(Category::Language, "Language"),
             Tab::new(Category::Networking, "Networking"),
+            Tab::new(Category::Calculator, "Calculator"),
         ];
         if let Some(category) =
             TabBar::new("tool_category", self.category, &categories, palette).show(ui)
@@ -74,6 +78,10 @@ impl Tools {
         }
         if self.category == Category::Networking {
             self.network.show(ui, palette, config);
+        } else if self.category == Category::Calculator {
+            TabBar::new("calculator_tool", (), &[Tab::new((), "Standard")], palette).show(ui);
+            ui.separator();
+            self.calculator.show(ui, palette);
         } else {
             let tabs = [
                 Tab::new(Language::Characters, "Character lookup"),

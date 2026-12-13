@@ -1,0 +1,24 @@
+[package]
+name = "clip-calc-engines"
+version.workspace = true
+edition.workspace = true
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+serde.workspace = true
+woxi = { version = "=0.5.0", default-features = false }
+giacrs = { version = "=0.1.3", optional = true }
+
+[[bin]]
+name = "clip-woxi"
+path = "src/woxi.rs"
+
+[[bin]]
+name = "clip-giac"
+path = "src/giac.rs"
+required-features = ["giacrs"]
+
+[lints]
+workspace = true

@@ -1,0 +1,53 @@
+# Standard calculator
+
+Open **Tools (F7) → Calculator → Standard**. Enter a calculation and press Enter. Up and Down recall previous inputs. Select a row for its individual engine results, copy buttons and follow-up commands.
+
+| Try | Purpose |
+|---|---|
+| `A = 12` then `A^2` | Assign and reuse a value |
+| `factor x^4 - 1` | Factor a polynomial |
+| `diff sin(x^2) wrt x` | Differentiate |
+| `integral sin(x)/x, x=-1..1` | See a known disagreement with Sage 10.10 |
+| `plot sin(x) x=-pi..pi` | Pan and zoom a real function |
+| `det [1 2; 3 4]` | Compute a determinant |
+| `10 km to mi` | Convert units with Sage |
+
+The tape is local to this popup. Use `#1` for the first calculation. Up to 20 recent reusable expressions are available. References replay the math against each engine, with variable bindings expanded when the row is submitted. The calculator withholds flagged results from reuse. Clear tape also stops workers and clears assignments.
+
+![Interactive plot of the derivative from an earlier tape row](assets/calculator-plot.png)
+
+## Engines
+
+A workspace build produces the workbench and the Woxi 0.5.0 worker. For a targeted build run
+
+```sh
+cargo build --release -p clip-workbench -p clip-calc-engines
+```
+
+Sage is optional. The selected Python must support `python3 -I -c 'import sage.all'`. To enable Giac, install its native library and headers, then build the optional Rust helper with [giacrs](https://crates.io/crates/giacrs).
+
+```sh
+cargo build --release -p clip-calc-engines --features giacrs --bin clip-giac
+```
+
+Keep the helpers beside the workbench executable. Each engine runs in a separate process with a bounded queue, a 12-second limit per calculation and a 4 GiB virtual memory limit. Clearing the tape discards outstanding requests. The Casette compiler supplies friendly syntax. The adapter accepts a subset of the lowered math language and sends structured nodes to allow-listed operations. Arbitrary Python, general programs, 3D plots and optimization commands are outside this first version.
+
+## Reading results
+
+![Two engines agree on a definite integral and a sample check flags the third](assets/calculator-comparison.png)
+
+Yellow flags a conflict, warning or failed sample check. A two-to-one split names the matching engines. Red means three pairwise disagreements. Errors, missing engines and inconclusive results abstain. Unmatched symbolic forms without enough comparable values remain visible for inspection.
+
+Comparison uses text equality, numeric agreement (absolute tolerance 1e-10 plus relative tolerance 1e-8), or matching finite samples in one variable. Sample checks compare slopes for first derivatives and antiderivatives, and two Simpson estimates for supported finite integrals. These heuristics can miss narrow peaks, singularities and domain restrictions. Agreement never proves correctness.
+
+## Local timing
+
+On the Ryzen 9 5900XT, three persistent workers ran 159 common inputs from the [earlier suite](sage-evaluation.md) concurrently. The subset covers all 140 primitive and definite integral cases and 19 arithmetic, limit and algebra cases. Each case waited for all three results. The probe timed parsing, evaluation and plain output, including inconclusive answers. It excluded GUI rendering and sample checks. Warm figures use the median timing for each case across four repeats.
+
+| Engine | Startup in this run | Warm median | Warm p95 |
+|---|---:|---:|---:|
+| Woxi main 4a126b37 | 3 ms | 0.53 ms | 3.52 ms |
+| Sage 10.10 | 547 ms | 0.53 ms | 10.94 ms |
+| Giac 2.1.0.1 via giacrs 0.1.3 | 10 ms | 0.31 ms | 2.28 ms |
+
+Including transport, the median wait for all three was about 1.1 ms and p95 about 38 ms. Startup varied with machine load. The Giac timing run did not score correctness across the suite.

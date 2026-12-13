@@ -1,0 +1,239 @@
+//! Only this small math language crosses the worker boundary. Cassette also
+//! supports raw Python, which must never execute from the workbench.
+use super::Result;
+use friendly_compiler::{CompileResult, TapeReferenceTable, compile_with_refs};
+use pest::{Parser, iterators::Pair};
+use std::collections::HashMap;
+
+#[derive(pest_derive::Parser)]
+#[grammar = "tools/calculator/math.pest"]
+struct Math;
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Expr(pub String, pub Vec<Expr>);
+
+#[derive(Default)]
+pub struct Scope {
+    pub refs: TapeReferenceTable,
+    pub vars: HashMap<String, String>,
+}
+
+pub struct Input {
+    pub expr: Expr,
+    pub binding: Option<String>,
+    pub lowered: String,
+}
+
+impl Scope {
+    pub fn compile(&self, input: &str) -> Result<Input> {
+        let input = input
+            .trim()
+            .replace('π', "pi")
+            .replace('×', "*")
+            .replace('÷', "/")
+            .replace('−', "-");
+        if input.is_empty() || input.len() > 1024 {
+            return Err("Enter a calculation up to 1024 bytes.".into());
+        }
+        if input.matches(['(', '[']).count() > 32
+            || input.matches(['+', '-', '*', '/', '^', '!']).count() > 100
+        {
+            return Err("Expression is too complex.".into());
+        }
+        let lowered = match compile_with_refs(&input, &self.refs) {
+            CompileResult::Success { generated_sage, .. } => generated_sage,
+            CompileResult::Bypass { raw_sage } => raw_sage,
+            CompileResult::Ambiguous { candidates } => {
+                return Err(format!(
+                    "Choose a variable. Try {}",
+                    candidates.join(" or ")
+                ));
+            }
+            CompileResult::Error(e) => {
+                return Err(format!(
+                    "{} {}",
+                    e.message,
+                    e.suggestion.unwrap_or_default()
+                ));
+            }
+        };
+        let (binding, body) = assignment(&lowered);
+        let expr = parse(body)?;
+        let mut remaining = 512;
+        let mut expr = self.resolve(expr, &mut remaining, 0)?;
+        // Casette can infer an electrical unit from a bound variable like A.
+        if expr.0 == "__casette_convert" && expr.1.len() == 1 && expr.1[0].constant_math() {
+            expr = expr.1.remove(0);
+        }
+        Ok(Input {
+            expr,
+            binding,
+            lowered,
+        })
+    }
+
+    fn resolve(&self, expr: Expr, budget: &mut usize, depth: usize) -> Result<Expr> {
+        if *budget == 0 || depth > 36 {
+            return Err("Expression or tape reference is too complex.".into());
+        }
+        *budget -= 1;
+        let Expr(op, args) = expr;
+        let reference = op
+            .strip_prefix("__casette_tape_refs[")
+            .and_then(|n| n.trim_end_matches(']').parse::<usize>().ok());
+        let source = reference
+            .and_then(|i| self.refs.entries().get(&i))
+            .or_else(|| self.vars.get(&op));
+        if args.is_empty()
+            && let Some(text) = source
+        {
+            return Self::default().resolve(parse(text)?, budget, depth + 1);
+        }
+        let children = args
+            .into_iter()
+            .map(|e| self.resolve(e, budget, depth + 1))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Expr(op, children))
+    }
+}
+
+fn assignment(source: &str) -> (Option<String>, &str) {
+    if let Some((line, name)) = source.split_once('\n')
+        && let Some((lhs, body)) = line.split_once('=')
+        && lhs.trim() == name
+        && name.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return (Some(name.to_owned()), body);
+    }
+    (None, source)
+}
+
+pub fn parse(text: &str) -> Result<Expr> {
+    if text.len() > 8192
+        || text.matches(['(', '[']).count() > 64
+        || text.matches(['+', '-', '*', '/', '^', '!']).count() > 100
+    {
+        return Err("Expression is too complex.".into());
+    }
+    let mut pairs = Math::parse(Rule::line, text).map_err(
+        |_| "Expected a math expression. Use * for multiplication and parentheses for functions.",
+    )?;
+    build(pairs.next().unwrap().into_inner().next().unwrap())
+}
+
+fn build(p: Pair<Rule>) -> Result<Expr> {
+    match p.as_rule() {
+        Rule::expression => {
+            let mut items = p.into_inner().peekable();
+            binary(&mut items, 0)
+        }
+        Rule::call | Rule::list | Rule::tuple => {
+            let kind = p.as_rule();
+            let mut parts = p.into_inner();
+            let name = if kind == Rule::call {
+                parts.next().unwrap().as_str()
+            } else {
+                "list"
+            };
+            let mut args = parts.map(build).collect::<Result<Vec<_>>>()?;
+            if kind == Rule::tuple && args.len() == 1 {
+                return Ok(args.remove(0));
+            }
+            Ok(Expr(name.into(), args))
+        }
+        _ => Ok(Expr(p.as_str().into(), vec![])),
+    }
+}
+
+type Items<'a> = std::iter::Peekable<pest::iterators::Pairs<'a, Rule>>;
+
+// A leading minus binds less tightly than a power, even in x^-2.
+fn binary(items: &mut Items, min: u8) -> Result<Expr> {
+    let mut term = items.next().unwrap().into_inner().peekable();
+    let mut negative = false;
+    while term.peek().is_some_and(|p| p.as_rule() == Rule::sign) {
+        negative ^= term.next().unwrap().as_str() == "-";
+    }
+    let mut left = build(term.next().unwrap())?;
+    for suffix in term {
+        let op = suffix
+            .into_inner()
+            .next()
+            .map_or("factorial", |n| n.as_str());
+        left = Expr(op.into(), vec![left]);
+    }
+    while let Some(pair) = items.peek() {
+        let (op, prec) = match pair.as_str() {
+            "=" | "==" => ("==", 1),
+            "+" => ("+", 2),
+            "-" => ("-", 2),
+            "*" => ("*", 3),
+            "/" => ("/", 3),
+            _ => ("^", 4),
+        };
+        if prec < min {
+            break;
+        }
+        if negative && prec < 4 {
+            left = Expr("neg".into(), vec![left]);
+            negative = false;
+        }
+        items.next();
+        let right = binary(items, prec + u8::from(prec != 4))?;
+        left = Expr(op.into(), vec![left, right]);
+    }
+    Ok(if negative {
+        Expr("neg".into(), vec![left])
+    } else {
+        left
+    })
+}
+
+impl Expr {
+    fn constant_math(&self) -> bool {
+        if self.1.is_empty() {
+            self.0.parse::<f64>().is_ok() || matches!(self.0.as_str(), "pi" | "e")
+        } else {
+            self.1.iter().all(Self::constant_math)
+        }
+    }
+
+    pub fn source(&self) -> String {
+        let Self(name, args) = self;
+        match (name.as_str(), args.as_slice()) {
+            (_, []) => name.clone(),
+            ("list", _) => format!("[{}]", self.joined()),
+            ("neg", [a]) => format!("(-{})", a.source()),
+            ("+" | "-" | "*" | "/" | "^" | "==", [a, b]) => {
+                format!("({}{}{})", a.source(), name, b.source())
+            }
+            _ => format!("{}({})", name, self.joined()),
+        }
+    }
+    fn joined(&self) -> String {
+        self.1
+            .iter()
+            .map(Self::source)
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+    pub fn variable(&self) -> &str {
+        match self.1.get(1) {
+            Some(Self(name, args))
+                if matches!(
+                    self.0.as_str(),
+                    "integrate"
+                        | "integral"
+                        | "nintegrate"
+                        | "derivative"
+                        | "diff"
+                        | "plot"
+                        | "solve"
+                ) =>
+            {
+                args.first().map_or(name, |v| &v.0)
+            }
+            _ => "x",
+        }
+    }
+}

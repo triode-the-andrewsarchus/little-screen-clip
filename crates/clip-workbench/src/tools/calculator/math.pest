@@ -1,0 +1,16 @@
+WHITESPACE = _{ " " | "\t" | NEWLINE }
+line = { SOI ~ expression ~ EOI }
+expression = { term ~ (operator ~ term)* }
+term = { sign* ~ atom ~ postfix* }
+sign = { "-" | "+" }
+postfix = { "!" | "." ~ name ~ "(" ~ ")" }
+atom = _{ reference | call | name | number | list | tuple }
+name = @{ ASCII_ALPHA ~ (ASCII_ALPHANUMERIC | "_")* }
+number = @{ (ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT*)? | "." ~ ASCII_DIGIT+) ~ (("E"|"e") ~ ("+"|"-")? ~ ASCII_DIGIT+)? }
+reference = @{ "__casette_tape_refs[" ~ ASCII_DIGIT+ ~ "]" }
+call = { (name | convert) ~ "(" ~ args ~ ")" }
+convert = { "__casette_convert" }
+tuple = { "(" ~ args ~ ")" }
+list = { "[" ~ args ~ "]" }
+args = _{ expression ~ ("," ~ expression)* }
+operator = { "**" | "^" | "*" | "/" | "+" | "-" | "==" | "=" }
