@@ -130,7 +130,7 @@ impl WorkbenchApp {
             };
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F7)) {
-            self.view = WorkbenchView::Tools;
+            self.view = WorkbenchView::Tools(self.tools.category);
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F3)) {
             self.view = match self.view {

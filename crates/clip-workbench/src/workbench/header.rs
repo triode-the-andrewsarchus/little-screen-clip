@@ -183,9 +183,23 @@ impl WorkbenchApp {
                         .icon(Icon::Settings),
                     crate::ui_tabs::Tab::new(WorkbenchView::Palette, "Quick Palette [F2]")
                         .icon(Icon::Search),
-                    crate::ui_tabs::Tab::new(WorkbenchView::NodeMachine, "Big Node Machine [F1]")
+                    crate::ui_tabs::Tab::new(WorkbenchView::NodeMachine, "Node Flows [F1]")
                         .icon(Icon::NodeTree),
-                    crate::ui_tabs::Tab::new(WorkbenchView::Tools, "Tools [F7]").icon(Icon::Grid),
+                    crate::ui_tabs::Tab::new(
+                        WorkbenchView::Tools(crate::tools::Category::Language),
+                        "Language Tools",
+                    )
+                    .icon(Icon::Book),
+                    crate::ui_tabs::Tab::new(
+                        WorkbenchView::Tools(crate::tools::Category::Networking),
+                        "Networking Tools",
+                    )
+                    .icon(Icon::Globe),
+                    crate::ui_tabs::Tab::new(
+                        WorkbenchView::Tools(crate::tools::Category::Calculator),
+                        "Calculators",
+                    )
+                    .icon(Icon::Grid),
                 ];
                 if let Some(view) = crate::ui_tabs::TabBar::new(
                     "workbench_views",

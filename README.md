@@ -26,8 +26,10 @@ Standard clipboard managers flatten everything into a single chronological list.
 - **Undo Slot**: Dedicated preservation slot holding previous data before transformations.
 - **Crafting Workbench (`Mod+C`)**: An interactive GUI modal featuring:
   - **Quick Action Palette**: Fuzzy search for instantaneous transforms (case changes, JSON formatting, URL cleaning, hashing, extraction).
-  - **Tools (F7)** groups tools by category. **Language** includes [Character lookup](crates/clip-workbench/assets/glyphs/README.md) with text search, sketch matching and a visual-to-language similarity slider. [Word lookup](crates/clip-workbench/assets/words/README.md) combines a dictionary, thesaurus and rhyme finder offline. **[Networking](docs/networking.md)** includes live latency, traffic and health graphs, socket inspection, DNS, LAN throughput, calculators and Wake-on-LAN. **[Calculator → Standard](docs/calculator.md)** combines Casette input, a calculation tape, interactive plots and side-by-side engine results.
-  - **The Big Node Machine**: Visual node canvas to build and execute multi-step pipelines (Python, Bash, ImageMagick, FFmpeg).
+  - **Language Tools** includes [Character lookup](crates/clip-workbench/assets/glyphs/README.md) with text search, sketch matching and a visual-to-language similarity slider. [Word lookup](crates/clip-workbench/assets/words/README.md) combines a dictionary, thesaurus and rhyme finder offline.
+  - **[Networking Tools](docs/networking.md)** includes live latency, traffic and health graphs, socket inspection, DNS, LAN throughput, calculators and Wake-on-LAN.
+  - **[Calculators → Standard](docs/calculator.md)** combines Casette input, a calculation tape, interactive plots and side-by-side engine results. **[Difference equations](docs/difference-equations.md)** lets you edit systems and inspect their behavior live. F7 returns to the most recent tool category.
+  - **Node Flows**: Visual node canvas to build and execute multi-step pipelines (Python, Bash, ImageMagick, FFmpeg).
   - **Diff Viewers**: Interactive text/code diffs and Biodiff-style aligned binary hex comparisons.
   - **Big Text & Code Previewer (`Right-Click Text/Code Slot`)**: Full-screen inspection modal with Syntect syntax highlighting, rich Markdown rendering, toggleable line-wrapping, line numbers gutter, regex/find toolbar, text selection/copying, and configured editor escape hatch (`code`).
   - **Rolling Audio Strip**: Ambient 30s background audio buffer snapshot, waveform visualizer, and slicer.

@@ -624,7 +624,7 @@ case "${1:-}" in
         echo "  sheet <f>       - Open spreadsheet / CSV / TSV / Excel file in spreadsheet viewer"
         echo "  text <f>        - Open text / Markdown / code file in text previewer"
         echo "  gallery         - Open the UI component styling gallery"
-        echo "  nodes           - Open the Big Node Machine directly"
+        echo "  nodes           - Open Node Flows directly"
         echo "  actions         - Open the Auto-Actions configuration view directly"
         echo "  last            - Re-run last operation or recipe directly"
         echo "  logs            - Tail daemon output logs"

@@ -1,6 +1,6 @@
 # Standard calculator
 
-Open **Tools (F7) → Calculator → Standard**. Type in the bottom input and press Enter. Up and Down recall previous inputs. Select a row for its individual engine results, copy buttons and follow-up commands.
+Open **Calculators → Standard**. Type in the bottom input and press Enter. Up and Down recall previous inputs. Select a row for its individual engine results, copy buttons and follow-up commands.
 
 | Try | Purpose |
 |---|---|
@@ -15,7 +15,7 @@ Open **Tools (F7) → Calculator → Standard**. Type in the bottom input and pr
 
 The tape is local to this popup. Use `#1` for the first calculation. Up to 20 recent reusable expressions are available. References replay the math against each engine, with variable bindings expanded when the row is submitted. The calculator withholds flagged results from reuse. Clear tape also stops workers and clears assignments.
 
-The tape shows decimal approximations alongside exact values when available, including lists and solution sets. Use **Copy ≈** to copy a decimal. One-variable real solution sets are compared independently of the order in which the engines return their roots.
+The tape shows decimal approximations alongside exact values when available, including lists and solution sets. Use **Copy** for raw engine text, **Copy LaTeX** for the engine’s TeX source when available and **Copy ≈** for a decimal. One-variable real solution sets are compared independently of the order in which the engines return their roots.
 
 ![Exact and decimal values for sine and both roots of a quadratic](assets/calculator-decimals.png)
 

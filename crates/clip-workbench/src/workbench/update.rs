@@ -18,7 +18,7 @@ impl eframe::App for WorkbenchApp {
             self.appearance_applied = true;
         }
 
-        if self.view != WorkbenchView::Tools {
+        if !matches!(self.view, WorkbenchView::Tools(_)) {
             self.tools.suspend();
         }
         self.poll_daemon_mutation(ctx);
@@ -409,7 +409,8 @@ impl eframe::App for WorkbenchApp {
                         ctx.request_repaint();
                     }
                 }
-                WorkbenchView::Tools => self.tools.show(
+                WorkbenchView::Tools(category) => self.tools.show(
+                    category,
                     ui,
                     &self.ui_palette,
                     &self.config.workbench,

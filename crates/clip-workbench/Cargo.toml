@@ -10,6 +10,7 @@ default-run = "clip-workbench"
 ui-inspection = ["eframe/inspection"]
 
 [dependencies]
+difference_equation_calc = { path = "../../vendor/difference_equation_calc" }
 friendly-compiler = { path = "../../vendor/casette-compiler" }
 egui_plot = "0.38"
 tokio.workspace = true

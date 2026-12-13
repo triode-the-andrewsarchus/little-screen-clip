@@ -1,6 +1,6 @@
 # Character explorer
 
-Open Tools (F7) → Language → Character lookup. Paste a character, enter a code like U+FFE9,
+Open Language Tools → Character lookup. Paste a character, enter a code like U+FFE9,
 or search by Unicode name, script, block or English emoji keywords.
 For example, both “eggplant” and “aubergine” find 🍆. Select a tile to
 explore related characters. Right-click a tile to copy it. Draw accepts multiple

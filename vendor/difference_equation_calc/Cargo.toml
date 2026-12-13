@@ -1,0 +1,11 @@
+[package]
+name = "difference_equation_calc"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+egui = { version = "0.37", default-features = false }
+nom = "7.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

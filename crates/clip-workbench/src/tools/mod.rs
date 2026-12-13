@@ -1,5 +1,6 @@
 //! Two-level tool navigation and the offline Unicode explorer.
 mod calculator;
+mod difference;
 mod index;
 mod map;
 mod network;
@@ -34,54 +35,70 @@ impl Matches {
     }
 }
 
-#[derive(Default, Clone, Copy, PartialEq)]
-enum Category {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Category {
     #[default]
     Language,
     Networking,
     Calculator,
 }
 
+#[derive(Default, Clone, Copy, PartialEq)]
+enum CalculatorTab {
+    #[default]
+    Standard,
+    Difference,
+}
+
 #[derive(Default)]
 pub(super) struct Tools {
-    category: Category,
+    pub(super) category: Category,
     language: Language,
     words: words::Words,
     network: network::Network,
     calculator: calculator::Calculator,
+    calculator_tab: CalculatorTab,
+    difference: difference::Difference,
     characters: Characters,
 }
 
 impl Tools {
     pub(super) fn suspend(&mut self) {
         self.network.suspend();
+        self.difference.suspend();
     }
 
     pub(super) fn show(
         &mut self,
+        category: Category,
         ui: &mut Ui,
         palette: &AppPalette,
         config: &little_clip_core::config::WorkbenchConfig,
         slots: Option<&crate::SlotManager>,
     ) {
         use crate::ui_tabs::{Tab, TabBar};
-        let categories = [
-            Tab::new(Category::Language, "Language"),
-            Tab::new(Category::Networking, "Networking"),
-            Tab::new(Category::Calculator, "Calculator"),
-        ];
-        if let Some(category) =
-            TabBar::new("tool_category", self.category, &categories, palette).show(ui)
-        {
+        if self.category != category {
             self.suspend();
             self.category = category;
         }
         if self.category == Category::Networking {
             self.network.show(ui, palette, config);
         } else if self.category == Category::Calculator {
-            TabBar::new("calculator_tool", (), &[Tab::new((), "Standard")], palette).show(ui);
+            let tabs = [
+                Tab::new(CalculatorTab::Standard, "Standard"),
+                Tab::new(CalculatorTab::Difference, "Difference equations"),
+            ];
+            if let Some(tab) =
+                TabBar::new("calculator_tool", self.calculator_tab, &tabs, palette).show(ui)
+            {
+                self.difference.suspend();
+                self.calculator_tab = tab;
+            }
             ui.separator();
-            self.calculator.show(ui, palette);
+            match self.calculator_tab {
+                CalculatorTab::Standard => self.calculator.show(ui, palette),
+                CalculatorTab::Difference => self.difference.show(ui, palette),
+            }
         } else {
             let tabs = [
                 Tab::new(Language::Characters, "Character lookup"),
