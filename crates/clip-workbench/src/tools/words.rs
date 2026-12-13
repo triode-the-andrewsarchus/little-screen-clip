@@ -304,12 +304,9 @@ fn group(
             ui.strong(title);
             ui.weak(words.len().to_string());
         });
-        let limit = if title == "Related" { 6 } else { 12 };
-        let id = ui.scope_id().with("expanded");
-        let visible = ui.data(|d| d.get_temp::<usize>(id).unwrap_or(limit));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(5., 5.);
-            for word in words.iter().take(visible) {
+            for word in words {
                 let response = ui.button(word).on_hover_ui(|ui| {
                     if let Some(meaning) =
                         context.and_then(|p| p.contexts.get(&word.to_lowercase()))
@@ -324,12 +321,6 @@ fn group(
                 if response.secondary_clicked() {
                     ui.ctx().copy_text(word.clone());
                 }
-            }
-            if words.len() > visible && ui.link("More").clicked() {
-                ui.data_mut(|d| d.insert_temp(id, visible + 36));
-            }
-            if visible > limit && ui.link("Less").clicked() {
-                ui.data_mut(|d| d.insert_temp(id, limit));
             }
         });
         ui.add_space(5.);
