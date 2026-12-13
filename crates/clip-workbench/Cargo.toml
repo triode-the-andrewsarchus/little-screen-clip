@@ -10,6 +10,8 @@ default-run = "clip-workbench"
 ui-inspection = ["eframe/inspection"]
 
 [dependencies]
+chrono = "0.4"
+crc = "3.4"
 difference_equation_calc = { path = "../../vendor/difference_equation_calc" }
 friendly-compiler = { path = "../../vendor/casette-compiler" }
 egui_plot = "0.38"

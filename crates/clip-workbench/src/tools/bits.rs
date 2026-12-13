@@ -1,4 +1,5 @@
 //! Interactive fixed-width calculator. Edits do not mutate the word until committed.
+mod inspect;
 mod word;
 use super::AppPalette;
 use crate::Icon;
@@ -60,6 +61,9 @@ impl Input {
 #[derive(Default)]
 pub(super) struct BitCalculator {
     word: Word,
+    check_little: bool,
+    history: Vec<(Input, String)>,
+    browsing: Option<(usize, Input, String)>,
     undo: Vec<Word>,
     redo: Vec<Word>,
     count: u32,
@@ -92,6 +96,7 @@ impl BitCalculator {
                 {
                     self.change(Word::new(self.word.raw, width));
                     self.input = Input::Integer;
+                    self.browsing = None;
                 }
             }
             ui.separator();
@@ -248,13 +253,47 @@ impl BitCalculator {
             }
         });
     }
+    fn editable(&mut self, ui: &mut Ui, kind: Input, label: &str, text: String) {
+        if readout(ui, label, &text, true) {
+            self.browsing = None;
+            self.input = kind;
+            self.text = text;
+            self.focus = true;
+            self.error = None;
+        }
+    }
+    fn byte_order(&mut self, right: &mut Ui) {
+        let w = self.word;
+        right.strong("Byte order");
+        for (label, little) in [("Big-endian", false), ("Little-endian", true)] {
+            let bytes = w.bytes(little);
+            self.editable(right, Input::Bytes { little }, label, bytes);
+        }
+        readout(right, "ASCII", &w.ascii(), false);
+        let even = w.raw.count_ones() % 2;
+        let parity = if even == 0 { "Even" } else { "Odd" };
+        right
+            .horizontal(|ui| {
+                ui.weak("Parity");
+                ui.monospace(format!(
+                    "{parity}   ·   even bit {even}   odd bit {}",
+                    1 - even
+                ));
+            })
+            .response
+            .on_hover_text("Append the indicated bit to make the number of set bits even or odd.");
+    }
     fn formats(&mut self, ui: &mut Ui) {
         let w = self.word;
         ui.spacing_mut().interact_size.y = ((ui.available_height() - 44.) / 9.).clamp(23., 35.);
         ui.spacing_mut().item_spacing.y = 2.;
         ui.spacing_mut().button_padding.y = 1.;
-        let mut edit = None;
-        ui.columns(2, |cols| {
+        let columns = if w.width > 8 && ui.available_width() >= 1110. {
+            3
+        } else {
+            2
+        };
+        ui.columns(columns, |cols| {
             let left = &mut cols[0];
             left.strong("Integer");
             for (label, value) in [
@@ -263,23 +302,16 @@ impl BitCalculator {
                 ("Signed", w.signed().to_string()),
                 ("Octal", format!("0o{:o}", w.raw)),
             ] {
-                if readout(left, label, &value) {
-                    edit = Some((Input::Integer, value));
-                }
+                self.editable(left, Input::Integer, label, value);
             }
 
-            let right = &mut cols[1];
-            right.strong("Byte order");
-            for (label, little) in [("Big-endian", false), ("Little-endian", true)] {
-                let bytes = w.bytes(little);
-                if readout(right, label, &bytes) {
-                    edit = Some((Input::Bytes { little }, bytes));
-                }
+            self.byte_order(&mut cols[1]);
+            if columns == 3 {
+                inspect::checks(&mut cols[2], w, &mut self.check_little);
             }
-            readout(right, "ASCII", &w.ascii());
         });
         ui.separator();
-        ui.columns(2, |cols| {
+        ui.columns(columns, |cols| {
             let left = &mut cols[0];
             left.strong("Fixed point").on_hover_text(
                 "Signed values from the low 16 or 32 bits. Shorter words are zero extended.",
@@ -288,9 +320,7 @@ impl BitCalculator {
                 let kind = Input::Fixed(width);
                 let raw = Word::new(w.raw, width).signed();
                 let value = (raw as f64 / (1u64 << (width - 1)) as f64).to_string();
-                if readout(left, kind.name(), &value) {
-                    edit = Some((kind, value));
-                }
+                self.editable(left, kind, kind.name(), value);
             }
             let right = &mut cols[1];
             right
@@ -301,23 +331,68 @@ impl BitCalculator {
                 (64, format!("{:?}", f64::from_bits(w.raw))),
             ] {
                 let kind = Input::Float(width);
-                if readout(right, kind.name(), &value) {
-                    edit = Some((kind, value));
-                }
+                self.editable(right, kind, kind.name(), value);
             }
-            if w.width >= 32 {
-                float_fields(right, w);
+            if columns == 3 && w.width >= 32 {
+                inspect::unix(&mut cols[2], w);
             }
         });
-        if let Some((kind, text)) = edit {
-            self.input = kind;
-            self.text = text;
-            self.focus = true;
-            self.error = None;
+        if w.width >= 32 {
+            float_fields(ui, w, columns);
+        }
+        if columns == 2 && w.width > 8 {
+            ui.separator();
+            ui.columns(2, |cols| {
+                inspect::checks(&mut cols[0], w, &mut self.check_little);
+                if w.width >= 32 {
+                    inspect::unix(&mut cols[1], w);
+                }
+            });
+        }
+    }
+    fn recall(&mut self, older: bool) {
+        let len = self.history.len();
+        if len == 0 || (!older && self.browsing.is_none()) {
+            return;
+        }
+        let (index, mode, draft) = self
+            .browsing
+            .take()
+            .unwrap_or_else(|| (len, self.input, self.text.clone()));
+        let next = if older {
+            index.saturating_sub(1)
+        } else {
+            index + 1
+        };
+        if let Some(entry) = self.history.get(next) {
+            (self.input, self.text) = entry.clone();
+            self.browsing = Some((next, mode, draft));
+        } else {
+            (self.input, self.text) = (mode, draft);
+        }
+        self.error = None;
+    }
+
+    fn history_keys(&mut self, ui: &Ui, id: egui::Id) {
+        if ui.memory(|m| m.has_focus(id)) && !egui::Popup::is_any_open(ui.ctx()) {
+            for (key, older) in [(egui::Key::ArrowUp, true), (egui::Key::ArrowDown, false)] {
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
+                    self.recall(older);
+                    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+                        let end = egui::text::CCursor::new(self.text.chars().count());
+                        state
+                            .cursor
+                            .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                        state.store(ui.ctx(), id);
+                    }
+                }
+            }
         }
     }
     fn prompt(&mut self, ui: &mut Ui, palette: &AppPalette) {
         ui.horizontal(|ui| {
+            let id = ui.make_persistent_id("bit_expression");
+            self.history_keys(ui, id);
             egui::ComboBox::from_id_salt("bit_input")
                 .selected_text(self.input.name())
                 .width(112.)
@@ -335,6 +410,7 @@ impl BitCalculator {
                             .selectable_value(&mut self.input, kind, kind.name())
                             .changed()
                         {
+                            self.browsing = None;
                             self.error = None;
                         }
                     }
@@ -348,6 +424,7 @@ impl BitCalculator {
             };
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.text)
+                    .id(id)
                     .font(egui::TextStyle::Monospace)
                     .char_limit(1024)
                     .hint_text(hint)
@@ -355,6 +432,7 @@ impl BitCalculator {
             );
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if response.changed() {
+                self.browsing = None;
                 self.error = None;
             }
             if std::mem::take(&mut self.focus)
@@ -370,13 +448,19 @@ impl BitCalculator {
                 match self.input.parse(&self.text, self.word) {
                     Ok(next) => {
                         self.change(next);
-                        self.text.clear();
+                        self.browsing = None;
+                        if self.history.len() == 128 {
+                            self.history.remove(0);
+                        }
+                        self.history
+                            .push((self.input, std::mem::take(&mut self.text)));
                     }
                     Err(e) => self.error = Some(e),
                 }
                 response.request_focus();
             }
             ui.menu_button("Syntax", |ui| {
+                ui.label("Up and Down recall previous inputs.");
                 ui.label("Integer expressions wrap to the word size.");
                 ui.label("Click a value to edit it. Click its icon to copy.");
                 ui.monospace("0xFF   0b1010   0o77   -1   x");
@@ -409,13 +493,13 @@ impl BitCalculator {
     }
 }
 
-fn readout(ui: &mut Ui, label: &str, value: &str) -> bool {
+fn readout(ui: &mut Ui, label: &str, value: &str, editable: bool) -> bool {
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
-            egui::vec2(110., ui.spacing().interact_size.y),
+            egui::vec2(94., ui.spacing().interact_size.y),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.set_min_width(110.);
+                ui.set_min_width(94.);
                 ui.weak(label);
             },
         );
@@ -428,7 +512,7 @@ fn readout(ui: &mut Ui, label: &str, value: &str) -> bool {
             ui.ctx().copy_text(value.into());
         }
         let text = RichText::new(value).monospace();
-        if label == "ASCII" {
+        if !editable {
             ui.label(text);
             false
         } else {
@@ -464,7 +548,7 @@ fn bit_color(ui: &Ui, width: u32, i: u32) -> Color32 {
     }
     ui.visuals().selection.bg_fill
 }
-fn float_fields(ui: &mut Ui, w: Word) {
+fn float_fields(ui: &mut Ui, w: Word, columns: usize) {
     let (bits, bias) = if w.width == 32 { (23, 127) } else { (52, 1023) };
     let exp = ((w.raw >> bits) as i32) & (bias * 2 + 1);
     let fraction = w.raw & ((1 << bits) - 1);
@@ -476,6 +560,9 @@ fn float_fields(ui: &mut Ui, w: Word) {
         _ => format!("Exponent {:+}", exp - bias),
     };
     ui.horizontal_wrapped(|ui| {
+        if columns == 3 {
+            ui.add_space((ui.available_width() + ui.spacing().item_spacing.x) / 3.);
+        }
         ui.colored_label(
             bit_color(ui, w.width, w.width - 1),
             if w.signed() < 0 { "Sign −" } else { "Sign +" },
@@ -491,6 +578,29 @@ fn float_fields(ui: &mut Ui, w: Word) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recall_restores_input_mode_and_draft_without_changing_word() {
+        let mut calc = BitCalculator {
+            history: vec![
+                (Input::Float(32), "1.5".into()),
+                (Input::Integer, "x + 1".into()),
+            ],
+            text: "unfinished".into(),
+            ..Default::default()
+        };
+        calc.recall(true);
+        assert_eq!(calc.text, "x + 1");
+        calc.recall(true);
+        calc.recall(true);
+        assert!(calc.input == Input::Float(32));
+        assert_eq!(calc.text, "1.5");
+        calc.recall(false);
+        calc.recall(false);
+        assert_eq!(calc.text, "unfinished");
+        assert!(calc.input == Input::Integer);
+        assert_eq!(calc.word, Word::default());
+    }
 
     #[test]
     fn float_inputs_preserve_sign_and_subnormals() {
