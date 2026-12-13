@@ -25,6 +25,16 @@ pub struct Input {
 }
 
 impl Scope {
+    pub fn preview(&self, input: &str) -> Option<f64> {
+        if input.len() > 192 || input.trim().is_empty() {
+            return None;
+        }
+        let expr = self
+            .resolve(parse(&degrees(input)).ok()?, &mut 128, 0)
+            .ok()?;
+        super::check::value(&expr, "", 0.)
+    }
+
     pub fn compile(&self, input: &str) -> Result<Input> {
         let input = input
             .trim()
@@ -40,7 +50,21 @@ impl Scope {
         {
             return Err("Expression is too complex.".into());
         }
+        let input = degrees(&input);
         let input = default_plot_range(input);
+        if let Some(body) = input.strip_prefix("plot ")
+            && !body.contains("..")
+            && body.contains('x')
+            && let Ok(expr) = parse(body)
+        {
+            let expr = self.resolve(expr, &mut 512, 0)?;
+            let bounds = parse("[x,-pi,pi]")?;
+            return Ok(Input {
+                expr: Expr("plot".into(), vec![expr, bounds]),
+                binding: None,
+                lowered: input,
+            });
+        }
         let lowered = match compile_with_refs(&input, &self.refs) {
             CompileResult::Success { generated_sage, .. } => generated_sage,
             CompileResult::Bypass { raw_sage } => raw_sage,
@@ -82,6 +106,18 @@ impl Scope {
         let reference = op
             .strip_prefix("__casette_tape_refs[")
             .and_then(|n| n.trim_end_matches(']').parse::<usize>().ok());
+        let reference = if op == "ans" && args.is_empty() {
+            Some(
+                *self
+                    .refs
+                    .entries()
+                    .keys()
+                    .max()
+                    .ok_or("No reusable answer yet.")?,
+            )
+        } else {
+            reference
+        };
         let source = reference
             .and_then(|i| self.refs.entries().get(&i))
             .or_else(|| self.vars.get(&op));
@@ -250,5 +286,38 @@ impl Expr {
             }
             _ => "x",
         }
+    }
+}
+
+fn degrees(text: &str) -> String {
+    let mut result = String::new();
+    for c in text.chars() {
+        if c == '°' {
+            let end = result.trim_end().len();
+            let start = result[..end]
+                .rfind(|c: char| !c.is_ascii_digit() && c != '.')
+                .map_or(0, |i| i + result[i..].chars().next().unwrap().len_utf8());
+            if start < end {
+                result.insert(start, '(');
+                result.push_str("*pi/180)");
+                continue;
+            }
+        }
+        result.push(c);
+    }
+    result
+}
+
+#[test]
+fn degree_and_ans() {
+    let mut scope = Scope::default();
+    scope.refs.insert(1, "2+3".into());
+    for (s, v) in [("ans*2", 10.), ("sin(30°)", 0.5)] {
+        assert!((scope.preview(s).unwrap() - v).abs() < 1e-10);
+        let expr = scope.compile(s).unwrap().expr;
+        assert!(
+            (super::check::value(&expr, "", 0.).unwrap() - v).abs() < 1e-10,
+            "{expr:?}"
+        );
     }
 }

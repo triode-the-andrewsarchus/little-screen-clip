@@ -7,6 +7,7 @@ mod map;
 mod network;
 mod preview;
 mod reflow;
+mod roots;
 mod sketch;
 mod words;
 

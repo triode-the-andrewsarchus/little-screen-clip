@@ -1,5 +1,6 @@
 use super::{Result, check::value, expression::Expr};
 use egui_plot::{Line, Plot};
+mod measure;
 mod scale;
 mod snap;
 use std::sync::Arc;
@@ -48,6 +49,8 @@ pub(super) fn overlay_args(body: &str) -> Result<(Option<usize>, &str)> {
 #[derive(Clone)]
 struct Curve {
     expr: Expr,
+    bound: Expr,
+    params: std::collections::BTreeMap<String, f64>,
     variable: String,
     color: egui::Color32,
     data: Arc<Samples>,
@@ -71,7 +74,11 @@ impl Curve {
             )
             .into(),
         };
+        let mut params = Default::default();
+        let bound = measure::bind(&e.1[0], e.variable(), &mut params);
         Self {
+            bound,
+            params,
             expr: e.1[0].clone(),
             variable: e.variable().into(),
             color,
@@ -79,12 +86,14 @@ impl Curve {
         }
     }
     fn value(&self, x: f64) -> Option<f64> {
-        value(&self.expr, &self.variable, x)
+        value(&self.bound, &self.variable, x)
     }
 }
 
 #[derive(Clone)]
 pub struct Graph {
+    measure: bool,
+    cursors: Vec<f64>,
     domain: [f64; 2],
     range: [f64; 2],
     curves: Vec<Curve>,
@@ -109,6 +118,8 @@ impl Graph {
         }
         let mut g = Self {
             domain,
+            measure: false,
+            cursors: Vec::new(),
             range: domain,
             curves: vec![],
             intersections: vec![],
@@ -146,6 +157,29 @@ impl Graph {
     }
 }
 impl Curve {
+    fn denominator_gap(&self, axes: scale::Axes, lo: f64, hi: f64) -> bool {
+        fn gap(e: &Expr, var: &str, a: f64, b: f64) -> bool {
+            if e.0 == "/"
+                && let [_, den] = e.1.as_slice()
+            {
+                let base = if den.0 == "^" && den.1.len() == 2 {
+                    &den.1[0]
+                } else {
+                    den
+                };
+                if let (Some(l), Some(r)) = (value(base, var, a), value(base, var, b))
+                    && l.signum() != r.signum()
+                {
+                    return true;
+                }
+            }
+            e.1.iter().any(|c| gap(c, var, a, b))
+        }
+        axes.x
+            .original(lo)
+            .zip(axes.x.original(hi))
+            .is_some_and(|(a, b)| gap(&self.bound, &self.variable, a, b))
+    }
     fn sample(&mut self, axes: scale::Axes, range: [f64; 2]) {
         let mut data = Samples::default();
         let f = |u| self.value(axes.x.original(u)?);
@@ -154,9 +188,9 @@ impl Curve {
             let x = range[0] + (range[1] - range[0]) * (i as f64 / 768.);
             let y = f(x).filter(|&v| axes.y.project(v).is_some());
             if y.is_none()
-                || line
-                    .last()
-                    .is_some_and(|p| crosses_pole(f, *p, x, y.unwrap()))
+                || line.last().is_some_and(|p| {
+                    crosses_pole(f, *p, x, y.unwrap()) || self.denominator_gap(axes, p[0], x)
+                })
             {
                 if line.len() > 1 {
                     data.segments.push(std::mem::take(&mut line))
@@ -187,6 +221,7 @@ impl Graph {
     pub fn show(&mut self, ui: &mut egui::Ui, id: usize) {
         let reset = ui
             .horizontal_wrapped(|ui| {
+                self.controls(ui);
                 let reset = self.axes.menu(ui, self.domain);
                 if self.curves.len() > 1 {
                     for c in &self.curves {
@@ -238,11 +273,36 @@ impl Graph {
                 ui.visuals().text_color(),
             );
         }
-        snap::overlay(ui, &plot, self);
+        let hovered = snap::overlay(ui, &plot, self);
+        self.measurements(ui, &plot, hovered);
     }
 }
 fn crosses_pole(f: impl Fn(f64) -> Option<f64>, [px, py]: [f64; 2], x: f64, y: f64) -> bool {
-    py != 0. && y != 0. && py.signum() != y.signum() && snap::bisect(px, x, py, y, &f).is_none()
+    if py != 0. && y != 0. && py.signum() != y.signum() && snap::bisect(px, x, py, y, &f).is_none()
+    {
+        return true;
+    }
+    // Follow the larger half of a suspicious jump. Smooth steep edges shrink
+    // under subdivision, while a step or a pole retains a finite gap.
+    let (mut left, mut right, mut a, mut b) = (px, x, py, y);
+    let initial = (y - py).abs();
+    for depth in 0..10 {
+        let mid = left.midpoint(right);
+        let Some(v) = f(mid) else { return true };
+        let l = (v - a).abs();
+        let r = (v - b).abs();
+        if depth == 0 && l.max(r) <= initial * 0.85 {
+            return false;
+        }
+        if l > r {
+            right = mid;
+            b = v;
+        } else {
+            left = mid;
+            a = v;
+        }
+    }
+    (b - a).abs() > initial * 0.5 && (b - a).abs() > 1e-12
 }
 
 #[cfg(test)]
@@ -286,6 +346,20 @@ mod tests {
             let g = Graph::new(&scope.compile(text).unwrap().expr).unwrap();
             assert_eq!(g.curves[0].data.segments.len(), count, "{text}");
         }
+    }
+    #[test]
+    fn discontinuity_and_parameter_regressions() {
+        for (text, min) in [
+            ("plot tan(x)", 3),
+            ("plot floor(x)", 7),
+            ("plot 1/x", 2),
+            ("plot 1/(x-0.001)^2", 2),
+        ] {
+            let g = Graph::new(&Scope::default().compile(text).unwrap().expr).unwrap();
+            assert!(g.curves[0].data.segments.len() >= min, "{text}");
+        }
+        let g = Graph::new(&Scope::default().compile("plot a*sin(b*x)").unwrap().expr).unwrap();
+        assert_eq!(g.curves[0].params.len(), 2);
     }
     #[test]
     fn implicit_and_explicit_bounds() {

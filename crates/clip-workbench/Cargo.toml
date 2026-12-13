@@ -12,6 +12,12 @@ ui-inspection = ["eframe/inspection"]
 [dependencies]
 chrono = "0.4"
 crc = "3.4"
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
+num-complex = "0.4"
+rustfft = "6.4"
+nalgebra = {version="0.34", default-features=false, features=["std"]}
 difference_equation_calc = { path = "../../vendor/difference_equation_calc" }
 friendly-compiler = { path = "../../vendor/casette-compiler" }
 egui_plot = "0.38"

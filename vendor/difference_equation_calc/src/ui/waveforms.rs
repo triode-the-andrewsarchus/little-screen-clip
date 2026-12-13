@@ -1,7 +1,7 @@
 use crate::query::SearchResult;
 use crate::sim::SimulationResult;
 use crate::ui::format::format_compact_value;
-use egui::{pos2, vec2, Color32, FontId, Painter, Rect, Response, Sense, Stroke, Ui};
+use egui::{Color32, FontId, Painter, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 pub const TRACE_COLORS: [Color32; 6] = [
     Color32::from_rgb(0, 220, 255),   // Cyan (a)
@@ -14,6 +14,7 @@ pub const TRACE_COLORS: [Color32; 6] = [
 
 #[derive(Debug, Clone)]
 pub struct WaveformViewport {
+    pub sample_rate: Option<f64>,
     pub x_min: f64,
     pub x_max: f64,
     pub is_dragging_selection: bool,
@@ -28,6 +29,7 @@ pub struct WaveformViewport {
 impl Default for WaveformViewport {
     fn default() -> Self {
         Self {
+            sample_rate: None,
             x_min: 0.0,
             x_max: 600.0,
             is_dragging_selection: false,
@@ -307,11 +309,7 @@ pub fn render_waveform_grid(
             return None;
         }
         let idx = ((py - canvas_rect.top()) / row_height).floor() as usize;
-        if idx < rows.len() {
-            Some(idx)
-        } else {
-            None
-        }
+        if idx < rows.len() { Some(idx) } else { None }
     };
 
     let get_row_rect = |idx: usize| -> Rect {
@@ -601,7 +599,9 @@ fn draw_time_grid(
                 painter.text(
                     pos2(sx + 2.0, rect.bottom() + 17.0),
                     egui::Align2::LEFT_BOTTOM,
-                    format!("{:.0}", t),
+                    viewport
+                        .sample_rate
+                        .map_or_else(|| format!("{t:.0}"), |fs| format!("{:.5}s", t / fs)),
                     FontId::monospace(12.),
                     Color32::from_rgb(152, 165, 191),
                 );

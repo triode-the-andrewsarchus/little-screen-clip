@@ -26,7 +26,7 @@ pub(super) enum Op {
 
 impl Word {
     pub fn new(raw: u64, width: u32) -> Self {
-        debug_assert!(matches!(width, 8 | 16 | 32 | 64));
+        debug_assert!(matches!(width, 8 | 16 | 24 | 32 | 64));
         Self {
             raw: raw & (u64::MAX >> (64 - width)),
             width,
@@ -57,7 +57,7 @@ impl Word {
             .join(" ")
     }
     pub fn hex_input(self, hex: &str, little: bool) -> Result<Self, String> {
-        if hex.contains(['+', '-', '*', '/', '&', '|', '^', '<', '>', ')']) {
+        if hex.contains(['+', '-', '*', '%', '/', '&', '|', '^', '<', '>', ')']) {
             return self.eval(&format!("0x{hex}"));
         }
         if hex.contains(char::is_whitespace) || hex.contains(',') {
@@ -78,7 +78,7 @@ impl Word {
         Ok(Self::new(value, self.width))
     }
     pub fn parse_bytes(text: &str, little: bool) -> Result<Self, String> {
-        let error = "Enter 1, 2, 4 or 8 hex bytes, such as 00 12 34 FF.";
+        let error = "Enter 1, 2, 3, 4 or 8 hex bytes, such as 00 12 34 FF.";
         let mut digits = String::new();
         for part in text
             .split(|c: char| c.is_whitespace() || matches!(c, ',' | ':' | '_' | '-'))
@@ -96,7 +96,7 @@ impl Word {
             }
             digits.push_str(part);
         }
-        if !matches!(digits.len(), 2 | 4 | 8 | 16) {
+        if !matches!(digits.len(), 2 | 4 | 6 | 8 | 16) {
             return Err(error.into());
         }
         let w = Self::new(
@@ -137,7 +137,11 @@ impl Word {
     }
 
     pub fn eval(self, input: &str) -> Result<Self, String> {
+        self.evaluate(input).map(|v| v.0)
+    }
+    pub fn evaluate(self, input: &str) -> Result<(Self, Option<(bool, bool)>), String> {
         let mut parser = Parser {
+            flags: None,
             rest: input.trim(),
             word: self,
         };
@@ -145,7 +149,7 @@ impl Word {
         if !parser.rest.trim().is_empty() {
             return Err("Expected an operator or the end of the expression.".into());
         }
-        Ok(Self::new(v, self.width))
+        Ok((Self::new(v, self.width), parser.flags))
     }
 }
 
@@ -153,6 +157,7 @@ impl Word {
 struct Parser<'a> {
     rest: &'a str,
     word: Word,
+    flags: Option<(bool, bool)>,
 }
 impl Parser<'_> {
     fn take(&mut self, prefix: &str) -> bool {
@@ -200,7 +205,7 @@ impl Parser<'_> {
             return Err("Too many nested operations.".into());
         }
         let mut a = self.atom(depth)?;
-        const OPS: [(&str, u8); 9] = [
+        const OPS: [(&str, u8); 10] = [
             ("|", 1),
             ("^", 2),
             ("&", 3),
@@ -210,6 +215,7 @@ impl Parser<'_> {
             ("-", 5),
             ("*", 6),
             ("/", 6),
+            ("%", 6),
         ];
         while let Some((op, prec)) = OPS
             .into_iter()
@@ -221,10 +227,11 @@ impl Parser<'_> {
         }
         Ok(a)
     }
-    fn binary(&self, a: u64, op: &str, b: u64) -> Result<u64, String> {
+    fn binary(&mut self, a: u64, op: &str, b: u64) -> Result<u64, String> {
         let left = Word::new(a, self.word.width);
         let count = b.min(64) as u32;
         let b = Word::new(b, self.word.width).raw;
+        self.flags = arithmetic_flags(left, Word::new(b, left.width), op);
         let v = match op {
             "<<" => left.apply(Op::Left, count).raw,
             ">>" => left.apply(Op::Right, count).raw,
@@ -234,6 +241,7 @@ impl Parser<'_> {
             "+" => a.wrapping_add(b),
             "-" => a.wrapping_sub(b),
             "*" => a.wrapping_mul(b),
+            "%" => left.raw.checked_rem(b).ok_or("Modulo by zero.")?,
             "/" => left
                 .raw
                 .checked_div(b)
@@ -287,7 +295,20 @@ mod tests {
             Word::parse_bytes("0xff, 0x34, 0x12, 0x00", true).unwrap(),
             word
         );
-        for invalid in ["", "12 34 56", "GG", "1 2", "00💡"] {
+        assert_eq!(
+            Word::parse_bytes("12 34 56", true).unwrap(),
+            Word::new(0x563412, 24)
+        );
+        assert_eq!(
+            word.evaluate("0xffffffff + 1").unwrap().1,
+            Some((true, false))
+        );
+        assert_eq!(
+            word.evaluate("0x7fffffff + 1").unwrap().1,
+            Some((false, true))
+        );
+        assert_eq!(word.eval("17 % 5").unwrap().raw, 2);
+        for invalid in ["", "12 34 56 78 90", "GG", "1 2", "00💡"] {
             assert!(Word::parse_bytes(invalid, false).is_err());
         }
     }
@@ -321,4 +342,19 @@ mod tests {
             assert!(w.eval(invalid).is_err());
         }
     }
+}
+
+fn arithmetic_flags(a: Word, b: Word, op: &str) -> Option<(bool, bool)> {
+    let (x, y) = (a.signed() as i128, b.signed() as i128);
+    let (u, v) = (a.raw as u128, b.raw as u128);
+    let limit = 1u128 << a.width;
+    let (carry, signed) = match op {
+        "+" => (u + v >= limit, x + y),
+        "-" => (u < v, x - y),
+        "*" => (u * v >= limit, x * y),
+        "/" | "%" => (false, 0),
+        _ => return None,
+    };
+    let bound = (limit / 2) as i128;
+    Some((carry, !(-bound..bound).contains(&signed)))
 }

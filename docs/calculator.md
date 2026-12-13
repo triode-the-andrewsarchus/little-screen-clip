@@ -13,7 +13,15 @@ Press **F4** and select **Standard**. Type in the bottom input and press Enter. 
 | `det [1 2; 3 4]` | Compute a determinant |
 | `10 km to mi` | Convert units with Sage |
 
-The tape is local to this popup. Use `#1` for the first calculation. Up to 20 recent reusable expressions are available. References replay the math against each engine, with variable bindings expanded when the row is submitted. The calculator withholds flagged results from reuse. Clear tape also stops workers and clears assignments.
+Simple expressions preview an approximate result while typing. Try `sin(30°)` for degrees or `sin(pi/6)` for radians. Use `ans` for the latest reusable result.
+
+**Tools** opens an inline panel. **Number format** sets decimal places, significant figures, scientific or engineering notation for approximations. **Constants** inserts a numeric value into your expression. Units shown are descriptive. In **Complex plane**, enter pairs like `1,2 ; -3,4` or choose polynomial roots and enter coefficients such as `1 0 1`. Apply a transform such as `z^2`, `conj(z)` or `exp(i*pi/4)*z` to the points.
+
+![Complex conjugate roots of x² + 1](assets/calculator-complex.png)
+
+The live tape is local to this popup. **Tools → History** searches the tape or optionally remembers up to 256 inputs and result summaries in `calculator-history.json` in your user configuration directory. Choosing a row restores its input for editing. Opening history never reruns calculations. Clear tape leaves saved history alone. Erase saved history or disable saving to remove archived entries.
+
+Use `#1` for the first calculation. Up to 20 recent reusable expressions are available. References replay the math against each engine, with variable bindings expanded when the row is submitted. The calculator withholds flagged results from reuse. Clear tape also stops workers and clears assignments.
 
 The tape shows decimal approximations alongside exact values when available, including lists and solution sets. Use **Copy** for raw engine text, **Copy LaTeX** for the engine’s TeX source when available and **Copy ≈** for a decimal. One-variable real solution sets are compared independently of the order in which the engines return their roots.
 
@@ -24,6 +32,12 @@ Scroll over a graph to zoom at the pointer, drag to pan, and double-click to res
 Move the pointer within 18 screen points horizontally of a local minimum, maximum or zero crossing to snap the crosshair to it.
 
 ![Snapping to a maximum on a sine plot](assets/calculator-plot.png)
+
+## Interactive plots
+
+Try `plot a*sin(b*x)`. Unassigned parameters start at 1. Each curve has its own sliders. Choose **Measure** and click twice to see the change in X and Y, secant slope and estimated signed integral for each curve. A third click starts a new interval. Unresolved estimates can indicate a discontinuity or insufficient sampling.
+
+![Adjustable sine curve with measurement cursors](assets/calculator-measure.png)
 
 ## Combining curves
 
@@ -57,7 +71,7 @@ Keep the helpers beside the workbench executable. Each engine runs in a separate
 
 Yellow flags a conflict, warning or failed sample check. A two-to-one split names the matching engines. Red means three pairwise disagreements. Errors, missing engines and inconclusive results abstain. Unmatched symbolic forms without enough comparable values remain visible for inspection.
 
-Comparison uses text equality, numeric agreement (absolute tolerance 1e-10 plus relative tolerance 1e-8), or matching finite samples in one variable. Sample checks compare slopes for first derivatives and antiderivatives, and two Simpson estimates for supported finite integrals. These heuristics can miss narrow peaks, singularities and domain restrictions. Agreement never proves correctness.
+Comparison uses text equality, numeric agreement (absolute tolerance 1e-10 plus relative tolerance 1e-8), or matching finite samples in one variable. For supported solve results, the calculator substitutes real roots back into the equation. This checks candidates and cannot establish completeness. Sample checks compare slopes for first derivatives and antiderivatives, and two Simpson estimates for supported finite integrals. These heuristics can miss narrow peaks, singularities and domain restrictions. Agreement never proves correctness.
 
 ## Local timing
 

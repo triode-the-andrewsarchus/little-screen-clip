@@ -1,5 +1,6 @@
 //! Interactive fixed-width calculator. Edits do not mutate the word until committed.
 mod custom;
+mod details;
 mod inspect;
 mod word;
 use super::AppPalette;
@@ -82,6 +83,7 @@ impl Input {
 #[derive(Default)]
 pub(super) struct BitCalculator {
     word: Word,
+    details: details::Details,
     check_little: bool,
     custom: Option<custom::Custom>,
     history: Vec<(bool, String)>,
@@ -97,6 +99,11 @@ pub(super) struct BitCalculator {
 
 impl BitCalculator {
     fn change(&mut self, next: Word) {
+        self.details.flags = None;
+        self.details.literal = None;
+        if self.word.width != next.width {
+            self.details.range = None;
+        }
         if self.word != next {
             if self.undo.len() == 128 {
                 self.undo.remove(0);
@@ -110,21 +117,32 @@ impl BitCalculator {
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Word size");
-            for width in [8, 16, 32, 64] {
+            for width in [8, 16, 24, 32, 64] {
                 if ui
                     .selectable_label(self.word.width == width, format!("{width} bit"))
-                    .on_hover_text("Narrowing keeps the low bits. Widening fills with zeros.")
+                    .on_hover_text("Narrowing keeps low bits. Sign extend controls widening.")
                     .clicked()
                 {
-                    self.change(Word::new(self.word.raw, width));
+                    self.change(Word::new(
+                        if self.details.sign {
+                            self.word.signed() as u64
+                        } else {
+                            self.word.raw
+                        },
+                        width,
+                    ));
                     self.browsing = None;
                 }
             }
             ui.separator();
             let w = self.word;
-            ui.label(format!("{} bits set", w.raw.count_ones()));
+            ui.checkbox(&mut self.details.sign, "Sign extend");
+            if matches!(w.width, 24 | 32) {
+                details::swatch(ui, w);
+            }
+            ui.label(format!("{} set", w.raw.count_ones()));
             ui.weak(format!(
-                "{} leading zeros   ·   {} trailing zeros",
+                "{} leading · {} trailing zeros",
                 w.raw.leading_zeros() - (64 - w.width),
                 w.raw.trailing_zeros().min(w.width)
             ));
@@ -135,6 +153,9 @@ impl BitCalculator {
                     && let Some(next) = self.redo.pop()
                 {
                     self.undo.push(self.word);
+                    self.details.range = None;
+                    self.details.flags = None;
+                    self.details.literal = None;
                     self.word = next;
                     self.error = None;
                 }
@@ -144,6 +165,9 @@ impl BitCalculator {
                     && let Some(prev) = self.undo.pop()
                 {
                     self.redo.push(self.word);
+                    self.details.range = None;
+                    self.details.flags = None;
+                    self.details.literal = None;
                     self.word = prev;
                     self.error = None;
                 }
@@ -152,7 +176,13 @@ impl BitCalculator {
     }
     fn board(&mut self, ui: &mut Ui) {
         let w = self.word;
-        let per_line = if ui.available_width() < 880. { 16 } else { 32 }.min(w.width);
+        let per_line = if ui.available_width() < 880. && w.width == 24 {
+            12
+        } else if ui.available_width() < 880. {
+            16.min(w.width)
+        } else {
+            32.min(w.width)
+        };
         let groups = per_line / 4;
         let size = ((ui.available_width() - 10. * (groups - 1) as f32) / per_line as f32).min(57.);
         let offset = ((ui.available_width() - size * per_line as f32 - 10. * (groups - 1) as f32)
@@ -202,11 +232,16 @@ impl BitCalculator {
                                         button
                                     }
                                 };
-                                if ui
-                                    .add_sized([size - 2., 34.], button)
-                                    .on_hover_text(format!("Bit {i}   ·   0x{mask:X}   ·   {mask}"))
-                                    .clicked()
-                                {
+                                let r = ui
+                                    .add_sized(
+                                        [size - 2., 34.],
+                                        button.sense(egui::Sense::click_and_drag()),
+                                    )
+                                    .on_hover_text(format!(
+                                        "Bit {i} · 0x{mask:X} · {mask} · drag to select"
+                                    ));
+                                self.details.mark(&r, w, i);
+                                if r.clicked() {
                                     self.change(Word::new(w.raw ^ mask, w.width));
                                 }
                                 ui.add_space(2.);
@@ -265,6 +300,18 @@ impl BitCalculator {
                 }
             }
             ui.separator();
+            if ui
+                .selectable_label(self.details.pin.is_some(), "Pin")
+                .on_hover_text("Compare with this word")
+                .clicked()
+            {
+                self.details.pin = if self.details.pin.is_some() {
+                    None
+                } else {
+                    Some(self.word)
+                };
+            }
+            ui.toggle_value(&mut self.details.open, "Details");
             if ui.button("Copy binary").clicked() {
                 ui.ctx().copy_text(format!(
                     "0b{:0width$b}",
@@ -427,8 +474,12 @@ impl BitCalculator {
             let id = ui.make_persistent_id("bit_expression");
             self.history_keys(ui, id);
             ui.label("Hex");
-            for (little,label) in [(false,"BE"),(true,"LE")] {
-                if ui.selectable_value(&mut self.little, little,label).on_hover_text("Byte order for standalone 0x input. Expression masks keep their numeric value.").changed() {
+            for (little, label) in [(false, "BE"), (true, "LE")] {
+                if ui
+                    .selectable_value(&mut self.little, little, label)
+                    .on_hover_text("Byte order for standalone hex input. Masks stay numeric.")
+                    .changed()
+                {
                     self.browsing = None;
                     self.error = None;
                 }
@@ -459,7 +510,15 @@ impl BitCalculator {
             {
                 match Input::auto(&self.text, self.word, self.little) {
                     Ok(next) => {
+                        let flags = self.word.evaluate(self.text.trim()).ok().and_then(|r| r.1);
                         self.change(next);
+                        self.details.flags = flags;
+                        let literal = self.text.trim();
+                        if literal.starts_with(['f', 'F'])
+                            || (literal.contains(['.', 'e', 'E']) && literal.parse::<f64>().is_ok())
+                        {
+                            self.details.literal = Some(literal.into());
+                        }
                         self.browsing = None;
                         if self.history.len() == 128 {
                             self.history.remove(0);
@@ -476,7 +535,7 @@ impl BitCalculator {
                 ui.label("Integer expressions wrap to the word size.");
                 ui.label("Click a value to edit it. Click its icon to copy.");
                 ui.monospace("0xFF   0b1010   0o77   -1   x");
-                ui.monospace("~   &   |   ^   <<   >>   +   -   *   /   ( )");
+                ui.monospace("~   &   |   ^   <<   >>   +   -   *   /   %   ( )");
                 ui.label("Division and >> are unsigned. SAR preserves the sign.");
                 ui.label("Decimals use Float64 at 64 bits and Float32 otherwise.");
                 ui.monospace("f32:1   f64:1   Q15:0.5   Q31:-0.5");
@@ -501,6 +560,24 @@ impl BitCalculator {
                 ui.add_space(2.);
                 self.board(ui);
                 self.operations(ui);
+                if let Some((c, v)) = self.details.flags {
+                    ui.monospace(format!(
+                        "C {}   V {}   Z {}   N {}",
+                        c as u8,
+                        v as u8,
+                        (self.word.raw == 0) as u8,
+                        (self.word.signed() < 0) as u8
+                    ))
+                    .on_hover_text("Carry (borrow on subtract), signed overflow, zero, negative");
+                }
+                if let Some(w) = self.details.summary(ui, self.word) {
+                    self.change(w);
+                }
+                if self.details.open
+                    && let Some(w) = self.details.extra(ui, self.word)
+                {
+                    self.change(w);
+                }
                 ui.separator();
                 self.formats(ui);
                 ui.separator();
@@ -508,6 +585,7 @@ impl BitCalculator {
                     ui,
                     self.word,
                     self.check_little,
+                    self.details.open,
                 );
             });
     }

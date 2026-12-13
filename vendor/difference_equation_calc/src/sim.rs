@@ -1,6 +1,6 @@
 use crate::ast::Equation;
-use crate::deps::{analyze_dependencies, DependencyError};
-use crate::eval::{eval_expr, EvalContext, EvalError};
+use crate::deps::{DependencyError, analyze_dependencies};
+use crate::eval::{EvalContext, EvalError, eval_expr};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
@@ -72,6 +72,7 @@ impl SimulationResult {
 }
 
 pub struct SimulationContext<'a> {
+    pub quantizer: &'a dyn Fn(f64) -> f64,
     pub current_step: usize,
     pub completed_history: &'a HashMap<String, Vec<f64>>,
     pub current_step_values: &'a HashMap<String, f64>,
@@ -79,6 +80,9 @@ pub struct SimulationContext<'a> {
 }
 
 impl<'a> EvalContext for SimulationContext<'a> {
+    fn quantize(&self, v: f64) -> f64 {
+        (self.quantizer)(v)
+    }
     fn get_state(&self, variable: &str, offset: i64) -> Result<f64, EvalError> {
         // Recurrence offset: relative to current timestep n
         // If offset == 1 (or target_offset), check if already computed at current step
@@ -174,6 +178,30 @@ pub fn run_simulation(
     parameters: &HashMap<String, f64>,
     sample_count: usize,
 ) -> Result<SimulationResult, SimulationSetupError> {
+    simulate_with_input(
+        equations,
+        initial_conditions,
+        parameters,
+        sample_count,
+        None,
+        &|v| v,
+    )
+}
+
+/// Replace one source signal, optionally rounding each scalar operation.
+pub fn simulate_with_input(
+    equations: &[Equation],
+    initial_conditions: &HashMap<String, f64>,
+    parameters: &HashMap<String, f64>,
+    sample_count: usize,
+    input: Option<(&str, &[f64])>,
+    quantizer: &dyn Fn(f64) -> f64,
+) -> Result<SimulationResult, SimulationSetupError> {
+    let sample = |var: &str, i: usize| {
+        input
+            .filter(|(name, _)| *name == var)
+            .map(|(_, data)| data.get(i).copied().unwrap_or_default())
+    };
     if equations.is_empty() {
         return Ok(SimulationResult {
             series: HashMap::new(),
@@ -195,7 +223,7 @@ pub fn run_simulation(
     for var in &dep_info.eval_order {
         let mut buf = Vec::with_capacity(sample_count);
         let init = initial_conditions.get(var).copied().unwrap_or(0.0);
-        buf.push(init);
+        buf.push(quantizer(sample(var, 0).unwrap_or(init)));
         history.insert(var.clone(), buf);
     }
 
@@ -212,7 +240,12 @@ pub fn run_simulation(
     for n in 0..sample_count.saturating_sub(1) {
         for eq in &ordered {
             let var = &eq.target_var;
+            if let Some(value) = sample(var, n + 1) {
+                history.get_mut(var).unwrap().push(quantizer(value));
+                continue;
+            }
             let ctx = SimulationContext {
+                quantizer,
                 current_step: n,
                 completed_history: &history,
                 current_step_values: &current_step_values,

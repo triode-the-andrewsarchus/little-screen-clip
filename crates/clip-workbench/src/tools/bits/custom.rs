@@ -12,8 +12,17 @@ use std::path::PathBuf;
 struct Parameters {
     polynomial: String,
     initial: String,
+    #[serde(default)]
+    refin: bool,
+    #[serde(default)]
+    refout: bool,
+    #[serde(default = "zero")]
+    xor: String,
 }
 
+fn zero() -> String {
+    "0".into()
+}
 impl Parameters {
     fn parse(&self, width: u32) -> Option<(u16, u16)> {
         let hex = |s: &str| {
@@ -31,15 +40,16 @@ impl Parameters {
             }
             u16::from_str_radix(digits, 16).ok()
         };
+        hex(&self.xor)?;
         Some((hex(&self.polynomial)?, hex(&self.initial)?))
     }
 
-    fn row(&mut self, ui: &mut Ui, width: u32, data: &[u8]) -> bool {
+    fn row(&mut self, ui: &mut Ui, width: u32, data: &[u8], advanced: bool) -> bool {
         let digits = (width / 4) as usize;
         let mut changed = false;
         ui.horizontal(|ui| {
             ui.strong(format!("CRC-{width} (Custom)")).on_hover_text(
-                "MSB first, no reflection or final XOR. Omit the leading polynomial term.",
+                "Open Details for reflection and final XOR. Omit the leading polynomial term.",
             );
             for (label, text) in [("Poly", &mut self.polynomial), ("Init", &mut self.initial)] {
                 ui.weak(label);
@@ -55,7 +65,7 @@ impl Parameters {
                     .changed();
             }
             if let Some((poly, init)) = self.parse(width) {
-                let value = checksum(data, width, poly, init);
+                let value = self.calculate(data, width, poly, init);
                 let hex = format!("0x{value:0digits$X}");
                 let icon = Icon::Copy.image_tinted(15., ui.visuals().text_color());
                 if ui
@@ -73,7 +83,44 @@ impl Parameters {
                 );
             }
         });
+        if advanced {
+            ui.horizontal(|ui| {
+                changed |= ui
+                    .checkbox(&mut self.refin, "RefIn")
+                    .on_hover_text("Reverse each input byte")
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut self.refout, "RefOut")
+                    .on_hover_text("Reverse the final register before XOR")
+                    .changed();
+                ui.label("XOR out");
+                changed |= ui
+                    .add(TextEdit::singleline(&mut self.xor).desired_width(76.))
+                    .changed();
+            });
+        }
         changed
+    }
+    fn calculate(&self, data: &[u8], width: u32, poly: u16, init: u16) -> u16 {
+        let mut bytes = data.to_vec();
+        if self.refin {
+            bytes.iter_mut().for_each(|v| *v = v.reverse_bits());
+        }
+        let crc = checksum(&bytes, width, poly, init);
+        let result = if self.refout {
+            crc.reverse_bits() >> (16 - width)
+        } else {
+            crc
+        };
+        let xor = self.xor.trim();
+        result
+            ^ u16::from_str_radix(
+                xor.strip_prefix("0x")
+                    .or_else(|| xor.strip_prefix("0X"))
+                    .unwrap_or(xor),
+                16,
+            )
+            .unwrap_or(0)
     }
 }
 
@@ -100,10 +147,16 @@ impl Default for Settings {
         Self {
             crc8: Parameters {
                 polynomial: "07".into(),
+                refin: false,
+                refout: false,
+                xor: zero(),
                 initial: "00".into(),
             },
             crc16: Parameters {
                 polynomial: "1021".into(),
+                refin: false,
+                refout: false,
+                xor: zero(),
                 initial: "FFFF".into(),
             },
         }
@@ -173,7 +226,7 @@ impl Custom {
         Ok(())
     }
 
-    pub fn show(&mut self, ui: &mut Ui, word: Word, little: bool) {
+    pub fn show(&mut self, ui: &mut Ui, word: Word, little: bool, advanced: bool) {
         let data = word.active_bytes(little);
         let count = if ui.available_width() >= 1070. { 2 } else { 1 };
         let mut save = false;
@@ -185,7 +238,9 @@ impl Custom {
             .into_iter()
             .enumerate()
             {
-                if fields.row(&mut cols[i % count], width, &data) && fields.parse(width).is_some() {
+                if fields.row(&mut cols[i % count], width, &data, advanced)
+                    && fields.parse(width).is_some()
+                {
                     *valid = fields.clone();
                     save = true;
                 }
@@ -207,6 +262,11 @@ mod tests {
     #[test]
     fn matches_reference_crcs() {
         let bytes = b"123456789";
+        let mut p = Settings::default().crc16;
+        p.refin = true;
+        p.refout = true;
+        p.xor = "ffff".into();
+        assert_eq!(p.calculate(bytes, 16, 0x1021, 0xffff), 0x906e);
         assert_eq!(checksum(bytes, 8, 7, 0), 0xF4);
         assert_eq!(checksum(bytes, 16, 0x1021, 0xffff), 0x29B1);
         assert_eq!(checksum(bytes, 16, 0x1021, 0), 0x31C3);
@@ -217,6 +277,9 @@ mod tests {
     fn validates_width_and_optional_hex_prefix() {
         let mut p = Parameters {
             polynomial: "0X1d".into(),
+            refin: false,
+            refout: false,
+            xor: zero(),
             initial: "ff".into(),
         };
         assert_eq!(p.parse(8), Some((29, 255)));
