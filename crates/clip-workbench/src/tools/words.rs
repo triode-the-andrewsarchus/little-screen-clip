@@ -211,7 +211,7 @@ fn entry_ui(ui: &mut Ui, entry: &Entry) {
     }
     if !entry.origin.is_empty() {
         egui::CollapsingHeader::new("Etymology")
-            .default_open(true)
+            .default_open(false)
             .show(ui, |ui| {
                 ui.label(&entry.origin);
             });
