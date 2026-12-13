@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub use little_clip_core::config::{
-    DEFAULT_BIG_LAMA_MODEL_URL, DEFAULT_DEPTH_ANYTHING_V2_MODEL_URL,
+    DEFAULT_BIG_LAMA_MODEL_URL, DEFAULT_DEPTH_ANYTHING_V3_MODEL_URL,
     DEFAULT_FEYNOBG_FP16_MODEL_URL, DEFAULT_MOBILE_SAM_DECODER_MODEL_URL,
     DEFAULT_MOBILE_SAM_ENCODER_MODEL_URL, DEFAULT_SIGLIP2_GIANT_MODEL_URL,
     DEFAULT_SIGLIP2_GIANT_TEXT_MODEL_URL, DEFAULT_SIGLIP2_GIANT_TOKENIZER_URL,
@@ -21,8 +21,8 @@ pub const FEYNOBG_FP16_MODEL_URL: &str = DEFAULT_FEYNOBG_FP16_MODEL_URL;
 pub const RMBG_14_MODEL_NAME: &str = FEYNOBG_FP16_MODEL_NAME;
 pub const RMBG_14_MODEL_URL: &str = FEYNOBG_FP16_MODEL_URL;
 
-pub const DEPTH_ANYTHING_V2_MODEL_NAME: &str = "depth-anything-v2-small.onnx";
-pub const DEPTH_ANYTHING_V2_MODEL_URL: &str = DEFAULT_DEPTH_ANYTHING_V2_MODEL_URL;
+pub const DEPTH_ANYTHING_V3_MODEL_NAME: &str = "da3_small.onnx";
+pub const DEPTH_ANYTHING_V3_MODEL_URL: &str = DEFAULT_DEPTH_ANYTHING_V3_MODEL_URL;
 
 pub const MOBILE_SAM_ENCODER_MODEL_NAME: &str = "mobile_sam_encoder.onnx";
 pub const MOBILE_SAM_ENCODER_MODEL_URL: &str = DEFAULT_MOBILE_SAM_ENCODER_MODEL_URL;
@@ -253,7 +253,7 @@ pub fn resolve_model_url(model_name: &str, url_override: Option<&str>) -> String
     match model_name {
         BIG_LAMA_MODEL_NAME => config.lama_model_url().to_string(),
         FEYNOBG_FP16_MODEL_NAME | "rmbg-1.4.onnx" => config.rmbg_model_url().to_string(),
-        DEPTH_ANYTHING_V2_MODEL_NAME => config.depth_model_url().to_string(),
+        DEPTH_ANYTHING_V3_MODEL_NAME => config.depth_model_url().to_string(),
         MOBILE_SAM_ENCODER_MODEL_NAME => config.sam_encoder_model_url().to_string(),
         MOBILE_SAM_DECODER_MODEL_NAME => config.sam_decoder_model_url().to_string(),
         SIGLIP2_GIANT_MODEL_NAME => config.siglip2_giant_model_url().to_string(),
@@ -268,7 +268,7 @@ pub fn resolve_model_url(model_name: &str, url_override: Option<&str>) -> String
 pub fn expected_model_size(model_name: &str) -> Option<u64> {
     match model_name {
         FEYNOBG_FP16_MODEL_NAME => Some(563_545_826),
-        DEPTH_ANYTHING_V2_MODEL_NAME => Some(99_110_037),
+        DEPTH_ANYTHING_V3_MODEL_NAME => Some(100_704_575),
         BIG_LAMA_MODEL_NAME => Some(208_851_664),
         "rmbg-1.4.onnx" => Some(176_153_355),
         MOBILE_SAM_ENCODER_MODEL_NAME => Some(28_157_093),
@@ -706,7 +706,10 @@ fn transfer_model(
 }
 
 fn is_valid_cached_model(model_name: &str, size: u64) -> bool {
-    if model_name == SIGLIP2_GIANT_MODEL_DATA_NAME {
+    if matches!(
+        model_name,
+        SIGLIP2_GIANT_MODEL_DATA_NAME | DEPTH_ANYTHING_V3_MODEL_NAME
+    ) {
         return expected_model_size(model_name) == Some(size);
     }
     size > MIN_VALID_MODEL_BYTES
@@ -934,8 +937,8 @@ mod tests {
         const CHILD_FLAG: &str = "LITTLE_CLIP_ORT_CPU_FALLBACK_TEST";
         if std::env::var_os(CHILD_FLAG).is_some() {
             let mut session =
-                load_session(&models_cache_dir().join(DEPTH_ANYTHING_V2_MODEL_NAME)).unwrap();
-            let outputs = session.run([float_input(&[1, 3, 518, 518])]).unwrap();
+                load_session(&models_cache_dir().join(DEPTH_ANYTHING_V3_MODEL_NAME)).unwrap();
+            let outputs = session.run([depth_input()]).unwrap();
             assert!(!outputs[0].try_extract_array::<f32>().unwrap().is_empty());
             return;
         }
@@ -956,6 +959,12 @@ mod tests {
         );
     }
 
+    fn depth_input() -> ort::session::SessionInputValue<'static> {
+        ort::value::Tensor::from_array(([1, 518, 518, 3], vec![0_u8; 518 * 518 * 3]))
+            .unwrap()
+            .into()
+    }
+
     fn float_input(shape: &[i64]) -> ort::session::SessionInputValue<'static> {
         let count = shape.iter().product::<i64>() as usize;
         ort::value::Tensor::from_array((shape.to_vec(), vec![0.0_f32; count]))
@@ -969,8 +978,8 @@ mod tests {
         assert_cuda_execution(FEYNOBG_FP16_MODEL_NAME, |session| {
             session.run([float_input(&[1, 3, 1024, 1024])]).unwrap();
         });
-        assert_cuda_execution(DEPTH_ANYTHING_V2_MODEL_NAME, |session| {
-            session.run([float_input(&[1, 3, 518, 518])]).unwrap();
+        assert_cuda_execution(DEPTH_ANYTHING_V3_MODEL_NAME, |session| {
+            session.run([depth_input()]).unwrap();
         });
         assert_cuda_execution(BIG_LAMA_MODEL_NAME, |session| {
             session
@@ -1030,7 +1039,7 @@ mod tests {
         assert_eq!(resolve_model_url(BIG_LAMA_MODEL_NAME, Some(custom)), custom);
         assert_eq!(resolve_model_url(RMBG_14_MODEL_NAME, Some(custom)), custom);
         assert_eq!(
-            resolve_model_url(DEPTH_ANYTHING_V2_MODEL_NAME, Some(custom)),
+            resolve_model_url(DEPTH_ANYTHING_V3_MODEL_NAME, Some(custom)),
             custom
         );
         assert_eq!(
@@ -1070,8 +1079,8 @@ mod tests {
             RMBG_14_MODEL_URL
         );
         assert_eq!(
-            resolve_model_url(DEPTH_ANYTHING_V2_MODEL_NAME, None),
-            DEPTH_ANYTHING_V2_MODEL_URL
+            resolve_model_url(DEPTH_ANYTHING_V3_MODEL_NAME, None),
+            DEPTH_ANYTHING_V3_MODEL_URL
         );
         assert_eq!(
             resolve_model_url(MOBILE_SAM_ENCODER_MODEL_NAME, None),

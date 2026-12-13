@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
+import numpy as np
 from PIL import Image
 
 import depth_estimation
@@ -48,11 +50,10 @@ class ImageWorkerInputTests(unittest.TestCase):
         tokenizer = Mock()
         own_tokenizer, fallback_tokenizer = object(), object()
         tokenizer.from_pretrained.side_effect = [own_tokenizer, ValueError("missing tokenizer"), fallback_tokenizer]
-        pipeline = Mock(return_value=Mock(return_value={"depth": image.convert("L")}))
         modules = {
             "torch": SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False), inference_mode=nullcontext),
             "nobg": SimpleNamespace(AutoModel=Mock(), BiRefNet=birefnet, Sam3=sam3),
-            "transformers": SimpleNamespace(AutoTokenizer=tokenizer, pipeline=pipeline),
+            "transformers": SimpleNamespace(AutoTokenizer=tokenizer),
         }
         with tempfile.TemporaryDirectory() as temporary, patch.dict(sys.modules, modules):
             output = Path(temporary) / "result.png"
@@ -60,7 +61,6 @@ class ImageWorkerInputTests(unittest.TestCase):
                 (remove_bg, []),
                 (remove_bg, ["--prompt", "person"]),
                 (remove_bg, ["--prompt", "person"]),
-                (depth_estimation, []),
             ):
                 with patch.object(sys, "argv", [module.__file__, "-", str(output), *options]), \
                      patch.object(module, "load_image", return_value=image), \
@@ -78,7 +78,30 @@ class ImageWorkerInputTests(unittest.TestCase):
             call(remove_bg.CLIP_TOKENIZER, revision=remove_bg.CLIP_TOKENIZER_REVISION),
         ])
         self.assertEqual(model.process.call_args.kwargs["tokenizer"], fallback_tokenizer)
-        pipeline.assert_called_once_with(
-            task="depth-estimation", model=depth_estimation.MODEL,
-            revision=depth_estimation.MODEL_REVISION, device="cpu",
+
+    def test_depth_v3_uses_pinned_rgb_model_and_crops_before_normalization(self):
+        download = Mock(return_value="da3_small.onnx")
+        session = Mock()
+        distances = np.full((1, 518, 518), 100, dtype=np.float32)
+        distances[:, 129:388, :259] = 1
+        distances[:, 129:388, 259:] = 3
+        session.run.return_value = [distances]
+        modules = {
+            "onnxruntime": SimpleNamespace(InferenceSession=Mock(return_value=session)),
+            "huggingface_hub": SimpleNamespace(hf_hub_download=download),
+        }
+        with tempfile.TemporaryDirectory() as cache, patch.dict(sys.modules, modules), \
+             patch.dict(os.environ, {"XDG_CACHE_HOME": cache}):
+            result = depth_estimation.predict_v3(Image.new("RGB", (4, 2), (10, 20, 30)), None)
+
+        self.assertRegex(depth_estimation.MODEL_REVISION, r"^[a-f0-9]{40}$")
+        download.assert_called_once_with(
+            "zerochocobo/DepthAnything3_ONNX", "da3_small.onnx", revision=depth_estimation.MODEL_REVISION,
         )
+        batch = session.run.call_args.args[1]["image"]
+        self.assertEqual(batch.shape, (1, 518, 518, 3))
+        self.assertEqual(batch.dtype, np.uint8)
+        self.assertEqual(batch[0, 0, 0].tolist(), [10, 20, 30])
+        self.assertEqual(result.size, (518, 259))
+        self.assertEqual(result.getpixel((0, 0)), 255)
+        self.assertEqual(result.getpixel((517, 258)), 0)

@@ -309,8 +309,7 @@ pub const DEFAULT_BIG_LAMA_MODEL_URL: &str = "https://huggingface.co/smile-forge
 pub const DEFAULT_FEYNOBG_FP16_MODEL_URL: &str =
     "https://huggingface.co/PinkPixel/fey-nobg-onnx/resolve/main/model_fp16.onnx";
 pub const DEFAULT_RMBG_14_MODEL_URL: &str = DEFAULT_FEYNOBG_FP16_MODEL_URL;
-pub const DEFAULT_DEPTH_ANYTHING_V2_MODEL_URL: &str =
-    "https://huggingface.co/mtbui2010/depth-anything-v2-small-ONNX/resolve/main/model.onnx";
+pub const DEFAULT_DEPTH_ANYTHING_V3_MODEL_URL: &str = "https://huggingface.co/zerochocobo/DepthAnything3_ONNX/resolve/1b9497b3fe0ef102692dbcaa5e0ce5639c861b41/da3_small.onnx";
 /// Default download URL for the MobileSAM encoder ONNX model.
 pub const DEFAULT_MOBILE_SAM_ENCODER_MODEL_URL: &str =
     "https://huggingface.co/Acly/MobileSAM/resolve/main/mobile_sam_image_encoder.onnx";
@@ -342,7 +341,7 @@ pub struct AiModelsConfig {
         alias = "bg_removal_url"
     )]
     pub rmbg_url: Option<String>,
-    /// Optional URL override for downloading the Depth-Anything-V2 depth estimation ONNX model.
+    /// Optional URL override for downloading the Depth Anything V3 Small depth estimation ONNX model.
     #[serde(alias = "depth_anything_url", alias = "depth_model_url")]
     pub depth_url: Option<String>,
     /// Optional URL override for downloading the MobileSAM encoder ONNX model.
@@ -527,7 +526,7 @@ pub struct ImageConfig {
     /// Optional URL override for downloading the RMBG-1.4 background removal ONNX model.
     #[serde(default)]
     pub rmbg_model_url: Option<String>,
-    /// Optional URL override for downloading the Depth-Anything-V2 depth estimation ONNX model.
+    /// Optional URL override for downloading the Depth Anything V3 Small depth estimation ONNX model.
     #[serde(default)]
     pub depth_model_url: Option<String>,
     /// Optional URL override for downloading the MobileSAM encoder ONNX model.
@@ -1092,7 +1091,7 @@ impl AppConfig {
         self.rmbg_model_url()
     }
 
-    /// Returns the URL for downloading the Depth-Anything-V2 depth estimation ONNX model.
+    /// Returns the URL for downloading the Depth Anything V3 Small depth estimation ONNX model.
     pub fn depth_model_url(&self) -> &str {
         self.ai_models
             .depth_url
@@ -1104,7 +1103,7 @@ impl AppConfig {
                     .as_deref()
                     .and_then(trim_nonempty)
             })
-            .unwrap_or(DEFAULT_DEPTH_ANYTHING_V2_MODEL_URL)
+            .unwrap_or(DEFAULT_DEPTH_ANYTHING_V3_MODEL_URL)
     }
 
     /// Returns the URL for downloading the MobileSAM encoder ONNX model.
@@ -1679,7 +1678,7 @@ siglip2_giant_tokenizer_url = ""
         assert_eq!(default_cfg.rmbg_model_url(), DEFAULT_RMBG_14_MODEL_URL);
         assert_eq!(
             default_cfg.depth_model_url(),
-            DEFAULT_DEPTH_ANYTHING_V2_MODEL_URL
+            DEFAULT_DEPTH_ANYTHING_V3_MODEL_URL
         );
         assert_eq!(
             default_cfg.sam_encoder_model_url(),

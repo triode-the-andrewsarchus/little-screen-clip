@@ -127,7 +127,7 @@ viewer = "nomacs"
 # Override these to point to your own local/S3/mirror URLs to avoid dependency on 3rd-party availability:
 # lama_url = "https://huggingface.co/smile-forge/big-lama-onnx/resolve/main/big-lama.onnx"
 # feynobg_url = "https://huggingface.co/PinkPixel/fey-nobg-onnx/resolve/main/model_fp16.onnx"
-# depth_url = "https://huggingface.co/mtbui2010/depth-anything-v2-small-ONNX/resolve/main/model.onnx"
+# depth_url = "https://huggingface.co/zerochocobo/DepthAnything3_ONNX/resolve/1b9497b3fe0ef102692dbcaa5e0ce5639c861b41/da3_small.onnx"
 # sam_encoder_url = "https://huggingface.co/Acly/MobileSAM/resolve/main/mobile_sam_image_encoder.onnx"
 # sam_decoder_url = "https://huggingface.co/Acly/MobileSAM/resolve/main/sam_mask_decoder_single.onnx"
 # siglip2_giant_url = "https://huggingface.co/onnx-community/siglip2-giant-opt-patch16-256-ONNX/resolve/main/onnx/vision_model_fp16.onnx"
