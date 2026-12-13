@@ -6,7 +6,7 @@ use crate::filter::{
 };
 use crate::ui::format::format_compact_value;
 
-use egui::{epaint::PathShape, pos2, vec2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{epaint::Mesh, pos2, vec2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::f64::consts::PI;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -935,6 +935,25 @@ fn render_zplane_canvas(
     param_changed
 }
 
+// A response curve can have multiple peaks. Join neighboring samples to
+// the baseline so the translucent fill covers each frequency interval once.
+fn response_fill(points: &[Pos2], baseline: f32) -> Mesh {
+    let color = Color32::from_rgba_unmultiplied(40, 120, 200, 35);
+    let mut mesh = Mesh::default();
+    mesh.reserve_vertices(2 * points.len());
+    mesh.reserve_triangles(2 * points.len().saturating_sub(1));
+    for &point in points {
+        let top = mesh.vertices.len() as u32;
+        mesh.colored_vertex(point, color);
+        mesh.colored_vertex(pos2(point.x, baseline), color);
+        if top > 0 {
+            mesh.add_triangle(top - 2, top, top - 1);
+            mesh.add_triangle(top - 1, top, top + 1);
+        }
+    }
+    mesh
+}
+
 fn render_bode_plot_canvas(
     ui: &mut Ui,
     size: Vec2,
@@ -1041,7 +1060,6 @@ fn render_bode_plot_canvas(
     // Evaluate magnitude response across frequency spectrum
     let num_points = 180;
     let mut curve_points: Vec<Pos2> = Vec::with_capacity(num_points);
-    let mut fill_path = vec![pos2(plot_rect.left(), plot_rect.bottom())];
 
     for i in 0..num_points {
         let f_norm = (i as f64 / (num_points - 1) as f64) * 0.50;
@@ -1053,17 +1071,9 @@ fn render_bode_plot_canvas(
         let pt = pos2(x, y);
 
         curve_points.push(pt);
-        fill_path.push(pt);
     }
 
-    fill_path.push(pos2(plot_rect.right(), plot_rect.bottom()));
-
-    // Shaded fill under curve
-    painter.add(PathShape::convex_polygon(
-        fill_path,
-        Color32::from_rgba_unmultiplied(40, 120, 200, 35),
-        Stroke::NONE,
-    ));
+    painter.add(response_fill(&curve_points, plot_rect.bottom()));
 
     // Response Curve line
     for window in curve_points.windows(2) {
@@ -1117,5 +1127,25 @@ fn render_bode_plot_canvas(
                 desc
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_fill_follows_the_valley_between_peaks_without_overlap() {
+        let curve = [pos2(0., 1.), pos2(1., 4.), pos2(2., 0.), pos2(3., 5.)];
+        let mesh = response_fill(&curve, 5.);
+        let mut area = [0.; 3];
+        for triangle in mesh.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices[triangle[i] as usize].pos);
+            let left = a.x.min(b.x).min(c.x);
+            assert_eq!(a.x.max(b.x).max(c.x), left + 1.);
+            area[left as usize] +=
+                ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)).abs() * 0.5;
+        }
+        assert_eq!(area, [2.5, 3., 2.5]);
     }
 }
