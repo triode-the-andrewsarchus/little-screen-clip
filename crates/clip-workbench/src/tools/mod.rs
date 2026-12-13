@@ -1,5 +1,6 @@
 //! Lazy, offline Unicode explorer for the Tools tab.
 mod index;
+mod preview;
 mod sketch;
 
 use crate::{AppPalette, BackgroundJobs, hex_to_c32};
@@ -30,6 +31,7 @@ pub(super) struct Tools {
     forward: Vec<char>,
     drawing: bool,
     sketch: sketch::Sketch,
+    preview: preview::Preview,
     textures: HashMap<char, egui::TextureHandle>,
     copied: Option<Instant>,
     reset_scroll: bool,
@@ -49,6 +51,7 @@ impl Default for Tools {
             forward: Vec::new(),
             drawing: false,
             sketch: Default::default(),
+            preview: Default::default(),
             textures: HashMap::new(),
             copied: None,
             reset_scroll: false,
@@ -122,7 +125,7 @@ impl Tools {
                         let index = catalog
                             .binary_search_by_key(&self.selected, |g| g.ch)
                             .unwrap();
-                        self.inspector(ui, &catalog[index], palette);
+                        self.inspector(ui, index, &catalog[index], palette);
                     });
             });
         egui::Frame::NONE
@@ -205,7 +208,7 @@ impl Tools {
         ui.ctx().request_repaint_after(Duration::from_secs(2));
     }
 
-    fn inspector(&mut self, ui: &mut Ui, glyph: &Glyph, palette: &AppPalette) {
+    fn inspector(&mut self, ui: &mut Ui, index: usize, glyph: &Glyph, palette: &AppPalette) {
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(!self.history.is_empty(), egui::Button::new("Back"))
@@ -245,7 +248,10 @@ impl Tools {
             ui.label("Release to search. Add another stroke to refine.");
             return;
         }
-        paint(ui, &mut self.textures, glyph, rect.shrink(side * 0.16), ink);
+        let target = rect.shrink(side * 0.16);
+        if !self.preview.show(ui, index, target, ink) {
+            paint(ui, &mut self.textures, glyph, target, ink);
+        }
         let code = format!("U+{:04X}", glyph.ch as u32);
         ui.monospace(&code);
         ui.strong(&glyph.name);
