@@ -1,0 +1,537 @@
+//! Interactive fixed-width calculator. Edits do not mutate the word until committed.
+mod word;
+use super::AppPalette;
+use crate::Icon;
+use clip_ui::buttons::ButtonRole;
+use egui::{Button, Color32, RichText, Ui};
+use word::{Op, Word};
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Input {
+    #[default]
+    Integer,
+    Bytes {
+        little: bool,
+    },
+    Float(u32),
+    Fixed(u32),
+}
+impl Input {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Integer => "Integer",
+            Self::Bytes { little: false } => "Bytes BE",
+            Self::Bytes { little: true } => "Bytes LE",
+            Self::Float(32) => "Float32",
+            Self::Float(_) => "Float64",
+            Self::Fixed(16) => "Q15",
+            Self::Fixed(_) => "Q31",
+        }
+    }
+    fn parse(self, text: &str, current: Word) -> Result<Word, String> {
+        let text = text.trim();
+        match self {
+            Self::Integer => current.eval(text),
+            Self::Bytes { little } => Word::parse_bytes(text, little),
+            Self::Float(32) => text
+                .parse::<f32>()
+                .map(|n| Word::new(n.to_bits().into(), 32))
+                .map_err(|_| "Enter a Float32 value.".into()),
+            Self::Float(_) => text
+                .parse::<f64>()
+                .map(|n| Word::new(n.to_bits(), 64))
+                .map_err(|_| "Enter a Float64 value.".into()),
+            Self::Fixed(width) => {
+                let v = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| (-1.0..=1.0).contains(n))
+                    .ok_or("Enter a fraction from −1 to 1. Positive unity saturates.")?;
+                let scale = (1u64 << (width - 1)) as f64;
+                Ok(Word::new(
+                    (v * scale).round().min(scale - 1.) as i64 as u64,
+                    width,
+                ))
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct BitCalculator {
+    word: Word,
+    undo: Vec<Word>,
+    redo: Vec<Word>,
+    count: u32,
+    text: String,
+    input: Input,
+    focus: bool,
+    error: Option<String>,
+    float_colors: bool,
+}
+
+impl BitCalculator {
+    fn change(&mut self, next: Word) {
+        if self.word != next {
+            if self.undo.len() == 128 {
+                self.undo.remove(0);
+            }
+            self.undo.push(self.word);
+            self.redo.clear();
+            self.word = next;
+        }
+        self.error = None;
+    }
+    fn header(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Word size");
+            for width in [8, 16, 32, 64] {
+                if ui
+                    .selectable_label(self.word.width == width, format!("{width} bit"))
+                    .on_hover_text("Narrowing keeps the low bits. Widening fills with zeros.")
+                    .clicked()
+                {
+                    self.change(Word::new(self.word.raw, width));
+                    self.input = Input::Integer;
+                }
+            }
+            ui.separator();
+            let w = self.word;
+            ui.label(format!("{} bits set", w.raw.count_ones()));
+            ui.weak(format!(
+                "{} leading zeros   ·   {} trailing zeros",
+                w.raw.leading_zeros() - (64 - w.width),
+                w.raw.trailing_zeros().min(w.width)
+            ));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(!self.redo.is_empty(), Button::new("Redo"))
+                    .clicked()
+                    && let Some(next) = self.redo.pop()
+                {
+                    self.undo.push(self.word);
+                    self.word = next;
+                    self.error = None;
+                }
+                if ui
+                    .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
+                    .clicked()
+                    && let Some(prev) = self.undo.pop()
+                {
+                    self.redo.push(self.word);
+                    self.word = prev;
+                    self.error = None;
+                }
+            });
+        });
+    }
+    fn board(&mut self, ui: &mut Ui) {
+        let w = self.word;
+        let per_line = if ui.available_width() < 880. { 16 } else { 32 }.min(w.width);
+        let groups = per_line / 4;
+        let size = ((ui.available_width() - 10. * (groups - 1) as f32) / per_line as f32).min(57.);
+        let offset = ((ui.available_width() - size * per_line as f32 - 10. * (groups - 1) as f32)
+            * 0.5)
+            .max(0.);
+        for line in (0..w.width / per_line).rev() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                ui.add_space(offset);
+                for group in (0..groups).rev() {
+                    let first = line * per_line + group * 4;
+                    let nibble = (w.raw >> first) & 15;
+                    ui.vertical(|ui| {
+                        ui.set_width(size * 4.);
+                        ui.spacing_mut().item_spacing.y = 1.;
+                        ui.horizontal(|ui| {
+                            for i in (first..first + 4).rev() {
+                                ui.add_sized(
+                                    [size, 16.],
+                                    egui::Label::new(
+                                        RichText::new(i.to_string()).monospace().size(12.).weak(),
+                                    ),
+                                );
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            for i in (first..first + 4).rev() {
+                                let mask = 1u64 << i;
+                                let on = w.raw & mask != 0;
+                                let color = bit_color(ui, w.width, i, self.float_colors);
+                                let digit = RichText::new(if on { "1" } else { "0" })
+                                    .monospace()
+                                    .size(19.)
+                                    .strong();
+                                let button = if on {
+                                    Button::new(digit.color(if ui.visuals().dark_mode {
+                                        Color32::from_rgb(14, 22, 30)
+                                    } else {
+                                        Color32::WHITE
+                                    }))
+                                    .fill(color)
+                                } else {
+                                    let button = Button::new(digit.weak());
+                                    if self.float_colors && w.width >= 32 {
+                                        button.stroke((1., color))
+                                    } else {
+                                        button
+                                    }
+                                };
+                                if ui
+                                    .add_sized([size - 2., 34.], button)
+                                    .on_hover_text(format!("Bit {i}   ·   0x{mask:X}   ·   {mask}"))
+                                    .clicked()
+                                {
+                                    self.change(Word::new(w.raw ^ mask, w.width));
+                                }
+                                ui.add_space(2.);
+                            }
+                        });
+                        ui.add_sized(
+                            [size * 4., 19.],
+                            egui::Label::new(
+                                RichText::new(format!("{nibble:X}")).monospace().strong(),
+                            ),
+                        );
+                    });
+                    if group > 0 {
+                        ui.add_space(10.);
+                    }
+                }
+            });
+        }
+    }
+    fn operations(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (label, op, tip) in [
+                ("Invert", Op::Not, "Toggle all bits"),
+                (
+                    "Reverse bits",
+                    Op::Reverse,
+                    "Reverse the entire bit sequence",
+                ),
+                ("Clear", Op::Clear, "Set all bits to zero"),
+                ("Fill", Op::Fill, "Set all bits to one"),
+            ] {
+                if ui.button(label).on_hover_text(tip).clicked() {
+                    self.change(self.word.apply(op, 0));
+                }
+            }
+            if ui
+                .add_enabled(self.word.width > 8, Button::new("Swap endianness"))
+                .on_hover_text("Reverse byte order, preserving bits in each byte")
+                .clicked()
+            {
+                self.change(self.word.apply(Op::Swap, 0));
+            }
+            ui.separator();
+            ui.label("Shift by");
+            self.count = self.count.clamp(1, self.word.width);
+            ui.add(egui::DragValue::new(&mut self.count).range(1..=self.word.width));
+            for (label, op, tip) in [
+                ("SHL", Op::Left, "Shift left"),
+                ("SHR", Op::Right, "Shift right with zero fill"),
+                ("SAR", Op::SignedRight, "Shift right with sign extension"),
+                ("ROL", Op::RotateLeft, "Rotate left"),
+                ("ROR", Op::RotateRight, "Rotate right"),
+            ] {
+                if ui.button(label).on_hover_text(tip).clicked() {
+                    self.change(self.word.apply(op, self.count));
+                }
+            }
+            ui.separator();
+            if ui.button("Copy binary").clicked() {
+                ui.ctx().copy_text(format!(
+                    "0b{:0width$b}",
+                    self.word.raw,
+                    width = self.word.width as usize
+                ));
+            }
+        });
+    }
+    fn formats(&mut self, ui: &mut Ui) {
+        let w = self.word;
+        ui.spacing_mut().interact_size.y = ((ui.available_height() - 44.) / 9.).clamp(23., 35.);
+        ui.spacing_mut().item_spacing.y = 2.;
+        ui.spacing_mut().button_padding.y = 1.;
+        let mut edit = None;
+        ui.columns(2, |cols| {
+            let left = &mut cols[0];
+            left.strong("Integer");
+            for (label, value) in [
+                ("Hex", w.hex()),
+                ("Unsigned", w.raw.to_string()),
+                ("Signed", w.signed().to_string()),
+                ("Octal", format!("0o{:o}", w.raw)),
+            ] {
+                if readout(left, label, &value) {
+                    edit = Some((Input::Integer, value));
+                }
+            }
+
+            let right = &mut cols[1];
+            right.strong("Byte order");
+            for (label, little) in [("Big-endian", false), ("Little-endian", true)] {
+                let bytes = w.bytes(little);
+                if readout(right, label, &bytes) {
+                    edit = Some((Input::Bytes { little }, bytes));
+                }
+            }
+            readout(right, "ASCII", &w.ascii());
+        });
+        ui.separator();
+        ui.columns(2, |cols| {
+            let left = &mut cols[0];
+            left.strong("Fixed point").on_hover_text(
+                "Signed values from the low 16 or 32 bits. Shorter words are zero extended.",
+            );
+            for width in [16, 32] {
+                let kind = Input::Fixed(width);
+                let raw = Word::new(w.raw, width).signed();
+                let value = (raw as f64 / (1u64 << (width - 1)) as f64).to_string();
+                if readout(left, kind.name(), &value) {
+                    edit = Some((kind, value));
+                }
+            }
+            let right = &mut cols[1];
+            right.horizontal(|ui| {
+                ui.strong("IEEE 754")
+                    .on_hover_text("Uses low bits, zero extending shorter words.");
+                if w.width >= 32 {
+                    ui.checkbox(
+                        &mut self.float_colors,
+                        format!("Color {}-bit fields", w.width),
+                    );
+                }
+            });
+            for (width, value) in [
+                (32, format!("{:?}", f32::from_bits(w.raw as u32))),
+                (64, format!("{:?}", f64::from_bits(w.raw))),
+            ] {
+                let kind = Input::Float(width);
+                if readout(right, kind.name(), &value) {
+                    edit = Some((kind, value));
+                }
+            }
+            if w.width >= 32 {
+                float_fields(right, w);
+            }
+        });
+        if let Some((kind, text)) = edit {
+            self.input = kind;
+            self.text = text;
+            self.focus = true;
+            self.error = None;
+        }
+    }
+    fn prompt(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("bit_input")
+                .selected_text(self.input.name())
+                .width(112.)
+                .show_ui(ui, |ui| {
+                    for kind in [
+                        Input::Integer,
+                        Input::Bytes { little: false },
+                        Input::Bytes { little: true },
+                        Input::Float(32),
+                        Input::Float(64),
+                        Input::Fixed(16),
+                        Input::Fixed(32),
+                    ] {
+                        if ui
+                            .selectable_value(&mut self.input, kind, kind.name())
+                            .changed()
+                        {
+                            self.error = None;
+                        }
+                    }
+                });
+            let hint = match self.input {
+                Input::Integer => "Expression   ·   (x & 0xFF) << 8   ·   x is the current word",
+                Input::Bytes { little: true } => "Little-endian hex bytes   ·   78 56 34 12",
+                Input::Bytes { little: false } => "Big-endian hex bytes   ·   12 34 56 78",
+                Input::Float(_) => "Floating-point value, e.g. -3.5",
+                Input::Fixed(_) => "Fraction from −1 to 1",
+            };
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.text)
+                    .font(egui::TextStyle::Monospace)
+                    .char_limit(1024)
+                    .hint_text(hint)
+                    .desired_width((ui.available_width() - 157.).max(80.)),
+            );
+            let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if response.changed() {
+                self.error = None;
+            }
+            if std::mem::take(&mut self.focus)
+                || (!egui::Popup::is_any_open(ui.ctx()) && ui.memory(|m| m.focused().is_none()))
+            {
+                response.request_focus();
+            }
+            if ui
+                .add(ButtonRole::Primary.button("Apply", palette))
+                .clicked()
+                || enter
+            {
+                match self.input.parse(&self.text, self.word) {
+                    Ok(next) => {
+                        self.change(next);
+                        self.float_colors = matches!(self.input, Input::Float(_));
+                        self.text.clear();
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+                response.request_focus();
+            }
+            ui.menu_button("Syntax", |ui| {
+                ui.label("Integer expressions wrap to the word size.");
+                ui.label("Click a value to edit it. Click its icon to copy.");
+                ui.monospace("0xFF   0b1010   0o77   -1   x");
+                ui.monospace("~   &   |   ^   <<   >>   +   -   *   /   ( )");
+                ui.label("Division and >> are unsigned. SAR preserves the sign.");
+                ui.label("Float and Q inputs select their own word size.");
+                ui.label("Bytes BE / LE accepts 1, 2, 4 or 8 hex bytes.");
+            });
+        });
+    }
+    pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        egui::Panel::bottom("bit_prompt")
+            .resizable(false)
+            .exact_size(ui.spacing().interact_size.y + 12.)
+            .show(ui, |ui| self.prompt(ui, palette));
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("bit_body")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.header(ui);
+                ui.add_space(2.);
+                self.board(ui);
+                self.operations(ui);
+                ui.separator();
+                self.formats(ui);
+            });
+    }
+}
+
+fn readout(ui: &mut Ui, label: &str, value: &str) -> bool {
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(110., ui.spacing().interact_size.y),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(110.);
+                ui.weak(label);
+            },
+        );
+        let icon = Icon::Copy.image_tinted(15., ui.visuals().text_color());
+        if ui
+            .add(Button::image(icon).frame(false))
+            .on_hover_text(format!("Copy {label}"))
+            .clicked()
+        {
+            ui.ctx().copy_text(value.into());
+        }
+        let text = RichText::new(value).monospace();
+        if label == "ASCII" {
+            ui.label(text);
+            false
+        } else {
+            ui.add(
+                egui::Label::new(text)
+                    .selectable(false)
+                    .wrap()
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Edit this value in the input below")
+            .clicked()
+        }
+    })
+    .inner
+}
+fn bit_color(ui: &Ui, width: u32, i: u32, float: bool) -> Color32 {
+    if float && width >= 32 {
+        if i == width - 1 {
+            return if ui.visuals().dark_mode {
+                Color32::from_rgb(255, 139, 131)
+            } else {
+                Color32::from_rgb(165, 39, 51)
+            };
+        }
+        if i >= if width == 32 { 23 } else { 52 } {
+            return if ui.visuals().dark_mode {
+                Color32::from_rgb(255, 198, 95)
+            } else {
+                Color32::from_rgb(134, 78, 4)
+            };
+        }
+    }
+    ui.visuals().selection.bg_fill
+}
+fn float_fields(ui: &mut Ui, w: Word) {
+    let (bits, bias) = if w.width == 32 { (23, 127) } else { (52, 1023) };
+    let exp = ((w.raw >> bits) as i32) & (bias * 2 + 1);
+    let fraction = w.raw & ((1 << bits) - 1);
+    let class = match (exp, fraction) {
+        (0, 0) => "Zero".into(),
+        (0, _) => format!("Subnormal · exponent {}", 1 - bias),
+        (e, 0) if e == 2 * bias + 1 => "Infinity".into(),
+        (e, _) if e == 2 * bias + 1 => "NaN".into(),
+        _ => format!("Exponent {:+}", exp - bias),
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(
+            bit_color(ui, w.width, w.width - 1, true),
+            if w.signed() < 0 { "Sign −" } else { "Sign +" },
+        );
+        ui.colored_label(bit_color(ui, w.width, bits, true), class);
+        ui.colored_label(
+            bit_color(ui, w.width, 0, true),
+            format!("Fraction 0x{fraction:X}"),
+        );
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn float_inputs_preserve_sign_and_subnormals() {
+        let w = Word::default();
+        assert_eq!(
+            Input::Float(32).parse("-0.0", w).unwrap(),
+            Word::new(1 << 31, 32)
+        );
+        assert_eq!(
+            Input::Float(64).parse("-1", w).unwrap(),
+            Word::new(0xbff0000000000000, 64)
+        );
+        assert_eq!(Input::Float(32).parse("1e-45", w).unwrap().raw, 1);
+        assert_eq!(Input::Integer.parse("-1", w).unwrap().raw, 0xffff_ffff);
+    }
+
+    #[test]
+    fn fixed_point_saturates_at_positive_unity() {
+        for width in [16, 32] {
+            let kind = Input::Fixed(width);
+            let one = 1i64 << (width - 1);
+            for (text, expected) in [
+                ("-1", -one),
+                ("-0.5", -one / 2),
+                ("0.5", one / 2),
+                ("1", one - 1),
+            ] {
+                let result = kind.parse(text, Word::default()).unwrap();
+                assert_eq!(result.width, width);
+                assert_eq!(result.signed(), expected);
+            }
+            assert!(kind.parse("NaN", Word::default()).is_err());
+        }
+    }
+}
