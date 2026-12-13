@@ -31,7 +31,9 @@ Start with `plot sin(x)`, then enter `onplot cos(x)` and `onplot 0.5*sin(2*x)`. 
 
 Use `onplot #1, x/3` to start a different combination from the plot in row 1. Selecting a plot and clicking **Add curve** fills in the row number. The original plot stays available, and the new plot inherits its interval and axis scales.
 
-![Three stacked curves in distinct colors](assets/calculator-curves.png)
+Neutral dots mark intersections between curves. Move the pointer within 18 screen points of one to snap to it and read its coordinates. The plot checks every pair of curves again after panning, zooming or changing scales. Crossings closer together than the sample spacing can be missed.
+
+![Crosshair snapped to the intersection of sine and cosine in a three-curve plot](assets/calculator-curves.png)
 
 ## Engines
 

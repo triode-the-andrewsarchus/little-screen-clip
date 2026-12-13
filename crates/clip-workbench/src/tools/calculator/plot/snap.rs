@@ -93,6 +93,96 @@ fn bisect(
     (f(x)?.abs() <= a.abs().max(b.abs()) * 1e-8).then_some(x)
 }
 
+// All curves share the same X grid. Merge only intact edges, never
+// connecting points across a domain gap or a detected asymptote.
+fn edges(curve: &super::Curve) -> impl Iterator<Item = &[[f64; 2]; 2]> {
+    curve
+        .data
+        .segments
+        .iter()
+        .flat_map(|line| line.array_windows::<2>())
+}
+
+pub(super) fn intersections(a: &super::Curve, b: &super::Curve, axes: Axes, out: &mut Vec<Target>) {
+    let difference = |v| {
+        let raw = axes.x.original(v)?;
+        Some(axes.y.project(a.value(raw)?)? - axes.y.project(b.value(raw)?)?)
+    };
+    let mut right = edges(b).peekable();
+    let mut last = None;
+    for edge in edges(a) {
+        while right.peek().is_some_and(|r| r[0][0] < edge[0][0]) {
+            right.next();
+        }
+        let Some(other) = right.peek() else { break };
+        if edge[0][0] != other[0][0] || edge[1][0] != other[1][0] {
+            continue;
+        }
+        let deltas = [0, 1].map(|i| [edge[i][0], edge[i][1] - other[i][1]]);
+        if let Some(root) = intersection_x(deltas, &difference)
+            && last != Some(root)
+            && let Some(y) = axes.x.original(root).and_then(|raw| a.value(raw))
+        {
+            last = Some(root);
+            out.push(Target {
+                x: root,
+                y,
+                label: "Intersection",
+            });
+        }
+    }
+}
+
+// A shared edge has no isolated crossing. Refine strict sign changes
+// without rounding near-zero differences to a nearby endpoint.
+fn intersection_x(
+    [[x, a], [u, b]]: [[f64; 2]; 2],
+    difference: &impl Fn(f64) -> Option<f64>,
+) -> Option<f64> {
+    if !a.is_finite() || !b.is_finite() || a == b {
+        return None;
+    }
+    if a == 0. {
+        return Some(x);
+    }
+    if b == 0. {
+        return Some(u);
+    }
+    if a.signum() == b.signum() {
+        return None;
+    }
+    bisect(x, u, a, b, difference)
+}
+
+fn nearest_intersection(
+    ui: &Ui,
+    plot: &PlotResponse<()>,
+    graph: &super::Graph,
+    frame: egui::Rect,
+) -> Option<(Target, Color32)> {
+    let color = ui.visuals().text_color();
+    let painter = ui.painter().with_clip_rect(frame);
+    let pointer = plot.response.hover_pos();
+    let mut best = RADIUS * RADIUS;
+    let mut nearest = None;
+    for &target in &graph.intersections {
+        let Some(pos) = target.screen(&plot.transform, graph.axes) else {
+            continue;
+        };
+        if !frame.contains(pos) {
+            continue;
+        }
+        painter.circle_filled(pos, 3.5, color);
+        if let Some(p) = pointer
+            && pos.distance_sq(p) < best
+        {
+            nearest = Some((target, color));
+            best = pos.distance_sq(p);
+        }
+    }
+    nearest
+}
+
 fn hover_target(
     curve: &super::Curve,
     t: &PlotTransform,
@@ -122,7 +212,9 @@ fn hover_target(
     })
 }
 
-pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, curves: &[super::Curve], axes: Axes) {
+pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, graph: &super::Graph) {
+    let curves = &graph.curves;
+    let axes = graph.axes;
     let t = &plot.transform;
     let frame = t.frame().intersect(ui.clip_rect());
     if !frame.is_positive() {
@@ -139,6 +231,7 @@ pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, curves: &[super::Curve],
             }
         }
     }
+    let intersection = nearest_intersection(ui, plot, graph, visible);
     let Some(p) = plot.response.hover_pos().filter(|p| frame.contains(*p)) else {
         return;
     };
@@ -152,7 +245,9 @@ pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, curves: &[super::Curve],
                 .then_some((pos.distance_sq(p), target, curve.color))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0));
-    let Some((_, active, color)) = nearest else {
+    let Some((active, color)) =
+        intersection.or_else(|| nearest.map(|(_, target, color)| (target, color)))
+    else {
         return;
     };
     let Some(pos) = active.screen(t, axes) else {
@@ -208,6 +303,58 @@ pub(super) fn number(x: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn stack(functions: &[&str]) -> super::super::Graph {
+        use crate::tools::calculator::{expression::Scope, plot::Graph};
+        let compile = |function: &str| {
+            Scope::default()
+                .compile(&format!("plot {function} x=-2..2"))
+                .unwrap()
+                .expr
+        };
+        let mut graph = Graph::new(&compile(functions[0])).unwrap();
+        for f in &functions[1..] {
+            graph.add(&compile(f)).unwrap();
+        }
+        graph
+    }
+    #[test]
+    fn intersections_refine_every_pair_and_refresh_on_zoom() {
+        let mut g = stack(&["x", "-x", "0.321"]);
+        let mut points = g.intersections.clone();
+        points.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert_eq!(points.len(), 3);
+        for (p, x) in points.iter().zip([-0.321, 0., 0.321]) {
+            assert!((p.x - x).abs() < 1e-10 && (p.y - x.abs()).abs() < 1e-10);
+        }
+        g.sample([0.1, 1.]);
+        assert_eq!(g.intersections.len(), 1);
+        assert!((g.intersections[0].x - 0.321).abs() < 1e-10);
+    }
+    #[test]
+    fn intersections_skip_gaps_poles_and_coincident_curves() {
+        for pair in [
+            ["1/x", "0"],
+            ["1/(x-0.111)", "0"],
+            ["sin(x)", "sin(x)"],
+            ["sqrt(x)", "-1"],
+        ] {
+            assert!(stack(&pair).intersections.is_empty(), "{pair:?}");
+        }
+    }
+    #[test]
+    fn log_axes_keep_original_crossing_values() {
+        use super::super::scale::Scale;
+        let mut g = stack(&["x^2", "2"]);
+        g.axes = Axes {
+            x: Scale::Log,
+            y: Scale::Log,
+        };
+        g.sample([-1., 1.]);
+        assert_eq!(g.intersections.len(), 1);
+        let p = g.intersections[0];
+        assert!((g.axes.x.original(p.x).unwrap() - 2f64.sqrt()).abs() < 1e-10);
+        assert!((p.y - 2.).abs() < 1e-10);
+    }
     #[test]
     fn refines_turning_points_between_samples() {
         for (sign, label) in [(1., "Min"), (-1., "Max")] {
