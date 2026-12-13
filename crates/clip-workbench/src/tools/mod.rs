@@ -125,7 +125,7 @@ impl Tools {
                         && ui.style().animation_time > 0.
                     {
                         self.reflow
-                            .begin(old.indices, &data.indices, ui.input(|i| i.time));
+                            .begin(data.indices[map::CENTER], ui.input(|i| i.time));
                     } else {
                         self.reflow = Default::default();
                     }
@@ -411,8 +411,7 @@ impl Tools {
                     for &i in data.indices.iter().skip(row * cols).take(cols) {
                         let g = &data.catalog[i];
                         let (_, rect) = ui.allocate_space(vec2(width, 48.));
-                        action =
-                            glyph_tile(ui, &mut self.textures, g, rect, palette, 1.).or(action);
+                        action = glyph_tile(ui, &mut self.textures, g, rect, palette).or(action);
                     }
                 });
             }
@@ -442,50 +441,26 @@ impl Tools {
         let mut action = None;
         scroll.show(ui, |ui| {
             let (_, area) = ui.allocate_space(extent.max(viewport));
-            let t = self.reflow.progress(ui.input(|i| i.time));
-            if t < 1. {
+            let selected =
+                self.reflow
+                    .frame(ui.input(|i| i.time), &data.indices, area.center(), scale);
+            if self.reflow.active() {
                 ui.ctx().request_repaint();
             }
-            self.reflow.rects.resize(map::CELLS, Rect::NOTHING);
-            let mut moving = Vec::new();
-            for (cell, &index) in data.indices.iter().enumerate() {
-                let g = &data.catalog[index];
-                let slot = map::TILES[cell];
-                let size = slot.size() * scale;
-                let gap = (size.min_elem() * 0.085).clamp(1.5, 7.);
-                let rect =
-                    Rect::from_center_size(area.center() + slot.center().to_vec2() * scale, size)
-                        .shrink(gap / 2.);
-                let (position, old, opacity) = self.reflow.tile(cell, rect, t);
-                if position != rect {
-                    moving.push((g, position));
-                    ui.painter()
-                        .rect_filled(rect, 5., hex_to_c32(&palette.colors.surface_panel));
-                } else {
-                    action =
-                        glyph_tile(ui, &mut self.textures, g, rect, palette, opacity).or(action);
-                }
-                if let Some(old) = old {
-                    let side = rect.size().min_elem() * GLYPH_FRACTION;
-                    paint(
-                        ui,
-                        &mut self.textures,
-                        &data.catalog[old],
-                        Rect::from_center_size(rect.center(), Vec2::splat(side)),
-                        hex_to_c32(&palette.colors.text_primary).gamma_multiply(1. - t),
+            for (cell, &(index, slot)) in self.reflow.displayed.iter().enumerate() {
+                let gap = (slot.size().min_elem() * 0.085).clamp(1.5, 7.);
+                let rect = slot.shrink(gap / 2.);
+                action = glyph_tile(ui, &mut self.textures, &data.catalog[index], rect, palette)
+                    .or(action);
+                if cell == selected {
+                    ui.painter().rect_stroke(
+                        rect,
+                        5.,
+                        (2., hex_to_c32(&palette.harmonies.base)),
+                        egui::StrokeKind::Inside,
                     );
                 }
             }
-            // Moving tiles pass over the stationary grid, with the selection on top.
-            for (g, position) in moving.into_iter().rev() {
-                action = glyph_tile(ui, &mut self.textures, g, position, palette, 1.).or(action);
-            }
-            ui.painter().rect_stroke(
-                self.reflow.rects[map::CENTER],
-                5.,
-                (2., hex_to_c32(&palette.harmonies.base)),
-                egui::StrokeKind::Inside,
-            );
         });
         action
     }
@@ -521,7 +496,6 @@ fn glyph_tile(
     g: &Glyph,
     rect: Rect,
     palette: &AppPalette,
-    opacity: f32,
 ) -> Option<(char, bool)> {
     let size = rect.size();
     let response = ui.interact(rect, ui.scope_id().with(g.ch), Sense::click());
@@ -542,7 +516,7 @@ fn glyph_tile(
     ui.painter().rect_filled(rect, 5., fill);
     let tile = Rect::from_center_size(rect.center(), Vec2::splat(size.min_elem() * GLYPH_FRACTION));
     let ink = hex_to_c32(&palette.colors.text_primary);
-    paint(ui, cache, g, tile, ink.gamma_multiply(opacity));
+    paint(ui, cache, g, tile, ink);
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &g.name));
     (response.clicked() || response.secondary_clicked())
