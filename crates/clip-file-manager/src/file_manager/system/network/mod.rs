@@ -1,11 +1,10 @@
 //! Mounted sysfs facts plus explicitly scoped, read-only current-namespace queries.
-mod codec;
-mod socket;
 use super::{
     Document, Relation,
     buses::{self, Topology},
     model::{Fact, Outcome, Value},
 };
+use little_clip_core::rtnetlink::{Address, Link, Query};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -41,7 +40,7 @@ fn fact(document: &mut Document, root: &Path, label: &str, value: impl Into<Stri
     fact.origin = "rtnetlink in current network namespace".into();
     document.facts.push(fact);
 }
-fn correlated(document: &Document, root: &Path, link: &codec::Link) -> bool {
+fn correlated(document: &Document, root: &Path, link: &Link) -> bool {
     link.name == root.file_name().unwrap_or_default().as_encoded_bytes()
         && index(document, root) == Some(link.index)
         && value(document, root, "address")
@@ -94,8 +93,7 @@ pub(super) fn collect(
     let Some(index) = index(document, root) else {
         return;
     };
-    let result =
-        socket::Query::new().and_then(|mut query| query.link(index).map(|link| (query, link)));
+    let result = Query::new().and_then(|mut query| query.link(index).map(|link| (query, link)));
     let (mut query, link) = match result {
         Ok(result) => result,
         Err(error) => {
@@ -155,7 +153,7 @@ pub(super) fn collect(
     }
     checkpoint(document);
 }
-fn describe(document: &mut Document, root: &Path, link: Option<&codec::Link>) -> (String, String) {
+fn describe(document: &mut Document, root: &Path, link: Option<&Link>) -> (String, String) {
     let hardware = link
         .map(|link| link.hardware)
         .or_else(|| value(document, root, "type").and_then(|value| value.parse().ok()));
@@ -244,7 +242,7 @@ fn describe(document: &mut Document, root: &Path, link: Option<&codec::Link>) ->
     let summary = summary.join(" · ");
     (kind, summary)
 }
-fn interface_kind(root: &Path, link: Option<&codec::Link>, hardware: Option<u16>) -> String {
+fn interface_kind(root: &Path, link: Option<&Link>, hardware: Option<u16>) -> String {
     if let Some(kind) = link.and_then(|link| link.kind.as_ref()) {
         return if kind == "tun" {
             "TUN/TAP".into()
@@ -331,7 +329,7 @@ fn queues(document: &mut Document, root: &Path) {
     }
     document.facts.push(field);
 }
-fn address_strip(addresses: &[codec::Address]) -> String {
+fn address_strip(addresses: &[Address]) -> String {
     if addresses.is_empty() {
         return "No address records returned for this interface in the current namespace".into();
     }
@@ -362,7 +360,7 @@ fn address_strip(addresses: &[codec::Address]) -> String {
     }
     label
 }
-fn addresses(document: &mut Document, root: &Path, query: &mut socket::Query, index: u32) {
+fn addresses(document: &mut Document, root: &Path, query: &mut Query, index: u32) {
     match query.addresses(index) {
         Ok(addresses) => {
             fact(
@@ -435,7 +433,7 @@ fn addresses(document: &mut Document, root: &Path, query: &mut socket::Query, in
 fn related_link(
     document: &mut Document,
     root: &Path,
-    query: &mut socket::Query,
+    query: &mut Query,
     index: Option<u32>,
     label: &str,
     reads: &mut super::collector::Reads,
@@ -527,7 +525,7 @@ fn metadata_links(document: &mut Document, root: &Path, topology: &mut Topology,
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture() -> (Document, codec::Link) {
+    fn fixture() -> (Document, Link) {
         let mut document = super::super::worker::interface(Path::new("/proc/uptime")).unwrap();
         document.path = "/sys/devices/virtual/net/fixture0".into();
         document.facts.clear();
@@ -540,7 +538,7 @@ mod tests {
             "00:01:02:03:04:05",
             root.join("address"),
         ));
-        let link = codec::Link {
+        let link = Link {
             index: 7,
             name: b"fixture0".to_vec(),
             kind: Some("veth".into()),

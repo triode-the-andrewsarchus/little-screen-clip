@@ -168,6 +168,28 @@ impl Monitor {
             }
         });
     }
+    fn latency_chart(&self, page: Page, end: Instant, dark: bool) -> (Chart, egui::Color32) {
+        let (style, height, ink) = match page {
+            Page::Ping => (
+                Style::Bars,
+                220.,
+                egui::Color32::from_gray(if dark { 150 } else { 105 }),
+            ),
+            Page::Blip => (Style::Dots, 130., GREEN),
+            _ => (Style::Line, 130., GREEN),
+        };
+        (
+            Chart {
+                end,
+                seconds: self.window,
+                height,
+                style,
+                ceiling: self.ceiling,
+            },
+            ink,
+        )
+    }
+
     pub fn show(&mut self, ui: &mut Ui, page: Page, links: &mut Links) {
         if page == Page::Health {
             ui.horizontal_wrapped(|ui| {
@@ -200,28 +222,18 @@ impl Monitor {
             ui.weak("ICMP for hosts and IPs   ·   HEAD for HTTP(S) URLs   ·   Leave targets blank to test the gateway");
         }
         let end = self.frozen.unwrap_or_else(Instant::now);
+        let (mut chart, primary) = self.latency_chart(page, end, ui.visuals().dark_mode);
         let lines: Vec<_> = self
             .streams
             .iter()
-            .zip([GREEN, BLUE, ORANGE])
+            .zip([primary, BLUE, ORANGE])
             .map(|(s, c)| (s.name.as_str(), c, &s.samples))
             .collect();
-        let mut chart = Chart {
-            end,
-            seconds: self.window,
-            height: if page == Page::Ping { 220. } else { 130. },
-            style: match page {
-                Page::Ping => Style::Bars,
-                Page::Blip => Style::Dots,
-                _ => Style::Line,
-            },
-            ceiling: self.ceiling,
-        };
         if page == Page::Ping {
             ping_metrics(ui, self.streams.first());
         }
         chart.draw(ui, "ms", &lines);
-        for (s, ink) in self.streams.iter().zip([GREEN, BLUE, ORANGE]) {
+        for (s, ink) in self.streams.iter().zip([primary, BLUE, ORANGE]) {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(ink, format!("● {} probes", s.total));
                 if s.missed > 0 {

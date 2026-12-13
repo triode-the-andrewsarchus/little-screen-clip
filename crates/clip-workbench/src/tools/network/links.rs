@@ -9,18 +9,57 @@ use std::{
     net::{Ipv4Addr, UdpSocket},
 };
 
-#[derive(Default, Deserialize)]
-struct Counter {
-    bytes: u64,
-    packets: u64,
-    errors: u64,
-    dropped: u64,
+use little_clip_core::{
+    jobs::task::Task,
+    rtnetlink::{Query, Traffic},
+};
+use std::sync::{atomic::Ordering, mpsc};
+
+const INTERVAL: Duration = Duration::from_millis(100);
+const HISTORY: usize = 3000; // Five minutes at 10 Hz.
+
+struct Reading {
+    at: Instant,
+    devices: Vec<Traffic>,
 }
-#[derive(Default, Deserialize)]
-struct Counts {
-    rx: Counter,
-    tx: Counter,
+impl Reading {
+    fn find(&self, index: u32, name: &[u8]) -> Option<&Traffic> {
+        self.devices
+            .iter()
+            .find(|d| d.index == index && d.name == name)
+    }
 }
+
+struct Sampler {
+    task: Task<Result<()>>,
+    readings: mpsc::Receiver<Reading>,
+}
+impl Sampler {
+    fn start(ctx: egui::Context) -> Self {
+        let (sender, readings) = mpsc::sync_channel(10);
+        let task = Task::start_unbounded(&super::JOBS, move |cancel| {
+            let mut next = Instant::now();
+            while !cancel.load(Ordering::Relaxed) {
+                let devices = Query::traffic().map_err(|e| e.to_string())?;
+                let at = Instant::now();
+                if let Err(mpsc::TrySendError::Disconnected(_)) =
+                    sender.try_send(Reading { at, devices })
+                {
+                    break;
+                }
+                ctx.request_repaint();
+                next += INTERVAL;
+                if next <= at {
+                    next = at + INTERVAL;
+                }
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            }
+            Ok(())
+        });
+        Self { task, readings }
+    }
+}
+
 #[derive(Deserialize)]
 struct Address {
     local: String,
@@ -37,8 +76,6 @@ struct Device {
     address: String,
     #[serde(default)]
     addr_info: Vec<Address>,
-    #[serde(alias = "stats")]
-    stats64: Option<Counts>,
 }
 #[derive(Default, Deserialize)]
 struct Route {
@@ -55,7 +92,7 @@ struct Environment {
 struct Snapshot {
     at: Instant,
     devices: Vec<Device>,
-    env: Option<Environment>,
+    env: Environment,
 }
 
 fn environment(cancel: &AtomicBool) -> Environment {
@@ -95,13 +132,13 @@ fn environment(cancel: &AtomicBool) -> Environment {
     Environment { route, dns, wifi }
 }
 
-fn sample(details: bool, cancel: &AtomicBool) -> Result<Snapshot> {
-    let json = command("ip", &["-j", "-s", "address", "show"], 3, cancel)?;
+fn sample(cancel: &AtomicBool) -> Result<Snapshot> {
+    let json = command("ip", &["-j", "address", "show"], 3, cancel)?;
     let devices = serde_json::from_str(&json).map_err(|e| format!("Interface data · {e}"))?;
     Ok(Snapshot {
         at: Instant::now(),
         devices,
-        env: details.then(|| environment(cancel)),
+        env: environment(cancel),
     })
 }
 
@@ -111,7 +148,7 @@ struct History {
     tx: Series,
 }
 impl History {
-    fn push(&mut self, at: Instant, dt: f32, old: &Counts, new: &Counts) {
+    fn push(&mut self, at: Instant, dt: f32, old: &Traffic, new: &Traffic) {
         for (line, a, b) in [
             (&mut self.rx, old.rx.bytes, new.rx.bytes),
             (&mut self.tx, old.tx.bytes, new.tx.bytes),
@@ -121,7 +158,7 @@ impl History {
                 .filter(|_| dt > 0. && dt < 4.)
                 .map(|d| d as f32 * 8e-6 / dt);
             line.push_back((at, rate));
-            if line.len() > 300 {
+            if line.len() > HISTORY {
                 line.pop_front();
             }
         }
@@ -131,12 +168,14 @@ impl History {
 #[derive(Default)]
 pub(super) struct Links {
     pending: Job<Snapshot>,
-    last: Option<Snapshot>,
+    devices: Vec<Device>,
     env: Environment,
     history: HashMap<String, History>,
     selected: String,
     next: Option<Instant>,
-    details: Option<Instant>,
+    sampler: Option<Sampler>,
+    previous: Option<Reading>,
+    traffic_error: Option<String>,
     wan: Job<String>,
     total: History,
     wifi: Series,
@@ -145,47 +184,46 @@ impl Links {
     pub fn suspend(&mut self) {
         self.pending.task = None;
         self.next = None;
-        self.details = None;
+        self.sampler = None;
+        self.previous = None;
+        self.traffic_error = None;
         self.wan = Job::default();
     }
     pub fn gateway(&self) -> &str {
         &self.env.route.gateway
     }
     pub fn broadcast(&self) -> Option<&str> {
-        self.devices()
+        self.devices
             .iter()
             .find(|d| d.ifname == self.selected)?
             .addr_info
             .iter()
             .find_map(|a| a.broadcast.as_deref())
     }
-    fn devices(&self) -> &[Device] {
-        self.last.as_ref().map_or(&[], |s| &s.devices)
-    }
+
     fn accept(&mut self, mut data: Snapshot) {
-        if let Some(env) = data.env.take() {
-            if env.route.gateway != self.env.route.gateway {
-                self.wan = Job::default();
-            }
-            if env.route.dev != self.env.route.dev {
-                self.wifi.clear();
-            }
-            let strength = env.wifi.lines().find_map(|line| {
-                line.trim()
-                    .strip_prefix("signal:")?
-                    .split_whitespace()
-                    .next()?
-                    .parse::<f32>()
-                    .ok()
-            });
-            // Shift to a positive scale for the graph. Labels convert back to dBm.
-            self.wifi
-                .push_back((data.at, strength.map(|db| (100. + db).clamp(0., 100.))));
-            if self.wifi.len() > 60 {
-                self.wifi.pop_front();
-            }
-            self.env = env;
+        let env = data.env;
+        if env.route.gateway != self.env.route.gateway {
+            self.wan = Job::default();
         }
+        if env.route.dev != self.env.route.dev {
+            self.wifi.clear();
+        }
+        let strength = env.wifi.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix("signal:")?
+                .split_whitespace()
+                .next()?
+                .parse::<f32>()
+                .ok()
+        });
+        // Shift to a positive scale for the graph. Labels convert back to dBm.
+        self.wifi
+            .push_back((data.at, strength.map(|db| (100. + db).clamp(0., 100.))));
+        if self.wifi.len() > 60 {
+            self.wifi.pop_front();
+        }
+        self.env = env;
         data.devices.sort_by_key(|d| {
             (
                 d.ifname != self.env.route.dev,
@@ -204,22 +242,21 @@ impl Links {
                 .map(|d| d.ifname.clone())
                 .unwrap_or_default();
         }
-        self.record_rates(&data);
-        self.last = Some(data);
+        self.devices = data.devices;
     }
-    fn record_rates(&mut self, data: &Snapshot) {
-        let Some(last) = &self.last else { return };
+    fn record_rates(&mut self, data: Reading) {
+        let last = self.previous.replace(data);
+        let (Some(last), Some(data)) = (last, &self.previous) else {
+            return;
+        };
         let mut aggregate = [0f32; 2];
         let mut measured = false;
-        for dev in &data.devices {
-            let old = last
-                .devices
-                .iter()
-                .find(|d| d.ifindex == dev.ifindex && d.ifname == dev.ifname);
-            if let (Some(a), Some(b)) = (old.and_then(|d| d.stats64.as_ref()), &dev.stats64) {
-                let history = self.history.entry(dev.ifname.clone()).or_default();
+        for b in &data.devices {
+            if let Some(a) = last.find(b.index, &b.name) {
+                let name = String::from_utf8_lossy(&b.name);
+                let history = self.history.entry(name.into_owned()).or_default();
                 history.push(data.at, data.at.duration_since(last.at).as_secs_f32(), a, b);
-                if dev.ifname != "lo"
+                if b.name != b"lo"
                     && let (Some((_, Some(rx))), Some((_, Some(tx)))) =
                         (history.rx.back(), history.tx.back())
                 {
@@ -234,7 +271,7 @@ impl Links {
             .zip(aggregate)
         {
             line.push_back((data.at, measured.then_some(rate)));
-            if line.len() > 300 {
+            if line.len() > HISTORY {
                 line.pop_front();
             }
         }
@@ -250,18 +287,13 @@ impl Links {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
         let now = Instant::now();
-        let delay = if matches!(page, Page::Wake) {
-            Duration::from_secs(5)
-        } else {
-            Duration::from_secs(1)
-        };
         if self.pending.task.is_none() && self.next.is_none_or(|at| now >= at) {
-            let details = self.details.is_none_or(|at| now >= at);
-            if details {
-                self.details = Some(now + Duration::from_secs(5));
-            }
-            self.pending.start(move |c| sample(details, c));
-            self.next = Some(now + delay);
+            self.pending.start(sample);
+            self.next = Some(now + Duration::from_secs(5));
+            self.traffic_error = None;
+        }
+        if matches!(page, Page::Info | Page::Health | Page::Blip) {
+            self.poll_traffic(ui);
         }
         ui.ctx().request_repaint_after(
             self.next
@@ -270,19 +302,34 @@ impl Links {
                 .max(Duration::from_millis(50)),
         );
     }
+    fn poll_traffic(&mut self, ui: &mut Ui) {
+        if let Some(e) = &self.traffic_error {
+            ui.weak(format!("Traffic unavailable · {e}"));
+            return;
+        }
+        let sampler = self
+            .sampler
+            .get_or_insert_with(|| Sampler::start(ui.ctx().clone()));
+        if let Some(result) = sampler.task.poll() {
+            self.traffic_error = result.map_err(|e| e.to_string()).and_then(|r| r).err();
+            self.sampler = None;
+            return;
+        }
+        while let Ok(data) = self.sampler.as_ref().unwrap().readings.try_recv() {
+            self.record_rates(data);
+        }
+    }
     pub fn select(&mut self, ui: &mut Ui) {
         let current = self.selected.clone();
         egui::ComboBox::from_id_salt("interface")
             .selected_text(&current)
             .show_ui(ui, |ui| {
-                if let Some(last) = &self.last {
-                    for dev in &last.devices {
-                        ui.selectable_value(
-                            &mut self.selected,
-                            dev.ifname.clone(),
-                            format!("{} · {}", dev.ifname, dev.operstate),
-                        );
-                    }
+                for dev in &self.devices {
+                    ui.selectable_value(
+                        &mut self.selected,
+                        dev.ifname.clone(),
+                        format!("{} · {}", dev.ifname, dev.operstate),
+                    );
                 }
             });
     }
@@ -327,7 +374,7 @@ impl Links {
             ui.heading("Network overview");
             if ui.button("Refresh").clicked() {
                 self.next = None;
-                self.details = None;
+
                 self.wan = Job::default();
             }
         });
@@ -377,7 +424,7 @@ impl Links {
         ui.separator();
         let end = Instant::now();
         let columns = if ui.available_width() >= 860. { 2 } else { 1 };
-        for group in self.devices().chunks(columns) {
+        for group in self.devices.chunks(columns) {
             ui.columns(columns, |cols| {
                 for (d, ui) in group.iter().zip(cols) {
                     ui.push_id(d.ifindex, |ui| {
@@ -400,8 +447,12 @@ impl Links {
                                     "Mbps",
                                     &[("Rx", BLUE, &h.rx), ("Tx", GREEN, &h.tx)],
                                 );
-                                if let Some(c) = &d.stats64 {
-                                    ui.collapsing("Interface counters", |ui| c.table(ui));
+                                if let Some(c) = self
+                                    .previous
+                                    .as_ref()
+                                    .and_then(|r| r.find(d.ifindex, d.ifname.as_bytes()))
+                                {
+                                    ui.collapsing("Interface counters", |ui| counter_table(ui, c));
                                 }
                             });
                     });
@@ -462,25 +513,23 @@ impl Device {
         ui.add_space(4.);
     }
 }
-impl Counts {
-    fn table(&self, ui: &mut Ui) {
-        egui::Grid::new(ui.scope_id().with("counters"))
-            .min_row_height(22.)
-            .striped(true)
-            .show(ui, |ui| {
-                for text in ["", "Bytes", "Packets", "Errors", "Dropped"] {
-                    ui.strong(text);
+fn counter_table(ui: &mut Ui, counts: &Traffic) {
+    egui::Grid::new(ui.scope_id().with("counters"))
+        .min_row_height(22.)
+        .striped(true)
+        .show(ui, |ui| {
+            for text in ["", "Bytes", "Packets", "Errors", "Dropped"] {
+                ui.strong(text);
+            }
+            ui.end_row();
+            for (label, c) in [("Rx", &counts.rx), ("Tx", &counts.tx)] {
+                ui.label(label);
+                for n in [c.bytes, c.packets, c.errors, c.dropped] {
+                    ui.monospace(n.to_string());
                 }
                 ui.end_row();
-                for (label, c) in [("Rx", &self.rx), ("Tx", &self.tx)] {
-                    ui.label(label);
-                    for n in [c.bytes, c.packets, c.errors, c.dropped] {
-                        ui.monospace(n.to_string());
-                    }
-                    ui.end_row();
-                }
-            });
-    }
+            }
+        });
 }
 fn field(ui: &mut Ui, key: &str, value: &str) {
     ui.weak(key);
@@ -520,15 +569,16 @@ fn nat_pmp(gateway: Ipv4Addr) -> Option<Ipv4Addr> {
 #[test]
 fn rates_use_elapsed_time_and_handle_resets() {
     let mut h = History::default();
-    let n = Counts {
+    use little_clip_core::rtnetlink::Counter;
+    let n = Traffic {
         rx: Counter {
             bytes: 250000,
             ..Default::default()
         },
         ..Default::default()
     };
-    h.push(Instant::now(), 2., &Counts::default(), &n);
+    h.push(Instant::now(), 2., &Traffic::default(), &n);
     assert_eq!(h.rx[0].1, Some(1.));
-    h.push(Instant::now(), 1., &n, &Counts::default());
+    h.push(Instant::now(), 1., &n, &Traffic::default());
     assert_eq!(h.rx[1].1, None);
 }
