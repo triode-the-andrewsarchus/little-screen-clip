@@ -1,9 +1,9 @@
 # Character explorer
 
-Open Tools (F7) → Language → Character lookup. Paste a character, enter a code like U+18EE,
+Open Tools (F7) → Language → Character lookup. Paste a character, enter a code like U+FFE9,
 or search by Unicode name, script, block or English emoji keywords.
 For example, both “eggplant” and “aubergine” find 🍆. Select a tile to
-explore its shape neighbors. Right-click a tile to copy it. Draw accepts multiple
+explore related characters. Right-click a tile to copy it. Draw accepts multiple
 strokes and searches on release. Browse shows the full catalog in code point order.
 
 [Emoji](../../../../docs/character-explorer/emoji.png) · [Related characters](../../../../docs/character-explorer/related.png) · [Sketch search](../../../../docs/character-explorer/sketch.png)
@@ -16,12 +16,25 @@ matches surround it. Sketch searches center on the strongest match. Use
 to return to the anchor. **Overview** restores the full grid. Text searches,
 block browsing and the full catalog stay in code point order.
 
+The **Visual – Language** slider controls both the ranking and the way neighbors
+cluster in two dimensions. Double-click to return to the 50/50 default. Visual
+compares ink masks. Language compares Unicode names and English emoji keywords,
+giving distinctive words more weight and using block and category for context.
+For example, the keyword “fish” connects 🦈 to 🐟. This is lexical similarity,
+so relationships absent from the metadata may be missed.
+
+Repeated matches from a single script gradually lose weight. Common and
+Inherited characters are grouped by block for this purpose. No script is
+excluded. In **All**, each map includes the preceding and following atlas
+characters, wrapping at the ends. If missing, they replace up to two of the
+lowest-ranked matches. This keeps the whole atlas reachable at every setting.
+
 The map holds 621 glyphs. Six rings shrink outwards from the largest central
 tile, with smaller columns filling the sides. Hover for a name and code point
 or click to inspect a character. The worker
 compares pairs of glyphs and swaps tiles to improve similarity along rows,
 columns and diagonals while penalizing moves away from the original distance
-ranking. Positions are deterministic for a given query and category. Neither
+ranking. Positions are deterministic for a given query, blend and category. Neither
 axis has a fixed meaning.
 
 ## Data and rebuilding

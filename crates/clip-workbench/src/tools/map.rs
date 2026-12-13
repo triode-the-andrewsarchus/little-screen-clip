@@ -139,7 +139,7 @@ impl Layout {
 }
 
 /// Input is ranked by similarity to the query, with the anchor at rank zero.
-pub fn arrange(glyphs: &[Glyph], ranked: &mut [usize], cancel: &AtomicBool) {
+pub fn arrange(glyphs: &[Glyph], ranked: &mut [usize], language: u8, cancel: &AtomicBool) {
     if ranked.len() != CELLS {
         return;
     }
@@ -149,7 +149,7 @@ pub fn arrange(glyphs: &[Glyph], ranked: &mut [usize], cancel: &AtomicBool) {
         .map(|&a| {
             ranked
                 .iter()
-                .map(|&b| similarity(&glyphs[a], &glyphs[b]) as i32)
+                .map(|&b| similarity(&glyphs[a], &glyphs[b], language) as i32)
                 .collect()
         })
         .collect();
@@ -184,7 +184,7 @@ mod tests {
             for &(j, weight) in neighbors {
                 let overlap = TILES[i].intersect(TILES[j]);
                 if weight == 2 && (overlap.height() > overlap.width()) == horizontal {
-                    sum += similarity(&glyphs[indices[i]], &glyphs[indices[j]]);
+                    sum += similarity(&glyphs[indices[i]], &glyphs[indices[j]], 0);
                 }
             }
         }
@@ -218,10 +218,10 @@ mod tests {
     fn map_preserves_center_and_neighbors_and_improves_both_axes() {
         let glyphs = load();
         for ch in [START, '⬅', '☆'] {
-            let mut ranked = search(&glyphs, &Query::Similar(ch), "All");
+            let mut ranked = search(&glyphs, &Query::Similar(ch, 0), "All");
             ranked.insert(0, glyphs.binary_search_by_key(&ch, |g| g.ch).unwrap());
             let mut mapped = ranked.clone();
-            arrange(&glyphs, &mut mapped, &AtomicBool::new(false));
+            arrange(&glyphs, &mut mapped, 0, &AtomicBool::new(false));
             assert_eq!(mapped[CENTER], ranked[0]);
             let mut inner = mapped[..9].to_vec();
             inner.sort_unstable();
