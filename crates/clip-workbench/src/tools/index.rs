@@ -1,4 +1,5 @@
 //! Independent glyph specimens. See scripts/build_glyph_index.py for the wire format.
+mod related;
 use std::io::Read;
 
 pub const SIDE: usize = 32;
@@ -15,6 +16,7 @@ pub struct Glyph {
     pixels: [u8; 256],
     pub shape: Shape,
     solid: Shape,
+    features: related::Features,
 }
 
 pub const CATEGORIES: [&str; 6] = [
@@ -51,6 +53,7 @@ impl Glyph {
             pixels,
             shape: [0; 4],
             solid: [0; 4],
+            features: Default::default(),
         };
         let mut coverage = [0u16; 256];
         for (i, a) in glyph.alpha().enumerate() {
@@ -95,6 +98,7 @@ pub fn load() -> Vec<Glyph> {
             glyphs[i].keywords = words;
         }
     }
+    related::prepare(&mut glyphs);
     glyphs
 }
 
@@ -102,7 +106,7 @@ pub fn load() -> Vec<Glyph> {
 pub enum Query {
     Text(String),
     Block(String),
-    Similar(char),
+    Similar(char, u8),
     Sketch(Shape),
 }
 
@@ -128,7 +132,15 @@ fn score(a: Shape, b: Shape) -> u32 {
     shared * 65536 / ink.max(1)
 }
 
-pub(super) fn similarity(a: &Glyph, b: &Glyph) -> u32 {
+pub(super) fn similarity(a: &Glyph, b: &Glyph, language: u8) -> u32 {
+    match language {
+        0 => visual(a, b),
+        100 => related::language(a, b),
+        n => (visual(a, b) * (100 - u32::from(n)) + related::language(a, b) * u32::from(n)) / 100,
+    }
+}
+
+fn visual(a: &Glyph, b: &Glyph) -> u32 {
     let outline = score(a.shape, b.shape);
     if a.solid == [0; 4] || b.solid == [0; 4] {
         return outline;
@@ -136,17 +148,12 @@ pub(super) fn similarity(a: &Glyph, b: &Glyph) -> u32 {
     (outline + score(a.solid, b.solid)) / 2
 }
 
-enum Reference<'a> {
-    Glyph(&'a Glyph),
-    Sketch(Shape),
-}
-
 pub fn search(glyphs: &[Glyph], query: &Query, filter: &'static str) -> Vec<usize> {
     let candidates = glyphs
         .iter()
         .enumerate()
         .filter(|(_, g)| filter == "All" || g.category == filter);
-    let reference = match query {
+    match query {
         Query::Text(text) => {
             let text = text.trim();
             let upper = text.to_uppercase();
@@ -156,7 +163,7 @@ pub fn search(glyphs: &[Glyph], query: &Query, filter: &'static str) -> Vec<usiz
                 code(&upper)
             };
             let words: Vec<_> = upper.split_whitespace().collect();
-            return candidates
+            candidates
                 .filter(|(_, g)| {
                     if let Some(ch) = exact {
                         return g.ch == ch;
@@ -169,36 +176,36 @@ pub fn search(glyphs: &[Glyph], query: &Query, filter: &'static str) -> Vec<usiz
                     })
                 })
                 .map(|(i, _)| i)
+                .collect()
+        }
+        Query::Block(block) => candidates
+            .filter(|(_, g)| g.block == *block)
+            .map(|(i, _)| i)
+            .collect(),
+        Query::Similar(ch, language) => {
+            let center = glyphs.binary_search_by_key(ch, |g| g.ch).unwrap();
+            let scores = candidates
+                .filter(|(i, _)| *i != center)
+                .map(|(i, g)| {
+                    (
+                        std::cmp::Reverse(similarity(&glyphs[center], g, *language)),
+                        i,
+                    )
+                })
                 .collect();
+            let mut indices = related::diversify(glyphs, scores, super::map::CELLS - 1);
+            if filter == "All" {
+                related::connect(&mut indices, center, glyphs.len());
+            }
+            indices
         }
-        Query::Block(block) => {
-            return candidates
-                .filter(|(_, g)| g.block == *block)
-                .map(|(i, _)| i)
+        Query::Sketch(shape) => {
+            let scores = candidates
+                .map(|(i, g)| (std::cmp::Reverse(score(*shape, g.shape)), i))
                 .collect();
+            related::diversify(glyphs, scores, super::map::CELLS)
         }
-        Query::Similar(ch) => {
-            Reference::Glyph(&glyphs[glyphs.binary_search_by_key(ch, |g| g.ch).unwrap()])
-        }
-        Query::Sketch(shape) => Reference::Sketch(*shape),
-    };
-    let mut scored: Vec<_> = candidates
-        .filter(|(_, g)| !matches!(query, Query::Similar(c) if *c == g.ch))
-        .map(|(i, g)| {
-            let affinity = match reference {
-                Reference::Glyph(anchor) => similarity(anchor, g),
-                Reference::Sketch(sketch) => score(sketch, g.shape),
-            };
-            (std::cmp::Reverse(affinity), i)
-        })
-        .collect();
-    let limit = super::map::CELLS - usize::from(matches!(query, Query::Similar(_)));
-    if scored.len() > limit {
-        scored.select_nth_unstable(limit);
-        scored.truncate(limit);
     }
-    scored.sort_unstable();
-    scored.into_iter().map(|(_, i)| i).collect()
 }
 
 #[test]
@@ -216,7 +223,7 @@ fn full_atlas_supports_names_codes_blocks_and_visual_neighbors() {
         assert_eq!(find(text), base);
     }
     assert_eq!(glyphs[find("a")[0]].ch, 'a');
-    let related = search(&glyphs, &Query::Similar(glyph.ch), "All");
+    let related = search(&glyphs, &Query::Similar(glyph.ch, 0), "All");
     assert_eq!(related.len(), super::map::CELLS - 1);
     assert!(!related.contains(&base[0]));
     assert!(related[..10].iter().any(|&i| glyphs[i].ch == 'ᣦ'));
@@ -248,5 +255,33 @@ fn emoji_search_accepts_common_names_and_keywords_alongside_unicode_names() {
         ("thumbs up", '👍'),
     ] {
         assert!(find(text, "All").iter().any(|&i| glyphs[i].ch == ch));
+    }
+}
+
+#[test]
+fn balanced_and_language_maps_keep_direct_emoji_relations_in_the_first_ring() {
+    let glyphs = load();
+    for (ch, neighbor) in [('🦈', '🐟'), ('🐟', '🦈')] {
+        for mix in [50, 100] {
+            let ids = search(&glyphs, &Query::Similar(ch, mix), "All");
+            assert!(ids[..8].iter().any(|&i| glyphs[i].ch == neighbor));
+        }
+    }
+    for ch in ['漢', '가', '𑑎'] {
+        for mix in [0, 50, 100] {
+            let Ok(center) = glyphs.binary_search_by_key(&ch, |g| g.ch) else {
+                continue;
+            };
+            let ids = search(&glyphs, &Query::Similar(ch, mix), "All");
+            let repeated = ids
+                .iter()
+                .filter(|&&i| glyphs[i].script == glyphs[center].script)
+                .count();
+            assert!(
+                repeated < ids.len() / 3,
+                "{} has {repeated} same-script neighbors at {mix}",
+                ch
+            );
+        }
     }
 }

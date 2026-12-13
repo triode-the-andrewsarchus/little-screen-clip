@@ -27,7 +27,7 @@ struct Matches {
 
 impl Matches {
     fn mapped(&self) -> bool {
-        matches!(self.query, Query::Similar(_) | Query::Sketch(_))
+        matches!(self.query, Query::Similar(..) | Query::Sketch(_))
             && self.indices.len() == map::CELLS
     }
 }
@@ -93,6 +93,7 @@ struct Characters {
     text: String,
     category: &'static str,
     selected: char,
+    language: u8,
     history: Vec<char>,
     forward: Vec<char>,
     drawing: bool,
@@ -112,7 +113,8 @@ impl Default for Characters {
             reflow: Default::default(),
             pending: None,
             error: None,
-            query: Query::Similar(START),
+            query: Query::Similar(START, 50),
+            language: 50,
             text: String::new(),
             category: "All",
             selected: START,
@@ -141,12 +143,14 @@ impl Characters {
             move |cancel| {
                 let catalog = catalog.unwrap_or_else(|| Arc::new(index::load()));
                 let mut indices = index::search(&catalog, &query, category);
-                if let Query::Similar(ch) = query {
+                let mut language = 0;
+                if let Query::Similar(ch, mix) = query {
+                    language = mix;
                     // The anchor remains visible even when filtering neighbors to another category.
                     indices.insert(0, catalog.binary_search_by_key(&ch, |g| g.ch).unwrap());
                 }
-                if matches!(query, Query::Similar(_) | Query::Sketch(_)) {
-                    map::arrange(&catalog, &mut indices, cancel);
+                if matches!(query, Query::Similar(..) | Query::Sketch(_)) {
+                    map::arrange(&catalog, &mut indices, language, cancel);
                 }
                 Matches {
                     catalog,
@@ -162,7 +166,7 @@ impl Characters {
         self.text.clear();
         self.drawing = false;
         self.sketch = Default::default();
-        self.request(Query::Similar(ch));
+        self.request(Query::Similar(ch, self.language));
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
@@ -174,7 +178,7 @@ impl Characters {
                     if let Some(old) = self.data.take()
                         && old.mapped()
                         && data.mapped()
-                        && old.indices != data.indices
+                        && old.indices[map::CENTER] != data.indices[map::CENTER]
                         && ui.style().animation_time > 0.
                     {
                         self.reflow
@@ -286,7 +290,7 @@ impl Characters {
                 self.drawing = !self.drawing;
                 self.text.clear();
                 self.sketch = Default::default();
-                self.request(Query::Similar(self.selected));
+                self.request(Query::Similar(self.selected, self.language));
             }
         });
     }
@@ -340,7 +344,7 @@ impl Characters {
             }
             if ui.button("Clear drawing").clicked() {
                 self.sketch = Default::default();
-                self.request(Query::Similar(self.selected));
+                self.request(Query::Similar(self.selected, self.language));
             }
             ui.label("Release to search. Add another stroke to refine.");
             return;
@@ -366,7 +370,7 @@ impl Characters {
         ui.separator();
         ui.label(format!("{} · {}", glyph.script, glyph.category));
         ui.label(&glyph.block);
-        if ui.button("Similar shapes").clicked() {
+        if ui.button("Related characters").clicked() {
             self.navigate(glyph.ch);
         }
         if ui.button("Same block").clicked() {
@@ -410,16 +414,37 @@ impl Characters {
         }
     }
 
+    fn similarity_control(&mut self, ui: &mut Ui) {
+        ui.label("Visual");
+        let slider = ui.add(egui::Slider::new(&mut self.language, 0..=100).show_value(false));
+        if slider.double_clicked() {
+            self.language = 50;
+        }
+        ui.label("Language");
+        if (slider.changed() || slider.double_clicked()) && matches!(self.query, Query::Similar(..))
+        {
+            self.request(Query::Similar(self.selected, self.language));
+        }
+        slider.on_hover_text(format!(
+            "{}% visual · {}% language\nLanguage uses Unicode names and emoji keywords. Double-click to reset.",
+            100-self.language,self.language
+        ));
+    }
+
     fn result_header(&mut self, ui: &mut Ui, mapped: bool, count: usize) {
         ui.horizontal_wrapped(|ui| {
-            let title = match &self.data.as_ref().unwrap().query {
-                Query::Similar(_) => "Similar shapes",
+            let query = &self.data.as_ref().unwrap().query;
+            let title = match query {
+                Query::Similar(..) => "Related characters",
                 Query::Block(block) => block.as_str(),
                 Query::Sketch(_) => "Sketch matches",
                 Query::Text(s) if s.is_empty() => "Character atlas",
                 Query::Text(_) => "Search results",
             };
             ui.strong(title);
+            if matches!(query, Query::Similar(..)) && !self.drawing {
+                self.similarity_control(ui);
+            }
             if mapped {
                 if ui
                     .button(if self.zoom { "Overview" } else { "Zoom in" })
@@ -431,11 +456,9 @@ impl Characters {
                 if self.zoom && ui.button("Recenter").clicked() {
                     self.reset_scroll = true;
                 }
-                ui.weak(if self.zoom {
-                    "Drag to pan"
-                } else {
-                    "Closest matches surround the center"
-                });
+                if self.zoom {
+                    ui.weak("Drag to pan");
+                }
             } else {
                 ui.weak(count.to_string());
             }
