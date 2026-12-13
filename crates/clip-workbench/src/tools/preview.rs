@@ -1,4 +1,4 @@
-//! Only the selected character needs a display-resolution texture.
+//! Rasterize selected and enlarged glyphs from the same paged outlines.
 use egui::{Color32, ColorImage, Rect, TextureHandle, Ui};
 use little_clip_core::{BackgroundJobs, JobError, jobs::task::Task};
 use std::time::Duration;
@@ -55,13 +55,101 @@ impl Preview {
     }
 }
 
-fn render(index: usize, side: u32) -> Option<ColorImage> {
+/// One bounded refinement pass per map and scale. Group requests by source
+/// page so even densely related characters share their decompression.
+#[derive(Default)]
+pub(super) struct MapPreviews {
+    scale: Option<f32>,
+    task: Option<Task<Vec<(char, ColorImage)>>>,
+}
+
+impl MapPreviews {
+    pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+        scale: f32,
+        data: &super::Matches,
+        cache: &mut std::collections::HashMap<char, TextureHandle>,
+    ) {
+        // Bound atlas memory even on very large or high-density displays.
+        let scale = (scale * ctx.pixels_per_point()).min(5.);
+        if self.scale != Some(scale) {
+            self.scale = Some(scale);
+            let mut requests = Vec::new();
+            for (&index, slot) in data.indices.iter().zip(super::map::TILES.iter()) {
+                let ch = data.catalog[index].ch;
+                let side = (slot.size().min_elem() * scale * super::GLYPH_FRACTION).ceil() as u32;
+                let existing = cache.get(&ch).map_or(super::index::SIDE, |t| t.size()[0]);
+                if side as usize > existing {
+                    requests.push((index, ch, side));
+                }
+            }
+            self.task = (!requests.is_empty()).then(|| {
+                Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
+                    render_batch(requests, cancel)
+                })
+            });
+        }
+        if let Some(result) = self.task.as_ref().and_then(Task::poll) {
+            self.task = None;
+            match result {
+                Ok(images) => {
+                    for (ch, image) in images {
+                        cache.insert(
+                            ch,
+                            ctx.load_texture(
+                                format!("glyph-{:X}", ch as u32),
+                                image,
+                                egui::TextureOptions::LINEAR,
+                            ),
+                        );
+                    }
+                }
+                Err(JobError::QueueFull) => self.scale = None,
+                Err(_) => {}
+            }
+        }
+        if self.task.is_some() || self.scale.is_none() {
+            ctx.request_repaint_after(Duration::from_millis(25));
+        }
+    }
+}
+
+fn render_batch(
+    mut requests: Vec<(usize, char, u32)>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Vec<(char, ColorImage)> {
+    requests.sort_unstable();
+    let mut images = Vec::with_capacity(requests.len());
+    for group in requests.chunk_by(|a, b| a.0 / 256 == b.0 / 256) {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        let Some(page) = decode_page(group[0].0 / 256) else {
+            continue;
+        };
+        for &(index, ch, side) in group {
+            if let Some(image) = render_record(&page, index, side) {
+                images.push((ch, image));
+            }
+        }
+    }
+    images
+}
+
+fn decode_page(page: usize) -> Option<Vec<u8>> {
     let data = include_bytes!("../../assets/glyphs/previews.bin");
     let offset =
         |page: usize| Some(u32::from_le_bytes(*data.get(page * 4..)?.first_chunk()?) as usize);
-    let page = index / 256;
-    let bytes = zstd::stream::decode_all(data.get(offset(page)?..offset(page + 1)?)?).ok()?;
-    let mut records = bytes.as_slice();
+    zstd::stream::decode_all(data.get(offset(page)?..offset(page + 1)?)?).ok()
+}
+
+fn render(index: usize, side: u32) -> Option<ColorImage> {
+    let bytes = decode_page(index / 256)?;
+    render_record(&bytes, index, side)
+}
+
+fn render_record(mut records: &[u8], index: usize, side: u32) -> Option<ColorImage> {
     for i in 0..=index % 256 {
         let (length, tail) = records.split_first_chunk()?;
         let (glyph, rest) = tail.split_at_checked(u32::from_le_bytes(*length) as usize)?;
@@ -129,13 +217,13 @@ fn outline(mut record: &[u8]) -> Option<tiny_skia::Path> {
 }
 
 #[test]
-fn inspector_renders_curves_at_display_resolution_and_preserves_bitmap_strikes() {
+fn inspector_renders_curves_and_monochrome_emoji_at_display_resolution() {
     let catalog = super::index::load();
     let preview = |ch, side| {
         let index = catalog.binary_search_by_key(&ch, |g| g.ch).unwrap();
         render(index, side).unwrap()
     };
-    for ch in ['⬅', 'ᣮ', '中', 'é'] {
+    for ch in ['⬅', 'ᣮ', '中', 'é', '🥲', '🦄'] {
         let image = preview(ch, 186);
         assert_eq!(image.size, [186, 186]);
         assert!(image.pixels.iter().any(|p| p.a() == 255));
@@ -146,5 +234,5 @@ fn inspector_renders_curves_at_display_resolution_and_preserves_bitmap_strikes()
     assert_eq!(arrow[(40, 124)].a(), 255);
     assert_eq!(arrow[(40, 65)].a(), 0);
     assert_eq!(arrow[(200, 124)].a(), 255);
-    assert!(preview('🦄', 248).width() > 32);
+    assert_eq!(preview('🥲', 248)[(124, 124)].a(), 0);
 }

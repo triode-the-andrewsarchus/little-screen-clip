@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const GLYPH_FRACTION: f32 = 0.76;
+
 type Catalog = Arc<Vec<Glyph>>;
 struct Matches {
     catalog: Catalog,
@@ -33,6 +35,7 @@ pub(super) struct Tools {
     drawing: bool,
     sketch: sketch::Sketch,
     preview: preview::Preview,
+    map_previews: preview::MapPreviews,
     textures: HashMap<char, egui::TextureHandle>,
     copied: Option<Instant>,
     reset_scroll: bool,
@@ -54,6 +57,7 @@ impl Default for Tools {
             drawing: false,
             sketch: Default::default(),
             preview: Default::default(),
+            map_previews: Default::default(),
             textures: HashMap::new(),
             copied: None,
             reset_scroll: false,
@@ -98,6 +102,7 @@ impl Tools {
             self.pending = None;
             match result {
                 Ok(data) => {
+                    self.map_previews = Default::default();
                     self.data = Some(data);
                     self.reset_scroll = true;
                 }
@@ -306,8 +311,9 @@ impl Tools {
             ui.label("No matches. Try a different name or category.");
             return;
         }
-        if self.textures.len() > 512 {
+        if self.textures.len() > map::CELLS * 2 {
             self.textures.clear();
+            self.map_previews = Default::default();
         }
         let action = if mapped {
             self.shape_map(ui, palette)
@@ -370,15 +376,15 @@ impl Tools {
             scroll = scroll.vertical_scroll_offset(0.);
         }
         let gap = ui.spacing().item_spacing.x;
-        let cols = ((ui.available_width() - 16.) / (62. + gap)).floor().max(1.) as usize;
+        let cols = ((ui.available_width() - 16.) / (46. + gap)).floor().max(1.) as usize;
         let mut action = None;
-        scroll.show_rows(ui, 68., data.indices.len().div_ceil(cols), |ui, rows| {
+        scroll.show_rows(ui, 48., data.indices.len().div_ceil(cols), |ui, rows| {
             let width = (ui.available_width() - 16. + gap) / cols as f32 - gap;
             for row in rows {
                 ui.horizontal(|ui| {
                     for &i in data.indices.iter().skip(row * cols).take(cols) {
                         let g = &data.catalog[i];
-                        let (_, rect) = ui.allocate_space(vec2(width, 68.));
+                        let (_, rect) = ui.allocate_space(vec2(width, 48.));
                         let response = glyph_tile(ui, &mut self.textures, g, rect, palette);
                         if response.clicked() || response.secondary_clicked() {
                             action = Some((g.ch, response.secondary_clicked()));
@@ -393,15 +399,15 @@ impl Tools {
     fn shape_map(&mut self, ui: &mut Ui, palette: &AppPalette) -> Option<(char, bool)> {
         let data = self.data.as_ref().unwrap();
         let viewport = ui.available_size();
-        let dims = vec2(map::COLS as f32, map::ROWS as f32);
-        let fit = (viewport / dims).min_elem().floor();
-        let pitch = if self.zoom {
-            (fit * 1.65).max(74.)
+        let fit = (viewport / map::SIZE).min_elem();
+        let scale = if self.zoom {
+            (fit * 1.65).max(1.6)
         } else {
-            fit.max(19.)
+            fit.max(0.78)
         };
-        let extent = dims * pitch;
-        let margin = ((viewport - extent) * 0.5).max(Vec2::ZERO);
+        self.map_previews
+            .update(ui.ctx(), scale, data, &mut self.textures);
+        let extent = map::SIZE * scale;
         let mut scroll = egui::ScrollArea::both()
             .id_salt("shape_map")
             .auto_shrink([false, false])
@@ -411,13 +417,15 @@ impl Tools {
         }
         let mut action = None;
         scroll.show(ui, |ui| {
-            let gap = (pitch * 0.08).round().clamp(2., 6.);
             let (_, area) = ui.allocate_space(extent.max(viewport));
             for (cell, &index) in data.indices.iter().enumerate() {
                 let g = &data.catalog[index];
-                let offset = vec2((cell % map::COLS) as f32, (cell / map::COLS) as f32) * pitch;
-                let rect = Rect::from_min_size(area.min + margin + offset, Vec2::splat(pitch))
-                    .shrink(gap / 2.);
+                let slot = map::TILES[cell];
+                let size = slot.size() * scale;
+                let gap = (size.min_elem() * 0.085).clamp(1.5, 7.);
+                let rect =
+                    Rect::from_center_size(area.center() + slot.center().to_vec2() * scale, size)
+                        .shrink(gap / 2.);
                 let tile = glyph_tile(ui, &mut self.textures, g, rect, palette);
                 if cell == map::CENTER {
                     ui.painter().rect_stroke(
@@ -451,9 +459,10 @@ fn paint(
             egui::TextureOptions::LINEAR,
         )
     });
+    let size = handle.size_vec2();
     ui.painter().image(
         handle.id(),
-        rect,
+        Rect::from_center_size(rect.center(), size * (rect.width() / size.max_elem())),
         Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
         ink,
     );
@@ -483,22 +492,9 @@ fn glyph_tile(
         hex_to_c32(&palette.colors.surface_panel)
     };
     ui.painter().rect_filled(rect, 5., fill);
-    let labels = size.y >= 60.;
-    let tile = if labels {
-        Rect::from_center_size(rect.center() - vec2(0., 8.), Vec2::splat(36.))
-    } else {
-        rect.shrink(size.x * 0.15)
-    };
-    paint(ui, cache, g, tile, hex_to_c32(&palette.colors.text_primary));
-    if labels {
-        ui.painter().text(
-            rect.center_bottom() - vec2(0., 4.),
-            egui::Align2::CENTER_BOTTOM,
-            format!("{:04X}", g.ch as u32),
-            egui::FontId::monospace(11.),
-            hex_to_c32(&palette.colors.text_secondary),
-        );
-    }
+    let tile = Rect::from_center_size(rect.center(), Vec2::splat(size.min_elem() * GLYPH_FRACTION));
+    let ink = hex_to_c32(&palette.colors.text_primary);
+    paint(ui, cache, g, tile, ink);
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &g.name));
     response
