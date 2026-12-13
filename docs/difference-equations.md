@@ -33,11 +33,13 @@ Use **Seconds / Hz** to switch the signal timeline and spectrum to physical unit
 
 ## Signal lab
 
-Choose the output variable. **Play output** uses a short fade and a peak limit of 0.25. Signals shorter than a quarter second repeat for about one second. Under **WAV files**, load an input to replace the selected source in the lab or save the output as a new mono float WAV at its original computed level. WAV import mixes channels to mono and accepts up to 262,144 frames, 16 MiB and 4,194,304 total simulated state samples. Use **Use equations** to restore the original stimulus.
+Select the input and output in **Signal path**. Double-click the sample rate to restore the playback device’s rate. If the device is unavailable, the existing rate stays in place.
 
-**Fixed point** compares a signed fixed-point run with the floating reference. Select word and fractional bits, saturation or wrapping, and rounding or truncation. The run quantizes scalar intermediate results at the selected width. The overflow count covers all equations. This models finite precision using floating-point operations and does not emulate a specific DSP instruction set.
+In **Waveform**, choose the source. **Play output** uses a short fade and a peak limit of 0.25. Signals shorter than a quarter second repeat for about one second. Under **WAV files**, load an input to replace the selected source in the lab or save the output as a new mono float WAV at its original computed level. WAV import mixes channels to mono and accepts up to 262,144 frames, 16 MiB and 4,194,304 total simulated state samples. Use **Equations** to restore the original stimulus.
 
-**Measure response** in the filter designer applies the model and opens **Tone sweep**. For each test frequency the lab drives the selected input with a sine, skips 2,048 samples and analyzes 1,024 samples with an FFT. Adjust the amplitude and inspect a frequency bin. Phase uses the fundamental. Group delay estimates the negative phase slope in samples. THD uses in-band harmonics below Nyquist. A very slow transient, phase changes over half a turn between bins or aliasing can bias these estimates.
+**Simulate fixed point** compares a signed fixed-point run with the floating reference. Select word and fractional bits, saturation or wrapping, and rounding or truncation. The run quantizes scalar intermediate results at the selected width. The overflow count covers all equations. This models finite precision using floating-point operations and does not emulate a specific DSP instruction set.
+
+**Measure response** in the filter designer applies the model and opens **Tone sweep**. For each test frequency the lab drives the selected input with a sine, skips 2,048 samples and analyzes 1,024 samples with an FFT. Click the response plot or enter a frequency in **Inspect** to select the nearest FFT bin. On the harmonics plot, **Inspect** sets the fundamental. The sweep uses its own sine stimulus regardless of the waveform source. Phase uses the fundamental. Group delay estimates the negative phase slope in samples. THD uses in-band harmonics below Nyquist. A very slow transient, phase changes over half a turn between bins or aliasing can bias these estimates.
 
 ![Measured sweep of a biquad](assets/difference-response.png)
 

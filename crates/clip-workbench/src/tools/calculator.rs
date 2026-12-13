@@ -1,6 +1,6 @@
 //! Standard calculator. The tape owns immutable input snapshots and worker replies.
 mod check;
-mod expression;
+pub(super) mod expression;
 mod panel;
 mod plot;
 mod workers;
@@ -35,6 +35,29 @@ struct Row {
     preview: Preview,
 }
 impl Row {
+    fn verification(&self, ui: &mut Ui, id: usize) {
+        if self.answers().any(|a| a.check != Check::None) {
+            egui::CollapsingHeader::new("Independent verification")
+                .id_salt(id)
+                .show(ui, |ui| {
+                    ui.label(check::method(&self.input.expr));
+                    ui.vertical(|ui| {
+                        for (engine, state) in ENGINES.into_iter().zip(&self.states) {
+                            if let Some(a) = state.answer() {
+                                ui.horizontal(|ui| {
+                                    ui.strong(engine.name());
+                                    ui.label(if a.check == Check::None {
+                                        "Unavailable"
+                                    } else {
+                                        a.check.label()
+                                    });
+                                });
+                            }
+                        }
+                    });
+                });
+        }
+    }
     fn pending(&self) -> bool {
         self.states.iter().any(|s| matches!(s, State::Pending(_)))
     }
@@ -417,6 +440,7 @@ impl Calculator {
                 next = followup(ui, id, row.input.expr.variable()).or_else(|| next.take());
             }
         });
+        row.verification(ui, id);
         if row.graph.is_none() && (row.questionable() || shared_result(&row.states).is_none()) {
             egui::CollapsingHeader::new("Engine results").show(ui, |ui| {
                 for (engine, state) in ENGINES.into_iter().zip(&row.states) {

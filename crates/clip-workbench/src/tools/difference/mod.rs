@@ -88,6 +88,37 @@ impl Default for Sweeps {
     }
 }
 
+fn sample_rate(ui: &mut Ui, rate: &mut u32) {
+    let id = ui.make_persistent_id("rate_unavailable");
+    let edit = ui
+        .add(
+            DragValue::new(rate)
+                .range(8000..=384000)
+                .speed(100.)
+                .suffix(" Hz"),
+        )
+        .on_hover_text("Double-click to use the playback device’s sample rate");
+    // DragValue becomes a text edit on the first click.
+    if edit.contains_pointer()
+        && ui.input(|i| {
+            i.pointer
+                .button_double_clicked(egui::PointerButton::Primary)
+        })
+    {
+        edit.surrender_focus();
+        let output = clip_studios::shared_output_sample_rate();
+        if let Some(fs) = output {
+            *rate = fs;
+        }
+        ui.data_mut(|d| d.insert_temp(id, output.is_none()));
+    } else if edit.changed() {
+        ui.data_mut(|d| d.remove::<bool>(id));
+    }
+    if ui.data(|d| d.get_temp::<bool>(id)).unwrap_or_default() {
+        ui.colored_label(ui.visuals().warn_fg_color, "Output unavailable");
+    }
+}
+
 impl Difference {
     pub(super) fn suspend(&mut self) {
         self.lab.suspend();
@@ -206,16 +237,9 @@ impl Difference {
             ui.selectable_value(&mut self.page, Page::Lab, "Signal lab");
             ui.selectable_value(&mut self.page, Page::Export, "Export");
             ui.selectable_value(&mut self.page, Page::Project, "Project JSON");
-            if matches!(self.page, Page::Equations | Page::Lab) {
-                ui.add(
-                    DragValue::new(&mut self.rate)
-                        .range(8000..=384000)
-                        .speed(100.)
-                        .suffix(" Hz"),
-                );
-                if self.page == Page::Equations {
-                    ui.toggle_value(&mut self.timed, "Seconds / Hz");
-                }
+            if self.page == Page::Equations {
+                sample_rate(ui, &mut self.rate);
+                ui.toggle_value(&mut self.timed, "Seconds / Hz");
             }
             if self.page != previous {
                 self.suspend();

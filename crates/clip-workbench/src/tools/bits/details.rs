@@ -58,6 +58,35 @@ impl Details {
             );
         }
     }
+    pub fn inverted(&self, w: Word) -> Option<Word> {
+        let (a, b) = self.range?;
+        let (lo, _, mask) = bounds(a, b);
+        Some(Word::new(w.raw ^ (mask << lo), w.width))
+    }
+    pub fn status(&self, ui: &mut Ui, w: Word) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Flags");
+            for (name, value) in [
+                ("Carry / borrow", self.flags.map(|f| f.0)),
+                ("Signed overflow", self.flags.map(|f| f.1)),
+                ("Zero", Some(w.raw == 0)),
+                ("Negative", Some(w.signed() < 0)),
+            ] {
+                ui.label(name);
+                match value {
+                    Some(true) => ui.colored_label(ui.visuals().hyperlink_color, "1"),
+                    Some(false) => ui.monospace("0"),
+                    None => ui
+                        .weak("—")
+                        .on_hover_text("Available after integer arithmetic"),
+                };
+            }
+            if matches!(w.width, 24 | 32) {
+                ui.separator();
+                swatch(ui, w);
+            }
+        });
+    }
     pub fn summary(&mut self, ui: &mut Ui, w: Word) -> Option<Word> {
         let mut result = None;
         if let Some(p) = self.pin {
@@ -82,10 +111,13 @@ impl Details {
             let signed = ((v << (64 - n)) as i64) >> (64 - n);
             ui.horizontal_wrapped(|ui| {
                 ui.strong(format!("{}:{} · {n} bits", a.max(b), lo));
+                if ui.button("Invert · Space").clicked() {
+                    result = self.inverted(w);
+                }
                 let m = format!("0x{:X}", mask << lo);
                 if ui
-                    .button(format!("Mask {m}"))
-                    .on_hover_text("Copy mask")
+                    .button(format!("Copy mask {m}"))
+                    .on_hover_text("Copy a word with ones only in the selected positions")
                     .clicked()
                 {
                     ui.ctx().copy_text(m);
@@ -240,24 +272,64 @@ pub fn swatch(ui: &mut Ui, w: Word) {
     } else {
         (w.raw as u32).to_be_bytes()
     };
-    let (rect, res) = ui.allocate_exact_size(egui::vec2(32., 21.), egui::Sense::click());
+    ui.strong(if w.width == 24 {
+        "RGB color"
+    } else {
+        "RGBA color"
+    });
+    let (rect, res) = ui.allocate_exact_size(egui::vec2(100., 34.), egui::Sense::click());
     ui.painter()
         .rect_filled(rect, 3., Color32::from_rgb(r, g, b));
     if a < 255 {
         let mut half = rect;
         half.min.x = rect.center().x;
-        ui.painter().rect_filled(half, 2., ui.visuals().panel_fill);
+        for row in 0..4 {
+            for col in 0..6 {
+                let cell = half.size() / egui::vec2(6., 4.);
+                let pos = half.min + cell * egui::vec2(col as f32, row as f32);
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(pos, cell),
+                    0.,
+                    Color32::from_gray(if (row + col) % 2 == 0 { 160 } else { 215 }),
+                );
+            }
+        }
         ui.painter()
             .rect_filled(half, 2., Color32::from_rgba_unmultiplied(r, g, b, a));
     }
+    ui.painter().rect_stroke(
+        rect,
+        3.,
+        ui.visuals().widgets.noninteractive.fg_stroke,
+        egui::StrokeKind::Inside,
+    );
     let hex = format!("#{}", &w.hex()[2..]);
+    ui.monospace(&hex);
     if res
         .on_hover_text(format!(
-            "{hex} · RGB {r} {g} {b} · alpha {a} · click to copy"
+            "{hex} · RGB {r} {g} {b} · alpha {a} · opaque left, with alpha right · click to copy"
         ))
         .clicked()
     {
         ui.ctx().copy_text(hex);
+    }
+}
+#[test]
+fn invert_selected_bits_in_either_direction() {
+    for (range, mask) in [
+        ((9, 15), 0xfe00),
+        ((15, 9), 0xfe00),
+        ((63, 0), u64::MAX),
+        ((63, 63), 1 << 63),
+    ] {
+        let details = Details {
+            range: Some(range),
+            ..Default::default()
+        };
+        let word = Word::new(0x12345678, 64);
+        let next = details.inverted(word).unwrap();
+        assert_eq!(next.raw, word.raw ^ mask);
+        assert_eq!(details.inverted(next), Some(word));
     }
 }
 #[test]

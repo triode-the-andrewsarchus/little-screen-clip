@@ -56,6 +56,7 @@ impl Parameters {
                 changed |= ui
                     .add(
                         TextEdit::singleline(text)
+                            .align(egui::Align2::LEFT_CENTER)
                             .font(egui::TextStyle::Monospace)
                             .desired_width(72.),
                     )
@@ -95,7 +96,11 @@ impl Parameters {
                     .changed();
                 ui.label("XOR out");
                 changed |= ui
-                    .add(TextEdit::singleline(&mut self.xor).desired_width(76.))
+                    .add(
+                        TextEdit::singleline(&mut self.xor)
+                            .align(egui::Align2::LEFT_CENTER)
+                            .desired_width(76.),
+                    )
                     .changed();
             });
         }
