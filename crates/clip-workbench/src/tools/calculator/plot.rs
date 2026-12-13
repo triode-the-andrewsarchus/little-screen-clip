@@ -84,11 +84,11 @@ impl Curve {
 }
 
 #[derive(Clone)]
-
 pub struct Graph {
     domain: [f64; 2],
     range: [f64; 2],
     curves: Vec<Curve>,
+    intersections: Vec<snap::Target>,
     axes: scale::Axes,
 }
 impl Graph {
@@ -111,6 +111,7 @@ impl Graph {
             domain,
             range: domain,
             curves: vec![],
+            intersections: vec![],
             axes: Default::default(),
         };
         g.add(e)?;
@@ -125,13 +126,22 @@ impl Graph {
                     .into(),
             );
         }
+        for other in &self.curves {
+            snap::intersections(other, &curve, self.axes, &mut self.intersections);
+        }
         self.curves.push(curve);
         Ok(())
     }
     fn sample(&mut self, range: [f64; 2]) {
         self.range = range;
         for curve in &mut self.curves {
-            curve.sample(self.axes, range)
+            curve.sample(self.axes, range);
+        }
+        self.intersections.clear();
+        for (i, curve) in self.curves.iter().enumerate() {
+            for other in &self.curves[..i] {
+                snap::intersections(other, curve, self.axes, &mut self.intersections);
+            }
         }
     }
 }
@@ -225,7 +235,7 @@ impl Graph {
                 ui.visuals().text_color(),
             );
         }
-        snap::overlay(ui, &plot, &self.curves, self.axes);
+        snap::overlay(ui, &plot, self);
     }
 }
 fn crosses_pole(f: impl Fn(f64) -> Option<f64>, [px, py]: [f64; 2], x: f64, y: f64) -> bool {
