@@ -1,0 +1,337 @@
+//! Offline dictionary, thesaurus and rhyme browser.
+mod lookup;
+mod rhymes;
+
+use crate::{AppPalette, BackgroundJobs, hex_to_c32};
+use egui::{Button, Key, RichText, ScrollArea, Ui};
+use little_clip_core::jobs::task::Task;
+use lookup::{Dictionary, Entry, Page};
+use std::{
+    sync::{Arc, Mutex, atomic::Ordering},
+    time::Duration,
+};
+
+#[derive(Default)]
+pub(super) struct Words {
+    cache: Arc<Mutex<Option<Dictionary>>>,
+    pending: Option<Task<Result<Page, String>>>,
+    page: Option<Page>,
+    error: Option<String>,
+    query: String,
+    history: Vec<String>,
+    cursor: usize,
+}
+
+impl Words {
+    fn visit(&mut self, word: &str) {
+        let word = word.trim().to_lowercase();
+        if word.is_empty() {
+            return;
+        }
+        if self.history.get(self.cursor) != Some(&word) {
+            self.history.truncate(self.cursor + 1);
+            self.history.push(word);
+            self.cursor = self.history.len() - 1;
+        }
+        self.load();
+    }
+
+    fn load(&mut self) {
+        self.query = self.history[self.cursor].clone();
+        let word = self.query.clone();
+        let cache = self.cache.clone();
+        self.error = None;
+        self.pending = Some(Task::start_unbounded(
+            BackgroundJobs::global(),
+            move |cancel| {
+                let mut guard = cache.lock().map_err(|_| "Dictionary worker interrupted")?;
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Cancelled".into());
+                }
+                let dict = match &mut *guard {
+                    Some(dict) => dict,
+                    None => guard.insert(Dictionary::open()?),
+                };
+                dict.search(&word).map_err(|e| e.to_string())
+            },
+        ));
+    }
+
+    pub(super) fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        let first = self.history.is_empty();
+        if first {
+            self.visit("flash");
+            self.query.clear();
+        }
+        if let Some(result) = self.pending.as_ref().and_then(Task::poll) {
+            self.pending = None;
+            match result.map_err(|e| e.to_string()).and_then(|r| r) {
+                Ok(page) => self.page = Some(page),
+                Err(error) => self.error = Some(error),
+            }
+        }
+        self.toolbar(ui, palette, first);
+        ui.separator();
+        if self.pending.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(25));
+        }
+        if let Some(error) = &self.error {
+            ui.label(format!("Could not look up this word ({error})"));
+            return;
+        }
+        if let Some(page) = &self.page {
+            let mut next = None;
+            ui.push_id(&page.word, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(&page.word)
+                            .size(30.)
+                            .strong()
+                            .color(hex_to_c32(&palette.harmonies.base)),
+                    );
+                    let sounds = &page.sounds;
+                    if !sounds.ipa.is_empty() {
+                        ui.label(RichText::new(format!("/{}/", sounds.ipa)).size(19.));
+                    }
+                    match sounds.syllables {
+                        0 => {}
+                        1 => {
+                            ui.weak("1 syllable");
+                        }
+                        n => {
+                            ui.weak(format!("{n} syllables"));
+                        }
+                    }
+                });
+                ui.separator();
+                columns(ui, page, &mut next);
+            });
+            if let Some(word) = next {
+                self.visit(&word);
+            }
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui, palette: &AppPalette, first: bool) {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(self.cursor > 0, Button::new("Back"))
+                .clicked()
+            {
+                self.cursor -= 1;
+                self.load();
+            }
+            if ui
+                .add_enabled(self.cursor + 1 < self.history.len(), Button::new("Forward"))
+                .clicked()
+            {
+                self.cursor += 1;
+                self.load();
+            }
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text("Word or phrase")
+                    .char_limit(96)
+                    .desired_width((ui.available_width() - 250.).clamp(150., 480.)),
+            );
+            if first || ui.input(|i| i.modifiers.command && i.key_pressed(Key::F)) {
+                field.request_focus();
+            }
+            let submit = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if ui
+                .add_enabled(
+                    !self.query.trim().is_empty(),
+                    clip_ui::buttons::ButtonRole::Primary.button("Look up", palette),
+                )
+                .clicked()
+                || submit
+            {
+                self.visit(&self.query.clone());
+            }
+            ui.menu_button("Sources", |ui| {
+                ui.set_max_width(400.);
+                if let Some(warning) = self.page.as_ref().and_then(|p| p.warning.as_ref()) {
+                    ui.label(warning);
+                } else {
+                    ui.label("Webster 1913 · GCIDE and Prosodic from the local good-dict index");
+                }
+                ui.label("WordNet 3.0 · definitions and related words");
+                ui.label("CMUdict · US pronunciation and fallback rhymes");
+                ui.collapsing("Licenses", |ui| {
+                    ScrollArea::vertical().max_height(180.).show(ui, |ui| {
+                        ui.small(include_str!("../../assets/words/WordNet-LICENSE"));
+                        ui.small(include_str!("../../assets/words/CMUdict-LICENSE"));
+                    });
+                });
+                if ui.button("Reload dictionaries").clicked() {
+                    self.cache = Default::default();
+                    self.load();
+                    ui.close();
+                }
+            });
+            if self.pending.is_some() {
+                ui.spinner();
+            }
+        });
+    }
+}
+
+fn definitions(ui: &mut Ui, page: &Page, next: &mut Option<String>) {
+    if page.webster.is_empty() && page.modern.is_empty() {
+        ui.label("No definition found.");
+        if !page.suggestions.is_empty() {
+            group(ui, "Did you mean?", &page.suggestions, None, next);
+        }
+        return;
+    }
+    for (source, entries) in [("Webster 1913", &page.webster), ("WordNet", &page.modern)] {
+        if entries.is_empty() {
+            continue;
+        }
+        ui.heading(source);
+        for (i, entry) in entries.iter().enumerate() {
+            ui.push_id((source, i), |ui| entry_ui(ui, entry));
+            ui.separator();
+        }
+    }
+}
+
+fn entry_ui(ui: &mut Ui, entry: &Entry) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(&entry.pos).italics().strong());
+        if !entry.pronunciation.contains('?') {
+            ui.weak(&entry.pronunciation);
+        }
+    });
+    for (i, definition) in entry.definitions.iter().enumerate() {
+        ui.horizontal_top(|ui| {
+            ui.weak(format!("{}.", i + 1));
+            ui.add(egui::Label::new(definition).wrap());
+        });
+    }
+    if !entry.origin.is_empty() {
+        ui.collapsing("Etymology", |ui| {
+            ui.label(&entry.origin);
+        });
+    }
+    if !entry.quotes.is_empty() {
+        ui.collapsing(format!("Quotations ({})", entry.quotes.len()), |ui| {
+            for quote in &entry.quotes {
+                ui.label(RichText::new(quote).italics());
+            }
+        });
+    }
+    if !entry.notes.is_empty() {
+        ui.collapsing("Usage notes", |ui| {
+            for note in &entry.notes {
+                ui.label(note);
+            }
+        });
+    }
+}
+
+fn columns(ui: &mut Ui, page: &Page, next: &mut Option<String>) {
+    let wide = ui.available_width() >= 960.;
+    let width = ui.available_width() * if wide { 0.41 } else { 0.51 };
+    egui::Panel::left(ui.scope_id().with("dictionary"))
+        .exact_size(width)
+        .resizable(false)
+        .show(ui, |ui| {
+            ScrollArea::vertical()
+                .id_salt("definitions")
+                .show(ui, |ui| definitions(ui, page, next));
+        });
+    egui::Frame::NONE
+        .inner_margin(egui::Margin {
+            left: 10,
+            ..Default::default()
+        })
+        .show(ui, |ui| {
+            if wide {
+                ui.columns(2, |cols| {
+                    ScrollArea::vertical()
+                        .id_salt("thesaurus")
+                        .show(&mut cols[0], |ui| thesaurus(ui, page, next));
+                    ScrollArea::vertical()
+                        .id_salt("rhymes")
+                        .show(&mut cols[1], |ui| rhyme_list(ui, page, next));
+                });
+            } else {
+                ScrollArea::vertical().id_salt("words").show(ui, |ui| {
+                    thesaurus(ui, page, next);
+                    ui.separator();
+                    rhyme_list(ui, page, next);
+                });
+            }
+        });
+}
+
+fn thesaurus(ui: &mut Ui, p: &Page, next: &mut Option<String>) {
+    ui.heading("Thesaurus");
+    if p.synonyms.is_empty() && p.related.is_empty() && p.opposites.is_empty() {
+        ui.weak("No related words found.");
+    }
+    for (title, words) in [
+        ("Synonyms", &p.synonyms),
+        ("Antonyms", &p.opposites),
+        ("Related", &p.related),
+    ] {
+        if !words.is_empty() {
+            group(ui, title, words, Some(p), next);
+        }
+    }
+}
+
+fn rhyme_list(ui: &mut Ui, p: &Page, next: &mut Option<String>) {
+    ui.heading("Rhymes");
+    if p.sounds.syllables == 0 {
+        ui.weak("No pronunciation found for this spelling.");
+        return;
+    }
+    group(ui, "Perfect", &p.sounds.perfect, None, next);
+    group(ui, "Near", &p.sounds.near, None, next);
+}
+
+fn group(
+    ui: &mut Ui,
+    title: &str,
+    words: &[String],
+    context: Option<&Page>,
+    next: &mut Option<String>,
+) {
+    ui.push_id(title, |ui| {
+        ui.horizontal(|ui| {
+            ui.strong(title);
+            ui.weak(words.len().to_string());
+        });
+        let limit = if title == "Related" { 6 } else { 12 };
+        let id = ui.scope_id().with("expanded");
+        let visible = ui.data(|d| d.get_temp::<usize>(id).unwrap_or(limit));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(5., 5.);
+            for word in words.iter().take(visible) {
+                let response = ui.button(word).on_hover_ui(|ui| {
+                    if let Some(meaning) =
+                        context.and_then(|p| p.contexts.get(&word.to_lowercase()))
+                    {
+                        ui.label(meaning);
+                    }
+                    ui.weak("Click to look up · Right-click to copy");
+                });
+                if response.clicked() {
+                    *next = Some(word.clone());
+                }
+                if response.secondary_clicked() {
+                    ui.ctx().copy_text(word.clone());
+                }
+            }
+            if words.len() > visible && ui.link("More").clicked() {
+                ui.data_mut(|d| d.insert_temp(id, visible + 36));
+            }
+            if visible > limit && ui.link("Less").clicked() {
+                ui.data_mut(|d| d.insert_temp(id, limit));
+            }
+        });
+        ui.add_space(5.);
+    });
+}
