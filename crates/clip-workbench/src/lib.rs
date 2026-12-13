@@ -141,9 +141,7 @@ fn show_workbench_footer(
         WorkbenchView::NodeMachine => {
             "[Right/Mid Drag] Pan Canvas  |  [Scroll] Zoom  |  [F2] Quick Palette  |  [Esc] Dismiss"
         }
-        WorkbenchView::Tools => {
-            "[Click] Explore shape  |  [Right-click] Copy character  |  [Esc] Quick Palette"
-        }
+        WorkbenchView::Tools => "[Arrow keys] Switch focused tabs  |  [Esc] Quick Palette",
         WorkbenchView::AutoActions => "[Click] Toggle Setting  |  [Esc] Dismiss",
     };
     let wrap_width = ui.available_width().max(1.0);

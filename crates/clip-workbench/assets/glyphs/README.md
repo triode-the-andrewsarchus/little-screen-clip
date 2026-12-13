@@ -1,6 +1,6 @@
 # Character explorer
 
-Open Tools (F7) in the workbench. Paste a character, enter a code like U+18EE,
+Open Tools (F7) → Language → Character lookup. Paste a character, enter a code like U+18EE,
 or search by Unicode name, script, block or English emoji keywords.
 For example, both “eggplant” and “aubergine” find 🍆. Select a tile to
 explore its shape neighbors. Right-click a tile to copy it. Draw accepts multiple
