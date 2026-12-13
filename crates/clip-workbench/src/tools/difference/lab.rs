@@ -26,67 +26,10 @@ impl Lab {
         self.player = None;
     }
     pub fn show(&mut self, ui: &mut Ui, state: &DocumentState, rate: &mut u32) {
-        if !self.controls(ui, state, *rate) {
-            return;
+        if self.amplitude == 0. {
+            self.amplitude = 0.5;
+            self.bin = 16;
         }
-        if self.files {
-            self.input_controls(ui, rate);
-        }
-        if !self.message.is_empty() {
-            ui.label(&self.message);
-        }
-        let request = Request {
-            model: Model::new(state, false),
-            input: self.input.clone(),
-            output: self.output.clone(),
-            wav: self.wav.clone(),
-            precision: self.fixed.then_some(self.precision),
-            amplitude: self.amplitude,
-            bin: self.bin,
-            sweep: self.sweep,
-        };
-        let Some(a) = self.cache.get(ui, false, request, Request::run) else {
-            ui.weak("Computing signal…");
-            return;
-        };
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Play output").clicked() {
-                self.message = play(&mut self.player, &a.processed, *rate)
-                    .err()
-                    .unwrap_or_default();
-            }
-            if self.fixed && ui.button("Play reference").clicked() {
-                self.message = play(&mut self.player, &a.clean, *rate)
-                    .err()
-                    .unwrap_or_default();
-            }
-            if ui.button("Stop").clicked() {
-                self.player = None;
-            }
-            ui.weak(format!("{:.3} s", a.processed.len() as f64 / *rate as f64));
-            if !self.files {
-                return;
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.save_path)
-                    .desired_width(290.)
-                    .hint_text("/path/to/output.wav"),
-            );
-            if ui.button("Save WAV").clicked() {
-                self.message = files::wav_write(&self.save_path, *rate, &a.processed)
-                    .err()
-                    .unwrap_or_else(|| "Saved float WAV".into());
-            }
-        });
-        ScrollArea::vertical().id_salt("lab").show(ui, |ui| {
-            if self.sweep {
-                response(ui, a, *rate, &mut self.chart, self.bin);
-            }
-            waveform(ui, a, *rate, self.fixed);
-            stability(ui, a);
-        });
-    }
-    fn controls(&mut self, ui: &mut Ui, state: &DocumentState, rate: u32) -> bool {
         let names: Vec<_> = state
             .get_parsed_equations()
             .0
@@ -95,8 +38,102 @@ impl Lab {
             .collect();
         if names.is_empty() {
             ui.label("Enter equations first.");
-            return false;
+            return;
         }
+        egui::Panel::left("lab_controls")
+            .exact_size(288.)
+            .resizable(false)
+            .show(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("lab_settings")
+                    .show(ui, |ui| {
+                        self.controls(ui, &names, rate);
+                    });
+            });
+        egui::Frame::NONE
+            .inner_margin(egui::Margin {
+                left: 12,
+                ..Default::default()
+            })
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut self.sweep, false, "Waveform");
+                    ui.add_enabled_ui(self.input != self.output, |ui| {
+                        ui.selectable_value(&mut self.sweep, true, "Tone sweep");
+                    })
+                    .response
+                    .on_disabled_hover_text("Choose different input and output signals");
+                    ui.separator();
+                    ui.strong(format!("{} → {}", self.input, self.output));
+                    if self.fixed {
+                        ui.label(format!(
+                            "{} bits · {} fractional",
+                            self.precision.bits, self.precision.frac
+                        ));
+                    }
+                });
+                ScrollArea::vertical()
+                    .id_salt(("lab", self.sweep))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.results(ui, state, *rate);
+                    });
+            });
+    }
+    fn results(&mut self, ui: &mut Ui, state: &DocumentState, rate: u32) {
+        let request = Request {
+            model: Model::new(state, false),
+            input: self.input.clone(),
+            output: self.output.clone(),
+            wav: if self.sweep { None } else { self.wav.clone() },
+            precision: self.fixed.then_some(self.precision),
+            amplitude: self.amplitude,
+            bin: self.bin,
+            sweep: self.sweep,
+        };
+        let Some(a) = self.cache.get(ui, false, request, Request::run) else {
+            if let Some((key, old)) = self.cache.updating() {
+                if key.sweep && self.sweep {
+                    let mut previous = key.bin;
+                    ui.add_enabled_ui(false, |ui| {
+                        response(ui, old, rate, &mut self.chart, &mut previous)
+                    });
+                    ui.weak("Updating · previous measurement");
+                } else {
+                    ui.spinner();
+                }
+            }
+            return;
+        };
+        if self.sweep {
+            response(ui, a, rate, &mut self.chart, &mut self.bin);
+        } else {
+            playback(ui, a, rate, self.fixed, &mut self.player, &mut self.message);
+            if self.files {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.save_path)
+                            .desired_width(290.)
+                            .hint_text("/path/to/output.wav"),
+                    );
+                    if ui.button("Save WAV").clicked() {
+                        self.message = files::wav_write(&self.save_path, rate, &a.processed)
+                            .err()
+                            .unwrap_or_else(|| "Saved float WAV".into());
+                    }
+                });
+            }
+            waveform(ui, a, rate, self.fixed);
+        }
+        ui.separator();
+        stability(ui, a);
+    }
+    fn controls(&mut self, ui: &mut Ui, names: &[String], rate: &mut u32) {
+        ui.strong("Signal path");
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Sample rate");
+            super::sample_rate(ui, rate);
+        });
         if !names.contains(&self.input) {
             self.input = names
                 .iter()
@@ -108,65 +145,93 @@ impl Lab {
         if !names.contains(&self.output) {
             self.output = names.last().unwrap().clone();
         }
-        ui.horizontal_wrapped(|ui| {
-            for (label, key) in [("Input", &mut self.input), ("Output", &mut self.output)] {
-                ui.label(label);
-                egui::ComboBox::from_id_salt(label)
-                    .selected_text(key.as_str())
-                    .show_ui(ui, |ui| {
-                        for n in &names {
-                            ui.selectable_value(key, n.clone(), n);
-                        }
-                    });
-            }
-            ui.toggle_value(&mut self.fixed, "Fixed point");
-            if ui
-                .add_enabled(
-                    self.input != self.output,
-                    egui::Button::selectable(self.sweep, "Tone sweep"),
-                )
-                .clicked()
-            {
-                self.sweep = !self.sweep;
-            }
-            ui.toggle_value(&mut self.files, "WAV files");
-            if self.wav.is_some() {
-                ui.strong(format!("WAV → {}", self.input));
-            }
-            if self.input == self.output {
-                self.sweep = false;
-            }
-        });
+        egui::Grid::new("lab_route")
+            .min_col_width(68.)
+            .show(ui, |ui| {
+                for (label, key) in [("Input", &mut self.input), ("Output", &mut self.output)] {
+                    ui.label(label);
+                    egui::ComboBox::from_id_salt(label)
+                        .width(143.)
+                        .selected_text(key.as_str())
+                        .show_ui(ui, |ui| {
+                            for n in names {
+                                ui.selectable_value(key, n.clone(), n);
+                            }
+                        });
+                    ui.end_row();
+                }
+            });
+        if self.input == self.output {
+            self.sweep = false;
+        }
+        ui.separator();
+        if self.sweep {
+            self.player = None;
+            self.tone_controls(ui, *rate);
+        } else {
+            self.wave_controls(ui, rate);
+        }
+        ui.separator();
+        ui.checkbox(&mut self.fixed, "Simulate fixed point");
         if self.fixed {
             self.fixed_controls(ui);
         }
-        if self.sweep {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Peak amplitude");
-                if self.amplitude == 0. {
-                    self.amplitude = 0.5;
-                }
-                ui.add(
-                    egui::DragValue::new(&mut self.amplitude)
-                        .range(0.001..=10.)
-                        .speed(0.01),
-                );
-                ui.label("Inspect tone");
-                if self.bin == 0 {
-                    self.bin = 16;
-                }
-                ui.add(
-                    egui::DragValue::new(&mut self.bin)
-                        .range(1..=511)
-                        .prefix("Bin "),
-                );
-                ui.monospace(format!(
-                    "{:.2} Hz",
-                    self.bin as f64 * rate as f64 / N as f64
-                ));
-            });
+    }
+    fn tone_controls(&mut self, ui: &mut Ui, rate: u32) {
+        ui.strong("Sine stimulus").on_hover_text(
+            "Each tone starts at zero state with 2,048 warm-up samples and 1,024 measured samples.",
+        );
+        ui.horizontal(|ui| {
+            ui.label("Peak amplitude");
+            ui.add(
+                egui::DragValue::new(&mut self.amplitude)
+                    .range(0.001..=10.)
+                    .speed(0.01),
+            );
+        });
+        let step = rate as f64 / N as f64;
+        let mut hz = self.bin as f64 * step;
+        ui.horizontal(|ui| {
+            ui.label("Inspect");
+            if ui
+                .add(
+                    egui::DragValue::new(&mut hz)
+                        .speed(step / 3.)
+                        .range(step..=step * 511.)
+                        .fixed_decimals(2)
+                        .suffix(" Hz"),
+                )
+                .changed()
+            {
+                self.bin = tone_bin(hz, rate);
+            }
+        });
+        if self.chart == 4 {
+            ui.weak("Adjust Inspect to set the fundamental frequency.");
+        } else {
+            ui.weak("Click the curve to inspect a tone. Frequencies snap to FFT bins.");
         }
-        true
+    }
+    fn wave_controls(&mut self, ui: &mut Ui, rate: &mut u32) {
+        ui.strong("Waveform source");
+        ui.horizontal(|ui| {
+            if ui.selectable_label(!self.files, "Equations").clicked() {
+                self.wav = None;
+                self.files = false;
+            }
+            ui.selectable_value(&mut self.files, true, "WAV files");
+        });
+        if self.files {
+            self.input_controls(ui, rate);
+        }
+        if let Some(data) = &self.wav {
+            ui.label(format!("WAV · {} samples", data.len()));
+        } else if self.files {
+            ui.weak("Using equations until a WAV is loaded.");
+        }
+        if !self.message.is_empty() {
+            ui.label(&self.message);
+        }
     }
     fn fixed_controls(&mut self, ui: &mut Ui) {
         let p = &mut self.precision;
@@ -182,8 +247,14 @@ impl Lab {
                     .range(0..=p.bits - 1)
                     .suffix(" fractional"),
             );
+        });
+        ui.horizontal(|ui| {
+            ui.label("Overflow");
             ui.selectable_value(&mut p.wrap, false, "Saturate");
             ui.selectable_value(&mut p.wrap, true, "Wrap");
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Round");
             ui.selectable_value(&mut p.truncate, false, "Nearest");
             ui.selectable_value(&mut p.truncate, true, "Truncate");
         });
@@ -192,7 +263,7 @@ impl Lab {
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.path)
-                    .desired_width(310.)
+                    .desired_width(ui.available_width() - 10.)
                     .hint_text("/path/to/input.wav"),
             );
             let load = ui
@@ -208,11 +279,53 @@ impl Lab {
                     Err(e) => self.message = e,
                 }
             }
-            if self.wav.is_some() && ui.button("Use equations").clicked() {
-                self.wav = None;
-            }
         });
     }
+}
+fn tone_bin(hz: f64, rate: u32) -> usize {
+    (hz * N as f64 / rate as f64)
+        .round()
+        .clamp(1., (N / 2 - 1) as f64) as usize
+}
+
+#[test]
+fn inspect_snaps_to_nearest_non_dc_bin_below_nyquist() {
+    assert_eq!(tone_bin(0., 48000), 1);
+    assert_eq!(tone_bin(760., 48000), 16);
+    assert_eq!(tone_bin(24000., 48000), 511);
+    assert_eq!(tone_bin(4410., 44100), 102);
+}
+
+fn playback(
+    ui: &mut Ui,
+    a: &Analysis,
+    rate: u32,
+    fixed: bool,
+    player: &mut Option<rodio::Player>,
+    message: &mut String,
+) {
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Play output").clicked() {
+            *message = play(player, &a.processed, rate).err().unwrap_or_default();
+        }
+        if fixed && ui.button("Play reference").clicked() {
+            *message = play(player, &a.clean, rate).err().unwrap_or_default();
+        }
+        if ui
+            .add_enabled(
+                player.as_ref().is_some_and(|p| !p.empty()),
+                egui::Button::new("Stop"),
+            )
+            .clicked()
+        {
+            *player = None;
+        }
+        ui.weak(format!(
+            "{} samples · {:.3} s",
+            a.processed.len(),
+            a.processed.len() as f64 / rate as f64
+        ));
+    });
 }
 fn play(player: &mut Option<rodio::Player>, data: &[f64], rate: u32) -> Result<()> {
     let peak = data.iter().map(|v| v.abs()).fold(1., f64::max);
@@ -253,10 +366,12 @@ fn waveform(ui: &mut Ui, a: &Analysis, rate: u32, fixed: bool) {
         ui.monospace(format!("{} overflows · RMS error {rms:.5e}", a.clips));
     }
     Plot::new("lab_signals")
-        .height(238.)
+        .height((ui.available_height() - 130.).clamp(190., 650.))
+        .allow_drag(false)
         .allow_scroll(false)
         .allow_zoom(false)
         .legend(Legend::default())
+        .y_axis_label("Amplitude")
         .x_axis_label("Seconds")
         .show(ui, |p| {
             for (label, ys) in [("Reference", &a.clean), ("Output", &a.processed)] {
@@ -273,7 +388,49 @@ fn waveform(ui: &mut Ui, a: &Analysis, rate: u32, fixed: bool) {
             }
         });
 }
-fn response(ui: &mut Ui, a: &Analysis, rate: u32, chart: &mut usize, bin: usize) {
+fn plot_measurement(
+    p: &mut egui_plot::PlotUi<'_>,
+    a: &Analysis,
+    rate: u32,
+    chart: usize,
+    bin: usize,
+) {
+    if chart == 4 {
+        for (i, &h) in a.harmonics.iter().enumerate().take(64) {
+            let x = ((i + 1) * bin) as f64 * rate as f64 / N as f64;
+            p.line(
+                Line::new(
+                    format!("H{}", i + 1),
+                    vec![[x, -150.], [x, 20. * h.max(1e-7).log10()]],
+                )
+                .width(3.),
+            );
+        }
+    } else {
+        let points = a
+            .response
+            .iter()
+            .filter_map(|v| {
+                Some([
+                    v.frequency * rate as f64,
+                    match chart {
+                        0 => v.gain,
+                        1 => v.phase.to_degrees(),
+                        2 => v.delay?,
+                        _ => v.thd?,
+                    },
+                ])
+            })
+            .collect::<Vec<_>>();
+        p.line(
+            Line::new("Measured", points)
+                .width(2.)
+                .color(egui::Color32::from_rgb(52, 174, 222)),
+        );
+    }
+}
+fn response(ui: &mut Ui, a: &Analysis, rate: u32, chart: &mut usize, selected: &mut usize) {
+    let bin = *selected;
     ui.horizontal_wrapped(|ui| {
         for (i, s) in [
             "Gain (dB)",
@@ -288,50 +445,25 @@ fn response(ui: &mut Ui, a: &Analysis, rate: u32, chart: &mut usize, bin: usize)
             ui.selectable_value(chart, i, *s);
         }
     });
-    ui.weak("Stepped sine · zero initial state · 2,048 warm-up samples · 1,024 measured");
+
     Plot::new(("response", *chart))
-        .height(238.)
+        .height((ui.available_height() - 130.).clamp(190., 650.))
+        .allow_drag(false)
         .allow_scroll(false)
         .allow_zoom(false)
         .x_axis_label("Hz")
         .show(ui, |p| {
+            if *chart != 4
+                && p.response().clicked()
+                && let Some(point) = p.pointer_coordinate()
+            {
+                *selected = tone_bin(point.x, rate);
+            }
             p.vline(
                 egui_plot::VLine::new("Tone", bin as f64 * rate as f64 / N as f64)
                     .color(egui::Color32::ORANGE),
             );
-            if *chart == 4 {
-                for (i, &h) in a.harmonics.iter().enumerate().take(64) {
-                    let x = ((i + 1) * bin) as f64 * rate as f64 / N as f64;
-                    p.line(
-                        Line::new(
-                            format!("H{}", i + 1),
-                            vec![[x, -150.], [x, 20. * h.max(1e-7).log10()]],
-                        )
-                        .width(3.),
-                    );
-                }
-            } else {
-                let points = a
-                    .response
-                    .iter()
-                    .filter_map(|v| {
-                        Some([
-                            v.frequency * rate as f64,
-                            match *chart {
-                                0 => v.gain,
-                                1 => v.phase.to_degrees(),
-                                2 => v.delay?,
-                                _ => v.thd?,
-                            },
-                        ])
-                    })
-                    .collect::<Vec<_>>();
-                p.line(
-                    Line::new("Measured", points)
-                        .width(2.)
-                        .color(egui::Color32::from_rgb(52, 174, 222)),
-                );
-            }
+            plot_measurement(p, a, rate, *chart, bin);
         });
     if let Some(v) = a
         .response

@@ -3,7 +3,10 @@ mod custom;
 mod details;
 mod inspect;
 mod word;
-use super::AppPalette;
+use super::{
+    AppPalette,
+    calculator::expression::{Expr, parse},
+};
 use crate::Icon;
 use clip_ui::buttons::ButtonRole;
 use egui::{Button, Color32, RichText, Ui};
@@ -19,6 +22,37 @@ enum Input {
     Float(u32),
     Fixed(u32),
 }
+
+fn float_expression<T: num_traits::Float + std::str::FromStr>(
+    text: &str,
+    x: T,
+) -> Result<T, String> {
+    fn eval<T: num_traits::Float + std::str::FromStr>(e: &Expr, x: T) -> Option<T> {
+        match (e.0.as_str(), e.1.as_slice()) {
+            ("x", []) => Some(x),
+            (s, []) => s.parse().ok(),
+            ("neg", [a]) => Some(-eval(a, x)?),
+            (op, [a, b]) => {
+                let (a, b) = (eval(a, x)?, eval(b, x)?);
+                Some(match op {
+                    "+" => a + b,
+                    "-" => a - b,
+                    "*" => a * b,
+                    "/" => a / b,
+                    _ => return None,
+                })
+            }
+            _ => None,
+        }
+    }
+    if let Ok(n) = text.parse() {
+        return Ok(n);
+    }
+    eval(&parse(text)?, x).ok_or_else(|| {
+        "Use decimal values, x, +, −, *, / and parentheses for floating point.".into()
+    })
+}
+
 impl Input {
     fn name(self) -> &'static str {
         match self {
@@ -46,7 +80,9 @@ impl Input {
         if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
             return current.hex_input(hex, little);
         }
-        if text.contains(['.', 'e', 'E']) && text.parse::<f64>().is_ok() {
+        if text.contains('.')
+            || (!text.to_ascii_lowercase().contains("0x") && text.contains(['e', 'E']))
+        {
             return Self::Float(current.width.max(32)).parse(text, current);
         }
         current.eval(text)
@@ -56,14 +92,10 @@ impl Input {
         match self {
             Self::Integer => current.eval(text),
             Self::Bytes { little } => Word::parse_bytes(text, little),
-            Self::Float(32) => text
-                .parse::<f32>()
-                .map(|n| Word::new(n.to_bits().into(), 32))
-                .map_err(|_| "Enter a Float32 value.".into()),
-            Self::Float(_) => text
-                .parse::<f64>()
-                .map(|n| Word::new(n.to_bits(), 64))
-                .map_err(|_| "Enter a Float64 value.".into()),
+            Self::Float(32) => float_expression(text, f32::from_bits(current.raw as u32))
+                .map(|n| Word::new(n.to_bits().into(), 32)),
+            Self::Float(_) => float_expression(text, f64::from_bits(current.raw))
+                .map(|n| Word::new(n.to_bits(), 64)),
             Self::Fixed(width) => {
                 let v = text
                     .parse::<f64>()
@@ -137,9 +169,6 @@ impl BitCalculator {
             ui.separator();
             let w = self.word;
             ui.checkbox(&mut self.details.sign, "Sign extend");
-            if matches!(w.width, 24 | 32) {
-                details::swatch(ui, w);
-            }
             ui.label(format!("{} set", w.raw.count_ones()));
             ui.weak(format!(
                 "{} leading · {} trailing zeros",
@@ -301,8 +330,15 @@ impl BitCalculator {
             }
             ui.separator();
             if ui
-                .selectable_label(self.details.pin.is_some(), "Pin")
-                .on_hover_text("Compare with this word")
+                .selectable_label(
+                    self.details.pin.is_some(),
+                    if self.details.pin.is_some() {
+                        "Unpin"
+                    } else {
+                        "Pin"
+                    },
+                )
+                .on_hover_text("Toggle comparison with the pinned word")
                 .clicked()
             {
                 self.details.pin = if self.details.pin.is_some() {
@@ -469,10 +505,29 @@ impl BitCalculator {
             }
         }
     }
+    fn selection_key(&mut self, ui: &Ui, id: egui::Id) {
+        if self.details.range.is_some()
+            && self.text.is_empty()
+            && ui.memory(|m| m.focused().is_none_or(|focus| focus == id))
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| {
+                if !i.consume_key(egui::Modifiers::NONE, egui::Key::Space) {
+                    return false;
+                }
+                i.events
+                    .retain(|event| !matches!(event,egui::Event::Text(t) if t==" "));
+                true
+            })
+            && let Some(next) = self.details.inverted(self.word)
+        {
+            self.change(next);
+        }
+    }
     fn prompt(&mut self, ui: &mut Ui, palette: &AppPalette) {
         ui.horizontal(|ui| {
             let id = ui.make_persistent_id("bit_expression");
             self.history_keys(ui, id);
+            self.selection_key(ui, id);
             ui.label("Hex");
             for (little, label) in [(false, "BE"), (true, "LE")] {
                 if ui
@@ -538,6 +593,8 @@ impl BitCalculator {
                 ui.monospace("~   &   |   ^   <<   >>   +   -   *   /   %   ( )");
                 ui.label("Division and >> are unsigned. SAR preserves the sign.");
                 ui.label("Decimals use Float64 at 64 bits and Float32 otherwise.");
+                ui.monospace("1.123 + 0.123   (x - 0.25) / 2");
+                ui.label("Drag over bits, then press Space to invert them with an empty input.");
                 ui.monospace("f32:1   f64:1   Q15:0.5   Q31:-0.5");
                 ui.label("Hex BE / LE applies to standalone 0x input only.");
                 ui.monospace("0x1234   0x12 34   0x12 0x34");
@@ -560,16 +617,7 @@ impl BitCalculator {
                 ui.add_space(2.);
                 self.board(ui);
                 self.operations(ui);
-                if let Some((c, v)) = self.details.flags {
-                    ui.monospace(format!(
-                        "C {}   V {}   Z {}   N {}",
-                        c as u8,
-                        v as u8,
-                        (self.word.raw == 0) as u8,
-                        (self.word.signed() < 0) as u8
-                    ))
-                    .on_hover_text("Carry (borrow on subtract), signed overflow, zero, negative");
-                }
+                self.details.status(ui, self.word);
                 if let Some(w) = self.details.summary(ui, self.word) {
                     self.change(w);
                 }
@@ -715,6 +763,18 @@ mod tests {
         assert!(Input::auto("12 34", Word::default(), false).is_err());
     }
 
+    #[test]
+    fn floating_arithmetic_uses_word_precision() {
+        let eval = |s, width| Input::auto(s, Word::new(0, width), false).unwrap().raw;
+        assert_eq!(
+            eval("1.123 + 0.123", 32),
+            (1.123_f32 + 0.123).to_bits() as u64
+        );
+        assert_eq!(eval("1.123 + 0.123", 64), (1.123_f64 + 0.123).to_bits());
+        assert_eq!(eval("f32:(16777216 + 1) - 16777216", 64), 0);
+        assert_eq!(eval("-(1e-3 + 2) / 2", 64), (-1.0005_f64).to_bits());
+        assert_eq!(eval("x | 0xDEAD", 32), 0xDEAD);
+    }
     #[test]
     fn float_inputs_preserve_sign_and_subnormals() {
         let w = Word::default();

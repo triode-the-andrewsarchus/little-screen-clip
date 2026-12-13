@@ -71,6 +71,8 @@ Keep the helpers beside the workbench executable. Each engine runs in a separate
 
 Yellow flags a conflict, warning or failed sample check. A two-to-one split names the matching engines. Red means three pairwise disagreements. Errors, missing engines and inconclusive results abstain. Unmatched symbolic forms without enough comparable values remain visible for inspection.
 
+Enter `integral x^2, x=0..1` and expand **Independent verification** below the result. This shows how the calculator checked each available answer, even when all three engines agree. The section appears automatically for results with a numerical check.
+
 Comparison uses text equality, numeric agreement (absolute tolerance 1e-10 plus relative tolerance 1e-8), or matching finite samples in one variable. For supported solve results, the calculator substitutes real roots back into the equation. This checks candidates and cannot establish completeness. Sample checks compare slopes for first derivatives and antiderivatives, and two Simpson estimates for supported finite integrals. These heuristics can miss narrow peaks, singularities and domain restrictions. Agreement never proves correctness.
 
 ## Local timing

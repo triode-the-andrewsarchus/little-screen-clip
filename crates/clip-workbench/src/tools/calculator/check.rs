@@ -117,6 +117,20 @@ impl Check {
         }
     }
 }
+pub fn method(e: &Expr) -> &'static str {
+    match e.0.as_str() {
+        "solve" => {
+            "Substitute the reported real roots into the equation. This cannot detect missing roots."
+        }
+        "diff" | "derivative" => {
+            "Compare the derivative with central differences of the original function at sample points."
+        }
+        _ if primitive(e) => {
+            "Compare central differences of the antiderivative with the original integrand at sample points."
+        }
+        _ => "Compare the result with Simpson’s rule using 1,024 and 4,096 intervals.",
+    }
+}
 pub fn test(e: &Expr, a: &Answer) -> Check {
     if primitive(e) || (matches!(e.0.as_str(), "diff" | "derivative") && e.1.len() == 2) {
         return slopes(e, a);

@@ -39,3 +39,8 @@ pub fn new_shared_audio_player() -> Option<rodio::Player> {
         .as_ref()
         .map(|s| rodio::Player::connect_new(s.mixer()))
 }
+
+/// Sample rate negotiated by the output stream used for desktop playback.
+pub fn shared_output_sample_rate() -> Option<u32> {
+    Some(SHARED_AUDIO_SINK.as_ref()?.config().sample_rate().get())
+}

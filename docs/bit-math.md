@@ -6,7 +6,7 @@ Press **F4** and select **Bit math**. Click a bit to toggle it, or type an expre
 
 ## Inspect a field
 
-Drag across the bit buttons to select a range. The two endpoints are inclusive. Click the mask to copy it, or type a replacement and press **Set** to change only those bits. **Pin** compares the current word against a snapshot. Orange dots indicate changed bits and the Hamming distance counts them. Different widths compare with zero extension.
+Drag across the bit buttons to select a range. The two endpoints are inclusive. With an empty prompt, press **Space** to invert the selected bits. **Copy mask** copies a hexadecimal word with ones at the selected positions. Type a replacement and press **Set** to change only those bits. **Pin** compares the current word against a snapshot. Orange dots indicate changed bits and the Hamming distance counts them. Different widths compare with zero extension. Use **Unpin** to clear the comparison.
 
 ![Bit selection with a pinned reference](assets/bit-selection.png)
 
@@ -36,7 +36,9 @@ For words of two bytes or more, **BE** and **LE** select the byte order used for
 
 In the input field, press **Up** and **Down** to browse the last 128 successful submissions and their hex byte order. Down past the latest submission restores your draft. Press Enter to evaluate the recalled expression against the current word and width.
 
-The initial width is 32 bits. A whole number such as `-1` uses integer arithmetic. A decimal or scientific literal such as `1.123` or `1e-3` uses Float64 at 64 bits and Float32 otherwise. Use `f32:1`, `f64:1`, `Q15:0.5` or `Q31:0.5` to specify a format.
+The flags always show whether the word is zero or has its sign bit set. Carry (borrow on subtraction) and signed overflow show a dash until an integer arithmetic operation provides them.
+
+The initial width is 32 bits. A whole number such as `-1` uses integer arithmetic. A decimal or scientific literal such as `1.123` or `1e-3` uses Float64 at 64 bits and Float32 otherwise. Floating-point arithmetic accepts parentheses and the four basic operations, such as `1.123 + 0.123`. In `(x - 0.25) / 2`, x reads the current bits as a float. Each operation rounds at the selected precision. Use `f32:1`, `f64:1`, `Q15:0.5` or `Q31:0.5` to specify a format.
 
 Changing the width preserves the low bits. Widening fills new bits with zeros unless **Sign extend** is checked. Undo and Redo restore the word and its width.
 
