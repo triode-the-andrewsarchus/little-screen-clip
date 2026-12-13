@@ -35,29 +35,6 @@ struct Row {
     preview: Preview,
 }
 impl Row {
-    fn verification(&self, ui: &mut Ui, id: usize) {
-        if self.answers().any(|a| a.check != Check::None) {
-            egui::CollapsingHeader::new("Independent verification")
-                .id_salt(id)
-                .show(ui, |ui| {
-                    ui.label(check::method(&self.input.expr));
-                    ui.vertical(|ui| {
-                        for (engine, state) in ENGINES.into_iter().zip(&self.states) {
-                            if let Some(a) = state.answer() {
-                                ui.horizontal(|ui| {
-                                    ui.strong(engine.name());
-                                    ui.label(if a.check == Check::None {
-                                        "Unavailable"
-                                    } else {
-                                        a.check.label()
-                                    });
-                                });
-                            }
-                        }
-                    });
-                });
-        }
-    }
     fn pending(&self) -> bool {
         self.states.iter().any(|s| matches!(s, State::Pending(_)))
     }
@@ -102,7 +79,6 @@ impl Row {
                 ENGINES[j].name()
             ),
             Vote::Conflict => "Engines disagree".into(),
-            _ if self.answers().any(|a| a.check == Check::Mismatch) => "Sample mismatch".into(),
             _ if self.questionable() => "Review result".into(),
             Vote::Agreed => String::new(),
             Vote::Unknown => "Compare results".into(),
@@ -134,7 +110,8 @@ impl Row {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(if majority { line.strong() } else { line });
                     if matches!(answer.check, Check::Mismatch | Check::Unstable) {
-                        ui.colored_label(ui.visuals().warn_fg_color, answer.check.label());
+                        ui.colored_label(ui.visuals().warn_fg_color, answer.check.label())
+                            .on_hover_text(check::method(&self.input.expr));
                     }
                     if !answer.warning.is_empty() {
                         ui.colored_label(ui.visuals().warn_fg_color, &answer.warning);
@@ -440,7 +417,6 @@ impl Calculator {
                 next = followup(ui, id, row.input.expr.variable()).or_else(|| next.take());
             }
         });
-        row.verification(ui, id);
         if row.graph.is_none() && (row.questionable() || shared_result(&row.states).is_none()) {
             egui::CollapsingHeader::new("Engine results").show(ui, |ui| {
                 for (engine, state) in ENGINES.into_iter().zip(&row.states) {
@@ -564,12 +540,6 @@ fn engine_details(ui: &mut Ui, name: &str, state: &State) {
             }
             if !a.warning.is_empty() {
                 ui.colored_label(ui.visuals().warn_fg_color, &a.warning);
-            }
-            let c = a.check;
-            if c == Check::Passed {
-                ui.weak(c.label());
-            } else if c != Check::None {
-                ui.colored_label(ui.visuals().warn_fg_color, c.label());
             }
         }
     }

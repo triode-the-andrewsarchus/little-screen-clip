@@ -33,7 +33,7 @@ Use **Seconds / Hz** to switch the signal timeline and spectrum to physical unit
 
 ## Signal lab
 
-Select the input and output in **Signal path**. Double-click the sample rate to restore the playback device’s rate. If the device is unavailable, the existing rate stays in place.
+Choose the waveform with **Output**. **Analyze from** sets where pole and zero analysis begins. In fixed-point mode, choosing an independent time-driven `x` as the source preserves its full precision when measuring another output. **Send WAV to** and **Send tone to** choose which equation the external signal replaces. Double-click the sample rate to restore the playback device’s rate. If the device is unavailable, the existing rate stays in place.
 
 In **Waveform**, choose the source. **Play output** uses a short fade and a peak limit of 0.25. Signals shorter than a quarter second repeat for about one second. Under **WAV files**, load an input to replace the selected source in the lab or save the output as a new mono float WAV at its original computed level. WAV import mixes channels to mono and accepts up to 262,144 frames, 16 MiB and 4,194,304 total simulated state samples. Use **Equations** to restore the original stimulus.
 
