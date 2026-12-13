@@ -1,5 +1,6 @@
 //! Casette's sampled turning points and horizontal snap radius, with
 //! local refinement so the readout does not depend on the sample spacing.
+use super::scale::Axes;
 use egui::{Color32, FontId, Pos2, Ui, vec2};
 use egui_plot::{PlotPoint, PlotResponse, PlotTransform};
 
@@ -11,8 +12,8 @@ pub(super) struct Target {
     label: &'static str,
 }
 impl Target {
-    fn screen(self, t: &PlotTransform) -> Pos2 {
-        t.position_from_point(&PlotPoint::new(self.x, self.y))
+    fn screen(self, t: &PlotTransform, axes: Axes) -> Option<Pos2> {
+        Some(t.position_from_point(&PlotPoint::new(self.x, axes.y.project(self.y)?)))
     }
 }
 
@@ -92,50 +93,78 @@ fn bisect(
     (f(x)?.abs() <= a.abs().max(b.abs()) * 1e-8).then_some(x)
 }
 
-pub(super) fn overlay(
-    ui: &Ui,
-    plot: &PlotResponse<()>,
-    targets: &[Target],
-    f: impl Fn(f64) -> Option<f64>,
-) {
+fn hover_target(
+    curve: &super::Curve,
+    t: &PlotTransform,
+    axes: Axes,
+    frame: egui::Rect,
+    p: Pos2,
+) -> Option<Target> {
+    let mut distance = RADIUS;
+    let mut nearest = None;
+    for &target in &curve.data.targets {
+        let Some(pos) = target.screen(t, axes) else {
+            continue;
+        };
+        let dx = (pos.x - p.x).abs();
+        if dx < distance && frame.contains(pos) {
+            distance = dx;
+            nearest = Some(target);
+        }
+    }
+    let x = t.value_from_position(p).x;
+    nearest.or_else(|| {
+        Some(Target {
+            x,
+            y: curve.value(axes.x.original(x)?)?,
+            label: "",
+        })
+    })
+}
+
+pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, curves: &[super::Curve], axes: Axes) {
     let t = &plot.transform;
     let frame = t.frame().intersect(ui.clip_rect());
     if !frame.is_positive() {
         return;
     }
     let painter = ui.painter().with_clip_rect(frame);
-    let pointer = plot.response.hover_pos().filter(|p| frame.contains(*p));
-    let mut nearest = None;
-    let mut distance = RADIUS;
-    for &target in targets {
-        let pos = target.screen(t);
-        if !frame.expand(0.5).contains(pos) {
-            continue;
-        }
-        painter.circle_filled(pos, 3., ui.visuals().text_color());
-        if let Some(p) = pointer
-            && (pos.x - p.x).abs() < distance
-        {
-            distance = (pos.x - p.x).abs();
-            nearest = Some(target);
+    let visible = frame.expand(0.5);
+    for curve in curves {
+        for target in &curve.data.targets {
+            if let Some(pos) = target.screen(t, axes)
+                && visible.contains(pos)
+            {
+                painter.circle_filled(pos, 3., curve.color);
+            }
         }
     }
-    let Some(p) = pointer else { return };
-    let x = t.value_from_position(p).x;
-    let Some(active) = nearest.or_else(|| {
-        Some(Target {
-            x,
-            y: f(x)?,
-            label: "",
-        })
-    }) else {
+    let Some(p) = plot.response.hover_pos().filter(|p| frame.contains(*p)) else {
         return;
     };
-    let pos = active.screen(t);
+    let nearest = curves
+        .iter()
+        .filter_map(|curve| {
+            let target = hover_target(curve, t, axes, visible, p)?;
+            let pos = target.screen(t, axes)?;
+            visible
+                .contains(pos)
+                .then_some((pos.distance_sq(p), target, curve.color))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((_, active, color)) = nearest else {
+        return;
+    };
+    let Some(pos) = active.screen(t, axes) else {
+        return;
+    };
+    let Some(raw_x) = axes.x.original(active.x) else {
+        return;
+    };
     if !frame.expand(0.5).contains(pos) {
         return;
     }
-    let color = ui.visuals().text_color();
+
     let stroke = egui::Stroke::new(1., color.gamma_multiply(0.55));
     painter.vline(pos.x, frame.y_range(), stroke);
     painter.hline(frame.x_range(), pos.y, stroke);
@@ -143,7 +172,7 @@ pub(super) fn overlay(
     let text = format!(
         "{}  ({}, {})",
         active.label,
-        number(active.x),
+        number(raw_x),
         number(active.y)
     );
     let galley = painter.layout_no_wrap(text, FontId::monospace(14.), Color32::WHITE);
@@ -163,7 +192,7 @@ pub(super) fn overlay(
     painter.galley(origin + vec2(7., 4.), galley, Color32::WHITE);
 }
 
-fn number(x: f64) -> String {
+pub(super) fn number(x: f64) -> String {
     if x == 0. {
         return "0".into();
     }

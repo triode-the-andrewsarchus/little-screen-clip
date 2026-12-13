@@ -13,11 +13,66 @@ pub struct Answer {
     pub plain: String,
     pub latex: Option<String>,
     pub value: Option<f64>,
+    pub approximation: Option<String>,
     pub samples: Vec<Option<f64>>,
     pub warning: String,
     error: Option<String>,
     #[serde(skip)]
     pub check: check::Check,
+    #[serde(skip)]
+    pub roots: Option<Vec<f64>>,
+}
+impl Answer {
+    // Only compare flat, finite real solutions of one variable. Preserve
+    // the engine order for display and sort a separate copy for voting.
+    fn prepare_roots(&mut self, variable: &str) {
+        let Some(text) = self.approximation.as_deref() else {
+            return;
+        };
+        let Some(inner) = text
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .or_else(|| text.strip_prefix("{{").and_then(|s| s.strip_suffix("}}")))
+        else {
+            return;
+        };
+        let fields = inner.split(',').map(|field| {
+            let field = field.trim().trim_matches(['{', '}']).trim();
+            let number = match field.split_once('=') {
+                Some((var, n)) if var.trim() == variable => n.trim(),
+                None => field,
+                _ => return None,
+            };
+            number.parse::<f64>().ok().filter(|n| n.is_finite())
+        });
+        if let Some(mut roots) = fields.collect::<Option<Vec<_>>>() {
+            let values = roots
+                .iter()
+                .map(f64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.approximation = Some(format!("{variable} ∈ {{{values}}}"));
+            roots.sort_by(f64::total_cmp);
+            self.roots = Some(roots);
+        }
+    }
+    fn prepare_decimal(&mut self) {
+        // Scalar literals already show their numeric value. For structured
+        // results the worker preserves each solution's variable and order.
+        self.approximation = if !self.warning.is_empty() || self.plain.parse::<f64>().is_ok() {
+            None
+        } else if let Some(v) = self.value {
+            Some(if v != 0. && !(1e-6..1e15).contains(&v.abs()) {
+                format!("{v:e}")
+            } else {
+                v.to_string()
+            })
+        } else {
+            self.approximation
+                .take()
+                .filter(|text| text != &self.plain && text.len() <= 16384)
+        };
+    }
 }
 pub enum State {
     Pending(oneshot::Receiver<Result<Answer>>),
@@ -188,6 +243,8 @@ async fn serve(engine: Engine, mut rx: mpsc::Receiver<Job>, shutdown: oneshot::R
             while let Some(job) = rx.recv().await {
                 let mut result = run(&mut session, engine, &job.line).await;
                 if let Ok(answer) = &mut result {
+                    answer.prepare_decimal();
+                    if job.expr.0=="solve" { answer.prepare_roots(job.expr.variable()); }
                     answer.check = check::test(&job.expr,answer);
                 }
                 let _ = job.reply.send(result);
@@ -195,4 +252,44 @@ async fn serve(engine: Engine, mut rx: mpsc::Receiver<Job>, shutdown: oneshot::R
         } => {}
     }
     retire(&mut session).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn solution_set_order_does_not_change_the_vote() {
+        let mut a = Answer {
+            plain: "a".into(),
+            approximation: Some("{{x = -1.414}, {x = 1.414}}".into()),
+            ..Default::default()
+        };
+        let mut b = Answer {
+            plain: "b".into(),
+            approximation: Some("[1.414,-1.414]".into()),
+            ..Default::default()
+        };
+        a.prepare_roots("x");
+        b.prepare_roots("x");
+        assert_eq!(check::agree(&a, &b), Some(true));
+        assert_eq!(b.approximation.as_deref(), Some("x ∈ {1.414, -1.414}"));
+    }
+    #[test]
+    fn decimal_is_visible_for_closed_forms_and_hidden_for_literals_or_warnings() {
+        let mut answer = Answer {
+            plain: "sin(3)".into(),
+            value: Some(3f64.sin()),
+            ..Default::default()
+        };
+        answer.prepare_decimal();
+        assert_eq!(answer.approximation, Some(3f64.sin().to_string()));
+        answer.warning = "No conclusive result".into();
+        answer.prepare_decimal();
+        assert!(answer.approximation.is_none());
+        answer.warning.clear();
+        answer.plain = "42".into();
+        answer.value = Some(42.);
+        answer.prepare_decimal();
+        assert!(answer.approximation.is_none());
+    }
 }

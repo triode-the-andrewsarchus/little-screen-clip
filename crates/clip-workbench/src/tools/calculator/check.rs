@@ -69,6 +69,9 @@ fn compare(pairs: impl Iterator<Item = (f64, f64)>) -> Option<bool> {
     (n >= 3).then_some(true)
 }
 pub fn agree(a: &Answer, b: &Answer) -> Option<bool> {
+    if let (Some(xs), Some(ys)) = (&a.roots, &b.roots) {
+        return Some(xs.len() == ys.len() && xs.iter().zip(ys).all(|(&x, &y)| close(x, y)));
+    }
     if a.plain == b.plain {
         return Some(true);
     }

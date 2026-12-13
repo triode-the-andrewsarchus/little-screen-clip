@@ -100,8 +100,8 @@ impl Row {
             if let Some(answer) = state.answer() {
                 let name = ENGINES[idx].name();
                 let decimal = answer
-                    .value
-                    .filter(|_| answer.plain.parse::<f64>().is_err())
+                    .approximation
+                    .as_deref()
                     .map(|v| format!("   ≈ {v}"))
                     .unwrap_or_default();
                 let line = RichText::new(format!("{name}   {}{decimal}", answer.plain)).monospace();
@@ -142,17 +142,22 @@ impl Row {
             self.preview.suspend();
         }
         if let Some(g) = &mut self.graph {
-            g.show(ui, &self.input.expr, id);
+            g.show(ui, id);
             return clicked;
         }
         if self.questionable() || self.vote == Vote::Unknown {
             self.comparison_lines(ui);
         } else if let Some(a) = self.states.iter().find_map(State::answer) {
-            if !a.latex.as_deref().is_some_and(|tex| {
-                tex.len() <= 2048 && visible && self.preview.show_equation(ui, tex)
-            }) {
-                ui.label(RichText::new(&a.plain).size(21.));
-            }
+            ui.horizontal_wrapped(|ui| {
+                if !a.latex.as_deref().is_some_and(|tex| {
+                    tex.len() <= 2048 && visible && self.preview.show_equation(ui, tex)
+                }) {
+                    ui.label(RichText::new(&a.plain).size(21.));
+                }
+                if let Some(decimal) = &a.approximation {
+                    ui.label(RichText::new(format!("≈ {decimal}")).size(19.));
+                }
+            });
         } else if !self.pending() {
             ui.weak("Select this row for details.");
         }
@@ -161,17 +166,52 @@ impl Row {
 }
 
 impl Calculator {
-    fn submit(&mut self) -> Result<()> {
-        let input = self.scope.compile(&self.prompt)?;
-        let mut states = vec![];
-        let graph = if input.expr.0 == "plot" {
-            Some(plot::Graph::new(&input.expr)?)
+    fn overlay(&self, body: &str) -> Result<(Input, plot::Graph)> {
+        let (target, function) = plot::overlay_args(body)?;
+        let (idx, row) = if let Some(id) = target {
+            let index = id.checked_sub(1).ok_or("Plot numbers start at #1.")?;
+            let row = self
+                .tape
+                .get(index)
+                .ok_or_else(|| format!("No calculation #{id}."))?;
+            (index, row)
         } else {
-            let workers = self
-                .workers
-                .get_or_insert_with(|| ENGINES.map(Worker::start));
-            states.extend(workers.iter().map(|w| w.submit(&input.expr)));
-            None
+            self.tape
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, r)| r.graph.is_some())
+                .ok_or("Create a plot first, for example plot sin(x).")?
+        };
+        let mut graph = row
+            .graph
+            .clone()
+            .ok_or_else(|| format!("#{} is not a plot.", idx + 1))?;
+        let mut input = self.scope.compile(&format!("plot {function}"))?;
+        if input.expr.0 != "plot" {
+            return Err("Enter one function to add to the plot.".into());
+        }
+        graph.add(&input.expr)?;
+        input.lowered = format!("Plot #{} + {}", idx + 1, input.expr.1[0].source());
+        Ok((input, graph))
+    }
+    fn submit(&mut self) -> Result<()> {
+        let mut states = vec![];
+        let (input, graph) = if let Some(body) = plot::overlay_command(&self.prompt) {
+            let (input, graph) = self.overlay(body)?;
+            (input, Some(graph))
+        } else {
+            let input = self.scope.compile(&self.prompt)?;
+            let graph = if input.expr.0 == "plot" {
+                Some(plot::Graph::new(&input.expr)?)
+            } else {
+                let workers = self
+                    .workers
+                    .get_or_insert_with(|| ENGINES.map(Worker::start));
+                states.extend(workers.iter().map(|w| w.submit(&input.expr)));
+                None
+            };
+            (input, graph)
         };
         self.scroll_to_latest = true;
         self.selected = self.tape.len();
@@ -313,7 +353,10 @@ impl Calculator {
                                 ui.set_min_width(ui.available_width());
                                 row.card(ui, i + 1, selected)
                             });
-                        if card.inner || card.response.interact(egui::Sense::click()).clicked() {
+                        if card.inner
+                            || (row.graph.is_none()
+                                && card.response.interact(egui::Sense::click()).clicked())
+                        {
                             self.selected = i;
                         }
                     });
@@ -332,6 +375,9 @@ impl Calculator {
             if ui.button("Edit").clicked() {
                 next = Some(row.text.clone());
             }
+            if row.graph.is_some() && ui.button("Add curve").clicked() {
+                next = Some(format!("onplot #{id}, "));
+            }
             if self.scope.refs.entries().contains_key(&id) {
                 for (label, prefix) in [
                     ("Use result", ""),
@@ -343,7 +389,7 @@ impl Calculator {
                     if ui.button(label).clicked() {
                         let variable = row.input.expr.variable();
                         let suffix = match prefix {
-                            "plot " => format!(", {variable}=-10..10"),
+                            "plot " => format!(", {variable}=-pi..pi"),
                             "diff " | "integral " => format!(" wrt {variable}"),
                             _ => String::new(),
                         };
@@ -368,7 +414,8 @@ impl Calculator {
             "solve x^2 - 5*x + 6 = 0 for x",
             "diff sin(x^2) wrt x",
             "integral sin(x), x=0..pi",
-            "plot sin(x) x=-pi..pi",
+            "plot sin(x)",
+            "onplot cos(x)",
             "det [1 2; 3 4]",
             "10 km to mi",
         ] {
@@ -387,6 +434,14 @@ fn engine_details(ui: &mut Ui, name: &str, state: &State) {
         {
             ui.ctx().copy_text(a.plain.clone());
         }
+        if let Some(decimal) = state.answer().and_then(|a| a.approximation.as_ref())
+            && ui
+                .button("Copy ≈")
+                .on_hover_text("Copy decimal approximation")
+                .clicked()
+        {
+            ui.ctx().copy_text(decimal.clone());
+        }
     });
     match state {
         State::Error(e) => {
@@ -397,9 +452,7 @@ fn engine_details(ui: &mut Ui, name: &str, state: &State) {
         }
         State::Done(a) => {
             ui.monospace(&a.plain);
-            if let Some(v) = a.value
-                && a.plain.parse::<f64>().is_err()
-            {
+            if let Some(v) = &a.approximation {
                 ui.label(format!("≈ {v}"));
             }
             if !a.warning.is_empty() {

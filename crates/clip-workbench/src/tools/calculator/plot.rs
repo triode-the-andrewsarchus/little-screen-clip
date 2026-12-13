@@ -1,12 +1,95 @@
 use super::{Result, check::value, expression::Expr};
 use egui_plot::{Line, Plot};
+mod scale;
 mod snap;
+use std::sync::Arc;
+
+pub(super) fn overlay_command(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let end = text.find([' ', '\t', '(']).unwrap_or(text.len());
+    if !text[..end].eq_ignore_ascii_case("onplot") {
+        return None;
+    }
+    let rest = &text[end..];
+    Some(
+        rest.strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap_or(rest)
+            .trim(),
+    )
+}
+
+pub(super) fn overlay_args(body: &str) -> Result<(Option<usize>, &str)> {
+    let (first, rest) = body.split_at(body.find([',', ' ', '\t']).unwrap_or(body.len()));
+    let number = first.strip_prefix('#').unwrap_or(first);
+    let explicit = first.starts_with('#')
+        || (rest.trim_start().starts_with(',')
+            && !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit()));
+    let (id, function) = if explicit && !rest.is_empty() {
+        let rest = rest.trim_start();
+        (
+            Some(
+                number
+                    .parse()
+                    .map_err(|_| "Use a plot number such as #2.")?,
+            ),
+            rest.strip_prefix(',').unwrap_or(rest).trim(),
+        )
+    } else {
+        (None, body)
+    };
+    if function.is_empty() || function.contains("..") {
+        return Err("Use onplot cos(x) or onplot #2, cos(x). The plot supplies the range.".into());
+    }
+    Ok((id, function))
+}
+
+#[derive(Clone)]
+struct Curve {
+    expr: Expr,
+    variable: String,
+    color: egui::Color32,
+    data: Arc<Samples>,
+}
+#[derive(Default)]
+struct Samples {
+    segments: Vec<Vec<[f64; 2]>>,
+    targets: Vec<snap::Target>,
+}
+impl Curve {
+    fn new(e: &Expr, index: usize) -> Self {
+        let color = match index {
+            0 => egui::Color32::from_rgb(44, 170, 217),
+            1 => egui::Color32::from_rgb(236, 142, 51),
+            2 => egui::Color32::from_rgb(164, 108, 226),
+            _ => egui::ecolor::Hsva::new(
+                (0.36 + (index - 3) as f32 * 0.618034).fract(),
+                0.7,
+                0.84,
+                1.,
+            )
+            .into(),
+        };
+        Self {
+            expr: e.1[0].clone(),
+            variable: e.variable().into(),
+            color,
+            data: Default::default(),
+        }
+    }
+    fn value(&self, x: f64) -> Option<f64> {
+        value(&self.expr, &self.variable, x)
+    }
+}
+
+#[derive(Clone)]
 
 pub struct Graph {
     domain: [f64; 2],
     range: [f64; 2],
-    segments: Vec<Vec<[f64; 2]>>,
-    targets: Vec<snap::Target>,
+    curves: Vec<Curve>,
+    axes: scale::Axes,
 }
 impl Graph {
     pub fn new(e: &Expr) -> Result<Self> {
@@ -18,7 +101,7 @@ impl Graph {
                 ],
                 _ => return Err("Try plot sin(x) x=-pi..pi".into()),
             },
-            [_] | [_, _] => [-10., 10.],
+            [_] | [_, _] => [-std::f64::consts::PI, std::f64::consts::PI],
             _ => return Err("Plot one function at a time.".into()),
         };
         if domain[0] >= domain[1] || !(domain[1] - domain[0]).is_finite() {
@@ -27,29 +110,46 @@ impl Graph {
         let mut g = Self {
             domain,
             range: domain,
-            segments: vec![],
-            targets: vec![],
+            curves: vec![],
+            axes: Default::default(),
         };
-        g.sample(e, domain);
-        if g.segments.is_empty() {
-            return Err("No real samples. Use one variable and elementary functions.".into());
-        }
+        g.add(e)?;
         Ok(g)
     }
-    fn sample(&mut self, e: &Expr, range: [f64; 2]) {
+    pub fn add(&mut self, e: &Expr) -> Result<()> {
+        let mut curve = Curve::new(e, self.curves.len());
+        curve.sample(self.axes, self.range);
+        if curve.data.segments.is_empty() {
+            return Err(
+                "No real samples in this view. Check the interval, axis scales and variable."
+                    .into(),
+            );
+        }
+        self.curves.push(curve);
+        Ok(())
+    }
+    fn sample(&mut self, range: [f64; 2]) {
         self.range = range;
-        self.segments.clear();
+        for curve in &mut self.curves {
+            curve.sample(self.axes, range)
+        }
+    }
+}
+impl Curve {
+    fn sample(&mut self, axes: scale::Axes, range: [f64; 2]) {
+        let mut data = Samples::default();
+        let f = |u| self.value(axes.x.original(u)?);
         let mut line = Vec::<[f64; 2]>::new();
         for i in 0..=768 {
             let x = range[0] + (range[1] - range[0]) * (i as f64 / 768.);
-            let y = value(&e.1[0], e.variable(), x);
+            let y = f(x).filter(|&v| axes.y.project(v).is_some());
             if y.is_none()
                 || line
                     .last()
-                    .is_some_and(|p| crosses_pole(&e.1[0], e.variable(), *p, x, y.unwrap()))
+                    .is_some_and(|p| crosses_pole(f, *p, x, y.unwrap()))
             {
                 if line.len() > 1 {
-                    self.segments.push(std::mem::take(&mut line))
+                    data.segments.push(std::mem::take(&mut line))
                 } else {
                     line.clear()
                 }
@@ -59,46 +159,123 @@ impl Graph {
             }
         }
         if line.len() > 1 {
-            self.segments.push(line)
+            data.segments.push(line)
         }
-        self.targets.clear();
-        for segment in &self.segments {
-            snap::collect(
-                segment,
-                |x| value(&e.1[0], e.variable(), x),
-                &mut self.targets,
-            );
+
+        // Sample uniformly in screen X, detect features at the original Y,
+        // then project Y so a log axis never treats y=1 as a zero.
+        for segment in &mut data.segments {
+            snap::collect(segment, f, &mut data.targets);
+            for point in segment {
+                point[1] = axes.y.project(point[1]).unwrap();
+            }
         }
+        self.data = Arc::new(data);
     }
-    pub fn show(&mut self, ui: &mut egui::Ui, e: &Expr, id: usize) {
-        ui.small("Drag to pan  ·  Ctrl + scroll to zoom  ·  Double-click to reset");
-        let plot = Plot::new(("calculator_plot", id))
-            .height(230.)
-            .default_x_bounds(self.domain[0], self.domain[1])
-            .allow_scroll(false)
-            .show_x(false)
-            .show_y(false)
-            .show_crosshair(false)
-            .show(ui, |p| {
-                let b = p.plot_bounds();
-                let range = [b.min()[0], b.max()[0]];
-                if range != self.range {
-                    self.sample(e, range)
-                }
-                for s in &self.segments {
-                    p.line(
-                        Line::new(&e.1[0].0, s.clone())
-                            .color(egui::Color32::from_rgb(44, 170, 217))
-                            .width(2.),
+}
+impl Graph {
+    pub fn show(&mut self, ui: &mut egui::Ui, id: usize) {
+        let reset = self.axes.menu(ui, self.domain);
+        let domain = self.axes.x.domain(self.domain).unwrap_or(self.domain);
+        if reset {
+            self.sample(domain);
+        }
+
+        if self.curves.len() > 1 {
+            ui.horizontal_wrapped(|ui| {
+                for c in &self.curves {
+                    ui.colored_label(
+                        c.color,
+                        egui::RichText::new(c.expr.source()).monospace().strong(),
                     );
                 }
             });
-        snap::overlay(ui, &plot, &self.targets, |x| {
-            value(&e.1[0], e.variable(), x)
+        }
+        let plot = Plot::new(("calculator_plot", id))
+            .height(230.)
+            .default_x_bounds(domain[0], domain[1])
+            .allow_scroll(false)
+            .show_x(false)
+            .show_y(false)
+            .show_crosshair(false);
+        let plot = if reset { plot.reset() } else { plot };
+        let plot = self.axes.format(plot).show(ui, |p| {
+            scale::wheel(p);
+            let b = p.plot_bounds();
+            let range = [b.min()[0], b.max()[0]];
+            if range != self.range {
+                self.sample(range)
+            }
+            for curve in &self.curves {
+                for segment in &curve.data.segments {
+                    p.line(Line::new("", segment.clone()).color(curve.color).width(2.));
+                }
+            }
         });
+        if self
+            .curves
+            .iter()
+            .all(|curve| curve.data.segments.is_empty())
+        {
+            ui.painter().text(
+                plot.transform.frame().center(),
+                egui::Align2::CENTER_CENTER,
+                "No values in this view",
+                egui::FontId::proportional(15.),
+                ui.visuals().text_color(),
+            );
+        }
+        snap::overlay(ui, &plot, &self.curves, self.axes);
     }
 }
-fn crosses_pole(f: &Expr, var: &str, [px, py]: [f64; 2], x: f64, y: f64) -> bool {
+fn crosses_pole(f: impl Fn(f64) -> Option<f64>, [px, py]: [f64; 2], x: f64, y: f64) -> bool {
     py.signum() != y.signum()
-        && value(f, var, (px + x) / 2.).is_none_or(|mid| mid.abs() > py.abs().max(y.abs()))
+        && f(px.midpoint(x)).is_none_or(|mid| mid.abs() > py.abs().max(y.abs()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::calculator::expression::Scope;
+    #[test]
+    fn overlays_stack_and_can_branch_from_an_earlier_plot() {
+        let mut calc = super::super::Calculator::default();
+        calc.prompt = "onplot sin(x)".to_string();
+        assert!(calc.submit().is_err());
+        for text in [
+            "plot sin(x) x=-8..9",
+            "onplot cos(x)",
+            "onplot x^2",
+            "onplot #1, x",
+            "onplot(2, 2*x)",
+        ] {
+            calc.prompt = text.into();
+            calc.submit().unwrap_or_else(|e| panic!("{text}: {e}"));
+        }
+        for (row, count) in calc.tape.iter().zip([1, 2, 3, 2, 3]) {
+            let g = row.graph.as_ref().unwrap();
+            assert_eq!(g.domain, [-8., 9.]);
+            assert_eq!(g.curves.len(), count);
+            for (idx, c) in g.curves.iter().enumerate() {
+                assert!(g.curves[..idx].iter().all(|other| other.color != c.color));
+            }
+        }
+        assert!(calc.overlay("#99 x").is_err());
+        assert!(calc.overlay("#0 x").is_err());
+    }
+    #[test]
+    fn implicit_and_explicit_bounds() {
+        let scope = Scope::default();
+        for s in ["plot sin(x)", "plot t^2", "plot 3", "plot(sin(x))"] {
+            let e = scope
+                .compile(s)
+                .unwrap_or_else(|err| panic!("{s}: {err}"))
+                .expr;
+            let g = Graph::new(&e).unwrap_or_else(|err| panic!("{s}: {err}"));
+            assert_eq!(g.domain, [-std::f64::consts::PI, std::f64::consts::PI]);
+        }
+        let g = Graph::new(&scope.compile("plot sin(x) x=-2..7").unwrap().expr).unwrap();
+        assert_eq!(g.domain, [-2., 7.]);
+        assert!(scope.compile("plot sin(x), x=1").is_err());
+    }
 }

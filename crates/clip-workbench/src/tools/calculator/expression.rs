@@ -40,6 +40,7 @@ impl Scope {
         {
             return Err("Expression is too complex.".into());
         }
+        let input = default_plot_range(input);
         let lowered = match compile_with_refs(&input, &self.refs) {
             CompileResult::Success { generated_sage, .. } => generated_sage,
             CompileResult::Bypass { raw_sage } => raw_sage,
@@ -95,6 +96,20 @@ impl Scope {
             .collect::<Result<Vec<_>>>()?;
         Ok(Expr(op, children))
     }
+}
+
+fn default_plot_range(input: String) -> String {
+    if !input.contains("..")
+        && !input.contains('=')
+        && let Some(mut plot) = friendly_compiler::ir::PlotFormulaIR::parse(&input)
+        && plot.expression == input[4..].trim()
+        && !plot.expression.is_empty()
+    {
+        plot.lower_bound = Some("-pi".into());
+        plot.upper_bound = Some("pi".into());
+        return plot.friendly_input();
+    }
+    input
 }
 
 fn assignment(source: &str) -> (Option<String>, &str) {
