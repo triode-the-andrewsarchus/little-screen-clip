@@ -8,6 +8,7 @@ mod links;
 mod monitor;
 mod probe;
 mod resolver;
+mod wake;
 
 use crate::{
     AppPalette,
@@ -111,7 +112,7 @@ pub(super) struct Network {
     connections: inspect::Connections,
     dns: dns::Dns,
     speed: lan::Speed,
-    wake: lan::Wake,
+    wake: wake::Wake,
     calculators: calc::Calculators,
 }
 impl Network {
@@ -120,6 +121,7 @@ impl Network {
             monitor.stop();
         }
         self.speed.leave();
+        self.wake.leave();
         self.links.suspend();
         self.connections.suspend();
     }
@@ -141,7 +143,10 @@ impl Network {
             self.page = page;
         }
         ui.separator();
-        if matches!(self.page, Info | Health | Latency | Ping | Wake) {
+        if matches!(
+            self.page,
+            Info | Health | Latency | Ping | Wake | Calculators
+        ) {
             self.links.poll(ui, self.page);
         }
         egui::ScrollArea::vertical()
@@ -157,8 +162,8 @@ impl Network {
                     Connections => self.connections.show(ui),
                     Dns => self.dns.show(ui),
                     Speed => self.speed.show(ui, config),
-                    Calculators => self.calculators.show(ui),
-                    Wake => self.wake.show(ui, &mut self.links),
+                    Calculators => self.calculators.show(ui, &self.links),
+                    Wake => self.wake.show(ui, &self.links, palette),
                 }
             });
     }
@@ -181,4 +186,37 @@ fn metrics(ui: &mut Ui, values: &[(&str, Option<String>)]) {
                 }
             });
         });
+}
+
+fn two_panels(ui: &mut Ui, mut contents: impl FnMut(usize, &mut Ui)) {
+    let mut panel = |i, ui: &mut Ui| {
+        ui.push_id(i, |ui| {
+            egui::Frame::group(ui.style())
+                .inner_margin(14)
+                .corner_radius(8)
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    contents(i, ui);
+                });
+        });
+    };
+    if ui.available_width() >= 900. {
+        ui.columns(2, |cols| {
+            for (i, col) in cols.iter_mut().enumerate() {
+                panel(i, col);
+            }
+        });
+    } else {
+        panel(0, ui);
+        ui.add_space(6.);
+        panel(1, ui);
+    }
+}
+
+fn rate(mbps: u32) -> String {
+    if mbps < 1000 {
+        format!("{mbps} Mbps")
+    } else {
+        format!("{} Gbps", mbps as f64 / 1000.)
+    }
 }

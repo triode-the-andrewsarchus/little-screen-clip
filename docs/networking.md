@@ -23,10 +23,28 @@ The native Rust graphs draw on the interaction ideas in [Blip](https://github.co
 
 - **Connections** shows local TCP and UDP sockets, queues and visible owners. Filter by address, port, process or PID. Pause for a stable snapshot. Click a cell to copy it. Linux can hide other users’ process details.
 - **DNS** requests A and AAAA together by default. Choose a single type for A, AAAA, CNAME, MX, NS, TXT, SOA, PTR, SRV, CAA, HTTPS or SVCB. Enter an IP for PTR. The native client uses nameservers from `/etc/resolv.conf` or your resolver IP, retrying truncated UDP replies over TCP. Click a cell to copy it or use **Copy table** for tab-separated answers.
-- **Calculators** provides IPv4 and IPv6 subnet information, bandwidth conversions, ideal transfer time and bandwidth-delay product.
-- **Wake-on-LAN** sends one UDP magic packet on port 9. Choose a subnet or specify its broadcast address. The device must have wake support enabled. Successful sending does not confirm the machine woke up.
+- **Calculators** provides subnet and transfer calculations side by side.
+- **Wake-on-LAN** sends a magic packet to a device on a local network.
 
 ![DNS lookup for example.com](assets/network-dns.png)
+
+## Calculators
+
+Enter an IPv4 or IPv6 network or use **From interface**. The prefix slider and presets update the network and host bits, address range and count. Click a result to copy it.
+
+Set the file size and transfer speed. **Link presets** includes negotiated rates when available. Select a comparison speed to use it for the transfer estimate and bandwidth-delay product. Hover over the in-flight amount for the exact byte count. Actual transfers also depend on protocol overhead and storage performance.
+
+![Subnet and transfer calculators](assets/network-calculators.png)
+
+## Wake-on-LAN
+
+**Local suggestions** combines the existing IPv4 neighbor cache with literal Host and HostName entries in `~/.ssh/config`. Only addresses on connected broadcast subnets are suggested. The workbench does not run SSH commands, expand Include or Match rules, resolve hostnames or scan the LAN. A sleeping device may have no cached MAC. Check the wired MAC before saving, especially after DHCP changes.
+
+Select a suggestion or enter a MAC manually. Choose the network and confirm the broadcast address and UDP port (9 by default). **Save device** adds the entry to `$XDG_CONFIG_HOME/little-screen-clip/wake-devices.json`, normally under `~/.config`. Select a saved row to edit or remove it. Only **Wake** or **Wake device** sends a packet.
+
+The last eight attempts stay in memory. Optional ping checks run for up to 30 seconds after sending. A reply confirms reachability. A device can be awake and block ping. Remote wake over Tailscale needs a [sender on the target LAN](https://tailscale.com/blog/wake-on-lan-tailscale-upsnap).
+
+![Wake-on-LAN with example devices](assets/network-wake.png)
 
 ## LAN speed
 

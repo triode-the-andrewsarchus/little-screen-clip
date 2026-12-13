@@ -233,3 +233,21 @@ fn web_probe_measures_a_local_head_response() {
     endpoint.measure(1, &cancel).unwrap();
     server.join().unwrap();
 }
+
+pub(super) fn check_wake(ip: std::net::Ipv4Addr, cancel: &AtomicBool) -> Result<String> {
+    let mut endpoint = Endpoint::open(&ip.to_string(), 16, cancel)?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    for seq in 1..=15 {
+        if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            break;
+        }
+        let next = Instant::now() + Duration::from_secs(2);
+        if endpoint.measure(seq, cancel).is_ok() {
+            return Ok(format!("{ip} replied"));
+        }
+        while Instant::now() < next && !cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    Ok("Sent · no ping reply in 30 s".into())
+}
