@@ -221,6 +221,7 @@ impl WorkbenchApp {
                         .icon(Icon::Search),
                     crate::ui_tabs::Tab::new(WorkbenchView::NodeMachine, "Node Machine [F1]")
                         .icon(Icon::NodeTree),
+                    crate::ui_tabs::Tab::new(WorkbenchView::Tools, "Tools [F7]").icon(Icon::Grid),
                 ];
 
                 let mirror_pending = !self.state_loaded

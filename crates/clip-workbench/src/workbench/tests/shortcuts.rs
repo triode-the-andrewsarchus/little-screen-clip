@@ -741,3 +741,23 @@ fn node_machine_prompt_and_viewer_preempt_workbench_shortcuts_until_closed() {
         viewer_graph
     );
 }
+
+#[test]
+fn tools_shortcut_opens_explorer_and_escape_returns_to_palette() {
+    let mut app = test_workbench_app(None, VecDeque::new());
+    let ctx = egui::Context::default();
+    for (key, expected) in [
+        (egui::Key::F7, WorkbenchView::Tools),
+        (egui::Key::Escape, WorkbenchView::Palette),
+    ] {
+        let _ = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                events: vec![key_press_event(key)],
+                ..Default::default()
+            },
+            |ctx| app.handle_global_shortcuts(ctx),
+        );
+        assert_eq!(app.view, expected);
+    }
+}

@@ -27,6 +27,7 @@ pub(super) fn test_workbench_app(
         daemon_mutation: None,
         startup_comparison: None,
         view: WorkbenchView::Palette,
+        tools: Default::default(),
         canvas_state: NodeCanvasState::new(),
         recipes: Vec::new(),
         search_query: String::new(),

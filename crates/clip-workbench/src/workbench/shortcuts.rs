@@ -126,8 +126,11 @@ impl WorkbenchApp {
         if ctx.input(|i| i.key_pressed(egui::Key::F2)) {
             self.view = match self.view {
                 WorkbenchView::Palette => WorkbenchView::NodeMachine,
-                WorkbenchView::NodeMachine | WorkbenchView::AutoActions => WorkbenchView::Palette,
+                _ => WorkbenchView::Palette,
             };
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::F7)) {
+            self.view = WorkbenchView::Tools;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F3)) {
             self.view = match self.view {

@@ -46,6 +46,7 @@ mod rolling_audio_strip;
 mod script_editor;
 pub mod shell;
 mod state_sync;
+mod tools;
 mod workbench;
 pub mod worker_cli;
 
@@ -103,6 +104,7 @@ enum WorkbenchView {
     NodeMachine,
     /// Automated action trigger rules configuration.
     AutoActions,
+    Tools,
 }
 
 fn update_palette_search_focus(
@@ -138,6 +140,9 @@ fn show_workbench_footer(
         }
         WorkbenchView::NodeMachine => {
             "[Right/Mid Drag] Pan Canvas  |  [Scroll] Zoom  |  [F2] Quick Palette  |  [Esc] Dismiss"
+        }
+        WorkbenchView::Tools => {
+            "[Click] Explore shape  |  [Right-click] Copy character  |  [Esc] Quick Palette"
         }
         WorkbenchView::AutoActions => "[Click] Toggle Setting  |  [Esc] Dismiss",
     };
@@ -694,6 +699,7 @@ struct WorkbenchApp {
     daemon_mutation: Option<DaemonMutation>,
     startup_comparison: Option<bool>,
     view: WorkbenchView,
+    tools: tools::Tools,
     canvas_state: NodeCanvasState,
     recipes: Vec<Recipe>,
     search_query: String,
@@ -770,7 +776,7 @@ fn route_workbench_escape(
         WorkbenchEscapeRoute::Handled
     } else if audio_region_active {
         WorkbenchEscapeRoute::StopAudio
-    } else if *view == WorkbenchView::NodeMachine || *view == WorkbenchView::AutoActions {
+    } else if *view != WorkbenchView::Palette {
         *view = WorkbenchView::Palette;
         *palette_search_needs_focus = true;
         WorkbenchEscapeRoute::ReturnToPalette

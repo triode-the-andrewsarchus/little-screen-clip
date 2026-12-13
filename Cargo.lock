@@ -1965,6 +1965,7 @@ dependencies = [
  "uuid",
  "webpx",
  "x11rb",
+ "zstd",
 ]
 
 [[package]]
