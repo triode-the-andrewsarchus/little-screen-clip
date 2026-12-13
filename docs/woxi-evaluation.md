@@ -1,6 +1,6 @@
 # Woxi evaluation for Calculator → Standard
 
-13 December 2026 · [All 198 calculations with references and outputs](woxi-cases.md)
+13 December 2026 · [Sage comparison and timings](sage-evaluation.md) · [All 198 calculations with references and outputs](woxi-cases.md)
 
 **Recommendation.** Keep the calculator UI independent of the engine. Woxi is a reasonable candidate for an explicitly supported subset of standard arithmetic and symbolic algebra. The tested builds still give silent wrong answers in numerical integration, limits and optimization. Keep those operations out of the trusted path until they have independent checks or a different backend. A successful evaluation alone is insufficient.
 
