@@ -119,7 +119,7 @@ impl FilterEngine {
             Self::BiquadDirectForm2 => "Direct Form II Biquad",
             Self::ChamberlinSvf => "Chamberlin State Variable (SVF)",
             Self::WindowedSincFir => "Windowed Sinc FIR Filter",
-            Self::MoogLadder => "Moog 24dB Transistor Ladder",
+            Self::MoogLadder => "Transistor Ladder (24 dB/octave)",
         }
     }
 }

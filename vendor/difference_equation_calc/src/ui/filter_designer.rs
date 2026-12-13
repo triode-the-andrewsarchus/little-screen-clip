@@ -126,7 +126,7 @@ fn filter_engine(ui: &mut Ui, state: &mut FilterDesignerState) -> bool {
                 FilterEngine::BiquadDirectForm2 => "Biquad DF2",
                 FilterEngine::ChamberlinSvf => "Chamberlin SVF",
                 FilterEngine::WindowedSincFir => "Windowed FIR",
-                FilterEngine::MoogLadder => "Moog 24dB Ladder",
+                FilterEngine::MoogLadder => "Transistor Ladder",
             };
             state_changed |= ui
                 .selectable_value(&mut state.engine, eng, label)
@@ -185,7 +185,7 @@ fn architecture_controls(ui: &mut Ui, state: &mut FilterDesignerState) -> bool {
         }
         FilterEngine::MoogLadder => {
             ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("Moog Architecture:").strong());
+            ui.label(egui::RichText::new("Transistor Ladder:").strong());
             ui.label(
                 egui::RichText::new(
                     "4-Pole 24dB/octave Ladder (Stilson-Smith / Huovilainen simulation with feedback)",
@@ -325,7 +325,7 @@ fn response_plots(
             }
             FilterEngine::MoogLadder => {
                 format!(
-                    "Z-Domain Pole Plane (Moog 4-Pole, max |z| = {})",
+                    "Z-Domain Pole Plane (4-Pole Transistor Ladder, max |z| = {})",
                     format_compact_value(max_pole_mag)
                 )
             }
@@ -359,7 +359,7 @@ fn response_plots(
             }
             FilterEngine::MoogLadder => {
                 format!(
-                    "Magnitude Response (Moog 24dB Ladder, Cutoff: {:.0} Hz)",
+                    "Magnitude Response (Transistor Ladder, Cutoff: {:.0} Hz)",
                     hz
                 )
             }
@@ -1105,7 +1105,7 @@ fn render_bode_plot_canvas(
 
             let desc = match state.engine {
                 FilterEngine::WindowedSincFir => format!("{} Taps FIR", state.fir_taps),
-                FilterEngine::MoogLadder => "4-Pole Moog Ladder".to_string(),
+                FilterEngine::MoogLadder => "4-Pole Transistor Ladder".to_string(),
                 _ => format!("{} Poles", cascade.pole_count),
             };
 

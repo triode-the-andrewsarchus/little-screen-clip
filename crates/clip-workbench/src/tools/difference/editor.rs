@@ -9,6 +9,7 @@ use egui::{Slider, TextEdit};
 
 impl Difference {
     pub(super) fn editor(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        let editor_width = ui.available_width();
         ui.horizontal(|ui| {
             ui.strong("Equations");
             let rows = &mut self.doc.state.equations;
@@ -68,7 +69,7 @@ impl Difference {
         ui.add_space(6.);
         ui.strong("Initial values");
         ui.horizontal_wrapped(|ui| {
-            for (i, row) in s.equations.iter().enumerate() {
+            for row in &s.equations {
                 let name = row
                     .source
                     .split(['[', '='])
@@ -79,22 +80,20 @@ impl Difference {
                     continue;
                 }
                 let mut value = s.initial_conditions.get(name).copied().unwrap_or_default();
-                ui.push_id(i, |ui| {
-                    if ui
-                        .add(
-                            DragValue::new(&mut value)
-                                .prefix(format!("{name}₀  "))
-                                .speed(0.01),
-                        )
-                        .changed()
-                    {
-                        s.initial_conditions.insert(name.into(), value);
-                    }
-                });
+                if ui
+                    .add(
+                        DragValue::new(&mut value)
+                            .prefix(format!("{name}₀  "))
+                            .speed(0.01),
+                    )
+                    .changed()
+                {
+                    s.initial_conditions.insert(name.into(), value);
+                }
             }
         });
         ui.separator();
-        parameters(ui, s, &mut self.parameter, palette);
+        parameters(ui, s, &mut self.parameter, palette, editor_width);
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             ui.label("Display limit");
@@ -193,14 +192,28 @@ fn import(text: &str) -> Result<DocumentState, String> {
     Ok(s)
 }
 
-fn parameters(ui: &mut Ui, s: &mut DocumentState, name: &mut String, palette: &AppPalette) {
+fn parameters(
+    ui: &mut Ui,
+    s: &mut DocumentState,
+    name: &mut String,
+    palette: &AppPalette,
+    editor_width: f32,
+) {
     ui.strong("Parameters");
+    // Base every row on the original panel width. A long equation or
+    // parameter name must not push the value and range controls offscreen.
+    let label_width = 60.;
+    let track_width = (editor_width - label_width - 165.).clamp(48., 170.);
     let mut remove = None;
     for (i, p) in s.parameters.iter_mut().enumerate() {
         ui.push_id(i, |ui| {
             ui.horizontal(|ui| {
-                ui.monospace(&p.name);
-                ui.spacing_mut().slider_width = (ui.available_width() - 175.).max(60.);
+                ui.add_sized(
+                    [label_width, ui.spacing().interact_size.y],
+                    egui::Label::new(egui::RichText::new(&p.name).monospace()).truncate(),
+                )
+                .on_hover_text(&p.name);
+                ui.spacing_mut().slider_width = track_width;
                 ui.add(Slider::new(&mut p.value, p.min..=p.max).step_by(p.step));
                 ui.menu_button("Range", |ui| {
                     ui.label("Minimum");

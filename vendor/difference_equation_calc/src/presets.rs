@@ -97,7 +97,7 @@ pub const ALL_PRESETS: &[PresetSystem] = &[
     },
     PresetSystem {
         kind: PresetKind::MoogLadder,
-        name: "Moog 24dB Transistor Ladder (Non-linear 4-Pole)",
+        name: "Transistor Ladder",
         description:
             "Classic 4-pole RC ladder with negative feedback saturation, driving into self-oscillation.",
         state_builder: moog_ladder_preset,
@@ -105,7 +105,7 @@ pub const ALL_PRESETS: &[PresetSystem] = &[
     },
     PresetSystem {
         kind: PresetKind::Tb303DiodeLadder,
-        name: "Roland TB-303 Diode Ladder (Acid Squelch)",
+        name: "Acid Filter",
         description:
             "Diode ladder with highpass resonance feedback coupling and screaming asymmetric squelch.",
         state_builder: tb303_diode_ladder_preset,
