@@ -1,4 +1,5 @@
 //! Two-level tool navigation and the offline Unicode explorer.
+mod bits;
 mod calculator;
 mod difference;
 mod index;
@@ -48,6 +49,7 @@ enum CalculatorTab {
     #[default]
     Standard,
     Difference,
+    Bits,
 }
 
 #[derive(Default)]
@@ -59,6 +61,7 @@ pub(super) struct Tools {
     calculator: calculator::Calculator,
     calculator_tab: CalculatorTab,
     difference: difference::Difference,
+    bits: bits::BitCalculator,
     characters: Characters,
 }
 
@@ -87,6 +90,7 @@ impl Tools {
             let tabs = [
                 Tab::new(CalculatorTab::Standard, "Standard"),
                 Tab::new(CalculatorTab::Difference, "Difference equations"),
+                Tab::new(CalculatorTab::Bits, "Bit math"),
             ];
             if let Some(tab) =
                 TabBar::new("calculator_tool", self.calculator_tab, &tabs, palette).show(ui)
@@ -98,6 +102,7 @@ impl Tools {
             match self.calculator_tab {
                 CalculatorTab::Standard => self.calculator.show(ui, palette),
                 CalculatorTab::Difference => self.difference.show(ui, palette),
+                CalculatorTab::Bits => self.bits.show(ui, palette),
             }
         } else {
             let tabs = [
