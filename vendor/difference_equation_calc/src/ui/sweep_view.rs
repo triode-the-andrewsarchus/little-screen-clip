@@ -237,14 +237,14 @@ pub fn render_sweep_panel(
                     pos2(rect.left() + 6.0, plot_rect.top()),
                     egui::Align2::LEFT_TOP,
                     format_compact_value(m_max),
-                    FontId::monospace(9.5),
+                    FontId::monospace(11.5),
                     Color32::from_rgb(120, 130, 150),
                 );
                 painter.text(
                     pos2(rect.left() + 6.0, plot_rect.bottom()),
                     egui::Align2::LEFT_BOTTOM,
                     format_compact_value(m_min),
-                    FontId::monospace(9.5),
+                    FontId::monospace(11.5),
                     Color32::from_rgb(120, 130, 150),
                 );
 
@@ -267,12 +267,11 @@ pub fn render_sweep_panel(
                         let sx = to_screen_x(pt.param_value);
                         let sy = to_screen_y(mval);
                         path_points.push(pos2(sx, sy));
-                    } else if path_points.len() >= 2 {
+                    } else {
                         painter.add(egui::Shape::line(
-                            path_points.clone(),
+                            std::mem::take(&mut path_points),
                             Stroke::new(2.0_f32, Color32::from_rgb(0, 220, 255)),
                         ));
-                        path_points.clear();
                     }
                 }
                 if path_points.len() >= 2 {
@@ -293,49 +292,41 @@ pub fn render_sweep_panel(
                         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 200, 80, 160)),
                     );
 
-                    // Interpolate measurement
-                    let mut interp_m = None;
-                    for i in 0..sweep_result.points.len().saturating_sub(1) {
-                        let p0 = &sweep_result.points[i];
-                        let p1 = &sweep_result.points[i + 1];
-                        if current_param_val >= p0.param_value
-                            && current_param_val <= p1.param_value
-                        {
-                            if let (Some(m0), Some(m1)) =
-                                (p0.measurement_value, p1.measurement_value)
-                            {
-                                let span = (p1.param_value - p0.param_value).max(1e-9);
-                                let frac = (current_param_val - p0.param_value) / span;
-                                interp_m = Some(m0 + frac * (m1 - m0));
-                                break;
-                            }
-                        }
+                    if let Some(measured) = sweep_result.interpolate(current_param_val) {
+                        let cur_y = to_screen_y(measured);
+                        painter.circle_filled(
+                            pos2(cur_x, cur_y),
+                            7.0,
+                            Color32::from_rgba_unmultiplied(255, 200, 80, 80),
+                        );
+                        painter.circle_filled(
+                            pos2(cur_x, cur_y),
+                            4.5,
+                            Color32::from_rgb(255, 215, 90),
+                        );
+
+                        let label = format!(
+                            "{} = {} · M ≈ {}",
+                            doc.state.sweep_config.parameter_name,
+                            format_compact_value(current_param_val),
+                            format_compact_value(measured)
+                        );
+                        let right = cur_x > plot_rect.center().x;
+                        painter.text(
+                            pos2(
+                                cur_x + if right { -8. } else { 8. },
+                                (cur_y - 12.).max(plot_rect.top() + 12.),
+                            ),
+                            if right {
+                                egui::Align2::RIGHT_BOTTOM
+                            } else {
+                                egui::Align2::LEFT_BOTTOM
+                            },
+                            label,
+                            FontId::monospace(12.),
+                            Color32::from_rgb(255, 235, 140),
+                        );
                     }
-
-                    let cur_y = interp_m.map_or(plot_rect.center().y, to_screen_y);
-                    painter.circle_filled(
-                        pos2(cur_x, cur_y),
-                        7.0,
-                        Color32::from_rgba_unmultiplied(255, 200, 80, 80),
-                    );
-                    painter.circle_filled(pos2(cur_x, cur_y), 4.5, Color32::from_rgb(255, 215, 90));
-
-                    let readout_label = format!(
-                        "{} = {}{}",
-                        doc.state.sweep_config.parameter_name,
-                        format_compact_value(current_param_val),
-                        interp_m.map_or("".to_string(), |m| format!(
-                            ", M = {}",
-                            format_compact_value(m)
-                        ))
-                    );
-                    painter.text(
-                        pos2(cur_x + 8.0, cur_y - 12.0),
-                        egui::Align2::LEFT_BOTTOM,
-                        readout_label,
-                        FontId::monospace(10.5),
-                        Color32::from_rgb(255, 235, 140),
-                    );
                 }
             }
             SweepMode::AttractorBifurcation => {
@@ -365,14 +356,14 @@ pub fn render_sweep_panel(
                         pos2(rect.left() + 6.0, plot_rect.top()),
                         egui::Align2::LEFT_TOP,
                         format_compact_value(s_max),
-                        FontId::monospace(9.5),
+                        FontId::monospace(11.5),
                         Color32::from_rgb(120, 130, 150),
                     );
                     painter.text(
                         pos2(rect.left() + 6.0, plot_rect.bottom()),
                         egui::Align2::LEFT_BOTTOM,
                         format_compact_value(s_min),
-                        FontId::monospace(9.5),
+                        FontId::monospace(11.5),
                         Color32::from_rgb(120, 130, 150),
                     );
 
@@ -413,14 +404,14 @@ pub fn render_sweep_panel(
                             Stroke::new(1.2_f32, Color32::from_rgb(255, 215, 90)),
                         );
                         painter.text(
-                            pos2(cur_x + 6.0, plot_rect.top() + 4.0),
-                            egui::Align2::LEFT_TOP,
+                            pos2(plot_rect.center().x, plot_rect.top() - 2.0),
+                            egui::Align2::CENTER_BOTTOM,
                             format!(
                                 "{} = {}",
                                 doc.state.sweep_config.parameter_name,
                                 format_compact_value(current_param_val)
                             ),
-                            FontId::monospace(10.5),
+                            FontId::monospace(11.5),
                             Color32::from_rgb(255, 235, 140),
                         );
                     }
@@ -436,66 +427,7 @@ pub fn render_sweep_panel(
             }
             SweepMode::Heatmap2D => {
                 if let Some(hm) = sweep_2d_result {
-                    let rows = hm.grid.len().max(1);
-                    let cols = hm.grid.first().map_or(1, |r| r.len()).max(1);
-                    let cell_w = plot_rect.width() / (cols as f32);
-                    let cell_h = plot_rect.height() / (rows as f32);
-                    let m_span = (hm.max_measure - hm.min_measure).max(1e-9);
-
-                    for (r, row_vals) in hm.grid.iter().enumerate() {
-                        for (c, &cell_opt) in row_vals.iter().enumerate() {
-                            let x0 = plot_rect.left() + (c as f32) * cell_w;
-                            // Row 0 is y_min at bottom
-                            let y1 = plot_rect.bottom() - (r as f32) * cell_h;
-                            let y0 = y1 - cell_h;
-                            let cell_rect =
-                                Rect::from_min_max(pos2(x0, y0), pos2(x0 + cell_w + 0.6, y1 + 0.6));
-
-                            let color = if let Some(val) = cell_opt {
-                                let t = ((val - hm.min_measure) / m_span).clamp(0.0, 1.0) as f32;
-                                heatmap_colormap(t)
-                            } else {
-                                Color32::from_rgb(45, 22, 28)
-                            };
-                            painter.rect_filled(cell_rect, 0.0, color);
-                        }
-                    }
-
-                    // Y-axis parameter labels
-                    painter.text(
-                        pos2(rect.left() + 6.0, plot_rect.top()),
-                        egui::Align2::LEFT_TOP,
-                        format!(
-                            "{}={}",
-                            hm.config.param_y_name,
-                            format_compact_value(hm.config.y_max)
-                        ),
-                        FontId::monospace(9.0),
-                        Color32::from_rgb(150, 165, 190),
-                    );
-                    painter.text(
-                        pos2(rect.left() + 6.0, plot_rect.bottom()),
-                        egui::Align2::LEFT_BOTTOM,
-                        format!(
-                            "{}={}",
-                            hm.config.param_y_name,
-                            format_compact_value(hm.config.y_min)
-                        ),
-                        FontId::monospace(9.0),
-                        Color32::from_rgb(150, 165, 190),
-                    );
-                    painter.text(
-                        pos2(rect.left() + 6.0, plot_rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        format!(
-                            "M: [{}..{}]",
-                            format_compact_value(hm.min_measure),
-                            format_compact_value(hm.max_measure)
-                        ),
-                        FontId::monospace(8.5),
-                        Color32::from_rgb(0, 225, 255),
-                    );
-
+                    heatmap(&response, &painter, rect, plot_rect, hm);
                     // Current (Param X, Param Y) crosshair handle
                     let cur_y_val = doc
                         .state
@@ -562,14 +494,14 @@ pub fn render_sweep_panel(
             pos2(plot_rect.left(), plot_rect.bottom() + 4.0),
             egui::Align2::LEFT_TOP,
             format_compact_value(p_min),
-            FontId::monospace(9.5),
+            FontId::monospace(11.5),
             Color32::from_rgb(120, 130, 150),
         );
         painter.text(
             pos2(plot_rect.right(), plot_rect.bottom() + 4.0),
             egui::Align2::RIGHT_TOP,
             format_compact_value(p_max),
-            FontId::monospace(9.5),
+            FontId::monospace(11.5),
             Color32::from_rgb(120, 130, 150),
         );
 
@@ -619,5 +551,113 @@ fn heatmap_colormap(t: f32) -> Color32 {
             (219.0 + u * 15.0) as u8,
             (118.0 - u * 48.0) as u8,
         )
+    }
+}
+
+fn heatmap(
+    response: &egui::Response,
+    painter: &egui::Painter,
+    rect: Rect,
+    plot_rect: Rect,
+    hm: &Sweep2DResult,
+) {
+    let rows = hm.grid.len().max(2);
+    let cols = hm.grid.first().map_or(2, |r| r.len()).max(2);
+    let cell_w = plot_rect.width() / ((cols - 1) as f32);
+    let cell_h = plot_rect.height() / ((rows - 1) as f32);
+    let m_span = (hm.max_measure - hm.min_measure).max(1e-9);
+    // Divergent recurrences can span hundreds of decades. Keep stable
+    // regions distinguishable, with the unscaled measurement on hover.
+    let mut values: Vec<_> = hm.grid.iter().flatten().flatten().copied().collect();
+    values.sort_by(f64::total_cmp);
+    let ranked = values.len() > 1
+        && values[values.len() * 3 / 4] - values[values.len() / 4] < m_span * 1e-5
+        && values.first() != values.last();
+    let scale = if ranked { "percentile" } else { "linear" };
+
+    for (r, row_vals) in hm.grid.iter().enumerate() {
+        for (c, &cell_opt) in row_vals.iter().enumerate() {
+            // Samples include both endpoints. Center each cell at
+            // the parameter value used by the simulation.
+            let center = pos2(
+                plot_rect.left() + c as f32 * cell_w,
+                plot_rect.bottom() - r as f32 * cell_h,
+            );
+            let cell_rect = Rect::from_center_size(center, vec2(cell_w + 0.5, cell_h + 0.5))
+                .intersect(plot_rect);
+
+            let color = if let Some(val) = cell_opt {
+                let t = if ranked {
+                    values.partition_point(|v| *v < val) as f32 / (values.len() - 1) as f32
+                } else {
+                    ((val - hm.min_measure) / m_span).clamp(0., 1.) as f32
+                };
+                heatmap_colormap(t)
+            } else {
+                Color32::from_rgb(45, 22, 28)
+            };
+            painter.rect_filled(cell_rect, 0.0, color);
+        }
+    }
+
+    // Y-axis parameter labels
+    painter.text(
+        pos2(rect.left() + 6.0, plot_rect.top()),
+        egui::Align2::LEFT_TOP,
+        format!(
+            "{}={}",
+            hm.config.param_y_name,
+            format_compact_value(hm.config.y_max)
+        ),
+        FontId::monospace(11.5),
+        Color32::from_rgb(150, 165, 190),
+    );
+    painter.text(
+        pos2(rect.left() + 6.0, plot_rect.bottom()),
+        egui::Align2::LEFT_BOTTOM,
+        format!(
+            "{}={}",
+            hm.config.param_y_name,
+            format_compact_value(hm.config.y_min)
+        ),
+        FontId::monospace(11.5),
+        Color32::from_rgb(150, 165, 190),
+    );
+    painter.text(
+        pos2(plot_rect.center().x, plot_rect.top() - 2.),
+        egui::Align2::CENTER_BOTTOM,
+        format!(
+            "{}  ·  {} to {}  ·  {scale} colors",
+            hm.config.measurement.display_name(),
+            format_compact_value(hm.min_measure),
+            format_compact_value(hm.max_measure)
+        ),
+        FontId::monospace(11.5),
+        Color32::from_rgb(0, 225, 255),
+    );
+
+    if let Some(pointer) = response.hover_pos().filter(|p| plot_rect.contains(*p)) {
+        let col = ((pointer.x - plot_rect.left()) / cell_w).round() as usize;
+        let row = ((plot_rect.bottom() - pointer.y) / cell_h).round() as usize;
+        let config = &hm.config;
+        let x = config.x_min + col as f64 * (config.x_max - config.x_min) / (cols - 1) as f64;
+        let y = config.y_min + row as f64 * (config.y_max - config.y_min) / (rows - 1) as f64;
+        let value = hm
+            .grid
+            .get(row)
+            .and_then(|r| r.get(col))
+            .copied()
+            .flatten()
+            .map(format_compact_value)
+            .unwrap_or_else(|| "No finite result".into());
+        response.clone().on_hover_text(format!(
+            "{} = {}   {} = {}\n{} = {}",
+            config.param_x_name,
+            format_compact_value(x),
+            config.param_y_name,
+            format_compact_value(y),
+            config.measurement.display_name(),
+            value
+        ));
     }
 }

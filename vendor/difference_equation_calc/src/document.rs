@@ -115,8 +115,8 @@ impl DocumentState {
             initial_conditions,
             parameters,
             sample_count: 600,
-            selection: Some((50, 150)),
-            search_query: "a[n+1] > a[n]".to_string(),
+            selection: None,
+            search_query: String::new(),
             sweep_config: SweepConfig::default(),
             clamping_mode: ClampingMode::None,
         }

@@ -19,6 +19,9 @@ impl WorkbenchApp {
         if !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             return false;
         }
+        if egui::Popup::is_any_open(ctx) {
+            return true;
+        }
         match route_workbench_escape(
             &mut self.view,
             &mut self.canvas_state,
@@ -103,9 +106,7 @@ impl WorkbenchApp {
         ctx: &egui::Context,
         mut load_snapshot: impl FnMut(&mut RollingAudioStripState),
     ) {
-        let refresh_pressed = ctx.input(|i| {
-            i.key_pressed(egui::Key::F5) || (i.modifiers.command && i.key_pressed(egui::Key::R))
-        });
+        let refresh_pressed = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::R));
         if !refresh_pressed {
             return;
         }
@@ -120,23 +121,12 @@ impl WorkbenchApp {
         {
             return;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
-            self.view = WorkbenchView::NodeMachine;
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::F2)) {
-            self.view = match self.view {
-                WorkbenchView::Palette => WorkbenchView::NodeMachine,
-                _ => WorkbenchView::Palette,
-            };
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::F7)) {
-            self.view = WorkbenchView::Tools(self.tools.category);
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::F3)) {
-            self.view = match self.view {
-                WorkbenchView::AutoActions => WorkbenchView::Palette,
-                _ => WorkbenchView::AutoActions,
-            };
+        if let Some((_, view, _, _)) = ctx.input(|i| {
+            Self::SECTIONS
+                .into_iter()
+                .find(|(key, ..)| i.key_pressed(*key))
+        }) {
+            self.view = view;
         }
     }
 

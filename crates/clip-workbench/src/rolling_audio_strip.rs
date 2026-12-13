@@ -439,7 +439,7 @@ impl RollingAudioStripState {
                 if refresh_btn.clicked() {
                     self.load_snapshot();
                 }
-                refresh_btn.on_hover_text("Refresh recent audio (F5)");
+                refresh_btn.on_hover_text("Refresh recent audio (Ctrl+R)");
 
                 if self.render_feedback(ui, palette, now)
                     || (self.snapshot_job.is_some() && !self.is_loaded)

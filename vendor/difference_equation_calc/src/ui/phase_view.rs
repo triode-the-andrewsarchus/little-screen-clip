@@ -248,6 +248,13 @@ pub fn render_phase_panel(
         // Background
         painter.rect_filled(rect, 4.0_f32, Color32::from_rgb(18, 20, 26));
 
+        // Preserve equal units in both directions, including pointer inversion.
+        let aspect = f64::from(rect.width() / rect.height());
+        let dx = (plot_max_x - plot_min_x) * (aspect - 1.).max(0.) * 0.5;
+        let dy = (plot_max_y - plot_min_y) * (aspect.recip() - 1.).max(0.) * 0.5;
+        let (plot_min_x, plot_max_x) = (plot_min_x - dx, plot_max_x + dx);
+        let (plot_min_y, plot_max_y) = (plot_min_y - dy, plot_max_y + dy);
+
         // Coordinate transforms respecting clamping threshold
         let to_screen = |x: f64, y: f64| -> egui::Pos2 {
             let cx = if let Some(th) = clamp_threshold {
@@ -373,8 +380,7 @@ pub fn render_phase_panel(
                     let g_ys = &g_series_y.values;
                     let g_pts = g_xs.len().min(g_ys.len());
                     let mut ghost_line = Vec::new();
-                    let step_stride = if g_pts > 1500 { 2 } else { 1 };
-                    for i in (0..g_pts).step_by(step_stride) {
+                    for i in 0..g_pts {
                         let gx = g_xs[i];
                         let gy = g_ys[i];
                         if gx.is_finite() && gy.is_finite() {
@@ -410,7 +416,7 @@ pub fn render_phase_panel(
                     pos2(rail_rect.right() - 4.0, rail_rect.top() + 4.0),
                     egui::Align2::RIGHT_TOP,
                     format!("RAILS (±{}) [CLAMPED]", format_compact_value(th)),
-                    FontId::monospace(8.5),
+                    FontId::monospace(11.5),
                     Color32::from_rgb(255, 90, 90),
                 );
             }
@@ -420,13 +426,12 @@ pub fn render_phase_panel(
         let (sel_start, sel_end) = selection.unwrap_or((0, n_pts.saturating_sub(1)));
         let is_selection_active = selection.is_some();
 
-        let stride = if n_pts > 2000 { 2 } else { 1 };
         let mut normal_segments = Vec::new();
         let mut selected_segments = Vec::new();
         let mut clamped_pts = Vec::new();
 
-        for i in (0..n_pts - 1).step_by(stride) {
-            let next_i = (i + stride).min(n_pts - 1);
+        for i in 0..n_pts - 1 {
+            let next_i = i + 1;
             let x0 = xs[i];
             let y0 = ys[i];
             let x1 = xs[next_i];
@@ -583,7 +588,7 @@ pub fn render_phase_panel(
                         format_compact_value(new_x),
                         format_compact_value(new_y)
                     ),
-                    FontId::monospace(10.0),
+                    FontId::monospace(12.),
                     Color32::from_rgb(255, 230, 80),
                 );
             }
@@ -595,7 +600,7 @@ pub fn render_phase_panel(
                 let mut best_dist_sq = f32::MAX;
                 let mut best_idx = 0;
 
-                for i in (0..n_pts).step_by(stride) {
+                for i in 0..n_pts {
                     let pt = to_screen(xs[i], ys[i]);
                     let dx = pt.x - ptr.x;
                     let dy = pt.y - ptr.y;
@@ -755,13 +760,10 @@ fn render_cobweb_canvas(
     }
 
     // Cobweb staircase (x[n], x[n]) -> (x[n], x[n+1]) -> (x[n+1], x[n+1])
-    let (s0, s1) = selection.unwrap_or((0, xs.len().saturating_sub(2)));
-    let end_i = s1.min(xs.len().saturating_sub(2));
-    let start_i = s0.min(end_i);
-    let max_draw = (end_i.saturating_sub(start_i) + 1).min(300);
-
-    let mut cobweb_line = Vec::with_capacity(max_draw * 2 + 1);
-    for i in start_i..(start_i + max_draw) {
+    let (s0, s1) = selection.unwrap_or((0, xs.len() - 1));
+    let end = s1.min(xs.len() - 1);
+    let mut cobweb_line = Vec::with_capacity(end.saturating_sub(s0) * 2 + 1);
+    for i in s0..end {
         let x0 = xs[i];
         let x1 = xs[i + 1];
         if x0.is_finite() && x1.is_finite() {
@@ -841,7 +843,10 @@ fn render_cobweb_canvas(
     painter.text(
         pos2(rect.left() + 8.0, rect.top() + 6.0),
         egui::Align2::LEFT_TOP,
-        format!("{}[n+1]  (Cobweb & Return Map)", state.var_x),
+        format!(
+            "{}[n+1]  ·  Pink curve holds other states at their initial values",
+            state.var_x
+        ),
         FontId::monospace(10.5),
         Color32::from_rgb(255, 160, 210),
     );
@@ -859,20 +864,18 @@ fn render_spectrum_canvas(
         return;
     };
     let vals = &series_x.values;
-    if vals.len() < 4 {
-        ui.label("Insufficient samples for FFT spectrum.");
+    let (s0, s1) = selection.unwrap_or((0, vals.len().saturating_sub(1)));
+    let slice = vals
+        .get(s0..=s1.min(vals.len().saturating_sub(1)))
+        .unwrap_or_default();
+    let spec = compute_spectrum(slice);
+    if spec.bins.is_empty() {
+        ui.weak("Select at least four consecutive finite samples.");
         return;
     }
-
-    let (s0, s1) = selection.unwrap_or((0, vals.len().saturating_sub(1)));
-    let actual_end = s1.min(vals.len().saturating_sub(1));
-    let slice = if s0 <= actual_end {
-        &vals[s0..=actual_end]
-    } else {
-        vals
-    };
-
-    let spec = compute_spectrum(slice);
+    if slice.len() > 2048 {
+        ui.weak("Showing the last 2,048 samples of the range.");
+    }
 
     let canvas_size = vec2(
         ui.available_width().max(200.0),
@@ -918,7 +921,7 @@ fn render_spectrum_canvas(
             pos2(sx, plot_rect.bottom() + 4.0),
             egui::Align2::CENTER_TOP,
             format!("{f_tick:.2}"),
-            FontId::monospace(8.5),
+            FontId::monospace(11.5),
             Color32::from_rgb(110, 120, 140),
         );
     }
@@ -932,7 +935,7 @@ fn render_spectrum_canvas(
         } else {
             format_compact_value(y_max)
         },
-        FontId::monospace(8.5),
+        FontId::monospace(11.5),
         Color32::from_rgb(110, 120, 140),
     );
     painter.text(
@@ -943,7 +946,7 @@ fn render_spectrum_canvas(
         } else {
             "0".to_string()
         },
-        FontId::monospace(8.5),
+        FontId::monospace(11.5),
         Color32::from_rgb(110, 120, 140),
     );
 
@@ -1021,7 +1024,7 @@ fn render_spectrum_canvas(
                 "Peak f={:.4} cyc/step ({period_str}) · {:.1} dB",
                 spec.peak_freq, spec.peak_db
             ),
-            FontId::monospace(10.0),
+            FontId::monospace(12.),
             Color32::from_rgb(255, 225, 90),
         );
     }
@@ -1047,7 +1050,7 @@ fn render_spectrum_canvas(
                 pos2(rect.left() + pad_left + 4.0, rect.top() + 5.0),
                 egui::Align2::LEFT_TOP,
                 format!("Cursor: f={f_hover:.4} ({period})"),
-                FontId::monospace(10.0),
+                FontId::monospace(12.),
                 Color32::from_rgb(180, 230, 255),
             );
         }

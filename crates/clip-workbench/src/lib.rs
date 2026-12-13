@@ -138,16 +138,18 @@ fn show_workbench_footer(
 ) -> egui::Rect {
     let hint = match view {
         WorkbenchView::Palette => {
-            "[Enter] Execute & Paste  |  [F2 / Tab] Node Flows  |  [Esc] Dismiss"
+            "[Enter] Execute & Paste  |  [F3 / Tab] Node Flows  |  [Esc] Dismiss"
         }
         WorkbenchView::NodeMachine => {
-            "[Right/Mid Drag] Pan Canvas  |  [Scroll] Zoom  |  [F2] Quick Palette  |  [Esc] Dismiss"
+            "[Right/Mid Drag] Pan Canvas  |  [Scroll] Zoom  |  [F1] Quick Palette  |  [Esc] Dismiss"
         }
         WorkbenchView::Tools(_) => {
-            return status_msg.map_or(egui::Rect::ZERO, |message| {
-                ui.colored_label(hex_to_c32(&palette.diff_del), message)
-                    .rect
-            });
+            let bottom = egui::Rect::from_min_size(ui.max_rect().left_bottom(), egui::Vec2::ZERO);
+            status_msg.render_overlay(
+                ui.ctx(), ui.scope_id().with("workbench_status"), egui::Align2::CENTER_BOTTOM,
+                egui::vec2(0., -ui_ext::SPACE_SM), ui_ext::feedback_time(), palette,
+            );
+            return bottom;
         }
         WorkbenchView::AutoActions => "[Click] Toggle Setting  |  [Esc] Dismiss",
     };

@@ -72,7 +72,7 @@ impl eframe::App for WorkbenchApp {
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
-        self.handle_appearance_shortcut(ctx);
+
         root.set_style(ctx.global_style());
 
         let daemon_busy_visible = ui_ext::debounced_busy(

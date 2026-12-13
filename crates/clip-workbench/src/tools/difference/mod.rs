@@ -162,6 +162,10 @@ impl Difference {
 
     fn apply_filter(&mut self) {
         apply_filter_to_document(&self.filter, &mut self.doc);
+        let output = &self.doc.state.sweep_config.measurement.variable;
+        self.views.sweep.variable.clone_from(output);
+        self.views.phase.var_x.clone_from(output);
+        self.views.phase.var_y = "x".into();
         self.fit();
     }
 

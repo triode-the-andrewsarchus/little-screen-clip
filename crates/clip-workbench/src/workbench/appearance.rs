@@ -8,23 +8,6 @@ impl WorkbenchApp {
         });
     }
 
-    pub(crate) fn handle_appearance_shortcut(&mut self, ctx: &egui::Context) {
-        self.handle_appearance_shortcut_with(ctx, |appearance| {
-            AppConfig::save_workbench_appearance_to_file(appearance)
-                .map_err(|error| error.to_string())
-        });
-    }
-
-    pub(crate) fn handle_appearance_shortcut_with(
-        &mut self,
-        ctx: &egui::Context,
-        save: impl FnOnce(WorkbenchAppearance) -> Result<(), String>,
-    ) {
-        if ctx.input(|input| input.key_pressed(egui::Key::F4) || input.key_pressed(egui::Key::F6)) {
-            self.toggle_appearance_with(ctx, save);
-        }
-    }
-
     pub(crate) fn toggle_appearance_with(
         &mut self,
         ctx: &egui::Context,

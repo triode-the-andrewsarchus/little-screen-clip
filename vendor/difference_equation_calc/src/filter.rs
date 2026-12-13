@@ -196,16 +196,12 @@ impl NonLinearityKind {
         }
     }
 
-    pub fn wrap_expr(self, inner: &str, drive: f64) -> String {
-        let drive_str = if (drive - 1.0).abs() < 1e-4 {
-            "".to_string()
-        } else {
-            format!("{:.3} * ", drive)
-        };
+    fn wrap_expr(self, inner: &str) -> String {
+        let drive_str = "drive * ";
         match self {
             Self::Clean => inner.to_string(),
-            Self::Tanh => format!("tanh({drive_str}{inner})"),
-            Self::HardClip => format!("clamp({drive_str}{inner}, -1.0, 1.0)"),
+            Self::Tanh => format!("tanh({drive_str}({inner}))"),
+            Self::HardClip => format!("clamp({drive_str}({inner}), -1.0, 1.0)"),
             Self::Wavefold => format!("sin({drive_str}({inner}) * 3.14159)"),
             Self::SoftAlgebraic => {
                 format!("(({drive_str}({inner})) / (1.0 + abs({drive_str}({inner}))))")
@@ -291,7 +287,7 @@ impl StimulusType {
         match self {
             Self::Impulse => "Impulse δ[n]",
             Self::Step => "Unit Step u[n]",
-            Self::SineAndNoise => "Sine + High-Freq Noise",
+            Self::SineAndNoise => "Two sine waves",
             Self::Chirp => "Frequency Chirp Sweep",
             Self::SquareWave => "Square Wave Train",
         }
@@ -301,7 +297,7 @@ impl StimulusType {
         match self {
             Self::Impulse => "Impulse δ",
             Self::Step => "Step u",
-            Self::SineAndNoise => "Sine + Noise",
+            Self::SineAndNoise => "Two tones",
             Self::Chirp => "Chirp",
             Self::SquareWave => "Square",
         }
@@ -323,15 +319,19 @@ pub fn pole_to_fc_q_ext(re: f64, im: f64, allow_self_osc: bool) -> (f64, f64) {
     let r_max = if allow_self_osc { 1.25 } else { 0.998 };
     let r = re.hypot(im).clamp(0.02, r_max);
     let theta = im.abs().atan2(re);
-    let fc = (theta / (2.0 * std::f64::consts::PI)).clamp(0.005, 0.495);
-    let q = if r >= 1.0 {
-        // Self-oscillation zone: maps r in [1.0, 1.25] to Q in [25.0, 60.0]
-        25.0 + (r - 1.0) * 140.0
-    } else {
-        // Stable zone: maps r in [0.02, 0.998] to Q in [0.2, 25.0]
-        (-std::f64::consts::PI * fc / r.ln()).clamp(0.2, 25.0)
-    };
-    (fc, q)
+    let tau = std::f64::consts::TAU;
+    if r >= 1.0 {
+        return ((theta / tau).clamp(0.005, 0.490), 25.0 + (r - 1.0) * 140.0);
+    }
+    // Invert a2=(1-alpha)/(1+alpha), a1=-2*cos(w)/(1+alpha).
+    let w = (2.0 * r * theta.cos() / (1.0 + r * r))
+        .clamp(-1., 1.)
+        .acos();
+    let alpha = (1.0 - r * r) / (1.0 + r * r);
+    (
+        (w / tau).clamp(0.005, 0.490),
+        (w.sin() / (2.0 * alpha)).clamp(0.2, if allow_self_osc { 24.99 } else { 25. }),
+    )
 }
 
 pub fn pole_to_fc_q(re: f64, im: f64) -> (f64, f64) {
@@ -700,12 +700,33 @@ pub fn eval_fir_frequency_response(coeffs: &[f64], omega: f64) -> (f64, f64) {
     (db, phase)
 }
 
+pub fn ladder_rate(fc: f64) -> f64 {
+    (2.0 * std::f64::consts::PI * fc.clamp(0.01, 0.45)).clamp(0.02, 0.85)
+}
+
+pub fn ladder_poles(fc: f64, r: f64, drive: f64) -> [(Complex, Complex); 2] {
+    let f = ladder_rate(fc);
+    // (z - (1-f))^4 = -4 r drive f^4
+    let offset = f * (4. * r * drive).powf(0.25) * std::f64::consts::FRAC_1_SQRT_2;
+    [offset, -offset].map(|dx| {
+        (
+            Complex::new(1. - f + dx, offset),
+            Complex::new(1. - f + dx, -offset),
+        )
+    })
+}
+
 pub fn eval_moog_frequency_response(fc: f64, r: f64, omega: f64) -> (f64, f64) {
-    let f = (2.0 * std::f64::consts::PI * fc.clamp(0.01, 0.45)).clamp(0.02, 0.85);
+    ladder_response(fc, r, 1., omega)
+}
+
+/// Linearization at zero input, where tanh has unit slope.
+pub fn ladder_response(fc: f64, r: f64, drive: f64, omega: f64) -> (f64, f64) {
+    let f = ladder_rate(fc);
     let z = Complex::from_polar(1.0, omega);
     let denom_1 = z - Complex::new(1.0 - f, 0.0);
     let h1 = Complex::new(f, 0.0) / denom_1;
-    let h4 = h1 * h1 * h1 * h1;
+    let h4 = h1 * h1 * h1 * h1 * drive;
     let fb_denom = Complex::ONE + Complex::new(4.0 * r, 0.0) * h4;
     let h_cl = h4 / fb_denom;
 
@@ -773,7 +794,7 @@ pub fn create_cascade_biquad_doc_ext(
         let c = &cascade.stages[0];
         let eq_src = match placement {
             NonLinearPlacement::FeedbackLoop if non_linear != NonLinearityKind::Clean => {
-                let fb = non_linear.wrap_expr("a1 * y[n] + a2 * y[n-1]", drive);
+                let fb = non_linear.wrap_expr("a1 * y[n] + a2 * y[n-1]");
                 format!(
                     "y[n+1] = clamp(b0 * x[n+1] + b1 * x[n] + b2 * x[n-1] - {}, -1.5, 1.5)",
                     fb
@@ -781,7 +802,7 @@ pub fn create_cascade_biquad_doc_ext(
             }
             _ => {
                 let rhs_inner = "b0 * x[n+1] + b1 * x[n] + b2 * x[n-1] - a1 * y[n] - a2 * y[n-1]";
-                let wrapped = non_linear.wrap_expr(rhs_inner, drive);
+                let wrapped = non_linear.wrap_expr(rhs_inner);
                 format!("y[n+1] = {wrapped}")
             }
         };
@@ -795,35 +816,35 @@ pub fn create_cascade_biquad_doc_ext(
 
         parameters.push(ParameterDoc {
             name: "b0".to_string(),
-            value: (c.b0 * 10000.0).round() / 10000.0,
+            value: c.b0,
             min: -2.0,
             max: 2.0,
             step: 0.001,
         });
         parameters.push(ParameterDoc {
             name: "b1".to_string(),
-            value: (c.b1 * 10000.0).round() / 10000.0,
+            value: c.b1,
             min: -2.0,
             max: 2.0,
             step: 0.001,
         });
         parameters.push(ParameterDoc {
             name: "b2".to_string(),
-            value: (c.b2 * 10000.0).round() / 10000.0,
+            value: c.b2,
             min: -2.0,
             max: 2.0,
             step: 0.001,
         });
         parameters.push(ParameterDoc {
             name: "a1".to_string(),
-            value: (c.a1 * 10000.0).round() / 10000.0,
+            value: c.a1,
             min: -2.5,
             max: 2.5,
             step: 0.001,
         });
         parameters.push(ParameterDoc {
             name: "a2".to_string(),
-            value: (c.a2 * 10000.0).round() / 10000.0,
+            value: c.a2,
             min: -2.0,
             max: 2.0,
             step: 0.001,
@@ -848,36 +869,14 @@ pub fn create_cascade_biquad_doc_ext(
 
             let eq_src = match placement {
                 NonLinearPlacement::FeedbackLoop if non_linear != NonLinearityKind::Clean => {
-                    let fb = non_linear.wrap_expr(
-                        &format!(
-                            "{} * {}[n] + {} * {}[n-1]",
-                            a1_name, curr_var, a2_name, curr_var
-                        ),
-                        drive,
-                    );
+                    let fb = non_linear.wrap_expr(&format!(
+                        "{} * {}[n] + {} * {}[n-1]",
+                        a1_name, curr_var, a2_name, curr_var
+                    ));
                     format!(
                         "{}[n+1] = clamp({} * {}[n+1] + {} * {}[n] + {} * {}[n-1] - {}, -1.5, 1.5)",
                         curr_var, b0_name, prev_var, b1_name, prev_var, b2_name, prev_var, fb
                     )
-                }
-                NonLinearPlacement::BetweenStages
-                    if !is_final && non_linear != NonLinearityKind::Clean =>
-                {
-                    let rhs_core = format!(
-                        "{} * {}[n+1] + {} * {}[n] + {} * {}[n-1] - {} * {}[n] - {} * {}[n-1]",
-                        b0_name,
-                        prev_var,
-                        b1_name,
-                        prev_var,
-                        b2_name,
-                        prev_var,
-                        a1_name,
-                        curr_var,
-                        a2_name,
-                        curr_var
-                    );
-                    let wrapped = non_linear.wrap_expr(&rhs_core, drive);
-                    format!("{}[n+1] = {wrapped}", curr_var)
                 }
                 _ => {
                     let rhs_core = format!(
@@ -893,7 +892,11 @@ pub fn create_cascade_biquad_doc_ext(
                         a2_name,
                         curr_var
                     );
-                    let wrapped = non_linear.wrap_expr(&rhs_core, drive);
+                    let wrapped = if (placement == NonLinearPlacement::Output) == is_final {
+                        non_linear.wrap_expr(&rhs_core)
+                    } else {
+                        rhs_core
+                    };
                     format!("{}[n+1] = {wrapped}", curr_var)
                 }
             };
@@ -907,35 +910,35 @@ pub fn create_cascade_biquad_doc_ext(
 
             parameters.push(ParameterDoc {
                 name: b0_name,
-                value: (c.b0 * 10000.0).round() / 10000.0,
+                value: c.b0,
                 min: -2.0,
                 max: 2.0,
                 step: 0.001,
             });
             parameters.push(ParameterDoc {
                 name: b1_name,
-                value: (c.b1 * 10000.0).round() / 10000.0,
+                value: c.b1,
                 min: -2.0,
                 max: 2.0,
                 step: 0.001,
             });
             parameters.push(ParameterDoc {
                 name: b2_name,
-                value: (c.b2 * 10000.0).round() / 10000.0,
+                value: c.b2,
                 min: -2.0,
                 max: 2.0,
                 step: 0.001,
             });
             parameters.push(ParameterDoc {
                 name: a1_name,
-                value: (c.a1 * 10000.0).round() / 10000.0,
+                value: c.a1,
                 min: -2.5,
                 max: 2.5,
                 step: 0.001,
             });
             parameters.push(ParameterDoc {
                 name: a2_name,
-                value: (c.a2 * 10000.0).round() / 10000.0,
+                value: c.a2,
                 min: -2.0,
                 max: 2.0,
                 step: 0.001,
@@ -1012,6 +1015,45 @@ pub fn create_cascade_svf_doc(
     )
 }
 
+pub fn svf_params(fc: f64, q: f64, allow_self_osc: bool) -> (f64, f64) {
+    let f_val = 2.0 * (std::f64::consts::PI * fc.clamp(0.01, 0.45)).sin();
+    let q_damp = if allow_self_osc && q >= 25.0 {
+        -(q - 25.0) * 0.015
+    } else {
+        1.0 / q.clamp(0.2, 25.0)
+    };
+
+    (f_val, q_damp)
+}
+
+impl CascadeFilter {
+    // Eliminate bp and hp from the Chamberlin updates. Each lowpass stage
+    // contributes f² z⁻¹ / (1 + (f² + fd - 2) z⁻¹ + (1 - fd) z⁻²).
+    pub fn svf(poles: usize, fc: f64, q: f64, allow: bool) -> Self {
+        let (f, damping) = svf_params(fc, q, allow);
+        let stage = |d: f64| BiquadCoeffs {
+            b0: 0.,
+            b1: f * f,
+            b2: 0.,
+            a1: f * f + f * d - 2.,
+            a2: 1. - f * d,
+        };
+        let stages = if poles <= 2 {
+            vec![stage(damping)]
+        } else {
+            vec![stage(0.707), stage(damping)]
+        };
+        Self {
+            filter_type: FilterType::Lowpass,
+            pole_count: stages.len() * 2,
+            fc,
+            q,
+            allow_self_oscillation: allow,
+            stages,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn create_cascade_svf_doc_ext(
     pole_count: usize,
@@ -1023,13 +1065,7 @@ pub fn create_cascade_svf_doc_ext(
     drive: f64,
     placement: NonLinearPlacement,
 ) -> DocumentState {
-    let f_val = 2.0 * (std::f64::consts::PI * fc.clamp(0.01, 0.45)).sin();
-    let q_damp = if allow_self_osc && q >= 25.0 {
-        -(q - 25.0) * 0.015
-    } else {
-        1.0 / q.clamp(0.2, 25.0)
-    };
-
+    let (f_val, q_damp) = svf_params(fc, q, allow_self_osc);
     let mut equations = Vec::new();
     let mut initial_conditions = HashMap::new();
     let mut parameters = Vec::new();
@@ -1044,8 +1080,8 @@ pub fn create_cascade_svf_doc_ext(
     if pole_count <= 2 {
         let (lp_src, hp_src, bp_src) = match placement {
             NonLinearPlacement::FeedbackLoop if non_linear != NonLinearityKind::Clean => {
-                let sat_hp = non_linear.wrap_expr("hp[n+1]", drive);
-                let sat_bp = non_linear.wrap_expr("bp[n]", drive);
+                let sat_hp = non_linear.wrap_expr("hp[n+1]");
+                let sat_bp = non_linear.wrap_expr("bp[n]");
                 (
                     format!("lp[n+1] = lp[n] + f * {sat_bp}"),
                     format!("hp[n+1] = x[n+1] - lp[n+1] - q * {sat_bp}"),
@@ -1053,18 +1089,12 @@ pub fn create_cascade_svf_doc_ext(
                 )
             }
             _ => (
-                format!(
-                    "lp[n+1] = {}",
-                    non_linear.wrap_expr("lp[n] + f * bp[n]", drive)
-                ),
+                format!("lp[n+1] = {}", non_linear.wrap_expr("lp[n] + f * bp[n]")),
                 format!(
                     "hp[n+1] = {}",
-                    non_linear.wrap_expr("x[n+1] - lp[n+1] - q * bp[n]", drive)
+                    non_linear.wrap_expr("x[n+1] - lp[n+1] - q * bp[n]")
                 ),
-                format!(
-                    "bp[n+1] = {}",
-                    non_linear.wrap_expr("bp[n] + f * hp[n+1]", drive)
-                ),
+                format!("bp[n+1] = {}", non_linear.wrap_expr("bp[n] + f * hp[n+1]")),
             ),
         };
 
@@ -1090,23 +1120,23 @@ pub fn create_cascade_svf_doc_ext(
 
         parameters.push(ParameterDoc {
             name: "f".to_string(),
-            value: (f_val * 1000.0).round() / 1000.0,
+            value: f_val,
             min: 0.02,
-            max: 0.8,
+            max: 2.0,
             step: 0.005,
         });
         parameters.push(ParameterDoc {
             name: "q".to_string(),
-            value: (q_damp * 1000.0).round() / 1000.0,
-            min: if allow_self_osc { -0.5 } else { 0.05 },
-            max: 2.0,
+            value: q_damp,
+            min: if allow_self_osc { -0.525 } else { 0.04 },
+            max: 5.0,
             step: 0.005,
         });
     } else {
         let (lp1_src, hp1_src, bp1_src) = match placement {
             NonLinearPlacement::FeedbackLoop if non_linear != NonLinearityKind::Clean => {
-                let sat_hp = non_linear.wrap_expr("hp1[n+1]", drive);
-                let sat_bp = non_linear.wrap_expr("bp1[n]", drive);
+                let sat_hp = non_linear.wrap_expr("hp1[n+1]");
+                let sat_bp = non_linear.wrap_expr("bp1[n]");
                 (
                     format!("lp1[n+1] = lp1[n] + f1 * {sat_bp}"),
                     format!("hp1[n+1] = x[n+1] - lp1[n+1] - q1 * {sat_bp}"),
@@ -1116,23 +1146,23 @@ pub fn create_cascade_svf_doc_ext(
             _ => (
                 format!(
                     "lp1[n+1] = {}",
-                    non_linear.wrap_expr("lp1[n] + f1 * bp1[n]", drive)
+                    non_linear.wrap_expr("lp1[n] + f1 * bp1[n]")
                 ),
                 format!(
                     "hp1[n+1] = {}",
-                    non_linear.wrap_expr("x[n+1] - lp1[n+1] - q1 * bp1[n]", drive)
+                    non_linear.wrap_expr("x[n+1] - lp1[n+1] - q1 * bp1[n]")
                 ),
                 format!(
                     "bp1[n+1] = {}",
-                    non_linear.wrap_expr("bp1[n] + f1 * hp1[n+1]", drive)
+                    non_linear.wrap_expr("bp1[n] + f1 * hp1[n+1]")
                 ),
             ),
         };
 
         let (lp2_src, hp2_src, bp2_src) = match placement {
             NonLinearPlacement::FeedbackLoop if non_linear != NonLinearityKind::Clean => {
-                let sat_hp = non_linear.wrap_expr("hp[n+1]", drive);
-                let sat_bp = non_linear.wrap_expr("bp[n]", drive);
+                let sat_hp = non_linear.wrap_expr("hp[n+1]");
+                let sat_bp = non_linear.wrap_expr("bp[n]");
                 (
                     format!("lp[n+1] = lp[n] + f2 * {sat_bp}"),
                     format!("hp[n+1] = lp1[n+1] - lp[n+1] - q2 * {sat_bp}"),
@@ -1140,18 +1170,12 @@ pub fn create_cascade_svf_doc_ext(
                 )
             }
             _ => (
-                format!(
-                    "lp[n+1] = {}",
-                    non_linear.wrap_expr("lp[n] + f2 * bp[n]", drive)
-                ),
+                format!("lp[n+1] = {}", non_linear.wrap_expr("lp[n] + f2 * bp[n]")),
                 format!(
                     "hp[n+1] = {}",
-                    non_linear.wrap_expr("lp1[n+1] - lp[n+1] - q2 * bp[n]", drive)
+                    non_linear.wrap_expr("lp1[n+1] - lp[n+1] - q2 * bp[n]")
                 ),
-                format!(
-                    "bp[n+1] = {}",
-                    non_linear.wrap_expr("bp[n] + f2 * hp[n+1]", drive)
-                ),
+                format!("bp[n+1] = {}", non_linear.wrap_expr("bp[n] + f2 * hp[n+1]")),
             ),
         };
 
@@ -1196,9 +1220,9 @@ pub fn create_cascade_svf_doc_ext(
 
         parameters.push(ParameterDoc {
             name: "f1".to_string(),
-            value: (f_val * 1000.0).round() / 1000.0,
+            value: f_val,
             min: 0.02,
-            max: 0.8,
+            max: 2.0,
             step: 0.005,
         });
         parameters.push(ParameterDoc {
@@ -1210,16 +1234,16 @@ pub fn create_cascade_svf_doc_ext(
         });
         parameters.push(ParameterDoc {
             name: "f2".to_string(),
-            value: (f_val * 1000.0).round() / 1000.0,
+            value: f_val,
             min: 0.02,
-            max: 0.8,
+            max: 2.0,
             step: 0.005,
         });
         parameters.push(ParameterDoc {
             name: "q2".to_string(),
-            value: (q_damp * 1000.0).round() / 1000.0,
-            min: if allow_self_osc { -0.5 } else { 0.05 },
-            max: 2.0,
+            value: q_damp,
+            min: if allow_self_osc { -0.525 } else { 0.04 },
+            max: 5.0,
             step: 0.005,
         });
     }
@@ -1295,7 +1319,7 @@ pub fn create_fir_filter_doc(
     }
 
     let raw_sum = terms.join(" + ");
-    let eq_rhs = non_linear.wrap_expr(&raw_sum, drive);
+    let eq_rhs = non_linear.wrap_expr(&raw_sum);
     let eq_source = format!("y[n+1] = {eq_rhs}");
 
     equations.push(EquationDoc {
@@ -1308,7 +1332,7 @@ pub fn create_fir_filter_doc(
     for (k, &c) in coeffs.iter().enumerate() {
         parameters.push(ParameterDoc {
             name: format!("h{}", k),
-            value: (c * 10000.0).round() / 10000.0,
+            value: c,
             min: -2.0,
             max: 2.0,
             step: 0.001,
@@ -1349,7 +1373,7 @@ pub fn create_moog_ladder_doc(
     drive: f64,
     stimulus: StimulusType,
 ) -> DocumentState {
-    let f_val = (2.0 * std::f64::consts::PI * fc.clamp(0.01, 0.45)).clamp(0.02, 0.85);
+    let f_val = ladder_rate(fc);
 
     let equations = vec![
         EquationDoc {
@@ -1395,7 +1419,7 @@ pub fn create_moog_ladder_doc(
     let parameters = vec![
         ParameterDoc {
             name: "f".to_string(),
-            value: (f_val * 1000.0).round() / 1000.0,
+            value: f_val,
             min: 0.02,
             max: 0.85,
             step: 0.005,
@@ -1440,7 +1464,7 @@ pub fn create_tb303_ladder_doc(
     drive: f64,
     stimulus: StimulusType,
 ) -> DocumentState {
-    let f_val = (2.0 * std::f64::consts::PI * fc.clamp(0.01, 0.45)).clamp(0.02, 0.85);
+    let f_val = ladder_rate(fc);
 
     let equations = vec![
         EquationDoc {
@@ -1504,7 +1528,7 @@ pub fn create_tb303_ladder_doc(
     let parameters = vec![
         ParameterDoc {
             name: "f".to_string(),
-            value: (f_val * 1000.0).round() / 1000.0,
+            value: f_val,
             min: 0.02,
             max: 0.85,
             step: 0.005,

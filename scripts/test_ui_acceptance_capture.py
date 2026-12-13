@@ -43,7 +43,7 @@ class AcceptanceRoutes(unittest.TestCase):
             base = ["--output-dir", "outputs", "--appearance", "light", "--binary", str(binary)]
             for route, bad_action, needed in [
                 ("--fake-pdf-preview", ["--verify-viewer-return"], ["--key-action", "r", "--click", "10", "20"]),
-                ("--fake-reload-error", [], ["--key-action", "f6"]),
+                ("--fake-reload-error", [], ["--click", "420", "32"]),
             ]:
                 with self.assertRaises(SystemExit):
                     capture.validate_cli(parser.parse_args([*base, route, *bad_action]), Path(directory))

@@ -52,7 +52,7 @@ enum CalculatorTab {
 
 #[derive(Default)]
 pub(super) struct Tools {
-    pub(super) category: Category,
+    category: Category,
     language: Language,
     words: words::Words,
     network: network::Network,

@@ -70,7 +70,7 @@ fn crossing([x, y]: [f64; 2], [u, v]: [f64; 2], f: &impl Fn(f64) -> Option<f64>)
 }
 
 // Require a much smaller residual, since a sign change can also be a pole.
-fn bisect(
+pub(super) fn bisect(
     mut lo: f64,
     mut hi: f64,
     a: f64,

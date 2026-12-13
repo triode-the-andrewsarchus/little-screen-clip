@@ -185,24 +185,27 @@ impl Curve {
 }
 impl Graph {
     pub fn show(&mut self, ui: &mut egui::Ui, id: usize) {
-        let reset = self.axes.menu(ui, self.domain);
+        let reset = ui
+            .horizontal_wrapped(|ui| {
+                let reset = self.axes.menu(ui, self.domain);
+                if self.curves.len() > 1 {
+                    for c in &self.curves {
+                        ui.colored_label(
+                            c.color,
+                            egui::RichText::new(c.expr.source()).monospace().strong(),
+                        );
+                    }
+                }
+                reset
+            })
+            .inner;
         let domain = self.axes.x.domain(self.domain).unwrap_or(self.domain);
         if reset {
             self.sample(domain);
         }
 
-        if self.curves.len() > 1 {
-            ui.horizontal_wrapped(|ui| {
-                for c in &self.curves {
-                    ui.colored_label(
-                        c.color,
-                        egui::RichText::new(c.expr.source()).monospace().strong(),
-                    );
-                }
-            });
-        }
         let plot = Plot::new(("calculator_plot", id))
-            .height(230.)
+            .height((ui.clip_rect().height() * 0.61).clamp(215., 525.))
             .default_x_bounds(domain[0], domain[1])
             .allow_scroll(false)
             .show_x(false)
@@ -239,8 +242,7 @@ impl Graph {
     }
 }
 fn crosses_pole(f: impl Fn(f64) -> Option<f64>, [px, py]: [f64; 2], x: f64, y: f64) -> bool {
-    py.signum() != y.signum()
-        && f(px.midpoint(x)).is_none_or(|mid| mid.abs() > py.abs().max(y.abs()))
+    py != 0. && y != 0. && py.signum() != y.signum() && snap::bisect(px, x, py, y, &f).is_none()
 }
 
 #[cfg(test)]
@@ -272,6 +274,18 @@ mod tests {
         }
         assert!(calc.overlay("#99 x").is_err());
         assert!(calc.overlay("#0 x").is_err());
+    }
+    #[test]
+    fn offset_poles_break_lines_but_roots_do_not() {
+        let scope = Scope::default();
+        for (text, count) in [
+            ("plot 1/(x-0.001)", 2),
+            ("plot x-0.001", 1),
+            ("plot sin(x)", 1),
+        ] {
+            let g = Graph::new(&scope.compile(text).unwrap().expr).unwrap();
+            assert_eq!(g.curves[0].data.segments.len(), count, "{text}");
+        }
     }
     #[test]
     fn implicit_and_explicit_bounds() {

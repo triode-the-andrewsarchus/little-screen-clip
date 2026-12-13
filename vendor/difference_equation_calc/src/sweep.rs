@@ -40,6 +40,19 @@ pub struct SweepResult {
     pub max_measure: f64,
 }
 
+impl SweepResult {
+    pub fn interpolate(&self, value: f64) -> Option<f64> {
+        let i = self.points.partition_point(|p| p.param_value < value);
+        let b = self.points.get(i)?;
+        if b.param_value == value {
+            return b.measurement_value;
+        }
+        let a = self.points.get(i.checked_sub(1)?)?;
+        let t = (value - a.param_value) / (b.param_value - a.param_value);
+        Some((1. - t) * a.measurement_value? + t * b.measurement_value?)
+    }
+}
+
 pub fn execute_parameter_sweep(
     config: &SweepConfig,
     cancel: &AtomicBool,
@@ -69,7 +82,12 @@ pub fn execute_parameter_sweep(
 
         let measure_val =
             match run_simulation(equations, initial_conditions, &sweep_params, sample_count) {
-                Ok(sim_result) => {
+                Ok(sim_result)
+                    if sim_result
+                        .failure
+                        .as_ref()
+                        .is_none_or(|e| e.step > selection_end) =>
+                {
                     match calculate_measurement(
                         &config.measurement,
                         &sim_result,
@@ -84,7 +102,7 @@ pub fn execute_parameter_sweep(
                         _ => None,
                     }
                 }
-                Err(_) => None,
+                _ => None,
             };
 
         points.push(SweepPoint {
@@ -174,6 +192,9 @@ pub fn execute_parameter_sweep_2d(
             if let Ok(sim_result) =
                 run_simulation(equations, initial_conditions, &sweep_params, sim_steps)
             {
+                if sim_result.failure.is_some() {
+                    continue;
+                }
                 if let Ok(m) = calculate_measurement(
                     &config.measurement,
                     &sim_result,
@@ -263,11 +284,14 @@ pub fn execute_attractor_sweep(
             &sweep_params,
             config.total_steps,
         ) {
+            if sim_res.failure.is_some() {
+                continue;
+            }
             if let Some(series) = sim_res.series.get(&config.variable_name) {
                 let vals = &series.values;
                 let tail = &vals[tail_start.min(vals.len())..vals.len()];
                 for &v in tail {
-                    if v.is_finite() && v.abs() < 1e5 {
+                    if v.is_finite() {
                         state_min = state_min.min(v);
                         state_max = state_max.max(v);
                         points.push(AttractorPoint {
