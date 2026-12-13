@@ -51,9 +51,12 @@ pub(super) fn checks(ui: &mut Ui, w: Word, little: &mut bool) {
     }
 }
 
-fn timestamp(dt: Option<DateTime<Utc>>) -> String {
-    dt.map(|d| d.format("%Y-%m-%d %H:%M:%S%.f").to_string())
-        .unwrap_or_else(|| "Out of range".into())
+fn timestamp(value: i64, convert: fn(i64) -> Option<DateTime<Utc>>) -> String {
+    match convert(value) {
+        Some(dt) => dt.format("%Y-%m-%d %H:%M:%S%.f").to_string(),
+        None if value < 0 => format!("Before {}", DateTime::<Utc>::MIN_UTC.date_naive()),
+        None => format!("After {}", DateTime::<Utc>::MAX_UTC.date_naive()),
+    }
 }
 
 pub(super) fn unix(ui: &mut Ui, w: Word) {
@@ -62,21 +65,21 @@ pub(super) fn unix(ui: &mut Ui, w: Word) {
     readout(
         ui,
         "Seconds",
-        &timestamp(DateTime::from_timestamp(w.signed(), 0)),
+        &timestamp(w.signed(), DateTime::from_timestamp_secs),
         false,
     );
     if w.width == 64 {
         readout(
             ui,
             "Millis",
-            &timestamp(DateTime::from_timestamp_millis(w.signed())),
+            &timestamp(w.signed(), DateTime::from_timestamp_millis),
             false,
         );
     } else if w.signed() < 0 {
         readout(
             ui,
             "Unsigned s",
-            &timestamp(DateTime::from_timestamp(w.raw as i64, 0)),
+            &timestamp(w.raw as i64, DateTime::from_timestamp_secs),
             false,
         );
     }
@@ -104,16 +107,29 @@ mod tests {
     #[test]
     fn unix_time_handles_negative_and_extreme_values() {
         assert_eq!(
-            timestamp(DateTime::from_timestamp(-1, 0)),
+            timestamp(-1, DateTime::from_timestamp_secs),
             "1969-12-31 23:59:59"
         );
         assert_eq!(
-            timestamp(DateTime::from_timestamp_millis(-1)),
+            timestamp(-1, DateTime::from_timestamp_millis),
             "1969-12-31 23:59:59.999"
         );
-        assert_eq!(
-            timestamp(DateTime::from_timestamp(i64::MAX, 0)),
-            "Out of range"
-        );
+        for (convert, first, last) in [
+            (
+                DateTime::from_timestamp_secs as fn(i64) -> Option<DateTime<Utc>>,
+                DateTime::<Utc>::MIN_UTC.timestamp(),
+                DateTime::<Utc>::MAX_UTC.timestamp(),
+            ),
+            (
+                DateTime::from_timestamp_millis,
+                DateTime::<Utc>::MIN_UTC.timestamp_millis(),
+                DateTime::<Utc>::MAX_UTC.timestamp_millis(),
+            ),
+        ] {
+            assert!(timestamp(first, convert).starts_with("-262143-01-01 00:00:00"));
+            assert!(timestamp(last, convert).starts_with("+262142-12-31 23:59:59"));
+            assert_eq!(timestamp(first - 1, convert), "Before -262143-01-01");
+            assert_eq!(timestamp(last + 1, convert), "After +262142-12-31");
+        }
     }
 }
