@@ -492,10 +492,15 @@ fn handle_viewport_input(
     sample_count: usize,
     canvas_rect: Rect,
 ) {
-    // Zoom with scroll wheel
-    let scroll_delta = ui.input(|i| i.smooth_scroll_delta.y);
-    if response.hovered() && scroll_delta.abs() > 0.01 {
-        let zoom_factor = if scroll_delta > 0.0 { 0.85 } else { 1.15 };
+    // egui can spread one notch across many frames. Use half the Standard
+    // calculator's zoom rate, scaling the visible span inversely.
+    let scroll_delta = if response.hovered() {
+        ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y))
+    } else {
+        0.0
+    };
+    if scroll_delta != 0.0 {
+        let zoom_factor = (-f64::from(scroll_delta) * 0.0008).clamp(-1.0, 1.0).exp();
         let pointer_x = response.hover_pos().map_or(canvas_rect.center().x, |p| p.x);
         let norm = (pointer_x - canvas_rect.left()) / canvas_rect.width();
         let current_span = viewport.x_max - viewport.x_min;
@@ -504,6 +509,7 @@ fn handle_viewport_input(
         let center_n = viewport.x_min + (norm as f64) * current_span;
         viewport.x_min = center_n - (norm as f64) * new_span;
         viewport.x_max = viewport.x_min + new_span;
+        ui.ctx().request_repaint();
     }
 
     // Pan with secondary mouse button or middle mouse button
