@@ -22,7 +22,7 @@ For words of two bytes or more, **BE** and **LE** select the byte order used for
 
 ## Unix time
 
-32- and 64-bit words show signed seconds since the Unix epoch in UTC. A 32-bit word with its high bit set also shows unsigned seconds. A 64-bit word also shows milliseconds. Dates outside the supported calendar range display as **Out of range**.
+32- and 64-bit words show signed seconds since the Unix epoch in UTC. A 32-bit word with its high bit set also shows unsigned seconds. A 64-bit word also shows milliseconds. For dates beyond the calendar’s limits, the readout shows **Before** the earliest displayable date or **After** the latest one.
 
 ## Expressions
 
