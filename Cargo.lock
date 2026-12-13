@@ -1773,6 +1773,7 @@ dependencies = [
  "tempfile",
  "tiny-skia 0.12.0",
  "tracing",
+ "unicode-segmentation",
  "ureq",
  "uuid",
  "webpx",

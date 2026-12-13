@@ -17,9 +17,23 @@ pub(super) struct Words {
     pending: Option<Task<Result<Page, String>>>,
     page: Option<Page>,
     error: Option<String>,
+    initialized: bool,
     query: String,
     history: Vec<String>,
     cursor: usize,
+}
+
+const QUERY_LIMIT: usize = 96;
+
+fn first_word(payload: &crate::ClipPayload) -> Option<&str> {
+    use crate::ClipPayload;
+    use unicode_segmentation::UnicodeSegmentation;
+    let (ClipPayload::Text(text) | ClipPayload::Markdown(text)) = payload else {
+        return None;
+    };
+    text.unicode_words()
+        .find(|word| word.chars().any(char::is_alphabetic))
+        .filter(|word| word.chars().nth(QUERY_LIMIT).is_none())
 }
 
 impl Words {
@@ -37,7 +51,10 @@ impl Words {
     }
 
     fn load(&mut self) {
-        self.query = self.history[self.cursor].clone();
+        let Some(current) = self.history.get(self.cursor) else {
+            return;
+        };
+        self.query.clone_from(current);
         let word = self.query.clone();
         let cache = self.cache.clone();
         self.error = None;
@@ -57,11 +74,19 @@ impl Words {
         ));
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
-        let first = self.history.is_empty();
-        if first {
-            self.visit("flash");
-            self.query.clear();
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        palette: &AppPalette,
+        slots: Option<&crate::SlotManager>,
+    ) {
+        // Wait for the first clipboard snapshot, but never replace a user edit.
+        let first = !self.initialized;
+        if first && let Some(slots) = slots {
+            self.initialized = true;
+            if let Some(word) = slots.left_hand().and_then(|item| first_word(&item.payload)) {
+                self.visit(&word.replace('’', "'"));
+            }
         }
         if let Some(result) = self.pending.as_ref().and_then(Task::poll) {
             self.pending = None;
@@ -131,9 +156,12 @@ impl Words {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .hint_text("Word or phrase")
-                    .char_limit(96)
+                    .char_limit(QUERY_LIMIT)
                     .desired_width((ui.available_width() - 250.).clamp(150., 480.)),
             );
+            if field.changed() {
+                self.initialized = true;
+            }
             if first || ui.input(|i| i.modifiers.command && i.key_pressed(Key::F)) {
                 field.request_focus();
             }
@@ -163,7 +191,10 @@ impl Words {
                         ui.small(include_str!("../../assets/words/CMUdict-LICENSE"));
                     });
                 });
-                if ui.button("Reload dictionaries").clicked() {
+                if ui
+                    .add_enabled(!self.history.is_empty(), Button::new("Reload dictionaries"))
+                    .clicked()
+                {
                     self.cache = Default::default();
                     self.load();
                     ui.close();
@@ -331,4 +362,27 @@ fn group(
         });
         ui.add_space(5.);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_word;
+    use crate::ClipPayload;
+
+    #[test]
+    fn clipboard_lookup_uses_the_first_word_of_text_or_markdown() {
+        assert_eq!(
+            first_word(&ClipPayload::Markdown("  # **Hello**, world".into())),
+            Some("Hello")
+        );
+        assert_eq!(
+            first_word(&ClipPayload::Text("1. ‘don't’ stop".into())),
+            Some("don't")
+        );
+        assert_eq!(first_word(&ClipPayload::Text("  … 123 !".into())), None);
+        assert_eq!(
+            first_word(&ClipPayload::FileBatch(vec!["sample.txt".into()])),
+            None
+        );
+    }
 }
