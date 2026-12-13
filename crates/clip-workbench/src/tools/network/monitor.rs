@@ -68,6 +68,34 @@ impl Monitor {
                 .push(Stream::start(Some(target.into()), period, self.payload));
         }
     }
+    fn target_fields(&mut self, ui: &mut Ui, page: Page, links: &Links) -> bool {
+        let hint = if page == Page::Health {
+            "Optional internet target"
+        } else if links.gateway().is_empty() {
+            "Host, IP or URL"
+        } else {
+            links.gateway()
+        };
+        let target = ui.add(
+            TextEdit::singleline(&mut self.targets[0])
+                .desired_width(225.)
+                .char_limit(512)
+                .hint_text(hint),
+        );
+        if page == Page::Blip {
+            ui.add(
+                TextEdit::singleline(&mut self.targets[1])
+                    .desired_width(210.)
+                    .char_limit(512)
+                    .hint_text("Second target (optional)"),
+            );
+        }
+        page == Page::Ping
+            && target.lost_focus()
+            && !self.targets[0].trim().is_empty()
+            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+    }
+
     fn controls(&mut self, ui: &mut Ui, page: Page, links: &mut Links) {
         let running = self.streams.iter().any(Stream::running);
         ui.horizontal_wrapped(|ui| {
@@ -76,29 +104,9 @@ impl Monitor {
                 Page::Blip => "Blip",
                 _ => "Latency checks",
             });
-            ui.add_enabled_ui(!running, |ui| {
-                let hint = if page == Page::Health {
-                    "Optional internet target"
-                } else if links.gateway().is_empty() {
-                    "Host, IP or URL"
-                } else {
-                    links.gateway()
-                };
-                ui.add(
-                    TextEdit::singleline(&mut self.targets[0])
-                        .desired_width(225.)
-                        .char_limit(512)
-                        .hint_text(hint),
-                );
-                if page == Page::Blip {
-                    ui.add(
-                        TextEdit::singleline(&mut self.targets[1])
-                            .desired_width(210.)
-                            .char_limit(512)
-                            .hint_text("Second target (optional)"),
-                    );
-                }
-            });
+            let submitted = ui
+                .add_enabled_ui(!running, |ui| self.target_fields(ui, page, links))
+                .inner;
             if running {
                 if ui.button("Stop").clicked() {
                     self.stop();
@@ -111,6 +119,7 @@ impl Monitor {
                     egui::Button::new("Start"),
                 )
                 .clicked()
+                || submitted
             {
                 self.start(page, links);
             }
