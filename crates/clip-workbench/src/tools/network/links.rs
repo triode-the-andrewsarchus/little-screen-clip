@@ -71,6 +71,8 @@ struct Device {
     ifname: String,
     ifindex: u32,
     operstate: String,
+    #[serde(skip)]
+    speed: LinkSpeed,
     mtu: u32,
     #[serde(default)]
     address: String,
@@ -132,9 +134,78 @@ fn environment(cancel: &AtomicBool) -> Environment {
     Environment { route, dns, wifi }
 }
 
-fn sample(cancel: &AtomicBool) -> Result<Snapshot> {
+#[derive(Default, Debug, PartialEq, Eq)]
+struct LinkSpeed {
+    current: Option<u32>,
+    maximum: Option<u32>,
+}
+
+impl LinkSpeed {
+    fn label(&self) -> String {
+        let rate = |mbps| match mbps {
+            Some(n) if n >= 1000 => format!("{} Gbps", f64::from(n) / 1000.),
+            Some(n) => format!("{n} Mbps"),
+            None => "—".into(),
+        };
+        format!("{} / {} max", rate(self.current), rate(self.maximum))
+    }
+}
+
+// ethtool's wildcard JSON repeats keys inside one object across interfaces.
+// Its C-locale text groups fields by interface, sometimes in several sections.
+fn link_speeds(output: &str) -> HashMap<&str, LinkSpeed> {
+    let mut speeds = HashMap::<&str, LinkSpeed>::new();
+    for section in output.split("Settings for ").skip(1) {
+        let Some((name, fields)) = section.split_once(":\n") else {
+            continue;
+        };
+        let speed = speeds.entry(name).or_default();
+        let mut supported = false;
+        for line in fields.lines() {
+            let line = line.trim();
+            let modes = if let Some((key, value)) = line.split_once(':') {
+                supported = key == "Supported link modes";
+                if key == "Speed" {
+                    speed.current = value
+                        .trim()
+                        .strip_suffix("Mb/s")
+                        .and_then(|v| v.parse().ok())
+                        .filter(|&n| n > 0);
+                }
+                value
+            } else {
+                line
+            };
+            if supported {
+                let fastest = modes
+                    .split_whitespace()
+                    .filter_map(|mode| {
+                        let (rate, _) = mode.split_once("base")?;
+                        rate.parse::<u32>().ok().filter(|&n| n > 0)
+                    })
+                    .max();
+                speed.maximum = speed.maximum.max(fastest);
+            }
+        }
+    }
+    speeds
+}
+
+fn sample(page: Page, cancel: &AtomicBool) -> Result<Snapshot> {
     let json = command("ip", &["-j", "address", "show"], 3, cancel)?;
-    let devices = serde_json::from_str(&json).map_err(|e| format!("Interface data · {e}"))?;
+    let mut devices: Vec<Device> =
+        serde_json::from_str(&json).map_err(|e| format!("Interface data · {e}"))?;
+    if page == Page::Info
+        && let Ok(output) = command("ethtool", &["*"], 2, cancel)
+    {
+        let mut speeds = link_speeds(&output);
+        for d in &mut devices {
+            d.speed = speeds.remove(d.ifname.as_str()).unwrap_or_default();
+            if d.is_down() {
+                d.speed.current = None;
+            }
+        }
+    }
     Ok(Snapshot {
         at: Instant::now(),
         devices,
@@ -227,6 +298,7 @@ impl Links {
         data.devices.sort_by_key(|d| {
             (
                 d.ifname != self.env.route.dev,
+                d.is_down(),
                 d.operstate != "UP",
                 d.ifname == "lo",
             )
@@ -288,7 +360,7 @@ impl Links {
         }
         let now = Instant::now();
         if self.pending.task.is_none() && self.next.is_none_or(|at| now >= at) {
-            self.pending.start(sample);
+            self.pending.start(move |cancel| sample(page, cancel));
             self.next = Some(now + Duration::from_secs(5));
             self.traffic_error = None;
         }
@@ -433,20 +505,22 @@ impl Links {
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
                                 d.details(ui);
-                                let empty = History::default();
-                                let h = self.history.get(&d.ifname).unwrap_or(&empty);
-                                Chart {
-                                    style: Style::Traffic,
-                                    end,
-                                    seconds: 60.,
-                                    height: 90.,
-                                    ceiling: 0.,
+                                if !d.is_down() {
+                                    let empty = History::default();
+                                    let h = self.history.get(&d.ifname).unwrap_or(&empty);
+                                    Chart {
+                                        style: Style::Traffic,
+                                        end,
+                                        seconds: 60.,
+                                        height: 90.,
+                                        ceiling: 0.,
+                                    }
+                                    .draw(
+                                        ui,
+                                        "Mbps",
+                                        &[("Rx", BLUE, &h.rx), ("Tx", GREEN, &h.tx)],
+                                    );
                                 }
-                                .draw(
-                                    ui,
-                                    "Mbps",
-                                    &[("Rx", BLUE, &h.rx), ("Tx", GREEN, &h.tx)],
-                                );
                                 if let Some(c) = self
                                     .previous
                                     .as_ref()
@@ -464,8 +538,11 @@ impl Links {
 }
 
 impl Device {
+    fn is_down(&self) -> bool {
+        matches!(self.operstate.as_str(), "DOWN" | "LOWERLAYERDOWN")
+    }
     fn details(&self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.heading(&self.ifname);
             let color = if self.operstate == "UP" {
                 GREEN
@@ -474,6 +551,11 @@ impl Device {
             };
             ui.colored_label(color, format!("● {}", self.operstate));
             ui.weak(format!("MTU {}", self.mtu));
+            if self.speed != LinkSpeed::default() {
+                ui.strong(self.speed.label()).on_hover_text("Negotiated rate / fastest mode supported by the local adapter. The cable, peer or advertised modes may limit the negotiated rate.");
+            } else {
+                ui.weak("Link speed —").on_hover_text("No link speed reported. Physical adapters require ethtool and driver support.");
+            }
         });
         let width = (ui.available_width() - 100.).max(100.);
         egui::Grid::new(ui.scope_id().with("addresses"))
@@ -581,4 +663,40 @@ fn rates_use_elapsed_time_and_handle_resets() {
     assert_eq!(h.rx[0].1, Some(1.));
     h.push(Instant::now(), 1., &n, &Traffic::default());
     assert_eq!(h.rx[1].1, None);
+}
+
+#[test]
+fn link_modes_keep_local_maximum_separate_from_negotiated_and_advertised() {
+    let speeds = link_speeds(
+        "Settings for eth0:
+    Supported link modes: 10baseT/Half 100baseT/Full
+                           2500baseT/Full 1000baseT/Full
+    Advertised link modes: 100baseT/Full
+    Link partner advertised link modes: 10000baseT/Full
+    Speed: 100Mb/s
+Settings for eth1:
+    Supported link modes: 56000baseSR4/Full 10000baseKX4/Full
+    Speed: Unknown!
+Settings for eth0:
+    Link detected: yes
+Settings for tun0:
+    Supported link modes: Not reported
+    Speed: Unknown!
+",
+    );
+    assert_eq!(speeds["eth0"].label(), "100 Mbps / 2.5 Gbps max");
+    assert_eq!(speeds["eth1"].label(), "— / 56 Gbps max");
+    assert_eq!(speeds["tun0"], LinkSpeed::default());
+}
+
+#[test]
+fn only_down_interfaces_hide_traffic() {
+    let mut d: Device =
+        serde_json::from_str(r#"{"ifname":"test","ifindex":3,"operstate":"DOWN","mtu":1500}"#)
+            .unwrap();
+    assert!(d.is_down());
+    for state in ["LOWERLAYERDOWN", "UNKNOWN", "UP", "DORMANT"] {
+        d.operstate = state.into();
+        assert_eq!(d.is_down(), state == "LOWERLAYERDOWN");
+    }
 }
