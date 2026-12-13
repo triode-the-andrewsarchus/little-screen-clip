@@ -94,7 +94,7 @@ enum Page {
     #[default]
     Info,
     Health,
-    Blip,
+    Latency,
     Ping,
     Connections,
     Dns,
@@ -128,7 +128,7 @@ impl Network {
         let tabs = [
             Tab::new(Info, "Quick info"),
             Tab::new(Health, "Health"),
-            Tab::new(Blip, "Blip"),
+            Tab::new(Latency, "Latency"),
             Tab::new(Ping, "Ping"),
             Tab::new(Connections, "Connections"),
             Tab::new(Dns, "DNS"),
@@ -141,7 +141,7 @@ impl Network {
             self.page = page;
         }
         ui.separator();
-        if matches!(self.page, Info | Health | Blip | Ping | Wake) {
+        if matches!(self.page, Info | Health | Latency | Ping | Wake) {
             self.links.poll(ui, self.page);
         }
         egui::ScrollArea::vertical()
@@ -152,7 +152,7 @@ impl Network {
                 match self.page {
                     Info => self.links.info(ui),
                     Health => self.monitors[0].show(ui, Health, &mut self.links),
-                    Blip => self.monitors[1].show(ui, Blip, &mut self.links),
+                    Latency => self.monitors[1].show(ui, Latency, &mut self.links),
                     Ping => self.monitors[2].show(ui, Ping, &mut self.links),
                     Connections => self.connections.show(ui),
                     Dns => self.dns.show(ui),

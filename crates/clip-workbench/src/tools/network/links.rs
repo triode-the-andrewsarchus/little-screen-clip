@@ -364,7 +364,7 @@ impl Links {
             self.next = Some(now + Duration::from_secs(5));
             self.traffic_error = None;
         }
-        if matches!(page, Page::Info | Page::Health | Page::Blip) {
+        if matches!(page, Page::Info | Page::Health | Page::Latency) {
             self.poll_traffic(ui);
         }
         ui.ctx().request_repaint_after(
