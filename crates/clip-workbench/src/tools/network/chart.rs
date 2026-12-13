@@ -204,11 +204,10 @@ impl Plot<'_> {
         let sigma = (variance / count).sqrt();
         for (v, color) in [(mean, ORANGE), (mean + sigma, BLUE), (mean - sigma, BLUE)] {
             if (0.0..=self.max).contains(&v) {
-                self.p.hline(
-                    self.r.x_range(),
-                    self.r.bottom() - self.r.height() * v / self.max,
-                    (1., color),
-                );
+                let y = self.r.bottom() - self.r.height() * v / self.max;
+                self.p
+                    .hline(self.r.x_range(), y, (3., Color32::from_black_alpha(135)));
+                self.p.hline(self.r.x_range(), y, (1.5, color));
             }
         }
     }

@@ -114,7 +114,7 @@ fn string(value: &[u8], limit: usize) -> io::Result<Vec<u8>> {
     Ok(value[..end].to_vec())
 }
 #[derive(Debug)]
-pub(super) struct Link {
+pub struct Link {
     pub index: u32,
     pub name: Vec<u8>,
     pub kind: Option<String>,
@@ -145,12 +145,18 @@ fn link_fields(attrs: &[(u16, &[u8])]) -> io::Result<LinkFields> {
     })
 }
 impl Link {
-    pub(super) fn local_parent(&self) -> Option<u32> {
+    pub fn local_parent(&self) -> Option<u32> {
         self.parent
             .filter(|index| self.peer_namespace.is_none() && *index > 0 && *index != self.index)
     }
 }
-pub(super) fn link(payload: &[u8]) -> io::Result<Link> {
+struct Header<'a> {
+    index: u32,
+    name: Vec<u8>,
+    attrs: Vec<(u16, &'a [u8])>,
+}
+
+fn header(payload: &[u8]) -> io::Result<Header<'_>> {
     if payload.len() < 16 {
         return Err(malformed());
     }
@@ -163,6 +169,36 @@ pub(super) fn link(payload: &[u8]) -> io::Result<Link> {
     if name.contains(&b'/') || name.iter().any(|byte| byte.is_ascii_whitespace()) {
         return Err(malformed());
     }
+    Ok(Header { index, name, attrs })
+}
+
+pub(super) fn traffic(payload: &[u8]) -> io::Result<Option<super::Traffic>> {
+    let Header { index, name, attrs } = header(payload)?;
+    // IFLA_STATS64 starts with four rx/tx pairs of native-endian u64.
+    let Some(stats) = bytes(&attrs, 23) else {
+        return Ok(None);
+    };
+    let fields = stats
+        .first_chunk::<64>()
+        .ok_or_else(malformed)?
+        .as_chunks::<8>()
+        .0;
+    let counter = |i: usize| super::Counter {
+        packets: u64::from_ne_bytes(fields[i]),
+        bytes: u64::from_ne_bytes(fields[i + 2]),
+        errors: u64::from_ne_bytes(fields[i + 4]),
+        dropped: u64::from_ne_bytes(fields[i + 6]),
+    };
+    Ok(Some(super::Traffic {
+        index,
+        name,
+        rx: counter(0),
+        tx: counter(1),
+    }))
+}
+
+pub(super) fn link(payload: &[u8]) -> io::Result<Link> {
+    let Header { index, name, attrs } = header(payload)?;
     let address = bytes(&attrs, 1).unwrap_or_default().to_vec();
     if address.len() > 32 {
         return Err(malformed());
@@ -211,7 +247,7 @@ fn link_info(payload: Option<&[u8]>) -> io::Result<(Option<String>, Option<u16>)
     Ok((kind, vlan))
 }
 #[derive(Debug)]
-pub(super) struct Address {
+pub struct Address {
     pub index: u32,
     pub local: String,
     pub peer: Option<String>,
@@ -280,6 +316,22 @@ mod tests {
         value.extend(attribute(3, b"vlan42\0"));
         value.extend(attribute(1, &[0, 1, 2, 3, 4, 5]));
         value
+    }
+    #[test]
+    fn traffic_preserves_full_width_pairs_and_rejects_short_attributes() {
+        let mut payload = link_payload();
+        assert!(traffic(&payload).unwrap().is_none());
+        let stats: Vec<_> = (1u64..=8).flat_map(|v| (v << 33).to_ne_bytes()).collect();
+        let mut short = payload.clone();
+        short.extend(attribute(23, &stats[..63]));
+        assert!(traffic(&short).is_err());
+        payload.extend(attribute(23, &stats));
+        let counters = traffic(&payload).unwrap().unwrap();
+        assert_eq!(counters.name, b"vlan42");
+        assert_eq!(counters.rx.bytes, 3 << 33);
+        assert_eq!(counters.tx.packets, 2 << 33);
+        assert_eq!(counters.rx.errors, 5 << 33);
+        assert_eq!(counters.tx.dropped, 8 << 33);
     }
     #[test]
     fn nested_vlan_data_queue_counts_and_relationships_are_checked() {

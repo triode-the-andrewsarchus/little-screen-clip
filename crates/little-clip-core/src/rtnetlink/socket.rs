@@ -1,11 +1,12 @@
 //! Only RTM_GETLINK/RTM_GETADDR requests, without subscriptions or packet traffic.
 use super::codec;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
     io,
     os::fd::OwnedFd,
     time::{Duration, Instant},
 };
-pub(super) struct Query {
+pub struct Query {
     fd: OwnedFd,
     started: Instant,
     sequence: u32,
@@ -29,8 +30,23 @@ impl Query {
             packets: 0,
         })
     }
+    /// One RTM_GETLINK dump for all interfaces, with no subscriptions.
+    pub fn traffic() -> io::Result<Vec<super::Traffic>> {
+        let mut query = Self::new()?;
+        let sequence = query.send(Request::Traffic)?;
+        let mut results = Vec::new();
+        for (kind, payload) in query.receive(sequence, true)? {
+            if kind == 16
+                && let Some(stats) = codec::traffic(&payload)?
+            {
+                results.push(stats);
+            }
+        }
+        Ok(results)
+    }
+
     pub fn link(&mut self, index: u32) -> io::Result<codec::Link> {
-        let sequence = self.send(index, false)?;
+        let sequence = self.send(Request::Link(index))?;
         let packets = self.receive(sequence, false)?;
         let mut links = packets
             .iter()
@@ -43,7 +59,7 @@ impl Query {
         Ok(links.remove(0))
     }
     pub fn addresses(&mut self, index: u32) -> io::Result<Vec<codec::Address>> {
-        let sequence = self.send(index, true)?;
+        let sequence = self.send(Request::Addresses(index))?;
         let packets = self.receive(sequence, true)?;
         let mut addresses = Vec::new();
         for (kind, payload) in packets {
@@ -56,9 +72,9 @@ impl Query {
         }
         Ok(addresses)
     }
-    fn send(&mut self, index: u32, addresses: bool) -> io::Result<u32> {
+    fn send(&mut self, kind: Request) -> io::Result<u32> {
         self.sequence += 1;
-        let request = request(index, addresses, self.sequence)?;
+        let request = request(kind, self.sequence)?;
         let sent = rustix::net::sendto(
             &self.fd,
             &request,
@@ -81,15 +97,9 @@ impl Query {
                     "Netlink response budget exhausted",
                 ));
             }
-            let mut fds = [rustix::event::PollFd::new(
-                &self.fd,
-                rustix::event::PollFlags::IN,
-            )];
-            let timeout = rustix::event::Timespec {
-                tv_sec: 0,
-                tv_nsec: remaining.as_millis().max(1) as i64 * 1_000_000,
-            };
-            let ready = match rustix::event::poll(&mut fds, Some(&timeout)) {
+            let mut fds = [PollFd::new(&self.fd, PollFlags::IN)];
+            let timeout = Timespec::try_from(remaining).map_err(io::Error::other)?;
+            let ready = match poll(&mut fds, Some(&timeout)) {
                 Ok(ready) => ready,
                 Err(rustix::io::Errno::INTR) => continue,
                 Err(error) => return Err(error.into()),
@@ -192,15 +202,26 @@ fn response(message: &codec::Message<'_>, sequence: u32, dump: bool) -> io::Resu
         _ => Ok(Reply::Skip),
     }
 }
-fn request(index: u32, addresses: bool, sequence: u32) -> io::Result<Vec<u8>> {
-    if index == 0 || index > i32::MAX as u32 {
+#[derive(Clone, Copy)]
+enum Request {
+    Link(u32),
+    Addresses(u32),
+    Traffic,
+}
+
+fn request(kind: Request, sequence: u32) -> io::Result<Vec<u8>> {
+    let (index, length, operation, flags) = match kind {
+        Request::Traffic => (0, 32u32, 18u16, 0x301u16),
+        Request::Link(i) => (i, 32, 18, 5),
+        Request::Addresses(i) => (i, 24, 22, 0x301),
+    };
+    if (index == 0 && !matches!(kind, Request::Traffic)) || index > i32::MAX as u32 {
         return Err(codec::malformed());
     }
-    let length = if addresses { 24usize } else { 32usize };
-    let mut request = vec![0; length];
-    request[..4].copy_from_slice(&(length as u32).to_ne_bytes());
-    request[4..6].copy_from_slice(&(if addresses { 22u16 } else { 18u16 }).to_ne_bytes());
-    request[6..8].copy_from_slice(&(if addresses { 0x301u16 } else { 5u16 }).to_ne_bytes());
+    let mut request = vec![0; length as usize];
+    request[..4].copy_from_slice(&length.to_ne_bytes());
+    request[4..6].copy_from_slice(&operation.to_ne_bytes());
+    request[6..8].copy_from_slice(&flags.to_ne_bytes());
     request[8..12].copy_from_slice(&sequence.to_ne_bytes());
     request[20..24].copy_from_slice(&index.to_ne_bytes());
     Ok(request)
@@ -222,8 +243,8 @@ mod tests {
     use super::*;
     #[test]
     fn requests_can_only_query_links_or_dump_addresses_without_subscription_or_mutation() {
-        let link = request(7, false, 11).unwrap();
-        let addresses = request(7, true, 12).unwrap();
+        let link = request(Request::Link(7), 11).unwrap();
+        let addresses = request(Request::Addresses(7), 12).unwrap();
         assert_eq!(u16::from_ne_bytes(link[4..6].try_into().unwrap()), 18);
         assert_eq!(u16::from_ne_bytes(addresses[4..6].try_into().unwrap()), 22);
         assert_eq!(u16::from_ne_bytes(link[6..8].try_into().unwrap()), 5);
@@ -234,8 +255,8 @@ mod tests {
         assert_eq!(codec::integer(&link, 20).unwrap(), 7);
         assert_eq!(codec::integer(&link, 24).unwrap(), 0);
         assert_eq!(codec::integer(&link, 28).unwrap(), 0);
-        assert!(request(0, false, 1).is_err());
-        assert!(request(u32::MAX, false, 1).is_err());
+        assert!(request(Request::Link(0), 1).is_err());
+        assert!(request(Request::Link(u32::MAX), 1).is_err());
     }
     #[test]
     fn interrupted_dumps_and_wrong_sequences_do_not_report_complete_inventory() {

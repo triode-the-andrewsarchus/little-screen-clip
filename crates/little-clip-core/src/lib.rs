@@ -60,6 +60,7 @@ pub mod process;
 pub mod psd_image;
 pub mod raw_image;
 pub mod rolling_audio;
+pub mod rtnetlink;
 pub mod slot;
 pub mod sqlite_snapshot;
 pub mod staging;
