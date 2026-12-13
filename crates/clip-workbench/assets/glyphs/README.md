@@ -7,6 +7,20 @@ strokes and searches on release. Browse shows the full catalog in code point ord
 
 [Related characters](../../../../docs/character-explorer/related.png) · [Sketch search](../../../../docs/character-explorer/sketch.png)
 
+## Exploring the map
+
+The selected character sits in the outlined center cell. The eight closest
+matches surround it. Sketch searches center on the strongest match. Use
+**Zoom in** to see code points, drag the map to pan, and choose **Recenter**
+to return to the anchor. **Overview** restores the full grid. Text searches,
+block browsing and the full catalog stay in code point order.
+
+The 21 × 13 layout starts with the closest matches near the middle. The worker
+compares pairs of glyphs and swaps tiles to improve similarity along rows,
+columns and diagonals while penalizing moves away from the original distance
+ranking. Positions are deterministic for a given query and category. Neither
+axis has a fixed meaning.
+
 ## Data and rebuilding
 
 The bundled atlas contains 74,718 individual characters. It was generated locally
@@ -23,8 +37,8 @@ the resulting coverage. See the adjacent Unicode and Apache licenses and the [No
 Each record is a tab-separated UTF-8 header (character, category, script,
 block, name) terminated by LF, followed by 256 bytes of packed grayscale
 coverage. Each outline is cropped to its ink bounds and fitted to 32 × 32.
-The workbench derives 16 × 16 masks for ranked shape overlap and uses the
-same coordinate system for sketches. The top 256 are shown. Sizes, baseline,
+The workbench compares 16 × 16 masks for both stroke coverage and solid ink.
+Sketch queries use the stroke mask alone. Sizes, baseline,
 color, contextual shaping, emoji sequences and alternative font styles are
 outside this representation. The copied character uses the destination font.
 
