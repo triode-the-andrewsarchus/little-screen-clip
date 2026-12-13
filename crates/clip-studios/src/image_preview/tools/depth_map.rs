@@ -1,5 +1,7 @@
 use super::super::*;
 
+pub(super) const DEPTH_STATUS: &str = "Estimating depth map with Depth Anything V3 Small...";
+
 #[cfg(all(test, unix))]
 mod cancellation_tests {
     use super::*;
@@ -350,7 +352,7 @@ impl ImagePreviewState {
         self.bg_removal_in_progress = true;
         self.bg_removal_started_at = Some(std::time::Instant::now());
         self.bg_removal_progress = Some(0.0);
-        let status = "Estimating depth map with Depth-Anything...".to_string();
+        let status = DEPTH_STATUS.to_string();
         self.bg_removal_status = Some(status.clone());
         self.bg_removal_error = None;
         self.bg_removal_request = Some(BgRemovalRequest {
@@ -394,7 +396,7 @@ impl ImagePreviewState {
                 let st = self
                     .bg_removal_status
                     .as_deref()
-                    .unwrap_or("Estimating depth map with Depth-Anything...");
+                    .unwrap_or(DEPTH_STATUS);
                 ui.label(
                     egui::RichText::new(st)
                         .size(crate::ui_ext::BODY_FONT_SIZE)
@@ -403,13 +405,13 @@ impl ImagePreviewState {
                 );
             } else {
                 let depth_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(Some(crate::icons::Icon::Waves), "Generate Depth Map (Enter)", palette);
-                if ui.add(depth_btn).on_hover_text("Generate AI metric depth map with Depth-Anything V2 neural network (Enter)").clicked() {
+                if ui.add(depth_btn).on_hover_text("Generate relative depth map with Depth Anything V3 Small neural network (Enter)").clicked() {
                     self.run_depth_estimation();
                 }
 
                 ui.add_space(crate::ui_ext::SPACE_SM);
                 ui.label(
-                    egui::RichText::new("Depth-Anything V2 • Metric Monocular Depth Estimation • CUDA")
+                    egui::RichText::new("Depth Anything V3 Small • Relative depth • Near objects appear brighter")
                         .size(crate::ui_ext::BODY_FONT_SIZE)
                         .color(f_low),
                 );

@@ -114,7 +114,7 @@ impl ImagePreviewState {
                 == Some(&self.input_stamp())
     }
 
-    /// Spawn background thread to estimate AI depth map using Depth-Anything V2.
+    /// Spawn background thread to estimate AI depth map using Depth Anything V3 Small.
     pub fn run_depth_estimation_for_fx(&mut self) {
         let (cmd_bin, cmd_args) =
             little_clip_core::process::resolve_python_script_command(None, "depth_estimation.py");
@@ -184,7 +184,7 @@ impl ImagePreviewState {
                     .any(|a| a.contains("depth_estimation.py"));
             if is_default_depth_cmd
                 && let Ok(model_path) = crate::onnx_runtime::ensure_model_cancellable(
-                    crate::onnx_runtime::DEPTH_ANYTHING_V2_MODEL_NAME,
+                    crate::onnx_runtime::DEPTH_ANYTHING_V3_MODEL_NAME,
                     request.model_url.as_deref(),
                     &control.cancel,
                     |_, _| {},
@@ -768,7 +768,7 @@ impl ImagePreviewState {
                 self.creative_fx_state
                     .depth_queue_status
                     .as_deref()
-                    .unwrap_or("Estimating depth map with Depth-Anything..."),
+                    .unwrap_or(super::super::depth_map::DEPTH_STATUS),
                 base_c,
             );
             if let Some(retry_at) = self.creative_fx_state.depth_retry_at {

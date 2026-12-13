@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 AI Depth Estimation Worker for little-screen-clip.
-Extracts high-resolution depth maps from images using Depth-Anything / MiDaS via transformers.
+Extracts high-resolution depth maps from images using Depth Anything V3 Small via ONNX Runtime.
 
 Writes a grayscale PNG. Run python3 depth_estimation.py --help for options.
 """
@@ -9,13 +9,52 @@ Writes a grayscale PNG. Run python3 depth_estimation.py --help for options.
 import argparse
 import io
 import os
+from pathlib import Path
 import sys
 import time
 
 from image_worker_input import load_image, pinned_revision, use_worker_environment
 
-MODEL = "depth-anything/Depth-Anything-V2-Small-hf"
-MODEL_REVISION = "5426e4f0f36572d16453bbda7a8389317b1bef99"
+MODEL = "zerochocobo/DepthAnything3_ONNX"
+MODEL_REVISION = "1b9497b3fe0ef102692dbcaa5e0ce5639c861b41"
+MODEL_FILE = "da3_small.onnx"
+
+
+def predict_v3(image, revision):
+    import numpy as np
+    import onnxruntime as ort
+    from PIL import Image
+
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    model = cache / "little-screen-clip/models" / MODEL_FILE
+    if revision or not model.is_file() or model.stat().st_size != 100_704_575:
+        from huggingface_hub import hf_hub_download
+
+        model = hf_hub_download(MODEL, MODEL_FILE, revision=pinned_revision(MODEL, revision or MODEL_REVISION))
+
+    # Match the native worker: edge-pad RGB bytes and normalize only the unpadded distances.
+    scale = 518 / max(image.size)
+    width, height = (max(1, int(n * scale + 0.5)) for n in image.size)
+    x, y = (518 - width) // 2, (518 - height) // 2
+    rgb = np.asarray(image.resize((width, height), Image.Resampling.BICUBIC))
+    padding = ((y, 518 - height - y), (x, 518 - width - x), (0, 0))
+    batch = np.pad(rgb, padding, mode="edge")[None]
+    session = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
+    result = session.run(["depth"], {"image": batch})[0]
+    if result.shape != (1, 518, 518) or not np.isfinite(result).all():
+        raise ValueError("Invalid depth prediction")
+    field = result[0, y:y + height, x:x + width]
+    near_white = (field.max() - field) / max(float(np.ptp(field)), 1e-6)
+    return Image.fromarray((near_white * 255 + 0.5).astype(np.uint8))
+
+
+def predict_custom(image, model, revision):
+    from transformers import pipeline
+    import torch
+
+    pipe = pipeline("depth-estimation", model=model, revision=pinned_revision(model, revision),
+                    device="cuda" if torch.cuda.is_available() else "cpu")
+    return pipe(image)["depth"]
 
 
 def main():
@@ -27,41 +66,17 @@ def main():
 
     parser.add_argument("--revision", help="Hugging Face revision for the selected model")
     args = parser.parse_args()
-    use_worker_environment("transformers", "torch", "PIL")
+    packages = ("onnxruntime", "numpy") if args.model == MODEL else ("transformers", "torch")
+    use_worker_environment(*packages, "PIL")
+    from PIL import Image, ImageOps
 
     t_start = time.perf_counter()
-
     image = load_image(args.input)
-    import torch
-    from PIL import Image, ImageOps
-    from transformers import pipeline
-
     orig_w, orig_h = image.size
-
-    # 2. Setup model & device
-    use_cuda = torch.cuda.is_available()
-    device = "cuda" if use_cuda else "cpu"
-
-    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-
-    t_load_start = time.perf_counter()
-    revision = pinned_revision(args.model, args.revision or (MODEL_REVISION if args.model == MODEL else None))
-    pipe = pipeline(
-        task="depth-estimation",
-        model=args.model,
-        revision=revision,
-        device=device,
-    )
-    t_load = time.perf_counter() - t_load_start
-
-    # 3. Perform depth inference
-    t_infer_start = time.perf_counter()
-    result = pipe(image)
-    if use_cuda:
-        torch.cuda.synchronize()
-    t_infer = time.perf_counter() - t_infer_start
-
-    depth_img = result["depth"]
+    if args.model == MODEL:
+        depth_img = predict_v3(image, args.revision)
+    else:
+        depth_img = predict_custom(image, args.model, args.revision)
 
     # Invert if requested
     if args.invert:
@@ -84,9 +99,7 @@ def main():
         depth_img.save(args.output, format="PNG")
 
     t_total = time.perf_counter() - t_start
-    sys.stderr.write(
-        f"[depth] Success: {orig_w}x{orig_h} on {device.upper()} (Load: {t_load*1000:.0f}ms, Infer: {t_infer*1000:.0f}ms, Total: {t_total*1000:.0f}ms)\n"
-    )
+    print(f"[depth] {args.model}: {orig_w}x{orig_h} in {t_total:.2f}s", file=sys.stderr)
 
 
 if __name__ == "__main__":

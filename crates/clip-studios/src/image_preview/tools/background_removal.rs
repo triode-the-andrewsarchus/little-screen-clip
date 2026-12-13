@@ -214,26 +214,29 @@ pub fn run_native_depth_map_with_progress(
     }
 
     if let Some(ref cb) = on_progress {
-        cb(0.15, "Resizing and normalizing image (518x518)...");
+        cb(0.15, "Preparing RGB image for Depth Anything V3 Small...");
     }
 
-    let resized = image::imageops::resize(image, 518, 518, image::imageops::FilterType::Triangle);
-    let mut img_arr = ndarray::Array4::<f32>::zeros((1, 3, 518, 518));
-
-    for y in 0..518 {
-        for x in 0..518 {
-            let px = resized.get_pixel(x, y);
-            img_arr[[0, 0, y as usize, x as usize]] = (px[0] as f32 / 255.0 - 0.485) / 0.229;
-            img_arr[[0, 1, y as usize, x as usize]] = (px[1] as f32 / 255.0 - 0.456) / 0.224;
-            img_arr[[0, 2, y as usize, x as usize]] = (px[2] as f32 / 255.0 - 0.406) / 0.225;
-        }
-    }
+    // This export normalizes RGB bytes internally. Extend the edges to keep the aspect ratio.
+    let scale = 518.0 / orig_w.max(orig_h) as f64;
+    let width = ((orig_w as f64 * scale).round() as usize).max(1);
+    let height = ((orig_h as f64 * scale).round() as usize).max(1);
+    let left = (518 - width) / 2;
+    let top = (518 - height) / 2;
+    let resized = image::imageops::resize(
+        image,
+        width as u32,
+        height as u32,
+        image::imageops::FilterType::CatmullRom,
+    );
+    let img_arr = ndarray::Array4::from_shape_fn((1, 518, 518, 3), |(_, y, x, c)| {
+        let x = x.saturating_sub(left).min(width - 1);
+        let y = y.saturating_sub(top).min(height - 1);
+        resized.get_pixel(x as u32, y as u32)[c]
+    });
 
     if let Some(ref cb) = on_progress {
-        cb(
-            0.25,
-            "Loading Depth-Anything V2 weights into ONNX session...",
-        );
+        cb(0.25, "Loading Depth Anything V3 Small...");
     }
 
     let mut session = crate::onnx_runtime::load_session(model_path)
@@ -245,7 +248,7 @@ pub fn run_native_depth_map_with_progress(
     if let Some(ref cb) = on_progress {
         cb(
             0.35,
-            "Running Depth-Anything V2 neural network inference...",
+            "Running Depth Anything V3 Small neural network inference...",
         );
     }
 
@@ -261,67 +264,44 @@ pub fn run_native_depth_map_with_progress(
         .try_extract_array::<f32>()
         .map_err(|e| format!("Failed to extract output tensor: {e}"))?;
 
-    let get_depth = |y: usize, x: usize| -> f32 {
-        if out_tensor.ndim() == 4 {
-            out_tensor[[0, 0, y, x]]
-        } else if out_tensor.ndim() == 3 {
-            out_tensor[[0, y, x]]
-        } else if out_tensor.ndim() == 2 {
-            out_tensor[[y, x]]
-        } else {
-            0.0
-        }
-    };
-
-    let mut min_val = f32::INFINITY;
-    let mut max_val = f32::NEG_INFINITY;
-    for y in 0..518 {
-        for x in 0..518 {
-            let val = get_depth(y, x);
-            if val < min_val {
-                min_val = val;
-            }
-            if val > max_val {
-                max_val = val;
-            }
-        }
+    if out_tensor.shape() != [1, 518, 518] {
+        return Err(format!(
+            "Unexpected depth output shape: {:?}",
+            out_tensor.shape()
+        ));
     }
-
-    let range = if (max_val - min_val) > 1e-6 {
-        max_val - min_val
-    } else {
-        1.0
-    };
-
-    let mut depth_518 = image::GrayImage::new(518, 518);
-    for y in 0..518 {
-        for x in 0..518 {
-            let val = get_depth(y, x);
-            let norm = ((val - min_val) / range).clamp(0.0, 1.0);
-            depth_518.put_pixel(
-                x as u32,
-                y as u32,
-                image::Luma([(norm * 255.0).round() as u8]),
-            );
-        }
-    }
-
+    let field = out_tensor.slice(ndarray::s![0, top..top + height, left..left + width]);
+    let depth = relative_depth_map(field)?;
     let depth_orig = image::imageops::resize(
-        &depth_518,
+        &depth,
         orig_w,
         orig_h,
         image::imageops::FilterType::Triangle,
     );
 
-    let mut result = RgbaImage::new(orig_w, orig_h);
-    for y in 0..orig_h {
-        for x in 0..orig_w {
-            let d = depth_orig.get_pixel(x, y)[0];
-            result.put_pixel(x, y, image::Rgba([d, d, d, 255]));
-        }
-    }
+    Ok(image::DynamicImage::ImageLuma8(depth_orig).into_rgba8())
+}
 
-    Ok(result)
+fn relative_depth_map(field: ndarray::ArrayView2<'_, f32>) -> Result<image::GrayImage, String> {
+    let mut near = f32::INFINITY;
+    let mut far = f32::NEG_INFINITY;
+    for &distance in field {
+        if !distance.is_finite() {
+            return Err("Invalid depth prediction".into());
+        }
+        near = near.min(distance);
+        far = far.max(distance);
+    }
+    // V3 predicts distance. Creative FX uses white for the foreground.
+    let range = (far - near).max(1e-6);
+    Ok(image::GrayImage::from_fn(
+        field.ncols() as u32,
+        field.nrows() as u32,
+        |x, y| {
+            let distance = field[[y as usize, x as usize]];
+            image::Luma([((far - distance) / range * 255.0).round() as u8])
+        },
+    ))
 }
 
 pub fn run_native_depth_map(
@@ -495,7 +475,7 @@ impl ImagePreviewState {
                     });
                 };
                 if let Ok(depth_path) = crate::onnx_runtime::ensure_model_cancellable(
-                    crate::onnx_runtime::DEPTH_ANYTHING_V2_MODEL_NAME,
+                    crate::onnx_runtime::DEPTH_ANYTHING_V3_MODEL_NAME,
                     request.model_url.as_deref(),
                     &cancel,
                     on_dl,
@@ -522,7 +502,7 @@ impl ImagePreviewState {
                         }
                         Err(err) => {
                             let _ = tx.send(BgRemovalMsg::Progress(format!(
-                                "Native Depth-Anything failed ({err}), trying fallback..."
+                                "Native Depth Anything V3 failed ({err}), trying fallback..."
                             )));
                         }
                     }
@@ -1330,10 +1310,17 @@ mod bounded_job_tests {
     }
 
     #[test]
+    fn relative_depth_keeps_near_objects_bright_and_excludes_padding() {
+        let field = ndarray::array![[0., 2., 4., 6., 100.]];
+        let map = relative_depth_map(field.slice(ndarray::s![.., 1..4])).unwrap();
+        assert_eq!(map.as_raw(), &[255, 128, 0]);
+        assert!(relative_depth_map(ndarray::array![[f32::NAN]].view()).is_err());
+    }
+
+    #[test]
     fn native_depth_map_runs_if_model_present() {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-        let model_path = std::path::PathBuf::from(home)
-            .join(".cache/little-screen-clip/models/depth-anything-v2-small.onnx");
+        let model_path = crate::onnx_runtime::models_cache_dir()
+            .join(crate::onnx_runtime::DEPTH_ANYTHING_V3_MODEL_NAME);
         if !model_path.exists() {
             return;
         }
