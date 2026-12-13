@@ -10,7 +10,19 @@ With **32 bit** selected, enter `0x12345678`. The big-endian row shows `12 34 56
 
 Click either byte row to edit it or choose **Bytes BE** or **Bytes LE** beside the input. Paste 1, 2, 4 or 8 hex bytes. The number of bytes determines the word size. For example, `FF 00` in Bytes LE produces the 16-bit word `0x00FF`.
 
+## Parity and checksums
+
+Parity describes the number of set bits. The even and odd bits are the bits to append to achieve each parity.
+
+For words of two bytes or more, **BE** and **LE** select the byte order used for the checksums without changing the word. The calculation uses the actual bytes, including leading zeros. Hover over each result for its constants. The algorithms are CRC-16/IBM-3740 (CCITT-FALSE), CRC-32/ISO-HDLC, CRC-32C (Castagnoli) and 32-bit FNV-1a.
+
+## Unix time
+
+32- and 64-bit words show signed seconds since the Unix epoch in UTC. A 32-bit word with its high bit set also shows unsigned seconds. A 64-bit word also shows milliseconds. Dates outside the supported calendar range display as **Out of range**.
+
 ## Expressions
+
+In the input field, press **Up** and **Down** to browse the last 128 successful submissions and their input modes. Down past the latest submission restores your draft. Press Enter to evaluate the recalled expression against the current word and width.
 
 Integer mode defaults to 32 bits. Changing the width preserves the low bits and fills any new high bits with zeros. Undo and Redo restore the word and its width.
 

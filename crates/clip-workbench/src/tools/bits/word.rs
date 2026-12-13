@@ -39,7 +39,7 @@ impl Word {
     pub fn hex(self) -> String {
         format!("0x{:0width$X}", self.raw, width = self.width as usize / 4)
     }
-    pub fn bytes(self, little: bool) -> String {
+    pub fn active_bytes(self, little: bool) -> Vec<u8> {
         let bytes = if little {
             self.apply(Op::Swap, 0)
         } else {
@@ -47,7 +47,10 @@ impl Word {
         }
         .raw
         .to_be_bytes();
-        bytes[8 - self.width as usize / 8..]
+        bytes[8 - self.width as usize / 8..].to_vec()
+    }
+    pub fn bytes(self, little: bool) -> String {
+        self.active_bytes(little)
             .iter()
             .map(|b| format!("{b:02X}"))
             .collect::<Vec<_>>()
