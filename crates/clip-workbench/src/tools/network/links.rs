@@ -142,11 +142,7 @@ struct LinkSpeed {
 
 impl LinkSpeed {
     fn label(&self) -> String {
-        let rate = |mbps| match mbps {
-            Some(n) if n >= 1000 => format!("{} Gbps", f64::from(n) / 1000.),
-            Some(n) => format!("{n} Mbps"),
-            None => "—".into(),
-        };
+        let rate = |mbps: Option<u32>| mbps.map_or_else(|| "—".into(), super::rate);
         format!("{} / {} max", rate(self.current), rate(self.maximum))
     }
 }
@@ -195,7 +191,7 @@ fn sample(page: Page, cancel: &AtomicBool) -> Result<Snapshot> {
     let json = command("ip", &["-j", "address", "show"], 3, cancel)?;
     let mut devices: Vec<Device> =
         serde_json::from_str(&json).map_err(|e| format!("Interface data · {e}"))?;
-    if page == Page::Info
+    if matches!(page, Page::Info | Page::Calculators)
         && let Ok(output) = command("ethtool", &["*"], 2, cancel)
     {
         let mut speeds = link_speeds(&output);
@@ -251,6 +247,12 @@ pub(super) struct Links {
     total: History,
     wifi: Series,
 }
+#[derive(Clone, Debug)]
+pub(super) struct Lan {
+    pub name: String,
+    pub network: ipnet::Ipv4Net,
+    pub broadcast: Ipv4Addr,
+}
 impl Links {
     pub fn suspend(&mut self) {
         self.pending.task = None;
@@ -263,13 +265,37 @@ impl Links {
     pub fn gateway(&self) -> &str {
         &self.env.route.gateway
     }
-    pub fn broadcast(&self) -> Option<&str> {
+    pub(super) fn addresses(&self) -> impl Iterator<Item = (&str, ipnet::IpNet)> {
+        self.devices.iter().flat_map(|d| {
+            d.addr_info.iter().filter_map(|a| {
+                Some((
+                    d.ifname.as_str(),
+                    ipnet::IpNet::new(a.local.parse().ok()?, a.prefixlen).ok()?,
+                ))
+            })
+        })
+    }
+    pub(super) fn speeds(&self) -> impl Iterator<Item = (&str, u32)> {
         self.devices
             .iter()
-            .find(|d| d.ifname == self.selected)?
-            .addr_info
+            .filter_map(|d| Some((d.ifname.as_str(), d.speed.current?)))
+    }
+    pub(super) fn lans(&self) -> Vec<Lan> {
+        self.devices
             .iter()
-            .find_map(|a| a.broadcast.as_deref())
+            .filter(|d| !d.is_down())
+            .flat_map(|d| {
+                d.addr_info.iter().filter_map(|a| {
+                    let network = ipnet::Ipv4Net::new(a.local.parse().ok()?, a.prefixlen).ok()?;
+                    let broadcast = a.broadcast.as_ref()?.parse().ok()?;
+                    (network.prefix_len() < 31 && !network.addr().is_loopback()).then(|| Lan {
+                        name: d.ifname.clone(),
+                        network,
+                        broadcast,
+                    })
+                })
+            })
+            .collect()
     }
 
     fn accept(&mut self, mut data: Snapshot) {

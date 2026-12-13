@@ -1,91 +1,10 @@
 use super::{
     AtomicBool, CommandRequest, Duration, Instant, Job, Result, Ui, WorkbenchConfig, command,
-    links::Links,
 };
 use std::{
-    net::{Ipv4Addr, SocketAddr, UdpSocket},
+    net::SocketAddr,
     sync::{atomic::Ordering, mpsc},
 };
-
-#[derive(Default)]
-pub(super) struct Wake {
-    mac: String,
-    address: String,
-    job: Job<String>,
-}
-fn magic_packet(input: &str) -> Result<[u8; 102]> {
-    let hex = input.trim().replace([':', '-'], "");
-    if hex.len() != 12 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("Enter a six-byte MAC address".into());
-    }
-    let mut bytes = [0u8; 6];
-    for (i, b) in bytes.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap();
-    }
-    if bytes == [0; 6] || bytes[0] & 1 != 0 {
-        return Err("Use the target device’s unicast MAC".into());
-    }
-    let mut packet = [255; 102];
-    for block in packet[6..].as_chunks_mut::<6>().0 {
-        block.copy_from_slice(&bytes);
-    }
-    Ok(packet)
-}
-fn send_wake(mac: &str, address: &str) -> Result<String> {
-    let packet = magic_packet(mac)?;
-    let destination = address
-        .parse::<Ipv4Addr>()
-        .map_err(|_| "Enter a broadcast IPv4 address")?;
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|e| e.to_string())?;
-    socket
-        .set_broadcast(true)
-        .and_then(|_| socket.send_to(&packet, (destination, 9)))
-        .map_err(|e| e.to_string())?;
-    Ok(format!(
-        "Magic packet sent to {destination} for {mac}. Wake-up is not confirmed."
-    ))
-}
-impl Wake {
-    pub fn show(&mut self, ui: &mut Ui, links: &mut Links) {
-        ui.heading("Wake-on-LAN");
-        self.job.poll(ui);
-        ui.label("Enter the wired MAC of a device configured to wake from the local network.");
-        ui.horizontal(|ui| {
-            ui.label("Broadcast subnet");
-            links.select(ui);
-        });
-        let broadcast = links.broadcast().unwrap_or("255.255.255.255");
-        egui::Grid::new("wake").min_col_width(225.).show(ui, |ui| {
-            ui.label("Destination MAC");
-            ui.add(egui::TextEdit::singleline(&mut self.mac).hint_text("00:11:22:33:44:55"));
-            ui.end_row();
-            ui.label("Broadcast IPv4");
-            ui.add(egui::TextEdit::singleline(&mut self.address).hint_text(broadcast));
-            ui.end_row();
-        });
-        if ui
-            .add_enabled(
-                self.job.task.is_none(),
-                egui::Button::new("Send magic packet"),
-            )
-            .clicked()
-        {
-            let mac = self.mac.trim().to_owned();
-            let ip = if self.address.trim().is_empty() {
-                broadcast
-            } else {
-                self.address.trim()
-            }
-            .to_owned();
-            self.job.result = None;
-            self.job.start(move |_| send_wake(&mac, &ip));
-        }
-        self.job.status(ui);
-        if let Some(Ok(msg)) = &self.job.result {
-            ui.label(msg);
-        }
-    }
-}
 
 #[derive(Default)]
 pub(super) struct Speed {
@@ -370,20 +289,6 @@ fn speed_report(text: &str) -> Result<Report> {
         intervals,
     })
 }
-#[test]
-fn magic_packet_repeats_mac_sixteen_times() {
-    let packet = magic_packet("02:11:22:33:44:55").unwrap();
-    assert_eq!(packet[..6], [255; 6]);
-    assert!(
-        packet[6..]
-            .as_chunks::<6>()
-            .0
-            .iter()
-            .all(|m| *m == [2, 17, 34, 51, 68, 85])
-    );
-    assert!(magic_packet("not-a-mac").is_err());
-}
-
 #[test]
 fn listener_requires_an_alias_and_reports_receiver_throughput() {
     let addr = "192.0.2.1:5201".parse().unwrap();
