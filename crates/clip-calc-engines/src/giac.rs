@@ -70,7 +70,13 @@ fn evaluate(req: Request) -> Result<Value> {
             .ok()
             .filter(|x| x.is_finite())
     };
-    let value = numeric("evalf(calcvalue)");
+    let decimal = ctx
+        .eval("evalf(calcvalue)")
+        .ok()
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let value = decimal.parse::<f64>().ok().filter(|v| v.is_finite());
+    let approximation = clip_calc_engines::decimal_output(&decimal, &req.variable);
     let mut samples = vec![];
     if value.is_none() && variable(&req.variable) {
         for x in req.points.into_iter().take(20) {
@@ -88,7 +94,9 @@ fn evaluate(req: Request) -> Result<Value> {
     } else {
         ""
     };
-    Ok(json!({"plain":plain,"value":value,"samples":samples,"warning":warning}))
+    Ok(
+        json!({"plain":plain,"value":value,"approximation":approximation,"samples":samples,"warning":warning}),
+    )
 }
 fn main() -> std::io::Result<()> {
     clip_calc_engines::start(evaluate)

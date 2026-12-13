@@ -8,15 +8,30 @@ Open **Tools (F7) → Calculator → Standard**. Type in the bottom input and pr
 | `factor x^4 - 1` | Factor a polynomial |
 | `diff sin(x^2) wrt x` | Differentiate |
 | `integral sin(x)/x, x=-1..1` | See a known disagreement with Sage 10.10 |
-| `plot sin(x) x=-pi..pi` | Pan and zoom a real function |
+| `plot sin(x)` | Plot one full period on the default interval −π to π |
+| `plot 10^x x=-2..2` | Set an explicit interval and try a logarithmic Y axis |
 | `det [1 2; 3 4]` | Compute a determinant |
 | `10 km to mi` | Convert units with Sage |
 
 The tape is local to this popup. Use `#1` for the first calculation. Up to 20 recent reusable expressions are available. References replay the math against each engine, with variable bindings expanded when the row is submitted. The calculator withholds flagged results from reuse. Clear tape also stops workers and clears assignments.
 
+The tape shows decimal approximations alongside exact values when available, including lists and solution sets. Use **Copy ≈** to copy a decimal. One-variable real solution sets are compared independently of the order in which the engines return their roots.
+
+![Exact and decimal values for sine and both roots of a quadratic](assets/calculator-decimals.png)
+
+Scroll over a graph to zoom at the pointer, drag to pan, and double-click to restore the bounds. Scroll outside a graph to move through the tape. The gear menu controls X and Y scales independently. Linear is the default. Logarithmic and exponential scales use base 10. Logarithmic axes omit nonpositive values. When a logarithmic X axis would start at or below zero, the initial view shows three decades ending at the upper bound.
+
 Move the pointer within 18 screen points horizontally of a local minimum, maximum or zero crossing to snap the crosshair to it.
 
 ![Snapping to a maximum on a sine plot](assets/calculator-plot.png)
+
+## Combining curves
+
+Start with `plot sin(x)`, then enter `onplot cos(x)` and `onplot 0.5*sin(2*x)`. Each new row keeps every curve from the most recent plot, even if you entered other calculations in between. Colors identify each function in the legend and on the graph.
+
+Use `onplot #1, x/3` to start a different combination from the plot in row 1. Selecting a plot and clicking **Add curve** fills in the row number. The original plot stays available, and the new plot inherits its interval and axis scales.
+
+![Three stacked curves in distinct colors](assets/calculator-curves.png)
 
 ## Engines
 

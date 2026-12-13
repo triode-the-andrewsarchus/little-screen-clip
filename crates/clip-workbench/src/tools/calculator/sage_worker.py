@@ -85,6 +85,74 @@ def number(value, variable=None, point=None):
         return None
 
 
+def decimal_components(item):
+    """Normalize Sage containers without flattening matrices or solution groups."""
+    if isinstance(item, (list, tuple)):
+        return item
+    if hasattr(item, "rows"):
+        return [list(row) for row in item.rows()]
+    if hasattr(item, "is_vector") and item.is_vector():
+        return item.list()
+    return None
+
+
+def decimal_text(value):
+    """Walk nested solution sets in display order with a bounded output size."""
+    pending = [value]
+    chunks = []
+    remaining = 16384
+    while pending:
+        item = pending.pop()
+        parts = decimal_components(item)
+        if parts is None:
+            text = item if isinstance(item, str) else decimal_scalar(item)
+        else:
+            pending.append("]")
+            for index in reversed(range(len(parts))):
+                pending.append(parts[index])
+                if index:
+                    pending.append(", ")
+            text = "["
+        remaining -= len(text)
+        if remaining < 0:
+            raise ValueError("Decimal output is too large")
+        chunks.append(text)
+    return "".join(chunks)
+
+
+def decimal_scalar(value):
+    if hasattr(value, "is_relational") and value.is_relational():
+        if value.operator() != operator.eq:
+            raise ValueError("Not an equality")
+        return f"{value.lhs()} = {decimal_number(value.rhs())}"
+    return decimal_number(value)
+
+
+def decimal_number(value):
+    real = number(value)
+    if real is not None:
+        return f"{real:.13g}"
+    # Evaluate real and imaginary parts separately to preserve exact zero.
+    z = sa.SR(value)
+    re, im = number(z.real_part()), number(z.imag_part())
+    if re is None or im is None:
+        raise ValueError("Not a closed numeric value")
+    if re == 0:
+        return f"{im:.13g}i"
+    return f"{re:.13g} {im:+.13g}i"
+
+
+def approximate(result, expr):
+    try:
+        if expr[0] == "__casette_convert" and len(expr[1]) == 2:
+            unit = evaluate(expr[1][1], True)
+            return f"{decimal_text(result / unit)} {unit}"
+        return decimal_text(result)
+    except Exception:
+        # An unavailable approximation must not discard an exact answer.
+        return None
+
+
 def answer(request):
     result = evaluate(request["expr"])
     plain = str(result)
@@ -98,7 +166,9 @@ def answer(request):
     warning = ""
     if plain in ("ind", "und", "NaN", "Infinity", "unsigned_infinity") or "integrate(" in plain:
         warning = "No conclusive result"
-    return dict(plain=plain, latex=str(sa.latex(result)), value=value, samples=samples, warning=warning)
+    decimal = approximate(result, request["expr"]) if value is None and not warning else None
+    return dict(plain=plain, latex=str(sa.latex(result)), value=value, samples=samples,
+                warning=warning, approximation=decimal)
 
 
 for line in sys.stdin:

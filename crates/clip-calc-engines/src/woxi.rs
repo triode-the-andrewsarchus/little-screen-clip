@@ -142,7 +142,12 @@ fn evaluate(req: Request) -> Result<Value> {
         .expr
         .as_ref()
         .map(woxi::functions::string_ast::expr_to_tex);
-    let number = numeric("calcValue");
+    let decimal = woxi::interpret("N[calcValue]")
+        .ok()
+        .unwrap_or_default()
+        .replace("*^", "e");
+    let number = decimal.parse::<f64>().ok().filter(|v| v.is_finite());
+    let approximation = clip_calc_engines::decimal_output(&decimal, &req.variable);
     let mut samples = vec![];
     if number.is_none()
         && req.variable.len() == 1
@@ -156,6 +161,6 @@ fn evaluate(req: Request) -> Result<Value> {
         }
     }
     Ok(
-        json!({"plain":result.result,"latex":latex,"value":number,"samples":samples,"warning":warnings.join(" ")}),
+        json!({"plain":result.result,"latex":latex,"value":number,"approximation":approximation,"samples":samples,"warning":warnings.join(" ")}),
     )
 }
