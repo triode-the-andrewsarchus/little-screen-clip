@@ -10,6 +10,9 @@ default-run = "clip-workbench"
 ui-inspection = ["eframe/inspection"]
 
 [dependencies]
+ipnet = "2"
+socket2 = "0.6"
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 rustix.workspace = true
 zstd.workspace = true
 tiny-skia.workspace = true

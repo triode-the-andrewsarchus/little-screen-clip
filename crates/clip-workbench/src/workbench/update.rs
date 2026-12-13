@@ -18,6 +18,9 @@ impl eframe::App for WorkbenchApp {
             self.appearance_applied = true;
         }
 
+        if self.view != WorkbenchView::Tools {
+            self.tools.suspend();
+        }
         self.poll_daemon_mutation(ctx);
 
         while let Ok(result) = self.state_rx.try_recv() {
@@ -84,6 +87,7 @@ impl eframe::App for WorkbenchApp {
         self.appearance_sync.render(ctx, &self.ui_palette);
         self.render_rolling_editor_status(ctx);
         if self.render_modal_viewers(root) {
+            self.tools.suspend();
             self.palette_search_needs_focus = true;
             return;
         }
@@ -405,7 +409,7 @@ impl eframe::App for WorkbenchApp {
                         ctx.request_repaint();
                     }
                 }
-                WorkbenchView::Tools => self.tools.show(ui, &self.ui_palette),
+                WorkbenchView::Tools => self.tools.show(ui, &self.ui_palette, &self.config.workbench),
                 WorkbenchView::AutoActions => {
                     let previous_enabled = self.config.auto_actions.trim_link_tracking;
                     let changed = ui.add_enabled_ui(self.daemon_mutation.is_none(), |ui| {

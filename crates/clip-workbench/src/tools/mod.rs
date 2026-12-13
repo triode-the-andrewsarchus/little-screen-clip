@@ -1,6 +1,7 @@
-//! Lazy, offline Unicode explorer for the Tools tab.
+//! Two-level tool navigation and the offline Unicode explorer.
 mod index;
 mod map;
+mod network;
 mod preview;
 mod reflow;
 mod sketch;
@@ -31,7 +32,59 @@ impl Matches {
     }
 }
 
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Category {
+    #[default]
+    Language,
+    Networking,
+}
+
+#[derive(Default)]
 pub(super) struct Tools {
+    category: Category,
+    network: network::Network,
+    characters: Characters,
+}
+
+impl Tools {
+    pub(super) fn suspend(&mut self) {
+        self.network.suspend();
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        palette: &AppPalette,
+        config: &little_clip_core::config::WorkbenchConfig,
+    ) {
+        use crate::ui_tabs::{Tab, TabBar};
+        let categories = [
+            Tab::new(Category::Language, "Language"),
+            Tab::new(Category::Networking, "Networking"),
+        ];
+        if let Some(category) =
+            TabBar::new("tool_category", self.category, &categories, palette).show(ui)
+        {
+            self.suspend();
+            self.category = category;
+        }
+        if self.category == Category::Networking {
+            self.network.show(ui, palette, config);
+        } else {
+            TabBar::new(
+                "language_tool",
+                (),
+                &[Tab::new((), "Character lookup")],
+                palette,
+            )
+            .show(ui);
+            ui.separator();
+            self.characters.show(ui, palette);
+        }
+    }
+}
+
+struct Characters {
     reflow: reflow::Reflow,
     data: Option<Matches>,
     pending: Option<Task<Matches>>,
@@ -52,7 +105,7 @@ pub(super) struct Tools {
     zoom: bool,
 }
 
-impl Default for Tools {
+impl Default for Characters {
     fn default() -> Self {
         Self {
             data: None,
@@ -77,7 +130,7 @@ impl Default for Tools {
     }
 }
 
-impl Tools {
+impl Characters {
     fn request(&mut self, query: Query) {
         self.error = None;
         self.query = query.clone();
@@ -504,6 +557,7 @@ fn glyph_tile(
         .on_hover_ui(|ui| {
             ui.strong(&g.name);
             ui.label(format!("U+{:04X} · {}", g.ch as u32, g.block));
+            ui.weak("Click to explore · right-click to copy");
         });
     if !ui.is_rect_visible(rect) {
         return None;

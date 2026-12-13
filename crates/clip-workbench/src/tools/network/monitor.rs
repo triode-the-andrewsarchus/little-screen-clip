@@ -1,0 +1,346 @@
+use super::{
+    Instant, Page, Ui,
+    chart::{BLUE, Chart, GREEN, ORANGE, Series, Style},
+    links::Links,
+    probe::Stream,
+};
+use egui::{DragValue, TextEdit};
+
+pub(super) struct Monitor {
+    targets: [String; 2],
+    streams: Vec<Stream>,
+    period: u64,
+    payload: usize,
+    ceiling: f32,
+    window: f32,
+    threshold: f32,
+    frozen: Option<Instant>,
+}
+impl Default for Monitor {
+    fn default() -> Self {
+        Self {
+            targets: Default::default(),
+            streams: Vec::new(),
+            period: 50,
+            payload: 32,
+            ceiling: 0.,
+            window: 30.,
+            threshold: 5.,
+            frozen: None,
+        }
+    }
+}
+impl Monitor {
+    pub fn stop(&mut self) {
+        if self.streams.iter().any(Stream::running) {
+            self.frozen = Some(Instant::now());
+        }
+        for s in &mut self.streams {
+            s.stop();
+        }
+    }
+    fn start(&mut self, page: Page, links: &Links) {
+        let mut targets: Vec<_> = self
+            .targets
+            .iter()
+            .take(if page == Page::Blip { 2 } else { 1 })
+            .map(|s| s.trim())
+            .collect();
+        if page != Page::Health && targets[0].is_empty() {
+            targets[0] = links.gateway();
+        }
+        let period = if page == Page::Health {
+            1000
+        } else {
+            self.period
+        };
+        self.streams.clear();
+        self.frozen = None;
+        if page == Page::Health {
+            if !links.gateway().is_empty() {
+                self.streams
+                    .push(Stream::start(Some(links.gateway().into()), period, 32));
+            }
+            self.streams.push(Stream::start(None, period, 0));
+        }
+        for target in targets.into_iter().filter(|s| !s.is_empty()) {
+            self.streams
+                .push(Stream::start(Some(target.into()), period, self.payload));
+        }
+    }
+    fn controls(&mut self, ui: &mut Ui, page: Page, links: &mut Links) {
+        let running = self.streams.iter().any(Stream::running);
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(match page {
+                Page::Ping => "Ping",
+                Page::Blip => "Blip",
+                _ => "Network health",
+            });
+            ui.add_enabled_ui(!running, |ui| {
+                let hint = if page == Page::Health {
+                    "Optional internet target"
+                } else if links.gateway().is_empty() {
+                    "Host, IP or URL"
+                } else {
+                    links.gateway()
+                };
+                ui.add(
+                    TextEdit::singleline(&mut self.targets[0])
+                        .desired_width(225.)
+                        .char_limit(512)
+                        .hint_text(hint),
+                );
+                if page == Page::Blip {
+                    ui.add(
+                        TextEdit::singleline(&mut self.targets[1])
+                            .desired_width(210.)
+                            .char_limit(512)
+                            .hint_text("Second target (optional)"),
+                    );
+                }
+            });
+            if running {
+                if ui.button("Stop").clicked() {
+                    self.stop();
+                }
+            } else if ui
+                .add_enabled(
+                    page == Page::Health
+                        || !links.gateway().is_empty()
+                        || !self.targets[0].trim().is_empty(),
+                    egui::Button::new("Start"),
+                )
+                .clicked()
+            {
+                self.start(page, links);
+            }
+            if !running && !self.streams.is_empty() && ui.button("Clear").clicked() {
+                self.streams.clear();
+                self.frozen = None;
+            }
+        });
+        self.settings(ui, page, links, running);
+    }
+
+    fn settings(&mut self, ui: &mut Ui, page: Page, links: &mut Links, running: bool) {
+        ui.horizontal_wrapped(|ui| {
+            if page != Page::Health {
+                ui.label("Interval");
+                ui.add_enabled(
+                    !running,
+                    DragValue::new(&mut self.period)
+                        .range(10..=2000)
+                        .suffix(" ms"),
+                );
+                if page == Page::Ping {
+                    ui.label("ICMP payload");
+                    ui.add_enabled(
+                        !running,
+                        DragValue::new(&mut self.payload)
+                            .range(0..=1400)
+                            .suffix(" B"),
+                    );
+                }
+                ui.label(if self.ceiling == 0. {
+                    "Y auto"
+                } else {
+                    "Y max"
+                });
+                ui.add(
+                    DragValue::new(&mut self.ceiling)
+                        .range(0.0..=5000.)
+                        .suffix(" ms"),
+                )
+                .on_hover_text("Zero selects auto scale");
+            }
+            ui.label("History");
+            ui.add(
+                DragValue::new(&mut self.window)
+                    .range(5.0..=120.)
+                    .suffix(" s"),
+            );
+            if page != Page::Ping {
+                links.select(ui);
+            }
+        });
+    }
+    pub fn show(&mut self, ui: &mut Ui, page: Page, links: &mut Links) {
+        self.controls(ui, page, links);
+        for stream in &mut self.streams {
+            stream.poll(ui);
+        }
+        if page == Page::Health {
+            ui.weak(format!(
+                "Gateway {} · DNS root NS query via system resolver · optional remote endpoint",
+                links.gateway()
+            ));
+        } else {
+            ui.weak("Host or IP uses ICMP. An http:// or https:// URL uses HEAD. One request at a time per target.");
+        }
+        let end = self.frozen.unwrap_or_else(Instant::now);
+        let lines: Vec<_> = self
+            .streams
+            .iter()
+            .zip([GREEN, BLUE, ORANGE])
+            .map(|(s, c)| (s.name.as_str(), c, &s.samples))
+            .collect();
+        let mut chart = Chart {
+            end,
+            seconds: self.window,
+            height: if page == Page::Ping { 220. } else { 130. },
+            style: match page {
+                Page::Ping => Style::Bars,
+                Page::Blip => Style::Dots,
+                _ => Style::Line,
+            },
+            ceiling: self.ceiling,
+        };
+        chart.draw(ui, "ms", &lines);
+        for (s, ink) in self.streams.iter().zip([GREEN, BLUE, ORANGE]) {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(ink, format!("● {} probes", s.total));
+                ui.label(format!(
+                    "{} missed  ({:.1}%)",
+                    s.missed,
+                    s.missed as f64 * 100. / s.total.max(1) as f64
+                ));
+                ui.monospace(summary(&s.samples, end, self.window));
+            });
+            if let Some(e) = &s.error {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+        }
+        if page == Page::Ping
+            && let Some(stream) = self.streams.first()
+        {
+            ping_detail(ui, stream, end, self.window);
+        }
+        if page != Page::Ping {
+            chart.style = Style::Traffic;
+            chart.height = 105.;
+            chart.ceiling = 0.;
+            links.bandwidth(ui, &chart);
+        }
+        if page == Page::Health {
+            links.signal(ui, &chart);
+        }
+        if page == Page::Blip {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Bufferbloat");
+                ui.label("Loaded above");
+                ui.add(
+                    DragValue::new(&mut self.threshold)
+                        .range(0.1..=100000.)
+                        .suffix(" Mbps"),
+                );
+                ui.weak("Compare idle and busy periods during real transfers.");
+            });
+            for (stream, ink) in self.streams.iter().zip([GREEN, BLUE]) {
+                ui.colored_label(
+                    ink,
+                    loaded_latency(&stream.samples, links, self.threshold, end, self.window),
+                );
+            }
+        }
+    }
+}
+
+fn ping_detail(ui: &mut Ui, stream: &Stream, end: Instant, window: f32) {
+    let recent = stream
+        .samples
+        .iter()
+        .rev()
+        .take_while(|(t, _)| end.saturating_duration_since(*t).as_secs_f32() <= window);
+    let count = recent.clone().count();
+    let replies: Vec<_> = recent.filter_map(|(_, ms)| *ms).collect();
+    let loss = 100. * (count - replies.len()) as f32 / count.max(1) as f32;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!("Window loss {loss:.1}%"));
+        if !replies.is_empty() {
+            let avg = replies.iter().sum::<f32>() / replies.len() as f32;
+            let sigma = (replies.iter().map(|ms| (ms - avg).powi(2)).sum::<f32>()
+                / replies.len() as f32)
+                .sqrt();
+            ui.colored_label(ORANGE, "Mean");
+            ui.colored_label(BLUE, format!("±1 standard deviation  {sigma:.2} ms"));
+        }
+    });
+    ui.weak(format!(
+        "Session peak {:.2} ms   ·   Longest gap between replies {:.2} ms",
+        stream.max_ms,
+        stream.max_gap.as_secs_f32() * 1000.
+    ));
+    if !stream.failures.is_empty() {
+        ui.collapsing("Recent missed probes", |ui| {
+            for entry in &stream.failures {
+                ui.monospace(entry);
+            }
+        });
+    }
+}
+
+fn summary(series: &Series, end: Instant, window: f32) -> String {
+    let mut v: Vec<_> = series
+        .iter()
+        .rev()
+        .take_while(|(at, _)| end.saturating_duration_since(*at).as_secs_f32() <= window)
+        .filter_map(|(_, x)| *x)
+        .collect();
+    if v.is_empty() {
+        return "No replies in window".into();
+    }
+    let jitter =
+        v.windows(2).map(|w| (w[0] - w[1]).abs()).sum::<f32>() / (v.len() - 1).max(1) as f32;
+    let avg = v.iter().sum::<f32>() / v.len() as f32;
+    v.sort_unstable_by(f32::total_cmp);
+    format!(
+        "min {:.2}   avg {avg:.2}   p95 {:.2}   max {:.2}   jitter {jitter:.2} ms",
+        v[0],
+        v[(v.len() * 95).div_ceil(100) - 1],
+        v[v.len() - 1]
+    )
+}
+fn loaded_latency(
+    series: &Series,
+    links: &Links,
+    threshold: f32,
+    end: Instant,
+    window: f32,
+) -> String {
+    let mut groups = [Vec::new(), Vec::new()];
+    for &(at, ms) in series
+        .iter()
+        .rev()
+        .take_while(|(at, _)| end.saturating_duration_since(*at).as_secs_f32() <= window)
+    {
+        if let (Some(ms), Some(load)) = (ms, links.load_at(at)) {
+            groups[usize::from(load >= threshold)].push(ms);
+        }
+    }
+    if groups.iter().any(|v| v.len() < 3) {
+        return "Waiting for idle and loaded samples…".into();
+    }
+    let [idle, busy] = groups.map(|mut v| {
+        let i = v.len() / 2;
+        *v.select_nth_unstable_by(i, f32::total_cmp).1
+    });
+    format!(
+        "Median latency · idle {idle:.2} ms   loaded {busy:.2} ms   change {:+.2} ms",
+        busy - idle
+    )
+}
+
+#[test]
+fn latency_window_excludes_old_and_missing_samples() {
+    let now = Instant::now();
+    let series = Series::from([
+        (now - std::time::Duration::from_secs(6), Some(900.)),
+        (now, Some(2.)),
+        (now, None),
+        (now, Some(4.)),
+    ]);
+    let text = summary(&series, now, 5.);
+    assert!(text.contains("avg 3.00"));
+    assert!(text.contains("p95 4.00"));
+    assert!(text.contains("jitter 2.00"));
+}

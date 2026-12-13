@@ -584,6 +584,10 @@ impl WorkbenchAppearance {
 /// Workbench application editor settings.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WorkbenchConfig {
+    /// Explicit iperf3 destination, including port. Absent disables LAN tests.
+    pub lan_speed_target: Option<String>,
+    /// Optional SSH alias for a short-lived, single-client iperf3 server.
+    pub lan_speed_ssh: Option<String>,
     /// Preferred text editor command (e.g. "code", "subl", "gedit", "kate", "nano", "nvim")
     /// Defaults to None, which falls back to $VISUAL, $EDITOR, or "xdg-open".
     #[serde(default)]
