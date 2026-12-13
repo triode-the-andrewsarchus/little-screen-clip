@@ -62,6 +62,10 @@ fn evaluate(req: Request) -> Result<Value> {
     if plain.len() > 16384 {
         return Err("Result is too large".into());
     }
+    let latex = ctx.eval("latex(calcvalue)").ok().and_then(|v| {
+        let text = v.to_string();
+        Some(text.strip_prefix('"')?.strip_suffix('"')?.to_owned())
+    });
     let numeric = |s: &str| {
         ctx.eval(s)
             .ok()?
@@ -95,7 +99,7 @@ fn evaluate(req: Request) -> Result<Value> {
         ""
     };
     Ok(
-        json!({"plain":plain,"value":value,"approximation":approximation,"samples":samples,"warning":warning}),
+        json!({"plain":plain,"latex":latex,"value":value,"approximation":approximation,"samples":samples,"warning":warning}),
     )
 }
 fn main() -> std::io::Result<()> {

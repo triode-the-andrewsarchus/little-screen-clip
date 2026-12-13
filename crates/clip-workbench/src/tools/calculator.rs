@@ -444,7 +444,12 @@ fn shared_result(states: &[State]) -> Option<&State> {
             return None;
         }
     }
-    Some(first)
+    Some(
+        states
+            .iter()
+            .find(|s| s.answer().is_some_and(|a| a.latex.is_some()))
+            .unwrap_or(first),
+    )
 }
 
 fn engine_details(ui: &mut Ui, name: &str, state: &State) {
@@ -455,6 +460,14 @@ fn engine_details(ui: &mut Ui, name: &str, state: &State) {
             && ui.button("Copy").clicked()
         {
             ui.ctx().copy_text(a.plain.clone());
+        }
+        if let Some(tex) = state
+            .answer()
+            .and_then(|a| a.latex.as_deref())
+            .filter(|t| !t.is_empty())
+            && ui.button("Copy LaTeX").on_hover_text(tex).clicked()
+        {
+            ui.ctx().copy_text(tex.to_owned());
         }
         if let Some(decimal) = state.answer().and_then(|a| a.approximation.as_ref())
             && ui
@@ -535,6 +548,18 @@ mod tests {
         let mut states = [five(), five(), five()];
         assert!(shared_result(&states).is_some());
         assert!(shared_result(&states[..2]).is_none());
+        let mut rendered = number(5.);
+        rendered.latex = Some("5".into());
+        states[2] = State::Done(rendered);
+        assert_eq!(
+            shared_result(&states)
+                .unwrap()
+                .answer()
+                .unwrap()
+                .latex
+                .as_deref(),
+            Some("5")
+        );
         for (plain, decimal, warning) in [
             ("5.0", None, ""),
             ("5", Some("5.000"), ""),
