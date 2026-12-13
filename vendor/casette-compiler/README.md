@@ -1,0 +1,1 @@
+Casette friendly input compiler from casette-rs commit 310387351cd86597e88a92348513a7450a31d924 (feat/sage-interactive-plotting), crates/friendly-compiler. The original manifest declares MIT OR Apache-2.0. Standalone manifest for this workspace using its Logos version. The workbench validates the lowered language separately.

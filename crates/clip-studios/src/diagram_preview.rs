@@ -332,6 +332,29 @@ impl Preview {
         }
     }
 
+    /// Paint one bounded display equation once its current artwork is ready.
+    /// Callers can display plain text while pending or on a typesetting error.
+    pub fn show_equation(&mut self, ui: &mut egui::Ui, source: &str) -> bool {
+        self.prepare_math(ui, source, true, ui.visuals().text_color());
+        self.tick(ui.ctx());
+        let Some(layout) = self
+            .math_layout()
+            .filter(|_| !self.stale && self.error.is_none())
+        else {
+            return false;
+        };
+        let scale = 24.0_f32
+            .min(ui.available_width() / layout.width_em)
+            .min(120.0 / layout.height_em);
+        if scale < 12.0 {
+            return false;
+        }
+        let size = egui::vec2(layout.width_em, layout.height_em) * scale;
+        let (id, rect) = ui.allocate_space(size);
+        self.paint_math(ui, rect, source, id);
+        true
+    }
+
     pub(crate) fn prepare_math(
         &mut self,
         ui: &egui::Ui,

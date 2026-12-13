@@ -1,0 +1,568 @@
+//! Standard calculator. The tape owns immutable input snapshots and worker replies.
+mod check;
+mod expression;
+mod plot;
+mod workers;
+use super::{AppPalette, Ui, hex_to_c32};
+use check::{Check, Vote};
+use clip_studios::diagram_preview::Preview;
+use egui::{Key, RichText, ScrollArea};
+use expression::{Input, Scope};
+use workers::ENGINES;
+use workers::{Answer, State, Worker};
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Default)]
+pub(super) struct Calculator {
+    prompt: String,
+    scope: Scope,
+    tape: Vec<Row>,
+    selected: usize,
+    history: Option<usize>,
+    workers: Option<[Worker; 3]>,
+    error: Option<String>,
+    focus: bool,
+    scroll_to_latest: bool,
+}
+struct Row {
+    text: String,
+    input: Input,
+    graph: Option<plot::Graph>,
+    states: Vec<State>,
+    vote: Vote,
+    preview: Preview,
+}
+impl Row {
+    fn pending(&self) -> bool {
+        self.states.iter().any(|s| matches!(s, State::Pending(_)))
+    }
+    fn answers(&self) -> impl Iterator<Item = &Answer> {
+        self.states.iter().filter_map(State::answer)
+    }
+    fn reference(&self) -> String {
+        // Keep exact input for arithmetic. For plotting computed functions, use
+        // Sage's explicit multiplication syntax when it fits our real subset.
+        let original = &self.input.expr;
+        if matches!(
+            original.0.as_str(),
+            "integrate" | "derivative" | "diff" | "factor" | "expand" | "simplify"
+        ) && let Some(a) = self.states[1].answer()
+            && let Ok(result) = expression::parse(&a.plain)
+            && check::value(&result, original.variable(), 0.71).is_some()
+        {
+            return result.source();
+        }
+        original.source()
+    }
+    fn questionable(&self) -> bool {
+        self.answers()
+            .any(|a| !a.warning.is_empty() || matches!(a.check, Check::Mismatch | Check::Unstable))
+            || matches!(
+                self.vote,
+                Vote::Split(..) | Vote::Different | Vote::Conflict
+            )
+    }
+    fn status(&self) -> String {
+        if self.graph.is_some() {
+            return "Plot".into();
+        }
+        if self.pending() {
+            return "Calculating…".into();
+        }
+        match self.vote {
+            Vote::Different => "All three disagree".into(),
+            Vote::Split(i, j) => format!(
+                "2 of 3 agree · {} + {}",
+                ENGINES[i].name(),
+                ENGINES[j].name()
+            ),
+            Vote::Conflict => "Engines disagree".into(),
+            _ if self.answers().any(|a| a.check == Check::Mismatch) => "Sample mismatch".into(),
+            _ if self.questionable() => "Review result".into(),
+            Vote::Agreed => format!("{} engines agree", self.answers().count()),
+            Vote::Unknown => "Compare results".into(),
+            Vote::Single => "One engine".into(),
+            Vote::Empty => "No result".into(),
+        }
+    }
+    fn poll(&mut self) -> bool {
+        let mut changed = false;
+        for state in &mut self.states {
+            changed |= state.poll();
+        }
+        if changed {
+            self.vote = check::vote(&self.states);
+        }
+        changed && !self.pending()
+    }
+    fn comparison_lines(&self, ui: &mut Ui) {
+        for (idx, state) in self.states.iter().enumerate() {
+            if let Some(answer) = state.answer() {
+                let name = ENGINES[idx].name();
+                let decimal = answer
+                    .value
+                    .filter(|_| answer.plain.parse::<f64>().is_err())
+                    .map(|v| format!("   ≈ {v}"))
+                    .unwrap_or_default();
+                let line = RichText::new(format!("{name}   {}{decimal}", answer.plain)).monospace();
+                let majority = matches!(self.vote, Vote::Split(i, j) if idx == i || idx == j);
+                ui.label(if majority { line.strong() } else { line.weak() });
+            }
+        }
+    }
+    fn card(&mut self, ui: &mut Ui, id: usize, selected: bool) -> bool {
+        let mut clicked = false;
+        ui.horizontal_wrapped(|ui| {
+            clicked = ui
+                .selectable_label(selected, format!("#{id}"))
+                .on_hover_text("Inspect this calculation")
+                .clicked();
+            if self.vote == Vote::Different {
+                ui.colored_label(ui.visuals().error_fg_color, self.status());
+            } else if self.questionable() {
+                ui.colored_label(ui.visuals().warn_fg_color, self.status());
+            } else {
+                ui.weak(self.status());
+            }
+            if self.answers().any(|a| a.check == Check::Passed) && !self.questionable() {
+                ui.weak("·  Samples passed");
+            }
+        });
+        clicked |= ui
+            .add(
+                egui::Label::new(RichText::new(&self.text).monospace()).sense(egui::Sense::click()),
+            )
+            .clicked();
+        let visible = ui
+            .clip_rect()
+            .expand(160.)
+            .y_range()
+            .contains(ui.cursor().top());
+        if !visible {
+            self.preview.suspend();
+        }
+        if let Some(g) = &mut self.graph {
+            g.show(ui, &self.input.expr, id);
+            return clicked;
+        }
+        if self.questionable() || self.vote == Vote::Unknown {
+            self.comparison_lines(ui);
+        } else if let Some(a) = self.states.iter().find_map(State::answer) {
+            if !a.latex.as_deref().is_some_and(|tex| {
+                tex.len() <= 2048 && visible && self.preview.show_equation(ui, tex)
+            }) {
+                ui.label(RichText::new(&a.plain).size(21.));
+            }
+        } else if !self.pending() {
+            ui.weak("Select this row for details.");
+        }
+        clicked
+    }
+}
+
+impl Calculator {
+    fn submit(&mut self) -> Result<()> {
+        let input = self.scope.compile(&self.prompt)?;
+        let mut states = vec![];
+        let graph = if input.expr.0 == "plot" {
+            Some(plot::Graph::new(&input.expr)?)
+        } else {
+            let workers = self
+                .workers
+                .get_or_insert_with(|| ENGINES.map(Worker::start));
+            states.extend(workers.iter().map(|w| w.submit(&input.expr)));
+            None
+        };
+        self.scroll_to_latest = true;
+        self.selected = self.tape.len();
+        self.tape.push(Row {
+            text: std::mem::take(&mut self.prompt),
+            input,
+            graph,
+            states,
+            vote: Vote::Empty,
+            preview: Default::default(),
+        });
+        self.history = None;
+        self.focus = true;
+        Ok(())
+    }
+    fn poll(&mut self, ui: &Ui) {
+        for (idx, row) in self.tape.iter_mut().enumerate() {
+            if row.poll() && !row.questionable() && row.answers().next().is_some() {
+                let source = row.reference();
+                self.scope.refs.insert(idx + 1, source.clone());
+                if let Some(name) = &row.input.binding {
+                    self.scope.vars.insert(name.clone(), source);
+                }
+            }
+            if row.pending() {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(40));
+            }
+        }
+    }
+    fn fill(&mut self, text: String) {
+        self.prompt = text;
+        self.error = None;
+        self.history = None;
+        self.focus = true;
+    }
+    fn toolbar(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        ui.horizontal(|ui| {
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.prompt)
+                    .font(egui::TextStyle::Monospace)
+                    .hint_text("Expression, command or #row")
+                    .desired_width((ui.available_width() - 235.).max(100.)),
+            );
+            if self.focus {
+                edit.request_focus();
+                self.focus = false;
+            }
+            if edit.changed() {
+                self.history = None;
+                self.error = None;
+            }
+            if edit.has_focus() && !self.tape.is_empty() {
+                self.recall(ui)
+            }
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            let calculate = ui
+                .add(clip_ui::buttons::ButtonRole::Primary.button("Calculate", palette))
+                .clicked();
+            if calculate || enter {
+                self.error = self.submit().err();
+                edit.request_focus();
+            }
+            if ui
+                .add_enabled(!self.tape.is_empty(), egui::Button::new("Clear tape"))
+                .clicked()
+            {
+                *self = Self::default();
+                edit.request_focus();
+            }
+        });
+        if let Some(err) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, err);
+        }
+    }
+    fn recall(&mut self, ui: &Ui) {
+        let len = self.tape.len();
+        let i = self.history.unwrap_or(len);
+        let next = if ui.input(|i| i.key_pressed(Key::ArrowUp)) {
+            i.saturating_sub(1)
+        } else if ui.input(|i| i.key_pressed(Key::ArrowDown)) {
+            (i + 1).min(len)
+        } else {
+            return;
+        };
+        self.history = Some(next);
+        self.prompt = self
+            .tape
+            .get(next)
+            .map(|r| r.text.clone())
+            .unwrap_or_default();
+    }
+    pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        self.poll(ui);
+        self.toolbar(ui, palette);
+        ui.separator();
+        egui::Panel::right("calculator_details")
+            .exact_size(ui.available_width() * 0.34)
+            .resizable(false)
+            .show(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("details")
+                    .min_scrolled_height(0.)
+                    .show(ui, |ui| {
+                        if !self.tape.is_empty() {
+                            self.details(ui)
+                        }
+                        self.examples(ui);
+                    });
+            });
+        ScrollArea::vertical()
+            .id_salt("tape")
+            .min_scrolled_height(0.)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if self.tape.is_empty() {
+                    welcome(ui);
+                    return;
+                }
+                if std::mem::take(&mut self.scroll_to_latest) {
+                    ui.scroll_to_cursor(Some(egui::Align::TOP));
+                }
+                for (i, row) in self.tape.iter_mut().enumerate().rev() {
+                    ui.push_id(i, |ui| {
+                        let selected = i == self.selected;
+                        let fill = if selected {
+                            &palette.colors.surface_panel
+                        } else {
+                            &palette.colors.surface_recessed
+                        };
+                        let card = egui::Frame::new()
+                            .inner_margin(10)
+                            .corner_radius(6)
+                            .fill(hex_to_c32(fill))
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                row.card(ui, i + 1, selected)
+                            });
+                        if card.inner || card.response.interact(egui::Sense::click()).clicked() {
+                            self.selected = i;
+                        }
+                    });
+                }
+            });
+    }
+    fn details(&mut self, ui: &mut Ui) {
+        let id = self.selected + 1;
+        let row = &self.tape[self.selected];
+        ui.heading(format!("Calculation #{id}"));
+        if !row.input.lowered.contains("__casette") {
+            ui.monospace(&row.input.lowered);
+        }
+        let mut next = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Edit").clicked() {
+                next = Some(row.text.clone());
+            }
+            if self.scope.refs.entries().contains_key(&id) {
+                for (label, prefix) in [
+                    ("Use result", ""),
+                    ("Factor", "factor "),
+                    ("Plot", "plot "),
+                    ("Differentiate", "diff "),
+                    ("Integrate", "integral "),
+                ] {
+                    if ui.button(label).clicked() {
+                        let variable = row.input.expr.variable();
+                        let suffix = match prefix {
+                            "plot " => format!(", {variable}=-10..10"),
+                            "diff " | "integral " => format!(" wrt {variable}"),
+                            _ => String::new(),
+                        };
+                        next = Some(format!("{prefix}#{id}{suffix}"));
+                    }
+                }
+            }
+        });
+        for (engine, state) in ENGINES.into_iter().zip(&row.states) {
+            engine_details(ui, engine.name(), state);
+        }
+        if let Some(s) = next {
+            self.fill(s)
+        }
+        ui.separator();
+    }
+    fn examples(&mut self, ui: &mut Ui) {
+        ui.heading("Examples");
+        for example in [
+            "(3 + 4)^2 / 7",
+            "factor x^4 - 1",
+            "solve x^2 - 5*x + 6 = 0 for x",
+            "diff sin(x^2) wrt x",
+            "integral sin(x), x=0..pi",
+            "plot sin(x) x=-pi..pi",
+            "det [1 2; 3 4]",
+            "10 km to mi",
+        ] {
+            if ui.button(RichText::new(example).monospace()).clicked() {
+                self.fill(example.into())
+            }
+        }
+    }
+}
+fn engine_details(ui: &mut Ui, name: &str, state: &State) {
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.strong(name);
+        if let Some(a) = state.answer()
+            && ui.button("Copy").clicked()
+        {
+            ui.ctx().copy_text(a.plain.clone());
+        }
+    });
+    match state {
+        State::Error(e) => {
+            ui.weak(e);
+        }
+        State::Pending(_) => {
+            ui.weak("Calculating…");
+        }
+        State::Done(a) => {
+            ui.monospace(&a.plain);
+            if let Some(v) = a.value
+                && a.plain.parse::<f64>().is_err()
+            {
+                ui.label(format!("≈ {v}"));
+            }
+            if !a.warning.is_empty() {
+                ui.colored_label(ui.visuals().warn_fg_color, &a.warning);
+            }
+            let c = a.check;
+            if c == Check::Passed {
+                ui.weak(c.label());
+            } else if c != Check::None {
+                ui.colored_label(ui.visuals().warn_fg_color, c.label());
+            }
+        }
+    }
+}
+
+fn welcome(ui: &mut Ui) {
+    ui.add_space(12.);
+    ui.heading("Calculation tape");
+    ui.label("Enter an expression or choose an example, then press Enter.");
+    ui.add_space(12.);
+    for (title, body) in [
+        (
+            "Reuse a calculation",
+            "Use #1 + 5 to build on the first row, or assign A = 12 and try A^2.",
+        ),
+        (
+            "Explore a function",
+            "Plot one variable, drag to pan and zoom in to inspect the curve.",
+        ),
+        (
+            "Compare results",
+            "Woxi, Sage and Giac run independently. Select a row to see both answers. Sample checks can catch mistakes but cannot prove an answer.",
+        ),
+    ] {
+        ui.group(|ui| {
+            ui.set_min_width(ui.available_width());
+            ui.strong(title);
+            ui.label(body);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn expr(s: &str) -> expression::Expr {
+        Scope::default()
+            .compile(s)
+            .unwrap_or_else(|e| panic!("{s}: {e}"))
+            .expr
+    }
+    fn number(n: f64) -> Answer {
+        serde_json::from_value(serde_json::json!({"value":n,"plain":n.to_string()})).unwrap()
+    }
+    #[test]
+    fn examples_lower_to_structured_math() {
+        for (s, op) in [
+            ("factor x^4 - 1", "factor"),
+            ("solve x^2 - 5*x + 6 = 0 for x", "solve"),
+            ("diff sin(x^2) wrt x", "derivative"),
+            ("integral sin(x), x=0..pi", "integrate"),
+            ("det [1 2; 3 4]", "det"),
+            ("10 km to mi", "__casette_convert"),
+        ] {
+            let e = expr(s);
+            assert_eq!(e.0, op, "{e:?}");
+        }
+        assert!(plot::Graph::new(&expr("plot sin(x) x=-pi..pi")).is_ok());
+    }
+    #[test]
+    fn powers_and_references_preserve_grouping() {
+        let mut scope = Scope::default();
+        let a = scope.compile("A = 12").unwrap();
+        assert_eq!(a.binding.as_deref(), Some("A"));
+        scope.vars.insert("A".into(), a.expr.source());
+        scope.refs.insert(1, "(3+4)".into());
+        for (text, expected) in [
+            ("-2^2", -4.),
+            ("2^-2", 0.25),
+            ("2^3^2", 512.),
+            ("#1 * A", 84.),
+        ] {
+            let e = scope.compile(text).unwrap().expr;
+            assert_eq!(check::value(&e, "", 0.), Some(expected), "{text}");
+        }
+    }
+    #[test]
+    fn followups_can_reference_an_earlier_function() {
+        let mut scope = Scope::default();
+        scope.refs.insert(1, "sin(x)".into());
+        for text in [
+            "diff #1 wrt x",
+            "integral #1 wrt x",
+            "plot #1, x=-10..10",
+            "factor #1",
+        ] {
+            let input = scope
+                .compile(text)
+                .unwrap_or_else(|err| panic!("{text} · {err}"));
+            assert_eq!(input.expr.1[0].source(), "sin(x)");
+        }
+    }
+    #[test]
+    fn rejects_python_and_excessive_input() {
+        for input in [
+            "__import__('os')",
+            "print('bad')",
+            "x; y",
+            "open(1).read('x')",
+            &"(".repeat(256),
+        ] {
+            assert!(Scope::default().compile(input).is_err(), "{input}");
+        }
+    }
+    #[test]
+    fn samples_catch_known_integration_failures() {
+        let sinc = expr("integral sin(x)/x, x=-1..1");
+        assert_eq!(check::test(&sinc, &number(8.1753514479)), Check::Mismatch);
+        assert_eq!(check::test(&sinc, &number(1.89216614073)), Check::Passed);
+        assert_eq!(
+            check::test(&expr("integral 1/x^2, x=-1..1"), &number(23213.9)),
+            Check::Unstable
+        );
+        assert_ne!(
+            check::test(&expr("integral exp(-(x-7)^2), x=0..1000"), &number(0.)),
+            Check::Passed
+        );
+    }
+    #[test]
+    fn slope_checks_catch_wrong_primitive() {
+        let e = expr("integral x^2");
+        let mut a = number(0.);
+        a.value = None;
+        a.samples = check::points(&e)
+            .into_iter()
+            .map(|x| Some(x.powi(3) / 3. + 7.))
+            .collect();
+        assert_eq!(check::test(&e, &a), Check::Passed);
+        a.samples[0] = Some(-9.);
+        assert_eq!(check::test(&e, &a), Check::Mismatch);
+    }
+    #[test]
+    fn vote_counts_only_comparable_results() {
+        let done = |v| State::Done(number(v));
+        assert_eq!(
+            check::vote(&[done(1.), done(2.), done(1.)]),
+            Vote::Split(0, 2)
+        );
+        assert_eq!(
+            check::vote(&[done(1.), done(2.), done(3.)]),
+            Vote::Different
+        );
+        assert_eq!(
+            check::vote(&[done(1.), done(1.), State::Error("timeout".into())]),
+            Vote::Agreed
+        );
+        let mut held = number(7.);
+        held.warning = "No conclusive result".into();
+        assert_eq!(
+            check::vote(&[done(1.), done(2.), State::Done(held)]),
+            Vote::Conflict
+        );
+    }
+    #[test]
+    fn comparison_tolerates_roundoff() {
+        assert_eq!(check::agree(&number(0.3), &number(0.1 + 0.2)), Some(true));
+        assert_eq!(check::agree(&number(1.), &number(1.1)), Some(false));
+    }
+}

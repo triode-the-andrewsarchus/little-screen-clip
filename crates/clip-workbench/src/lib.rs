@@ -1,5 +1,7 @@
 //! Shared desktop UI, studio viewers, and workbench application (`clip-workbench`).
 
+// The no-std pest derive shared with the DBML parser emits absolute alloc paths.
+extern crate alloc;
 use eframe::egui;
 use little_clip_core::config::WorkbenchAppearance;
 use little_clip_core::ipc::{IpcRequest, IpcResponse};
