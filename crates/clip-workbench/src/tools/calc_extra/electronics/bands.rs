@@ -53,7 +53,13 @@ impl Bands {
             })
     }
     fn diagram(&mut self, ui: &mut Ui) {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 76.), egui::Sense::hover());
+        let (r, _) = ui.allocate_exact_size(
+            vec2(
+                ui.available_width(),
+                (super::room(ui) * 0.20).clamp(90., 135.),
+            ),
+            egui::Sense::hover(),
+        );
         let body = r.shrink2(vec2(r.width() * 0.12, 10.));
         ui.painter()
             .hline(r.x_range(), r.center().y, Stroke::new(5., Color32::GRAY));
@@ -95,6 +101,7 @@ impl Bands {
     }
     pub(super) fn show(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
+            ui.strong("Resistor bands");
             ui.selectable_value(&mut self.five, false, "4 bands");
             ui.selectable_value(&mut self.five, true, "5 bands");
         });
@@ -113,24 +120,18 @@ impl Bands {
             }
         });
         let active = self.active;
-        ui.label(format!("Selected band  ·  {}", NAMES[self.values[active]]));
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(NAMES[self.values[active]]);
+            ui.weak("Choose a stripe, then set its color.");
+        });
         ui.horizontal_wrapped(|ui| {
             for (i, name) in NAMES.iter().enumerate() {
                 let label = match active {
                     0 if i == 0 => continue,
                     0..=2 if i >= 10 => continue,
-                    3 => format!(
-                        "×{}",
-                        unit(
-                            10f64.powi(match i {
-                                10 => -1,
-                                11 => -2,
-                                _ => i as i32,
-                            }),
-                            ""
-                        )
-                        .trim()
-                    ),
+                    3 if i == 10 => "×0.1".to_owned(),
+                    3 if i == 11 => "×0.01".to_owned(),
+                    3 => format!("×{}", unit(10f64.powi(i as i32), "").trim()),
                     4 if TOL[i] == 0. => continue,
                     4 => format!("±{}%", TOL[i]),
                     _ => i.to_string(),
@@ -143,7 +144,11 @@ impl Bands {
                 let button = egui::Button::new(egui::RichText::new(label).color(text).strong())
                     .fill(tint(i))
                     .min_size(vec2(34., 32.));
-                if ui.add(button).on_hover_text(*name).clicked() {
+                if ui
+                    .add(button.selected(i == self.values[active]))
+                    .on_hover_text(*name)
+                    .clicked()
+                {
                     self.values[active] = i;
                 }
             }
@@ -156,6 +161,60 @@ impl Bands {
         row(ui, "Maximum", unit(r * (1. + tolerance / 100.), "Ω"));
     }
 }
+/// Only draw bands when the nominal resistance has an exact representation.
+/// A tolerance is not implied by the number of significant digits.
+fn nominal(value: f64) -> Option<Vec<usize>> {
+    if !(0.1..=999e9).contains(&value) {
+        return None;
+    }
+    for digits in [2, 3] {
+        let power = value.log10().floor() as i32 - digits + 1;
+        if !(-2..=9).contains(&power) {
+            continue;
+        }
+        let n = value / 10f64.powi(power);
+        if (n - n.round()).abs() > 1e-7 {
+            continue;
+        }
+        let mut bands = n
+            .round()
+            .to_string()
+            .bytes()
+            .map(|b| (b - b'0') as usize)
+            .collect::<Vec<_>>();
+        bands.push(match power {
+            -2 => 11,
+            -1 => 10,
+            _ => power as usize,
+        });
+        return Some(bands);
+    }
+    None
+}
+pub(super) fn vertical(ui: &Ui, body: Rect, value: Option<f64>) {
+    let p = ui.painter();
+    let fill = Color32::from_rgb(218, 186, 141);
+    p.rect_filled(body, 7., fill);
+    let Some(colors) = value.and_then(nominal) else {
+        return;
+    };
+    for (i, c) in colors.iter().enumerate() {
+        let y = body.top() + body.height() * (0.19 + 0.54 * i as f32 / (colors.len() - 1) as f32);
+        let r = Rect::from_center_size(
+            pos2(body.center().x, y),
+            vec2(body.width(), body.height() * 0.097),
+        );
+        p.rect_filled(r, 0., tint(*c));
+    }
+}
+#[test]
+fn exact_nominal_bands() {
+    assert_eq!(nominal(4.7), Some(vec![4, 7, 10]));
+    assert_eq!(nominal(10_000.), Some(vec![1, 0, 3]));
+    assert_eq!(nominal(2210.), Some(vec![2, 2, 1, 1]));
+    assert_eq!(nominal(2211.), None);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
