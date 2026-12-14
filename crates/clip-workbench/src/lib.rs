@@ -1347,6 +1347,7 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
                 start_node_machine,
                 start_auto_actions,
             );
+            app.tools.art.studio.attach(cc);
             app.vector_runtime = vector_runtime;
             Ok(Box::new(app))
         }),

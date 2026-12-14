@@ -3,6 +3,7 @@ mod editor;
 mod files;
 mod graph;
 mod picker;
+mod wayland_drop;
 use super::{super::cache::Cache, measure::*};
 use artwork::*;
 use egui::{Color32, Context, Pos2, Rect, Sense, TextureHandle, Ui, pos2, vec2};
@@ -20,6 +21,7 @@ enum View {
 pub(crate) struct Studio {
     pub(super) editor: editor::Editor,
     files: files::Files,
+    drops: Option<wayland_drop::Target>,
     art: Option<Artwork>,
     preview: Cache<Preview, TextureHandle>,
     view: View,
@@ -27,10 +29,24 @@ pub(crate) struct Studio {
     method: Option<DitherMethod>,
 }
 impl Studio {
+    pub(crate) fn attach(&mut self, cc: &eframe::CreationContext<'_>) {
+        self.drops = wayland_drop::Target::new(cc);
+    }
     pub(crate) fn saving(&self) -> bool {
         self.files.saving()
     }
-    pub(crate) fn poll(&mut self, ctx: &Context) {
+    pub(crate) fn poll(&mut self, ctx: &Context, active: bool) {
+        if let Some(target) = &mut self.drops
+            && let Some(path) = target.poll(ctx, active && !self.files.saving())
+        {
+            self.files.open_path(ctx, path);
+        }
+        if active
+            && let Some(path) =
+                ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()))
+        {
+            self.files.open_path(ctx, path);
+        }
         match self.files.poll(ctx) {
             Some(files::Loaded::Art(art)) => {
                 self.art = Some(art);
@@ -53,7 +69,7 @@ impl Studio {
                 self.files.initial(ui);
                 return;
             };
-            let method = self.method.get_or_insert(DitherMethod::None);
+            let method = self.method.get_or_insert(DitherMethod::Bayer4x4);
             let mut map = Mapping::default();
             ui.columns(3, |cols| {
                 let [graph, picker, ui] = cols else { return };
@@ -61,6 +77,8 @@ impl Studio {
                 map.colors = self.editor.graph.colors();
 
                 self.files.references(ui, art);
+                let dropping = self.drops.as_ref().is_some_and(|d| d.hovering())
+                    || ui.input(|i| !i.raw.hovered_files.is_empty());
                 map.method = *method;
                 let key = Preview(map.clone(), art.small.clone(), ui.ctx().clone());
                 let texture = self
@@ -69,7 +87,15 @@ impl Studio {
                     .cloned()
                     .or_else(|| self.preview.updating().map(|(_, t)| t.clone()));
                 let split = self.split.get_or_insert(0.42);
-                let point = compare(ui, height, art, texture.as_ref(), &self.view, split);
+                let point = compare(
+                    ui,
+                    height,
+                    art,
+                    texture.as_ref(),
+                    &self.view,
+                    split,
+                    dropping,
+                );
                 if let Some(rgb) = point {
                     self.editor.assign(rgb);
                 }
@@ -114,6 +140,7 @@ fn compare(
     texture: Option<&TextureHandle>,
     view: &View,
     split: &mut f32,
+    dropping: bool,
 ) -> Option<Rgb> {
     let (bounds, r) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
@@ -159,6 +186,17 @@ fn compare(
                 .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         }
     }
+    if dropping {
+        p.rect_filled(bounds, 6., Color32::from_black_alpha(185));
+        p.text(
+            bounds.center(),
+            egui::Align2::CENTER_CENTER,
+            "Drop image or palette here",
+            egui::TextStyle::Button.resolve(ui.style()),
+            Color32::WHITE,
+        );
+        return None;
+    }
     let r = r.on_hover_text(if *view == View::Split {
         "Drag to compare · click to sample the original"
     } else {
@@ -167,12 +205,12 @@ fn compare(
     if !r.clicked() || !rect.contains(r.interact_pointer_pos()?) {
         return None;
     }
-    let pos = pointer? * size;
+    let pos = pointer? * vec2(art.full.width() as f32, art.full.height() as f32);
     let [r, g, b, a] = art
-        .small
+        .full
         .get_pixel(
-            (pos.x as u32).min(art.small.width() - 1),
-            (pos.y as u32).min(art.small.height() - 1),
+            (pos.x as u32).min(art.full.width() - 1),
+            (pos.y as u32).min(art.full.height() - 1),
         )
         .0;
     (a != 0).then_some([r, g, b])

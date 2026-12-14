@@ -54,7 +54,8 @@ image = { workspace = true }
 tempfile = "3.27"
 libc = "0.2"
 x11rb = { workspace = true, features = ["randr"] }
-wayland-client = "0.31"
+raw-window-handle = "0.6"
+wayland-client = { version = "0.31", features = ["system"] }
 url.workspace = true
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 futures-util = "0.3"

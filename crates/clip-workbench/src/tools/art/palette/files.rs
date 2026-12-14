@@ -13,6 +13,7 @@ pub enum Loaded {
     Art(Artwork),
     Graph(Graph),
     Saved,
+    Cancelled,
 }
 fn load(ctx: &Context, path: PathBuf) -> Result<Loaded, String> {
     if path.extension().is_some_and(|s| s == "json") {
@@ -23,6 +24,28 @@ fn load(ctx: &Context, path: PathBuf) -> Result<Loaded, String> {
         decode(&read_file_snapshot(&path, 64 * 1024 * 1024)?, None)?,
     )))
 }
+fn choose_file(ctx: &Context, cancel: &AtomicBool) -> Result<Loaded, String> {
+    use std::os::unix::ffi::OsStringExt;
+    let output = little_clip_core::CommandRequest::new("zenity")
+        .args(["--file-selection", "--title=Open image or palette"])
+        .timeout(Duration::from_secs(600))
+        .max_output_bytes(16 * 1024)
+        .die_with_parent()
+        .run_cancellable(cancel)
+        .map_err(|e| e.to_string())?;
+    if output.status.code() == Some(1) {
+        return Ok(Loaded::Cancelled);
+    }
+    if !output.status.success() || output.stdout_truncated {
+        return Err("File chooser failed. Drop an image or enter its path instead.".into());
+    }
+    let mut bytes = output.stdout;
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+    }
+    load(ctx, std::ffi::OsString::from_vec(bytes).into())
+}
+
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Format {
     #[default]
@@ -77,6 +100,14 @@ impl Files {
         self.notice.clear();
         self.job = Some(Task::start_unbounded(BackgroundJobs::global(), run));
     }
+    pub fn open_path(&mut self, ctx: &Context, path: PathBuf) {
+        if self.saving {
+            self.notice = "Wait for the export to finish before dropping an image".into();
+            return;
+        }
+        let ctx = ctx.clone();
+        self.start(move |_| load(&ctx, path));
+    }
     fn reference(&mut self, ctx: &Context, reference: Reference) {
         let ctx = ctx.clone();
         self.start(move |_| {
@@ -113,6 +144,7 @@ impl Files {
         self.saving = false;
         match result.map_err(|e| e.to_string()).and_then(|v| v) {
             Ok(Loaded::Saved) => self.notice = "Saved".into(),
+            Ok(Loaded::Cancelled) => return None,
             Ok(v) => return Some(v),
             Err(e) => self.notice = e,
         }
@@ -120,8 +152,14 @@ impl Files {
     }
     pub fn references(&mut self, ui: &mut Ui, art: &Artwork) {
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Reference");
-            for (source, name) in [(Reference::Synth, "Synth"), (Reference::Pedals, "Pedals")] {
+            if ui.available_width() >= 350. {
+                ui.strong("Reference");
+            }
+            for (source, name) in [
+                (Reference::Synth, "Synth"),
+                (Reference::Pedals, "Pedals"),
+                (Reference::Cat, "Cat"),
+            ] {
                 let selected = art.reference == Some(source);
                 if ui
                     .add_enabled(self.job.is_none(), egui::Button::selectable(selected, name))
@@ -130,6 +168,18 @@ impl Files {
                 {
                     self.reference(ui.ctx(), source);
                 }
+            }
+            let chooser = self.job.is_none() && clip_studios::ui_ext::is_zenity_available();
+            if ui
+                .add_enabled(chooser, egui::Button::new("Open…"))
+                .on_hover_text("Choose an image or palette JSON, or drop a file here.")
+                .on_disabled_hover_text(
+                    "Drop a file or enter a path below. The chooser requires Zenity.",
+                )
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                self.start(move |cancel| choose_file(&ctx, cancel));
             }
         });
     }
@@ -144,7 +194,7 @@ impl Files {
         let busy = self.job.is_some();
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.export, false, "Open");
+                ui.selectable_value(&mut self.export, false, "Import");
                 ui.selectable_value(&mut self.export, true, "Export");
                 ui.separator();
                 if self.export {
@@ -178,9 +228,8 @@ impl Files {
         if self.job.is_some() {
             return;
         }
-        let drop = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()));
-        if let Some(path) = drop.or_else(|| open.then(|| PathBuf::from(self.path.trim()))) {
-            self.start(move |_| load(&ctx, path));
+        if open {
+            self.open_path(&ctx, PathBuf::from(self.path.trim()));
         } else if left && let Some(item) = item.cloned() {
             self.start(move |_| {
                 let (bytes, mime, _) = item.resolve_image_data().ok_or("Image unavailable")?;

@@ -8,11 +8,13 @@ use std::sync::{Arc, atomic::AtomicBool};
 pub enum Reference {
     Synth,
     Pedals,
+    Cat,
 }
 impl Reference {
     pub fn image(self) -> Result<RgbaImage, String> {
         let bytes: &[u8] = match self {
             Self::Synth => include_bytes!("../../../../assets/palette/synth.jpg"),
+            Self::Cat => include_bytes!("../../../../assets/palette/cat.jpg"),
             Self::Pedals => include_bytes!("../../../../assets/palette/pedals.jpg"),
         };
         decode(bytes, Some("image/jpeg"))
@@ -54,6 +56,26 @@ impl Artwork {
     }
     pub fn prepare(ctx: &Context, img: RgbaImage, reference: Option<Reference>) -> Self {
         let full = Arc::new(img);
+        let scaled;
+        let display = if full.width().max(full.height()) > 2048 {
+            let scale = 2048. / full.width().max(full.height()) as f32;
+            scaled = image::imageops::thumbnail(
+                &*full,
+                (full.width() as f32 * scale).round().max(1.) as u32,
+                (full.height() as f32 * scale).round().max(1.) as u32,
+            );
+            &scaled
+        } else {
+            &*full
+        };
+        let original = ctx.load_texture(
+            "palette original",
+            ColorImage::from_rgba_unmultiplied(
+                [display.width() as usize, display.height() as usize],
+                display,
+            ),
+            TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)),
+        );
         let small = if full.width().max(full.height()) > 512 {
             let factor = 512. / full.width().max(full.height()) as f32;
             Arc::new(image::imageops::resize(
@@ -77,7 +99,7 @@ impl Artwork {
         Self {
             reference,
             full,
-            original: texture(ctx, &small),
+            original,
             small,
             seeds,
         }
@@ -118,7 +140,15 @@ pub fn render(
 
 #[test]
 fn bundled_photos_open_in_display_orientation() {
-    assert_eq!(Reference::Synth.image().unwrap().dimensions(), (1536, 1152));
+    assert_eq!(Reference::Cat.image().unwrap().dimensions(), (1152, 1536));
+    let synth = Artwork::prepare(
+        &Context::default(),
+        Reference::Synth.image().unwrap(),
+        Some(Reference::Synth),
+    );
+    assert_eq!(synth.full.dimensions(), (1536, 1152));
+    assert_eq!(synth.original.size(), [1536, 1152]);
+    assert_eq!(synth.small.dimensions(), (512, 384));
     assert_eq!(
         Reference::Pedals.image().unwrap().dimensions(),
         (1152, 1536)

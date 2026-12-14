@@ -2082,6 +2082,7 @@ dependencies = [
  "palette",
  "pest",
  "pest_derive",
+ "raw-window-handle",
  "rodio",
  "rusqlite",
  "rustfft",
