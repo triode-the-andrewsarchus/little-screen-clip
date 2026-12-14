@@ -13,6 +13,39 @@ use std::{
 };
 
 pub const MAX_BYTES: usize = 4096;
+
+/// ALSA names from midir include the address at the end and often repeat the
+/// device name. Keep the address visible even when two long names truncate
+/// identically. Only shorten for display, never for identity or log export.
+pub(super) fn caption<'a>(id: &str, name: &'a str) -> std::borrow::Cow<'a, str> {
+    let Some((label, suffix)) = name.rsplit_once(' ') else {
+        return name.into();
+    };
+    if suffix != id || !id.contains(':') {
+        return name.into();
+    }
+    let label = match label.split_once(':') {
+        Some((client, port)) if port.starts_with(client) => port,
+        _ => label,
+    };
+    format!("{id}   {label}").into()
+}
+
+#[test]
+fn port_addresses_distinguish_identical_prefixes_in_narrow_columns() {
+    assert_eq!(
+        caption("21:0", "Keys:Keys MIDI 1 21:0"),
+        "21:0   Keys MIDI 1"
+    );
+    assert_eq!(
+        caption("21:1", "Keys:Keys MIDI 2 21:1"),
+        "21:1   Keys MIDI 2"
+    );
+    assert_eq!(caption("7:4", "Pad:Knobs 7:4"), "7:4   Pad:Knobs");
+    assert_eq!(caption("7:4", "Keys:Keys 7:5"), "Keys:Keys 7:5");
+    assert_eq!(caption("example 0", "Expressive keys"), "Expressive keys");
+}
+
 pub struct Packet {
     pub device: Arc<str>,
     pub timestamp: u64,
