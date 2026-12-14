@@ -142,8 +142,9 @@ impl FileManager {
         ui: &mut Ui,
         colors: WorkbenchColors,
         palette: &AppPalette,
+        show_busy: bool,
     ) {
-        if self.edit_busy() {
+        if show_busy {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label("Applying file operation…");

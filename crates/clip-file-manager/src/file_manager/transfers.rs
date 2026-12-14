@@ -178,9 +178,6 @@ impl Transfers {
     pub(super) fn mutation_running(&self) -> bool {
         self.running.is_some()
     }
-    pub(super) fn has_status(&self) -> bool {
-        self.busy() || self.clipboard.is_some() || !self.reports.is_empty() || self.notice.is_some()
-    }
     pub(super) fn needs_repaint(&self) -> bool {
         self.busy() || self.trash.pending.is_some() || self.import.is_some()
     }

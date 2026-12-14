@@ -44,30 +44,23 @@ impl FileManager {
         }
     }
 
-    pub(crate) fn transfer_status(
-        &mut self,
-        ui: &mut Ui,
-        colors: WorkbenchColors,
-        palette: &AppPalette,
-    ) {
-        if !self.filesystem_busy()
-            && let Some(directory) = &self.directory
-        {
-            let artifacts = directory
-                .entries
-                .iter()
-                .filter(|entry| {
-                    let name = &entry.name;
-                    name.starts_with(".little-clip-copy-")
-                        || name.starts_with(".little-clip-replaced-")
-                        || name.starts_with(".little-clip-moving-")
-                })
-                .count();
-            if artifacts > 0 {
-                ui.colored_label(colors.warning, format!("{artifacts} transfer artifacts remain. Enable hidden files to inspect staged copies or preserved originals."));
-            }
+    pub(crate) fn transfer_artifact_count(&self) -> usize {
+        if self.filesystem_busy() {
+            return 0;
         }
-        self.transfers.status(ui, colors, !self.shelf.open, palette);
+        let Some(directory) = &self.directory else {
+            return 0;
+        };
+        directory
+            .entries
+            .iter()
+            .filter(|entry| {
+                let name = &entry.name;
+                name.starts_with(".little-clip-copy-")
+                    || name.starts_with(".little-clip-replaced-")
+                    || name.starts_with(".little-clip-moving-")
+            })
+            .count()
     }
 
     pub(crate) fn transfer_windows(&mut self, ctx: &egui::Context, palette: &AppPalette) {
@@ -90,14 +83,27 @@ impl Transfers {
         })
     }
 
-    fn status(
-        &mut self,
-        ui: &mut Ui,
-        colors: WorkbenchColors,
-        show_held: bool,
-        palette: &AppPalette,
-    ) {
-        if let Some(running) = &self.running {
+    pub(crate) fn overlay_visible(&self, ctx: &egui::Context) -> bool {
+        let running_visible = clip_ui::ui_ext::debounced_busy(
+            ctx,
+            egui::Id::unique("fm_transfer_running_overlay"),
+            self.running.is_some(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        running_visible
+            || !self.queue.is_empty()
+            || self.notice.is_some()
+            || !self.reports.is_empty()
+    }
+
+    pub(crate) fn status(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
+        let running_visible = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            egui::Id::unique("fm_transfer_running_overlay"),
+            self.running.is_some(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        if running_visible && let Some(running) = &self.running {
             let progress = running
                 .control
                 .progress
@@ -136,46 +142,69 @@ impl Transfers {
                 }
             });
         }
-        if self.import.is_some() {
-            ui.label("Reading desktop clipboard…");
+        if self.notice.is_some() {
+            let dismiss_notice = ui
+                .horizontal_wrapped(|ui| {
+                    if let Some(notice) = &self.notice {
+                        ui.colored_label(colors.warning, notice);
+                    }
+                    ui.add(ButtonRole::Secondary.button("Dismiss", palette).small())
+                        .clicked()
+                })
+                .inner;
+            if dismiss_notice {
+                self.notice = None;
+            }
         }
-        if let Some(clipboard) = &self.clipboard
-            && show_held
-        {
-            ui.label(format!(
-                "{} files held for {}",
-                clipboard.paths.len(),
-                if clipboard.cut { "moving" } else { "copying" }
-            ));
-        }
-        if let Some(notice) = &self.notice {
-            ui.colored_label(colors.warning, notice);
-        }
+        let mut dismiss_report = None;
         for (index, report) in self.reports.iter().enumerate() {
-            egui::CollapsingHeader::new(format!(
-                "{}: {} completed, {} skipped, {} failed{}",
-                report.title,
-                report.completed.len(),
-                report.skipped.len(),
-                report.failed.len(),
-                if report.cancelled { " (cancelled)" } else { "" }
-            ))
-            .id_salt(("file_operation_report", index))
-            .default_open(!report.failed.is_empty())
-            .show(ui, |ui| {
-                ui.label(format!("{} items unprocessed", report.unprocessed));
-                for (path, error) in report.failed.iter().take(50) {
-                    ui.add(
-                        Icon::Alert.label(
-                            egui::RichText::new(format!("{}: {error}", display_path(path)))
-                                .color(colors.danger),
-                        ),
-                    );
-                }
-                for path in report.skipped.iter().take(50) {
-                    ui.label(format!("Skipped {}", display_path(path)));
-                }
+            ui.horizontal(|ui| {
+                egui::CollapsingHeader::new(format!(
+                    "{}: {} completed, {} skipped, {} failed{}",
+                    report.title,
+                    report.completed.len(),
+                    report.skipped.len(),
+                    report.failed.len(),
+                    if report.cancelled { " (cancelled)" } else { "" }
+                ))
+                .id_salt(("file_operation_report", index))
+                .default_open(!report.failed.is_empty())
+                .show(ui, |ui| {
+                    ui.label(format!("{} items unprocessed", report.unprocessed));
+                    for (path, error) in report.failed.iter().take(50) {
+                        ui.add(
+                            Icon::Alert.label(
+                                egui::RichText::new(format!("{}: {error}", display_path(path)))
+                                    .color(colors.danger),
+                            ),
+                        );
+                    }
+                    for path in report.skipped.iter().take(50) {
+                        ui.label(format!("Skipped {}", display_path(path)));
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    if ui
+                        .add(
+                            clip_ui::ui_ext::icon_button(
+                                Icon::Close,
+                                clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                                colors.raised,
+                                Some(colors.text_secondary),
+                                palette,
+                            )
+                            .compact(),
+                        )
+                        .on_hover_text("Dismiss report")
+                        .clicked()
+                    {
+                        dismiss_report = Some(index);
+                    }
+                });
             });
+        }
+        if let Some(index) = dismiss_report {
+            self.reports.remove(index);
         }
     }
 

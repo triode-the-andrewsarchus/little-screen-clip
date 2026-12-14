@@ -238,40 +238,7 @@ impl FileManager {
                 egui::Stroke::new(1.0_f32, colors.border_subtle),
             );
         }
-        let last_active = self
-            .last_status
-            .as_ref()
-            .is_some_and(|status| status.is_active(super::STATUS_MIN_DURATION));
-        if self.filesystem_busy()
-            || self.fuse_mounts.busy()
-            || self.mounts.busy()
-            || self.error.is_some()
-            || self.transfers.has_status()
-            || self.edits.report.is_some()
-            || last_active
-            || self
-                .directory
-                .as_ref()
-                .is_some_and(|directory| directory.skipped > 0)
-        {
-            let status_panel = egui::Panel::bottom("file_manager_status")
-                .default_size(80.0)
-                .min_size(if self.error.is_some() { 80.0 } else { 56.0 })
-                .max_size(150.0)
-                .frame(egui::Frame::NONE.fill(colors.panel).inner_margin(6.0))
-                .show(ui, |ui| {
-                    ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                    egui::ScrollArea::vertical()
-                        .min_scrolled_height(0.0)
-                        .max_height(ui.available_height())
-                        .show(ui, |ui| self.status(ui, colors, palette));
-                });
-            let st_r = status_panel.response.rect;
-            ui.painter().line_segment(
-                [st_r.left_top(), st_r.right_top()],
-                egui::Stroke::new(1.0_f32, colors.border_subtle),
-            );
-        }
+        self.status_overlay(ui, colors, palette);
         if !self.is_photo_globe() {
             let sidebar_panel = egui::Panel::left("file_manager_folders")
                 .default_size(240.0)
@@ -726,19 +693,95 @@ impl FileManager {
         )
     }
 
-    fn has_active_status(&self) -> bool {
-        self.error.is_some()
-            || self.edits.report.is_some()
-            || self.pending.is_some()
-            || self.fuse_mounts.status_text().is_some()
-            || self.mounts.status_text().is_some()
-            || self.edit_busy()
-            || self.transfers.has_status()
+    pub(crate) fn summary_busy_tooltip(&self) -> Option<&'static str> {
+        if self.pending.is_some() {
+            Some("Opening folder…")
+        } else if self.fuse_mounts.busy() || self.mounts.busy() {
+            Some("Updating mount…")
+        } else if self.edit_busy() || self.transfers.busy() {
+            Some("Applying file operation…")
+        } else if self.shelf.busy() {
+            Some("Updating shelf…")
+        } else if self.music.busy() || self.music.copying() || self.preview_copies.busy() {
+            Some("Preparing media preview or copy…")
+        } else {
+            None
+        }
     }
 
-    fn pending_status_ui(&mut self, ui: &mut Ui, palette: &AppPalette) {
+    pub(crate) fn summary_status_text(
+        &self,
+        colors: WorkbenchColors,
+    ) -> Option<(String, Color32, Option<String>)> {
+        if let Some(error) = &self.music.error {
+            return Some((error.clone(), colors.warning, Some(error.clone())));
+        }
+        if let Some(status) = self.archives.status(self.path()) {
+            return Some((
+                status.to_string(),
+                colors.warning,
+                Some("Temporary decompressed snapshot. Changes do not update the archive; save or copy files to an ordinary folder to keep them.".into()),
+            ));
+        }
+        if let Some(clipboard) = &self.transfers.clipboard
+            && !self.shelf.open
+        {
+            let text = format!(
+                "{} {} held for {}",
+                clipboard.paths.len(),
+                if clipboard.paths.len() == 1 {
+                    "file"
+                } else {
+                    "files"
+                },
+                if clipboard.cut { "moving" } else { "copying" }
+            );
+            return Some((text.clone(), colors.text_secondary, Some(text)));
+        }
+        if let Some(directory) = &self.directory
+            && directory.skipped > 0
+        {
+            let text = format!(
+                "{} unreadable entries · refresh to retry",
+                directory.skipped
+            );
+            return Some((text.clone(), colors.warning, Some(text)));
+        }
+        let artifacts = self.transfer_artifact_count();
+        if artifacts > 0 {
+            let text = format!("{artifacts} staged transfer artifacts");
+            return Some((
+                text,
+                colors.warning,
+                Some("Enable hidden files to inspect staged copies or preserved originals.".into()),
+            ));
+        }
+        if let Some(last) = &self.last_status
+            && !last.is_error
+            && last.is_active(super::STATUS_MIN_DURATION)
+        {
+            return Some((
+                last.text.clone(),
+                colors.text_secondary,
+                Some(last.text.clone()),
+            ));
+        }
+        None
+    }
+
+    fn pending_status_ui(
+        &mut self,
+        ui: &mut Ui,
+        palette: &AppPalette,
+        show_pending: bool,
+        mount_status: Option<&str>,
+        show_mount: bool,
+    ) {
+        if !show_pending && !show_mount {
+            return;
+        }
         ui.horizontal(|ui| {
-            if let Some(request) = &self.pending {
+            if show_pending && let Some(request) = &self.pending {
                 ui.spinner();
                 ui.add(
                     egui::Label::new(format!("Opening {}…", display_path(&request.path)))
@@ -759,11 +802,7 @@ impl FileManager {
                     }
                 }
             }
-            let status = self
-                .fuse_mounts
-                .status_text()
-                .or_else(|| self.mounts.status_text().map(str::to_owned));
-            if let Some(mount_status) = status {
+            if show_mount && let Some(mount_status) = mount_status {
                 ui.spinner();
                 ui.add(egui::Label::new(mount_status).truncate());
             }
@@ -805,57 +844,83 @@ impl FileManager {
         }
     }
 
-    fn last_status_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
-        if self.has_active_status() {
-            return;
-        }
-        let Some(last) = &self.last_status else {
-            return;
-        };
-        if !last.is_active(super::STATUS_MIN_DURATION) {
-            return;
-        }
-        let color = if last.is_error {
-            colors.danger
-        } else {
-            colors.text_secondary
-        };
-        let dismiss = ui
-            .horizontal_wrapped(|ui| {
-                ui.add(
-                    last.icon
-                        .label(egui::RichText::new(&last.text).color(color)),
-                );
-                ui.add(
-                    clip_ui::buttons::ButtonRole::Secondary
-                        .button("Dismiss", palette)
-                        .small(),
-                )
-                .clicked()
-            })
-            .inner;
-        if dismiss {
-            self.clear_status();
-        }
-    }
+    fn status_overlay(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
+        let ctx = ui.ctx().clone();
+        let pending_visible = clip_ui::ui_ext::debounced_busy(
+            &ctx,
+            Id::unique("fm_pending_overlay"),
+            self.pending.is_some(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        let mount_status = self
+            .fuse_mounts
+            .status_text()
+            .or_else(|| self.mounts.status_text().map(str::to_owned));
+        let mount_visible = clip_ui::ui_ext::debounced_busy(
+            &ctx,
+            Id::unique("fm_mount_overlay"),
+            mount_status.is_some(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        let edit_visible = clip_ui::ui_ext::debounced_busy(
+            &ctx,
+            Id::unique("fm_edit_overlay"),
+            self.edit_busy(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        let transfer_visible = self.transfers.overlay_visible(&ctx);
 
-    fn status(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
-        self.pending_status_ui(ui, palette);
-        self.error_status_ui(ui, colors, palette);
-        self.edit_status(ui, colors, palette);
-        self.transfer_status(ui, colors, palette);
-        self.last_status_ui(ui, colors, palette);
-        if let Some(directory) = &self.directory
-            && directory.skipped > 0
+        if !(pending_visible
+            || mount_visible
+            || edit_visible
+            || self.error.is_some()
+            || self.edits.report.is_some()
+            || transfer_visible)
         {
-            ui.colored_label(
-                colors.warning,
-                format!(
-                    "{} entries could not be read; refresh to retry",
-                    directory.skipped
-                ),
-            );
+            return;
         }
+
+        let max_width = (ctx.content_rect().width() - 24.0).clamp(240.0, 480.0);
+        let bottom_offset = -(clip_ui::ui_ext::COMPACT_CONTROL_HEIGHT + 18.0);
+        let shadow = ctx
+            .style_of(if palette.is_dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            })
+            .visuals
+            .popup_shadow;
+        egui::Area::new(Id::unique("file_manager_status_overlay"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-12.0, bottom_offset))
+            .show(&ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(colors.panel)
+                    .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
+                    .corner_radius(egui::CornerRadius::from(
+                        clip_ui::ui_ext::PANEL_CORNER_RADIUS,
+                    ))
+                    .shadow(shadow)
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_max_width(max_width);
+                        egui::ScrollArea::vertical()
+                            .min_scrolled_height(0.0)
+                            .max_height(160.0)
+                            .show(ui, |ui| {
+                                self.pending_status_ui(
+                                    ui,
+                                    palette,
+                                    pending_visible,
+                                    mount_status.as_deref(),
+                                    mount_visible,
+                                );
+                                self.error_status_ui(ui, colors, palette);
+                                self.edit_status(ui, colors, palette, edit_visible);
+                                self.transfers.status(ui, colors, palette);
+                            });
+                    });
+            });
     }
 
     fn finish_listing(
@@ -2789,6 +2854,70 @@ mod tests {
             address_resp.rect.width() > 400.0,
             "address input should expand cleanly across available width: {:?}",
             address_resp.rect
+        );
+    }
+
+    #[test]
+    fn browser_viewport_stays_fixed_across_status_toast_and_error_overlays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut manager = FileManager::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        manager.directory =
+            Some(super::super::filesystem::read_directory(dir.path(), &cancel).unwrap());
+        manager.pending = None;
+        manager.shelf.open = false;
+
+        let palette =
+            crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(&palette);
+        let ctx = egui::Context::default();
+        clip_ui::ui_ext::configure_workbench_style(&ctx);
+
+        let render = |browser: &mut FileManager, time: f64| -> (Rect, egui::FullOutput) {
+            let mut list_area = Rect::NOTHING;
+            let output = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE.fill(colors.canvas))
+                            .show(ui, |ui| {
+                                browser.ui(ui, &palette);
+                                list_area = ui
+                                    .ctx()
+                                    .read_response(list_id())
+                                    .map_or(Rect::NOTHING, |r| r.rect);
+                            });
+                    });
+                },
+            );
+            (list_area, output)
+        };
+
+        let (idle_rect, _) = render(&mut manager, 1.0);
+        assert!(idle_rect.height() > 300.0, "idle list rect: {idle_rect:?}");
+
+        manager.set_status(Icon::Info, "Mounted media", false);
+        let (toast_rect, _) = render(&mut manager, 1.5);
+        assert_eq!(toast_rect, idle_rect, "status notice must not bounce list");
+
+        manager.set_error("Simulated mount failure");
+        let _ = render(&mut manager, 2.0);
+        let (error_rect, error_output) = render(&mut manager, 2.1);
+        assert_eq!(
+            error_rect, idle_rect,
+            "floating error overlay must not shrink browser viewport"
+        );
+        assert!(
+            error_output.shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().contains("Simulated mount failure"))
+            }),
+            "floating error overlay should render error message"
         );
     }
 }

@@ -820,7 +820,8 @@ impl FileManagerApp {
                     .inner_margin(egui::Margin::symmetric(8, 3)),
             )
             .show(root, |ui| {
-                let height = ui.text_style_height(&egui::TextStyle::Body)
+                let height = ui
+                    .text_style_height(&egui::TextStyle::Body)
                     .max(clip_ui::ui_ext::COMPACT_CONTROL_HEIGHT);
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), height),
@@ -834,36 +835,41 @@ impl FileManagerApp {
                             let button = clip_ui::buttons::ButtonRole::Primary
                                 .button("Compare RF sweeps", &self.palette)
                                 .compact();
-                            if ui.add_enabled(!self.browser.browser_modal(), button)
-                                .on_hover_text("Compare selected sweeps on one frequency axis [Enter]")
+                            if ui
+                                .add_enabled(!self.browser.browser_modal(), button)
+                                .on_hover_text(
+                                    "Compare selected sweeps on one frequency axis [Enter]",
+                                )
                                 .clicked()
                             {
                                 self.browser.open_selected();
                             }
                         }
-                        let music = &self.browser.music;
-                        if music.busy() || music.copying() || self.browser.preview_copies.busy() {
-                            ui.spinner();
-                        }
-                        if let Some(error) = &music.error {
+                        if let Some((text, color, tooltip)) =
+                            self.browser.summary_status_text(colors)
+                        {
                             ui.separator();
-                            ui.add(egui::Label::new(egui::RichText::new(error).color(colors.warning)).truncate())
-                                .on_hover_text(error);
-                        }
-                        if let Some(status) = self.browser.archives.status(self.browser.path()) {
-                            ui.separator();
-                            ui.add(egui::Label::new(egui::RichText::new(status).color(colors.warning)).truncate())
-                                .on_hover_text("Temporary decompressed snapshot. Changes do not update the archive; save or copy files to an ordinary folder to keep them.");
+                            let resp = ui.add(
+                                egui::Label::new(egui::RichText::new(&text).color(color))
+                                    .truncate(),
+                            );
+                            if let Some(tip) = tooltip {
+                                resp.on_hover_text(tip);
+                            }
                         }
                         let now = ui.input(|input| input.time);
-                        if let Some(hint) = self.browser.type_navigation.hint(now) {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.add(egui::Label::new(hint).truncate());
-                                },
+                        let busy_tooltip = self.browser.summary_busy_tooltip();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            clip_ui::ui_ext::loading_icon_slot(
+                                ui,
+                                egui::Id::unique("fm_summary_busy"),
+                                busy_tooltip.is_some(),
+                                busy_tooltip.unwrap_or_default(),
                             );
-                        }
+                            if let Some(hint) = self.browser.type_navigation.hint(now) {
+                                ui.add(egui::Label::new(hint).truncate());
+                            }
+                        });
                     },
                 );
             });
