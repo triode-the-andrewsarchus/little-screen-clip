@@ -1,9 +1,11 @@
 //! Element reference and formula calculator. Numeric data provenance is in SOURCES.md.
 use super::{accent, field, value, view};
-use egui::{Align2, Color32, FontId, Rect, RichText, Sense, StrokeKind, Ui, vec2};
+use egui::{Align2, Color32, FontId, Rect, RichText, Sense, Ui, vec2};
 use std::{collections::BTreeMap, sync::LazyLock};
 
+mod explorer;
 mod formula;
+mod layouts;
 
 struct Element {
     symbol: &'static str,
@@ -93,6 +95,7 @@ fn isotope(z: usize) -> bool {
 }
 
 pub(super) struct Chemistry {
+    explorer: explorer::Explorer,
     query: String,
     atom: usize,
     input: String,
@@ -103,6 +106,7 @@ pub(super) struct Chemistry {
 impl Default for Chemistry {
     fn default() -> Self {
         Self {
+            explorer: explorer::Explorer::default(),
             query: String::new(),
             atom: 6,
             input: "CuSO4·5H2O".into(),
@@ -113,144 +117,11 @@ impl Default for Chemistry {
 }
 
 impl Chemistry {
-    pub(super) fn elements(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .desired_width(270.)
-                    .hint_text("Name, symbol, number or family"),
-            );
-            if ui.button("Clear").clicked() {
-                self.query.clear();
-            }
-            ui.weak("PubChem · 118 elements");
-        });
-        let query = self.query.trim().to_ascii_lowercase();
-        let found = ELEMENTS
-            .iter()
-            .enumerate()
-            .position(|(i, e)| e.matches(&query, i + 1));
-        if let Some(i) = found
-            && !ELEMENTS[self.atom - 1].matches(&query, self.atom)
-        {
-            self.atom = i + 1;
-        }
-        if let Some(i) = ELEMENTS.iter().position(|e| {
-            e.symbol.eq_ignore_ascii_case(&query) || e.name.eq_ignore_ascii_case(&query)
-        }) {
-            self.atom = i + 1;
-        }
-        ui.separator();
-        if found.is_none() {
-            ui.weak("No matching elements");
-        }
-        if ui.available_width() < 790. {
-            self.table(ui, &query);
-            self.details(ui);
-        } else {
-            ui.horizontal_top(|ui| {
-                let w = (ui.available_width() * 0.68)
-                    .min(1040.)
-                    .min(((ui.clip_rect().height() - 152.) * 1.9).max(520.));
-                ui.allocate_ui_with_layout(
-                    vec2(w, 0.),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| self.table(ui, &query),
-                );
-                ui.vertical(|ui| view::panel(ui, |ui| self.details(ui)));
-            });
-        }
-    }
-
-    fn table(&mut self, ui: &mut Ui, query: &str) {
-        let step = (ui.available_width() - 18.) / 18.;
-        let (bounds, _) = ui.allocate_exact_size(
-            vec2(ui.available_width(), step * 9.35 + 20.),
-            Sense::hover(),
-        );
-        let place = |group: usize, row: usize| {
-            let y = row as f32 - 1. + if row > 7 { 0.35 } else { 0. };
-            bounds.min + vec2(18. + (group - 1) as f32 * step, 20. + y * step)
-        };
-        for i in 1..=18 {
-            ui.painter().text(
-                place(i, 1) + vec2(step * 0.5, -9.),
-                Align2::CENTER_CENTER,
-                i,
-                FontId::proportional(12.),
-                ui.visuals().weak_text_color(),
-            );
-        }
-        for i in 1..=7 {
-            ui.painter().text(
-                place(1, i) + vec2(-9., step * 0.5),
-                Align2::CENTER_CENTER,
-                i,
-                FontId::proportional(12.),
-                ui.visuals().weak_text_color(),
-            );
-        }
-        for (row, label) in [(6, "57–71"), (7, "89–103")] {
-            ui.painter().text(
-                place(3, row) + vec2(step * 0.5, step * 0.5),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional((step * 0.24).min(12.)),
-                ui.visuals().weak_text_color(),
-            );
-        }
-        for (i, e) in ELEMENTS.iter().enumerate() {
-            let z = i + 1;
-            let (g, p) = cell(z);
-            let r = Rect::from_min_size(place(g, p), vec2(step, step)).shrink(1.);
-            let response = ui
-                .interact(r, ui.scope_id().with(z), Sense::click())
-                .on_hover_text(format!("{z} · {}\n{} u · {}", e.name, e.mass, e.family));
-            if response.clicked() {
-                self.atom = z;
-                self.query.clear();
-            }
-            let enabled = e.matches(query, z);
-            let fill = e
-                .color()
-                .lerp_to_gamma(ui.visuals().panel_fill, if enabled { 0.10 } else { 0.82 });
-            ui.painter().rect_filled(r, 4., fill);
-            if response.hovered() || z == self.atom {
-                ui.painter().rect_stroke(
-                    r,
-                    4.,
-                    (2.5, ui.visuals().text_color()),
-                    StrokeKind::Inside,
-                );
-            }
-            let ink = if enabled {
-                Color32::from_gray(20)
-            } else {
-                ui.visuals().weak_text_color()
-            };
-            let y = if step >= 33. { step * 0.1 } else { 0. };
-            if step >= 33. {
-                ui.painter().text(
-                    r.left_top() + vec2(4., 2.),
-                    Align2::LEFT_TOP,
-                    z,
-                    FontId::proportional(10.),
-                    ink,
-                );
-            }
-            ui.painter().text(
-                r.center() + vec2(0., y),
-                Align2::CENTER_CENTER,
-                e.symbol,
-                FontId::proportional((step * 0.45).min(22.)),
-                ink,
-            );
-        }
-        self.legend(ui);
-    }
     fn legend(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().interact_size.y = 20.;
+            ui.spacing_mut().button_padding.y = 2.;
+            ui.spacing_mut().item_spacing.y = 2.;
             ui.spacing_mut().item_spacing.x = 4.;
             for (family, [r, g, b]) in FAMILIES {
                 let entry = ui.selectable_label(
@@ -273,7 +144,7 @@ impl Chemistry {
         });
     }
 
-    fn details(&self, ui: &mut Ui) {
+    fn details(&mut self, ui: &mut Ui) {
         let e = &ELEMENTS[self.atom - 1];
         ui.horizontal(|ui| {
             let (tile, _) = ui.allocate_exact_size(vec2(58., 58.), Sense::hover());
@@ -287,7 +158,13 @@ impl Chemistry {
             );
             ui.vertical(|ui| {
                 ui.heading(format!("{} · {}", self.atom, e.name));
-                ui.weak(e.family);
+                let (group, row) = cell(self.atom);
+                let position = if row > 7 {
+                    format!("Period {}", row - 2)
+                } else {
+                    format!("Group {group} · Period {row}")
+                };
+                ui.weak(format!("{} · {position}", e.family));
             });
         });
         ui.separator();
@@ -316,7 +193,7 @@ impl Chemistry {
                 value(ui, label, format!("{s} {unit}").trim_end());
             }
         }
-        view::copy(ui, "Copy symbol", e.symbol);
+        self.navigation(ui);
     }
 
     pub(super) fn formula(&mut self, ui: &mut Ui) {
@@ -328,11 +205,7 @@ impl Chemistry {
                     .char_limit(1024)
                     .hint_text("Chemical formula"),
             );
-            for example in ["H₂O", "C₆H₁₂O₆", "Ca(OH)2", "CuSO4·5H2O", "K4[Fe(CN)6]"] {
-                if ui.button(example).clicked() {
-                    self.input = example.into();
-                }
-            }
+            ui.weak("Neutral formulas · parentheses and brackets · use a middle dot for hydrates");
         });
         ui.separator();
         let atoms = match formula::parse(&self.input) {
@@ -404,7 +277,6 @@ impl Chemistry {
                 "Includes a PubChem isotope mass for an element without a standard atomic weight.",
             );
         }
-        ui.weak("Neutral formulas · parentheses and brackets · use a middle dot for hydrates");
     }
 }
 
