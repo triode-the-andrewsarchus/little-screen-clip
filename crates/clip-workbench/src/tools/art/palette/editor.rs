@@ -98,9 +98,7 @@ impl Editor {
                 matches!(self.selected, Selection::Node(_)),
                 egui::Button::selectable(self.connect, "Connect"),
             )
-            .on_hover_text(
-                "Choose another node or a blank point to create a ramp. Shift-click also connects.",
-            )
+            .on_hover_text("Click a node or empty space to connect it to the selected node.")
             .clicked()
         {
             self.connect = !self.connect;
@@ -200,26 +198,23 @@ impl Editor {
         if r.clicked()
             && let Some(pos) = r.interact_pointer_pos()
         {
-            self.click(
-                area,
-                pos,
-                target(pos),
-                ramp,
-                ui.input(|i| i.modifiers.shift),
-            );
+            self.click(area, pos, target(pos), ramp);
         }
         let accent = ui.visuals().hyperlink_color;
+        let hovered = hover.and_then(target);
+        if let Selection::Node(start) = self.selected
+            && (self.connect || matches!(self.drag, Some(gestures::Drag::Link(_))))
+            && let Some(pos) = hover
+        {
+            let end = hovered.map_or(pos, |i| positions[i]);
+            p.line_segment([positions[start], end], (5., Color32::BLACK));
+            p.line_segment([positions[start], end], (2.5, accent));
+        }
         for (i, point) in positions.iter().copied().enumerate() {
             let selected = self.selected.contains(i);
-            if selected
-                && self.connect
-                && let Some(pos) = hover
-            {
-                p.line_segment([point, pos], (2., accent));
-            }
             p.circle_filled(point, 17., Color32::BLACK);
             p.circle_filled(point, 14., color(self.graph.nodes[i].rgb));
-            if selected || hover.and_then(target) == Some(i) {
+            if selected || hovered == Some(i) {
                 p.circle_stroke(
                     point,
                     17.,
@@ -236,7 +231,7 @@ impl Editor {
                 StrokeKind::Inside,
             );
         }
-        r.on_hover_cursor(if hover.and_then(target).is_some() {
+        r.on_hover_cursor(if hovered.is_some() && ui.input(|i| i.modifiers.shift) {
             egui::CursorIcon::Grab
         } else {
             egui::CursorIcon::Crosshair
@@ -257,18 +252,10 @@ impl Editor {
             }
         }
     }
-    fn click(
-        &mut self,
-        rect: Rect,
-        pos: Pos2,
-        node: Option<usize>,
-        ramp: Option<usize>,
-        shift: bool,
-    ) {
+    fn click(&mut self, rect: Rect, pos: Pos2, node: Option<usize>, ramp: Option<usize>) {
         if let Some(i) = ramp
             && node.is_none()
             && !self.connect
-            && !shift
         {
             self.select(Selection::Ramp(i));
             return;
@@ -287,7 +274,7 @@ impl Editor {
             self.graph.nodes.push(Node { pos, rgb });
             self.graph.nodes.len() - 1
         };
-        if (shift || self.connect)
+        if self.connect
             && let Selection::Node(i) = self.selected
         {
             self.graph.connect(i, id, self.steps);
@@ -309,7 +296,7 @@ impl Editor {
     fn inspector(&mut self, ui: &mut Ui, picker: &mut Ui, height: f32) {
         match self.selected {
             Selection::Group(mask) => {
-                ui.weak("Drag a selected node to move the group");
+                ui.weak("Shift-drag a node to move the group");
                 picker.heading(format!("{} nodes selected", mask.count_ones()));
                 picker.horizontal_wrapped(|ui| {
                     for (i, n) in self.graph.nodes.iter().enumerate() {
@@ -326,7 +313,7 @@ impl Editor {
                 ui.weak(if self.connect {
                     "Click a node or empty space to connect."
                 } else {
-                    "Click to add · drag to select · Shift-click to link"
+                    "Click to add · drag to link · Shift-drag to move"
                 });
                 let c = &mut self.graph.nodes[i].rgb;
                 edit_node(ui, c, &mut self.field);
