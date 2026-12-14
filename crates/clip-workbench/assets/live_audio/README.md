@@ -33,7 +33,10 @@ listens to MIC1 when assigned, otherwise MIC2.
 **Instrument** takes a mono DI. Leave all three hardware FX ports empty for a
 direct signal. For a pedalboard, patch one send and at least one return. A
 single return feeds both channels. The send and tuner follow instrument gain
-before any effects. Each return has its own gain. Hardware bypass fades to
+before any effects. **Link L/R** starts on for stereo returns. Turn it off to
+adjust one return, then turn it on to keep that dB offset while moving both
+faders. When either fader reaches a limit the pair stops. The control is
+inactive with only one return. Hardware bypass fades to
 the DI and silences the send. A complete loop stays wired for live switching.
 If only part of the loop is configured, bypass it before starting. In that
 case the pedal ports stay disconnected until you stop and finish routing.
@@ -77,6 +80,21 @@ patch 5 by Bastian Karschewski, Jester Dyne Productions, dedicated under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The upstream
 Brutal file is shortened and faded. See sources.json for exact provenance and
 the adjacent files for both license texts.
+
+## Noise generator
+
+Choose **Generator → Noise** and select a white, pink or brown source.
+Leave **No filter** selected for the original signal or switch to low-pass,
+high-pass or band-pass. Move the cutoff or center slider, or drag across
+the response plot. Higher **Q** emphasizes the cutoff or narrows the passband.
+Double-click Q to return to approximately 0.707.
+
+The response plot shows the filter alone. The waveform shows the filtered
+source before monitor gain. Watch the peak when raising Q. An orange warning
+indicates that the preview exceeds full scale. The waveform rescales and
+marks the full-scale limits. Previewing does not require an audio device.
+
+![Noise with resonant low-pass filtering](../../../../docs/assets/noise-filter.png)
 
 ## Tuning
 

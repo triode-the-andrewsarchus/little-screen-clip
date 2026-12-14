@@ -1,5 +1,6 @@
 //! No file I/O, mutexes or analysis on the PipeWire data thread.
 pub(super) mod mix;
+pub(super) mod noise;
 use super::{Route, Signal, effects::Chain};
 use mix::{Fader::*, Mix, Parameters, Ramp};
 use std::{
@@ -10,15 +11,8 @@ use std::{
     },
 };
 
-pub const WAVES: &[&str] = &[
-    "Sine",
-    "Triangle",
-    "Square",
-    "Log sweep",
-    "White",
-    "Pink",
-    "Brown",
-];
+pub const WAVES: &[&str] = &["Sine", "Triangle", "Square", "Log sweep", "Noise"];
+pub const NOISE: usize = 4;
 #[derive(Default)]
 pub struct Controls {
     pub stop: AtomicBool,
@@ -28,6 +22,7 @@ pub struct Controls {
     pub end: AtomicU32,
     pub seconds: AtomicU32,
     pub wave: AtomicU32,
+    pub(super) noise: noise::Parameters,
     pub restart: AtomicBool,
     pub dropped: AtomicU32,
     pub actual_rate: AtomicU32,
@@ -92,6 +87,7 @@ pub struct Tone {
     seed: u32,
     brown: f32,
     pink: [f32; 3],
+    pub(super) filter: noise::LiveFilter,
 }
 impl Tone {
     pub fn next(&mut self, wave: u32, start: f32, end: f32, seconds: f32, rate: f32) -> f32 {
@@ -117,7 +113,7 @@ impl Tone {
                     -1.
                 }
             }
-            4 => white,
+            4 => self.filter.process(white),
             5 => {
                 // Three differently spaced one-pole low-pass bands.
                 let mut sum = white * 0.12;
@@ -129,11 +125,11 @@ impl Tone {
                     *pole = *pole * a + b * white;
                     sum += *pole;
                 }
-                sum.clamp(-1., 1.)
+                self.filter.process(sum.clamp(-1., 1.))
             }
             6 => {
                 self.brown = (0.997 * self.brown + 0.04 * white).clamp(-1., 1.);
-                self.brown
+                self.filter.process(self.brown)
             }
             _ => (TAU * phase).sin(),
         }
@@ -278,6 +274,9 @@ impl Engine {
         let (start, end, seconds) = (value(&c.frequency), value(&c.end), value(&c.seconds));
         if c.restart.swap(false, Relaxed) {
             self.tone = Tone::default();
+        }
+        if self.wiring.route == Route::Tone && wave >= NOISE as u32 {
+            self.tone.filter.set(c.noise.stage(), self.rate);
         }
         for offset in (0..count).step_by(BLOCK) {
             let n = BLOCK.min(count - offset);

@@ -151,6 +151,7 @@ struct Signal {
     mic: [f32; 2],
     instrument: f32,
     returns: [f32; 2],
+    returns_linked: bool,
     amp_in: f32,
     amp_out: f32,
     eq: [f32; 3],
@@ -165,6 +166,7 @@ struct Signal {
     matching: bool,
     monitor: bool,
     wave: usize,
+    noise: engine::noise::Noise,
     start: f32,
     end: f32,
     seconds: f32,
@@ -175,6 +177,7 @@ impl Default for Signal {
             mic: [0.; 2],
             instrument: 0.,
             returns: [0.; 2],
+            returns_linked: true,
             amp_in: 0.,
             amp_out: 0.,
             eq: [0.; 3],
@@ -189,6 +192,7 @@ impl Default for Signal {
             matching: false,
             monitor: false,
             wave: 0,
+            noise: Default::default(),
             start: 440.,
             end: 18000.,
             seconds: 10.,
@@ -196,10 +200,18 @@ impl Default for Signal {
     }
 }
 impl Signal {
+    fn oscillator(&self) -> u32 {
+        if self.wave == engine::NOISE {
+            engine::NOISE as u32 + self.noise.color as u32
+        } else {
+            self.wave as u32
+        }
+    }
     fn publish(&self, c: &Controls) {
         c.publish_mix(self);
         c.matching.store(self.matching, Relaxed);
-        c.wave.store(self.wave as u32, Relaxed);
+        c.noise.publish(self.noise);
+        c.wave.store(self.oscillator(), Relaxed);
         for (slot, x) in [
             (&c.frequency, self.start),
             (&c.end, self.end),
@@ -230,6 +242,7 @@ pub(super) struct State {
     history: VecDeque<Vec<f32>>,
     freeze: bool,
     routing_open: bool,
+    scope_open: bool,
     hide_hold: bool,
     previous: Option<usize>,
     last_input: Option<Route>,
@@ -464,16 +477,14 @@ impl State {
     fn toolbar(&mut self, ui: &mut Ui, index: usize) {
         ui.horizontal_wrapped(|ui| {
             self.transport(ui, index);
-            if self.setup.monitors() {
+            if index != 0 && self.setup.monitors() {
                 ui.separator();
                 ui.checkbox(&mut self.signal.monitor, "Monitor")
                     .on_hover_text(
                         "Listen through the stereo outputs. Recording and the hardware send stay independent.",
                     );
-                if index != 0 {
-                    ui.add(egui::Slider::new(&mut self.signal.level, -60.0..=0.).suffix(" dB"))
-                        .on_hover_text("Monitor level in dB");
-                }
+                ui.add(egui::Slider::new(&mut self.signal.level, -60.0..=0.).suffix(" dB"))
+                    .on_hover_text("Monitor level in dB");
             }
             if index != 0 && let Some((_, start)) = &self.recording {
                 ui.colored_label(
@@ -507,22 +518,45 @@ impl Drop for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn mixer_harness(rig: State) -> egui_kittest::Harness<'static, State> {
+        egui_kittest::Harness::builder()
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .with_size([1177., 640.])
+            .build_ui_state(|ui, state| state.show(ui, 0), rig)
+    }
     #[test]
     fn the_rig_derives_mic_and_loop_layouts_from_the_patch_and_keeps_ports_on_bypass() {
-        use egui_kittest::{Harness, kittest::Queryable};
+        use egui_kittest::kittest::Queryable;
         let mut rig = State::default();
         rig.setup.ports = LABELS.map(|label| format!("Interface:{label}"));
         rig.setup.ports[0].clear();
         rig.setup.amp.index = 1;
         rig.setup.cab.index = 1;
-        let mut h = Harness::builder()
-            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
-            .with_size([1177., 640.])
-            .build_ui_state(|ui, state| state.show(ui, 0), rig);
+        let mut h = mixer_harness(rig);
         h.get_by_label("Mono  ·  Mic 2 to both channels");
+        assert_eq!(h.get_all_by_role(egui::Role::Slider).count(), 4);
         h.get_by_label("Instrument").click();
         h.run();
         h.get_by_label("Stereo return");
+        let strips: Vec<_> = h
+            .get_all_by_role(egui::Role::Slider)
+            .map(|node| node.rect())
+            .collect();
+        assert_eq!(strips.len(), 9);
+        assert!(strips.iter().all(|r| r.height() > r.width()
+            && (r.top() - strips[0].top()).abs() < 1.0
+            && r.right() <= 1177.));
+        let before = h.state().signal.send;
+        h.get_by_role_and_label(egui::Role::Slider, "Send").click();
+        h.run();
+        assert!(h.state().signal.send < before);
+        assert_eq!(h.state().signal.instrument, 0.);
+        h.get_by_label("Waveform").click();
+        h.run();
+        assert!(h.state().scope_open);
+        h.get_by_label("Signal path").click();
+        h.run();
+        assert!(!h.state().scope_open);
         for name in [
             "Input gain",
             "Bass",
@@ -549,6 +583,38 @@ mod tests {
         assert!(!h.state().signal.monitor);
     }
 
+    #[test]
+    fn stereo_link_moves_either_return_and_relink_keeps_the_balance() {
+        use egui_kittest::kittest::Queryable;
+        let mut rig = State::default();
+        rig.setup.route = Route::Instrument;
+        rig.setup.ports = LABELS.map(|label| format!("Interface:{label}"));
+        let mut h = mixer_harness(rig);
+        h.get_by_role_and_label(egui::Role::Slider, "Return R")
+            .click();
+        h.run();
+        let pair = h.state().signal.returns;
+        assert!(pair[0] < 0.);
+        assert_eq!(pair[0], pair[1]);
+        h.get_by_label("Link L/R").click();
+        h.run();
+        h.state_mut().signal.returns[0] = 0.;
+        h.get_by_role_and_label(egui::Role::Slider, "Return L")
+            .click();
+        h.run();
+        assert_eq!(h.state().signal.returns[1], pair[1]);
+        h.state_mut().signal.returns = [-6., -3.];
+        h.get_by_label("Link L/R").click();
+        h.run();
+        assert_eq!(h.state().signal.returns, [-6., -3.]);
+        h.get_by_role_and_label(egui::Role::Slider, "Return L")
+            .click();
+        h.run();
+        let [l, r] = h.state().signal.returns;
+        assert!(l < -6.);
+        assert!((r - l - 3.).abs() < 0.001);
+        assert_eq!(h.state().signal.send, -12.);
+    }
     #[test]
     fn config_roles_resolve_to_distinct_pedal_channels_and_muted_monitors() {
         let mut state = State::default();

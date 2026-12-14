@@ -194,11 +194,11 @@ impl Trace {
             let x = r.left() + step * (k - 21) as f32;
             let black = matches!(k % 12, 1 | 3 | 6 | 8 | 10);
             let color = if k == n {
-                AQUA
+                trace_color(ui, AQUA)
             } else if black {
-                BG
+                plot_bg(ui)
             } else {
-                GRID
+                plot_grid(ui)
             };
             p.rect_filled(
                 Rect::from_min_size(pos2(x, r.top()), vec2(step - 1., r.height())),
@@ -211,13 +211,16 @@ impl Trace {
                     Align2::LEFT_BOTTOM,
                     label(k),
                     FontId::monospace(11.),
-                    FG,
+                    ui.visuals().text_color(),
                 );
             }
             let dy = (self.target(k) - k as f32) * 100. / self.bass.max(self.treble).max(1.);
             line.push(pos2(x + step / 2., r.top() + 18. - dy * 15.));
         }
-        p.add(egui::Shape::line(line, Stroke::new(2., GOLD)));
+        p.add(egui::Shape::line(
+            line,
+            Stroke::new(2., trace_color(ui, GOLD)),
+        ));
         if (response.clicked() || response.dragged())
             && let Some(pos) = response.interact_pointer_pos()
         {
@@ -284,7 +287,11 @@ impl State {
         let p = ui.painter();
         if let Some(point) = active {
             let cents = (1000. * (point.mean - target)).round() / 10. + 0.;
-            let color = if cents.abs() <= 3. { AQUA } else { GOLD };
+            let color = if cents.abs() <= 3. {
+                trace_color(ui, AQUA)
+            } else {
+                trace_color(ui, GOLD)
+            };
             p.text(
                 r.left_center() + vec2(26., 0.),
                 Align2::LEFT_CENTER,
@@ -327,7 +334,7 @@ impl State {
                 Align2::CENTER_CENTER,
                 status,
                 FontId::monospace(13.),
-                FG,
+                ui.visuals().text_color(),
             );
             needle(ui, r, Some((cents, 100. * (point.raw - target))));
         } else {
@@ -340,7 +347,7 @@ impl State {
                     "Play or sing one note".into()
                 },
                 FontId::proportional(18.),
-                FG,
+                ui.visuals().text_color(),
             );
             needle(ui, r, None);
         }
@@ -349,10 +356,10 @@ impl State {
                 || "Detected".to_owned(),
                 |(hz, _)| format!("Detected {hz:.2} Hz"),
             );
-            ui.colored_label(crate::tools::view::trace_color(ui, BLUE), detected);
+            ui.colored_label(trace_color(ui, BLUE), detected);
             if trace.window_ms > 0 {
                 ui.colored_label(
-                    crate::tools::view::trace_color(ui, AQUA),
+                    trace_color(ui, AQUA),
                     format!("Average · {} ms", trace.window_ms),
                 );
             }
@@ -379,40 +386,40 @@ fn needle(ui: &Ui, r: Rect, reading: Option<(f32, f32)>) {
     p.rect_filled(
         Rect::from_min_max(pos2(x(-3.), y - 17.), pos2(x(3.), y + 17.)),
         3.,
-        AQUA.gamma_multiply(0.2),
+        trace_color(ui, AQUA).gamma_multiply(0.2),
     );
-    p.hline(x(-50.)..=x(50.), y, (1., GRID));
+    p.hline(x(-50.)..=x(50.), y, (1., plot_grid(ui)));
     for i in -5..=5 {
         let px = x((i * 10) as f32);
-        p.vline(px, y - 9.0..=y + 9., (1., FG));
+        p.vline(px, y - 9.0..=y + 9., (1., ui.visuals().text_color()));
         p.text(
             pos2(px, y + 26.),
             Align2::CENTER_CENTER,
             (i * 10).to_string(),
             FontId::monospace(12.),
-            FG,
+            ui.visuals().text_color(),
         );
     }
     let Some((cents, raw)) = reading else {
         return;
     };
-    p.circle_filled(pos2(x(raw), y), 4., BLUE);
+    p.circle_filled(pos2(x(raw), y), 4., trace_color(ui, BLUE));
     p.vline(
         x(cents),
         y - 19.0..=y + 19.,
-        (4., if cents.abs() <= 3. { AQUA } else { GOLD }),
+        (
+            4.,
+            if cents.abs() <= 3. {
+                trace_color(ui, AQUA)
+            } else {
+                trace_color(ui, GOLD)
+            },
+        ),
     );
 }
 impl Trace {
-    fn pitch_grid(
-        &self,
-        p: &egui::Painter,
-        chart: Rect,
-        n: i32,
-        min: f32,
-        max: f32,
-        y: impl Fn(f32) -> f32,
-    ) {
+    fn pitch_grid(&self, ui: &Ui, chart: Rect, n: i32, min: f32, max: f32, y: impl Fn(f32) -> f32) {
+        let p = ui.painter();
         let step = ((max - min) * 26. / chart.height()).ceil().max(1.) as i32;
         for k in min.floor() as i32 - 1..=max.ceil() as i32 + 1 {
             if k != n && ((k - n) % step != 0 || self.piano && !(21..=108).contains(&k)) {
@@ -422,16 +429,20 @@ impl Trace {
             if py < chart.top() - 1. || py > chart.bottom() + 1. {
                 continue;
             }
-            let color = if k == n { AQUA } else { FG };
+            let color = if k == n {
+                trace_color(ui, AQUA)
+            } else {
+                ui.visuals().text_color()
+            };
             p.hline(
                 chart.x_range(),
                 py,
                 (
                     1.,
                     if k == n {
-                        AQUA.gamma_multiply(0.45)
+                        trace_color(ui, AQUA).gamma_multiply(0.45)
                     } else {
-                        GRID
+                        plot_grid(ui)
                     },
                 ),
             );
@@ -460,10 +471,10 @@ impl Trace {
         let x = |at: f32| chart.right() - (end - at) / span * chart.width();
         let y = |note: f32| chart.bottom() - (note - min) / (max - min) * chart.height();
         let p = ui.painter();
-        self.pitch_grid(p, chart, n, min, max, y);
+        self.pitch_grid(ui, chart, n, min, max, y);
         for i in 0..=self.span {
             let px = x(end - i as f32);
-            p.vline(px, chart.y_range(), (1., GRID));
+            p.vline(px, chart.y_range(), (1., plot_grid(ui)));
             p.text(
                 pos2(px, chart.bottom() + 14.),
                 Align2::CENTER_CENTER,
@@ -473,10 +484,11 @@ impl Trace {
                     format!("−{i}s")
                 },
                 FontId::monospace(12.),
-                FG,
+                ui.visuals().text_color(),
             );
         }
         let clipped = p.with_clip_rect(chart.expand(2.));
+        let [raw, mean] = [BLUE, AQUA].map(|ink| trace_color(ui, ink));
         for pair in points.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             if !b.connected {
@@ -484,12 +496,12 @@ impl Trace {
             }
             clipped.line_segment(
                 [pos2(x(a.at), y(a.raw)), pos2(x(b.at), y(b.raw))],
-                (1.8, BLUE),
+                (1.8, raw),
             );
             if self.window_ms > 0 {
                 clipped.line_segment(
                     [pos2(x(a.at), y(a.mean)), pos2(x(b.at), y(b.mean))],
-                    (2.5, AQUA),
+                    (2.5, mean),
                 );
             }
         }
@@ -500,8 +512,8 @@ impl Trace {
             && (x(point.at) - pos.x).abs() < 18.
         {
             let px = x(point.at);
-            p.vline(px, chart.y_range(), (1., FG));
-            p.circle_filled(pos2(px, y(point.raw)), 4., BLUE);
+            p.vline(px, chart.y_range(), (1., ui.visuals().text_color()));
+            p.circle_filled(pos2(px, y(point.raw)), 4., trace_color(ui, BLUE));
             response.on_hover_text(format!(
                 "−{:.2} s   ·   {}\nDetected {:.2} Hz\nAverage {:.2} Hz",
                 end - point.at,
