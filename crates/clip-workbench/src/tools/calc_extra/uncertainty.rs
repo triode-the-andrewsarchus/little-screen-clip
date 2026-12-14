@@ -1,5 +1,6 @@
 //! Independent normally distributed estimates with deterministic Monte Carlo sampling.
 use super::super::calculator::expression::{Expr, parse};
+use super::super::view;
 use super::{Cache, Ui, copy, number, row};
 use egui::{Pos2, Rect, Stroke, TextEdit};
 use rand::{Rng, SeedableRng, rngs::StdRng};
@@ -9,10 +10,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-const EXAMPLES: [(&str, &str); 3] = [
-    ("Travel time", "(120~150 / 55~65) * 60 + 10~20"),
-    ("Savings", "50000~80000 * 0.10~0.20 * 5~10 - 20000~50000"),
-    ("Height", "100 * tan(70~80)"),
+const SYNTAX: [&str; 5] = [
+    "10~20",
+    "(120~150 / 55~65) * 60",
+    "sqrt(4~9) + 2^3",
+    "min(8, 5~10)",
+    "sin(30~60)",
 ];
 const COVERAGES: [f64; 4] = [0.5, 0.8, 0.95, 0.99];
 #[derive(Clone, PartialEq)]
@@ -31,7 +34,7 @@ impl Default for Uncertainty {
     fn default() -> Self {
         Self {
             query: Query {
-                expression: EXAMPLES[0].1.into(),
+                expression: "(120~150 / 55~65) * 60 + 10~20".into(),
                 radians: false,
                 seed: 42,
             },
@@ -227,16 +230,17 @@ impl Distribution {
         );
         let r = Rect::from_min_max(
             bounds.min + egui::vec2(68., 16.),
-            bounds.max - egui::vec2(42., 26.),
+            bounds.max - egui::vec2(68., 30.),
         );
         let p = ui.painter_at(bounds);
+        p.rect_filled(bounds, 6., view::plot_bg(ui));
         let max = *self.bins.iter().max().unwrap() as f32;
         let ink = ui.visuals().text_color();
         let font = egui::TextStyle::Small.resolve(ui.style());
         let percent = |n: f32| format!("{:.2}%", 100. * n / self.sorted.len() as f32);
         for frac in [0., 0.5, 1.] {
             let y = r.bottom() - r.height() * frac;
-            p.hline(r.x_range(), y, Stroke::new(1., ink.gamma_multiply(0.2)));
+            p.hline(r.x_range(), y, Stroke::new(1., view::plot_grid(ui)));
             p.text(
                 Pos2::new(r.left() - 9., y),
                 egui::Align2::RIGHT_CENTER,
@@ -318,33 +322,43 @@ impl Distribution {
 impl Uncertainty {
     pub(super) fn show(&mut self, ui: &mut Ui, height: f32) {
         let old = self.query.clone();
-        ui.horizontal_wrapped(|ui| {
-            ui.weak("Examples");
-            for (label, s) in EXAMPLES {
-                if ui.button(label).clicked() {
-                    self.query.expression = s.into();
-                    self.query.radians = false;
-                }
-            }
-            ui.separator();
-            ui.selectable_value(&mut self.query.radians, false, "Degrees");
-            ui.selectable_value(&mut self.query.radians, true, "Radians");
-        });
         ui.horizontal(|ui| {
             ui.add(
                 TextEdit::singleline(&mut self.query.expression)
                     .font(egui::TextStyle::Monospace)
+                    .hint_text("Expression with ranges")
                     .char_limit(512)
-                    .desired_width((ui.available_width() - 125.).max(120.)),
+                    .desired_width((ui.available_width() - 340.).max(120.)),
             );
+            ui.selectable_value(&mut self.query.radians, false, "Degrees");
+            ui.selectable_value(&mut self.query.radians, true, "Radians");
             if ui.button("Resample").clicked() {
                 self.query.seed = self.query.seed.wrapping_add(1);
             }
         });
-        ui.weak("Each low~high range is an independent normal estimate spanning ±2σ (about 95%).");
         if old != self.query {
             self.threshold = None;
         }
+        self.results(ui, height);
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Ranges");
+            ui.monospace(SYNTAX[0]);
+            ui.label(
+                "A normal estimate centered on 15. About 95% falls in this range (±2σ). Each range is independent.",
+            );
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Combine");
+            for (i, s) in SYNTAX[1..].iter().enumerate() {
+                if i > 0 {
+                    ui.weak("·");
+                }
+                ui.monospace(*s);
+            }
+        });
+    }
+    fn results(&mut self, ui: &mut Ui, height: f32) {
         let Some(d) = self.data.get(ui, false, self.query.clone(), simulate) else {
             return;
         };
@@ -388,7 +402,7 @@ impl Uncertainty {
         });
         d.chart(
             ui,
-            (height - 322.).clamp(130., 600.),
+            (height - 345.).max(130.),
             &mut self.threshold,
             (d.q(tail), d.q(1. - tail)),
         );
@@ -397,6 +411,21 @@ impl Uncertainty {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn guide_expressions_simulate() {
+        for s in SYNTAX {
+            let d = simulate(
+                Query {
+                    expression: s.to_owned(),
+                    radians: false,
+                    seed: 42,
+                },
+                &AtomicBool::new(false),
+            )
+            .unwrap_or_else(|e| panic!("{s}: {e}"));
+            assert!(d.mean.is_finite() && d.deviation > 0.);
+        }
+    }
     #[test]
     fn signs_and_scientific_notation() {
         assert_eq!(expand("-2~5 - 1e-3~2e-3"), "range(-2,5) - range(1e-3,2e-3)");

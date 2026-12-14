@@ -1,90 +1,210 @@
-//! Live single-parameter sweeps. The logarithmic x-axis is centered on the circuit’s reference value.
-use super::{Ui, unit};
-use egui::{Align2, Pos2, Rect, Sense, Stroke, pos2, vec2};
+//! Linear and logarithmic axes shared by the circuit sweeps.
+use super::{Ui, unit, view};
+use egui::{Align2, Color32, Painter, Rect, Sense, Stroke, pos2, vec2};
 
-pub(super) struct Sweep {
-    pub title: &'static str,
-    pub input: &'static str,
-    pub output: &'static str,
-    pub anchor: f64,
-    pub marked: f64,
+#[derive(Clone, Copy)]
+pub(super) struct Axis {
+    low: f64,
+    high: f64,
+    unit: &'static str,
+    log: bool,
 }
 
-impl Sweep {
-    pub fn show(&self, ui: &mut Ui, f: impl Fn(f64) -> f64) {
-        ui.separator();
-        ui.label(self.title);
-        let (bounds, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 151.), Sense::hover());
-        let r = Rect::from_min_max(
-            bounds.left_top() + vec2(100., 11.),
-            bounds.right_bottom() - vec2(52., 27.),
-        );
-        if !r.is_positive() {
-            return;
+impl Axis {
+    pub fn linear(low: f64, high: f64, unit: &'static str) -> Self {
+        Self {
+            low,
+            high,
+            unit,
+            log: false,
         }
-        let p = ui.painter_at(bounds);
-        let ink = ui.visuals().text_color();
-        let color = ui.visuals().hyperlink_color;
-        let font = egui::TextStyle::Small.resolve(ui.style());
-        let anchor = self.anchor;
-        let span = if self.output == "A" { 1.0 } else { 2.0 };
-        let value = |t: f32| anchor * 10f64.powf((t as f64 * 2. - 1.) * span);
-        let label = |v: f64| {
-            if self.output == "dB" {
-                format!("{v:.1} dB")
+    }
+    pub fn decades(center: f64, span: f64, unit: &'static str) -> Self {
+        let low = center.log10() - span;
+        Self {
+            low,
+            high: low + 2. * span,
+            unit,
+            log: true,
+        }
+    }
+    fn value(self, t: f32) -> f64 {
+        let n = self.low + (self.high - self.low) * f64::from(t);
+        if self.log { 10f64.powf(n) } else { n }
+    }
+    fn fraction(self, x: f64) -> f32 {
+        let v = if self.log { x.log10() } else { x };
+        ((v - self.low) / (self.high - self.low)) as f32
+    }
+    fn label(self, v: f64) -> String {
+        let rounded = if v == 0. {
+            0.
+        } else {
+            let e = 10f64.powf(3. - v.abs().log10().floor());
+            (v * e).round() / e
+        };
+        match self.unit {
+            "°" => format!("{v:.1}°"),
+            "dB" => format!("{v:.1} dB"),
+            "mA" if rounded == 0. => "0 mA".to_owned(),
+            "mA" => unit(rounded / 1000., "A"),
+            other => unit(rounded, other),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scrub {
+    None,
+    Horizontal,
+    Vertical,
+}
+
+pub(super) struct Graph {
+    x: Axis,
+    y: Axis,
+    rect: Rect,
+    p: Painter,
+    pub drag: Option<f64>,
+    pub hover_y: Option<f64>,
+    pub hover: Option<f64>,
+}
+
+impl Graph {
+    pub fn new(ui: &mut Ui, height: f32, x: Axis, y: Axis, edit: Scrub) -> Self {
+        let (frame, response) = ui.allocate_exact_size(
+            vec2(ui.available_width(), height),
+            if edit != Scrub::None {
+                Sense::click_and_drag()
             } else {
-                unit(v, self.output)
+                Sense::hover()
+            },
+        );
+        let p = ui.painter_at(frame);
+        p.rect_filled(frame, 6., view::plot_bg(ui));
+        let rect = Rect::from_min_max(frame.min + vec2(91., 17.), frame.max - vec2(51., 32.));
+        let ink = ui.visuals().text_color();
+        let tick = Stroke::new(1., view::plot_grid(ui));
+        let font = egui::FontId::monospace(13.);
+        let steps = if rect.width() > 495. { 4 } else { 2 };
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let a = rect.left() + rect.width() * t;
+            p.vline(a, rect.y_range(), tick);
+            p.text(
+                pos2(a, rect.bottom() + 16.),
+                Align2::CENTER_CENTER,
+                x.label(x.value(t)),
+                font.clone(),
+                ink,
+            );
+        }
+        let steps = if rect.height() > 140. { 4 } else { 2 };
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let b = rect.bottom() - rect.height() * t;
+            p.hline(rect.x_range(), b, tick);
+            p.text(
+                pos2(rect.left() - 7., b),
+                Align2::RIGHT_CENTER,
+                y.label(y.value(t)),
+                font.clone(),
+                ink,
+            );
+        }
+        let read = |pt: egui::Pos2| {
+            if edit == Scrub::Vertical {
+                y.value(((rect.bottom() - pt.y) / rect.height()).clamp(0., 1.))
+            } else {
+                x.value(((pt.x - rect.left()) / rect.width()).clamp(0., 1.))
             }
         };
-        let sample = |i: usize| i as f32 / 192.;
-        let series = (0..=192).map(|i| f(value(sample(i)))).collect::<Vec<_>>();
-        let min = series.iter().copied().fold(0., f64::min);
-        let max = series.iter().copied().fold(0., f64::max);
-        if min >= max {
-            return;
+        let over = response.hover_pos().filter(|p| rect.contains(*p));
+        let drag = response
+            .interact_pointer_pos()
+            .filter(|p| {
+                edit != Scrub::None
+                    && (response.dragged() || (response.clicked() && rect.contains(*p)))
+            })
+            .map(read);
+        if let Some(pt) = over {
+            if edit == Scrub::Vertical {
+                p.hline(rect.x_range(), pt.y, Stroke::new(1., ink));
+                response.on_hover_cursor(egui::CursorIcon::ResizeVertical);
+            } else {
+                p.vline(pt.x, rect.y_range(), Stroke::new(1., ink));
+                if edit == Scrub::Horizontal {
+                    response.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+                }
+            }
         }
-        let y = |v: f64| r.bottom() - r.height() * ((v - min) / (max - min)) as f32;
-        let x = |t: f32| r.left() + t * r.width();
-        for v in [min, (min + max) / 2., max] {
-            p.hline(r.x_range(), y(v), Stroke::new(1., ink.gamma_multiply(0.16)));
-            p.text(
-                pos2(r.left() - 7., y(v)),
-                Align2::RIGHT_CENTER,
-                label(v),
-                font.clone(),
-                ink,
-            );
+        let hover = over.filter(|_| edit != Scrub::Vertical).map(read);
+        let hover_y = over.filter(|_| edit == Scrub::Vertical).map(read);
+        Self {
+            x,
+            y,
+            rect,
+            hover_y,
+            p: p.with_clip_rect(rect.expand(2.)),
+            drag,
+            hover,
         }
-        for t in [0., 0.5, 1.] {
-            p.vline(x(t), r.y_range(), Stroke::new(1., ink.gamma_multiply(0.14)));
-            p.text(
-                pos2(x(t), r.bottom() + 16.),
-                Align2::CENTER_CENTER,
-                unit(value(t), self.input),
-                font.clone(),
-                ink,
-            );
+    }
+    fn point(&self, x: f64, y: f64) -> egui::Pos2 {
+        pos2(
+            self.rect.left() + self.rect.width() * self.x.fraction(x),
+            self.rect.bottom() - self.rect.height() * self.y.fraction(y),
+        )
+    }
+    pub fn trace(&self, ink: Color32, f: impl Fn(f64) -> f64) {
+        let points = (0..=300)
+            .map(|i| {
+                let x = self.x.value(i as f32 / 300.);
+                self.point(x, f(x))
+            })
+            .collect();
+        self.p.add(egui::Shape::line(points, Stroke::new(2.5, ink)));
+        if let Some(x) = self.hover {
+            self.mark(x, f(x), ink);
         }
-        let curve = series
-            .into_iter()
-            .enumerate()
-            .map(|(i, v)| Pos2::new(x(sample(i)), y(v)))
-            .collect::<Vec<_>>();
-        p.add(egui::Shape::line(curve, Stroke::new(2., color)));
-        let t = ((self.marked / anchor).log10() / span + 1.) as f32 / 2.;
-        if (0.0..=1.).contains(&t) {
-            p.circle_filled(
-                pos2(x(t), y(f(self.marked))),
-                4.5,
-                ui.visuals().warn_fg_color,
-            );
+    }
+    pub fn line(&self, values: impl Iterator<Item = (f64, f64)>, stroke: Stroke) {
+        self.p.add(egui::Shape::line(
+            values.map(|(x, y)| self.point(x, y)).collect(),
+            stroke,
+        ));
+    }
+    pub fn dashed(&self, ends: [(f64, f64); 2], stroke: Stroke) {
+        let points = ends.map(|(x, y)| self.point(x, y));
+        self.p
+            .extend(egui::Shape::dashed_line(&points, stroke, 8., 5.));
+    }
+    pub fn ring(&self, x: f64, y: f64, ink: Color32, background: Color32) {
+        self.p
+            .circle(self.point(x, y), 6., background, Stroke::new(2.5, ink));
+    }
+    pub fn mark(&self, x: f64, y: f64, ink: Color32) {
+        if x.is_finite() && y.is_finite() {
+            self.p.circle_filled(self.point(x, y), 4.7, ink);
         }
-        if let Some(point) = response.hover_pos().filter(|p| r.contains(*p)) {
-            let v = value((point.x - r.left()) / r.width());
-            p.vline(point.x, r.y_range(), Stroke::new(1., ink));
-            p.circle_filled(pos2(point.x, y(f(v))), 4., ink);
-            response.on_hover_text(format!("{} → {}", unit(v, self.input), label(f(v))));
+    }
+    pub fn cursor(&self, x: f64, ink: Color32) {
+        self.p.vline(
+            self.point(x, 1.).x,
+            self.rect.y_range(),
+            Stroke::new(1.6, ink),
+        );
+    }
+}
+#[test]
+fn scale_round_trip() {
+    assert_eq!(Axis::linear(0., 20., "mA").label(0.88), "880 µA");
+    for axis in [
+        Axis::linear(-60., 0., "dB"),
+        Axis::decades(777.77, 2., "Hz"),
+    ] {
+        for t in [0., 0.1, 0.5, 1.] {
+            assert!((axis.fraction(axis.value(t)) - t).abs() < 1e-6);
         }
     }
 }
