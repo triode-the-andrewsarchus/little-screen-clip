@@ -18,7 +18,7 @@ pub fn bind(e: &Expr, var: &str, params: &mut BTreeMap<String, f64>) -> Expr {
     )
 }
 impl Graph {
-    pub(super) fn controls(&mut self, ui: &mut Ui) {
+    pub(super) fn controls(&mut self, ui: &mut Ui, inks: &[Color32]) {
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
             for (i, c) in self.curves.iter_mut().enumerate() {
@@ -27,7 +27,7 @@ impl Graph {
                         changed |= ui
                             .add(
                                 egui::Slider::new(v, -10.0..=10.0)
-                                    .text(egui::RichText::new(name).color(c.color))
+                                    .text(egui::RichText::new(name).color(inks[i]))
                                     .clamping(egui::SliderClamping::Never),
                             )
                             .changed();
@@ -52,6 +52,7 @@ impl Graph {
         ui: &mut Ui,
         plot: &PlotResponse<()>,
         hovered: Option<f64>,
+        inks: &[Color32],
     ) {
         if !self.measure {
             return;
@@ -67,10 +68,11 @@ impl Graph {
             self.cursors.push(hovered.unwrap_or(x));
         }
         let painter = ui.painter().with_clip_rect(*t.frame());
+        let mark = crate::tools::view::trace_color(ui, Color32::ORANGE);
         for &x in &self.cursors {
             if let Some(v) = self.axes.x.project(x) {
                 let px = t.position_from_point(&PlotPoint::new(v, 0.)).x;
-                painter.vline(px, t.frame().y_range(), (1.5, Color32::ORANGE));
+                painter.vline(px, t.frame().y_range(), (1.5, mark));
             }
         }
         let &[a, b] = self.cursors.as_slice() else {
@@ -86,13 +88,13 @@ impl Graph {
         if a == b {
             return;
         }
-        for c in &self.curves {
+        for (c, &ink) in self.curves.iter().zip(inks) {
             if let (Some(ya), Some(yb)) = (c.value(a), c.value(b)) {
                 let area = area(c, a, b)
                     .map(snap::number)
                     .unwrap_or_else(|| "unresolved".into());
                 ui.colored_label(
-                    c.color,
+                    ink,
                     format!(
                         "Δy {}    slope {}    signed area ≈ {area}",
                         snap::number(yb - ya),
@@ -100,7 +102,7 @@ impl Graph {
                     ),
                 );
             } else {
-                ui.colored_label(c.color, "Undefined endpoint");
+                ui.colored_label(ink, "Undefined endpoint");
             }
         }
     }

@@ -147,9 +147,7 @@ impl Editor {
                 let result = convert((ex.into(), self.from, self.to), &AtomicBool::new(false))
                     .and_then(|(_, v)| v)
                     .unwrap_or_else(|e| e);
-                if transform::example(r, "Document conversion", ex, &result) {
-                    self.text = ex.into();
-                }
+                transform::reference(r, "Document conversion", ex, &result);
                 return;
             }
             let key = (self.text.clone(), self.from, self.to);

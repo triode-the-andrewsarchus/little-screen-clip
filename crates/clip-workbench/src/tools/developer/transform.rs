@@ -45,12 +45,9 @@ impl Swap {
     }
 }
 
-pub(super) fn example(ui: &mut Ui, title: &str, before: &str, after: &str) -> bool {
-    let mut load = false;
+pub(super) fn reference(ui: &mut Ui, title: &str, before: &str, after: &str) {
     panel(ui, |ui| {
-        heading(ui, &format!("Example · {title}"), |ui| {
-            load = primary(ui, "Try example", true);
-        });
+        ui.strong(title);
         ui.add_space(4.);
         ui.monospace(before);
         ui.separator();
@@ -60,5 +57,4 @@ pub(super) fn example(ui: &mut Ui, title: &str, before: &str, after: &str) -> bo
                 .color(ui.visuals().hyperlink_color),
         );
     });
-    load
 }

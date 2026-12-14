@@ -312,9 +312,6 @@ impl State {
                     self.error = "Left hand needs a text table up to 2 MB".into();
                 }
             }
-            if ui.button("Example").clicked() {
-                self.replace(EXAMPLE.into(), true);
-            }
             if self.previous.is_some()
                 && ui.button("Restore").clicked()
                 && let Some((text, h)) = self.previous.take()

@@ -29,23 +29,24 @@ impl Graph<'_> {
             let left = inner.with_max_x(r.left() - 3.);
             let right = inner.with_min_x(r.right() + 3.);
             let font = FontId::proportional(12.5);
-            let full = p.layout_no_wrap(kind.name(), font.clone(), kind.color());
+            let full = p.layout_no_wrap(kind.name(), font.clone(), self.inks.trace(kind));
             let label = if full.size().x <= left.width() {
                 full
             } else {
-                p.layout_no_wrap(kind.short(), font, kind.color())
+                p.layout_no_wrap(kind.short(), font, self.inks.trace(kind))
             };
             let pos = Align2::LEFT_CENTER
                 .anchor_size(left.left_center(), label.size())
                 .min;
-            p.with_clip_rect(left).galley(pos, label, kind.color());
+            p.with_clip_rect(left)
+                .galley(pos, label, self.inks.trace(kind));
             let size = (right.width() / (0.62 * display.chars().count() as f32)).min(11.5);
             p.with_clip_rect(right).text(
                 right.right_center(),
                 Align2::RIGHT_CENTER,
                 display,
                 FontId::monospace(size),
-                Color32::WHITE,
+                self.inks.text,
             );
         } else {
             let text = if self.peers.is_empty() {
@@ -60,23 +61,23 @@ impl Graph<'_> {
                     Align2::LEFT_TOP,
                     text,
                     FontId::proportional(14.),
-                    kind.color(),
+                    self.inks.trace(kind),
                 );
             p.text(
                 inner.right_top(),
                 Align2::RIGHT_TOP,
                 display,
                 FontId::monospace(14.),
-                Color32::WHITE,
+                self.inks.text,
             );
         }
     }
 
     pub(super) fn voice_color(&self, ch: usize) -> Color32 {
         if !self.merged {
-            return self.lane.kind.color();
+            return self.inks.trace(self.lane.kind);
         }
-        super::voice_ink(ch)
+        self.inks.voices[ch]
     }
 
     pub(super) fn details(&self, ui: &mut Ui, t: f64) {
@@ -88,7 +89,7 @@ impl Graph<'_> {
                 .take(16)
             {
                 ui.colored_label(
-                    crate::tools::view::trace_color(ui, self.voice_color(note.ch)),
+                    self.voice_color(note.ch),
                     format!(
                         "Ch {}    {}    velocity {}",
                         note.ch + 1,
@@ -101,7 +102,7 @@ impl Graph<'_> {
             for lane in self.members() {
                 if let (Some(ch), Some((_, v))) = (lane.ch, self.at(lane, t)) {
                     ui.colored_label(
-                        crate::tools::view::trace_color(ui, self.voice_color(ch)),
+                        self.voice_color(ch),
                         format!("Ch {}    {}", ch + 1, lane.kind.display(v)),
                     );
                 }
@@ -116,12 +117,12 @@ impl Graph<'_> {
         let kind = self.lane.kind;
         let (lo, hi) = kind.range();
         if !self.compact {
-            range_labels(p, r, kind, lo, hi);
+            self.range_labels(p, r, kind, lo, hi);
         }
         let p = p.with_clip_rect(r);
         let y = |v| egui::remap_clamp(v, lo..=hi, r.bottom()..=r.top());
         if lo < 0. {
-            p.hline(r.x_range(), y(0.), (1., DIM));
+            p.hline(r.x_range(), y(0.), (1., self.inks.dim));
         }
         for lane in self.members() {
             let mut path = Vec::new();

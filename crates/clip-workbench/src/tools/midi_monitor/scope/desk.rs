@@ -19,6 +19,7 @@ impl Display {
 }
 
 pub(super) struct Panel<'a> {
+    pub inks: plot::Inks,
     pub history: &'a History,
     pub window: plot::Window,
     pub display: Display,
@@ -248,7 +249,7 @@ impl Panel<'_> {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.;
             for ch in members {
-                let ink = crate::tools::view::trace_color(ui, plot::voice_ink(ch));
+                let ink = self.inks.voices[ch];
                 let note = keys[ch].map(decoder::note).unwrap_or_else(|| "—".into());
                 let caption = if w > 68. {
                     format!("Ch {} {note}", ch + 1)
@@ -295,6 +296,7 @@ impl Panel<'_> {
                 );
             }
             let graph = plot::Graph {
+                inks: &self.inks,
                 history: self.history,
                 lane,
                 peers: &group[1..],

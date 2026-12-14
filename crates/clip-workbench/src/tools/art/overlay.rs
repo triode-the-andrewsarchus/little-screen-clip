@@ -6,7 +6,7 @@ use egui::{
 use std::sync::Arc;
 
 const ACCENT: Color32 = Color32::from_rgb(95, 211, 255);
-const DARK: Color32 = Color32::from_rgb(20, 25, 31);
+const DARK: Color32 = Color32::from_gray(27);
 
 pub(super) struct Overlay {
     image: Arc<ColorImage>,

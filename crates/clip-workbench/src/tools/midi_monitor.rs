@@ -284,8 +284,8 @@ impl State {
                 self.total
             ));
         } else if self.example {
-            ui.colored_label(ui.visuals().warn_fg_color, "Offline example");
-            if ui.button("Exit example").clicked() {
+            ui.colored_label(ui.visuals().warn_fg_color, "Offline playback");
+            if ui.button("Close").clicked() {
                 self.reset();
                 self.known.clear();
             }
@@ -349,15 +349,9 @@ impl State {
                         self.choose();
                     }
                 });
-                ui.add_space(12.);
-                ui.horizontal(|ui| {
-                    if ui.button("Explore offline example").clicked() {
-                        self.example();
-                    }
-                });
             });
             let right = &mut cols[1];
-            right.label("Example performance");
+            right.weak("Offline performance · Click a trace to inspect");
             let preview = self.preview.get_or_insert_with(|| {
                 let mut data = State::default();
                 data.example();

@@ -102,9 +102,6 @@ fn inspect(text: &str, encoded: bool) -> Result<Parts> {
     })
 }
 
-const EXAMPLE: &str =
-    "https://example.org:8443/my%20files?tag=field+notes&tag=art&sort=date#spring";
-
 impl Web {
     pub(super) fn url(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
@@ -119,23 +116,17 @@ impl Web {
                 self.url.clear();
             }
         });
-        let example = self.url.trim().is_empty();
+        if self.url.trim().is_empty() {
+            ui.add_space(8.);
+            ui.weak("View the host, path and query parameters without opening the link.");
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.encoded, false, "Decoded");
             ui.selectable_value(&mut self.encoded, true, "Encoded");
-            ui.separator();
-            if example {
-                ui.weak("Example");
-                if ui.link("Edit example").clicked() {
-                    self.url = EXAMPLE.to_owned();
-                }
-            } else {
-                ui.weak("Local only");
-            }
         });
         ui.add_space(6.);
-        let value = if example { EXAMPLE } else { self.url.as_str() };
-        let parts = match inspect(value, self.encoded) {
+        let parts = match inspect(&self.url, self.encoded) {
             Ok(parts) => parts,
             Err(e) => {
                 ui.colored_label(

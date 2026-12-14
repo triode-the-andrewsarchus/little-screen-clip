@@ -73,25 +73,6 @@ fn text_actions(ui: &mut Ui, hand: Option<&str>, text: &mut String, limit: usize
     });
 }
 
-/// Keep sample text out of the editor until the reader chooses to use it.
-fn examples<'a>(ui: &mut Ui, title: &str, choices: &[(&'a str, &str)]) -> Option<&'a str> {
-    ui.add_space(12.);
-    ui.strong(title);
-    ui.add_space(4.);
-    let mut picked = None;
-    egui::Grid::new("sample_inputs")
-        .spacing(egui::vec2(14., 9.))
-        .show(ui, |ui| {
-            for &(sample, description) in choices {
-                if ui.button(sample).clicked() {
-                    picked = Some(sample);
-                }
-                ui.weak(description);
-                ui.end_row();
-            }
-        });
-    picked
-}
 fn panel(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     egui::Frame::group(ui.style())
         .inner_margin(10)

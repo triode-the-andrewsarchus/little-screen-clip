@@ -1,33 +1,53 @@
 use super::{History, Kind, Lane, Ui, decoder};
+use crate::tools::view;
 use egui::Color32;
 mod meter;
 mod overlay;
 use egui::{Align2, FontId, Painter, Rect, Response, Sense, Stroke, pos2, vec2};
 
-const BG: Color32 = Color32::from_rgb(19, 24, 32);
-const GRID: Color32 = Color32::from_rgb(44, 56, 72);
-pub(super) const DIM: Color32 = Color32::from_rgb(144, 162, 182);
 const MINT: Color32 = Color32::from_rgb(88, 223, 189);
 const BLUE: Color32 = Color32::from_rgb(102, 183, 255);
 const AMBER: Color32 = Color32::from_rgb(255, 189, 105);
 const ROSE: Color32 = Color32::from_rgb(255, 134, 142);
 const LILAC: Color32 = Color32::from_rgb(185, 157, 255);
 
-pub(super) fn voice_ink(ch: usize) -> Color32 {
-    // Golden angle distinguishes adjacent member channels.
-    egui::epaint::Hsva::new((ch as f32 * 0.618_034 + 0.84).fract(), 0.63, 1., 1.).into()
+/// Resolve the theme and voice colors once per view, never inside a sample loop.
+#[derive(Default)]
+pub(super) struct Inks {
+    pub(super) voices: [Color32; 16],
+    bg: Color32,
+    grid: Color32,
+    text: Color32,
+    dim: Color32,
+    traces: [Color32; 5],
 }
-impl Kind {
-    fn color(self) -> Color32 {
-        match self {
-            Self::Keys | Self::Velocity => MINT,
-            Self::Bend => BLUE,
-            Self::Pressure | Self::Poly(_) => LILAC,
-            Self::Slide | Self::Pair(_) => ROSE,
-            Self::Clock => BLUE,
-            _ => AMBER,
+
+impl Inks {
+    pub(super) fn new(ui: &Ui) -> Self {
+        Self {
+            bg: view::plot_bg(ui),
+            grid: view::plot_grid(ui),
+            text: ui.visuals().text_color(),
+            dim: ui.visuals().weak_text_color(),
+            traces: [MINT, BLUE, LILAC, ROSE, AMBER].map(|c| view::trace_color(ui, c)),
+            voices: std::array::from_fn(|ch| {
+                // Golden angle distinguishes adjacent member channels.
+                let hue = (ch as f32 * 0.618_034 + 0.84).fract();
+                view::trace_color(ui, egui::epaint::Hsva::new(hue, 0.63, 1., 1.).into())
+            }),
         }
     }
+    fn trace(&self, kind: Kind) -> Color32 {
+        self.traces[match kind {
+            Kind::Keys | Kind::Velocity => 0,
+            Kind::Bend | Kind::Clock => 1,
+            Kind::Pressure | Kind::Poly(_) => 2,
+            Kind::Slide | Kind::Pair(_) => 3,
+            _ => 4,
+        }]
+    }
+}
+impl Kind {
     fn display(self, v: f32) -> String {
         match self {
             Self::Keys => decoder::note(v as u8),
@@ -51,6 +71,7 @@ impl Window {
     }
 }
 pub(super) struct Graph<'a> {
+    pub inks: &'a Inks,
     pub history: &'a History,
     pub lane: &'a Lane,
     pub peers: &'a [&'a Lane],
@@ -77,26 +98,26 @@ fn plot_rect(outer: Rect, compact: bool) -> Rect {
         outer.max - vec2(9., if detailed { 25. } else { 5. }),
     )
 }
-fn range_labels(p: &Painter, r: Rect, kind: Kind, lo: f32, hi: f32) {
-    if r.left() - p.clip_rect().left() < 78. {
-        return;
-    }
-    let steps = if r.height() >= 200. { 4 } else { 2 };
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let v = egui::lerp(lo..=hi, t);
-        let y = egui::lerp(r.bottom()..=r.top(), t);
-        p.hline(r.x_range(), y, (1., GRID));
-        p.text(
-            pos2(r.left() - 7., y),
-            Align2::RIGHT_CENTER,
-            kind.display(v),
-            FontId::monospace(12.),
-            DIM,
-        );
-    }
-}
 impl Graph<'_> {
+    fn range_labels(&self, p: &Painter, r: Rect, kind: Kind, lo: f32, hi: f32) {
+        if r.left() - p.clip_rect().left() < 78. {
+            return;
+        }
+        let steps = if r.height() >= 200. { 4 } else { 2 };
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let v = egui::lerp(lo..=hi, t);
+            let y = egui::lerp(r.bottom()..=r.top(), t);
+            p.hline(r.x_range(), y, (1., self.inks.grid));
+            p.text(
+                pos2(r.left() - 7., y),
+                Align2::RIGHT_CENTER,
+                kind.display(v),
+                FontId::monospace(12.),
+                self.inks.dim,
+            );
+        }
+    }
     pub fn hover(&self, response: &Response) -> Option<f64> {
         let r = plot_rect(response.rect, self.compact);
         let x = response.hover_pos()?.x;
@@ -154,8 +175,15 @@ impl Graph<'_> {
         });
         if ui.is_rect_visible(outer) {
             let highlight = response.hovered() || response.has_focus();
-            ui.painter()
-                .rect_filled(outer, 5., if highlight { GRID } else { BG });
+            ui.painter().rect_filled(
+                outer,
+                5.,
+                if highlight {
+                    self.inks.bg.lerp_to_gamma(self.inks.text, 0.08)
+                } else {
+                    self.inks.bg
+                },
+            );
         }
         (outer, response)
     }
@@ -175,7 +203,7 @@ impl Graph<'_> {
             Kind::Keys => self.keys(&p, r),
             Kind::Velocity => {
                 if !self.compact {
-                    range_labels(&p, r, kind, 0., 127.);
+                    self.range_labels(&p, r, kind, 0., 127.);
                 }
                 self.velocity(&p.with_clip_rect(r), r);
             }
@@ -185,7 +213,7 @@ impl Graph<'_> {
         let graph = p.with_clip_rect(r);
         if let Some(t) = cursor {
             let x = self.window.x(r, t);
-            graph.vline(x, r.y_range(), Stroke::new(1., Color32::WHITE));
+            graph.vline(x, r.y_range(), Stroke::new(1., self.inks.text));
             if response.hovered() {
                 response.clone().on_hover_ui(|ui| {
                     self.details(ui, t);
@@ -200,7 +228,7 @@ impl Graph<'_> {
         for i in 0..=ticks {
             let t = i as f32 / ticks as f32;
             let x = egui::lerp(r.x_range(), t);
-            p.vline(x, r.y_range(), Stroke::new(1., GRID));
+            p.vline(x, r.y_range(), Stroke::new(1., self.inks.grid));
             if !self.compact && r.bottom() < inner.bottom() {
                 let when = self.window.end - self.window.span * (1. - t as f64);
                 if when < 0. {
@@ -218,7 +246,7 @@ impl Graph<'_> {
                     align,
                     format!("{when:.2} s"),
                     FontId::monospace(12.),
-                    DIM,
+                    self.inks.dim,
                 );
             }
         }
@@ -273,13 +301,13 @@ impl Graph<'_> {
                 let y = r.center().y - (k as f32 - (lo + hi) * 0.5) * gap;
                 if previous - y >= 16. {
                     previous = y;
-                    p.hline(r.x_range(), y, (1., GRID));
+                    p.hline(r.x_range(), y, (1., self.inks.grid));
                     p.text(
                         pos2(r.left() - 7., y),
                         Align2::RIGHT_CENTER,
                         decoder::note(k),
                         FontId::monospace(12.),
-                        DIM,
+                        self.inks.dim,
                     );
                 }
             }
@@ -300,7 +328,11 @@ impl Graph<'_> {
                 rect,
                 2.,
                 self.voice_color(n.ch)
-                    .gamma_multiply(0.45 + 0.55 * (n.velocity as f32 / 127.)),
+                    .gamma_multiply(if gap >= 17. && rect.width() > 37. {
+                        1.
+                    } else {
+                        0.45 + 0.55 * (n.velocity as f32 / 127.)
+                    }),
             );
             if gap >= 17. && rect.width() > 37. {
                 p.text(
@@ -308,7 +340,7 @@ impl Graph<'_> {
                     Align2::CENTER_CENTER,
                     decoder::note(n.key),
                     FontId::monospace(12.),
-                    BG,
+                    self.inks.bg,
                 );
             }
         }
@@ -338,25 +370,30 @@ impl Graph<'_> {
             kind.range()
         };
         if !self.compact {
-            range_labels(p, r, kind, lo, hi);
+            self.range_labels(p, r, kind, lo, hi);
         }
         let p = p.with_clip_rect(r);
         let y = |v: f32| r.bottom() - r.height() * (v - lo) / (hi - lo);
         let base = y(0.).clamp(r.top(), r.bottom());
-        p.hline(r.x_range(), base, Stroke::new(1., DIM));
+        p.hline(r.x_range(), base, Stroke::new(1., self.inks.dim));
         let mut values = self.samples(self.lane).peekable();
         // A shared mesh avoids anti-aliased seams between adjacent steps.
         let mut fill = egui::Mesh::default();
         let mut paths = Vec::new();
         let mut vertices = Vec::new();
-        let mut active = kind.color();
+        let positive = self.inks.trace(kind);
+        let mut active = positive;
         let mut prev = None;
         while let Some((t, v)) = values.next() {
             let x = self.window.x(r, t).max(r.left());
             let next = values
                 .peek()
                 .map_or(r.right(), |(next, _)| self.window.x(r, *next));
-            let color = if v < 0. { ROSE } else { kind.color() };
+            let color = if v < 0. {
+                self.inks.trace(Kind::Slide)
+            } else {
+                positive
+            };
             let top = y(v);
             if color != active && vertices.len() > 1 {
                 paths.push(egui::Shape::line(
@@ -410,6 +447,7 @@ mod tests {
                 .filter(|l| l.kind == kind && l.source.as_ref() == "keys")
                 .collect();
             let graph = Graph {
+                inks: &Inks::default(),
                 history: &h,
                 lane: lanes[0],
                 peers: &lanes[1..],
@@ -443,6 +481,7 @@ mod tests {
             kind: Kind::Keys,
         };
         let g = Graph {
+            inks: &Inks::default(),
             history: &h,
             lane: &lane,
             peers: &[],
