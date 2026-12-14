@@ -5,7 +5,13 @@ use inference::Lighting;
 use little_clip_core::jobs::task::Task;
 use std::time::{Duration, Instant};
 
-const DIRECTIONS: [&str; 5] = ["Left", "Right", "Above", "Below", "Prompt"];
+const DIRECTIONS: [(&str, &str); 5] = [
+    ("Auto", "prompt"),
+    ("Left", "left"),
+    ("Right", "right"),
+    ("Above", "above"),
+    ("Below", "below"),
+];
 const QUALITY: [(&str, u32); 3] = [("Draft", 512), ("Standard", 768), ("Fine", 1024)];
 
 #[derive(Clone, PartialEq)]
@@ -19,7 +25,7 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            prompt: "Warm sunlight through a window".into(),
+            prompt: String::new(),
             direction: 0,
             quality: 1,
             steps: 16,
@@ -156,6 +162,7 @@ impl Studio {
         .min_size(vec2(ui.available_width(), 36.));
         if ui
             .add_enabled(!self.settings.prompt.trim().is_empty(), button)
+            .on_disabled_hover_text("Describe the lighting to start.")
             .clicked()
         {
             let settings = self.settings.clone();
@@ -248,49 +255,27 @@ impl Studio {
 
 impl Settings {
     fn controls(&mut self, ui: &mut Ui) {
-        const PROMPTS: [(&str, &str); 4] = [
-            ("Window light", "Warm sunlight through a window"),
-            ("Soft daylight", "Soft diffuse daylight on an overcast day"),
-            ("Stage light", "Golden spotlight, deep shadows, dark stage"),
-            ("Neon", "Cool blue and magenta lights at night"),
-        ];
-        ui.horizontal(|ui| {
-            ui.heading("Light");
-            egui::ComboBox::from_id_salt("ic_prompts")
-                .width(ui.available_width())
-                .selected_text(
-                    PROMPTS
-                        .iter()
-                        .find(|(_, p)| *p == self.prompt)
-                        .map_or("Custom", |(name, _)| *name),
-                )
-                .show_ui(ui, |ui| {
-                    for (name, prompt) in PROMPTS {
-                        ui.selectable_value(&mut self.prompt, prompt.to_owned(), name);
-                    }
-                });
-        });
         ui.add(
             egui::TextEdit::multiline(&mut self.prompt)
                 .desired_width(ui.available_width())
-                .desired_rows(2)
-                .hint_text("Describe the light or scene")
+                .desired_rows(3)
+                .hint_text("Describe the lighting…\nWarm sunlight through a window\nBlue neon with soft pink shadows")
                 .char_limit(400),
-        );
+        )
+        .on_hover_text("Write your own lighting prompt. Short descriptions work best.");
         ui.strong("Direction");
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             ui.spacing_mut().button_padding.x = 6.;
-            choices(
-                ui,
-                &mut self.direction,
-                &["Left", "Right", "Above", "Below", "Auto"],
-            );
+            choices(ui, &mut self.direction, &DIRECTIONS.map(|(label, _)| label));
         })
         .response
         .on_hover_text("Auto follows the prompt without a directional light source.");
+        let label = |ui: &mut Ui, text: &str| {
+            crate::tools::view::aligned(ui, 52., crate::CONTROL_HEIGHT, egui::Label::new(text));
+        };
         ui.horizontal(|ui| {
-            ui.label("Quality");
+            label(ui, "Quality");
             egui::ComboBox::from_id_salt("ic_quality")
                 .selected_text(format!(
                     "{} · {} px",
@@ -307,18 +292,39 @@ impl Settings {
                     "Longest edge processed by IC-Light. Export keeps the original dimensions.",
                 );
         });
-        ui.collapsing("Steps and seed", |ui| {
-            ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
+            label(ui, "Steps");
+            ui.spacing_mut().slider_width =
+                ui.available_width() - ui.spacing().interact_size.x - ui.spacing().item_spacing.x;
+            ui.add(egui::Slider::new(&mut self.steps, 6..=40))
+                .on_hover_text("More steps take longer and can refine the lighting.");
+        });
+        ui.horizontal(|ui| {
+            label(ui, "Seed");
+            let dice =
+                crate::Icon::Dice.image_tinted(crate::CONTROL_ICON_SIZE, ui.visuals().text_color());
+            let gap = ui.spacing().item_spacing.x;
+            let width = ui.available_width() - crate::CONTROL_HEIGHT - gap;
+            ui.allocate_ui(vec2(width, crate::CONTROL_HEIGHT), |ui| {
+                // Reserve ten digits, so changing the seed never moves the dice.
+                ui.spacing_mut().interact_size.x = 116.;
+                ui.spacing_mut().slider_width = width - ui.spacing().interact_size.x - gap;
                 ui.add(
-                    egui::DragValue::new(&mut self.steps)
-                        .range(6..=40)
-                        .prefix("Steps "),
+                    egui::Slider::new(&mut self.seed, 0..=u32::MAX)
+                        .smart_aim(false)
+                        .drag_value_speed(1.),
+                )
+                .on_hover_text(
+                    "Change the seed for a variation. Click the number to enter an exact seed.",
                 );
-                ui.add(egui::DragValue::new(&mut self.seed).prefix("Seed "));
-                if ui.button("New seed").clicked() {
-                    self.seed = rand::random();
-                }
             });
+            if ui
+                .add_sized([crate::CONTROL_HEIGHT; 2], egui::Button::image(dice))
+                .on_hover_text("Choose a random seed")
+                .clicked()
+            {
+                self.seed = rand::random();
+            }
         });
     }
 }

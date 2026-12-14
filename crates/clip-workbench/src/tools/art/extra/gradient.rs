@@ -166,7 +166,8 @@ impl Studio {
         });
         ui.separator();
         ui.columns(2, |cols| {
-            self.editor.show(
+            cols[0].horizontal(|ui| self.editor.picker.layout_controls(ui));
+            self.editor.field(
                 &mut cols[0],
                 (height - 305. - (height * 0.18).clamp(85., 170.)).clamp(155., 400.),
                 &mut self.ramp.stops[self.selected].1,
