@@ -1,5 +1,7 @@
+mod catalog;
 use super::*;
 use crate::WorkbenchView;
+use catalog::{Entry, matches};
 use egui::{Key, Modifiers, TextEdit};
 #[derive(Default)]
 pub(crate) struct Finder {
@@ -54,33 +56,6 @@ fn suggestion(text: &str) -> &'static str {
         "Standard"
     }
 }
-type Entry = (bool, Category, usize, &'static str, &'static str);
-fn matches(query: &str, suggested: Option<&str>) -> Vec<Entry> {
-    let mut entries = Vec::new();
-    for (_, section, title, _) in crate::WorkbenchApp::SECTIONS {
-        let WorkbenchView::Tools(category) = section else {
-            continue;
-        };
-        let labels = match category {
-            Category::Networking => network::Network::labels(),
-            Category::Art => art::Art::labels(),
-            _ => Tools::labels(category),
-        };
-        for (index, name) in labels.into_iter().enumerate() {
-            let text = format!("{title} {name}").to_lowercase();
-            if query.split_whitespace().all(|word| text.contains(word)) {
-                let score = if query.is_empty() {
-                    suggested != Some(name)
-                } else {
-                    !name.to_lowercase().starts_with(query)
-                };
-                entries.push((score, category, index, title, name));
-            }
-        }
-    }
-    entries.sort_by_key(|e| e.0);
-    entries
-}
 impl Tools {
     pub(crate) fn find(
         &mut self,
@@ -104,22 +79,24 @@ impl Tools {
         let r = ui.add(
             TextEdit::singleline(&mut f.query)
                 .desired_width(f32::INFINITY)
-                .hint_text("Find a tool by name or category"),
+                .hint_text("Find a tool, task or category"),
         );
-        if std::mem::take(&mut f.focus) {
+        let opening = std::mem::take(&mut f.focus);
+        if opening {
             r.request_focus();
         }
         if r.changed() {
             f.index = 0;
         }
-        let query = f.query.to_lowercase();
+        let query = f.query.trim().to_lowercase();
         let entries = matches(&query, suggested);
         if entries.is_empty() {
-            ui.weak("No tools match");
+            ui.weak("No tools match. Try a task like “rhymes”, “stress” or “time zones”.");
             return true;
         }
-        let chosen = f.results(ui, &entries, r.changed(), suggested);
-        if let Some(&(_, category, index, _, _)) = chosen.and_then(|i| entries.get(i)) {
+        let chosen = f.results(ui, &entries, r.changed() || opening, suggested);
+        if let Some(entry) = chosen.and_then(|i| entries.get(i)) {
+            let (category, index) = (entry.category, entry.index);
             match category {
                 Category::Art => self.art.select(index),
                 Category::Networking => self.network.select(index),
@@ -138,7 +115,7 @@ impl Finder {
     fn results(
         &mut self,
         ui: &mut Ui,
-        entries: &[Entry],
+        entries: &[&Entry],
         changed: bool,
         suggested: Option<&str>,
     ) -> Option<usize> {
@@ -160,20 +137,17 @@ impl Finder {
         egui::ScrollArea::vertical()
             .id_salt("tool_finder")
             .show(ui, |ui| {
-                for (k, &(_, _, _, title, name)) in entries.iter().enumerate() {
-                    let row = ui
-                        .horizontal(|ui| {
-                            ui.add_sized(
-                                [175., 28.],
-                                egui::Label::new(egui::RichText::new(title).weak()),
-                            );
-                            let r = ui.selectable_label(self.index == k, name);
-                            if suggested == Some(name) && self.query.is_empty() {
-                                ui.weak("Suggested for left hand");
-                            }
-                            r
-                        })
-                        .inner;
+                let mut previous = None;
+                for (k, entry) in entries.iter().enumerate() {
+                    // Repeat the group heading when its original row scrolls away.
+                    let visible = ui.cursor().top() + 17. >= ui.clip_rect().top();
+                    let first = visible && previous.replace(entry.category) != Some(entry.category);
+                    let row = entry.row(
+                        ui,
+                        first,
+                        self.index == k,
+                        self.query.is_empty() && suggested == Some(entry.name),
+                    );
                     if (moved || changed) && self.index == k {
                         row.scroll_to_me(None);
                     }
@@ -185,6 +159,69 @@ impl Finder {
         chosen
     }
 }
+impl Entry {
+    fn row(&self, ui: &mut Ui, first: bool, selected: bool, suggested: bool) -> egui::Response {
+        let row = ui
+            .allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 34.),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.add_space(10.);
+                    ui.allocate_ui(egui::vec2(176., 28.), |ui| {
+                        ui.set_min_width(176.);
+                        if first {
+                            ui.weak(self.section);
+                        }
+                    });
+                    ui.allocate_ui(egui::vec2(225., 28.), |ui| {
+                        ui.set_min_width(225.);
+                        if selected {
+                            ui.strong(self.name);
+                        } else {
+                            ui.label(self.name);
+                        }
+                    });
+                    let w = ui.available_width() - if suggested { 196. } else { 0. };
+                    ui.allocate_ui(egui::vec2(w, 28.), |ui| {
+                        ui.set_min_width(w);
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(self.purpose).weak()).truncate(),
+                        );
+                    });
+                    if suggested {
+                        ui.colored_label(ui.visuals().hyperlink_color, "Suggested for left hand");
+                    }
+                },
+            )
+            .response
+            .interact(egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        row.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::ListBoxOption,
+                row.enabled(),
+                selected,
+                format!("{} · {} · {}", self.section, self.name, self.purpose),
+            )
+        });
+        if selected {
+            let accent = ui.visuals().selection.bg_fill;
+            ui.painter()
+                .rect_filled(row.rect, 4., accent.gamma_multiply(0.18));
+            ui.painter()
+                .vline(row.rect.left() + 2., row.rect.y_range(), (3., accent));
+        } else if row.hovered() {
+            ui.painter().rect_filled(
+                row.rect,
+                4.,
+                ui.visuals().weak_text_color().gamma_multiply(0.08),
+            );
+        }
+        row
+    }
+}
+
 #[test]
 fn suggests_without_acting() {
     assert_eq!(suggestion("https://example.com/"), "URL");

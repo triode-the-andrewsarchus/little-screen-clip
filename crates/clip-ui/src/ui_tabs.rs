@@ -15,6 +15,7 @@ const OVERFLOW_GAP: f32 = SPACE_XS;
 pub struct Tab<'a, T> {
     value: T,
     label: &'a str,
+    name: &'a str,
     icon: Option<Icon>,
 }
 
@@ -23,6 +24,7 @@ impl<'a, T> Tab<'a, T> {
         Self {
             value,
             label,
+            name: label,
             icon: None,
         }
     }
@@ -30,6 +32,20 @@ impl<'a, T> Tab<'a, T> {
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
+    }
+
+    /// Shorten only the painted text. Retain the full label for assistive
+    /// technology, hover help and the overflow menu.
+    pub fn short_label(mut self, label: &'a str) -> Self {
+        self.label = label;
+        self
+    }
+
+    pub fn row_fits(ui: &Ui, tabs: &[Self]) -> bool {
+        tabs.iter()
+            .map(|tab| tab.natural_width(ui, false, false))
+            .sum::<f32>()
+            <= ui.available_width()
     }
 
     fn spacing(compact: bool) -> (f32, f32) {
@@ -84,7 +100,7 @@ impl<'a, T> Tab<'a, T> {
         );
         let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Tab, response.enabled(), selected, self.label)
+            egui::WidgetInfo::selected(egui::Role::Tab, response.enabled(), selected, self.name)
         });
 
         let background = if selected {
@@ -244,9 +260,9 @@ impl<'a, T> Tab<'a, T> {
             }
         }
         let close_clicked =
-            closable && tab_close_button(ui, rect, response.id, self.label, foreground, palette);
-        let response = if is_elided {
-            response.on_hover_text(self.label)
+            closable && tab_close_button(ui, rect, response.id, self.name, foreground, palette);
+        let response = if is_elided || self.label != self.name {
+            response.on_hover_text(self.name)
         } else {
             response
         };
@@ -743,11 +759,11 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
                                                 };
                                                 egui::Button::image_and_text(
                                                     icon.image_tinted(CONTROL_ICON_SIZE, fg),
-                                                    egui::RichText::new(tab.label).color(fg),
+                                                    egui::RichText::new(tab.name).color(fg),
                                                 )
                                                 .selected(is_selected)
                                             } else {
-                                                egui::Button::selectable(is_selected, tab.label)
+                                                egui::Button::selectable(is_selected, tab.name)
                                             };
                                             if ui.add(row_btn).clicked() {
                                                 if !is_selected {
@@ -773,7 +789,7 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
                                                         )
                                                         .min_size(Vec2::splat(22.0)),
                                                     )
-                                                    .on_hover_text(format!("Remove {}", tab.label))
+                                                    .on_hover_text(format!("Remove {}", tab.name))
                                                     .clicked()
                                             {
                                                 closed = Some(tab.value);

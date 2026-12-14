@@ -23,3 +23,19 @@ pub static GRAPHVIZ_FONT_BYTES: &[&[u8]] = &[
     include_bytes!("../../little-clip-render/assets/fonts/graphviz/Tinos-Italic.ttf"),
     include_bytes!("../../little-clip-render/assets/fonts/graphviz/Tinos-Regular.ttf"),
 ];
+
+/// Supplemental Arabic (including Urdu), Bengali and Devanagari faces (SIL OFL 1.1).
+pub static LANGUAGE_FONTS: &[(&str, &[u8])] = &[
+    (
+        "Noto Sans Arabic",
+        include_bytes!("../../little-clip-render/assets/fonts/NotoSansArabic-Regular.ttf"),
+    ),
+    (
+        "Noto Sans Bengali",
+        include_bytes!("../../little-clip-render/assets/fonts/NotoSansBengali-Regular.ttf"),
+    ),
+    (
+        "Noto Sans Devanagari",
+        include_bytes!("../../little-clip-render/assets/fonts/NotoSansDevanagari-Regular.ttf"),
+    ),
+];

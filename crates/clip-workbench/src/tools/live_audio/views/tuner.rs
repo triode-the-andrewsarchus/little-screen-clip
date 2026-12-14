@@ -260,7 +260,7 @@ fn average(run: &[Point], now: f32, raw: f32, window: f32) -> f32 {
 impl State {
     pub(in crate::tools::live_audio) fn tuner(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.heading(match self.setup.route {
+            ui.strong(match self.setup.route {
                 Route::Tone => "Generated pitch",
                 Route::Direct | Route::Pedals => "Dry instrument · pre FX",
                 _ => "Mic 1",
@@ -278,7 +278,7 @@ impl State {
         }
         let target = trace.target(n);
         let active = self.meter.pitch.and(last);
-        let (r, _) = graph(ui, 116.);
+        let (r, _) = graph(ui, 108.);
         let p = ui.painter();
         if let Some(point) = active {
             let cents = (1000. * (point.mean - target)).round() / 10. + 0.;
@@ -294,35 +294,68 @@ impl State {
                 r.center_top() + vec2(0., 23.),
                 Align2::CENTER_CENTER,
                 format!(
-                    "{:.2} Hz     {:+.1} cents     target {:.2} Hz",
+                    "{:.2} Hz    ·    Target {:.2} Hz",
                     frequency(point.mean, reference),
-                    cents,
                     frequency(target, reference)
                 ),
                 FontId::monospace(17.),
                 color,
             );
-            needle(ui, r, cents, 100. * (point.raw - target));
+            let (value, font) = if cents.abs() >= 100. {
+                (format!("{cents:+.0}"), 23.)
+            } else {
+                (format!("{cents:+.1}"), 29.)
+            };
+            p.text(
+                r.right_center() - vec2(67., 9.),
+                Align2::CENTER_CENTER,
+                value,
+                FontId::monospace(font),
+                color,
+            );
+            let status = if cents.abs() <= 3. {
+                "IN TUNE"
+            } else if cents < 0. {
+                "CENTS FLAT"
+            } else {
+                "CENTS SHARP"
+            };
+            p.text(
+                r.right_center() + vec2(-67., 17.),
+                Align2::CENTER_CENTER,
+                status,
+                FontId::monospace(13.),
+                FG,
+            );
+            needle(ui, r, Some((cents, 100. * (point.raw - target))));
         } else {
             p.text(
-                r.center(),
+                r.center_top() + vec2(0., 21.),
                 Align2::CENTER_CENTER,
                 if let Some(k) = trace.locked.filter(|_| trace.piano) {
                     format!("{}   ·   {:.2} Hz", label(k), frequency(target, reference))
                 } else {
                     "Play or sing one note".into()
                 },
-                FontId::proportional(24.),
+                FontId::proportional(18.),
                 FG,
             );
+            needle(ui, r, None);
         }
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(BLUE, "Detected pitch");
+            let detected = self.meter.pitch.map_or_else(
+                || "Detected".to_owned(),
+                |(hz, _)| format!("Detected {hz:.2} Hz"),
+            );
+            ui.colored_label(crate::tools::view::trace_color(ui, BLUE), detected);
             if trace.window_ms > 0 {
-                ui.colored_label(AQUA, "Average");
+                ui.colored_label(
+                    crate::tools::view::trace_color(ui, AQUA),
+                    format!("Average · {} ms", trace.window_ms),
+                );
             }
-            if let Some((hz, confidence)) = self.meter.pitch {
-                ui.monospace(format!("{hz:.2} Hz  ·  {:.0}% clarity", confidence * 100.));
+            if let Some((_, confidence)) = self.meter.pitch {
+                ui.label(format!("{:.0}% clarity", confidence * 100.));
             }
             if trace.piano {
                 ui.weak(format!(
@@ -337,7 +370,7 @@ impl State {
         self.levels(ui);
     }
 }
-fn needle(ui: &Ui, r: Rect, cents: f32, raw: f32) {
+fn needle(ui: &Ui, r: Rect, reading: Option<(f32, f32)>) {
     let p = ui.painter();
     let x = |c: f32| r.center().x + c.clamp(-50., 50.) * (r.width() - 300.) / 100.;
     let y = r.bottom() - 49.;
@@ -358,6 +391,9 @@ fn needle(ui: &Ui, r: Rect, cents: f32, raw: f32) {
             FG,
         );
     }
+    let Some((cents, raw)) = reading else {
+        return;
+    };
     p.circle_filled(pos2(x(raw), y), 4., BLUE);
     p.vline(
         x(cents),
@@ -417,7 +453,7 @@ impl Trace {
             });
         let min = lo.floor().min(self.target(n) - 1.);
         let max = hi.ceil().max(self.target(n) + 1.);
-        let (r, response) = graph(ui, (ui.available_height() - 100.).clamp(170., 400.));
+        let (r, response) = graph(ui, (ui.available_height() - 100.).clamp(108., 440.));
         let chart = Rect::from_min_max(r.min + vec2(63., 15.), r.max - vec2(25., 30.));
         let x = |at: f32| chart.right() - (end - at) / span * chart.width();
         let y = |note: f32| chart.bottom() - (note - min) / (max - min) * chart.height();

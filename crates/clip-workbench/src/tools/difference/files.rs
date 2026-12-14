@@ -169,9 +169,11 @@ fn float_wav_roundtrip() {
 fn saved_project_preserves_rate_and_rejects_external_edits() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("demo.json");
-    let mut d = Difference::default();
-    d.rate = 44100;
-    d.timed = true;
+    let mut d = Difference {
+        rate: 44100,
+        timed: true,
+        ..Default::default()
+    };
     d.project_file.path = path.to_str().unwrap().into();
     d.refresh_project();
     d.save_project().unwrap();

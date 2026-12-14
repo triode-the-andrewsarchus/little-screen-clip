@@ -3,7 +3,6 @@ mod editor;
 pub(super) mod files;
 pub(super) mod graph;
 pub(super) mod picker;
-mod wayland_drop;
 use super::{super::cache::Cache, measure::*};
 use artwork::*;
 use egui::{Color32, Context, Pos2, Rect, Sense, TextureHandle, Ui, pos2, vec2};
@@ -21,31 +20,23 @@ enum View {
 pub(crate) struct Studio {
     pub(super) editor: editor::Editor,
     files: files::Files,
-    drops: Option<wayland_drop::Target>,
+    pub(super) hovering: bool,
     art: Option<Artwork>,
     preview: Cache<Preview, TextureHandle>,
     view: View,
     split: Option<f32>,
     method: Option<DitherMethod>,
 }
-impl Studio {
-    pub(crate) fn attach(&mut self, cc: &eframe::CreationContext<'_>) {
-        self.drops = wayland_drop::Target::new(cc);
+fn compact_spacing(ui: &mut Ui) {
+    if ui.available_width() < 1100. {
+        ui.spacing_mut().button_padding.x = 6.;
+        ui.spacing_mut().item_spacing.x = 4.;
     }
+}
+
+impl Studio {
     pub(crate) fn saving(&self) -> bool {
         self.files.saving()
-    }
-    // One Wayland URI listener owns the surface. Route its result to the
-    // visible tool, with winit's dropped files as the X11 fallback.
-    pub(super) fn dropped(&mut self, ctx: &Context, active: bool) -> Option<std::path::PathBuf> {
-        let native = self
-            .drops
-            .as_mut()
-            .and_then(|target| target.poll(ctx, active));
-        if !active {
-            return None;
-        }
-        native.or_else(|| ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned())))
     }
     pub(super) fn poll(&mut self, ctx: &Context, dropped: Option<std::path::PathBuf>) {
         if let Some(path) = dropped {
@@ -61,6 +52,7 @@ impl Studio {
         }
     }
     pub(super) fn toolbar(&mut self, ui: &mut Ui) {
+        compact_spacing(ui);
         self.editor.toolbar(ui);
         if let Some(art) = &self.art {
             ui.separator();
@@ -90,8 +82,9 @@ impl Studio {
             let start = ui.cursor().top();
             self.files.show(ui, item, &self.editor.graph, *method, art);
             let controls = ui.cursor().top() - start;
+            compact_spacing(ui);
             let height =
-                (available - controls - 204.).clamp(226., (ui.available_width() / 3.).max(226.));
+                (available - controls - 195.).clamp(158., (ui.available_width() / 3.).max(158.));
             let mut map = Mapping::default();
             ui.columns(3, |cols| {
                 let [graph, picker, ui] = cols else { return };
@@ -99,8 +92,6 @@ impl Studio {
                 map.colors = self.editor.graph.colors();
 
                 self.files.references(ui, art);
-                let dropping = self.drops.as_ref().is_some_and(|d| d.hovering())
-                    || ui.input(|i| !i.raw.hovered_files.is_empty());
                 map.method = *method;
                 let key = Preview(map.clone(), art.small.clone(), ui.ctx().clone());
                 let texture = self
@@ -116,7 +107,7 @@ impl Studio {
                     texture.as_ref(),
                     &self.view,
                     split,
-                    dropping,
+                    self.hovering,
                 );
                 if let Some(rgb) = point {
                     self.editor.assign(rgb);
@@ -124,7 +115,8 @@ impl Studio {
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut self.view, View::Original, "Original");
                     ui.selectable_value(&mut self.view, View::Split, "Split");
-                    ui.selectable_value(&mut self.view, View::Result, "Recolored");
+                    ui.selectable_value(&mut self.view, View::Result, "Result")
+                        .on_hover_text("Show the recolored image");
                     self.files.save_image(ui, &self.editor.graph, &map, art);
                 });
                 ui.horizontal_wrapped(|ui| {
@@ -233,15 +225,13 @@ fn swatches(
 ) {
     ui.horizontal(|ui| {
         ui.strong(format!("{} colors", colors.len()));
-        if ui.button("Copy HEX").clicked() {
-            ui.ctx().copy_text(
-                colors
-                    .iter()
-                    .map(|&c| hex(color(c)))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-        }
+        crate::tools::view::copy_action(ui, "Copy HEX", !colors.is_empty(), || {
+            colors
+                .iter()
+                .map(|&c| hex(color(c)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
         egui::ScrollArea::horizontal()
             .id_salt("strip")
             .show(ui, |ui| {

@@ -25,6 +25,13 @@ impl<K: PartialEq + Clone + Send + 'static, V: Send + 'static> Cache<K, V> {
     pub fn cancel(&mut self) {
         self.pending = None;
     }
+    /// Last successful value, only after work for the current request has settled.
+    pub fn completed(&self) -> Option<&V> {
+        if self.pending.is_some() {
+            return None;
+        }
+        self.ready.as_ref()?.1.as_ref().ok()
+    }
     pub fn updating(&self) -> Option<(&K, &V)> {
         self.pending.as_ref()?;
         let (key, result) = self.ready.as_ref()?;

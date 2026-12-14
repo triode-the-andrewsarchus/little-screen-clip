@@ -84,25 +84,6 @@ impl Dictionary {
     pub(in crate::tools) fn headwords(&self) -> &HashSet<String> {
         &self.known
     }
-    pub(in crate::tools) fn pronunciation(
-        &mut self,
-        word: &str,
-    ) -> Result<(String, String, Vec<String>)> {
-        renew(&mut self.bundled)?;
-        let mut stmt = self
-            .bundled
-            .prepare("SELECT ipa, rime FROM word_rimes WHERE word=?1")?;
-        let (ipa, rime): (String, String) =
-            stmt.query_row([word], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let mut stmt = self.bundled.prepare(
-            "SELECT word FROM word_rimes WHERE ipa=?1 AND word!=?2 ORDER BY word LIMIT 100",
-        )?;
-        let same = stmt
-            .query_map([&ipa, word], |r| r.get(0))?
-            .collect::<Result<Vec<_>>>()?;
-        Ok((ipa, rime, same))
-    }
-
     pub fn open() -> Result<Self, String> {
         let mut dict = Self::bundled()?;
         if let Some(path) = local_path()

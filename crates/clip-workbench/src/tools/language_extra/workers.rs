@@ -1,10 +1,10 @@
 //! Optional offline helpers run outside the UI and receive text over stdin.
-use super::{Cache, Ui, copy, editor, panel};
+use super::{Cache, Ui, editor};
 use little_clip_core::{CommandRequest, process::resolve_bundled_script};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{path::PathBuf, sync::atomic::AtomicBool, time::Duration};
 
-fn helper<T: DeserializeOwned>(
+pub(super) fn helper<T: DeserializeOwned>(
     kind: &str,
     args: &[&str],
     text: &str,
@@ -56,19 +56,11 @@ fn helper<T: DeserializeOwned>(
     serde_json::from_slice(&output.stdout).map_err(|e| format!("Invalid {kind} result ({e})."))
 }
 
-fn clear_or_cancel(ui: &mut Ui, pending: bool) -> bool {
-    if pending {
-        ui.spinner();
-    }
-    ui.button(if pending { "Cancel" } else { "Clear result" })
-        .clicked()
-}
 #[derive(Deserialize)]
 struct Scan {
     line: String,
     scan: String,
-    meter: String,
-    stress: String,
+    syllables: Vec<Syllable>,
     foot: String,
     score: f64,
 }
@@ -83,225 +75,236 @@ pub(super) struct Scansion {
     requested: bool,
     result: Cache<(String, usize), Vec<Scan>>,
 }
+
+#[derive(Deserialize)]
+struct Syllable {
+    text: String,
+    ipa: String,
+    word: usize,
+    strong: bool,
+    stressed: bool,
+}
+
 impl Scansion {
-    pub(super) fn show(&mut self, ui: &mut Ui) {
+    fn editor(&mut self, ui: &mut Ui, height: f32, hand: Option<&str>) {
         let previous = self.language;
-        ui.horizontal_wrapped(|ui|{
-            ui.strong("Prosodic");
-            ui.selectable_value(&mut self.language,0,"English");
-            ui.selectable_value(&mut self.language,1,"Finnish");
-            if ui.button("Example").clicked(){
-                self.language=0;
-                self.text="Shall I compare thee to a summer’s day?\nThou art more lovely and more temperate.".into();
-                self.requested=false;
-            }
-        });
-        if editor(
-            ui,
-            &mut self.text,
-            "One line of verse per line…",
-            146.,
-            5200,
-        ) || previous != self.language
-        {
-            self.requested = false;
-        }
         ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.language, 0, "English");
+            ui.selectable_value(&mut self.language, 1, "Finnish");
+            ui.separator();
+            if super::view::left_hand(ui, hand, &mut self.text, 5200) {
+                self.requested = false;
+            }
             if ui
-                .add_enabled(
-                    !self.text.trim().is_empty(),
-                    egui::Button::new("Scan verse"),
-                )
+                .add_enabled(!self.text.is_empty(), egui::Button::new("Clear"))
                 .clicked()
             {
+                self.text.clear();
+                self.requested = false;
+            }
+            ui.weak("Up to 32 lines, 22 syllables per line");
+        });
+        let changed = editor(
+            ui,
+            &mut self.text,
+            "Write or paste verse, one line at a time…",
+            (height * 0.18).clamp(82., 166.),
+            5200,
+        );
+        if changed || previous != self.language {
+            self.requested = false;
+        }
+    }
+    fn start(&mut self, ui: &mut Ui, shortcut: bool) {
+        let pending = self.requested && self.result.is_pending();
+        let ready = !self.text.trim().is_empty();
+        ui.horizontal_wrapped(|ui| {
+            if pending {
+                if ui.button("Cancel").clicked() {
+                    self.requested = false;
+                }
+                ui.spinner();
+                ui.weak("Scanning with Prosodic…");
+            } else if super::view::primary(ui, "Scan verse", ready) || ready && shortcut {
                 self.result = Cache::default();
                 self.requested = true;
             }
-            if self.requested && clear_or_cancel(ui, self.result.is_pending()) {
-                self.requested = false;
+            if self.requested
+                && let Some(lines) = self.result.completed()
+            {
+                super::view::copy_action(ui, "Copy scansion", true, || {
+                    lines
+                        .iter()
+                        .map(|s| s.scan.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                });
+                ui.weak("Filled marks show strong beats or stressed syllables.");
+                ui.colored_label(ui.visuals().warn_fg_color, "Amber marks a mismatch.");
+            } else if ready && !pending {
+                ui.weak("Ctrl+Enter");
             }
-            ui.weak("Up to 32 lines of 22 syllables each");
         });
+        if !ready {
+            let samples: &[(&str, &str)] = if self.language == 0 {
+                &[
+                    (
+                        "Shall I compare thee to a summer’s day?\nThou art more lovely and more temperate.",
+                        "Shakespeare · Sonnet 18",
+                    ),
+                    (
+                        "The curfew tolls the knell of parting day,\nThe lowing herd wind slowly o’er the lea,",
+                        "Thomas Gray · Elegy",
+                    ),
+                ]
+            } else {
+                &[("Mieleni minun tekevi\naivoni ajattelevi", "Kalevala")]
+            };
+            if let Some(verse) = super::examples(ui, "Scan a sample with Prosodic", samples) {
+                self.text = verse.into();
+                self.result = Cache::default();
+                self.requested = true;
+            }
+        }
+    }
+    pub(super) fn show(&mut self, ui: &mut Ui, height: f32, hand: Option<&str>) {
+        let shortcut = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
+        self.editor(ui, height, hand);
+        self.start(ui, shortcut);
         if !self.requested {
             self.result.cancel();
             return;
         }
+        let pending = self.result.is_pending();
         let Some(lines) = self
             .result
             .get(ui, false, (self.text.clone(), self.language), scan)
         else {
             return;
         };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                "Strong positions are capitalized. + strong or stressed, − weak or unstressed.",
-            );
-            if ui.button("Copy scansion").clicked() {
-                ui.ctx().copy_text(
-                    lines
-                        .iter()
-                        .map(|s| s.scan.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                );
-            }
-        });
-        for (i, result) in lines.iter().enumerate() {
-            panel(ui, &format!("{}    {}", i + 1, result.line), |ui| {
-                ui.heading(&result.scan);
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(&result.foot);
-                    ui.monospace(format!(
-                        "Meter  {}    Stress  {}",
-                        result.meter, result.stress
-                    ));
-                    ui.weak(format!("Penalty {:.1}", result.score))
-                        .on_hover_text(
-                            "Lower scores indicate fewer metrical constraint violations.",
-                        );
-                });
-            });
+        if pending {
+            ui.ctx().request_repaint();
+        }
+        for (i, line) in lines.iter().enumerate() {
+            ui.push_id(i, |ui| line.chart(ui, i + 1));
         }
     }
 }
-#[derive(Deserialize)]
-struct Pack {
-    id: String,
-    source: String,
-    target: String,
-    size: u64,
-}
-fn list(_: (), cancel: &AtomicBool) -> Result<Vec<Pack>, String> {
-    helper("translate", &[], "", cancel)
-}
-fn translate((text, id): (String, String), cancel: &AtomicBool) -> Result<String, String> {
-    helper("translate", &[&id], &text, cancel)
-}
-#[derive(Default)]
-pub(super) struct Translation {
-    packs: Cache<(), Vec<Pack>>,
-    selected: usize,
-    source: String,
-    requested: bool,
-    result: Cache<(String, String), String>,
-}
-impl Translation {
-    pub(super) fn show(&mut self, ui: &mut Ui, height: f32) {
+
+impl Scan {
+    fn chart(&self, ui: &mut Ui, index: usize) {
+        ui.separator();
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Offline translation");
-            if ui.button("Refresh packs").clicked() {
-                self.packs = Cache::default();
-                self.selected = 0;
-                self.requested = false;
-                self.result = Cache::default();
-            }
+            ui.weak(index.to_string());
+            ui.strong(&self.line);
+            ui.weak(format!("{}  ·  {} syllables",self.foot,self.syllables.len()))
+                .on_hover_text(format!("Prosodic penalty {:.1} for this reading. Lower scores indicate a closer fit to the meter.",self.score));
         });
-        let Some(packs) = self.packs.get(ui, false, (), list) else {
-            return;
-        };
-        if packs.is_empty() {
-            panel(ui, "Install a local language pair", |ui| {
-                ui.label("Extract a trusted SentencePiece Argos pack in the models directory. Each pair needs its own folder with metadata.json, sentencepiece.model and model/.");
-                copy(
-                    ui,
-                    "Copy directory",
-                    "~/.local/share/little-screen-clip/translate/models",
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(75., 86.), egui::Sense::hover());
+            for (label, dy, help) in [
+                (
+                    "Meter",
+                    44.,
+                    "The pattern of strong and weak positions inferred by Prosodic.",
+                ),
+                ("Stress", 70., "Pronunciation stress on the syllable."),
+            ] {
+                let bounds = ui.painter().text(
+                    rect.left_top() + egui::vec2(3., dy),
+                    egui::Align2::LEFT_CENTER,
+                    label,
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    ui.visuals().text_color(),
                 );
-                ui.label("The helper uses CTranslate2 and SentencePiece on the CPU. The English to Spanish example takes about 91 MiB plus a 146 MiB Python environment.");
-                copy(
-                    ui,
-                    "Copy setup command",
-                    "uv venv --python 3.12 ~/.local/share/little-screen-clip/translate && uv pip install --python ~/.local/share/little-screen-clip/translate/bin/python ctranslate2 sentencepiece",
-                );
-            });
-            return;
-        }
-        let old = self.selected;
-        ui.horizontal_wrapped(|ui| {
-            for (i, p) in packs.iter().enumerate() {
-                ui.selectable_value(
-                    &mut self.selected,
-                    i,
-                    format!(
-                        "{} → {}   ·   {:.0} MiB",
-                        p.source,
-                        p.target,
-                        p.size as f64 / 1048576.
-                    ),
-                );
+                ui.interact(bounds, ui.scope_id().with(label), egui::Sense::hover())
+                    .on_hover_text(help);
             }
-        });
-        let p = &packs[self.selected];
-        if old != self.selected {
-            self.requested = false;
-        }
-        let mut reverse = None;
-        ui.columns(2, |cols| {
-            let ui = &mut cols[0];
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(&p.source);
-                if ui
-                    .add_enabled(
-                        !self.source.trim().is_empty(),
-                        egui::Button::new("Translate"),
-                    )
-                    .clicked()
-                {
-                    self.requested = true;
-                    self.result = Cache::default();
-                }
-                if ui.button("Clear").clicked() {
-                    self.source.clear();
-                    self.requested = false;
-                }
-            });
-            if editor(
-                ui,
-                &mut self.source,
-                "Write or paste text…",
-                (height - 130.).max(160.),
-                8192,
-            ) {
-                self.requested = false;
-            }
-            let ui = &mut cols[1];
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(&p.target);
-                if self.requested && clear_or_cancel(ui, self.result.is_pending()) {
-                    self.requested = false;
-                }
-            });
-            if !self.requested {
-                self.result.cancel();
-                return;
-            }
-            let Some(result) =
-                self.result
-                    .get(ui, false, (self.source.clone(), p.id.clone()), translate)
-            else {
-                return;
-            };
-            ui.horizontal_wrapped(|ui| {
-                copy(ui, "Copy translation", result);
-                if let Some(idx) = packs
-                    .iter()
-                    .position(|pack| pack.source == p.target && pack.target == p.source)
-                    && ui.button("Translate back").clicked()
-                {
-                    reverse = Some((idx, result.clone()));
-                }
-            });
-            egui::ScrollArea::vertical()
-                .max_height((height - 170.).max(160.))
+            let gap = 9.;
+            let groups = self.syllables.chunk_by(|a, b| a.word == b.word);
+            let gaps = groups.count().saturating_sub(1);
+            let width = ((ui.available_width() - gap * gaps as f32 - 4.)
+                / self.syllables.len().max(1) as f32)
+                .clamp(38., 104.);
+            egui::ScrollArea::horizontal()
+                .id_salt("feet")
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.label(result);
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for word in self.syllables.chunk_by(|a, b| a.word == b.word) {
+                            egui::Frame::NONE
+                                .fill(ui.visuals().faint_bg_color)
+                                .corner_radius(5.)
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.x = 0.;
+                                    for slot in word {
+                                        slot.draw(ui, width);
+                                    }
+                                });
+                        }
+                    });
                 });
         });
-        if let Some((index, text)) = reverse {
-            self.selected = index;
-            self.source = text;
-            self.requested = true;
+    }
+}
+impl Syllable {
+    fn draw(&self, ui: &mut Ui, min_width: f32) {
+        let mismatch = self.strong != self.stressed;
+        let color = if mismatch {
+            ui.visuals().warn_fg_color
+        } else {
+            ui.visuals().hyperlink_color
+        };
+        let galley = ui.painter().layout_no_wrap(
+            self.text.clone(),
+            egui::TextStyle::Body.resolve(ui.style()),
+            ui.visuals().strong_text_color(),
+        );
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(min_width.max(galley.size().x + 14.), 86.),
+            egui::Sense::hover(),
+        );
+        let shade = if mismatch {
+            color.gamma_multiply(0.13)
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        let fill = if response.hovered() {
+            ui.visuals().widgets.hovered.bg_fill
+        } else {
+            shade
+        };
+        ui.painter().rect_filled(rect, 4., fill);
+        ui.painter().galley(
+            rect.center_top() + egui::vec2(0., 16.) - galley.size() * 0.5,
+            galley,
+            color,
+        );
+        for (dy, strong) in [(44., self.strong), (70., self.stressed)] {
+            let at = rect.center_top() + egui::vec2(0., dy);
+            if strong {
+                ui.painter().circle_filled(at, 6., color);
+            } else {
+                ui.painter().circle_stroke(
+                    at,
+                    4.,
+                    egui::Stroke::new(1.4, ui.visuals().weak_text_color()),
+                );
+            }
         }
+        response.on_hover_text(format!(
+            "{}  /{}/\n{} position, {} syllable",
+            self.text,
+            self.ipa,
+            if self.strong { "Strong" } else { "Weak" },
+            if self.stressed {
+                "stressed"
+            } else {
+                "unstressed"
+            }
+        ));
     }
 }
 #[cfg(test)]
@@ -316,18 +319,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(lines[0].foot, "iambic");
-        assert_eq!(lines[0].meter, "-+-+-+-+-+");
+        let slots = &lines[0].syllables;
+        assert_eq!(slots.len(), 10);
+        assert!(
+            slots
+                .iter()
+                .enumerate()
+                .all(|(i, s)| s.strong == (i % 2 == 1))
+        );
+        assert_eq!(slots[2].word, slots[3].word);
+        assert_eq!(slots[7].word, slots[8].word);
+        assert_ne!(slots[7].word, slots[6].word);
+        assert_eq!(slots[5].text, "to");
+        assert!(!slots[5].stressed);
     }
+
     #[test]
-    #[ignore = "requires local en_es model"]
-    fn english_to_spanish() {
-        let cancel = AtomicBool::new(false);
-        let pack = list((), &cancel)
-            .unwrap()
-            .into_iter()
-            .find(|p| p.source == "English" && p.target == "Spanish")
-            .unwrap();
-        let result = translate(("Hello world!".into(), pack.id), &cancel).unwrap();
-        assert!(result.to_lowercase().contains("hola"));
+    #[ignore = "requires Prosodic and NLTK punkt_tab"]
+    fn finnish() {
+        let lines = scan(("Mieleni minun tekevi".into(), 1), &AtomicBool::new(false)).unwrap();
+        assert_eq!(lines[0].syllables.len(), 8);
     }
 }

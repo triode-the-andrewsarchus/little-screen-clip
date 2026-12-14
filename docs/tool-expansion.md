@@ -1,6 +1,8 @@
 # Workbench expansion tracker
 
-Each row tracks implementation, checks, and visual review separately. “Passed” covers automated or interactive checks. “Screen” indicates visual inspection only. “Synthetic” uses test audio, simulated devices or generated events. “Reviewed” refers to the running UI. Hardware and third-party runtime checks are listed separately below.
+See the [page-by-page interaction review](workbench-ui-review.md) for follow-up on the initial interfaces.
+
+Each row tracks implementation, checks, and visual review separately. “Passed” covers automated or interactive checks. “Synthetic” uses test audio, simulated devices or generated events. “Reviewed” refers to the running UI. Hardware and third-party runtime checks are listed separately below.
 
 | Area | Tool and acceptance criteria | Implementation | Check | UI |
 |---|---|---|---|---|
@@ -14,10 +16,10 @@ Each row tracks implementation, checks, and visual review separately. “Passed�
 | Calculators | Audit standard conversion support and precision details | Implemented | Passed | Reviewed |
 | Language | Readability, frequency and repeats | Implemented | Passed | Reviewed |
 | Language | Word finder, anagrams and wildcards | Implemented | Passed | Reviewed |
-| Language | Phonetics, stress and sound matches | Implemented | Passed | Reviewed |
+| Language | Pronunciation and homophones in Word lookup | Implemented | Passed | Reviewed |
 | Language | Prosodic scansion | Implemented | Passed | Reviewed |
 | Language | Unicode and normalization | Implemented | Passed | Reviewed |
-| Language | Semantic word explorer | Implemented | Passed | Reviewed |
+| Language | Semantic relationships in Word lookup | Implemented | Passed | Reviewed |
 | Language | Writing checks | Implemented | Passed | Reviewed |
 | Language | Offline translation and model footprint | Implemented | Passed | Reviewed |
 | Art | Color lab, light and paint, contrast, harmony | Implemented | Passed | Reviewed |
@@ -27,23 +29,23 @@ Each row tracks implementation, checks, and visual review separately. “Passed�
 | Art | Composition guides and overlay | Implemented | Passed | Reviewed |
 | Art | Pixel art, sheets and tiles | Implemented | Passed | Reviewed |
 | Art | Typography and glyph coverage | Implemented | Passed | Reviewed |
-| Art | Lighting reference and IC-Light feasibility | Implemented | Passed | Reviewed |
+| Art | Shading reference and local IC-Light relighting | Implemented | Passed | Reviewed |
 | Art | Procedural textures (visible TODO) | Placeholder | Deferred | Reviewed |
 | Networking | HTTP client | Implemented | Passed | Reviewed |
 | Networking | Certificate viewer | Implemented | Passed | Reviewed |
 | Networking | URL inspector | Implemented | Passed | Reviewed |
-| Networking | Service discovery | Implemented | Screen | Reviewed |
-| Networking | Event history | Implemented | Screen | Reviewed |
+| Networking | Service discovery | Implemented | Passed | Reviewed |
+| Networking | Event history | Implemented | Passed | Reviewed |
 | Networking | Wi-Fi (visible TODO) | Placeholder | Deferred | Reviewed |
 | Developer | Regex and replacements | Implemented | Passed | Reviewed |
 | Developer | Structured data and validation | Implemented | Passed | Reviewed |
 | Developer | Encoding and decoding | Implemented | Passed | Reviewed |
-| Developer | File and text hashes | Implemented | Screen | Reviewed |
-| Developer | Timestamp inspector | Implemented | Screen | Reviewed |
-| Developer | UUID inspect and create | Implemented | Screen | Reviewed |
+| Developer | File and text hashes | Implemented | Passed | Reviewed |
+| Developer | Timestamp inspector | Implemented | Passed | Reviewed |
+| Developer | UUID inspect and create | Implemented | Passed | Reviewed |
 | Developer | Systemd service and timer generator | Implemented | Passed | Reviewed |
 | Developer | Local SQLite scratchpad | Implemented | Passed | Reviewed |
-| Developer | Synthetic data | Implemented | Screen | Reviewed |
+| Developer | Synthetic data | Implemented | Passed | Reviewed |
 | Audio | Named channel configuration and routing | Implemented | Synthetic | Reviewed |
 | Audio | Stereo mic recording and gain match | Implemented | Synthetic | Reviewed |
 | Audio | Pre-effects tuner, instrument and voice | Implemented | Synthetic | Reviewed |
@@ -60,7 +62,7 @@ Each row tracks implementation, checks, and visual review separately. “Passed�
 | Audio | Retakes, waveform markers, undo, crossfade and close guard | Implemented | Synthetic | Reviewed |
 | Audio | WAV, SoundFont 2, SFZ, Bitwig and Decent Sampler export | Implemented | Synthetic | Reviewed |
 | Time | Calendar, durations and business days | Implemented | Passed | Reviewed |
-| Time | World clocks and meeting planner | Implemented | Screen | Reviewed |
+| Time | World clocks and meeting planner | Implemented | Passed | Reviewed |
 | Time | Timers, stopwatches and Pomodoro | Implemented | Passed | Reviewed |
 | Time | Task tracking | Implemented | Passed | Reviewed |
 | Time | Frame rates and timecode | Implemented | Passed | Reviewed |
@@ -87,7 +89,7 @@ Each row tracks implementation, checks, and visual review separately. “Passed�
 
 - Native audio uses PipeWire 0.3.52 or newer. An isolated null graph passed 19,456 stereo frames. No physical send or recording has been enabled. See [routing and model credits](../crates/clip-workbench/assets/live_audio/README.md).
 - The optional local Herbie 2.3 and Racket installation used about 942 MiB here. Three numerical examples ran successfully.
-- [Language tools](../crates/clip-workbench/src/tools/language_extra/README.md) describe the optional Prosodic environment and a local English-to-Spanish translation pack. [Distribution notes](workbench-distribution.md) cover the unresolved package license.
-- [Science sources](../crates/clip-workbench/src/tools/science/SOURCES.md) explain the limits of optics, eclipse and enclosure models. Art lighting is analytic. No IC-Light models ship with the workbench.
+- [Language tools](../crates/clip-workbench/src/tools/language_extra/README.md) describe the optional Prosodic environment and 22 offline translation directions between English and 11 other languages. [Distribution notes](workbench-distribution.md) cover the unresolved package license.
+- [Science sources](../crates/clip-workbench/src/tools/science/SOURCES.md) explain the limits of optics, eclipse and enclosure models. The [lighting guide](art.md#lighting) covers the local IC-Light installation, image comparison and full-size export. Models stay outside the release bundle.
 - A separate PipeWire graph exercised stereo capture and MIDI timing. FluidSynth rendered a looped SoundFont through release. Other sampler formats received file and mapping checks. Listening tests with physical instruments and third-party sampler hosts remain open.
 - [Analysis results](../crates/clip-workbench/src/tools/multisample/analysis/README.md) cover generated noise and synthetic notes. The piano curve is manually adjustable. Real pianos need instrument-specific evaluation.

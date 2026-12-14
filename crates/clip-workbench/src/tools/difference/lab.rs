@@ -161,8 +161,8 @@ impl Lab {
             )
         } else {
             (
-                "Analyze from",
-                "Sets the start of the path for pole and zero analysis. The waveform comes from your equations.",
+                "Pole analysis",
+                "This signal starts the pole and zero analysis. Playback follows the equations.",
             )
         };
         egui::Grid::new("lab_route")
@@ -185,7 +185,7 @@ impl Lab {
                 }
             });
         if names.len() > 1 {
-            ui.weak(explanation);
+            ui.add(egui::Label::new(egui::RichText::new(explanation).weak()).wrap());
         }
         if self.input == self.output {
             self.sweep = false;
@@ -379,6 +379,16 @@ fn play(player: &mut Option<rodio::Player>, data: &[f64], rate: u32) -> Result<(
     *player = Some(p);
     Ok(())
 }
+fn signal_plot<'a>(ui: &Ui, a: &Analysis, plot: Plot<'a>) -> Plot<'a> {
+    plot.height(
+        (ui.available_height() - if a.stability.is_ok() { 183. } else { 106. }).clamp(190., 650.),
+    )
+    .grid_spacing(22.0..=330.0)
+    .grid_color(ui.visuals().text_color().gamma_multiply(0.52))
+    .allow_drag(false)
+    .allow_scroll(false)
+    .allow_zoom(false)
+}
 fn waveform(ui: &mut Ui, a: &Analysis, rate: u32, fixed: bool) {
     if fixed {
         let rms = (a
@@ -391,11 +401,7 @@ fn waveform(ui: &mut Ui, a: &Analysis, rate: u32, fixed: bool) {
             .sqrt();
         ui.monospace(format!("{} overflows · RMS error {rms:.5e}", a.clips));
     }
-    Plot::new("lab_signals")
-        .height((ui.available_height() - 130.).clamp(190., 650.))
-        .allow_drag(false)
-        .allow_scroll(false)
-        .allow_zoom(false)
+    signal_plot(ui, a, Plot::new("lab_signals"))
         .legend(Legend::default())
         .y_axis_label("Amplitude")
         .x_axis_label("Seconds")
@@ -472,11 +478,7 @@ fn response(ui: &mut Ui, a: &Analysis, rate: u32, chart: &mut usize, selected: &
         }
     });
 
-    Plot::new(("response", *chart))
-        .height((ui.available_height() - 130.).clamp(190., 650.))
-        .allow_drag(false)
-        .allow_scroll(false)
-        .allow_zoom(false)
+    signal_plot(ui, a, Plot::new(("response", *chart)))
         .x_axis_label("Hz")
         .show(ui, |p| {
             if *chart != 4
@@ -522,14 +524,20 @@ fn stability(ui: &mut Ui, a: &Analysis) {
                 "Linear recurrence · {label} · radial margin {:.6}",
                 s.margin
             ));
-            for (name, roots) in [("Poles", &s.poles), ("Zeros", &s.zeros)] {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(name);
-                    for z in roots {
-                        ui.monospace(format!("{:.5}{:+.5}i", z.re, z.im));
+            egui::ScrollArea::vertical()
+                .id_salt("roots")
+                .min_scrolled_height(0.)
+                .max_height(95.)
+                .show(ui, |ui| {
+                    for (name, roots) in [("Poles", &s.poles), ("Zeros", &s.zeros)] {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(name);
+                            for z in roots {
+                                ui.monospace(format!("{:.5}{:+.5}i", z.re, z.im));
+                            }
+                        });
                     }
                 });
-            }
         }
         Err(e) => {
             ui.weak(e);

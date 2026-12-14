@@ -31,3 +31,8 @@ depend on the system font inventory.
 
 `FiraSans-Regular.ttf` supplies the shared desktop Latin face. Its original
 license is `FiraSans-OFL.txt`; moving the asset here does not change the font.
+
+The unmodified Noto Sans Arabic, Bengali and Devanagari regular fonts from
+the system Noto font package provide language-tool fallbacks, including Urdu
+and Hindi. See NotoSans-language-OFL.txt for the upstream projects, copyright
+notices and SIL Open Font License.

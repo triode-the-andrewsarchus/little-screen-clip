@@ -1,7 +1,7 @@
 //! Bundled metric-compatible SVG text faces, without system-font discovery.
 use std::sync::{Arc, LazyLock};
 
-pub use clip_font_assets::{CJK_FONT_BYTES, EMOJI_FONT_BYTES, GRAPHVIZ_FONT_BYTES};
+pub use clip_font_assets::{CJK_FONT_BYTES, EMOJI_FONT_BYTES, GRAPHVIZ_FONT_BYTES, LANGUAGE_FONTS};
 
 /// Shared by SVG renderers and guarded readers. Only bundled data is loaded.
 pub fn svg_fonts() -> &'static Arc<resvg::usvg::fontdb::Database> {

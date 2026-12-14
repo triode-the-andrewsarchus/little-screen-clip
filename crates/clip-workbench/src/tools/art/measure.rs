@@ -31,6 +31,14 @@ impl Region {
         let [w, h] = self.size();
         ((w - 1) as f64).hypot((h - 1) as f64)
     }
+    pub fn angle(self) -> Option<f64> {
+        let Self(Pixel(x, y), Pixel(u, v)) = self;
+        (self.0 != self.1).then(|| {
+            (y as f64 - v as f64)
+                .atan2(u as f64 - x as f64)
+                .to_degrees()
+        })
+    }
     pub fn describe(self) -> String {
         let [w, h] = self.size();
         format!("{w} × {h} px")
@@ -106,6 +114,13 @@ mod tests {
         let r = Region(Pixel(9, 2), Pixel(6, 6));
         assert_eq!(r.size(), [4, 5]);
         assert_eq!(r.distance(), 5.);
+    }
+    #[test]
+    fn angle_counts_upwards_and_distinguishes_single_pixels() {
+        let a = Pixel(5, 5);
+        assert_eq!(Region(a, a).angle(), None);
+        assert_eq!(Region(a, Pixel(8, 2)).angle(), Some(45.));
+        assert_eq!(Region(a, Pixel(5, 8)).angle(), Some(-90.));
     }
     #[test]
     fn full_screen_histogram_agrees_with_small_region() {

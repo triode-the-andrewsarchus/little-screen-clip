@@ -23,13 +23,8 @@ impl View {
     pub(super) fn diff(&self) -> bool {
         self.mode == 4
     }
-    pub(super) fn controls(&mut self, ui: &mut Ui, compare: bool) {
+    pub(super) fn controls(&mut self, ui: &mut Ui, modes: &[&str]) {
         ui.horizontal_wrapped(|ui| {
-            let modes: &[&str] = if compare {
-                &["Split", "A", "B", "Blink", "Difference"]
-            } else {
-                &["Split", "Original", "Simulation", "Blink"]
-            };
             choices(ui, &mut self.mode, modes);
             if self.diff() {
                 ui.add(
@@ -48,8 +43,15 @@ impl View {
                     .logarithmic(true)
                     .suffix("×"),
             );
-            ui.weak("Scroll to zoom · drag to pan");
+            if self.mode == 3 {
+                ui.strong("Hold Space for original");
+            }
         });
+    }
+    pub(super) fn original(&mut self, ui: &mut Ui, art: &Artwork, height: f32) {
+        let mode = std::mem::replace(&mut self.mode, 1);
+        self.canvas(ui, art, None, None, (height - 34.).max(100.), None);
+        self.mode = mode;
     }
     fn navigate(
         &mut self,
@@ -103,24 +105,24 @@ impl View {
         &mut self,
         ui: &mut Ui,
         a: &Artwork,
-        b: Option<&Artwork>,
+        b: Option<&RgbaImage>,
         target: Option<&TextureHandle>,
         height: f32,
-        filter: &Filter,
+        filter: Option<&Filter>,
     ) {
         let (outer, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
+        let response = response.on_hover_cursor(egui::CursorIcon::Crosshair);
         let p = ui.painter_at(outer);
         p.rect_filled(outer, 5., ui.visuals().extreme_bg_color);
         let (r, handle) = self.navigate(ui, outer, &response, a);
         let split = self.mode == 0;
         let divider = handle.center().x;
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
-        let blink = self.mode == 3 && ui.input(|i| ((i.time * 2.) as u64).is_multiple_of(2));
-        if self.mode == 3 {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(60));
-        }
+        let blink = self.mode == 3
+            && !ui.ctx().text_edit_focused()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input(|i| i.focused && i.key_down(egui::Key::Space));
         if split || self.mode == 1 || blink {
             let mut clip = outer;
             if split {
@@ -169,8 +171,8 @@ fn inspect(
     pointer: Option<Pos2>,
     r: Rect,
     a: &Artwork,
-    b: Option<&Artwork>,
-    filter: &Filter,
+    b: Option<&RgbaImage>,
+    filter: Option<&Filter>,
     split: bool,
 ) {
     if let Some(pos) = pointer.filter(|p| r.contains(*p)) {
@@ -182,21 +184,24 @@ fn inspect(
         };
         let (x, y, a) = sample(&a.full);
         let other = if let Some(b) = b {
-            sample(&b.full).2
-        } else if let Filter::Vision(kind, pct) = *filter {
-            simulate(a, kind, pct)
+            sample(b).2
+        } else if let Some(Filter::Vision(kind, pct)) = filter {
+            simulate(a, *kind, *pct)
         } else {
             a
         };
         let code = |[r, g, b, a]: [u8; 4]| format!("#{r:02X}{g:02X}{b:02X}{a:02X}");
-        ui.monospace(format!(
-            "x {x}   y {y}     {}   →   {}",
-            code(a),
-            code(other)
-        ));
+        let change = if b.is_some() || filter.is_some() {
+            format!("    →   {}", code(other))
+        } else {
+            String::new()
+        };
+        ui.monospace(format!("x {x}   y {y}     {}{change}", code(a)));
     } else {
         ui.weak(if !split {
-            "Hover to inspect original pixels"
+            "Scroll to zoom · drag to pan · double-click to fit"
+        } else if filter.is_none() {
+            "Original on the left · relit on the right · drag the divider"
         } else if b.is_some() {
             "A on the left · B on the right · hover to inspect original pixels"
         } else {

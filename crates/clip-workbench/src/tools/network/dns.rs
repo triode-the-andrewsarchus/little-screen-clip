@@ -26,6 +26,7 @@ pub(super) struct Dns {
     kind: usize,
     server: String,
     job: Job<Results>,
+    submitted: String,
 }
 #[derive(Default)]
 struct Results {
@@ -73,49 +74,19 @@ fn lookup(name: &str, kind: &str, server: &str, cancel: &AtomicBool) -> Result<R
 }
 impl Dns {
     pub fn show(&mut self, ui: &mut Ui) {
-        ui.heading("DNS lookup");
         self.job.poll(ui);
-        ui.horizontal_wrapped(|ui| {
-            let name = ui.add(
-                TextEdit::singleline(&mut self.name)
-                    .desired_width(245.)
-                    .hint_text("Domain or reverse lookup IP"),
-            );
-            ComboBox::from_id_salt("dns_type")
-                .selected_text(TYPES[self.kind])
-                .show_ui(ui, |ui| {
-                    for (i, kind) in TYPES.iter().enumerate() {
-                        ui.selectable_value(&mut self.kind, i, *kind);
-                    }
-                });
-            let resolver = ui.add(
-                TextEdit::singleline(&mut self.server)
-                    .hint_text("System resolver")
-                    .desired_width(185.),
-            );
-            if ui.button("Look up").clicked()
-                || (name.lost_focus() || resolver.lost_focus())
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-            {
-                let (name, kind, server) = (
-                    self.name.trim().to_owned(),
-                    TYPES[self.kind],
-                    self.server.trim().to_owned(),
-                );
-                self.job.result = None;
-                self.job.start(move |c| lookup(&name, kind, &server, c));
-            }
-        });
+        self.query_form(ui);
         self.job.status(ui);
         let Some(Ok(results)) = &self.job.result else {
             if self.job.result.is_none() && self.job.task.is_none() {
-                ui.weak("Look up both IPv4 and IPv6 addresses, or choose a record type. Leave the resolver blank to use system DNS.");
+                self.choices(ui);
             }
             return;
         };
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("{} answers", results.answers.len()));
+            ui.strong(&self.submitted);
+            ui.label(format!("{} answers", results.answers.len()));
             if !results.answers.is_empty() && ui.button("Copy table").clicked() {
                 let text = std::iter::once(HEADERS.join("\t"))
                     .chain(results.answers.iter().map(|r| r.join("\t")))
@@ -135,11 +106,133 @@ impl Dns {
         }
     }
 }
+// Standard address lookup interprets a literal address as a reverse query.
+fn effective_kind(index: usize, name: &str) -> usize {
+    if index == 0 && name.parse::<std::net::IpAddr>().is_ok() {
+        TYPES.iter().position(|k| *k == "PTR").unwrap_or(0)
+    } else {
+        index
+    }
+}
+impl Dns {
+    fn query_form(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("DNS lookup");
+            let name = ui.add(
+                TextEdit::singleline(&mut self.name)
+                    .desired_width((ui.available_width() * 0.37).clamp(220., 510.))
+                    .hint_text(if TYPES[self.kind] == "PTR" {
+                        "IPv4 or IPv6 address"
+                    } else {
+                        "Domain name or IP address"
+                    }),
+            );
+            ComboBox::from_id_salt("dns_type")
+                .selected_text(TYPES[self.kind])
+                .width(120.)
+                .show_ui(ui, |ui| {
+                    for (i, kind) in TYPES.iter().enumerate() {
+                        ui.selectable_value(&mut self.kind, i, *kind);
+                    }
+                });
+            ui.label("Resolver");
+            let resolver = ui
+                .add(
+                    TextEdit::singleline(&mut self.server)
+                        .hint_text("System DNS")
+                        .desired_width(195.),
+                )
+                .on_hover_text("Override with an IPv4 or IPv6 address");
+            let ready = !self.name.trim().is_empty();
+            let enter = (name.lost_focus() || resolver.lost_focus())
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui
+                .add_enabled(ready, egui::Button::new("Look up"))
+                .clicked()
+                || ready && enter
+            {
+                let name = self.name.trim().to_owned();
+                let kind = TYPES[effective_kind(self.kind, &name)];
+                let server = self.server.trim().to_owned();
+                self.submitted = format!("{name}   ·   {kind}");
+                self.job.result = None;
+                self.job.start(move |c| lookup(&name, kind, &server, c));
+            }
+        });
+    }
+    fn choices(&mut self, ui: &mut Ui) {
+        ui.add_space(10.);
+        ui.label("Choose a record type, then press Enter to query. A + AAAA switches to PTR for an IP address.");
+        ui.add_space(16.);
+        const GROUPS: [(&str, &[(usize, &str)]); 3] = [
+            (
+                "Addresses",
+                &[
+                    (0, "IPv4 and IPv6"),
+                    (1, "IPv4 only"),
+                    (2, "IPv6 only"),
+                    (8, "Reverse lookup"),
+                    (3, "Canonical name"),
+                ],
+            ),
+            (
+                "Domain records",
+                &[
+                    (4, "Mail exchangers"),
+                    (5, "Name servers"),
+                    (6, "Text and verification"),
+                    (7, "Zone authority"),
+                ],
+            ),
+            (
+                "Services and security",
+                &[
+                    (9, "Service location"),
+                    (10, "Certificate authorities"),
+                    (11, "HTTPS endpoints"),
+                    (12, "Service binding"),
+                ],
+            ),
+        ];
+        ui.columns(3, |cols| {
+            for (ui, (title, choices)) in cols.iter_mut().zip(GROUPS) {
+                ui.strong(title);
+                ui.separator();
+                for &(index, desc) in choices {
+                    let label = format!("{:<9} {desc:<24}", TYPES[index]);
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 36.],
+                            egui::Button::selectable(
+                                index == self.kind,
+                                RichText::new(label).monospace(),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        self.kind = index;
+                    }
+                }
+            }
+        });
+    }
+}
+#[test]
+fn literal_address_uses_ptr_only_for_default_query() {
+    for addr in ["192.0.2.1", "2001:db8::1"] {
+        assert_eq!(TYPES[effective_kind(0, addr)], "PTR");
+    }
+    assert_eq!(effective_kind(0, "example.org"), 0);
+    assert_eq!(effective_kind(6, "192.0.2.1"), 6);
+}
 fn records(ui: &mut Ui, rows: &[Row]) {
     let width = ui.available_width();
     TableBuilder::new(ui)
         .striped(true)
         .resizable(true)
+        .auto_shrink([false, true])
+        .min_scrolled_height(0.)
+        .max_scroll_height((38. * rows.len() as f32).min(405.))
         .column(Column::initial(width * 0.20).clip(true))
         .column(Column::initial(72.).clip(true))
         .columns(Column::initial(58.).clip(true), 2)
@@ -158,8 +251,12 @@ fn records(ui: &mut Ui, rows: &[Row]) {
                     line.col(|ui| {
                         let content = RichText::new(text).monospace();
                         let label = match i {
-                            0 => content.strong().color(GREEN),
-                            1 => content.strong().color(BLUE),
+                            0 => content
+                                .strong()
+                                .color(crate::tools::view::trace_color(ui, GREEN)),
+                            1 => content
+                                .strong()
+                                .color(crate::tools::view::trace_color(ui, BLUE)),
                             _ => content,
                         };
                         if ui

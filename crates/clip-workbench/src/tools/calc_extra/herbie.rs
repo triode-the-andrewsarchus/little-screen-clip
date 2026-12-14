@@ -212,6 +212,62 @@ impl Default for Herbie {
         }
     }
 }
+impl Problem {
+    fn explanation(&self) -> &'static str {
+        match self.source.trim() {
+            s if s == EXAMPLES[0].1 => {
+                "Large square roots can round to the same number. Subtracting them then gives zero."
+            }
+            s if s == EXAMPLES[1].1 => {
+                "Near zero, exp(x) rounds close to 1. Subtracting 1 can erase significant digits."
+            }
+            s if s == EXAMPLES[2].1 => {
+                "Squaring large values can overflow even when the final distance fits."
+            }
+            _ => {
+                "Herbie searches for expressions with less rounding error over the input range. Angles use radians."
+            }
+        }
+    }
+    fn editor(&mut self, ui: &mut Ui) -> bool {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak("Examples");
+            for (i, (name, ..)) in EXAMPLES.iter().enumerate() {
+                if ui.button(*name).clicked() {
+                    *self = Problem::example(i);
+                }
+            }
+        });
+        let submit = ui
+            .horizontal(|ui| {
+                ui.strong("Expression");
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.source)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Enter an expression in one or more variables")
+                        .char_limit(512),
+                );
+                edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            })
+            .inner;
+        ui.columns(2, |cols| {
+            card(&mut cols[0], "Input range", |ui| {
+                field(ui, "Minimum", &mut self.lo);
+                field(ui, "Maximum", &mut self.hi);
+                ui.weak("The same bounds apply to each variable.");
+            });
+            card(&mut cols[1], "Floating-point precision", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut self.single, false, "64-bit double");
+                    ui.selectable_value(&mut self.single, true, "32-bit single");
+                });
+                ui.label(self.explanation());
+            });
+        });
+        submit
+    }
+}
 impl Herbie {
     pub(super) fn show(&mut self, ui: &mut Ui) {
         let before = self.problem.clone();
@@ -219,33 +275,7 @@ impl Herbie {
             self.pending = None;
             self.result = Some(done.unwrap_or_else(|e| Err(e.to_string())));
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Improve floating-point accuracy");
-            for (i, (name, ..)) in EXAMPLES.iter().enumerate() {
-                if ui.button(*name).clicked() {
-                    self.problem = Problem::example(i);
-                }
-            }
-        });
-        ui.add_space(8.);
-        card(ui, "Expression", |ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.problem.source)
-                    .font(egui::TextStyle::Monospace)
-                    .desired_width(f32::INFINITY)
-                    .char_limit(512),
-            );
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Precision");
-                ui.selectable_value(&mut self.problem.single, false, "64 bit");
-                ui.selectable_value(&mut self.problem.single, true, "32 bit");
-            });
-            ui.columns(2, |cols| {
-                field(&mut cols[0], "Minimum", &mut self.problem.lo);
-                field(&mut cols[1], "Maximum", &mut self.problem.hi);
-            });
-            ui.weak("All variables use this range. Trigonometric functions use radians.");
-        });
+        let submit = self.problem.editor(ui);
         if before != self.problem {
             self.pending = None;
             self.result = None;
@@ -260,9 +290,17 @@ impl Herbie {
                 ui.spinner();
                 ui.label("Testing rewrites locally…");
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
-            } else if ui
-                .add_enabled(core.is_ok(), egui::Button::new("Optimize"))
+            } else if (ui
+                .add_enabled(
+                    core.is_ok(),
+                    egui::Button::new(
+                        egui::RichText::new("Find rewrite")
+                            .color(ui.visuals().selection.stroke.color),
+                    )
+                    .fill(ui.visuals().selection.bg_fill),
+                )
                 .clicked()
+                || submit)
                 && let Ok(input) = core.clone()
             {
                 self.result = None;
@@ -278,17 +316,24 @@ impl Herbie {
         });
         ui.add_space(8.);
         match &self.result {
-            Some(Ok(answer)) => card(ui, "Suggested expression", |ui| {
-                copy(ui, &answer.expression);
-                ui.weak("Herbie samples the domain. Verify singularities and boundary cases before using a rewrite.");
-            }),
+            Some(Ok(answer)) => {
+                ui.columns(2, |cols| {
+                    card(&mut cols[0], "Original", |ui| {
+                        copy(ui, &self.problem.source)
+                    });
+                    card(&mut cols[1], "Suggested rewrite", |ui| {
+                        copy(ui, &answer.expression)
+                    });
+                });
+                ui.weak("Herbie tests sample points. Check singularities and boundary cases before using a rewrite.");
+            }
             Some(Err(e)) => {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
             None => {}
         }
         if let Ok(input) = core {
-            ui.collapsing("FPCore", |ui| {
+            ui.collapsing("FPCore source", |ui| {
                 ui.label("Original");
                 copy(ui, &input);
                 if let Some(Ok(answer)) = &self.result {

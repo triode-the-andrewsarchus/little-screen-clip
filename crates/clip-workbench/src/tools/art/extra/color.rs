@@ -57,7 +57,7 @@ pub(super) fn bytes(values: [f32; 3]) -> Rgb {
     values.map(|v| (v * 255.).round() as u8)
 }
 
-fn ink([r, g, b]: Rgb) -> Color32 {
+pub(super) fn ink([r, g, b]: Rgb) -> Color32 {
     if relative_luminance(r, g, b) > 0.179 {
         Color32::BLACK
     } else {
@@ -138,14 +138,36 @@ pub(super) struct Lab {
     harmony: usize,
 }
 impl Lab {
+    pub(super) fn set_color(&mut self, index: usize, color: Rgb) {
+        self.undo.add_undo(&self.pair);
+        self.pair.colors[index] = color;
+        self.active = index;
+    }
     pub(super) fn show(&mut self, ui: &mut Ui, height: f32) {
         ui.horizontal_wrapped(|ui| {
-            choices(ui, &mut self.active, &["Color A", "Color B"]);
-            for c in self.pair.colors {
-                swatch(ui, c, 100., 29.);
+            for (i, c) in self.pair.colors.into_iter().enumerate() {
+                let name = if i == 0 { "A" } else { "B" };
+                let label = egui::RichText::new(format!("{name}    {}", hex(color(c))))
+                    .color(ink(c))
+                    .monospace();
+                let button = egui::Button::new(label).fill(color(c));
+                let response = ui.add_sized([145., 36.], button);
+                if response.clicked() {
+                    self.active = i;
+                }
+                if self.active == i {
+                    ui.painter().rect_stroke(
+                        response.rect.expand(1.),
+                        6.,
+                        (2., ui.visuals().text_color()),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                response.on_hover_text(format!("Edit color {name}"));
             }
             if ui.button("Swap").clicked() {
                 self.pair.colors.swap(0, 1);
+                self.active = 1 - self.active;
             }
             history(ui, &mut self.undo, &mut self.pair);
             if ui.button("Reset").clicked() {
@@ -156,13 +178,13 @@ impl Lab {
         ui.columns(2, |cols| {
             self.editor.show(
                 &mut cols[0],
-                (height - 195.).clamp(180., 420.),
+                (height - 237.).clamp(160., 510.),
                 &mut self.pair.colors[self.active],
             );
             self.blends(&mut cols[1]);
+            cols[1].separator();
+            self.harmonies(&mut cols[1]);
         });
-        ui.separator();
-        self.harmonies(ui);
     }
     fn blends(&mut self, ui: &mut Ui) {
         let [a, b] = self.pair.colors;
@@ -174,7 +196,12 @@ impl Lab {
         });
         for (mode, name) in MIX.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.add_sized([85., 30.], egui::Label::new(*name));
+                let label = ui.add_sized([86., 30.], egui::Label::new(*name));
+                if mode == 2 {
+                    label.on_hover_text(
+                        "A three-band approximation with equal scattering. Actual pigments vary.",
+                    );
+                }
                 let (rect, response) = ui.allocate_exact_size(
                     vec2((ui.available_width() - 108.).max(25.), 36.),
                     egui::Sense::click_and_drag(),
@@ -199,11 +226,10 @@ impl Lab {
                 swatch(ui, sample(self.pair.t), 94., 36.);
             });
         }
-        ui.weak("Paint approximates equal-scattering pigments using three color bands. Real paints vary.");
         ui.separator();
         let ratio = contrast_ratio(a.into(), b.into());
         ui.horizontal_wrapped(|ui| {
-            ui.heading(format!("{ratio:.2}∶1"));
+            ui.heading(format!("Contrast   {ratio:.2}∶1"));
             ui.label(match ratio {
                 r if r >= 7. => "AAA · body text",
                 r if r >= 4.5 => "AA · body text",
@@ -222,19 +248,27 @@ impl Lab {
         );
     }
     fn harmonies(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Harmony");
-            choices(
-                ui,
-                &mut self.harmony,
-                &[
-                    "Complement",
-                    "Analogous",
-                    "Triad",
-                    "Square",
-                    "Split complement",
-                ],
-            );
+        ui.horizontal(|ui| {
+            ui.strong(if self.active == 0 {
+                "Harmony from A"
+            } else {
+                "Harmony from B"
+            });
+            let names = [
+                "Complement",
+                "Analogous",
+                "Triad",
+                "Square",
+                "Split complement",
+            ];
+            egui::ComboBox::from_id_salt("harmony")
+                .selected_text(names[self.harmony])
+                .width(174.)
+                .show_ui(ui, |ui| {
+                    for (i, name) in names.iter().enumerate() {
+                        ui.selectable_value(&mut self.harmony, i, *name);
+                    }
+                });
         });
         let base = lab(self.pair.colors[self.active]).to_oklch();
         let angles: &[f32] = match self.harmony {
@@ -257,7 +291,7 @@ impl Lab {
             if ui.button(&css).on_hover_text("Copy CSS").clicked() {
                 ui.ctx().copy_text(css);
             }
-            ui.weak("Swatches copy hex values");
+            ui.weak("Click a swatch to copy");
         });
     }
 }

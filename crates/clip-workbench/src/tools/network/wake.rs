@@ -456,7 +456,16 @@ impl Wake {
             self.removing = false;
         }
         let target = self.edit.target(lans);
-        if let Err(e) = &target {
+        if let Ok(t) = &target {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Send to");
+                ui.monospace(format!("{}:{}", t.destination, t.port));
+                if t.source != Ipv4Addr::UNSPECIFIED {
+                    ui.label("from");
+                    ui.monospace(t.source.to_string());
+                }
+            });
+        } else if let Err(e) = &target {
             if self.edit.mac.is_empty() {
                 ui.weak("Use the wired MAC of a device with Wake-on-LAN enabled.");
             } else {
@@ -518,7 +527,7 @@ impl Wake {
 
 fn editor_fields(ui: &mut Ui, h: &mut Host, lans: &[Lan]) -> bool {
     let mut changed = false;
-
+    let width = (ui.available_width() - 155.).clamp(202., 630.);
     egui::Grid::new("wake-fields")
         .spacing([14., 10.])
         .show(ui, |ui| {
@@ -531,7 +540,7 @@ fn editor_fields(ui: &mut Ui, h: &mut Host, lans: &[Lan]) -> bool {
                 changed |= ui
                     .add(
                         TextEdit::singleline(value)
-                            .desired_width(275.)
+                            .desired_width(width)
                             .char_limit(96)
                             .hint_text(placeholder),
                     )
@@ -542,7 +551,7 @@ fn editor_fields(ui: &mut Ui, h: &mut Host, lans: &[Lan]) -> bool {
                 h.mac = mac;
             }
             ui.label("Network");
-            changed |= network_picker(ui, h, lans);
+            changed |= network_picker(ui, h, lans, width);
             ui.end_row();
             ui.label("Broadcast IPv4");
             let hint = match h.lan(lans) {
@@ -553,7 +562,7 @@ fn editor_fields(ui: &mut Ui, h: &mut Host, lans: &[Lan]) -> bool {
             changed |= ui
                 .add(
                     TextEdit::singleline(&mut h.broadcast)
-                        .desired_width(275.)
+                        .desired_width(width)
                         .hint_text(hint)
                         .char_limit(15),
                 )
@@ -571,21 +580,32 @@ fn editor_fields(ui: &mut Ui, h: &mut Host, lans: &[Lan]) -> bool {
             !h.ip.trim().is_empty(),
             egui::Checkbox::new(&mut h.check, "Check for a ping reply for up to 30 seconds"),
         )
+        .on_disabled_hover_text("Enter the device IPv4 address to check reachability.")
         .changed();
     changed
 }
-fn network_picker(ui: &mut Ui, h: &mut Host, lans: &[Lan]) -> bool {
-    let selected = h.lan(lans).map(lan_label).unwrap_or_else(|| {
-        if h.interface.is_empty() {
-            "Default route".into()
-        } else {
-            format!("{} · unavailable", h.interface)
-        }
-    });
+fn network_picker(ui: &mut Ui, h: &mut Host, lans: &[Lan], width: f32) -> bool {
+    let selected = h
+        .lan(lans)
+        .map(|lan| {
+            if h.interface.is_empty() {
+                format!("Auto · {}", lan_label(lan))
+            } else {
+                lan_label(lan)
+            }
+        })
+        .unwrap_or_else(|| {
+            if h.interface.is_empty() {
+                "Default route".into()
+            } else {
+                format!("{} · unavailable", h.interface)
+            }
+        });
     let mut changed = false;
     egui::ComboBox::from_id_salt("lan")
         .selected_text(selected)
-        .width(275.)
+        .width(width)
+        .truncate()
         .show_ui(ui, |ui| {
             for l in lans {
                 let network = l.network.trunc().to_string();
@@ -623,7 +643,7 @@ fn device_row(ui: &mut Ui, h: &Host, selected: bool, source: &str) -> egui::Resp
     };
     let ip = if h.name.is_empty() { "" } else { &h.ip };
     let size = vec2(ui.available_width(), 59.);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let fill = if selected {
         BLUE.gamma_multiply(0.18)
     } else if response.hovered() {
@@ -637,47 +657,49 @@ fn device_row(ui: &mut Ui, h: &Host, selected: bool, source: &str) -> egui::Resp
             .rect_stroke(rect, 5., (1.5, BLUE), egui::StrokeKind::Inside);
     }
     let content = rect.shrink2(vec2(10., 5.));
-    ui.scope_builder(
+    let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(content)
             .layout(egui::Layout::top_down(egui::Align::Min)),
-        |ui| {
-            ui.style_mut().interaction.selectable_labels = false;
-            ui.spacing_mut().item_spacing.y = 2.;
-            ui.spacing_mut().interact_size.y = 20.;
-            ui.horizontal(|ui| {
-                let width = (content.width() - if ip.is_empty() { 0. } else { 155. }).max(60.);
-                ui.allocate_ui(vec2(width, 20.), |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(label).strong())
-                            .truncate()
-                            .sense(egui::Sense::hover()),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(ip).monospace().color(BLUE))
-                            .sense(egui::Sense::hover()),
-                    );
-                });
-            });
-            let caption = format!(
-                "{detail}  ·  {}  ·  {source}",
-                if h.interface.is_empty() {
-                    "Auto"
-                } else {
-                    &h.interface
-                }
-            );
+    );
+    let ui = &mut child;
+    ui.style_mut().interaction.selectable_labels = false;
+    ui.spacing_mut().item_spacing.y = 2.;
+    ui.spacing_mut().interact_size.y = 20.;
+    ui.horizontal(|ui| {
+        let width = (content.width() - if ip.is_empty() { 0. } else { 155. }).max(60.);
+        ui.allocate_ui(vec2(width, 20.), |ui| {
             ui.add(
-                egui::Label::new(RichText::new(caption).weak().monospace().size(14.))
+                egui::Label::new(RichText::new(label).strong())
                     .truncate()
                     .sense(egui::Sense::hover()),
             );
-        },
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(ip)
+                        .monospace()
+                        .color(crate::tools::view::trace_color(ui, BLUE)),
+                )
+                .sense(egui::Sense::hover()),
+            );
+        });
+    });
+    let caption = format!(
+        "{detail}  ·  {}  ·  {source}",
+        if h.interface.is_empty() {
+            "Auto"
+        } else {
+            &h.interface
+        }
     );
-    ui.interact(rect, response.id.with("device"), egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    ui.add(
+        egui::Label::new(RichText::new(caption).monospace().size(14.))
+            .truncate()
+            .sense(egui::Sense::hover()),
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 fn power_button(
     ui: &mut Ui,
@@ -691,7 +713,12 @@ fn power_button(
             enabled,
             clip_ui::buttons::ButtonRole::Primary.button(text, p),
         ),
-        None => ui.add_enabled(enabled, egui::Button::new(RichText::new(text).color(GREEN))),
+        None => ui.add_enabled(
+            enabled,
+            egui::Button::new(
+                RichText::new(text).color(crate::tools::view::trace_color(ui, GREEN)),
+            ),
+        ),
     }
 }
 

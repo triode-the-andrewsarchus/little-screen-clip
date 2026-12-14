@@ -68,6 +68,12 @@ impl Monitor {
                 .push(Stream::start(Some(target.into()), period, self.payload));
         }
     }
+    fn ready(&self, page: Page, links: &Links) -> bool {
+        page == Page::Health
+            || !links.gateway().is_empty()
+            || !self.targets[0].trim().is_empty()
+            || (page == Page::Latency && !self.targets[1].trim().is_empty())
+    }
     fn target_fields(&mut self, ui: &mut Ui, page: Page, links: &Links) -> bool {
         let hint = if page == Page::Health {
             "Optional internet target"
@@ -82,18 +88,18 @@ impl Monitor {
                 .char_limit(512)
                 .hint_text(hint),
         );
+        let mut enter = target.lost_focus();
         if page == Page::Latency {
-            ui.add(
-                TextEdit::singleline(&mut self.targets[1])
-                    .desired_width(210.)
-                    .char_limit(512)
-                    .hint_text("Second target (optional)"),
-            );
+            enter |= ui
+                .add(
+                    TextEdit::singleline(&mut self.targets[1])
+                        .desired_width(210.)
+                        .char_limit(512)
+                        .hint_text("Second target (optional)"),
+                )
+                .lost_focus();
         }
-        page == Page::Ping
-            && target.lost_focus()
-            && !self.targets[0].trim().is_empty()
-            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        enter && self.ready(page, links) && ui.input(|i| i.key_pressed(egui::Key::Enter))
     }
 
     fn controls(&mut self, ui: &mut Ui, page: Page, links: &mut Links) {
@@ -112,12 +118,7 @@ impl Monitor {
                     self.stop();
                 }
             } else if ui
-                .add_enabled(
-                    page == Page::Health
-                        || !links.gateway().is_empty()
-                        || self.targets.iter().any(|s| !s.trim().is_empty()),
-                    egui::Button::new("Start"),
-                )
+                .add_enabled(self.ready(page, links), egui::Button::new("Start"))
                 .clicked()
                 || submitted
             {
@@ -159,17 +160,25 @@ impl Monitor {
                         .suffix(" B"),
                 );
             }
-            ui.label(if self.ceiling == 0. {
-                "Y auto"
-            } else {
-                "Y max"
-            });
-            ui.add(
-                DragValue::new(&mut self.ceiling)
-                    .range(0.0..=5000.)
-                    .suffix(" ms"),
-            )
-            .on_hover_text("Zero selects auto scale");
+            ui.label("Y limit");
+            let mut auto = self.ceiling == 0.;
+            if ui.toggle_value(&mut auto, "Auto").changed() {
+                self.ceiling = if auto {
+                    0.
+                } else {
+                    self.streams
+                        .iter()
+                        .map(|s| s.max_ms.ceil())
+                        .fold(50., f32::max)
+                };
+            }
+            if !auto {
+                ui.add(
+                    DragValue::new(&mut self.ceiling)
+                        .range(0.1..=5000.)
+                        .suffix(" ms"),
+                );
+            }
             self.window_control(ui);
             if page == Page::Latency {
                 ui.label("Traffic");
@@ -177,15 +186,25 @@ impl Monitor {
             }
         });
     }
-    fn latency_chart(&self, page: Page, end: Instant, dark: bool) -> (Chart, egui::Color32) {
+    fn latency_chart(&self, ui: &Ui, page: Page, end: Instant) -> (Chart, egui::Color32) {
+        let available = ui.available_height();
+        let count = self.streams.len() as f32;
         let (style, height, ink) = match page {
             Page::Ping => (
                 Style::Bars,
-                220.,
-                egui::Color32::from_gray(if dark { 150 } else { 105 }),
+                (available - 108.).clamp(154., 520.),
+                egui::Color32::from_gray(if ui.visuals().dark_mode { 150 } else { 105 }),
             ),
-            Page::Latency => (Style::Dots, 130., GREEN),
-            _ => (Style::Line, 130., GREEN),
+            Page::Latency => (
+                Style::Dots,
+                ((available - 120. - 46. * count) / 2.).clamp(101., 270.),
+                GREEN,
+            ),
+            _ => (
+                Style::Line,
+                (available - 39. - 38. * count).clamp(105., 330.),
+                GREEN,
+            ),
         };
         (
             Chart {
@@ -210,7 +229,7 @@ impl Monitor {
             let traffic = Chart {
                 end: Instant::now(),
                 seconds: self.window,
-                height: 132.,
+                height: ((ui.available_height() - 180.) / 2.).clamp(117., 330.),
                 style: Style::Traffic,
                 ceiling: 0.,
             };
@@ -222,29 +241,34 @@ impl Monitor {
         for stream in &mut self.streams {
             stream.poll(ui);
         }
-        if page == Page::Health {
-            ui.weak(format!(
-                "Gateway {} · DNS root NS query via system resolver · optional remote endpoint",
-                links.gateway()
-            ));
-        } else {
-            ui.weak("ICMP for hosts and IPs   ·   HEAD for HTTP(S) URLs   ·   Leave targets blank to test the gateway");
+        if self.streams.is_empty() {
+            probe_hint(ui, page, links.gateway());
+        }
+        if page == Page::Ping {
+            ping_metrics(ui, self.streams.first());
         }
         let end = self.frozen.unwrap_or_else(Instant::now);
-        let (mut chart, primary) = self.latency_chart(page, end, ui.visuals().dark_mode);
+        let (mut chart, primary) = self.latency_chart(ui, page, end);
         let lines: Vec<_> = self
             .streams
             .iter()
             .zip([primary, BLUE, ORANGE])
             .map(|(s, c)| (s.name.as_str(), c, &s.samples))
             .collect();
-        if page == Page::Ping {
-            ping_metrics(ui, self.streams.first());
+        if lines.is_empty() && self.ready(page, links) {
+            chart.waiting(ui, "ms", "Press Start to measure latency");
+        } else {
+            chart.draw(ui, "ms", &lines);
         }
-        chart.draw(ui, "ms", &lines);
+
         for (s, ink) in self.streams.iter().zip([primary, BLUE, ORANGE]) {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(ink, format!("● {} probes", s.total));
+                if page != Page::Ping {
+                    ui.colored_label(
+                        crate::tools::view::trace_color(ui, ink),
+                        format!("● {} probes", s.total),
+                    );
+                }
                 if s.missed > 0 {
                     ui.colored_label(
                         ui.visuals().error_fg_color,
@@ -268,7 +292,7 @@ impl Monitor {
         }
         if page == Page::Latency {
             chart.style = Style::Traffic;
-            chart.height = 105.;
+            chart.height = (chart.height * 0.89).max(94.);
             chart.ceiling = 0.;
             links.bandwidth(ui, &chart);
             ui.horizontal_wrapped(|ui| {
@@ -334,8 +358,14 @@ fn ping_detail(ui: &mut Ui, stream: &Stream, end: Instant, window: f32) {
             let sigma = (replies.iter().map(|ms| (ms - avg).powi(2)).sum::<f32>()
                 / replies.len() as f32)
                 .sqrt();
-            ui.colored_label(ORANGE, "Mean");
-            ui.colored_label(BLUE, format!("±1 standard deviation  {sigma:.2} ms"));
+            ui.colored_label(
+                crate::tools::view::trace_color(ui, ORANGE),
+                format!("Mean  {avg:.2} ms"),
+            );
+            ui.colored_label(
+                crate::tools::view::trace_color(ui, BLUE),
+                format!("±1 standard deviation  {sigma:.2} ms"),
+            );
         }
     });
     if !stream.failures.is_empty() {
@@ -388,10 +418,7 @@ fn loaded_latency(
     if groups.iter().any(|v| v.len() < 3) {
         return "Waiting for idle and loaded samples…".into();
     }
-    let [idle, busy] = groups.map(|mut v| {
-        let i = v.len() / 2;
-        *v.select_nth_unstable_by(i, f32::total_cmp).1
-    });
+    let [idle, busy] = groups.map(median);
     format!(
         "Median latency · idle {idle:.2} ms   loaded {busy:.2} ms   change {:+.2} ms",
         busy - idle
@@ -411,4 +438,41 @@ fn latency_window_excludes_old_and_missing_samples() {
     assert!(text.contains("avg 3.00"));
     assert!(text.contains("p95 4.00"));
     assert!(text.contains("jitter 2.00"));
+}
+
+fn median(mut values: Vec<f32>) -> f32 {
+    let n = values.len();
+    let (left, center, _) = values.select_nth_unstable_by(n / 2, f32::total_cmp);
+    if n.is_multiple_of(2) {
+        center.midpoint(left.iter().copied().fold(f32::NEG_INFINITY, f32::max))
+    } else {
+        *center
+    }
+}
+#[test]
+fn bufferbloat_median_averages_the_middle_pair() {
+    assert_eq!(median(vec![4., 1., 3., 6.]), 3.5);
+    assert_eq!(median(vec![40., 2., 10.]), 10.);
+}
+
+fn probe_hint(ui: &mut Ui, page: Page, gateway: &str) {
+    if page == Page::Health {
+        let local = if gateway.is_empty() {
+            String::new()
+        } else {
+            format!("gateway {gateway} and ")
+        };
+        ui.label(format!(
+            "Start checks the {local}system DNS resolver. Add a target to measure internet latency."
+        ));
+    } else {
+        let fallback = if gateway.is_empty() {
+            ""
+        } else {
+            "   ·   Leave blank for the gateway"
+        };
+        ui.label(format!(
+            "ICMP for hosts and IPs   ·   HEAD for HTTP(S) URLs{fallback}"
+        ));
+    }
 }

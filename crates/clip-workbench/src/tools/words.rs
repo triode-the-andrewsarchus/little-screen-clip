@@ -14,6 +14,7 @@ pub(super) struct Words {
     page: Option<Page>,
     error: Option<String>,
     initialized: bool,
+    sources: bool,
     query: String,
     history: Vec<String>,
     cursor: usize,
@@ -33,8 +34,9 @@ fn first_word(payload: &crate::ClipPayload) -> Option<&str> {
 }
 
 impl Words {
-    fn visit(&mut self, word: &str) {
-        let word = word.trim().to_lowercase();
+    pub(super) fn visit(&mut self, word: &str) {
+        self.initialized = true;
+        let word = word.trim().to_lowercase().replace('’', "'");
         if word.is_empty() {
             return;
         }
@@ -94,30 +96,25 @@ impl Words {
             ui.label(format!("Could not look up this word ({error})"));
             return;
         }
+        if self.page.is_none() && self.pending.is_none() {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Try");
+                for (word, topic) in [
+                    ("night", "Homophones"),
+                    ("quick", "Synonyms"),
+                    ("ocean", "Near rhymes"),
+                    ("light", "Definitions"),
+                ] {
+                    if ui.button(format!("{word}  ·  {topic}")).clicked() {
+                        self.visit(word);
+                    }
+                }
+            });
+        }
         if let Some(page) = &self.page {
             let mut next = None;
             ui.push_id(&page.word, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(&page.word)
-                            .size(30.)
-                            .strong()
-                            .color(hex_to_c32(&palette.harmonies.base)),
-                    );
-                    let sounds = &page.sounds;
-                    if !sounds.ipa.is_empty() {
-                        ui.label(RichText::new(format!("/{}/", sounds.ipa)).size(19.));
-                    }
-                    match sounds.syllables {
-                        0 => {}
-                        1 => {
-                            ui.weak("1 syllable");
-                        }
-                        n => {
-                            ui.weak(format!("{n} syllables"));
-                        }
-                    }
-                });
+                pronunciation(ui, page, palette);
                 ui.separator();
                 columns(ui, page, &mut next);
             });
@@ -147,7 +144,7 @@ impl Words {
                 egui::TextEdit::singleline(&mut self.query)
                     .hint_text("Word or phrase")
                     .char_limit(QUERY_LIMIT)
-                    .desired_width((ui.available_width() - 250.).clamp(150., 480.)),
+                    .desired_width((ui.available_size_before_wrap().x - 240.).max(150.)),
             );
             if field.changed() {
                 self.initialized = true;
@@ -166,7 +163,13 @@ impl Words {
             {
                 self.visit(&self.query.clone());
             }
-            ui.menu_button("Sources", |ui| {
+            ui.toggle_value(&mut self.sources, "Sources");
+            if self.pending.is_some() {
+                ui.spinner();
+            }
+        });
+        if self.sources {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_max_width(400.);
                 if let Some(warning) = self.page.as_ref().and_then(|p| p.warning.as_ref()) {
                     ui.label(warning);
@@ -186,14 +189,44 @@ impl Words {
                     .clicked()
                 {
                     self.load(true);
-                    ui.close();
+                    self.sources = false;
                 }
             });
-            if self.pending.is_some() {
-                ui.spinner();
-            }
-        });
+        }
     }
+}
+
+fn pronunciation(ui: &mut Ui, page: &Page, palette: &AppPalette) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(&page.word)
+                .size(25.)
+                .strong()
+                .color(hex_to_c32(&palette.harmonies.base)),
+        );
+        let sounds = &page.sounds;
+        if !sounds.ipa.is_empty()
+            && ui
+                .link(
+                    RichText::new(format!("/{}/", sounds.ipa))
+                        .size(19.)
+                        .color(ui.visuals().hyperlink_color),
+                )
+                .on_hover_text("Copy IPA pronunciation")
+                .clicked()
+        {
+            ui.ctx().copy_text(sounds.ipa.clone());
+        }
+        match sounds.syllables {
+            0 => {}
+            1 => {
+                ui.weak("1 syllable");
+            }
+            n => {
+                ui.weak(format!("{n} syllables"));
+            }
+        }
+    });
 }
 
 fn definitions(ui: &mut Ui, page: &Page, next: &mut Option<String>) {
@@ -204,11 +237,14 @@ fn definitions(ui: &mut Ui, page: &Page, next: &mut Option<String>) {
         }
         return;
     }
-    for (source, entries) in [("Webster 1913", &page.webster), ("WordNet", &page.modern)] {
+    for (source, entries) in [("WordNet", &page.modern), ("Webster 1913", &page.webster)] {
         if entries.is_empty() {
             continue;
         }
-        ui.heading(source);
+        ui.horizontal(|ui| {
+            ui.strong("Definitions");
+            ui.weak(source);
+        });
         for (i, entry) in entries.iter().enumerate() {
             ui.push_id((source, i), |ui| entry_ui(ui, entry));
             ui.separator();
@@ -257,7 +293,8 @@ fn entry_ui(ui: &mut Ui, entry: &Entry) {
 }
 
 fn columns(ui: &mut Ui, page: &Page, next: &mut Option<String>) {
-    let wide = ui.available_width() >= 960.;
+    let relations = page.synonyms.len() + page.opposites.len() + page.related.len();
+    let wide = ui.available_width() >= 960. && relations > 0 && page.sounds.syllables > 0;
     let width = ui.available_width() * if wide { 0.41 } else { 0.51 };
     egui::Panel::left(ui.scope_id().with("dictionary"))
         .exact_size(width)
@@ -293,7 +330,6 @@ fn columns(ui: &mut Ui, page: &Page, next: &mut Option<String>) {
 }
 
 fn thesaurus(ui: &mut Ui, p: &Page, next: &mut Option<String>) {
-    ui.heading("Thesaurus");
     if p.synonyms.is_empty() && p.related.is_empty() && p.opposites.is_empty() {
         ui.weak("No related words found.");
     }
@@ -309,13 +345,20 @@ fn thesaurus(ui: &mut Ui, p: &Page, next: &mut Option<String>) {
 }
 
 fn rhyme_list(ui: &mut Ui, p: &Page, next: &mut Option<String>) {
-    ui.heading("Rhymes");
     if p.sounds.syllables == 0 {
         ui.weak("No pronunciation found for this spelling.");
         return;
     }
-    group(ui, "Perfect", &p.sounds.perfect, None, next);
-    group(ui, "Near", &p.sounds.near, None, next);
+    if !p.sounds.homophones.is_empty() {
+        group(ui, "Homophones", &p.sounds.homophones, None, next);
+    }
+    let title = if p.sounds.rime.is_empty() {
+        "Perfect rhymes".into()
+    } else {
+        format!("Perfect rhymes   /{}/", p.sounds.rime)
+    };
+    group(ui, &title, &p.sounds.perfect, None, next);
+    group(ui, "Near rhymes", &p.sounds.near, None, next);
 }
 
 fn group(
@@ -332,15 +375,19 @@ fn group(
         });
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(5., 5.);
+            ui.spacing_mut().button_padding = egui::vec2(6., 3.);
+            ui.spacing_mut().interact_size.y = 26.;
             for word in words {
-                let response = ui.button(word).on_hover_ui(|ui| {
-                    if let Some(meaning) =
-                        context.and_then(|p| p.contexts.get(&word.to_lowercase()))
-                    {
-                        ui.label(meaning);
-                    }
-                    ui.weak("Click to look up · Right-click to copy");
-                });
+                let response = ui
+                    .add(Button::new(word).stroke(egui::Stroke::NONE))
+                    .on_hover_ui(|ui| {
+                        if let Some(meaning) =
+                            context.and_then(|p| p.contexts.get(&word.to_lowercase()))
+                        {
+                            ui.label(meaning);
+                        }
+                        ui.weak("Click to look up · Right-click to copy");
+                    });
                 if response.clicked() {
                     *next = Some(word.clone());
                 }
@@ -357,6 +404,22 @@ fn group(
 mod tests {
     use super::first_word;
     use crate::ClipPayload;
+
+    #[test]
+    fn lookup_includes_pronunciation_homophones_and_relations() {
+        let mut dict = super::lookup::Dictionary::open().unwrap();
+        let night = dict.search("night").unwrap();
+        assert!(night.sounds.homophones.contains(&"knight".into()));
+        assert!(!night.sounds.perfect.contains(&"knight".into()));
+        assert!(night.sounds.perfect.contains(&"light".into()));
+        assert!(!night.sounds.rime.is_empty());
+        assert!(
+            dict.search("quick")
+                .unwrap()
+                .synonyms
+                .contains(&"speedy".into())
+        );
+    }
 
     #[test]
     fn clipboard_lookup_uses_the_first_word_of_text_or_markdown() {

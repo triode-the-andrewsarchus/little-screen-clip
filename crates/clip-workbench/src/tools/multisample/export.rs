@@ -90,13 +90,13 @@ fn checkpoint(cancel: &AtomicBool) -> io::Result<()> {
     Ok(())
 }
 
-struct Zone<'a> {
-    take: &'a Take,
-    keys: [u8; 2],
-    velocities: [u8; 2],
+pub(super) struct Zone<'a> {
+    pub(super) take: &'a Take,
+    pub(super) keys: [u8; 2],
+    pub(super) velocities: [u8; 2],
 }
 impl Zone<'_> {
-    fn filename(&self) -> String {
+    pub(super) fn filename(&self) -> String {
         format!("n{:03}-v{:03}.wav", self.take.key, self.take.velocity)
     }
     fn frames(&self) -> &[[f32; 2]] {
@@ -142,7 +142,7 @@ fn validate(take: &Take, keys: std::ops::RangeInclusive<u8>) -> Result<(), Strin
 
 // The nearest measured root owns a note, with midpoint ties going to the
 // lower root. Compute velocity splits independently for each root.
-fn partitions(points: &[u8], low: u8, high: u8) -> impl Iterator<Item = [u8; 2]> + '_ {
+pub(super) fn partitions(points: &[u8], low: u8, high: u8) -> impl Iterator<Item = [u8; 2]> + '_ {
     let mut start = low;
     points.iter().enumerate().map(move |(i, &v)| {
         let end = points.get(i + 1).map_or(high, |&next| v.midpoint(next));
@@ -151,7 +151,7 @@ fn partitions(points: &[u8], low: u8, high: u8) -> impl Iterator<Item = [u8; 2]>
         region
     })
 }
-fn mappings(takes: &[Take], low: u8, high: u8) -> Result<Vec<Zone<'_>>, String> {
+pub(super) fn mappings(takes: &[Take], low: u8, high: u8) -> Result<Vec<Zone<'_>>, String> {
     if takes.is_empty() {
         return Err("Record a sample before exporting".into());
     }

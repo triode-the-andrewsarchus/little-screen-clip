@@ -508,35 +508,39 @@ pub fn clamp_overlay_rect(ideal_min: Pos2, size: Vec2, bounds: Rect) -> Rect {
 /// hierarchy; `.small()` must remain as legible as ordinary control labels.
 pub fn configure_workbench_style(ctx: &egui::Context) {
     crate::icons::install_image_loaders(ctx);
-    // Add portable CJK and broad monochrome emoji fallbacks after Latin fonts.
+    use little_clip_core::font_assets::{CJK_FONT_BYTES, EMOJI_FONT_BYTES, LANGUAGE_FONTS};
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "Fira Sans".to_owned(),
-        egui::FontData::from_static(include_bytes!(
-            "../../little-clip-render/assets/fonts/FiraSans-Regular.ttf"
-        ))
-        .into(),
-    );
+    const FIRA: &[u8] =
+        include_bytes!("../../little-clip-render/assets/fonts/FiraSans-Regular.ttf");
+    fonts
+        .font_data
+        .insert("Fira Sans".into(), egui::FontData::from_static(FIRA).into());
     fonts
         .families
         .entry(FontFamily::Proportional)
         .or_default()
-        .insert(0, "Fira Sans".to_owned());
-    let fallback = "Noto Sans CJK JP";
-    fonts.font_data.insert(
-        fallback.to_owned(),
-        egui::FontData::from_static(little_clip_core::font_assets::CJK_FONT_BYTES).into(),
-    );
-    let emoji_fallback = "Noto Emoji Full";
-    fonts.font_data.insert(
-        emoji_fallback.to_owned(),
-        egui::FontData::from_static(little_clip_core::font_assets::EMOJI_FONT_BYTES).into(),
-    );
-    for family in [FontFamily::Proportional, FontFamily::Monospace] {
-        let fonts_for_family = fonts.families.entry(family).or_default();
-        fonts_for_family.push(fallback.to_owned());
-        fonts_for_family.push(emoji_fallback.to_owned());
+        .insert(0, "Fira Sans".into());
+    let fallback = LANGUAGE_FONTS.iter().copied().chain([
+        ("Noto Sans CJK JP", CJK_FONT_BYTES),
+        ("Noto Emoji Full", EMOJI_FONT_BYTES),
+    ]);
+    for (name, bytes) in fallback {
+        fonts
+            .font_data
+            .insert(name.into(), egui::FontData::from_static(bytes).into());
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push(name.into());
+        }
     }
+    // Arabic needs spaces and punctuation in the same shaped run as the
+    // letters. Fallback per word splits the line into left-to-right pieces.
+    let mut arabic = fonts.families[&FontFamily::Proportional].clone();
+    let arabic_name = "Noto Sans Arabic";
+    arabic.retain(|name| name != arabic_name);
+    arabic.insert(0, arabic_name.to_owned());
+    fonts
+        .families
+        .insert(FontFamily::Name(arabic_name.into()), arabic);
     ctx.set_fonts(fonts);
     ctx.all_styles_mut(|style| {
         style.text_styles.insert(
@@ -1829,6 +1833,7 @@ mod tests {
                         "clipboard test 日本語 简体中文 繁體中文 한국어 ✓ ☀ 🙂 🥹 🫠 🫶 🩷 🫨";
                     assert!(fonts.has_glyphs(&font, text));
                     assert!(fonts.has_glyphs(&font, "ひらがな カタカナ"));
+                    assert!(fonts.has_glyphs(&font, "أهلا اردو বাংলা हिन्दी"));
                     let missing =
                         fonts.layout_no_wrap("\u{10ffff}".to_owned(), font.clone(), Color32::WHITE);
                     let missing_uv = missing.rows[0].glyphs[0].uv_rect;

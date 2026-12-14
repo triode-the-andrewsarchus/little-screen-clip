@@ -112,6 +112,7 @@ impl Analyzer {
             .iter()
             .rev()
             .take(1024)
+            .rev()
             .map(|f| f.audio)
             .collect();
         if let Some(pitch) = self.tuner.estimate() {
@@ -167,6 +168,10 @@ mod tests {
             });
         }
         let m = a.read().unwrap();
+        assert!(
+            m.phase[1][0] > m.phase[0][0],
+            "Waveform must run from oldest to newest"
+        );
         assert!((m.bins[128] + 6.0206).abs() < 0.02);
         assert!(m.correlation < -0.99 && m.mid < 0.001);
         assert!((m.pitch.unwrap().0 - 220.).abs() < 1.);

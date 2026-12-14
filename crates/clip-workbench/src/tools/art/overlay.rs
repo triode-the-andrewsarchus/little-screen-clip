@@ -67,24 +67,7 @@ impl Overlay {
             Color32::WHITE,
         );
         if self.tool == Tool::Guides {
-            let response = ui.interact(
-                area,
-                ui.scope_id().with("guide_frame"),
-                egui::Sense::click_and_drag(),
-            );
-            if response.double_clicked() {
-                self.frame = None;
-            }
-            if response.dragged()
-                && let Some((a, b)) =
-                    ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()))
-            {
-                let frame = Rect::from_two_pos(a, b).intersect(area);
-                if frame.width() > 10. && frame.height() > 10. {
-                    self.frame = Some(frame);
-                }
-            }
-            self.composition.paint(ui, self.frame.unwrap_or(area));
+            self.composition.frame_ui(ui, area, &mut self.frame);
             egui::Area::new(egui::Id::unique("composition_controls"))
                 .fixed_pos(area.min + vec2(12., 12.))
                 .show(ctx, |ui| {

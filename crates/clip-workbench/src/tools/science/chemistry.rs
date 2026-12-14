@@ -1,5 +1,5 @@
 //! Element reference and formula calculator. Numeric data provenance is in SOURCES.md.
-use super::{accent, field, value};
+use super::{accent, field, value, view};
 use egui::{Align2, Color32, FontId, Rect, RichText, Sense, StrokeKind, Ui, vec2};
 use std::{collections::BTreeMap, sync::LazyLock};
 
@@ -149,13 +149,15 @@ impl Chemistry {
             self.details(ui);
         } else {
             ui.horizontal_top(|ui| {
-                let w = (ui.available_width() * 0.68).min(1000.);
+                let w = (ui.available_width() * 0.68)
+                    .min(1040.)
+                    .min(((ui.clip_rect().height() - 152.) * 1.9).max(520.));
                 ui.allocate_ui_with_layout(
                     vec2(w, 0.),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| self.table(ui, &query),
                 );
-                ui.vertical(|ui| self.details(ui));
+                ui.vertical(|ui| view::panel(ui, |ui| self.details(ui)));
             });
         }
     }
@@ -248,6 +250,8 @@ impl Chemistry {
     }
     fn legend(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().interact_size.y = 20.;
+            ui.spacing_mut().item_spacing.x = 4.;
             for (family, [r, g, b]) in FAMILIES {
                 let entry = ui.selectable_label(
                     self.query == family,
@@ -297,7 +301,7 @@ impl Chemistry {
             format!("{} u", e.mass),
         );
         value(ui, "Standard state", e.state);
-        ui.monospace(e.orbitals);
+        value(ui, "Configuration", e.orbitals);
         ui.separator();
         for (s, (label, unit)) in e.properties.iter().zip([
             ("Electronegativity", ""),
@@ -312,9 +316,7 @@ impl Chemistry {
                 value(ui, label, format!("{s} {unit}").trim_end());
             }
         }
-        if ui.button("Copy symbol").clicked() {
-            ui.ctx().copy_text(e.symbol.into());
-        }
+        view::copy(ui, "Copy symbol", e.symbol);
     }
 
     pub(super) fn formula(&mut self, ui: &mut Ui) {
@@ -344,15 +346,15 @@ impl Chemistry {
             .iter()
             .map(|(&z, &n)| ELEMENTS[z - 1].weight() * n as f64)
             .sum();
+        let display = format!("{molar:.6}");
+        let display = display.trim_end_matches('0').trim_end_matches('.');
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(format!("{molar:.6} g/mol"))
+                RichText::new(format!("{display} g/mol"))
                     .size(26.)
                     .color(accent(ui)),
             );
-            if ui.button("Copy mass").clicked() {
-                ui.ctx().copy_text(format!("{molar:.6}"));
-            }
+            view::copy(ui, "Copy mass", display);
             ui.weak(format!(
                 "{} atoms · {} elements",
                 atoms.values().sum::<u64>(),
@@ -360,38 +362,41 @@ impl Chemistry {
             ));
         });
         ui.add_space(8.);
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.moles, true, "From moles");
-            ui.selectable_value(&mut self.moles, false, "From grams");
-            field(
-                ui,
-                "",
-                &mut self.amount,
-                0.0..=1e12,
-                if self.moles { "mol" } else { "g" },
-                0.01,
-            );
-            let moles = if self.moles {
-                self.amount
-            } else {
-                self.amount / molar
-            };
-            value(
-                ui,
-                "=",
-                if self.moles {
-                    format!("{:.6} g", moles * molar)
+        view::panel(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.moles, true, "From moles");
+                ui.selectable_value(&mut self.moles, false, "From grams");
+                field(
+                    ui,
+                    "",
+                    &mut self.amount,
+                    0.0..=1e12,
+                    if self.moles { "mol" } else { "g" },
+                    0.01,
+                );
+                let moles = if self.moles {
+                    self.amount
                 } else {
-                    format!("{moles:.8} mol")
-                },
-            );
-            value(
-                ui,
-                "Formula units",
-                format!("{:.6e}", moles * 6.02214076e23),
-            );
+                    self.amount / molar
+                };
+                value(
+                    ui,
+                    "=",
+                    if self.moles {
+                        format!("{:.6} g", moles * molar)
+                    } else {
+                        format!("{moles:.8} mol")
+                    },
+                );
+                value(
+                    ui,
+                    "Formula units",
+                    format!("{:.6e}", moles * 6.02214076e23),
+                );
+            })
+            .inner
         });
-        ui.separator();
+        ui.add_space(12.);
         composition(ui, &atoms, molar);
         if atoms.keys().copied().any(isotope) {
             ui.colored_label(
@@ -404,22 +409,45 @@ impl Chemistry {
 }
 
 fn composition(ui: &mut Ui, atoms: &BTreeMap<usize, u64>, molar: f64) {
-    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 25.), Sense::hover());
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 39.), Sense::hover());
     let mut x = bar.left();
     let mut parts: Vec<_> = atoms
         .iter()
         .map(|(&z, &n)| (z, n, ELEMENTS[z - 1].weight() * n as f64))
         .collect();
     parts.sort_by(|a, b| b.2.total_cmp(&a.2));
-    for &(z, _, mass) in &parts {
+    for (i, &(z, _, mass)) in parts.iter().enumerate() {
         let width = bar.width() * (mass / molar) as f32;
-        ui.painter().rect_filled(
-            Rect::from_min_size(egui::pos2(x, bar.top()), vec2(width, bar.height())),
-            0.,
-            tone(z),
-        );
+        let segment = Rect::from_min_size(egui::pos2(x, bar.top()), vec2(width, bar.height()));
+        let element = &ELEMENTS[z - 1];
+        let response = ui
+            .interact(segment, ui.scope_id().with(("share", z)), Sense::click())
+            .on_hover_text(format!(
+                "{} · {:.3}% of mass · click to copy share",
+                element.name,
+                100. * mass / molar
+            ));
+        if response.clicked() {
+            ui.ctx().copy_text(format!("{:.6}", 100. * mass / molar));
+        }
+        ui.painter().rect_filled(segment, 0., tone(i));
+        if width > 32. {
+            let label = if width > 108. {
+                format!("{}   {:.1}%", element.symbol, 100. * mass / molar)
+            } else {
+                element.symbol.into()
+            };
+            ui.painter().text(
+                segment.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(16.),
+                Color32::from_gray(18),
+            );
+        }
         x += width;
     }
+    ui.add_space(8.);
     egui::Grid::new("composition")
         .striped(true)
         .min_col_width((ui.available_width() / 5.6).max(60.))
@@ -428,19 +456,17 @@ fn composition(ui: &mut Ui, atoms: &BTreeMap<usize, u64>, molar: f64) {
                 ui.strong(head);
             }
             ui.end_row();
-            for (z, n, mass) in parts {
+            for (i, (z, n, mass)) in parts.into_iter().enumerate() {
                 let e = &ELEMENTS[z - 1];
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(14., 14.), Sense::hover());
-                    ui.painter().rect_filled(r, 3., tone(z));
+                    ui.painter().rect_filled(r, 3., tone(i));
                     ui.label(format!("{} · {}", e.symbol, e.name));
                 });
                 ui.monospace(n.to_string());
                 ui.monospace(format!("{mass:.6}"));
                 ui.monospace(format!("{:.3}%", 100. * mass / molar));
-                if ui.small_button("Copy %").clicked() {
-                    ui.ctx().copy_text(format!("{:.6}", 100. * mass / molar));
-                }
+                view::copy(ui, "Copy %", &format!("{:.6}", 100. * mass / molar));
                 ui.end_row();
             }
         });

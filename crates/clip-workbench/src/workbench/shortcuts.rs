@@ -3,6 +3,7 @@ use super::*;
 impl WorkbenchApp {
     pub(crate) fn handle_global_shortcuts(&mut self, ctx: &egui::Context) {
         if self.tools.finder.keys(ctx) {
+            self.handle_view_switching_shortcuts(ctx);
             return;
         }
         let audio_active = self.is_audio_region_active();
@@ -130,6 +131,7 @@ impl WorkbenchApp {
                 .into_iter()
                 .find(|(key, ..)| i.key_pressed(*key))
         }) {
+            self.tools.finder.dismiss();
             self.view = view;
         }
     }

@@ -1,7 +1,7 @@
 //! Independent normally distributed estimates with deterministic Monte Carlo sampling.
 use super::super::calculator::expression::{Expr, parse};
-use super::{Cache, Ui, card, choice, number, row};
-use egui::{Color32, Pos2, Rect, Stroke, TextEdit};
+use super::{Cache, Ui, copy, number, row};
+use egui::{Pos2, Rect, Stroke, TextEdit};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use regex::Regex;
 use std::sync::{
@@ -147,7 +147,9 @@ fn compile(expr: &Expr, rad: bool, ops: &mut Vec<Op>) -> Result<(), String> {
     Ok(())
 }
 const SAMPLES: usize = 100_000;
+const BINS: usize = 100;
 struct Distribution {
+    bins: [usize; BINS],
     sorted: Vec<f64>,
     mean: f64,
     deviation: f64,
@@ -192,42 +194,73 @@ fn simulate(query: Query, cancel: &AtomicBool) -> Result<Distribution, String> {
     }
     sorted.sort_unstable_by(f64::total_cmp);
     let deviation = (m2 / sorted.len() as f64).sqrt();
-    Ok(Distribution {
+    let mut result = Distribution {
         sorted,
         mean,
         deviation,
-    })
+        bins: [0; BINS],
+    };
+    let (lo, hi) = (result.q(0.001), result.q(0.999));
+    if lo < hi && (hi - lo).is_finite() {
+        for &x in &result.sorted {
+            if (lo..=hi).contains(&x) {
+                let bin = (((x - lo) / (hi - lo) * BINS as f64) as usize).min(BINS - 1);
+                result.bins[bin] += 1;
+            }
+        }
+    }
+    Ok(result)
 }
 impl Distribution {
     fn q(&self, p: f64) -> f64 {
         self.sorted[((self.sorted.len() - 1) as f64 * p).round() as usize]
     }
     fn chart(&self, ui: &mut Ui, height: f32, threshold: &mut Option<f64>, interval: (f64, f64)) {
-        const N: usize = 100;
         let (lo, hi) = (self.q(0.001), self.q(0.999));
         if lo >= hi || !(hi - lo).is_finite() {
             row(ui, "Typical value", number(self.q(0.5)));
             return;
         }
-        let mut bins = [0usize; N];
-        for x in &self.sorted {
-            if (lo..=hi).contains(x) {
-                bins[(((x - lo) / (hi - lo) * N as f64) as usize).min(N - 1)] += 1;
-            }
-        }
-        let max = *bins.iter().max().unwrap() as f32;
-        let (r, response) = ui.allocate_exact_size(
+        let (bounds, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), height),
             egui::Sense::click_and_drag(),
         );
-        let p = ui.painter_at(r);
-        let step = r.width() / N as f32;
-        let color = ui.visuals().selection.bg_fill;
-        for (i, n) in bins.iter().enumerate() {
+        let r = Rect::from_min_max(
+            bounds.min + egui::vec2(68., 16.),
+            bounds.max - egui::vec2(42., 26.),
+        );
+        let p = ui.painter_at(bounds);
+        let max = *self.bins.iter().max().unwrap() as f32;
+        let ink = ui.visuals().text_color();
+        let font = egui::TextStyle::Small.resolve(ui.style());
+        let percent = |n: f32| format!("{:.2}%", 100. * n / self.sorted.len() as f32);
+        for frac in [0., 0.5, 1.] {
+            let y = r.bottom() - r.height() * frac;
+            p.hline(r.x_range(), y, Stroke::new(1., ink.gamma_multiply(0.2)));
+            p.text(
+                Pos2::new(r.left() - 9., y),
+                egui::Align2::RIGHT_CENTER,
+                percent(frac * max),
+                font.clone(),
+                ink,
+            );
+        }
+        for i in 0..=4 {
+            let t = i as f64 / 4.;
+            p.text(
+                Pos2::new(r.left() + r.width() * t as f32, r.bottom() + 15.),
+                egui::Align2::CENTER_CENTER,
+                number(lo + (hi - lo) * t),
+                font.clone(),
+                ink,
+            );
+        }
+        let step = r.width() / BINS as f32;
+        for (i, n) in self.bins.iter().enumerate() {
             let x = r.left() + i as f32 * step;
-            let v = lo + (hi - lo) * (i as f64 + 0.5) / N as f64;
-            let tint = if (interval.0..=interval.1).contains(&v) {
-                color
+            let v = lo + (hi - lo) * (i as f64 + 0.5) / BINS as f64;
+            let color = if (interval.0..=interval.1).contains(&v) {
+                ui.visuals().hyperlink_color
             } else {
                 ui.visuals().weak_text_color()
             };
@@ -237,89 +270,107 @@ impl Distribution {
                     Pos2::new(x + (step - 1.).max(1.), r.bottom()),
                 ),
                 1.,
-                tint,
+                color,
             );
         }
+        let value = |x: f32| lo + (hi - lo) * ((x - r.left()) / r.width()).clamp(0., 1.) as f64;
         if let Some(point) = response.interact_pointer_pos() {
-            *threshold =
-                Some(lo + (hi - lo) * ((point.x - r.left()) / r.width()).clamp(0., 1.) as f64);
+            *threshold = Some(value(point.x));
+        }
+        if response.double_clicked() {
+            *threshold = None;
+        }
+        if let Some(point) = response.hover_pos().filter(|p| r.contains(*p)) {
+            let i = (((point.x - r.left()) / step) as usize).min(BINS - 1);
+            let x = r.left() + i as f32 * step;
+            response
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+                .on_hover_text(format!(
+                    "{} to {}\n{} samples  ·  {}",
+                    number(value(x)),
+                    number(value(x + step)),
+                    self.bins[i],
+                    percent(self.bins[i] as f32)
+                ));
         }
         let target = threshold.get_or_insert(self.q(0.5));
         let x = r.left() + r.width() * ((*target - lo) / (hi - lo)) as f32;
-        p.vline(
-            x,
-            r.y_range(),
-            Stroke::new(2., Color32::from_rgb(237, 161, 42)),
-        );
-        ui.horizontal(|ui| {
-            ui.monospace(number(lo));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.monospace(number(hi));
-            });
-        });
+        if (lo..=hi).contains(target) {
+            p.vline(x, r.y_range(), Stroke::new(2., ui.visuals().warn_fg_color));
+        }
         ui.horizontal_wrapped(|ui| {
-            ui.label("Probability at or below");
+            ui.colored_label(ui.visuals().warn_fg_color, "Threshold");
             ui.add(
                 egui::DragValue::new(target)
                     .speed((hi - lo) / 500.)
                     .max_decimals(12),
             );
             let n = self.sorted.partition_point(|v| v <= target);
-            ui.strong(format!(
-                "{:.2}%",
-                100. * n as f64 / self.sorted.len() as f64
-            ));
-            ui.weak("Drag in the chart to set the threshold");
+            ui.strong(format!("{} at or below", percent(n as f32)));
+            ui.label(format!("{} above", percent((self.sorted.len() - n) as f32)));
+            if ui.button("Use median").clicked() {
+                *target = self.q(0.5);
+            }
         });
     }
 }
+
 impl Uncertainty {
     pub(super) fn show(&mut self, ui: &mut Ui, height: f32) {
         let old = self.query.clone();
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Estimate with ranges");
+            ui.weak("Examples");
             for (label, s) in EXAMPLES {
                 if ui.button(label).clicked() {
                     self.query.expression = s.into();
+                    self.query.radians = false;
                 }
             }
-        });
-        ui.add(
-            TextEdit::singleline(&mut self.query.expression)
-                .font(egui::TextStyle::Monospace)
-                .char_limit(512)
-                .desired_width(f32::INFINITY),
-        );
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Each a~b is an independent normal estimate, ±2σ (about 95%).");
+            ui.separator();
             ui.selectable_value(&mut self.query.radians, false, "Degrees");
             ui.selectable_value(&mut self.query.radians, true, "Radians");
+        });
+        ui.horizontal(|ui| {
+            ui.add(
+                TextEdit::singleline(&mut self.query.expression)
+                    .font(egui::TextStyle::Monospace)
+                    .char_limit(512)
+                    .desired_width((ui.available_width() - 125.).max(120.)),
+            );
             if ui.button("Resample").clicked() {
                 self.query.seed = self.query.seed.wrapping_add(1);
             }
         });
+        ui.weak("Each low~high range is an independent normal estimate spanning ±2σ (about 95%).");
         if old != self.query {
             self.threshold = None;
         }
         let Some(d) = self.data.get(ui, false, self.query.clone(), simulate) else {
             return;
         };
-        ui.add_space(8.);
-        ui.columns(2, |cols| {
-            card(&mut cols[0], "Central interval", |ui| {
-                choice(ui, &mut self.coverage, &["50%", "80%", "95%", "99%"]);
-                let tail = (1. - COVERAGES[self.coverage]) / 2.;
-                ui.heading(format!(
-                    "{}  to  {}",
-                    number(d.q(tail)),
-                    number(d.q(1. - tail))
-                ));
-            });
-            card(&mut cols[1], "Summary", |ui| {
-                row(ui, "Median", number(d.q(0.5)));
-                row(ui, "Mean", number(d.mean));
-                row(ui, "Std. deviation", number(d.deviation));
-            });
+        ui.separator();
+        let mut tail = (1. - COVERAGES[self.coverage]) / 2.;
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Central interval");
+            for (i, name) in ["50%", "80%", "95%", "99%"].into_iter().enumerate() {
+                ui.selectable_value(&mut self.coverage, i, name);
+            }
+            tail = (1. - COVERAGES[self.coverage]) / 2.;
+            copy(
+                ui,
+                &format!("{} to {}", number(d.q(tail)), number(d.q(1. - tail))),
+            );
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (label, value) in [
+                ("Median", d.q(0.5)),
+                ("Mean", d.mean),
+                ("Std. deviation", d.deviation),
+            ] {
+                ui.label(label);
+                copy(ui, &number(value));
+                ui.add_space(10.);
+            }
         });
         if d.sorted.len() != SAMPLES {
             ui.colored_label(
@@ -330,19 +381,16 @@ impl Uncertainty {
                 ),
             );
         }
-        ui.add_space(8.);
-        let tail = (1. - COVERAGES[self.coverage]) / 2.;
-        card(
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Share of samples per bin");
+            ui.weak("100,000 trials   ·   0.1 to 99.9 percentile   ·   Drag to set the threshold");
+        });
+        d.chart(
             ui,
-            "Frequency  ·  100,000 trials  ·  0.1 to 99.9 percentile",
-            |ui| {
-                d.chart(
-                    ui,
-                    (height - 420.).clamp(100., 480.),
-                    &mut self.threshold,
-                    (d.q(tail), d.q(1. - tail)),
-                )
-            },
+            (height - 322.).clamp(130., 600.),
+            &mut self.threshold,
+            (d.q(tail), d.q(1. - tail)),
         );
     }
 }

@@ -1,6 +1,11 @@
 use egui::{Key, Modifiers, Ui, util::undoer::Undoer};
 
-pub(super) fn history<T: Clone + PartialEq>(ui: &mut Ui, undo: &mut Undoer<T>, data: &mut T) {
+pub(super) fn history<T: Clone + PartialEq>(
+    ui: &mut Ui,
+    undo: &mut Undoer<T>,
+    data: &mut T,
+) -> bool {
+    let mut changed = false;
     let ready = !ui.ctx().text_edit_focused();
     if !ui.input(|i| i.pointer.any_down()) {
         undo.feed_state(ui.input(|i| i.time), data);
@@ -20,6 +25,7 @@ pub(super) fn history<T: Clone + PartialEq>(ui: &mut Ui, undo: &mut Undoer<T>, d
         && let Some(prev) = undo.undo(data)
     {
         *data = prev.clone();
+        changed = true;
     }
     if (ui
         .add_enabled(undo.has_redo(data), egui::Button::new("Redo"))
@@ -29,5 +35,7 @@ pub(super) fn history<T: Clone + PartialEq>(ui: &mut Ui, undo: &mut Undoer<T>, d
         && let Some(next) = undo.redo(data)
     {
         *data = next.clone();
+        changed = true;
     }
+    changed
 }

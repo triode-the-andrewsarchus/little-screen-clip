@@ -20,13 +20,7 @@ const TRANSPORT: usize = 4;
 pub const CLOCK: usize = 5;
 pub const SYSEX: usize = 6;
 const SYSTEM: usize = 7;
-pub fn note(n: u8) -> String {
-    format!(
-        "{}{}",
-        little_clip_core::audio::CHROMATIC_NOTE_NAMES[n as usize % 12],
-        i32::from(n) / 12 - 1
-    )
-}
+pub(super) use crate::tools::keyboard::note;
 fn pair(msb: u8, lsb: u8) -> u16 {
     (u16::from(msb) << 7) | u16::from(lsb)
 }
@@ -191,6 +185,15 @@ impl Channel {
     }
     pub fn combined(&self, msb: usize) -> Option<u16> {
         Some(pair(self.controllers[msb]?, self.controllers[msb + 32]?))
+    }
+    /// Data entry without its LSB is coarse (seven bit) resolution.
+    pub fn parameter(&self) -> Option<(bool, u16, u16)> {
+        let p = self.param;
+        Some((
+            p.nrpn,
+            p.id()?,
+            pair(p.data[0]?, p.data[1].unwrap_or_default()),
+        ))
     }
     fn control(&mut self, i: u8, v: u8) -> String {
         self.controllers[i as usize] = Some(v);

@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub(in crate::tools) struct Rhymes {
     pub ipa: String,
+    pub rime: String,
+    pub homophones: Vec<String>,
     pub syllables: i64,
     pub perfect: Vec<String>,
     pub near: Vec<String>,
@@ -38,15 +40,22 @@ pub(super) fn lookup(
     word: &str,
     known: &HashSet<String>,
 ) -> Result<Rhymes> {
-    let mut result = Rhymes {
-        ipa: cmu
-            .query_row("SELECT ipa FROM word_rimes WHERE word=?1", [word], |r| {
-                r.get(0)
-            })
-            .optional()?
-            .unwrap_or_default(),
-        ..Rhymes::default()
-    };
+    let mut result = Rhymes::default();
+    if let Some((ipa, rime)) = cmu
+        .query_row(
+            "SELECT ipa,rime FROM word_rimes WHERE word=?1",
+            [word],
+            |row| Ok((row.get::<_, String>(0)?, row.get(1)?)),
+        )
+        .optional()?
+    {
+        result.homophones = cmu
+            .prepare("SELECT word FROM word_rimes WHERE ipa=?1 AND word!=?2 ORDER BY word")?
+            .query_map([ipa.as_str(), word], |r| r.get(0))?
+            .collect::<Result<_>>()?;
+        result.ipa = ipa;
+        result.rime = rime;
+    }
     // Rime encodings differ between Prosodic and CMUdict. Match within one index.
     let (db, key) = if let Some(db) = local
         && let Some(key) = sound(db, word)?
@@ -59,6 +68,9 @@ pub(super) fn lookup(
     };
     result.syllables = key.count;
     [result.perfect, result.near] = matches(db, word, &key, known)?;
+    for list in [&mut result.perfect, &mut result.near] {
+        list.retain(|w| !result.homophones.contains(w));
+    }
     Ok(result)
 }
 

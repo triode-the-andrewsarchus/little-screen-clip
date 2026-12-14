@@ -13,63 +13,109 @@ pub(super) struct Sql {
     query: String,
     job: Option<Task<Result<String>>>,
     result: Result<String>,
+    table: Option<view::Table>,
+    raw: bool,
+    dirty: bool,
 }
 impl Default for Sql {
     fn default() -> Self {
         Self {
             data: String::new(),
-            query: "SELECT * FROM data LIMIT 100".into(),
+            query: DEFAULT_QUERY.into(),
             job: None,
             result: Ok(String::new()),
+            table: None,
+            raw: false,
+            dirty: false,
         }
     }
 }
+const DEFAULT_QUERY: &str = "SELECT * FROM data LIMIT 100";
+const DATA: &str = "region,units\nEast,15\nWest,12\nEast,22\nNorth,31";
+const QUERY: &str =
+    "SELECT region, sum(units) AS total\nFROM data GROUP BY region\nORDER BY total DESC";
 impl Sql {
-    pub(super) fn show(&mut self, ui: &mut Ui) {
+    pub(super) fn show(&mut self, ui: &mut Ui, hand: Option<&str>) {
+        if let Some(result) = self.job.as_ref().and_then(Task::poll) {
+            self.job = None;
+            self.result = result.map_err(|e| e.to_string()).and_then(|r| r);
+            self.table = self
+                .result
+                .as_ref()
+                .ok()
+                .and_then(|s| view::Table::read(s, b'\t').ok());
+        }
+        let mut start = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
         ui.columns(2, |cols| {
-            let [l, r] = cols else {
-                return;
-            };
-            l.strong("Table · data");
-            l.weak("CSV or TSV with column names in the first row");
-            editor(
+            let [l, r] = cols else { return };
+            heading(l, "Table · data", |ui| {
+                self.dirty |= view::left_hand(ui, hand, &mut self.data, 1_000_000);
+                ui.weak("CSV or TSV with headers");
+            });
+            self.dirty |= editor(
                 l,
                 &mut self.data,
-                l.available_height() * 0.42,
-                "Paste a table",
+                l.available_height() * 0.41,
+                "Paste rows here or query without a table",
             );
-            l.horizontal(|ui| {
-                ui.strong("SQLite");
-                if ui
-                    .add_enabled(self.job.is_none(), egui::Button::new("Run query"))
-                    .clicked()
-                {
-                    let (data, sql) = (self.data.clone(), self.query.clone());
-                    self.job = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
-                        run(&data, &sql).map_err(|e| e.to_string())
-                    }));
-                }
-                if self.job.is_some() {
-                    ui.spinner();
-                }
+            let needs_table = self.data.trim().is_empty() && self.query.trim() == DEFAULT_QUERY;
+            heading(l, "SQL", |ui| {
+                start |= primary(
+                    ui,
+                    "Run query",
+                    self.job.is_none() && !needs_table && !self.query.trim().is_empty(),
+                );
+                ui.weak("Ctrl + Enter");
             });
-            l.push_id("query", |ui| {
-                editor(ui, &mut self.query, ui.available_height(), "SELECT…")
-            });
-            if let Some(result) = self.job.as_ref().and_then(Task::poll) {
-                self.job = None;
-                self.result = result.map_err(|e| e.to_string()).and_then(|r| r);
-            }
+            self.dirty |= editor(l, &mut self.query, l.available_height(), "SELECT …");
             if self.job.is_some() {
                 r.ctx().request_repaint_after(Duration::from_millis(32));
-            }
-            match &self.result {
-                Ok(s) => output(r, "Result · TSV", s),
-                Err(e) => {
-                    r.colored_label(r.visuals().error_fg_color, e);
+                r.spinner();
+            } else if needs_table {
+                start = false;
+                if transform::example(r, "Group rows by region", DATA, QUERY) {
+                    self.data = DATA.into();
+                    self.query = QUERY.into();
+                    start = true;
                 }
+            } else {
+                self.results(r);
             }
         });
+        if start && self.job.is_none() && !self.query.trim().is_empty() {
+            let (data, sql) = (self.data.clone(), self.query.clone());
+            self.job = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
+                run(&data, &sql).map_err(|e| e.to_string())
+            }));
+            self.dirty = false;
+            ui.ctx().request_repaint();
+        }
+    }
+    fn results(&mut self, ui: &mut Ui) {
+        if self.dirty {
+            ui.weak("Run the query to update results");
+        }
+        match &self.result {
+            Ok(s) if !s.is_empty() => {
+                let count = self.table.as_ref().map_or(0, |t| t.rows.len());
+                heading(ui, &format!("{count} rows"), |ui| {
+                    copy(ui, "Copy TSV", s);
+                    ui.selectable_value(&mut self.raw, true, "Text");
+                    ui.selectable_value(&mut self.raw, false, "Grid");
+                });
+                if let Some(table) = &self.table
+                    && !self.raw
+                {
+                    table.show(ui);
+                } else {
+                    code(ui, s, ui.available_height());
+                }
+            }
+            Err(e) => {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            _ => {}
+        }
     }
 }
 fn run(data: &str, sql: &str) -> SqlResult<String> {

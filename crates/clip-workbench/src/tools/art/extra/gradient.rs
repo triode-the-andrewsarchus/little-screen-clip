@@ -125,7 +125,7 @@ impl Studio {
             history(ui, &mut self.undo, &mut self.ramp);
             self.selected = self.selected.min(self.ramp.stops.len() - 1);
         });
-        self.strip(ui);
+        self.strip(ui, (height * 0.18).clamp(85., 170.));
         ui.horizontal_wrapped(|ui| {
             let n = self.ramp.stops.len();
             ui.strong(format!("Stop {} of {n}", self.selected + 1));
@@ -165,33 +165,75 @@ impl Studio {
             ui.weak("Click the ramp to add a stop · drag a handle to move it");
         });
         ui.separator();
-        ui.columns(2,|cols|{
- self.editor.show(&mut cols[0],(height-335.).clamp(160.,360.),&mut self.ramp.stops[self.selected].1);
- let ui=&mut cols[1];ui.strong("Stops");
- ui.horizontal_wrapped(|ui|{for (i,&(v,c)) in self.ramp.stops.iter().enumerate(){
- let button=egui::Button::new(format!("{:.1}%",v*100.)).selected(i==self.selected);
- if ui.add(button).on_hover_text(hex(color(c))).clicked(){self.selected=i;}
- }});
- ui.separator();ui.heading("Export");
- ui.horizontal_wrapped(|ui|{
- for (v,label) in self.dimensions.iter_mut().zip(["Width","Height"]){ui.label(label);ui.add(egui::DragValue::new(v).range(2..=4096).suffix(" px"));}
- });
- let [w,h]=self.dimensions;let ramp=self.ramp.clone();
- files.png_export(ui,"gradient.png",move|cancel|ramp.render(w,h,cancel));
- if ui.button("Copy CSS gradient").clicked(){ui.ctx().copy_text(self.ramp.css());}
- ui.weak("CSS uses smooth colors. Paint is approximated by 65 samples. PNG includes the bit depth effect and dithering.");
- });
+        ui.columns(2, |cols| {
+            self.editor.show(
+                &mut cols[0],
+                (height - 305. - (height * 0.18).clamp(85., 170.)).clamp(155., 400.),
+                &mut self.ramp.stops[self.selected].1,
+            );
+            let ui = &mut cols[1];
+            ui.strong("Color stops");
+            egui::ScrollArea::vertical()
+                .id_salt("gradient_stops")
+                .max_height((height * 0.17).clamp(76., 198.))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, &(v, c)) in self.ramp.stops.iter().enumerate() {
+                            let text = egui::RichText::new(format!("{:.1}%", v * 100.))
+                                .color(super::color::ink(c));
+                            let button = egui::Button::new(text).fill(color(c));
+                            let response = ui
+                                .add_sized([80., 36.], button)
+                                .on_hover_text(hex(color(c)));
+                            if i == self.selected {
+                                ui.painter().rect_stroke(
+                                    response.rect.shrink(1.),
+                                    5.,
+                                    (2., super::color::ink(c)),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                            if response.clicked() {
+                                self.selected = i;
+                            }
+                        }
+                    });
+                });
+            ui.separator();
+            self.export(ui, files);
+        });
     }
-    fn strip(&mut self, ui: &mut Ui) {
+
+    fn export(&mut self, ui: &mut Ui, files: &mut Files) {
+        ui.heading("Export");
+        ui.horizontal_wrapped(|ui| {
+            for (v, label) in self.dimensions.iter_mut().zip(["Width", "Height"]) {
+                ui.label(label);
+                ui.add(egui::DragValue::new(v).range(2..=4096).suffix(" px"));
+            }
+        });
+        let [w, h] = self.dimensions;
+        let ramp = self.ramp.clone();
+        files.png_export(ui, "gradient.png", move |cancel| ramp.render(w, h, cancel));
+        if ui.button("Copy CSS gradient").clicked() {
+            ui.ctx().copy_text(self.ramp.css());
+        }
+        ui.weak(if self.ramp.mode==2 { "CSS approximates the paint blend with 65 samples. PNG includes dithering and bit depth." } else { "CSS uses smooth colors. PNG includes bit depth and dithering." });
+    }
+    fn strip(&mut self, ui: &mut Ui, height: f32) {
         let (bounds, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 142.), Sense::click_and_drag());
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let rect = bounds.shrink2(vec2(10., 15.));
         let w = (rect.width() * ui.ctx().pixels_per_point()).clamp(2., 4096.) as u32;
         if self
             .preview
             .as_ref()
             .is_none_or(|(r, width, _)| *r != self.ramp || *width != w)
-            && let Ok(img) = self.ramp.render(w, 112, &AtomicBool::new(false))
+            && let Ok(img) = self.ramp.render(
+                w,
+                (rect.height() * ui.ctx().pixels_per_point()).round() as u32,
+                &AtomicBool::new(false),
+            )
         {
             self.preview = Some((
                 self.ramp.clone(),
@@ -210,7 +252,7 @@ impl Studio {
         if let Some(p) = response.interact_pointer_pos() {
             let x = |p: Pos2| ((p.x - rect.left()) / rect.width()).clamp(0., 1.);
             if response.clicked() || response.drag_started() {
-                let t = x(p - response.drag_delta());
+                let t = x(ui.input(|i| i.pointer.press_origin()).unwrap_or(p));
                 let nearest = self
                     .ramp
                     .stops

@@ -7,10 +7,13 @@ mod calculator;
 mod data;
 mod developer;
 mod difference;
+mod file_input;
 mod finder;
 mod history;
 mod index;
+mod keyboard;
 mod language_extra;
+mod layout;
 mod live_audio;
 mod midi_monitor;
 mod multisample;
@@ -23,6 +26,7 @@ mod roots;
 mod science;
 mod sketch;
 mod time_tools;
+mod view;
 mod words;
 
 use crate::{AppPalette, BackgroundJobs, hex_to_c32};
@@ -71,6 +75,7 @@ pub(super) struct Tools {
     pub(super) finder: finder::Finder,
     language_extra: language_extra::State,
     developer: developer::State,
+    drops: file_input::Drops,
     data: data::State,
     selected: HashMap<Category, usize>,
     audio: live_audio::State,
@@ -101,7 +106,7 @@ fn tool_tabs(ui: &mut Ui, palette: &AppPalette, id: &str, selected: &mut usize, 
     if let Some(tab) = TabBar::new(id, *selected, &tabs, palette).show(ui) {
         *selected = tab;
     }
-    ui.separator();
+    ui.add_space(3.);
 }
 
 impl Tools {
@@ -210,7 +215,7 @@ impl Tools {
             self.difference.suspend();
         }
         ui.push_id((category, i), |ui| match category {
-            Category::Developer => self.developer.show(ui, i),
+            Category::Developer => self.developer.show(ui, i, view::hand_text(slots)),
             Category::Data => self.data.show(ui, i, slots),
             Category::Time => self.time.show(ui, i),
             Category::Science => self.science.show(ui, i),
@@ -226,9 +231,14 @@ impl Tools {
             Category::Language => match i {
                 0 => self.characters.show(ui, palette),
                 1 => self.words.show(ui, palette, slots),
-                _ => self.language_extra.show(ui, i - 2),
+                _ => self.language_extra.show(ui, i - 2, view::hand_text(slots)),
             },
         });
+        if let Some(word) = self.language_extra.take_lookup() {
+            self.words.visit(&word);
+            self.selected.insert(Category::Language, 1);
+            ui.ctx().request_repaint();
+        }
         if let Some(value) = self.science.take_expression() {
             self.calculator.insert_constant(value);
             self.selected.insert(Category::Calculator, 0);
@@ -394,13 +404,12 @@ impl Characters {
 
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Character explorer");
             let input = ui.add(
                 egui::TextEdit::singleline(&mut self.text)
                     .id_salt("glyph_search")
                     .hint_text("Name, character or U+FFE9")
                     .char_limit(100)
-                    .desired_width((ui.available_width() - 278.).clamp(170., 440.)),
+                    .desired_width((ui.available_width() - 330.).clamp(170., 1100.)),
             );
             if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
                 input.request_focus();
@@ -528,14 +537,22 @@ impl Characters {
         ui.separator();
         ui.label(format!("{} · {}", glyph.script, glyph.category));
         ui.label(&glyph.block);
-        if ui.button("Related characters").clicked() {
-            self.navigate(glyph.ch);
-        }
-        if ui.button("Same block").clicked() {
-            self.text.clear();
-            self.category = "All";
-            self.request(Query::Block(glyph.block.clone()));
-        }
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .selectable_label(matches!(self.query, Query::Similar(..)), "Related")
+                .clicked()
+            {
+                self.navigate(glyph.ch);
+            }
+            if ui
+                .selectable_label(matches!(self.query, Query::Block(_)), "Same block")
+                .clicked()
+            {
+                self.text.clear();
+                self.category = "All";
+                self.request(Query::Block(glyph.block.clone()));
+            }
+        });
     }
 
     fn results(&mut self, ui: &mut Ui, palette: &AppPalette) {
@@ -574,6 +591,7 @@ impl Characters {
     }
 
     fn similarity_control(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().slider_width = (ui.available_width() * 0.37).clamp(120., 380.);
         ui.label("Visual");
         let slider = ui.add(egui::Slider::new(&mut self.language, 0..=100).show_value(false));
         if slider.double_clicked() {
@@ -600,9 +618,10 @@ impl Characters {
                 Query::Text(s) if s.is_empty() => "Character atlas",
                 Query::Text(_) => "Search results",
             };
-            ui.strong(title);
             if matches!(query, Query::Similar(..)) && !self.drawing {
                 self.similarity_control(ui);
+            } else {
+                ui.strong(title);
             }
             if mapped {
                 if ui

@@ -1,12 +1,28 @@
 use super::{Duration, Instant, Job, Ui, command};
 use egui::TextEdit;
-use egui_extras::{Column, TableBuilder};
+use egui_extras::Column;
 
+const HEADERS: [&str; 7] = [
+    "Type", "State", "Recv-Q", "Send-Q", "Local", "Peer", "Process",
+];
 struct Row {
     cells: [String; 7],
     search: String,
 }
 impl Row {
+    fn matches(&self, mode: usize, protocol: usize, needle: &str) -> bool {
+        let kind = match protocol {
+            1 => self.cells[0] == "tcp",
+            2 => self.cells[0] == "udp",
+            _ => true,
+        };
+        let state = match mode {
+            1 => matches!(self.cells[1].as_str(), "LISTEN" | "UNCONN"),
+            2 => self.cells[1] == "ESTAB",
+            _ => true,
+        };
+        kind && state && self.search.contains(needle)
+    }
     fn parse(line: &str) -> Option<Self> {
         let mut fields = line.split_whitespace();
         let mut cells = std::array::from_fn(|_| String::new());
@@ -28,6 +44,7 @@ pub(super) struct Connections {
     job: Job<Vec<Row>>,
     filter: String,
     mode: usize,
+    protocol: usize,
     paused: bool,
     next: Option<Instant>,
 }
@@ -39,19 +56,22 @@ impl Connections {
     pub fn show(&mut self, ui: &mut Ui) {
         self.job.poll(ui);
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Local sockets");
+            ui.strong("Local sockets");
             ui.add(
                 TextEdit::singleline(&mut self.filter)
-                    .desired_width(210.)
+                    .desired_width((ui.available_width() - 680.).clamp(185., 350.))
                     .hint_text("Address, port, process or PID"),
             );
-            for (i, name) in ["All", "Listening / bound", "Connected", "TCP", "UDP"]
-                .iter()
-                .enumerate()
-            {
+            for (i, name) in ["All", "Listening / bound", "Connected"].iter().enumerate() {
                 ui.selectable_value(&mut self.mode, i, *name);
             }
-            ui.toggle_value(&mut self.paused, "Pause");
+            ui.separator();
+            for (i, name) in ["Both", "TCP", "UDP"].iter().enumerate() {
+                ui.selectable_value(&mut self.protocol, i, *name);
+            }
+            ui.separator();
+            ui.toggle_value(&mut self.paused, "Pause")
+                .on_hover_text("Pause the two-second refresh interval");
             if ui.button("Refresh").clicked() {
                 self.next = None;
             }
@@ -79,62 +99,44 @@ impl Connections {
         let needle = self.filter.to_lowercase();
         let rows: Vec<_> = all
             .iter()
-            .filter(|r| {
-                let mode = match self.mode {
-                    1 => matches!(r.cells[1].as_str(), "LISTEN" | "UNCONN"),
-                    2 => r.cells[1] == "ESTAB",
-                    3 => r.cells[0] == "tcp",
-                    4 => r.cells[0] == "udp",
-                    _ => true,
-                };
-                mode && r.search.contains(&needle)
-            })
+            .filter(|r| r.matches(self.mode, self.protocol, needle.trim()))
             .collect();
-        ui.weak(format!(
-            "{} of {} sockets · process details depend on permissions · click a cell to copy",
-            rows.len(),
-            all.len()
-        ));
-        let height = (ui.clip_rect().bottom() - ui.cursor().top()).max(160.);
-        TableBuilder::new(ui)
-            .striped(true)
-            .resizable(true)
-            .max_scroll_height(height)
-            .column(Column::initial(55.))
-            .column(Column::initial(87.))
-            .columns(Column::initial(70.), 2)
-            .columns(Column::initial(170.).clip(true), 2)
-            .column(Column::remainder().clip(true))
-            .header(26., |mut header| {
-                for title in [
-                    "Type", "State", "Recv-Q", "Send-Q", "Local", "Peer", "Process",
-                ] {
-                    header.col(|ui| {
-                        ui.strong(title);
-                    });
-                }
-            })
-            .body(|body| {
-                body.rows(25., rows.len(), |mut row| {
-                    let record = rows[row.index()];
-                    for text in &record.cells {
-                        row.col(|ui| {
-                            let text = if text.is_empty() { "—" } else { text };
-                            if ui
-                                .add(
-                                    egui::Label::new(text)
-                                        .truncate()
-                                        .sense(egui::Sense::click()),
-                                )
-                                .on_hover_text(text)
-                                .clicked()
-                            {
-                                ui.ctx().copy_text(text.to_owned());
-                            }
-                        });
-                    }
-                })
-            });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("{} of {} sockets", rows.len(), all.len()));
+            if ui
+                .add_enabled(!rows.is_empty(), egui::Button::new("Copy table"))
+                .clicked()
+            {
+                let rows = std::iter::once(HEADERS.join("\t"))
+                    .chain(rows.iter().map(|row| row.cells.join("\t")))
+                    .collect::<Vec<_>>();
+                ui.ctx().copy_text(rows.join("\n"));
+            }
+            ui.weak("Click a cell to copy   ·   Process visibility depends on permissions");
+        });
+        if rows.is_empty() {
+            ui.label("No sockets match these filters.");
+            return;
+        }
+        self.table(ui, rows.as_slice());
+    }
+    fn table(&self, ui: &mut Ui, rows: &[&Row]) {
+        let endpoint = ((ui.available_width() - 380.) * 0.32).clamp(147., 340.);
+        super::table(
+            ui,
+            HEADERS,
+            [
+                Column::initial(55.),
+                Column::initial(105.),
+                Column::initial(70.),
+                Column::initial(70.),
+                Column::initial(endpoint),
+                Column::initial(endpoint),
+                Column::remainder(),
+            ],
+            rows,
+            |row| row.cells.each_ref().map(String::as_str),
+        );
     }
 }
 
@@ -149,4 +151,12 @@ fn socket_rows_keep_ipv6_and_optional_ownership() {
             .search
             .contains("my app,pid=32")
     );
+}
+
+#[test]
+fn socket_filters_combine_protocol_status_and_search() {
+    let r = Row::parse("tcp LISTEN 0 12 [::]:22 [::]:*").unwrap();
+    assert!(r.matches(1, 1, ":22"));
+    assert!(!r.matches(1, 2, ":22"));
+    assert!(!r.matches(2, 1, ":22"));
 }

@@ -116,6 +116,7 @@ impl Input {
 pub(super) struct BitCalculator {
     word: Word,
     details: details::Details,
+    syntax: bool,
     check_little: bool,
     custom: Option<custom::Custom>,
     history: Vec<(bool, String)>,
@@ -238,6 +239,9 @@ impl BitCalculator {
                             }
                         });
                         ui.horizontal(|ui| {
+                            // Plain buttons reserve more horizontal padding than a 32-cell
+                            // row can afford at the fallback window width.
+                            ui.spacing_mut().button_padding.x = 3.;
                             for i in (first..first + 4).rev() {
                                 let mask = 1u64 << i;
                                 let on = w.raw & mask != 0;
@@ -585,21 +589,33 @@ impl BitCalculator {
                 }
                 response.request_focus();
             }
-            ui.menu_button("Syntax", |ui| {
-                ui.label("Up and Down recall previous inputs.");
-                ui.label("Integer expressions wrap to the word size.");
-                ui.label("Click a value to edit it. Click its icon to copy.");
-                ui.monospace("0xFF   0b1010   0o77   -1   x");
-                ui.monospace("~   &   |   ^   <<   >>   +   -   *   /   %   ( )");
-                ui.label("Division and >> are unsigned. SAR preserves the sign.");
-                ui.label("Decimals use Float64 at 64 bits and Float32 otherwise.");
-                ui.monospace("1.123 + 0.123   (x - 0.25) / 2");
-                ui.label("Drag over bits, then press Space to invert them with an empty input.");
-                ui.monospace("f32:1   f64:1   Q15:0.5   Q31:-0.5");
-                ui.label("Hex BE / LE applies to standalone 0x input only.");
-                ui.monospace("0x1234   0x12 34   0x12 0x34");
-            });
+            ui.toggle_value(&mut self.syntax, "Syntax");
         });
+    }
+    fn syntax(ui: &mut Ui) {
+        ui.columns(2, |cols| {
+            let ui = &mut cols[0];
+            ui.strong("Integers and operators");
+            ui.weak("Up and Down recall previous inputs.");
+            ui.label("Integer expressions wrap to the word size.");
+            ui.label("Click a value to edit it. Click its icon to copy.");
+            ui.monospace("0xFF   0b1010   0o77   -1   x");
+            ui.monospace("~   &   |   ^   <<   >>   +   -   *   /   %   ( )");
+            ui.label("Division and >> are unsigned. SAR preserves the sign.");
+            let ui = &mut cols[1];
+            ui.strong("Decimals and byte order");
+            ui.weak("Decimals use Float64 at 64 bits and Float32 otherwise.");
+            ui.monospace("1.123 + 0.123   (x - 0.25) / 2");
+            ui.label("Space inverts selected bits when the input is empty.");
+            ui.monospace("f32:1   f64:1   Q15:0.5   Q31:-0.5");
+            ui.label("Hex BE / LE applies to standalone 0x input only.");
+            ui.monospace("0x1234   0x12 34   0x12 0x34");
+        });
+    }
+    fn heading(&mut self, ui: &mut Ui) {
+        self.header(ui);
+        ui.add_space(2.);
+        self.board(ui);
     }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
         egui::Panel::bottom("bit_prompt")
@@ -609,13 +625,26 @@ impl BitCalculator {
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
+        let pinned = ui.available_height() >= 462.;
+        if pinned {
+            self.heading(ui);
+        }
+        ui.spacing_mut().scroll.floating = false;
         egui::ScrollArea::vertical()
-            .id_salt("bit_body")
+            .id_salt(("bit_body", self.syntax))
+            .min_scrolled_height(0.)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                self.header(ui);
-                ui.add_space(2.);
-                self.board(ui);
+                if ui.available_height() < 520. {
+                    ui.spacing_mut().item_spacing.y = 4.;
+                }
+                if !pinned {
+                    self.heading(ui);
+                }
+                if self.syntax {
+                    Self::syntax(ui);
+                    ui.separator();
+                }
                 self.operations(ui);
                 self.details.status(ui, self.word);
                 if let Some(w) = self.details.summary(ui, self.word) {

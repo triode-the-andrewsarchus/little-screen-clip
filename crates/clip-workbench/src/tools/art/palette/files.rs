@@ -1,5 +1,6 @@
 use super::{artwork::*, graph::*};
 use crate::BackgroundJobs;
+use crate::tools::file_input::choose_file;
 use egui::{Context, Ui};
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use little_clip_core::{
@@ -24,29 +25,6 @@ fn load(ctx: &Context, path: PathBuf) -> Result<Loaded, String> {
         decode(&read_file_snapshot(&path, 64 * 1024 * 1024)?, None)?,
     )))
 }
-fn choose_file(args: &[&str], cancel: &AtomicBool) -> Result<Option<PathBuf>, String> {
-    use std::os::unix::ffi::OsStringExt;
-    let output = little_clip_core::CommandRequest::new("zenity")
-        .arg("--file-selection")
-        .args(args.iter().copied())
-        .timeout(Duration::from_secs(600))
-        .max_output_bytes(16 * 1024)
-        .die_with_parent()
-        .run_cancellable(cancel)
-        .map_err(|e| e.to_string())?;
-    if output.status.code() == Some(1) {
-        return Ok(None);
-    }
-    if !output.status.success() || output.stdout_truncated {
-        return Err("File chooser failed. Enter a path below instead.".into());
-    }
-    let mut bytes = output.stdout;
-    if bytes.last() == Some(&b'\n') {
-        bytes.pop();
-    }
-    Ok(Some(std::ffi::OsString::from_vec(bytes).into()))
-}
-
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Format {
     #[default]
@@ -99,12 +77,16 @@ pub struct Files {
     saving: bool,
     path: String,
     panel: Option<Panel>,
-    destination: String,
+    // Composition, Lighting and the image tools share one export worker.
+    // Keep unfinished filenames and the last result with their own controls.
+    destinations: std::collections::BTreeMap<&'static str, String>,
+    png_source: Option<&'static str>,
     format: Format,
     notice: String,
 }
 impl Files {
     fn start(&mut self, run: impl FnOnce(&AtomicBool) -> Result<Loaded, String> + Send + 'static) {
+        self.png_source = None;
         self.notice.clear();
         self.job = Some(Task::start_unbounded(BackgroundJobs::global(), run));
     }
@@ -352,15 +334,16 @@ impl Files {
         ] {
             ui.selectable_value(&mut self.format, format, title);
         }
+        let destination = self.destinations.entry("palette").or_default();
         ui.add(
-            egui::TextEdit::singleline(&mut self.destination)
+            egui::TextEdit::singleline(destination)
                 .desired_width(235.)
                 .hint_text("New absolute file path"),
         );
         if !ui.button("Save").clicked() {
             return;
         }
-        let path = PathBuf::from(self.destination.trim());
+        let path = PathBuf::from(destination.trim());
         if !path.is_absolute() || path.file_name().is_none() {
             self.notice = "Enter an absolute file path".into();
             return;
@@ -394,14 +377,16 @@ impl Files {
     ) {
         let chooser = clip_studios::ui_ext::is_zenity_available();
         ui.horizontal_wrapped(|ui| {
-            if !chooser {
+            let path = (!chooser).then(|| {
+                let destination = self.destinations.entry(name).or_default();
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.destination)
+                    egui::TextEdit::singleline(destination)
+                        .id_salt(name)
                         .desired_width(265.)
                         .hint_text("New absolute PNG path"),
                 );
-            }
-            let path = (!chooser).then(|| PathBuf::from(self.destination.trim()));
+                PathBuf::from(destination.trim())
+            });
             let allowed = self.job.is_none()
                 && path
                     .as_ref()
@@ -414,11 +399,16 @@ impl Files {
                 .clicked()
             {
                 self.save_bytes(path, name, move |cancel| png(render(cancel)?));
+                self.png_source = Some(name);
             }
-            if self.saving {
-                ui.spinner();
+            if self.png_source == Some(name) {
+                if self.saving {
+                    ui.spinner();
+                }
+                self.notice_ui(ui);
+            } else if self.saving {
+                ui.weak("Another image is being saved");
             }
-            self.notice_ui(ui);
         });
     }
     fn save_bytes(
@@ -460,6 +450,28 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switching_art_tools_keeps_the_export_notice_on_its_source() {
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let files = Files {
+            png_source: Some("relit.png"),
+            notice: "Saved result.png".into(),
+            ..Default::default()
+        };
+        let mut h = Harness::builder().build_ui_state(
+            |ui, (files, name)| files.png_export(ui, name, |_| unreachable!()),
+            (files, "lighting.png"),
+        );
+        assert!(h.query_by_label("Saved result.png").is_none());
+        h.state_mut().1 = "relit.png";
+        h.run();
+        h.get_by_label("Saved result.png");
+        h.get_by_label("Dismiss").click();
+        h.run();
+        assert!(h.state().0.notice.is_empty());
+    }
+
     #[test]
     fn image_export_dithers_the_entire_source_and_preserves_alpha() {
         let graph = Graph::from_colors(vec![[0; 3], [255; 3]]);
