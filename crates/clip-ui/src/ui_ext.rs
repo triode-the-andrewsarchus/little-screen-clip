@@ -1572,10 +1572,27 @@ pub fn zoom_control_bar(
     {
         action = Some(ZoomAction::Fit);
     }
-    ui.label(
-        egui::RichText::new(format!("{}%", zoom_pct))
-            .monospace()
-            .color(colors.text_secondary),
+    let zoom_font = TextStyle::Monospace.resolve(ui.style());
+    let readout_width = ui
+        .fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap("1000%".to_owned(), zoom_font, colors.text_secondary)
+                .size()
+                .x
+        })
+        .ceil()
+        .max(40.0);
+    ui.allocate_ui_with_layout(
+        Vec2::new(readout_width, CONTROL_HEIGHT),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.set_min_width(readout_width);
+            ui.label(
+                egui::RichText::new(format!("{zoom_pct}%"))
+                    .monospace()
+                    .color(colors.text_secondary),
+            );
+        },
     );
     action
 }
@@ -1595,11 +1612,12 @@ pub fn selectable_text_row(
     selected: bool,
     height: f32,
 ) -> Response {
+    let pad_x = ui.spacing().button_padding.x * 2.0;
     let mut layout = egui::text::LayoutJob::simple(
         text.into(),
         TextStyle::Button.resolve(ui.style()),
         Color32::PLACEHOLDER,
-        (ui.available_width() - 12.0).max(1.0),
+        (ui.available_width() - pad_x).max(1.0),
     );
     layout.wrap.max_rows = 1;
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(layout));
@@ -2455,5 +2473,40 @@ mod tests {
         let (toast_rect, toast_texts) = render(&mut toast, 1.6);
         assert_eq!(toast_rect, idle_rect);
         assert!(toast_texts.iter().any(|t| t == "Saved"), "{toast_texts:?}");
+    }
+
+    #[test]
+    fn zoom_control_bar_keeps_constant_width_across_digit_counts() {
+        let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
+        let ctx = egui::Context::default();
+        super::configure_workbench_style(&ctx);
+
+        let trailing_pos = |zoom_pct: u32| -> Pos2 {
+            let mut marker_pos = Pos2::ZERO;
+            let _ = crate::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 120.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let _ = super::zoom_control_bar(ui, zoom_pct, &palette);
+                                marker_pos = ui.label("After").rect.min;
+                            });
+                        });
+                    });
+                },
+            );
+            marker_pos
+        };
+
+        let pos_2 = trailing_pos(50);
+        let pos_3 = trailing_pos(100);
+        let pos_4 = trailing_pos(1200);
+        assert_eq!(pos_2, pos_3);
+        assert_eq!(pos_3, pos_4);
     }
 }

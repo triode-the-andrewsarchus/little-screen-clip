@@ -881,8 +881,7 @@ impl<'a> StudioShell<'a> {
                             - center_width
                             - 2.0 * ui.spacing().item_spacing.x)
                             .max(0.0);
-                        let min_toast_w = if toast.is_some() { 150.0 } else { 0.0 };
-                        let side_width = (rest / 2.0).min((rest - min_toast_w).max(0.0)).max(0.0);
+                        let side_width = (rest / 2.0).max(0.0);
                         ui.allocate_ui_with_layout(
                             Vec2::new(side_width, 24.0),
                             egui::Layout::left_to_right(egui::Align::Center),
@@ -1462,5 +1461,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn studio_shell_footer_center_does_not_shift_when_toast_appears() {
+        let palette = little_clip_core::palette::AppPalette::default();
+        let ctx = egui::Context::default();
+        clip_ui::ui_ext::configure_workbench_style(&ctx);
+
+        let render_center = |toast: &Option<(crate::ui_ext::StatusMessage, f64)>| -> Rect {
+            let mut center_rect = Rect::NOTHING;
+            let mut close = false;
+            let _ = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    time: Some(1.0),
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(420.0, 200.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            StudioShell::new("Test", None, &palette, &mut close)
+                                .with_footer_hints("Ready")
+                                .render_footer_with_center(ui, toast, 1.0, 140.0, |ui| {
+                                    center_rect = ui.button("Center").rect;
+                                });
+                        });
+                    });
+                },
+            );
+            center_rect
+        };
+
+        let idle_rect = render_center(&None);
+        let with_toast = render_center(&Some(("Completed".into(), 0.5)));
+        assert_eq!(idle_rect, with_toast);
     }
 }
