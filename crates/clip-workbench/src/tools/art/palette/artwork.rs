@@ -50,6 +50,47 @@ pub fn decode(bytes: &[u8], mime: Option<&str>) -> Result<RgbaImage, String> {
     img.apply_orientation(orientation);
     Ok(img.into_rgba8())
 }
+// Start with the image studio's most common color. Then use weighted
+// farthest-point sampling to keep accents alongside the dominant tones.
+fn extract(image: &RgbaImage) -> Vec<Rgb> {
+    const SIZE: usize = 8;
+    let (colors, _) = clip_studios::image_preview::extract_palette(image, 128);
+    if colors.len() <= SIZE {
+        return colors.into_iter().map(|c| rgb(c.color)).collect();
+    }
+
+    let mut candidates: Vec<_> = colors
+        .into_iter()
+        .map(|c| {
+            let color = rgb(c.color);
+            let (l, a, b) = lab(color);
+            // Downweight lightness differences and temper the frequency bias.
+            // Taper the influence of specks below 0.2% of the sampled image.
+            let support = (c.percentage / 0.2).min(1.);
+            let weight = support * (c.count as f32).powf(0.14) * (1. + 1.75 * a.hypot(b));
+            (color, [l * 0.52, a, b], weight)
+        })
+        .collect();
+    let mut selected = vec![candidates.swap_remove(0)];
+    while selected.len() < SIZE {
+        let mut next = 0;
+        let mut best = 0.;
+        for (i, (_, [l, a, b], weight)) in candidates.iter().enumerate() {
+            let nearest = selected
+                .iter()
+                .map(|(_, [x, y, z], _)| (l - x).powi(2) + (a - y).powi(2) + (b - z).powi(2))
+                .fold(f32::INFINITY, f32::min);
+            let score = nearest.sqrt() * weight;
+            if score > best {
+                next = i;
+                best = score;
+            }
+        }
+        selected.push(candidates.swap_remove(next));
+    }
+    selected.into_iter().map(|(c, ..)| c).collect()
+}
+
 impl Artwork {
     pub fn new(ctx: &Context, img: RgbaImage) -> Self {
         Self::prepare(ctx, img, None)
@@ -91,11 +132,7 @@ impl Artwork {
         } else {
             full.clone()
         };
-        let seeds = clip_studios::image_preview::extract_palette(&small, 8)
-            .0
-            .into_iter()
-            .map(|p| rgb(p.color))
-            .collect();
+        let seeds = extract(&small);
         Self {
             reference,
             full,
@@ -153,4 +190,25 @@ fn bundled_photos_open_in_display_orientation() {
         Reference::Pedals.image().unwrap().dimensions(),
         (1152, 1536)
     );
+}
+
+#[test]
+fn extraction_keeps_small_accents_among_many_neutral_shades() {
+    let image = RgbaImage::from_fn(100, 40, |x, _| {
+        image::Rgba(match x {
+            0 => [240, 30, 20, 255],
+            1 => [15, 80, 230, 255],
+            2 => [0, 255, 0, 0],
+            _ => {
+                let v = (x / 10 * 26) as u8;
+                [v, v, v, 255]
+            }
+        })
+    });
+    let colors = extract(&image);
+    assert_eq!(colors.len(), 8);
+    assert!(colors.contains(&[240, 30, 20]));
+    assert!(colors.contains(&[15, 80, 230]));
+    assert!(!colors.contains(&[0, 255, 0]));
+    assert_eq!(colors, extract(&image));
 }

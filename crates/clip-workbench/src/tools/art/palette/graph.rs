@@ -71,7 +71,7 @@ pub fn color([r, g, b]: Rgb) -> Color32 {
 pub fn rgb(c: Color32) -> Rgb {
     [c.r(), c.g(), c.b()]
 }
-fn lab([r, g, b]: Rgb) -> (f32, f32, f32) {
+pub(super) fn lab([r, g, b]: Rgb) -> (f32, f32, f32) {
     srgb_to_oklab(r as f32 / 255., g as f32 / 255., b as f32 / 255.)
 }
 pub fn mix(a: Rgb, b: Rgb, t: f32, perceptual: bool) -> Rgb {
