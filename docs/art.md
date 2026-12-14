@@ -52,6 +52,32 @@ Select a node and choose an HSLuv view. Switching views preserves the selected c
 - **Export** writes to a new absolute path. Choose a full-size recolored PNG, a one-pixel-high PNG strip, a GIMP palette (.gpl), or editable nodes and ramps (.json). Reopen the JSON with **Open…**. It stores the graph separately from the image.
 - Images are limited to 16,777,216 pixels and recoloring supports up to 256 distinct colors. Ordered dithering is selected by default. The original preview uses smooth scaling with a 2,048-pixel limit on the long edge. Sampling and export use the full image. The live recolored preview uses up to 512 pixels per side, so dither patterns can differ at full resolution. PNG export preserves the original alpha channel.
 
+## Reviewing images
+
+Drop an image onto the visible tool, choose **Open…**, or use one of the reference photos. In **Compare**, select A or B before dropping a replacement. Split view has a draggable divider. **Blink** shows the original while you hold Space and returns to the result on release. It works the same way in Color vision and Lighting. Space still types normally in a text field. In **Composition**, drag out a crop, Shift-drag to move it and double-click to reset. Saving the crop leaves the guides out.
+
+## Lighting
+
+**Shading reference** is an interactive light and material study. It works without a model. **Relight photo** uses the local GPU with [IC-Light FC](https://github.com/lllyasviel/IC-Light). Pick a light, describe the effect, choose a direction and press **Relight photo**. **Auto** leaves the direction to the prompt. Draft, Standard and Fine limit the longest side sent to the model to 512, 768 and 1024 pixels. The advanced controls change the sampling steps and random seed.
+
+The default **Preserve detail** mode applies smooth changes in color and lighting to the source. **Model render** uses generated pixels, which can change objects and fine details. Adjust **Strength** after generation without rerunning inference. **Save PNG** exports at the source dimensions with the original alpha. A low-resolution model render is upsampled for export. Changing photos clears the previous result. Neither mode overwrites the input.
+
+### Optional setup
+
+Use a CUDA-capable PyTorch environment. The following commands run from the repository root. Install the PyTorch build appropriate to the GPU and driver. The tested system used CUDA-enabled PyTorch 2.14.0. Machines that already provide it can reuse that environment through `LITTLE_CLIP_RELIGHT_PYTHON`.
+
+```sh
+p="$HOME/.local/share/little-screen-clip/relight"
+test -x "$p/bin/python" || uv venv --python 3.12 "$p"
+uv pip install --python "$p/bin/python" torch diffusers==0.36.0 transformers==4.57.6 accelerate==1.16.0 huggingface-hub==0.36.2 safetensors Pillow scipy
+"$p/bin/python" -c 'import torch; print(torch.cuda.is_available())'
+python3 scripts/install_workbench_models.py relight
+```
+
+The CUDA check should print `True`. The [manifest](../scripts/relight_models.json) pins the [IC-Light offset](https://huggingface.co/lllyasviel/ic-light) and the required parts of [Realistic Vision 5.1](https://huggingface.co/stablediffusionapi/realistic-vision-v51) by revision and SHA-256. These files occupy about 3.6 GiB in `~/.local/share/little-screen-clip/relight/models`, separate from Python and PyTorch. The installer verifies any existing files. Set `LITTLE_CLIP_RELIGHT_MODELS` to use a different model directory at runtime. Weights stay outside the repository.
+
+The workbench sends a prompt and a downscaled PNG to the local helper over stdin. Model loading is offline and the helper exits after one render. Run `cargo test -p clip-workbench --lib tools::art::extra::images::relight -- --include-ignored` for a real GPU check using the bundled cat photo.
+
 ## Desktop support
 
 On X11 the workbench reads the active RandR monitor. On Wayland, **Automatic** tries direct wlr screencopy on a single display or on the focused display when available through Niri. Choose a named display to override detection. If automatic capture is unavailable, the workbench requests a screenshot through the desktop portal. You can also select **Desktop portal** explicitly.

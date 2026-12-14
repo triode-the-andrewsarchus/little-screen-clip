@@ -1,5 +1,5 @@
-use super::super::words::lookup::{Page, with_dictionary};
-use super::{Cache, Ui, copy, panel};
+use super::super::words::lookup::with_dictionary;
+use super::{Cache, Ui};
 use regex::Regex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,7 +12,9 @@ struct Search {
 }
 pub(super) struct Finder {
     query: Search,
-    matches: Cache<Search, Vec<String>>,
+    matches: Cache<Search, Matches>,
+    length: Option<usize>,
+    pub(super) lookup: Option<String>,
 }
 impl Default for Finder {
     fn default() -> Self {
@@ -24,6 +26,8 @@ impl Default for Finder {
                 max: 24,
             },
             matches: Cache::default(),
+            lookup: None,
+            length: None,
         }
     }
 }
@@ -34,7 +38,7 @@ fn letters(s: &str) -> [usize; 26] {
     }
     counts
 }
-fn find(query: Search, cancel: &AtomicBool) -> Result<Vec<String>, String> {
+fn find(query: Search, cancel: &AtomicBool) -> Result<Matches, String> {
     let pattern = query.pattern.trim().to_ascii_lowercase();
     if !pattern
         .bytes()
@@ -81,236 +85,187 @@ fn find(query: Search, cancel: &AtomicBool) -> Result<Vec<String>, String> {
             }
         }
         found.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
-        Ok(found)
+        Ok(Matches::new(found))
     })
+}
+struct Matches {
+    words: Vec<String>,
+    groups: Vec<(usize, std::ops::Range<usize>)>,
+}
+impl Matches {
+    fn new(words: Vec<String>) -> Self {
+        let mut offset = 0;
+        let mut groups = Vec::new();
+        for group in words.chunk_by(|a, b| a.len() == b.len()) {
+            let end = offset + group.len();
+            groups.push((group[0].len(), offset..end));
+            offset = end;
+        }
+        Self { words, groups }
+    }
+    fn list(
+        &self,
+        ui: &mut Ui,
+        height: f32,
+        take: &mut Option<String>,
+        length: &mut Option<usize>,
+    ) {
+        if self.words.is_empty() {
+            ui.weak("No matches. Try a wider length range or add a ? for an unknown letter.");
+            return;
+        }
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(165.);
+                ui.strong("Word length");
+                egui::ScrollArea::vertical()
+                    .id_salt("length")
+                    .max_height(height)
+                    .show(ui, |ui| {
+                        if ui
+                            .selectable_label(
+                                length.is_none(),
+                                format!("All   ·   {}", self.words.len()),
+                            )
+                            .clicked()
+                        {
+                            *length = None;
+                        }
+                        for (n, range) in &self.groups {
+                            ui.selectable_value(
+                                length,
+                                Some(*n),
+                                format!("{n} letters   ·   {}", range.len()),
+                            );
+                        }
+                    });
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                let words = self
+                    .groups
+                    .iter()
+                    .find(|(n, _)| Some(*n) == *length)
+                    .map_or(self.words.as_slice(), |(_, range)| {
+                        &self.words[range.clone()]
+                    });
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(format!("{} matches", words.len()));
+                    if ui.button("Copy list").clicked() {
+                        ui.ctx().copy_text(words.join("\n"));
+                    }
+                    ui.weak("Click to look up  ·  Right-click to copy");
+                });
+                let columns = ((ui.available_width() / 164.) as usize).max(1);
+                let width = ui.available_width() / columns as f32 - ui.spacing().item_spacing.x;
+                ui.spacing_mut().interact_size.y = 29.;
+                ui.spacing_mut().item_spacing.y = 5.;
+                egui::ScrollArea::vertical()
+                    .id_salt(*length)
+                    .max_height(height)
+                    .show_rows(ui, 29., words.len().div_ceil(columns), |ui, range| {
+                        for i in range {
+                            ui.horizontal(|ui| {
+                                for word in words[i * columns..].iter().take(columns) {
+                                    let response = ui
+                                        .add_sized(
+                                            [width, 29.],
+                                            egui::Button::new(word)
+                                                .stroke(egui::Stroke::NONE)
+                                                .truncate(),
+                                        )
+                                        .on_hover_text(word);
+                                    if response.clicked() {
+                                        *take = Some(word.clone());
+                                    }
+                                    if response.secondary_clicked() {
+                                        ui.ctx().copy_text(word.clone());
+                                    }
+                                }
+                            });
+                        }
+                    });
+            });
+        });
+    }
 }
 impl Finder {
     pub(super) fn show(&mut self, ui: &mut Ui, height: f32) {
+        let prev = self.query.clone();
         ui.horizontal_wrapped(|ui| {
-            for (i, label) in ["Pattern", "Anagrams", "Use available letters"]
+            for (i, label) in ["Pattern", "Anagrams", "Letter rack"]
                 .into_iter()
                 .enumerate()
             {
                 ui.selectable_value(&mut self.query.mode, i, label);
             }
+            ui.separator();
             ui.label("Length");
             ui.add(egui::DragValue::new(&mut self.query.min).range(1..=self.query.max));
             ui.label("to");
             ui.add(egui::DragValue::new(&mut self.query.max).range(self.query.min..=64));
         });
-        let example = ["?i*ght", "listen", "garden?"][self.query.mode];
         ui.horizontal(|ui| {
-            if ui.button(format!("Try {example}")).clicked() {
-                self.query.pattern = example.into();
-            }
             ui.add(
                 egui::TextEdit::singleline(&mut self.query.pattern)
-                    .hint_text("Letters or pattern…")
-                    .desired_width(f32::INFINITY)
+                    .hint_text(
+                        [
+                            "Known letters and wildcards",
+                            "Letters to rearrange",
+                            "Letters available",
+                        ][self.query.mode],
+                    )
+                    .desired_width((ui.available_width() - 82.).max(120.))
                     .char_limit(64),
             );
+            if ui.button("Clear").clicked() {
+                self.query.pattern.clear();
+            }
         });
         ui.weak(
             [
-                "? matches a single letter. * matches zero or more letters.",
-                "Use every letter exactly once. ? stands for any letter.",
-                "Use some or all of the letters. Each ? supplies one extra letter.",
+                "? matches one letter. * matches zero or more letters.",
+                "Use all the letters once. Each ? stands for any letter.",
+                "Use some or all of the letters. Each ? is one blank tile.",
             ][self.query.mode],
         );
+        if prev != self.query {
+            self.length = None;
+        }
         if self.query.pattern.trim().is_empty() {
             self.matches.cancel();
-            return;
-        }
-        if self.matches.is_pending() {
-            ui.spinner();
-        }
-        let Some(words) = self.matches.get(ui, false, self.query.clone(), find) else {
-            return;
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("{} matches", words.len()));
-            if !words.is_empty() && ui.button("Copy list").clicked() {
-                ui.ctx().copy_text(words.join("\n"));
+            let samples: &[(&str, &str)] = match self.query.mode {
+                0 => &[
+                    ("?i*ght", "Second letter i, ending in ght"),
+                    ("????y", "Five letters, ending in y"),
+                    ("un*able", "Words between a prefix and a suffix"),
+                ],
+                1 => &[
+                    ("listen", "Rearrange six letters"),
+                    ("rescue", "Find other words with the same letters"),
+                    ("plane?", "Rearrange with one unknown letter"),
+                ],
+                _ => &[
+                    ("garden?", "Six letters and a blank"),
+                    ("aabcrst", "Try a rack with two a’s"),
+                ],
+            };
+            if let Some(pattern) = super::examples(ui, "Try a search", samples) {
+                self.query.pattern = pattern.into();
+                ui.ctx().request_repaint();
             }
-            ui.weak("Longest first  ·  click a word to copy");
-        });
-        let columns = ((ui.available_width() / 174.) as usize).max(1);
-        let width = ui.available_width() / columns as f32 - ui.spacing().item_spacing.x;
-        egui::ScrollArea::vertical()
-            .max_height((height - 170.).max(160.))
-            .show_rows(
+            return;
+        }
+        ui.separator();
+        if let Some(result) = self.matches.get(ui, false, self.query.clone(), find) {
+            result.list(
                 ui,
-                ui.spacing().interact_size.y,
-                words.len().div_ceil(columns),
-                |ui, range| {
-                    for i in range {
-                        ui.horizontal(|ui| {
-                            for word in words[i * columns..].iter().take(columns) {
-                                if ui
-                                    .add_sized(
-                                        [width, ui.spacing().interact_size.y],
-                                        egui::Button::new(word).truncate(),
-                                    )
-                                    .on_hover_text(word)
-                                    .clicked()
-                                {
-                                    ui.ctx().copy_text(word.clone());
-                                }
-                            }
-                        });
-                    }
-                },
+                (height - 195.).max(140.),
+                &mut self.lookup,
+                &mut self.length,
             );
-    }
-}
-
-struct ResultPage {
-    entry: Page,
-    sound: Option<(String, String, Vec<String>)>,
-}
-fn search((word, sounds): (String, bool), cancel: &AtomicBool) -> Result<ResultPage, String> {
-    with_dictionary(cancel, false, |dict| {
-        let entry = dict.search(&word).map_err(|e| e.to_string())?;
-        let sound = if sounds {
-            match dict.pronunciation(&word) {
-                Ok(p) => Some(p),
-                Err(rusqlite::Error::QueryReturnedNoRows) => None,
-                Err(e) => return Err(e.to_string()),
-            }
-        } else {
-            None
-        };
-        Ok(ResultPage { entry, sound })
-    })
-}
-#[derive(Default)]
-pub(super) struct Browser {
-    query: String,
-    word: String,
-    history: Vec<String>,
-    data: Cache<(String, bool), ResultPage>,
-}
-impl Browser {
-    fn visit(&mut self, next: String) {
-        let next = next.trim().to_lowercase().replace('’', "'");
-        if next.is_empty() || next == self.word {
-            return;
-        }
-        if !self.word.is_empty() {
-            self.history.push(std::mem::take(&mut self.word));
-        }
-        self.word = next.clone();
-        self.query = next;
-    }
-    pub(super) fn show(&mut self, ui: &mut Ui, sounds: bool) {
-        let examples = if sounds {
-            ["night", "write", "ocean"]
-        } else {
-            ["quick", "light", "shape"]
-        };
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(!self.history.is_empty(), egui::Button::new("Back"))
-                .clicked()
-                && let Some(last) = self.history.pop()
-            {
-                self.word = last.clone();
-                self.query = last;
-            }
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("English word…")
-                    .desired_width(235.)
-                    .char_limit(96),
-            );
-            if (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                || ui.button("Explore").clicked()
-            {
-                self.visit(self.query.clone());
-            }
-            for word in examples {
-                if ui.button(word).clicked() {
-                    self.visit(word.into());
-                }
-            }
-        });
-        if self.word.is_empty() {
-            ui.weak(if sounds{"Explore a word’s pronunciation, stressed ending, homophones and rhymes."}else{"Follow WordNet connections through meanings, synonyms, opposites and related words."});
-            return;
-        }
-        if self.data.is_pending() {
+        } else if self.matches.is_pending() {
             ui.spinner();
-        }
-        let Some(result) = self
-            .data
-            .get(ui, false, (self.word.clone(), sounds), search)
-        else {
-            return;
-        };
-        let page = &result.entry;
-        let mut next = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.heading(&page.word);
-            if let Some((ipa, rime, _)) = &result.sound {
-                copy(ui, &format!("/{ipa}/"), ipa);
-                ui.label(format!("Rhyme from last stressed vowel   /{rime}/"));
-                ui.label(if page.sounds.syllables == 1 {
-                    "1 syllable".to_string()
-                } else {
-                    format!("{} syllables", page.sounds.syllables)
-                });
-            }
-        });
-        let mut links = |ui: &mut Ui, title: &str, words: &[String]| {
-            if words.is_empty() {
-                return;
-            }
-            panel(ui, title, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for word in words {
-                        let button = ui.button(word);
-                        if button.clicked() {
-                            next = Some(word.clone());
-                        }
-                        if let Some(gloss) = page.contexts.get(&word.to_lowercase()) {
-                            button.on_hover_text(gloss);
-                        }
-                    }
-                });
-            });
-        };
-        links(ui, "Suggested spellings", &page.suggestions);
-        if sounds {
-            if let Some((_, _, same)) = &result.sound {
-                links(ui, "Same pronunciation", same);
-            } else {
-                ui.weak("No pronunciation in the bundled CMU dictionary.");
-            }
-            ui.columns(2, |cols| {
-                links(&mut cols[0], "Perfect rhymes", &page.sounds.perfect);
-                links(&mut cols[1], "Near rhymes", &page.sounds.near);
-            });
-        } else {
-            ui.columns(2, |cols| {
-                panel(&mut cols[0], "Meanings", |ui| {
-                    if page.modern.is_empty() {
-                        ui.weak("No WordNet entry.");
-                    }
-                    for entry in &page.modern {
-                        ui.strong(&entry.pos);
-                        for gloss in &entry.definitions {
-                            ui.label(gloss);
-                        }
-                        ui.separator();
-                    }
-                });
-                links(&mut cols[1], "Synonyms", &page.synonyms);
-                links(&mut cols[1], "Opposites", &page.opposites);
-                links(&mut cols[1], "Related words", &page.related);
-            });
-        }
-        if let Some(word) = next {
-            self.visit(word);
         }
     }
 }
@@ -318,13 +273,9 @@ impl Browser {
 mod tests {
     use super::*;
     #[test]
-    fn wordnet_and_cmu() {
-        let token = AtomicBool::new(false);
-        let p = search(("night".into(), true), &token).unwrap();
-        assert!(p.sound.unwrap().2.contains(&"knight".into()));
-        assert!(p.entry.sounds.perfect.contains(&"light".into()));
-        let q = search(("quick".into(), false), &token).unwrap();
-        assert!(q.entry.synonyms.contains(&"speedy".into()));
+    fn groups_keep_every_length_separate() {
+        let entries = Matches::new(["treat", "dear", "deer", "do"].map(str::to_owned).to_vec());
+        assert_eq!(entries.groups, [(5, 0..1), (4, 1..3), (2, 3..4)]);
     }
     #[test]
     fn patterns_and_blanks() {
@@ -339,6 +290,7 @@ mod tests {
                 &AtomicBool::new(false),
             )
             .unwrap()
+            .words
         };
         assert!(run("li?ht", 0).contains(&"light".into()));
         assert!(run("lis?en", 1).contains(&"silent".into()));

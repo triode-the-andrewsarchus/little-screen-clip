@@ -25,7 +25,7 @@ impl Default for Music {
 }
 fn copy(ui: &mut Ui, s: String) {
     if ui
-        .button(RichText::new(&s).monospace())
+        .add(egui::Button::new(RichText::new(&s).monospace()).frame(false))
         .on_hover_text("Copy value")
         .clicked()
     {
@@ -66,10 +66,44 @@ impl Music {
         }
     }
     pub fn show(&mut self, ui: &mut Ui, rate: u32) {
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Pitch");
-            self.reference(ui);
+        if ui.available_width() < 1040. {
+            self.pitch(ui);
             ui.separator();
+            self.delays(ui, rate);
+        } else {
+            let width = (ui.available_width() * 0.345).clamp(350., 500.);
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    self.pitch(ui);
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width());
+                    self.delays(ui, rate);
+                });
+            });
+        }
+    }
+    fn pitch(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Pitch").strong().size(20.));
+            self.reference(ui);
+            if ui
+                .add_enabled(self.midi >= 12., egui::Button::new("− Oct"))
+                .clicked()
+            {
+                self.midi -= 12.;
+            }
+            if ui
+                .add_enabled(self.midi <= 115., egui::Button::new("+ Oct"))
+                .clicked()
+            {
+                self.midi += 12.;
+            }
+        });
+        self.keyboard(ui);
+        ui.horizontal_wrapped(|ui| {
             let mut hz = self.reference_hz * 2f32.powf((self.midi - 69.) / 12.);
             ui.label("MIDI");
             if ui
@@ -98,69 +132,71 @@ impl Music {
             {
                 self.midi = (69. + 12. * (hz / self.reference_hz).log2()).clamp(0., 127.);
             }
-            let (name, oct, m) =
-                little_clip_core::audio::freq_to_note(hz * 440. / self.reference_hz);
-            ui.strong(format!(
-                "{name}{oct}   {:+.1} cents",
-                100. * (m - m.round())
-            ));
         });
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(self.midi >= 12., egui::Button::new("− Oct"))
-                .clicked()
-            {
-                self.midi -= 12.;
-            }
-            let base = (self.midi.round() as i32 / 12) * 12;
-            for i in 0..12 {
-                let id = base + i;
-                let label = little_clip_core::audio::CHROMATIC_NOTE_NAMES[i as usize];
-                if ui
-                    .add_enabled(
-                        id <= 127,
-                        egui::Button::selectable(id == self.midi.round() as i32, label),
-                    )
-                    .clicked()
-                {
-                    self.midi = id as f32;
-                }
-            }
-            if ui
-                .add_enabled(self.midi <= 115., egui::Button::new("+ Oct"))
-                .clicked()
-            {
-                self.midi += 12.;
-            }
-        });
+        ui.add_space(12.);
+        ui.separator();
+        ui.label(RichText::new("Interval").strong().size(18.));
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
             ui.label("Equal divisions per octave");
             ui.add(egui::DragValue::new(&mut self.division).range(1..=1200));
-            ui.label("Interval");
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Distance");
             ui.add(
                 egui::DragValue::new(&mut self.steps)
                     .range(-2400..=2400)
                     .suffix(" steps"),
             );
-            let oct = self.steps as f32 / self.division as f32;
-            let hz = self.reference_hz * 2f32.powf((self.midi - 69.) / 12. + oct);
-            if oct.abs() <= 20. {
-                ui.monospace(format!(
-                    "{:.2} cents   × {:.5}   {hz:.3} Hz",
-                    oct * 1200.,
-                    2f32.powf(oct)
-                ));
-            }
         });
-        ui.add_space(10.);
-        ui.separator();
-        ui.add_space(8.);
-        self.delays(ui, rate);
+        if self.division == 12 {
+            ui.horizontal_wrapped(|ui| {
+                for (steps, title) in [
+                    (3, "Minor 3rd"),
+                    (4, "Major 3rd"),
+                    (5, "4th"),
+                    (7, "5th"),
+                    (12, "Octave"),
+                ] {
+                    ui.selectable_value(&mut self.steps, steps, title);
+                }
+            });
+        }
+        let oct = self.steps as f32 / self.division as f32;
+        if oct.abs() <= 20. {
+            let hz = self.reference_hz * 2f32.powf((self.midi - 69.) / 12. + oct);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Result");
+                copy(ui, format!("{hz:.3}"));
+                ui.label("Hz");
+            });
+            ui.monospace(format!(
+                "{:.2} cents    × {:.5}",
+                oct * 1200.,
+                2f32.powf(oct)
+            ));
+        } else {
+            ui.label("Interval exceeds 20 octaves");
+        }
+    }
+    fn keyboard(&mut self, ui: &mut Ui) {
+        let selected = self.midi.round() as u8;
+        let low = selected / 12 * 12;
+        let keyboard = crate::tools::keyboard::Piano::new(low, low.saturating_add(11).min(127));
+        if let Some(key) = keyboard.draw(ui, 112., |k| {
+            (k == selected).then_some(Color32::from_rgb(78, 216, 186))
+        }) {
+            self.midi = key as f32;
+        }
+        ui.label(format!(
+            "{}    {:+.1} cents",
+            crate::tools::keyboard::note(self.midi.round() as u8),
+            100. * (self.midi - self.midi.round())
+        ));
     }
     fn delays(&mut self, ui: &mut Ui, rate: u32) {
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Tempo");
+            ui.label(RichText::new("Tempo").strong().size(20.));
             if ui.button("Tap beat").clicked() {
                 self.tap(Instant::now());
             }
@@ -185,20 +221,20 @@ impl Music {
                     .range(8000..=384000)
                     .suffix(" Hz"),
             );
-            ui.weak("Click any result to copy");
+            ui.label("Click to copy");
         });
         ui.add_space(8.);
         egui::Grid::new("delays")
-            .min_col_width(((ui.available_width() - 96.) / 6.).clamp(60., 190.))
+            .min_col_width(((ui.available_width() - 85.) / 6.).clamp(60., 190.))
             .striped(true)
-            .spacing([16., 5.])
+            .spacing([10., 4.])
             .show(ui, |ui| {
                 for name in [
                     "Note",
                     "Straight · ms",
                     "Dotted · ms",
                     "Triplet · ms",
-                    "Frequency · Hz",
+                    "Rate · Hz",
                     "Samples",
                 ] {
                     ui.strong(name);
@@ -218,7 +254,7 @@ impl Music {
         ui.add_space(12.);
         ui.separator();
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Buffer duration");
+            ui.strong("Buffer");
             ui.add(
                 egui::DragValue::new(&mut self.buffer)
                     .range(1..=131072)

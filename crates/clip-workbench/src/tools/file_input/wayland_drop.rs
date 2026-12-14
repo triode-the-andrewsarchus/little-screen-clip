@@ -78,6 +78,16 @@ impl Target {
         })
     }
 
+    /// A transfer belongs to the page that accepted the offer.
+    pub(super) fn retire(&mut self) {
+        if let Some(offer) = self.state.incoming.take() {
+            offer.destroy();
+        }
+        if let Some(t) = self.state.transfer.take() {
+            t.offer.destroy();
+        }
+    }
+
     pub(super) fn hovering(&self) -> bool {
         self.state.incoming.is_some()
     }

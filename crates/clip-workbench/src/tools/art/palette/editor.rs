@@ -335,9 +335,14 @@ impl Editor {
             Selection::Node(i) => {
                 ui.weak(if self.connect {
                     "Click a node or empty space to connect."
+                } else if ui.available_width() < 347. {
+                    "Drag to link · Shift-drag to move"
                 } else {
                     "Click to add · drag to link · Shift-drag to move"
-                });
+                })
+                .on_hover_text(
+                    "Click empty space to add a node. Drag across nodes to select a group.",
+                );
                 let c = &mut self.graph.nodes[i].rgb;
                 edit_node(ui, c, &mut self.field);
                 if self.picker.show(picker, height, c) {

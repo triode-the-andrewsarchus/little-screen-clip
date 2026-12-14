@@ -33,6 +33,12 @@ impl Chart {
         }
     }
     pub fn draw(&self, ui: &mut Ui, unit: &str, lines: &[Trace<'_>]) {
+        self.render(ui, unit, lines, "Enter a host or IP and press Start");
+    }
+    pub fn waiting(&self, ui: &mut Ui, unit: &str, message: &str) {
+        self.render(ui, unit, &[], message);
+    }
+    fn render(&self, ui: &mut Ui, unit: &str, lines: &[Trace<'_>], message: &str) {
         // A stopped monitor shares the sampler with live interface views.
         // Ignore later traffic when drawing the frozen time window.
         let visible: Vec<_> = lines
@@ -43,7 +49,12 @@ impl Chart {
                     .rev()
                     .skip_while(|(t, _)| *t > self.end)
                     .take_while(|(t, _)| self.end.duration_since(*t).as_secs_f32() <= self.seconds);
-                (name, color, samples)
+                let ink = if self.style == Style::Bars {
+                    color
+                } else {
+                    crate::tools::view::trace_color(ui, color)
+                };
+                (name, ink, samples)
             })
             .collect();
         let peak = visible
@@ -54,7 +65,7 @@ impl Chart {
         let max = if self.ceiling > 0. {
             self.ceiling
         } else {
-            (peak * 11.).ceil() / 10.
+            auto_top(peak)
         };
         ui.horizontal_wrapped(|ui| {
             let title = match self.style {
@@ -94,9 +105,9 @@ impl Chart {
             p.text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                "Enter an IP or hostname and press Start",
+                message,
                 FontId::proportional(16.),
-                ui.visuals().weak_text_color(),
+                ui.visuals().text_color(),
             );
             return;
         }
@@ -141,7 +152,7 @@ impl Chart {
     }
 
     fn axes(&self, ui: &Ui, p: &egui::Painter, r: egui::Rect, max: f32, unit: &str) {
-        let color = ui.visuals().weak_text_color();
+        let color = ui.visuals().text_color().gamma_multiply(0.88);
         let grid = Stroke::new(1., color.gamma_multiply(0.22));
         let steps = if r.height() < 85. || r.width() < 330. {
             2
@@ -157,8 +168,8 @@ impl Chart {
             p.text(
                 pos2(r.left() - 6., y),
                 Align2::RIGHT_CENTER,
-                format!("{:.2} {unit}", self.label(max * t)),
-                FontId::monospace(11.),
+                tick(self.label(max * t), unit),
+                FontId::monospace(12.),
                 color,
             );
             p.text(
@@ -173,7 +184,7 @@ impl Chart {
                         .to_owned()
                         + "s"
                 },
-                FontId::monospace(11.),
+                FontId::monospace(12.),
                 color,
             );
         }
@@ -240,7 +251,8 @@ impl Plot<'_> {
             p.add(mesh);
             return near;
         }
-        let mut previous = None;
+        let mut previous: Option<egui::Pos2> = None;
+        let mut area = egui::Mesh::default();
         let mut near = (f32::MAX, None);
         for &(at, value) in samples {
             let age = chart.end.duration_since(at).as_secs_f32();
@@ -265,14 +277,22 @@ impl Plot<'_> {
                 }
                 Style::Line | Style::Traffic | Style::Signal => {
                     if let Some(last) = previous {
+                        if chart.style == Style::Traffic {
+                            traffic_strip(&mut area, r.bottom(), last, pt, ink);
+                        }
                         p.line_segment([last, pt], (1.7, ink));
                     }
-                    p.circle_filled(pt, 1.7, ink);
+                    if previous.is_none() {
+                        p.circle_filled(pt, 1.7, ink);
+                    }
                 }
             }
             previous = Some(pt);
         }
 
+        if !area.is_empty() {
+            p.add(egui::Shape::mesh(area));
+        }
         near
     }
 }
@@ -334,4 +354,41 @@ fn irregular_ping_intervals_tile_the_graph_at_fractional_scale() {
     }
     assert_eq!(right, 0.);
     assert_eq!(mesh.vertices[8].color, RED);
+}
+
+fn auto_top(peak: f32) -> f32 {
+    let magnitude = 10f32.powf(peak.log10().floor());
+    let step = magnitude / 5.;
+    ((peak * 1.06) / step).ceil() * step
+}
+fn tick(value: f32, unit: &str) -> String {
+    let text = format!("{value:.2}");
+    format!(
+        "{} {unit}",
+        text.trim_end_matches('0').trim_end_matches('.')
+    )
+}
+fn traffic_strip(
+    area: &mut egui::Mesh,
+    bottom: f32,
+    right: egui::Pos2,
+    left: egui::Pos2,
+    ink: Color32,
+) {
+    let i = area.vertices.len() as u32;
+    let fill = ink.gamma_multiply(0.28);
+    for v in [left, right] {
+        area.colored_vertex(v, fill);
+        area.colored_vertex(pos2(v.x, bottom), ink.gamma_multiply(0.04));
+    }
+    area.add_triangle(i, i + 1, i + 2);
+    area.add_triangle(i + 2, i + 1, i + 3);
+}
+#[test]
+fn readable_ticks_and_headroom_for_fast_links() {
+    for peak in [0.1, 0.42, 1., 8.4, 37., 1_000., 40_000.] {
+        assert!(auto_top(peak) > peak && auto_top(peak) < peak * 1.3);
+    }
+    assert_eq!(tick(100000., "Mbps"), "100000 Mbps");
+    assert_eq!(tick(0.05, "ms"), "0.05 ms");
 }

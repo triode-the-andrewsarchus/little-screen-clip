@@ -190,74 +190,26 @@ impl WorkbenchApp {
         if self.view == WorkbenchView::Palette && (self.dirty_mirror || self.mirror_job.is_some()) {
             self.update_mirror_texture(ctx);
         }
-        // Top Header Panel: Mirror of Trofeo Screen + Tabs
         let header_bg = hex_to_c32(&self.ui_palette.colors.surface_panel);
-        let brand_color = hex_to_c32(&self.ui_palette.left_hand_border);
-        let sub_color = hex_to_c32(&self.ui_palette.colors.text_secondary);
-
         egui::Panel::top("header_panel")
             .frame(
                 egui::Frame::NONE
                     .fill(header_bg)
-                    .inner_margin(egui::Margin::from(egui::vec2(
-                        crate::ui_ext::PANEL_INSET,
-                        10.0,
-                    ))),
+                    .inner_margin(egui::Margin::symmetric(crate::ui_ext::PANEL_INSET as i8, 6)),
             )
             .show(root, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let (brand_rect, _) = ui.allocate_exact_size(
-                        egui::Vec2::splat(ui_ext::CONTROL_HEIGHT),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter().rect_filled(
-                        brand_rect,
-                        egui::CornerRadius::from(ui_ext::CARD_CORNER_RADIUS),
-                        brand_color,
-                    );
-                    Icon::Clipboard
-                        .image_tinted(
-                            ui_ext::CONTROL_ICON_SIZE,
-                            ui_ext::contrast_text_c32(brand_color, None, &self.ui_palette),
-                        )
-                        .paint_at(
-                            ui,
-                            egui::Rect::from_center_size(
-                                brand_rect.center(),
-                                egui::Vec2::splat(ui_ext::CONTROL_ICON_SIZE),
-                            ),
-                        );
-                    ui.heading(
-                        egui::RichText::new("Little Screen Clip")
-                            .color(brand_color)
-                            .strong(),
-                    );
-                    ui.label(egui::RichText::new("Clipboard workbench").color(sub_color));
-
-                    let appearance_label = match self.config.workbench.appearance {
-                        WorkbenchAppearance::Dark => "Light mode",
-                        WorkbenchAppearance::Light => "Dark mode",
-                    };
-                    if ui
-                        .add(
-                            clip_ui::buttons::ButtonRole::Secondary
-                                .button(appearance_label, &self.ui_palette),
-                        )
-                        .on_hover_text(
-                            "Switch the workbench and little screen to the other color mode",
-                        )
-                        .clicked()
-                    {
-                        self.toggle_appearance(ctx);
-                    }
-                    if ui.button("Find tool  Ctrl+K").clicked() {
-                        self.tools.finder.toggle();
-                    }
-                    self.render_mirror_presentation_controls(ui);
-                    self.loading_status(ui);
-                });
-
-                self.section_tabs(ui);
+                // Keep the navigation strip stationary when the clipboard mirror opens.
+                self.navigation(ui, header_bg);
+                if self.view == WorkbenchView::Palette
+                    || !self.state_loaded
+                    || self.mirror_error.is_some()
+                    || self.spreadsheet_load_job.is_some()
+                {
+                    ui.horizontal_wrapped(|ui| {
+                        self.render_mirror_presentation_controls(ui);
+                        self.loading_status(ui);
+                    });
+                }
                 if self.view == WorkbenchView::Palette && !self.tools.finder.open {
                     ui.add_space(crate::ui_ext::SPACE_SM);
                     let mirror_action = ScreenMirrorWidget::new(
@@ -277,15 +229,88 @@ impl WorkbenchApp {
                 }
             });
     }
+    fn navigation(&mut self, ui: &mut egui::Ui, bg: egui::Color32) {
+        let roomy = ui.available_width() > 1270.;
+        let actions = if roomy { 212. } else { 88. };
+        let tabs = (ui.available_width() - actions - ui.spacing().item_spacing.x).max(1.);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(tabs, ui_ext::CONTROL_HEIGHT),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_min_width(tabs);
+                    self.section_tabs(ui);
+                },
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(actions, ui_ext::CONTROL_HEIGHT),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let button = |icon| {
+                        ui_ext::icon_button(
+                            icon,
+                            ui_ext::CONTROL_ICON_SIZE,
+                            bg,
+                            None,
+                            &self.ui_palette,
+                        )
+                    };
+                    let target = match self.config.workbench.appearance {
+                        WorkbenchAppearance::Dark => "light",
+                        WorkbenchAppearance::Light => "dark",
+                    };
+                    let switch = ui
+                        .add(button(Icon::Contrast))
+                        .on_hover_text(format!(
+                            "Switch the workbench and little screen to {target} mode"
+                        ))
+                        .clicked();
+                    let search = if roomy {
+                        ui.add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+                            Some(Icon::Search),
+                            "Find tool    Ctrl+K",
+                            &self.ui_palette,
+                        ))
+                    } else {
+                        ui.add(button(Icon::Search))
+                    };
+                    if search.on_hover_text("Find a tool  ·  Ctrl+K").clicked() {
+                        self.tools.finder.toggle();
+                    }
+                    if switch {
+                        self.toggle_appearance(ui.ctx());
+                    }
+                },
+            );
+        });
+    }
     fn section_tabs(&mut self, ui: &mut egui::Ui) {
-        // All workbench sections remain one click away on compact screens.
-        let compact = ui.available_width() < 1850.;
-        let tabs = Self::SECTIONS.map(|(_, view, label, icon)| {
-            if compact {
-                crate::ui_tabs::Tab::new(view, label.split(" [").next().unwrap_or(label))
-            } else {
-                crate::ui_tabs::Tab::new(view, label).icon(icon)
-            }
+        use crate::tools::Category;
+        use crate::ui_tabs::Tab;
+        // Reduce ornament first, then shortcuts, then only the longest names.
+        let tabs = [
+            Self::SECTIONS.map(|(_, view, label, icon)| Tab::new(view, label).icon(icon)),
+            Self::SECTIONS.map(|(_, view, label, _)| Tab::new(view, label)),
+            Self::SECTIONS.map(|(_, view, label, _)| {
+                let title = label.split(" [").next().unwrap_or(label);
+                Tab::new(view, label).short_label(title)
+            }),
+        ]
+        .into_iter()
+        .find(|tabs| Tab::row_fits(ui, tabs))
+        .unwrap_or_else(|| {
+            Self::SECTIONS.map(|(_, view, label, _)| {
+                let compact = match view {
+                    WorkbenchView::Palette => "Palette",
+                    WorkbenchView::AutoActions => "Actions",
+                    WorkbenchView::NodeMachine => "Flows",
+                    WorkbenchView::Tools(Category::Calculator) => "Calc",
+                    WorkbenchView::Tools(Category::Networking) => "Network",
+                    WorkbenchView::Tools(Category::Developer) => "Dev",
+                    _ => label.split(" [").next().unwrap_or(label),
+                };
+                Tab::new(view, label).short_label(compact)
+            })
         });
         if let Some(view) =
             crate::ui_tabs::TabBar::new("workbench_views", self.view, &tabs, &self.ui_palette)

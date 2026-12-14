@@ -56,20 +56,24 @@ fn choice(ui: &mut Ui, current: &mut usize, labels: &[&str]) {
 
 fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     egui::Frame::group(ui.style())
-        .inner_margin(12)
+        .inner_margin(10)
         .corner_radius(8)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.strong(title);
-            ui.add_space(5.);
+            ui.add_space(2.);
             body(ui);
         });
 }
 
 fn copy(ui: &mut Ui, value: &str) {
     if ui
-        .button(RichText::new(value).monospace())
-        .on_hover_text("Copy")
+        .link(
+            RichText::new(value)
+                .monospace()
+                .color(ui.visuals().hyperlink_color),
+        )
+        .on_hover_text("Copy value")
         .clicked()
     {
         ui.ctx().copy_text(value.to_owned());
@@ -88,9 +92,19 @@ fn field_label(ui: &mut Ui, label: &str) {
 }
 
 fn row(ui: &mut Ui, label: &str, value: impl ToString) {
-    ui.horizontal_wrapped(|ui| {
-        field_label(ui, label);
-        copy(ui, &value.to_string());
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 22.;
+        ui.horizontal_wrapped(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2((ui.available_width() * 0.42).clamp(125., 194.), 22.),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(label);
+                },
+            );
+            copy(ui, &value.to_string());
+        });
     });
 }
 

@@ -123,7 +123,7 @@ impl Programmer {
             &mut self.tab,
             &["Integers", "Modular arithmetic", "Combinatorics"],
         );
-        ui.add_space(8.);
+        ui.add_space(2.);
         if self.tab == 2 {
             self.combinations(ui);
             return;
@@ -136,11 +136,15 @@ impl Programmer {
                     field(ui, "Modulus m", &mut self.modulus);
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Input base");
+                    ui.label("Radix");
                     for base in [2, 8, 10, 16] {
                         ui.selectable_value(&mut self.base, base, base.to_string());
                     }
-                    ui.add(egui::DragValue::new(&mut self.base).range(2..=36));
+                    ui.add(
+                        egui::DragValue::new(&mut self.base)
+                            .prefix("Base ")
+                            .range(2..=36),
+                    );
                     if ui.button("Swap A / B").clicked() {
                         std::mem::swap(&mut self.a, &mut self.b);
                     }
@@ -252,14 +256,32 @@ impl Programmer {
                     format!("{p}^{count}")
                 });
             }
-            ui.heading(if factors.len() == 1 {
-                "Prime"
-            } else {
-                "Composite"
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(if factors.len() == 1 {
+                    "Prime"
+                } else {
+                    "Composite"
+                });
+                copy(ui, &terms.join(" × "));
             });
-            copy(ui, &terms.join(" × "));
             row(ui, "Divisor count", divisors);
             row(ui, "Euler’s φ", phi);
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Use a factor as B");
+                for group in factors.chunk_by(|a, b| a == b) {
+                    let value = group[0];
+                    if ui
+                        .button(value.to_string())
+                        .on_hover_text("Set operand B to this factor")
+                        .clicked()
+                    {
+                        self.b = BigUint::from(value)
+                            .to_str_radix(self.base)
+                            .to_ascii_uppercase();
+                    }
+                }
+            });
         });
     }
 
@@ -274,6 +296,40 @@ impl Programmer {
         let Some(values) = self.counts.get(ui, false, (self.n, self.k), combinatorics) else {
             return;
         };
+        if self.n > 0 && self.n <= 100 {
+            let (r, response) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), 89.),
+                egui::Sense::click_and_drag(),
+            );
+            let columns = self.n.min(25);
+            let rows = self.n.div_ceil(columns);
+            let step = egui::vec2(
+                (r.width() / columns as f32).min(35.),
+                (r.height() / rows as f32).min(35.),
+            );
+            for i in 0..self.n {
+                let center = r.left_top()
+                    + step * egui::vec2((i % columns) as f32 + 0.5, (i / columns) as f32 + 0.5);
+                let radius = step.x.min(step.y) * 0.33;
+                if i < self.k {
+                    ui.painter()
+                        .circle_filled(center, radius, ui.visuals().hyperlink_color);
+                } else {
+                    ui.painter().circle_stroke(
+                        center,
+                        radius,
+                        (1.5, ui.visuals().weak_text_color()),
+                    );
+                }
+                if response
+                    .interact_pointer_pos()
+                    .is_some_and(|p| p.distance(center) < radius * 1.5)
+                {
+                    self.k = i + 1;
+                }
+            }
+            response.on_hover_text("Drag across the population to set the selection size");
+        }
         for pair in values.chunks(2) {
             ui.columns(2, |cols| {
                 for (ui, (title, n)) in cols.iter_mut().zip(pair) {

@@ -258,6 +258,7 @@ pub(super) struct Geometry {
     selected: usize,
     snap: bool,
     dimensions: bool,
+    centroid: bool,
 }
 impl Default for Geometry {
     fn default() -> Self {
@@ -268,6 +269,7 @@ impl Default for Geometry {
             selected: 0,
             snap: false,
             dimensions: true,
+            centroid: true,
         }
     }
 }
@@ -305,12 +307,16 @@ impl Geometry {
             }
             ui.checkbox(&mut self.snap, "Snap to grid");
             ui.checkbox(&mut self.dimensions, "Dimensions");
-            ui.weak("Drag points to reshape, drag the background to pan, scroll to zoom.");
+            if !self.fig.radial() {
+                ui.checkbox(&mut self.centroid, "Centroid");
+            }
+            ui.weak("Drag a point to reshape or the grid to pan. Scroll to zoom.");
         });
         let width = (ui.available_width() * 0.63).max(220.);
         let height = ui.available_height().max(180.);
         ui.horizontal_top(|ui| {
-            let (r, response) = ui.allocate_exact_size(vec2(width, height), Sense::drag());
+            let (r, response) =
+                ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
             if self.camera.scale == 0. {
                 self.camera.fit(&self.fig, r);
             }
@@ -319,7 +325,7 @@ impl Geometry {
                 egui::ScrollArea::vertical()
                     .id_salt("measurements")
                     .show(ui, |ui| {
-                        card(ui, "Construction", |ui| self.controls(ui));
+                        card(ui, "Edit point", |ui| self.controls(ui));
                         card(ui, "Measurements", |ui| {
                             let results = self.fig.measures();
                             if results.len() == 1 {
@@ -328,6 +334,7 @@ impl Geometry {
                                     "Separate coincident points and uncross edges to measure area.",
                                 );
                             }
+                            ui.spacing_mut().item_spacing.y = 3.;
                             for (label, x) in &results {
                                 row(ui, label, x);
                             }
@@ -383,7 +390,10 @@ impl Geometry {
             }
         }
         if self.fig.kind == Kind::Regular {
-            ui.add(egui::Slider::new(&mut self.fig.sides, 3..=24).text("Sides"));
+            ui.horizontal(|ui| {
+                ui.label("Sides");
+                ui.add(egui::Slider::new(&mut self.fig.sides, 3..=24));
+            });
         }
         if self.fig.kind == Kind::Polygon {
             self.polygon_controls(ui);
@@ -411,6 +421,9 @@ impl Geometry {
     }
     fn canvas(&mut self, ui: &mut Ui, r: Rect, response: egui::Response) {
         let cam = &mut self.camera;
+        if response.double_clicked() {
+            cam.fit(&self.fig, r);
+        }
         if response.dragged() {
             cam.focus -= cam.vector(response.drag_delta());
         }
@@ -496,6 +509,27 @@ impl Geometry {
                 dimension(
                     line[0].lerp(line[1], 0.5) - vec2(0., 14.),
                     format!("r = {}", number(self.fig.radius())),
+                );
+            }
+        }
+        if self.centroid
+            && !radial
+            && let Some((_, center)) = area_center(&v)
+        {
+            let pos = screen(center);
+            p.circle(pos, 5., background, Stroke::new(1.5, ink));
+            p.line_segment(
+                [pos - vec2(9., 0.), pos + vec2(9., 0.)],
+                Stroke::new(1., ink),
+            );
+            p.line_segment(
+                [pos - vec2(0., 9.), pos + vec2(0., 9.)],
+                Stroke::new(1., ink),
+            );
+            if self.dimensions {
+                dimension(
+                    pos + vec2(0., 20.),
+                    format!("({}, {})", number(center.re), number(center.im)),
                 );
             }
         }

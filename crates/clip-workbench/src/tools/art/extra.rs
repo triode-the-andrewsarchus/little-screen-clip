@@ -35,18 +35,25 @@ pub(crate) struct State {
     images: images::Studio,
     typography: typography::Studio,
     lighting: lighting::Studio,
-    export: Files,
+    lighting_mode: usize,
+    pub(super) export: Files,
 }
 pub(super) fn accepts_image(index: usize) -> bool {
-    matches!(index, 1 | 3 | 4)
+    matches!(index, 1 | 3 | 4 | 6)
 }
 impl State {
+    pub(super) fn lab_color(&mut self, index: usize, color: Color32) {
+        self.lab.set_color(index, super::palette::graph::rgb(color));
+    }
     pub(super) fn open_image(
         &mut self,
         ctx: &egui::Context,
         index: usize,
         path: std::path::PathBuf,
     ) {
+        if index == 6 {
+            self.lighting_mode = 0;
+        }
         self.images.open(ctx, index, path);
     }
     pub(crate) fn saving(&self) -> bool {
@@ -63,6 +70,31 @@ impl State {
             .show(ui, |ui| {
                 ui.push_id(("art-extra", index), |ui| match index {
                     0 => self.lab.show(ui, height),
+                    6 => {
+                        let start = ui.cursor().top();
+                        ui.horizontal_wrapped(|ui| {
+                            choices(
+                                ui,
+                                &mut self.lighting_mode,
+                                &["Relight photo", "Shading reference"],
+                            );
+                            if self.lighting_mode == 0 {
+                                ui.weak("IC-Light · local GPU");
+                            }
+                        });
+                        let h = height - (ui.cursor().top() - start);
+                        if self.lighting_mode == 0 {
+                            self.images.show(
+                                ui,
+                                6,
+                                h,
+                                slots.and_then(|s| s.left_hand()),
+                                &mut self.export,
+                            );
+                        } else {
+                            self.lighting.show(ui, h, &mut self.export);
+                        }
+                    }
                     i if accepts_image(i) => self.images.show(
                         ui,
                         index,
@@ -72,11 +104,13 @@ impl State {
                     ),
                     2 => self.gradient.show(ui, height, &mut self.export),
                     5 => self.typography.show(ui, height),
-                    6 => self.lighting.show(ui, height, &mut self.export),
-                    _ => {
-                        ui.heading("Procedural textures");
-                        ui.weak("TODO · texture design and generation");
-                    }
+                    // TODO: design the procedural generator as a separate project.
+                    _ => crate::tools::view::notice(
+                        ui,
+                        crate::Icon::Grid,
+                        "Procedural textures",
+                        "Planned for a future update",
+                    ),
                 });
             });
     }

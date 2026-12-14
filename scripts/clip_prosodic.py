@@ -30,8 +30,18 @@ def scan(verse, language):
         rows.append({
             "line": line.txt.strip(),
             "scan": parsed.txt,
-            "meter": parsed.meter_str,
-            "stress": parsed.stress_str,
+            # A metrical position can contain several syllables. Follow each slot
+            # back to its position rather than zipping two compact strings.
+            "syllables": [
+                {
+                    "text": slot.unit.txt,
+                    "word": slot.unit.word_num,
+                    "ipa": slot.unit.ipa or "",
+                    "strong": slot.parent.meter_val == "s",
+                    "stressed": bool(slot.unit.is_stressed),
+                }
+                for slot in parsed.slots
+            ],
             "foot": parsed.foot_type or "unclassified",
             "score": float(parsed.score),
         })

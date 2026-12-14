@@ -1,6 +1,6 @@
 use super::*;
 use crate::popup::x11;
-use egui::{TextureHandle, TextureOptions};
+use egui::{Color32, TextureHandle, TextureOptions, vec2};
 
 struct Screen<T> {
     name: String,

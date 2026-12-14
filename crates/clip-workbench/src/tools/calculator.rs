@@ -16,6 +16,8 @@ type Result<T> = std::result::Result<T, String>;
 #[derive(Default)]
 pub(super) struct Calculator {
     panel: panel::Panel,
+    examples_open: bool,
+    followup: Option<usize>,
     prompt: String,
     scope: Scope,
     tape: Vec<Row>,
@@ -63,6 +65,13 @@ impl Row {
                 self.vote,
                 Vote::Split(..) | Vote::Different | Vote::Conflict
             )
+    }
+    fn primary_result(&self) -> Option<&State> {
+        if self.questionable() || !matches!(self.vote, Vote::Agreed | Vote::Single) {
+            return None;
+        }
+        shared_result(&self.states)
+            .or_else(|| self.states.iter().find(|state| state.answer().is_some()))
     }
     fn status(&self) -> String {
         if self.graph.is_some() {
@@ -165,7 +174,11 @@ impl Row {
                     ui.label(RichText::new(&a.plain).size(21.));
                 }
                 if let Some(decimal) = format.decimal(a) {
-                    ui.label(RichText::new(format!("≈ {decimal}")).size(19.));
+                    ui.label(
+                        RichText::new(format!("≈ {decimal}"))
+                            .size(19.)
+                            .color(ui.visuals().hyperlink_color),
+                    );
                 }
             });
         } else if !self.pending() {
@@ -275,7 +288,7 @@ impl Calculator {
                 egui::TextEdit::singleline(&mut self.prompt)
                     .font(egui::TextStyle::Monospace)
                     .hint_text("Expression, command or #row")
-                    .desired_width((ui.available_width() - 465.).max(100.)),
+                    .desired_width((ui.available_width() - 381.).max(100.)),
             );
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if self.focus
@@ -301,8 +314,15 @@ impl Calculator {
                 self.error = self.submit().err();
                 edit.request_focus();
             }
-            ui.toggle_value(&mut self.panel.open, "Tools");
-            ui.menu_button("Examples", |ui| self.examples(ui));
+            if ui.toggle_value(&mut self.panel.open, "Tools").clicked() {
+                self.examples_open = false;
+            }
+            if ui
+                .toggle_value(&mut self.examples_open, "Examples")
+                .clicked()
+            {
+                self.panel.open = false;
+            }
             if ui
                 .add_enabled(!self.tape.is_empty(), egui::Button::new("Clear tape"))
                 .clicked()
@@ -340,6 +360,10 @@ impl Calculator {
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 5)))
             .exact_size(ui.spacing().interact_size.y + 10.)
             .show(ui, |ui| self.toolbar(ui, palette));
+        if self.examples_open {
+            ui.horizontal_wrapped(|ui| self.examples(ui));
+            ui.separator();
+        }
         if self.panel.open {
             if let Some(text) = self.panel.show(ui, &self.tape) {
                 if self.panel.inserting() {
@@ -356,13 +380,18 @@ impl Calculator {
         if let Some(err) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, err);
         }
+        self.tape_ui(ui, palette);
+    }
+    fn tape_ui(&mut self, ui: &mut Ui, palette: &AppPalette) {
         ScrollArea::vertical()
             .id_salt("tape")
             .min_scrolled_height(0.)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if self.tape.is_empty() {
-                    welcome(ui);
+                    if !self.panel.open && !self.examples_open {
+                        welcome(ui);
+                    }
                     return;
                 }
                 if std::mem::take(&mut self.scroll_to_latest) {
@@ -405,23 +434,27 @@ impl Calculator {
         let row = &self.tape[self.selected];
         let mut next = None;
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().interact_size.y = 27.;
             if ui.button("Edit").clicked() {
                 next = Some(row.text.clone());
             }
             if row.graph.is_some() && ui.button("Add curve").clicked() {
                 next = Some(format!("onplot #{id}, "));
             }
-            if !row.questionable()
-                && matches!(row.vote, Vote::Agreed | Vote::Single)
-                && let Some(result) = shared_result(&row.states)
-                    .or_else(|| row.states.iter().find(|s| s.answer().is_some()))
-            {
+            if let Some(result) = row.primary_result() {
                 copy_buttons(ui, result);
             }
-            if self.scope.refs.entries().contains_key(&id) {
-                next = followup(ui, id, row.input.expr.variable()).or_else(|| next.take());
+            if self.scope.refs.entries().contains_key(&id)
+                && ui
+                    .selectable_label(self.followup == Some(id), "Use result")
+                    .clicked()
+            {
+                self.followup = (self.followup != Some(id)).then_some(id);
             }
         });
+        if self.followup == Some(id) {
+            next = followup(ui, id, row.input.expr.variable()).or(next);
+        }
         if row.graph.is_none() && (row.questionable() || shared_result(&row.states).is_none()) {
             egui::CollapsingHeader::new("Engine results").show(ui, |ui| {
                 for (engine, state) in ENGINES.into_iter().zip(&row.states) {
@@ -430,6 +463,7 @@ impl Calculator {
             });
         }
         if let Some(s) = next {
+            self.followup = None;
             self.fill(s)
         }
     }
@@ -446,11 +480,16 @@ impl Calculator {
             "plot sin(x)",
             "onplot cos(x)",
             "det [1 2; 3 4]",
-            "10 km to mi",
         ] {
-            if ui.button(RichText::new(example).monospace()).clicked() {
+            if ui
+                .add(
+                    egui::Button::new(RichText::new(example).monospace())
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                )
+                .clicked()
+            {
                 self.fill(example.into());
-                ui.close();
+                self.examples_open = false;
             }
         }
     }
@@ -480,7 +519,7 @@ fn shared_result(states: &[State]) -> Option<&State> {
 
 fn followup(ui: &mut Ui, id: usize, variable: &str) -> Option<String> {
     let mut next = None;
-    ui.menu_button("Use result", |ui| {
+    ui.horizontal_wrapped(|ui| {
         for (label, prefix) in [
             ("Insert reference", ""),
             ("Factor", "factor "),
@@ -495,7 +534,6 @@ fn followup(ui: &mut Ui, id: usize, variable: &str) -> Option<String> {
                     _ => String::new(),
                 };
                 next = Some(format!("{prefix}#{id}{suffix}"));
-                ui.close();
             }
         }
     });
@@ -503,26 +541,22 @@ fn followup(ui: &mut Ui, id: usize, variable: &str) -> Option<String> {
 }
 
 fn copy_buttons(ui: &mut Ui, state: &State) {
-    if let Some(a) = state.answer()
-        && ui.button("Copy").clicked()
-    {
-        ui.ctx().copy_text(a.plain.clone());
-    }
-    if let Some(tex) = state
-        .answer()
-        .and_then(|a| a.latex.as_deref())
-        .filter(|t| !t.is_empty())
-        && ui.button("Copy LaTeX").on_hover_text(tex).clicked()
-    {
-        ui.ctx().copy_text(tex.to_owned());
-    }
-    if let Some(decimal) = state.answer().and_then(|a| a.approximation.as_ref())
-        && ui
-            .button("Copy ≈")
-            .on_hover_text("Copy decimal approximation")
-            .clicked()
-    {
-        ui.ctx().copy_text(decimal.clone());
+    ui.spacing_mut().interact_size.y = 27.;
+    let Some(answer) = state.answer() else {
+        return;
+    };
+    ui.separator();
+    ui.weak("Copy");
+    for (label, value) in [
+        ("Exact", Some(answer.plain.as_str())),
+        ("LaTeX", answer.latex.as_deref()),
+        ("Decimal", answer.approximation.as_deref()),
+    ] {
+        if let Some(text) = value.filter(|s| !s.is_empty())
+            && ui.link(label).on_hover_text(text).clicked()
+        {
+            ui.ctx().copy_text(text.to_owned());
+        }
     }
 }
 
@@ -555,8 +589,8 @@ fn welcome(ui: &mut Ui) {
     ui.add_space(12.);
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height().min(600.) * 0.24);
-        ui.heading("Standard calculator");
-        ui.weak("Type an expression below or open Examples.");
+        ui.strong("Type an expression in the field below");
+        ui.weak("Use Examples for syntax or Tools for saved values and number formats.");
         ui.add_space(10.);
     });
 }

@@ -21,22 +21,20 @@ impl eframe::App for WorkbenchApp {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.tools.closing(ctx);
-        self.tools.art.poll_studio(
-            ctx,
-            matches!(
-                (self.view, &self.viewer),
-                (WorkbenchView::Tools(tools::Category::Art), None)
-            ),
-        );
+        let active = if let WorkbenchView::Tools(category) = self.view {
+            Some(category)
+        } else {
+            self.tools.suspend();
+            None
+        };
+        self.tools
+            .poll_files(ctx, active.filter(|_| self.viewer.is_none()));
         // Apply the fixed appearance to egui on the first frame or mode changes.
         if !self.appearance_applied {
             ui_appearance::apply_visuals(ctx, &self.ui_palette);
             self.appearance_applied = true;
         }
 
-        if !matches!(self.view, WorkbenchView::Tools(_)) {
-            self.tools.suspend();
-        }
         self.poll_daemon_mutation(ctx);
 
         while let Ok(result) = self.state_rx.try_recv() {
@@ -125,11 +123,10 @@ impl eframe::App for WorkbenchApp {
         self.render_rolling_audio_panel(root, ctx);
 
         egui::CentralPanel::default().show(root, |ui| {
-            ui.visuals_mut().override_text_color = Some(hex_to_c32(&self.ui_palette.colors.text_primary));
-
             if self.tools.find(ui, &mut self.view, &self.state) {
                 return;
             }
+            ui.visuals_mut().override_text_color = Some(hex_to_c32(&self.ui_palette.colors.text_primary));
             show_workbench_footer(
                 ui,
                 self.view,
@@ -436,6 +433,8 @@ impl WorkbenchApp {
     }
 
     fn render_tools(&mut self, ui: &mut egui::Ui, category: tools::Category) {
+        // Let selected controls use the foreground paired with their fill.
+        ui.visuals_mut().override_text_color = None;
         if self.tools.show(
             category,
             ui,

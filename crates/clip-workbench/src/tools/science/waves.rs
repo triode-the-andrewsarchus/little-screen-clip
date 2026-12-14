@@ -130,7 +130,7 @@ impl Waves {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label("From");
+            ui.weak("Known");
             for (i, label) in ["Frequency", "Wavelength", "Period"].iter().enumerate() {
                 if ui.selectable_label(self.known == i, *label).clicked() && i != self.known {
                     self.solve_from(i);
@@ -144,6 +144,7 @@ impl Waves {
                     .speed(speed)
                     .max_decimals(12),
             );
+            ui.separator();
             for (i, (prefix, _)) in PREFIXES.iter().enumerate() {
                 ui.selectable_value(&mut self.prefix, i, format!("{prefix}{suffix}"));
             }
@@ -159,7 +160,7 @@ impl Waves {
         ui.horizontal_wrapped(|ui| {
             value(ui, "Speed", format_unit(speed, "m/s"));
             value(ui, "Frequency", format_unit(f, "Hz"));
-            value(ui, "λ", format_unit(lambda, "m"));
+            value(ui, "Wavelength", format_unit(lambda, "m"));
             value(ui, "Period", format_unit(1. / f, "s"));
         });
         ui.horizontal_wrapped(|ui| {
@@ -198,13 +199,19 @@ impl Waves {
             value(ui, "Probe", format_unit(self.relative * lambda, "m"));
             value(ui, "Amplitude", format!("{:.4}", self.at(self.relative)));
             value(ui, "Travel time", format_unit(self.relative / f, "s"));
-            ui.weak("Drag the probe · animation at ½ cycle per second");
+            ui.weak(if self.running {
+                "½ cycle per second"
+            } else {
+                "Drag the probe"
+            });
         });
         ui.separator();
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
-            ui.strong("Propagation delay");
-            field(ui, "Path length", &mut self.travel, 0.0..=1e12, "m", 0.01);
+            ui.horizontal(|ui| {
+                ui.strong("Propagation delay");
+                field(ui, "Path length", &mut self.travel, 0.0..=1e12, "m", 0.01);
+            });
             value(ui, "One way", format_unit(self.travel / speed, "s"));
             value(ui, "Round trip", format_unit(2. * self.travel / speed, "s"));
             value(
@@ -213,16 +220,18 @@ impl Waves {
                 format!("{:.2}°", (self.travel / lambda).fract() * 360.),
             );
             let ui = &mut cols[1];
-            ui.strong("Resonant length");
-            field(ui, "Length", &mut self.length, 0.000001..=1e6, "m", 0.01);
+            ui.horizontal(|ui| {
+                ui.strong("Resonance");
+                field(ui, "Length", &mut self.length, 0.000001..=1e6, "m", 0.01);
+            });
             value(
                 ui,
-                "Half-wave fundamental",
+                "Half-wave",
                 format_unit(speed / (2. * self.length), "Hz"),
             );
             value(
                 ui,
-                "Quarter-wave fundamental",
+                "Quarter-wave",
                 format_unit(speed / (4. * self.length), "Hz"),
             );
             ui.weak("Ideal boundaries, without end corrections");
@@ -239,8 +248,13 @@ impl Waves {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
-        let (bounds, r) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 161.), Sense::click_and_drag());
+        let (bounds, r) = ui.allocate_exact_size(
+            vec2(
+                ui.available_width(),
+                (ui.clip_rect().height() - 396.).clamp(130., 380.),
+            ),
+            Sense::click_and_drag(),
+        );
         let area = bounds.shrink2(vec2(35., 18.));
         let p = ui.painter_at(bounds);
         p.rect_filled(bounds, 6., ui.visuals().extreme_bg_color);
@@ -289,7 +303,7 @@ impl Waves {
             .collect();
         p.add(egui::Shape::line(trace, Stroke::new(2., accent(ui))));
         let mark = point(self.relative, self.at(self.relative));
-        let ink = Color32::from_rgb(244, 168, 55);
+        let ink = crate::tools::view::trace_color(ui, Color32::from_rgb(244, 168, 55));
         p.vline(mark.x, area.y_range(), (1., ink));
         p.circle_filled(mark, 4.5, ink);
         p.text(

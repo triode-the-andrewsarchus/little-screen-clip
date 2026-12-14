@@ -186,7 +186,17 @@ impl Studio {
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
             let side = ui.available_width().min((height - 100.).max(200.));
-            let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::drag());
+            let (area, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::click_and_drag());
+            let response = response
+                .on_hover_cursor(egui::CursorIcon::Grab)
+                .on_hover_text("Drag to move the light · double-click to reset its direction");
+            let rect = Rect::from_center_size(area.center(), vec2(side, side));
+            if response.double_clicked() {
+                let default = Scene::default();
+                self.scene.azimuth = default.azimuth;
+                self.scene.elevation = default.elevation;
+            }
             if response.dragged() {
                 let delta = response.drag_delta() / side;
                 self.scene.azimuth =
@@ -214,20 +224,20 @@ impl Studio {
             ui.horizontal_wrapped(|ui| {
                 choices(ui, &mut s.color, &["Neutral", "Amber", "Blue", "Rose"])
             });
-            ui.spacing_mut().slider_width = (ui.available_width() - 205.).clamp(95., 330.);
-            ui.add(
-                egui::Slider::new(&mut s.azimuth, -180.0..=180.)
-                    .suffix("°")
-                    .text("Azimuth"),
-            );
-            ui.add(
-                egui::Slider::new(&mut s.elevation, -90.0..=90.)
-                    .suffix("°")
-                    .text("Elevation"),
-            );
-            ui.add(egui::Slider::new(&mut s.key, 0.0..=2.5).text("Intensity"));
-            ui.add(egui::Slider::new(&mut s.ambient, 0.0..=0.65).text("Ambient fill"));
-            ui.add(egui::Slider::new(&mut s.rim, 0.0..=1.).text("Cool rim"));
+            ui.spacing_mut().slider_width = (ui.available_width() - 200.).clamp(95., 410.);
+            egui::Grid::new("lighting_levels").show(ui, |ui| {
+                for (label, control, range, suffix) in [
+                    ("Azimuth", &mut s.azimuth, -180.0..=180., "°"),
+                    ("Elevation", &mut s.elevation, -90.0..=90., "°"),
+                    ("Intensity", &mut s.key, 0.0..=2.5, ""),
+                    ("Ambient fill", &mut s.ambient, 0.0..=0.65, ""),
+                    ("Cool rim", &mut s.rim, 0.0..=1.0, ""),
+                ] {
+                    ui.label(label);
+                    ui.add(egui::Slider::new(control, range).suffix(suffix));
+                    ui.end_row();
+                }
+            });
             ui.separator();
             ui.heading("Material");
             ui.horizontal_wrapped(|ui| {
@@ -237,7 +247,10 @@ impl Studio {
                     &["Plaster", "Clay", "Slate", "Charcoal"],
                 )
             });
-            ui.add(egui::Slider::new(&mut s.gloss, 0.0..=1.).text("Gloss"));
+            ui.horizontal(|ui| {
+                ui.label("Gloss");
+                ui.add(egui::Slider::new(&mut s.gloss, 0.0..=1.));
+            });
             ui.separator();
             let snapshot = s.clone();
             files.png_export(ui, "lighting.png", move |cancel| {

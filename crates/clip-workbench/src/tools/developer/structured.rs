@@ -7,6 +7,8 @@ pub(super) struct Editor {
     from: usize,
     to: usize,
     tree: bool,
+    swap: transform::Swap,
+    compact: bool,
     cache: Cache<(String, usize, usize), (Value, Result<String>)>,
 }
 fn convert(
@@ -83,7 +85,10 @@ fn branch(ui: &mut Ui, key: &str, v: &Value, depth: usize) {
         });
         return;
     }
-    egui::CollapsingHeader::new(key)
+    let n = v
+        .as_object()
+        .map_or_else(|| v.as_array().map_or(0, Vec::len), |o| o.len());
+    egui::CollapsingHeader::new(format!("{key}  ·  {n}"))
         .default_open(depth < 1)
         .show(ui, |ui| {
             if let Some(obj) = v.as_object() {
@@ -103,8 +108,15 @@ fn branch(ui: &mut Ui, key: &str, v: &Value, depth: usize) {
             }
         });
 }
+const EXAMPLES: [&str; 5] = [
+    r#"[{"name":"Iris","qty":3},{"name":"Mint","qty":6}]"#,
+    "- name: Iris\n  qty: 3\n- name: Mint\n  qty: 6",
+    "[[plants]]\nname = \"Iris\"\nqty = 3",
+    "<plant><name>Iris</name><qty>3</qty></plant>",
+    "name,qty\nIris,3\nMint,6",
+];
 impl Editor {
-    pub(super) fn show(&mut self, ui: &mut Ui) {
+    pub(super) fn show(&mut self, ui: &mut Ui, hand: Option<&str>) {
         ui.columns(2, |cols| {
             let [l, r] = cols else {
                 return;
@@ -116,26 +128,73 @@ impl Editor {
             r.horizontal_wrapped(|ui| {
                 ui.strong("To");
                 controls(ui, &mut self.to, FORMATS);
-                ui.separator();
-                ui.toggle_value(&mut self.tree, "Tree");
             });
-            let h = l.available_height();
-            editor(l, &mut self.text, h, "Paste a document");
+            l.separator();
+            r.separator();
+            if let Some((a, b)) = self.swap.source(
+                l,
+                "Source",
+                "Paste a document to format or convert",
+                &mut self.text,
+                [self.from, self.to],
+                hand,
+            ) {
+                self.from = a;
+                self.to = b;
+            }
             if self.text.trim().is_empty() {
+                let ex = EXAMPLES[self.from];
+                let result = convert((ex.into(), self.from, self.to), &AtomicBool::new(false))
+                    .and_then(|(_, v)| v)
+                    .unwrap_or_else(|e| e);
+                if transform::example(r, "Document conversion", ex, &result) {
+                    self.text = ex.into();
+                }
                 return;
             }
-            if let Some((v, out)) =
-                self.cache
-                    .get(r, false, (self.text.clone(), self.from, self.to), convert)
-            {
+            let key = (self.text.clone(), self.from, self.to);
+            if let Some((v, out)) = self.cache.get(r, false, key, convert) {
+                r.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut self.tree, false, "Output");
+                    ui.selectable_value(&mut self.tree, true, "Tree");
+                    if !self.tree && self.to == 0 {
+                        ui.checkbox(&mut self.compact, "Minify");
+                    }
+                });
                 if self.tree {
-                    ScrollArea::vertical().show(r, |ui| branch(ui, "Document", v, 0));
-                } else {
-                    match out {
-                        Ok(text) => output(r, "Formatted", text),
-                        Err(e) => {
-                            r.colored_label(r.visuals().error_fg_color, e);
-                        }
+                    ScrollArea::both()
+                        .id_salt("document")
+                        .show(r, |ui| branch(ui, "Document", v, 0));
+                    return;
+                }
+                match out {
+                    Ok(full) => {
+                        let compact;
+                        let text = if self.compact && self.to == 0 {
+                            compact = v.to_string();
+                            &compact
+                        } else {
+                            full
+                        };
+                        r.horizontal_wrapped(|ui| {
+                            copy(ui, "Copy", text);
+                            if ui
+                                .add_enabled(
+                                    text.len() <= 1_000_000,
+                                    egui::Button::new("Use as input"),
+                                )
+                                .clicked()
+                            {
+                                self.swap
+                                    .replace(&mut self.text, [self.from, self.to], text);
+                                self.from = self.to;
+                            }
+                            ui.weak(format!("{} bytes", text.len()));
+                        });
+                        code(r, text, r.available_height());
+                    }
+                    Err(e) => {
+                        r.colored_label(r.visuals().error_fg_color, e);
                     }
                 }
             }

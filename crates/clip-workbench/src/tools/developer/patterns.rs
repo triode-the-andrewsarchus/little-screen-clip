@@ -1,6 +1,7 @@
 use super::*;
 use egui::{Color32, RichText};
 use regex::RegexBuilder;
+use std::ops::Range;
 #[derive(Clone, PartialEq)]
 struct Input {
     pattern: String,
@@ -12,6 +13,7 @@ struct Input {
 pub(super) struct Patterns {
     input: Input,
     cache: Cache<Input, Matches>,
+    swap: transform::Swap,
 }
 impl Default for Patterns {
     fn default() -> Self {
@@ -24,12 +26,14 @@ impl Default for Patterns {
                 lines: true,
             },
             cache: Default::default(),
+            swap: Default::default(),
         }
     }
 }
 struct Matches {
-    ranges: Vec<std::ops::Range<usize>>,
-    captures: Vec<String>,
+    ranges: Vec<Range<usize>>,
+    groups: Vec<String>,
+    captures: Vec<Vec<Option<Range<usize>>>>,
     result: String,
 }
 fn run(input: Input, cancel: &AtomicBool) -> Result<Matches> {
@@ -41,6 +45,13 @@ fn run(input: Input, cancel: &AtomicBool) -> Result<Matches> {
         .map_err(|e| e.to_string())?;
     let mut m = Matches {
         ranges: vec![],
+        groups: re
+            .capture_names()
+            .enumerate()
+            .skip(1)
+            .take(32)
+            .map(|(i, name)| name.map_or_else(|| format!("${i}"), String::from))
+            .collect(),
         captures: vec![],
         result: String::new(),
     };
@@ -58,50 +69,124 @@ fn run(input: Input, cancel: &AtomicBool) -> Result<Matches> {
         if m.result.len() > 4_000_000 {
             return Err("Result exceeds 4 MB".into());
         }
-        if m.captures.len() < 100 {
-            let labels = re
-                .capture_names()
-                .enumerate()
-                .take(32)
-                .filter_map(|(i, name)| {
-                    cap.get(i).map(|s| {
-                        format!(
-                            "{} = {}",
-                            name.map_or_else(|| i.to_string(), String::from),
-                            s.as_str().chars().take(100).collect::<String>()
-                        )
-                    })
-                })
-                .collect::<Vec<_>>();
-            m.captures.push(format!(
-                "{}–{}   {}",
-                range.start,
-                range.end,
-                labels.join("   ")
-            ));
-        }
+        // Store offsets rather than duplicating potentially long or nested captures.
+        m.captures.push(
+            cap.iter()
+                .skip(1)
+                .take(m.groups.len())
+                .map(|c| c.map(|matched| matched.range()))
+                .collect(),
+        );
         prev = range.end;
         m.ranges.push(range);
     }
     m.result.push_str(&input.text[prev..]);
+    if m.result.len() > 4_000_000 {
+        return Err("Result exceeds 4 MB".into());
+    }
     Ok(m)
 }
+
+impl Matches {
+    fn list(&self, ui: &mut Ui, text: &str) -> Option<Range<usize>> {
+        let n = self.ranges.len();
+        let count = if n == 1 {
+            "1 match".into()
+        } else {
+            format!("{n} matches")
+        };
+        heading(ui, &count, |ui| {
+            view::copy_action(ui, "Copy matches", n != 0, || {
+                self.ranges
+                    .iter()
+                    .map(|r| &text[r.clone()])
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+            if ui.available_width() >= 132. {
+                ui.weak("Byte offsets");
+            }
+        });
+        let mut jump = None;
+        let height = ui.available_height() * 0.43;
+        ScrollArea::vertical()
+            .id_salt("captures")
+            .max_height(height)
+            .auto_shrink([false, false])
+            .show_rows(ui, 32., n, |ui, rows| {
+                for row in rows {
+                    let r = &self.ranges[row];
+                    let groups = self
+                        .groups
+                        .iter()
+                        .zip(&self.captures[row])
+                        .filter_map(|(label, range)| {
+                            range
+                                .as_ref()
+                                .map(|range| format!("{label} = {}", excerpt(&text[range.clone()])))
+                        })
+                        .collect::<Vec<_>>();
+                    let label = format!(
+                        "{}–{}    {}    {}",
+                        r.start,
+                        r.end,
+                        excerpt(&text[r.clone()]),
+                        groups.join("   ")
+                    );
+                    let response = ui.add_sized(
+                        [ui.available_width(), 32.],
+                        egui::Button::new(RichText::new(label).monospace())
+                            .right_text("")
+                            .truncate(),
+                    );
+                    if response.clicked() {
+                        jump = Some(r.clone());
+                    }
+                    response.on_hover_ui(|ui| {
+                        ui.strong("Click to select in test text");
+                        ui.monospace(excerpt(&text[r.clone()]));
+                        for group in groups {
+                            ui.monospace(group);
+                        }
+                    });
+                }
+            });
+        jump
+    }
+}
+
+fn excerpt(s: &str) -> String {
+    if s.is_empty() {
+        return "∅".into();
+    }
+    let end = s.floor_char_boundary(120.min(s.len()));
+    let mut value = s[..end]
+        .replace('\n', "↵")
+        .replace('\r', "")
+        .replace('\t', "⇥");
+    if end < s.len() {
+        value.push('…');
+    }
+    value
+}
+
 impl Patterns {
-    pub(super) fn show(&mut self, ui: &mut Ui) {
+    pub(super) fn show(&mut self, ui: &mut Ui, hand: Option<&str>) {
         let i = &mut self.input;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Pattern");
+        ui.horizontal(|ui| {
+            ui.add_sized([86., 30.], egui::Label::new("Pattern"));
             ui.add(
                 TextEdit::singleline(&mut i.pattern)
                     .code_editor()
-                    .desired_width((ui.available_width() - 270.).max(180.))
+                    .desired_width((ui.available_width() - 270.).max(90.))
                     .char_limit(2048),
             );
             ui.checkbox(&mut i.insensitive, "Ignore case");
-            ui.checkbox(&mut i.lines, "Multiline");
+            ui.checkbox(&mut i.lines, "Multiline")
+                .on_hover_text("Match ^ and $ at line boundaries");
         });
         ui.horizontal(|ui| {
-            ui.label("Replace");
+            ui.add_sized([86., 30.], egui::Label::new("Replace"));
             ui.add(
                 TextEdit::singleline(&mut i.replacement)
                     .code_editor()
@@ -112,70 +197,90 @@ impl Patterns {
         });
         ui.separator();
         ui.columns(2, |cols| {
-            let [left, right] = cols else {
+            let [l, r] = cols else { return };
+            heading(l, "Test text", |ui| {
+                self.swap.restore(ui, &mut i.text);
+                view::left_hand(ui, hand, &mut i.text, 1_000_000);
+            });
+            let matches = (!i.pattern.is_empty())
+                .then(|| self.cache.get(r, false, i.clone(), run))
+                .flatten();
+            let Some(m) = matches else {
+                highlight(l, &mut i.text, &[], None);
                 return;
             };
-            left.strong("Test text");
-            editor(
-                left,
-                &mut i.text,
-                (left.available_height() * 0.44).max(80.),
-                "Type or paste test text",
-            );
-            if i.pattern.is_empty() {
-                return;
-            }
-            let Some(m) = self.cache.get(right, false, i.clone(), run) else {
-                return;
-            };
-            left.strong(format!("{} matches", m.ranges.len()));
-            let mut job = egui::text::LayoutJob::default();
-            let mut at = 0;
-            let plain = egui::TextFormat {
-                font_id: egui::TextStyle::Monospace.resolve(left.style()),
-                color: left.visuals().text_color(),
-                ..Default::default()
-            };
-            for (j, r) in m.ranges.iter().enumerate() {
-                job.append(&i.text[at..r.start], 0., plain.clone());
-                let color = if j % 2 == 0 {
+            let jump = m.list(r, &i.text);
+            highlight(l, &mut i.text, &m.ranges, jump);
+            heading(r, "Replacement", |ui| {
+                copy(ui, "Copy", &m.result);
+                if primary(
+                    ui,
+                    "Apply",
+                    m.result != i.text && m.result.chars().count() <= 1_000_000,
+                ) {
+                    self.swap.replace(&mut i.text, [0; 2], &m.result);
+                }
+            });
+            code(r, &m.result, r.available_height());
+        });
+    }
+}
+fn highlight(ui: &mut Ui, text: &mut String, ranges: &[Range<usize>], jump: Option<Range<usize>>) {
+    let old = text.clone();
+    let mut layouter = |ui: &Ui, value: &dyn egui::TextBuffer, width: f32| {
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = width;
+        let plain = egui::TextFormat {
+            font_id: egui::TextStyle::Monospace.resolve(ui.style()),
+            color: ui.visuals().text_color(),
+            ..Default::default()
+        };
+        let mut at = 0;
+        if value.as_str() == old {
+            for (j, r) in ranges.iter().enumerate() {
+                job.append(&old[at..r.start], 0., plain.clone());
+                let background = if j % 2 == 0 {
                     Color32::from_rgb(119, 209, 242)
                 } else {
                     Color32::from_rgb(255, 193, 98)
                 };
                 job.append(
-                    &i.text[r.clone()],
+                    &old[r.clone()],
                     0.,
                     egui::TextFormat {
-                        background: color,
+                        background,
                         color: Color32::BLACK,
                         ..plain.clone()
                     },
                 );
                 at = r.end;
             }
-            job.append(&i.text[at..], 0., plain);
-            ScrollArea::vertical()
-                .id_salt("highlight")
-                .show(left, |ui| {
-                    ui.label(job);
-                });
-            right.strong("Captures · byte offsets");
-            ScrollArea::both()
-                .max_height(right.available_height() * 0.45)
-                .id_salt("captures")
-                .auto_shrink([false, false])
-                .show(right, |ui| {
-                    for s in &m.captures {
-                        ui.label(RichText::new(s).monospace());
-                    }
-                });
-            if m.ranges.len() > 100 {
-                right.weak("First 100 matches");
+        }
+        job.append(&value.as_str()[at..], 0., plain);
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
+    };
+    let h = ui.available_height();
+    ScrollArea::vertical()
+        .id_salt(("editor", "Type or paste test text"))
+        .max_height(h)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let out = TextEdit::multiline(&mut *text)
+                .code_editor()
+                .desired_width(f32::INFINITY)
+                .min_size(egui::vec2(0., h))
+                .hint_text("Type or paste test text")
+                .char_limit(1_000_000)
+                .margin(9)
+                .layouter(&mut layouter)
+                .show(ui);
+            if let Some(range) = jump
+                && *text == old
+            {
+                let start = old[..range.start].chars().count();
+                view::select_text(ui, out, start..start + old[range].chars().count());
             }
-            output(right, "Replacement", &m.result);
         });
-    }
 }
 #[test]
 fn named_capture() {
@@ -183,4 +288,16 @@ fn named_capture() {
     let m = run(p.input, &AtomicBool::new(false)).unwrap();
     assert_eq!(m.ranges.len(), 3);
     assert!(m.result.starts_with("width: 640"));
+}
+
+#[test]
+fn capture_navigation_retains_offsets_past_the_first_hundred_matches() {
+    let mut p = Patterns::default();
+    p.input.text = "π=100\n".repeat(145);
+    let text = p.input.text.clone();
+    let m = run(p.input, &AtomicBool::new(false)).unwrap();
+    assert_eq!(m.groups, ["key", "$2"]);
+    assert_eq!(&text[m.ranges[144].clone()], "π=100");
+    assert_eq!(&text[m.captures[144][0].clone().unwrap()], "π");
+    assert_eq!(excerpt(""), "∅");
 }

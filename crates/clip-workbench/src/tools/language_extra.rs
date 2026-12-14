@@ -1,17 +1,16 @@
 //! Offline writing, pronunciation, text inspection and optional local language helpers.
 mod analysis;
 mod lexicon;
+mod translation;
 mod workers;
-use super::cache::Cache;
+use super::{cache::Cache, view};
 use egui::{TextEdit, Ui};
 
 pub(super) const TABS: &[&str] = &[
     "Text analysis",
     "Word finder",
-    "Sounds",
     "Scansion",
     "Unicode",
-    "Word explorer",
     "Translate",
 ];
 
@@ -19,26 +18,25 @@ pub(super) const TABS: &[&str] = &[
 pub(super) struct State {
     analysis: analysis::Analysis,
     finder: lexicon::Finder,
-    sounds: lexicon::Browser,
-    explorer: lexicon::Browser,
     scansion: workers::Scansion,
     unicode: analysis::Inspector,
-    translation: workers::Translation,
+    translation: translation::Translation,
 }
 impl State {
-    pub(super) fn show(&mut self, ui: &mut Ui, index: usize) {
+    pub(super) fn take_lookup(&mut self) -> Option<String> {
+        self.finder.lookup.take()
+    }
+    pub(super) fn show(&mut self, ui: &mut Ui, index: usize, hand: Option<&str>) {
         ui.push_id(("language_extra", index), |ui| {
             let height = ui.available_height();
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| match index {
-                    0 => self.analysis.show(ui, height),
+                    0 => self.analysis.show(ui, height, hand),
                     1 => self.finder.show(ui, height),
-                    2 => self.sounds.show(ui, true),
-                    3 => self.scansion.show(ui),
-                    4 => self.unicode.show(ui, height),
-                    5 => self.explorer.show(ui, false),
-                    6 => self.translation.show(ui, height),
+                    2 => self.scansion.show(ui, height, hand),
+                    3 => self.unicode.show(ui, height, hand),
+                    4 => self.translation.show(ui, height, hand),
                     _ => unreachable!("language tab index"),
                 });
         });
@@ -62,13 +60,37 @@ fn editor(ui: &mut Ui, text: &mut String, hint: &str, height: f32, limit: usize)
         })
         .inner
 }
-fn copy(ui: &mut Ui, title: &str, text: &str) {
-    if ui
-        .add_enabled(!text.is_empty(), egui::Button::new(title))
-        .clicked()
-    {
-        ui.ctx().copy_text(text.to_owned());
-    }
+fn text_actions(ui: &mut Ui, hand: Option<&str>, text: &mut String, limit: usize) {
+    ui.horizontal_wrapped(|ui| {
+        view::left_hand(ui, hand, text, limit);
+        view::copy(ui, "Copy text", text);
+        if ui
+            .add_enabled(!text.is_empty(), egui::Button::new("Clear"))
+            .clicked()
+        {
+            text.clear();
+        }
+    });
+}
+
+/// Keep sample text out of the editor until the reader chooses to use it.
+fn examples<'a>(ui: &mut Ui, title: &str, choices: &[(&'a str, &str)]) -> Option<&'a str> {
+    ui.add_space(12.);
+    ui.strong(title);
+    ui.add_space(4.);
+    let mut picked = None;
+    egui::Grid::new("sample_inputs")
+        .spacing(egui::vec2(14., 9.))
+        .show(ui, |ui| {
+            for &(sample, description) in choices {
+                if ui.button(sample).clicked() {
+                    picked = Some(sample);
+                }
+                ui.weak(description);
+                ui.end_row();
+            }
+        });
+    picked
 }
 fn panel(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     egui::Frame::group(ui.style())

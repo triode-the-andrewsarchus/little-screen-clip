@@ -3,7 +3,10 @@
 mod analysis;
 mod editor;
 mod export;
+mod keymap;
+mod panel;
 mod record;
+mod wave;
 use super::{BackgroundJobs, Task, Ui};
 use egui::{Color32, DragValue, RichText, TextEdit, util::undoer::Undoer};
 use std::{
@@ -54,6 +57,7 @@ struct Sample {
     markers: Markers,
     undo: Undoer<Markers>,
     raw: bool,
+    view: wave::View,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -153,13 +157,7 @@ impl Plan {
         )
     }
 }
-fn note(key: u8) -> String {
-    format!(
-        "{}{}",
-        little_clip_core::audio::CHROMATIC_NOTE_NAMES[key as usize % 12],
-        key as i16 / 12 - 1
-    )
-}
+use super::keyboard::note;
 enum ResultData {
     Ports(record::Ports),
     Noise(Audio),
@@ -182,6 +180,7 @@ pub(super) struct State {
     backup: Option<Box<Sample>>,
     job: Option<Task<Response>>,
     writing: bool,
+    export_open: bool,
     cancelled: bool,
     progress: Arc<record::Progress>,
     message: String,
@@ -190,7 +189,6 @@ pub(super) struct State {
     path: String,
     format: usize,
     player: Option<rodio::Player>,
-    drag: Option<usize>,
 }
 impl State {
     pub(super) fn defer_close(&mut self) -> bool {
@@ -261,12 +259,13 @@ impl State {
             }
             Ok(ResultData::Saved(s)) => {
                 self.message = s;
+                self.export_open = false;
                 for k in self.plan.zones().unwrap_or_default() {
                     if let Some(sample) = self.samples.get_mut(&k) {
                         sample.dirty = false;
                     }
                 }
-                self.confirm_close = false;
+                self.confirm_close = self.confirm_close && self.samples.values().any(|s| s.dirty);
             }
             Ok(ResultData::Noise(audio)) => {
                 self.noise = audio;
@@ -280,7 +279,7 @@ impl State {
                 if let Some(old) = self.samples.insert(zone, sample) {
                     self.backup = Some(old);
                 }
-                self.message = format!("Captured {} · velocity {}", note(zone.0), zone.1);
+                self.message.clear();
                 if clipped {
                     self.error =
                         "Clipping detected. Reduce input gain and retake this note.".into();
@@ -335,14 +334,8 @@ impl State {
     }
     fn begin(&mut self, zones: Vec<Zone>) {
         let p = &self.plan;
-        if p.mode != Mode::Test
-            && (p.left.trim().is_empty() || p.stereo && p.right.trim().is_empty())
-        {
-            self.error = "Choose the input channels first.".into();
-            return;
-        }
-        if p.mode == Mode::Midi && p.midi_id.is_empty() {
-            self.error = "Choose a MIDI destination first.".into();
+        if let Some(hint) = p.missing_input() {
+            self.error = hint.into();
             return;
         }
         let frames = self
@@ -405,183 +398,6 @@ impl State {
         self.plan.right = config.get("MIC2").cloned().unwrap_or_default();
         self.name = "Instrument".into();
         self.path = std::env::var("HOME").unwrap_or_default();
-    }
-    pub(super) fn show(&mut self, ui: &mut Ui, config: &BTreeMap<String, String>) {
-        self.configure(config);
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let busy = self.job.is_some();
-                let source = self.plan.source();
-                ui.add_enabled_ui(!busy, |ui| self.setup(ui));
-                if source != self.plan.source() {
-                    self.noise = Arc::default();
-                }
-                let zones = match self.plan.zones() {
-                    Ok(z) => z,
-                    Err(e) => {
-                        ui.colored_label(ui.visuals().warn_fg_color, e);
-                        return;
-                    }
-                };
-                if self.chosen.is_none_or(|k| !zones.contains(&k)) {
-                    self.chosen = zones.first().copied();
-                }
-                ui.separator();
-                self.actions(ui, &zones);
-                if !self.error.is_empty() {
-                    ui.colored_label(ui.visuals().error_fg_color, &self.error);
-                }
-                ui.add_enabled_ui(self.job.is_none(), |ui| {
-                    self.grid(ui, &zones);
-                    self.review(ui);
-                    self.export_bar(ui, &zones);
-                });
-            });
-    }
-    fn progress_ui(&mut self, ui: &mut Ui) {
-        ui.spinner();
-        if self.writing {
-            ui.strong(&self.message);
-            return;
-        }
-        let phase = self.progress.phase.load(Relaxed);
-        if phase == 0 {
-            ui.strong(&self.message);
-        } else if let Some((k, v)) = self.chosen {
-            let (label, color) = match phase {
-                1 if self.plan.mode == Mode::Manual => ("Play now", TEAL),
-                1 => ("Waiting for onset", TEAL),
-                2 => ("Hold", ui.visuals().text_color()),
-                3 => ("Release", AMBER),
-                _ => ("Analyzing", ui.visuals().weak_text_color()),
-            };
-            ui.heading(RichText::new(format!("{label}   {}  ·  v{v}", note(k))).color(color));
-        }
-        if ui.button("Stop").clicked() {
-            self.stop();
-        }
-        let peak = f32::from_bits(self.progress.peak.load(Relaxed));
-        let secs = self.progress.elapsed.load(Relaxed) as f32 / self.plan.rate as f32;
-        if secs > 0. {
-            ui.monospace(format!(
-                "{secs:.1} s  ·  {:.1} dBFS  ·  {} queued",
-                20. * peak.max(0.00001).log10(),
-                self.queue.len()
-            ));
-        }
-    }
-    fn actions(&mut self, ui: &mut Ui, zones: &[Zone]) {
-        let todo = zones
-            .iter()
-            .filter(|z| !self.samples.contains_key(z))
-            .copied()
-            .collect::<Vec<_>>();
-        ui.horizontal_wrapped(|ui| {
-            if self.job.is_some() {
-                self.progress_ui(ui);
-                return;
-            }
-            let selected = self.chosen.unwrap();
-            if ui
-                .button(if self.samples.contains_key(&selected) {
-                    "Retake selected"
-                } else {
-                    "Capture selected"
-                })
-                .clicked()
-            {
-                self.begin(vec![selected]);
-            }
-            if ui
-                .add_enabled(
-                    !todo.is_empty(),
-                    egui::Button::new(format!("Capture missing ({})", todo.len())),
-                )
-                .clicked()
-            {
-                self.begin(todo);
-            }
-            ui.label(format!(
-                "{} / {} takes",
-                zones
-                    .iter()
-                    .filter(|z| self.samples.contains_key(z))
-                    .count(),
-                zones.len()
-            ));
-            if !self.samples.is_empty() {
-                if self.confirm_clear {
-                    if ui.button("Discard all takes").clicked() {
-                        self.player = None;
-                        self.samples.clear();
-                        self.backup = None;
-                        self.noise = Arc::default();
-                        self.message.clear();
-                        self.error.clear();
-                        self.confirm_clear = false;
-                        self.confirm_close = false;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        self.confirm_clear = false;
-                    }
-                } else if ui.button("New session").clicked() {
-                    self.confirm_clear = true;
-                }
-            }
-            ui.weak(&self.message);
-        });
-    }
-    fn export_bar(&mut self, ui: &mut Ui, zones: &[Zone]) {
-        ui.separator();
-        let count = zones
-            .iter()
-            .filter(|z| self.samples.contains_key(z))
-            .count();
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Export");
-            ui.add(
-                TextEdit::singleline(&mut self.name)
-                    .hint_text("Instrument name")
-                    .desired_width(165.),
-            );
-            egui::ComboBox::from_id_salt("sampler_format")
-                .selected_text(export::FORMATS[self.format])
-                .show_ui(ui, |ui| {
-                    for (i, &f) in export::FORMATS.iter().enumerate() {
-                        ui.selectable_value(&mut self.format, i, f);
-                    }
-                });
-            ui.add(
-                TextEdit::singleline(&mut self.path)
-                    .hint_text("Parent folder")
-                    .desired_width(280.),
-            );
-            if ui
-                .add_enabled(
-                    count > 0,
-                    egui::Button::new(format!(
-                        "Save {count} {}",
-                        if count == 1 { "take" } else { "takes" }
-                    )),
-                )
-                .clicked()
-            {
-                self.save(zones);
-            }
-        });
-        if count < self.samples.len() {
-            ui.colored_label(
-                AMBER,
-                format!(
-                    "{} takes outside the current grid will stay in memory and won’t be exported.",
-                    self.samples.len() - count
-                ),
-            );
-        }
-        if count < zones.len() && count > 0 {
-            ui.weak("Only captured notes in this grid will be exported. Missing regions may be filled by neighboring samples.");
-        }
     }
 }
 

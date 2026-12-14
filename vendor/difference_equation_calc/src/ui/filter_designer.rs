@@ -1,11 +1,11 @@
 use crate::document::Document;
 use crate::filter::{
-    compute_fir_coeffs, eval_fir_frequency_response, ladder_poles, ladder_rate, ladder_response,
-    pole_to_fc_q_ext, svf_params, CascadeFilter, Complex, FilterEngine, FilterType, FirWindow,
-    NonLinearPlacement, NonLinearityKind, StimulusType,
+    CascadeFilter, Complex, FilterEngine, FilterType, FirWindow, NonLinearPlacement,
+    NonLinearityKind, StimulusType, compute_fir_coeffs, eval_fir_frequency_response, ladder_poles,
+    ladder_rate, ladder_response, pole_to_fc_q_ext, svf_params,
 };
 
-use egui::{epaint::Mesh, pos2, vec2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2, epaint::Mesh, pos2, vec2};
 use std::f64::consts::PI;
 
 #[derive(Debug, Clone)]
@@ -62,7 +62,7 @@ pub fn render_filter_designer(ui: &mut Ui, state: &mut FilterDesignerState) -> b
             egui::ScrollArea::vertical()
                 .min_scrolled_height(0.)
                 .show(ui, |ui| {
-                    ui.spacing_mut().slider_width = (width - 187.).max(100.);
+                    ui.spacing_mut().slider_width = (width - 218.).max(96.);
                     ui.strong("Design");
                     changed |= design_controls(ui, state);
                     ui.separator();
@@ -241,49 +241,51 @@ fn design_controls(ui: &mut Ui, s: &mut FilterDesignerState) -> bool {
     changed
 }
 
+fn tuning_slider(ui: &mut Ui, name: &str, slider: egui::Slider<'_>) -> bool {
+    ui.horizontal(|ui| {
+        ui.allocate_ui(egui::vec2(89., ui.spacing().interact_size.y), |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(name);
+        });
+        ui.add(slider).changed()
+    })
+    .inner
+}
 fn tuning_controls(ui: &mut Ui, s: &mut FilterDesignerState) -> bool {
     let (lo, hi) = s.range();
     let mut hz = s.fc * s.sample_rate;
-    let mut changed = ui
-        .add(
-            egui::Slider::new(&mut hz, lo * s.sample_rate..=hi * s.sample_rate)
-                .suffix(" Hz")
-                .max_decimals(0)
-                .text("Cutoff")
-                .logarithmic(true),
-        )
-        .changed();
+    let mut changed = tuning_slider(
+        ui,
+        "Cutoff",
+        egui::Slider::new(&mut hz, lo * s.sample_rate..=hi * s.sample_rate)
+            .suffix(" Hz")
+            .max_decimals(0)
+            .logarithmic(true),
+    );
     if changed {
         s.fc = hz / s.sample_rate;
     }
     match s.engine {
         FilterEngine::WindowedSincFir => {
             let mut taps = s.fir_taps;
-            if ui
-                .add(egui::Slider::new(&mut taps, 7..=63).text("Taps"))
-                .changed()
-            {
+            if tuning_slider(ui, "Taps", egui::Slider::new(&mut taps, 7..=63)) {
                 s.fir_taps = taps | 1;
                 changed = true;
             }
         }
         FilterEngine::MoogLadder => {
             let mut r = (s.q / 25.).clamp(0., 1.25);
-            changed |= ui
-                .add(egui::Slider::new(&mut r, 0.0..=1.25).text("Feedback"))
-                .changed();
+            changed |= tuning_slider(ui, "Feedback", egui::Slider::new(&mut r, 0.0..=1.25));
             s.q = r * 25.;
         }
         _ => {
             let max = if s.allow_self_oscillation { 60. } else { 25. };
             s.q = s.q.clamp(0.2, max);
-            changed |= ui
-                .add(
-                    egui::Slider::new(&mut s.q, 0.2..=max)
-                        .text("Q")
-                        .logarithmic(true),
-                )
-                .changed();
+            changed |= tuning_slider(
+                ui,
+                "Q",
+                egui::Slider::new(&mut s.q, 0.2..=max).logarithmic(true),
+            );
         }
     }
     changed
@@ -333,9 +335,7 @@ fn simulation_controls(ui: &mut Ui, s: &mut FilterDesignerState) -> bool {
         }
         let max = if ladder { 4. } else { 5. };
         s.drive = s.drive.clamp(0.2, max);
-        changed |= ui
-            .add(egui::Slider::new(&mut s.drive, 0.2..=max).text("Drive"))
-            .changed();
+        changed |= tuning_slider(ui, "Drive", egui::Slider::new(&mut s.drive, 0.2..=max));
     }
     changed |= ui
         .checkbox(&mut s.live_preview, "Live link to equations")
@@ -433,6 +433,16 @@ pub fn apply_filter_to_document(state: &FilterDesignerState, doc: &mut Document)
     }
 }
 
+fn filter_canvas(ui: &mut Ui, size: Vec2) -> (egui::Response, egui::Painter) {
+    let (response, painter) = ui.allocate_painter(size, Sense::click_and_drag());
+    let rect = response.rect;
+
+    // Background
+    painter.rect_filled(rect, 4.0, Color32::from_rgb(16, 20, 28));
+
+    (response, painter)
+}
+
 fn render_zplane_canvas(
     ui: &mut Ui,
     size: Vec2,
@@ -441,12 +451,8 @@ fn render_zplane_canvas(
     all_poles: &[(Complex, Complex)],
     radius: f64,
 ) -> bool {
-    let (response, painter) = ui.allocate_painter(size, Sense::click_and_drag());
+    let (response, painter) = filter_canvas(ui, size);
     let rect = response.rect;
-
-    // Background
-    painter.rect_filled(rect, 4.0, Color32::from_rgb(16, 20, 28));
-
     // Coordinate mapping: center is at rect center, unit circle radius is r_pixels
     let center = rect.center();
     let max_radius_scale = 0.40 / radius.max(1.) as f32;
@@ -745,22 +751,15 @@ fn render_bode_plot_canvas(
     fc: f64,
     sample_rate: f64,
 ) -> Option<f64> {
-    let (response, painter) = ui.allocate_painter(size, Sense::click_and_drag());
+    let (response, painter) = filter_canvas(ui, size);
     let rect = response.rect;
-
-    // Background
-    painter.rect_filled(rect, 4.0, Color32::from_rgb(16, 20, 28));
-
-    let margin_left = 62.0;
-    let margin_right = 16.0;
-    let margin_top = 16.0;
-    let margin_bottom = 22.0;
-
-    let plot_rect = Rect::from_min_max(
-        pos2(rect.left() + margin_left, rect.top() + margin_top),
-        pos2(rect.right() - margin_right, rect.bottom() - margin_bottom),
-    );
-
+    let plot_rect = rect
+        - egui::Margin {
+            left: 62,
+            right: 16,
+            top: 16,
+            bottom: 22,
+        };
     let min_db = -80.0_f64;
     let max_db = 24.0_f64;
 

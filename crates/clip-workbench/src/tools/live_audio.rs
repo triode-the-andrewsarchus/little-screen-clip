@@ -180,6 +180,7 @@ pub(super) struct State {
     texture: Option<egui::TextureHandle>,
     history: VecDeque<Vec<f32>>,
     freeze: bool,
+    routing_open: bool,
     hide_hold: bool,
     previous: Option<usize>,
 }
@@ -288,8 +289,10 @@ impl State {
         self.poll();
         if self.previous != Some(index) {
             self.freeze = false;
+            self.routing_open = false;
             if index == 4 && self.session.is_none() {
                 self.setup.route = Route::Tone;
+                self.signal.monitor = false;
             }
             self.previous = Some(index);
         }
@@ -312,22 +315,30 @@ impl State {
         egui::ScrollArea::vertical()
             .id_salt(("live", index))
             .auto_shrink([false, false])
-            .show(ui, |ui| match index {
-                1 => self.tuner(ui),
-                2 => self.spectrum(ui),
-                3 => self.stereo(ui),
-                4 => self.generator(ui),
-                5 => self.music.show(ui, self.setup.rate),
-                _ => self.rig(ui),
+            .show(ui, |ui| {
+                if self.routing_open && matches!(index, 1..=3) {
+                    self.routing(ui);
+                    ui.add_space(10.);
+                }
+                match index {
+                    1 => self.tuner(ui),
+                    2 => self.spectrum(ui),
+                    3 => self.stereo(ui),
+                    4 => self.generator(ui),
+                    5 => self.music.show(ui, self.setup.rate),
+                    _ => self.rig(ui),
+                }
             });
         self.signal.publish(&self.controls);
     }
     fn transport(&mut self, ui: &mut Ui, index: usize) {
         let idle = self.session.is_none();
         let locked = index == 4 && idle;
-        ui.add_enabled_ui(idle && !locked, |ui| {
-            egui::ComboBox::new("source", "Source")
+        if idle && !locked {
+            ui.label("Source");
+            egui::ComboBox::from_id_salt("source")
                 .selected_text(self.setup.route.name())
+                .width(145.)
                 .show_ui(ui, |ui| {
                     for src in ROUTES {
                         if ui
@@ -338,12 +349,10 @@ impl State {
                         }
                     }
                 });
-        });
-        if idle {
-            if ui.button(RichText::new("Start").strong()).clicked() {
-                self.spawn(false);
-            }
         } else {
+            ui.strong(self.setup.route.name());
+        }
+        if !idle {
             if ui.button("Stop").clicked() {
                 self.suspend();
             }
@@ -354,18 +363,41 @@ impl State {
                 } else {
                     "Opening…"
                 });
+            } else {
+                ui.label(format!("{} Hz", self.setup.rate));
             }
+            return;
+        }
+        let issue = self.setup.targets().err();
+        if matches!(index, 1..=3) {
+            ui.toggle_value(&mut self.routing_open, "Routing");
+        }
+        let start = ui.add_enabled(
+            issue.is_none(),
+            egui::Button::new(RichText::new("Start").strong()),
+        );
+        if let Some(detail) = issue {
+            let short = detail.replace(
+                "on Live rig",
+                if self.routing_open || matches!(index, 0 | 4) {
+                    "below"
+                } else {
+                    "in Routing"
+                },
+            );
+            ui.label(short);
+        } else if start.clicked() {
+            self.routing_open = false;
+            self.spawn(false);
         }
     }
     fn toolbar(&mut self, ui: &mut Ui, index: usize) {
         ui.horizontal_wrapped(|ui| {
             self.transport(ui, index);
-            ui.separator();
             if self.setup.monitors() {
+                ui.separator();
                 ui.checkbox(&mut self.signal.monitor, "Monitor");
                 ui.add(egui::Slider::new(&mut self.signal.level, -60.0..=0.).suffix(" dB"));
-            } else {
-                ui.weak("Monitor off");
             }
             if let Some((_, start)) = &self.recording {
                 ui.colored_label(
@@ -387,13 +419,6 @@ impl State {
             }
         });
         ui.separator();
-        if index != 0
-            && index != 5
-            && self.session.is_none()
-            && let Err(e) = self.setup.targets()
-        {
-            ui.weak(e);
-        }
     }
 }
 

@@ -240,6 +240,8 @@ impl Graph {
         }
 
         let plot = Plot::new(("calculator_plot", id))
+            .grid_spacing(22.0..=330.0)
+            .grid_color(ui.visuals().text_color().gamma_multiply(0.52))
             .height((ui.clip_rect().height() * 0.61).clamp(215., 525.))
             .default_x_bounds(domain[0], domain[1])
             .allow_scroll(false)
@@ -311,8 +313,10 @@ mod tests {
     use crate::tools::calculator::expression::Scope;
     #[test]
     fn overlays_stack_and_can_branch_from_an_earlier_plot() {
-        let mut calc = super::super::Calculator::default();
-        calc.prompt = "onplot sin(x)".to_string();
+        let mut calc = super::super::Calculator {
+            prompt: "onplot sin(x)".into(),
+            ..Default::default()
+        };
         assert!(calc.submit().is_err());
         for text in [
             "plot sin(x) x=-8..9",

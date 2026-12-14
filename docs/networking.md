@@ -1,6 +1,6 @@
 # Workbench networking tools
 
-Open **Networking Tools**, then pick a tool from the second row. Switching tools stops active monitors and speed tests. Session histories stay in memory. New monitoring sessions start with empty histories.
+Press **F7** for **Networking** and choose a tool from the second row. You can also use **Ctrl+K** to find a task such as “packet loss” or “subnet”. Switching tools stops active monitors and speed tests. Session histories stay in memory. New monitoring sessions start with empty histories.
 
 ## Live views
 
@@ -64,4 +64,9 @@ Run as a regular user. The relevant tools use iproute2 (ip and ss), getent for h
 
 ## Requests and discovery
 
-HTTP shows the response status, headers, timing and a bounded preview. Redirects are left for you to inspect. TLS inspects a server certificate. URL inspection parses addresses and repeated query keys locally. Browse services requests DNS-SD announcements on the local network for six seconds and resolves advertised services. A quiet network or blocked multicast can produce an empty list. Events keeps a session history. Wi-Fi remains a visible placeholder until adapter testing.
+- **HTTP** shows the response status, headers, timing and a bounded preview. Redirects are left for you to inspect.
+- **TLS** shows the server certificate chain and expiry. Include a port to inspect a service on a port other than 443.
+- **URL** parses an address locally. Switch between decoded and encoded views to inspect repeated query keys and escaped values.
+- **Services** listens for local DNS-SD advertisements for six seconds. Filter by name, service, host, port or address. Stop keeps the latest results. A quiet network or blocked multicast can produce an empty list.
+- **Events** keeps the latest 500 observations in memory. Choose **Changes only** to hide the initial snapshot. Clearing the log preserves the comparison baseline. **Undo clear** restores earlier rows behind new arrivals.
+- **Wi-Fi** remains a visible placeholder until adapter testing.

@@ -120,39 +120,47 @@ impl Optics {
     }
 
     fn lens(&mut self, ui: &mut Ui) {
-        ui.heading("Lens & sensor");
-        ui.horizontal_wrapped(|ui| {
-            field(ui, "Focal length", &mut self.focal, 1.0..=2000., "mm", 0.5);
-            field(ui, "Aperture", &mut self.aperture, 0.5..=128., "", 0.1);
+        ui.spacing_mut().item_spacing.y = 4.;
+        ui.columns(2, |cols| {
+            let [lens, sensor] = cols else { return };
+            lens.strong("Lens");
+            field(
+                lens,
+                "Focal length",
+                &mut self.focal,
+                1.0..=2000.,
+                "mm",
+                0.5,
+            );
+            field(lens, "Aperture", &mut self.aperture, 0.5..=128., "", 0.1);
+            field(
+                lens,
+                "Subject distance",
+                &mut self.distance,
+                0.001..=1e6,
+                "m",
+                0.05,
+            );
+            field(
+                lens,
+                "Wavelength",
+                &mut self.wavelength,
+                380.0..=780.,
+                "nm",
+                1.,
+            );
+            sensor.strong("Sensor");
+            field(sensor, "Width", &mut self.sensor, 0.1..=400., "mm", 0.1);
+            field(sensor, "Height", &mut self.height, 0.1..=400., "mm", 0.1);
+            field(
+                sensor,
+                "Circle of confusion",
+                &mut self.coc,
+                0.0001..=1.,
+                "mm",
+                0.001,
+            );
         });
-        field(
-            ui,
-            "Subject distance",
-            &mut self.distance,
-            0.001..=1e6,
-            "m",
-            0.05,
-        );
-        ui.horizontal_wrapped(|ui| {
-            field(ui, "Width", &mut self.sensor, 0.1..=400., "mm", 0.1);
-            field(ui, "Height", &mut self.height, 0.1..=400., "mm", 0.1);
-        });
-        field(
-            ui,
-            "Circle of confusion",
-            &mut self.coc,
-            0.0001..=1.,
-            "mm",
-            0.001,
-        );
-        field(
-            ui,
-            "Wavelength",
-            &mut self.wavelength,
-            380.0..=780.,
-            "nm",
-            1.,
-        );
         ui.separator();
         let f = self.focal;
         let d = self.distance * 1000.;
@@ -186,6 +194,12 @@ impl Optics {
         }
         let s = focus(f, self.aperture, self.coc, d);
         ui.separator();
+        value(
+            ui,
+            "Depth of field",
+            format!("{} – {}", distance(s.near), distance(s.far)),
+        );
+        value(ui, "Hyperfocal distance", distance(s.hyperfocal));
         value(ui, "Image distance", distance(s.image));
         value(ui, "Magnification", format!("{:.5}×", s.magnification));
         value(
@@ -197,12 +211,6 @@ impl Optics {
                 distance(self.height / s.magnification)
             ),
         );
-        value(
-            ui,
-            "Depth of field",
-            format!("{} – {}", distance(s.near), distance(s.far)),
-        );
-        value(ui, "Hyperfocal distance", distance(s.hyperfocal));
         ui.weak("Thin lens · nominal angles at infinity · geometric depth of field");
     }
 
@@ -214,14 +222,20 @@ impl Optics {
                 ("Pincushion", 0.16, 0.),
                 ("Mustache", -0.18, 0.21),
             ] {
-                if ui.button(label).clicked() {
+                if ui
+                    .selectable_label(self.radial == k1 && self.second == k2, label)
+                    .clicked()
+                {
                     self.radial = k1;
                     self.second = k2;
                 }
             }
             ui.checkbox(&mut self.original, "Reference");
         });
-        let size = vec2(ui.available_width(), 245.);
+        let size = vec2(
+            ui.available_width(),
+            (ui.clip_rect().height() - 310.).clamp(170., 480.),
+        );
         let (bounds, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
         if let Some(pos) = r.interact_pointer_pos() {
             self.center =
@@ -249,7 +263,7 @@ impl Optics {
                 "Grid folds at this setting. The radial map is no longer one-to-one.",
             );
         }
-        ui.weak("Radial distortion bends straight edges. Lateral chromatic aberration shifts the red and blue images in opposite directions near the edges.");
+        ui.weak("Drag the center to shift distortion. Lateral color separates red and blue near the edges.");
         ui.monospace("r′ = r (1 + k₁ r² + k₂ r⁴)");
     }
 
@@ -307,7 +321,13 @@ impl Optics {
         let v = |x: f64| d * x / (d - x);
         let plane = v(f);
         let pupil = f / self.aperture;
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 228.), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(
+            vec2(
+                ui.available_width(),
+                (ui.clip_rect().height() - 335.).clamp(170., 460.),
+            ),
+            Sense::hover(),
+        );
         let p = ui.painter_at(rect);
         let cy = rect.center().y;
         let x =

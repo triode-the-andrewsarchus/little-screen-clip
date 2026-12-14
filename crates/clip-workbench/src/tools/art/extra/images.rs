@@ -1,4 +1,6 @@
+use super::super::input::Input;
 mod pixels;
+mod relight;
 mod view;
 use super::super::palette::artwork::{Artwork, Reference, texture};
 use super::*;
@@ -18,53 +20,34 @@ impl PartialEq for Source {
 }
 
 #[derive(Default)]
-struct Input {
-    art: Option<Artwork>,
-    files: Files,
-    initial: bool,
-}
-impl Input {
-    fn poll(&mut self, ui: &mut Ui, reference: Reference) {
-        if !self.initial {
-            self.files.reference(ui.ctx(), reference);
-            self.initial = true;
-        }
-        if let Some(a) = self.files.poll_image(ui.ctx()) {
-            self.art = Some(a);
-        }
-    }
-    fn show(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>) {
-        ui.horizontal_wrapped(|ui| {
-            if let Some(a) = &self.art {
-                ui.strong(format!("{} × {}", a.full.width(), a.full.height()));
-            }
-            self.files.image_input(ui, item, self.art.as_ref());
-        });
-        self.files.notice_ui(ui);
-    }
-}
-
-#[derive(Default)]
 pub(super) struct Studio {
     inputs: [Input; 2],
     active: usize,
     compare: view::View,
     vision: view::View,
     pixels: pixels::Studio,
-    filter: Filter,
+    relight: relight::Studio,
+    vision_settings: Vision,
     preview: Cache<Request, TextureHandle>,
     metrics: Cache<[Source; 2], Stats>,
 }
 
+struct Vision {
+    kind: usize,
+    percent: u8,
+}
+impl Default for Vision {
+    fn default() -> Self {
+        Self {
+            kind: 1,
+            percent: 100,
+        }
+    }
+}
 #[derive(Clone, PartialEq)]
 enum Filter {
     Vision(usize, u8),
     Difference(u8),
-}
-impl Default for Filter {
-    fn default() -> Self {
-        Self::Vision(1, 100)
-    }
 }
 #[derive(Clone)]
 struct Request {
@@ -189,64 +172,54 @@ fn compare([a, b]: [Source; 2], cancel: &AtomicBool) -> Result<Stats, String> {
 }
 
 fn report(ui: &mut Ui, metrics: &mut Cache<[Source; 2], Stats>, a: &Artwork, b: &Artwork) {
-    if a.full.dimensions() == b.full.dimensions() {
-        if let Some(s) = metrics.get(
-            ui,
-            false,
-            [Source(a.full.clone()), Source(b.full.clone())],
-            compare,
-        ) {
-            ui.label(format!(
-                "{} changed pixels · RGBA mean absolute error {:.3} / 255 · peak {} / 255",
-                s.changed, s.mae, s.peak
-            ));
-        } else {
-            ui.weak("Calculating pixel differences…");
-        }
+    ui.separator();
+    if a.full.dimensions() != b.full.dimensions() {
+        ui.strong("Different dimensions");
+        ui.weak("B is stretched to fit A. For pixel counts, choose images of the same size.");
+        return;
+    }
+    if let Some(s) = metrics.get(
+        ui,
+        false,
+        [Source(a.full.clone()), Source(b.full.clone())],
+        compare,
+    ) {
+        let count = f64::from(a.full.width()) * f64::from(a.full.height());
+        ui.heading(format!("{:.2}% changed", 100. * s.changed as f64 / count));
+        ui.label(format!("{} of {} pixels", s.changed, count as u64));
+        ui.label(format!("Mean RGBA error   {:.3} / 255", s.mae));
+        ui.label(format!("Peak error   {} / 255", s.peak));
     } else {
-        ui.weak("Dimensions differ · B is stretched to A for a visual comparison. Metrics require matching sizes.");
+        ui.weak("Comparing pixels…");
     }
 }
+
 impl Studio {
     pub(super) fn open(&mut self, ctx: &Context, index: usize, path: std::path::PathBuf) {
         let input = &mut self.inputs[if index == 3 { self.active } else { 0 }];
-        input.initial = true;
-        input.files.open_path(ctx, path);
+        input.open(ctx, path);
     }
     fn input(&mut self, ui: &mut Ui, index: usize, item: Option<&crate::ClipItem>) {
         self.inputs[0].poll(
             ui,
-            if index == 3 {
+            if index == 3 || index == 6 {
                 Reference::Cat
             } else {
                 Reference::Synth
             },
         );
-        let active = if index == 3 {
+        if index == 3 {
             self.inputs[1].poll(ui, Reference::Pedals);
             ui.horizontal_wrapped(|ui| {
-                ui.label("Load into");
-                choices(ui, &mut self.active, &["Image A", "Image B"]);
-                if ui.button("Swap").clicked() {
-                    self.inputs.swap(0, 1);
-                }
-                for (i, slot) in self.inputs.iter().enumerate() {
-                    if let Some(a) = &slot.art {
-                        ui.weak(format!(
-                            "{} · {} × {}",
-                            if i == 0 { "A" } else { "B" },
-                            a.full.width(),
-                            a.full.height()
-                        ));
-                    }
-                }
+                ui.label("Replace");
+                choices(ui, &mut self.active, &["A", "B"]);
+                ui.separator();
+                self.inputs[self.active].show(ui, item);
             });
-            self.active
         } else {
-            0
-        };
-        self.inputs[active].show(ui, item);
-        ui.separator();
+            self.inputs[0].show(ui, item);
+        }
+        ui.add_space(4.);
     }
     pub(super) fn show(
         &mut self,
@@ -262,59 +235,94 @@ impl Studio {
             return;
         };
         let remaining = height - (ui.cursor().top() - start);
-        if index == 4 {
-            self.pixels.show(ui, a, remaining, files);
-            return;
+        match index {
+            6 => self.relight.show(ui, a, remaining, files),
+            4 => self.pixels.show(ui, a, remaining, files),
+            _ => crate::tools::layout::split(ui, remaining, 304., |settings, main| {
+                self.filter_ui(settings, main, index, files);
+            }),
         }
-        let mut request = Request {
-            a: Source(a.full.clone()),
-            b: None,
-            filter: self.filter.clone(),
-            ctx: ui.ctx().clone(),
-        };
-        let (viewer, b) = if index == 1 {
-            if let Filter::Vision(kind, mix) = &mut self.filter {
-                ui.horizontal_wrapped(|ui| {
-                    choices(
-                        ui,
-                        kind,
-                        &["Protanopia", "Deuteranopia", "Tritanopia", "Grayscale"],
-                    );
-                    ui.add(egui::Slider::new(mix, 0..=100).suffix("%").text("Blend"));
+    }
+    fn compare_inputs(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Images");
+            if ui.button("Swap A and B").clicked() {
+                self.inputs.swap(0, 1);
+            }
+        });
+        for (i, slot) in self.inputs.iter().enumerate() {
+            if let Some(art) = &slot.art {
+                ui.horizontal(|ui| {
+                    let size = art.original.size_vec2();
+                    let scale = (vec2(122., 95.) / size).min_elem();
+                    let image = egui::Image::new(&art.original).fit_to_exact_size(size * scale);
+                    let thumb = egui::Button::image(image).selected(self.active == i);
+                    if ui
+                        .add_sized([134., 105.], thumb)
+                        .on_hover_text("Select this image to replace it")
+                        .clicked()
+                    {
+                        self.active = i;
+                    }
+                    ui.vertical(|ui| {
+                        ui.strong(if i == 0 { "Image A" } else { "Image B" });
+                        ui.monospace(format!("{} × {}", art.full.width(), art.full.height()));
+                    });
                 });
             }
-            request.filter = self.filter.clone();
-            (&mut self.vision, None)
+        }
+    }
+    fn filter_ui(&mut self, ui: &mut Ui, main: &mut Ui, index: usize, files: &mut Files) {
+        if index == 3 {
+            self.compare_inputs(ui);
+        }
+        let Some(a) = &self.inputs[0].art else { return };
+        let (viewer, b, filter) = if index == 1 {
+            let filter = self.vision_settings.controls(ui);
+            self.vision
+                .controls(main, &["Split", "Original", "Simulation", "Blink"]);
+            (&mut self.vision, None, filter)
         } else {
             let Some(b) = self.inputs[1].art.as_ref() else {
                 return;
             };
-            request.b = Some(Source(b.full.clone()));
             report(ui, &mut self.metrics, a, b);
-            (&mut self.compare, Some(b))
+            self.compare
+                .controls(main, &["Split", "A", "B", "Blink", "Difference"]);
+            let gain = self.compare.gain;
+            (&mut self.compare, Some(b), Filter::Difference(gain))
         };
-        viewer.controls(ui, b.is_some());
-        let result = b.is_none() || viewer.diff();
-        if b.is_some() {
-            request.filter = Filter::Difference(viewer.gain);
-        }
-        let target = if result {
+        let request = Request {
+            a: Source(a.full.clone()),
+            b: b.map(|v| Source(v.full.clone())),
+            filter,
+            ctx: main.ctx().clone(),
+        };
+        let output = b.is_none() || viewer.diff();
+        let target = if output {
             let key = request.clone();
             self.preview
-                .get(ui, false, key, Request::texture)
+                .get(main, false, key, Request::texture)
                 .cloned()
                 .or_else(|| {
                     self.preview
                         .updating()
                         .filter(|(k, _)| k.a == request.a && k.b == request.b)
-                        .map(|(_, t)| t.clone())
+                        .map(|(_, v)| v.clone())
                 })
         } else {
             b.map(|b| b.original.clone())
         };
-        let h = (height - (ui.cursor().top() - start) - 78.).clamp(175., 850.);
-        viewer.canvas(ui, a, b, target.as_ref(), h, &request.filter);
-        if result {
+        viewer.canvas(
+            main,
+            a,
+            b.map(|art| art.full.as_ref()),
+            target.as_ref(),
+            (main.available_height() - 34.).max(155.),
+            Some(&request.filter),
+        );
+        if output {
+            ui.separator();
             files.png_export(
                 ui,
                 if b.is_some() {
@@ -325,9 +333,48 @@ impl Studio {
                 move |cancel| request.render(cancel),
             );
         }
-        if index == 1 {
-            ui.weak("Machado simulation · blend adjusts the overlay strength. PNG uses the full source resolution.");
+    }
+}
+
+impl Vision {
+    fn controls(&mut self, ui: &mut Ui) -> Filter {
+        let blend = &mut self.percent;
+        ui.heading("Color vision");
+        for (i, (title, explanation)) in [
+            ("Protanopia", "Red"),
+            ("Deuteranopia", "Green"),
+            ("Tritanopia", "Blue"),
+            ("Grayscale", "Luminance"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.horizontal(|ui| {
+                if ui
+                    .add_sized([148., 36.], egui::Button::selectable(i == self.kind, title))
+                    .clicked()
+                {
+                    self.kind = i;
+                }
+                ui.weak(if i == 3 {
+                    explanation.to_owned()
+                } else {
+                    format!("{explanation}-blind")
+                });
+            });
         }
+        ui.add_space(4.);
+        ui.horizontal(|ui| {
+            ui.label("Strength");
+            ui.spacing_mut().slider_width = (ui.available_width() - 70.).max(60.);
+            ui.add(egui::Slider::new(blend, 0..=100).suffix("%"));
+        });
+        ui.weak(if self.kind == 3 {
+            "Linear-light luminance."
+        } else {
+            "Machado simulation. Strength blends with the original."
+        });
+        Filter::Vision(self.kind, *blend)
     }
 }
 

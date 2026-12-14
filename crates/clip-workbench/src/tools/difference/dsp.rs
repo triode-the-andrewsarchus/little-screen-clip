@@ -261,8 +261,7 @@ mod tests {
     use super::*;
     use difference_equation_calc::document::EquationDoc;
     fn request(eq: &str) -> Request {
-        let mut state = DocumentState::default();
-        state.equations = ["x[n+1] = 0", eq]
+        let equations = ["x[n+1] = 0", eq]
             .iter()
             .enumerate()
             .map(|(i, s)| EquationDoc {
@@ -271,9 +270,13 @@ mod tests {
                 color_idx: i,
             })
             .collect();
-        state.initial_conditions.clear();
-        state.parameters.clear();
-        state.sample_count = 4096;
+        let state = DocumentState {
+            equations,
+            initial_conditions: Default::default(),
+            parameters: Vec::new(),
+            sample_count: 4096,
+            ..Default::default()
+        };
         Request {
             model: Model::new(&state, false),
             input: "x".into(),

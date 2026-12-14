@@ -252,6 +252,21 @@ impl Parser<'_> {
     }
 }
 
+fn arithmetic_flags(a: Word, b: Word, op: &str) -> Option<(bool, bool)> {
+    let (x, y) = (a.signed() as i128, b.signed() as i128);
+    let (u, v) = (a.raw as u128, b.raw as u128);
+    let limit = 1u128 << a.width;
+    let (carry, signed) = match op {
+        "+" => (u + v >= limit, x + y),
+        "-" => (u < v, x - y),
+        "*" => (u * v >= limit, x * y),
+        "/" | "%" => (false, 0),
+        _ => return None,
+    };
+    let bound = (limit / 2) as i128;
+    Some((carry, !(-bound..bound).contains(&signed)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,19 +357,4 @@ mod tests {
             assert!(w.eval(invalid).is_err());
         }
     }
-}
-
-fn arithmetic_flags(a: Word, b: Word, op: &str) -> Option<(bool, bool)> {
-    let (x, y) = (a.signed() as i128, b.signed() as i128);
-    let (u, v) = (a.raw as u128, b.raw as u128);
-    let limit = 1u128 << a.width;
-    let (carry, signed) = match op {
-        "+" => (u + v >= limit, x + y),
-        "-" => (u < v, x - y),
-        "*" => (u * v >= limit, x * y),
-        "/" | "%" => (false, 0),
-        _ => return None,
-    };
-    let bound = (limit / 2) as i128;
-    Some((carry, !(-bound..bound).contains(&signed)))
 }

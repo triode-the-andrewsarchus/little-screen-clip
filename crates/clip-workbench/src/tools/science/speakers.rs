@@ -210,7 +210,7 @@ impl Cabinet {
                 "Qes must exceed Qts. Check the driver data.",
             );
         }
-        ui.weak("Start with the manufacturer's Thiele/Small parameters. The initial driver is an example.");
+        ui.weak("Example driver · enter your Thiele/Small data");
         if m.qts < 1. / 2_f64.sqrt() && ui.button("Set sealed Qtc to 0.707").clicked() {
             m.net = (m.vas / (0.5 / m.qts.powi(2) - 1.)).clamp(0.1, 5000.);
             m.vented = false;
@@ -223,8 +223,9 @@ impl Cabinet {
         if m.vented {
             field(ui, "Port ID", &mut m.diameter, 5.0..=500., "mm", 0.5);
             ui.horizontal(|ui| {
+                let w = (ui.available_width() - 109.).clamp(130., 209.);
+                super::view::aligned(ui, w, 28., egui::Label::new("Round ports"));
                 ui.add(egui::DragValue::new(&mut m.ports).range(1..=12));
-                ui.label("Round ports");
             });
             field(ui, "Ql · leakage", &mut m.ql, 1.0..=100., "", 0.1);
             port_l = m.length().max(0.) * m.area();
@@ -306,6 +307,7 @@ impl Cabinet {
         self.chart(ui, &curve, overlay.as_deref());
         let unit = ["dB", "mm", "m/s"][self.metric];
         ui.horizontal_wrapped(|ui| {
+            ui.weak("Probe");
             ui.add(
                 egui::DragValue::new(&mut self.cursor)
                     .range(5.0..=300.)
@@ -321,7 +323,7 @@ impl Cabinet {
             );
             if let Some(old) = self.saved {
                 ui.colored_label(
-                    COMPARE,
+                    crate::tools::view::trace_color(ui, COMPARE),
                     format!(
                         "Saved  {:.2} {unit} · {:.1} L {}",
                         old.response(self.cursor).read(self.metric),
@@ -344,7 +346,13 @@ impl Cabinet {
             }
         });
         if peak > m.xmax {
-            ui.colored_label(ui.visuals().warn_fg_color,format!("Xmax exceeded in 5–300 Hz sweep. Excursion-limited input ≈ {:.2} W over this band.",m.power*(m.xmax/peak).powi(2)));
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!(
+                    "Xmax exceeded · reduce input to ≈ {:.2} W for 5–300 Hz.",
+                    m.power * (m.xmax / peak).powi(2)
+                ),
+            );
         }
         ui.weak(match self.metric {
             0 => "Relative to the mass-limited passband. The dashed reference is −3 dB.",
@@ -353,8 +361,13 @@ impl Cabinet {
         });
     }
     fn chart(&mut self, ui: &mut Ui, curve: &[Point], overlay: Option<&[Point]>) {
-        let (outer, r) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 226.), Sense::click_and_drag());
+        let (outer, r) = ui.allocate_exact_size(
+            vec2(
+                ui.available_width(),
+                (ui.clip_rect().height() - 315.).clamp(170., 520.),
+            ),
+            Sense::click_and_drag(),
+        );
         let plot = Rect::from_min_max(outer.min + vec2(62., 16.), outer.max - vec2(26., 28.));
         let p = ui.painter_at(outer);
         p.rect_filled(outer, 6., ui.visuals().extreme_bg_color);
@@ -365,7 +378,7 @@ impl Cabinet {
             .map(|p| p.read(self.metric))
             .fold(0.0, f64::max);
         let (bottom, top, threshold) = match self.metric {
-            0 => (-36., max.max(6.).ceil(), Some(-3.)),
+            0 => (-36., (max.max(12.) / 4.).ceil() * 4., Some(-3.)),
             1 => (
                 0.,
                 (max.max(self.model.xmax) * 1.1).ceil(),
@@ -382,13 +395,13 @@ impl Cabinet {
                 pos2(x, plot.bottom() + 4.),
                 Align2::CENTER_TOP,
                 hz,
-                FontId::monospace(11.),
+                FontId::monospace(12.),
                 ink,
             );
         }
         let unit = ["dB", "mm", "m/s"][self.metric];
         p.text(
-            outer.min + vec2(8., 5.),
+            outer.min + vec2(4., 3.),
             Align2::LEFT_TOP,
             unit,
             FontId::monospace(12.),
@@ -408,7 +421,7 @@ impl Cabinet {
                 pos2(plot.left() - 4., y(v)),
                 Align2::RIGHT_CENTER,
                 format!("{v:.1}"),
-                FontId::monospace(11.),
+                FontId::monospace(12.),
                 ink,
             );
         }
@@ -423,7 +436,13 @@ impl Cabinet {
                 traces.add(seg);
             }
         }
-        for (data, color) in [(overlay.unwrap_or_default(), COMPARE), (curve, accent(ui))] {
+        for (data, color) in [
+            (
+                overlay.unwrap_or_default(),
+                crate::tools::view::trace_color(ui, COMPARE),
+            ),
+            (curve, accent(ui)),
+        ] {
             let points = data
                 .iter()
                 .enumerate()

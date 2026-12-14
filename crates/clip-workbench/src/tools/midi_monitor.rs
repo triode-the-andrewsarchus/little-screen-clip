@@ -1,6 +1,8 @@
 //! Receive-only multi-device MIDI diagnostics. Capturing is always opt-in.
 mod decoder;
+mod example;
 mod input;
+mod scope;
 use decoder::{CLOCK, NOTES, Port, SYSEX, TYPES};
 use egui::{Color32, RichText, ScrollArea, TextEdit, Ui, vec2};
 use input::{Packet, Selection, Worker};
@@ -11,7 +13,14 @@ use std::{
 };
 
 const LIMIT: usize = 4096;
-const VIEWS: [&str; 4] = ["Messages", "Voices & MPE", "Controllers", "Inputs"];
+const VIEWS: [&str; 6] = [
+    "Graphs",
+    "Voices & MPE",
+    "Controllers",
+    "Timing",
+    "Messages",
+    "Inputs",
+];
 struct Entry {
     time: f64,
     source: Arc<str>,
@@ -86,13 +95,30 @@ pub(super) struct State {
     total: u64,
     dropped: u64,
     manual_mpe: bool,
+    solo_key: Option<u8>,
+    scope: scope::Scope,
+    preview: Option<scope::Scope>,
+    example: bool,
 }
 
 impl State {
     pub(super) fn suspend(&mut self) {
         self.worker = None;
         self.connected.clear();
+        self.scope.stop();
+    }
+    fn reset(&mut self) {
         self.ports.clear();
+        self.events.clear();
+        self.scope = Default::default();
+        self.filter.clear();
+        self.channel = None;
+        self.solo_key = None;
+        self.example = false;
+        self.paused = false;
+        self.total = 0;
+        self.dropped = 0;
+        self.error.clear();
     }
     fn start(&mut self, all: bool) {
         if all {
@@ -103,12 +129,9 @@ impl State {
         }
         match Worker::start(self.selection.clone()) {
             Ok(worker) => {
+                self.reset();
+                self.known.clear();
                 self.worker = Some(worker);
-                self.error.clear();
-                self.paused = false;
-                self.total = 0;
-                self.events.clear();
-                self.dropped = 0;
             }
             Err(e) => self.error = e,
         }
@@ -123,8 +146,13 @@ impl State {
                 .into_iter()
                 .map(|(id, name)| (id, Arc::from(name)))
                 .collect();
-            self.ports
-                .retain(|id, _| info.active.contains(id) && self.known.get(id) == names.get(id));
+            self.ports.retain(|id, _| {
+                let keep = info.active.contains(id) && self.known.get(id) == names.get(id);
+                if !keep {
+                    self.scope.remove(id);
+                }
+                keep
+            });
             self.known = names;
             self.connected = info.active;
             self.error = info.errors.join(" · ");
@@ -149,6 +177,8 @@ impl State {
             self.ports.entry(device.to_string()).or_default()
         };
         let mut decoded = port.parse(&bytes, timestamp);
+        self.scope
+            .track(&device, elapsed, timestamp, &bytes, decoded.channel, port);
         self.total += 1;
         if self.paused || (!self.show_clock && decoded.kind == CLOCK) {
             return;
@@ -179,28 +209,12 @@ impl State {
             ui.ctx().request_repaint_after(Duration::from_millis(30));
         }
         ui.horizontal_wrapped(|ui| {
-            if self.worker.is_some() {
-                if ui.button("Disconnect").clicked() {
-                    self.suspend();
-                }
-                ui.weak(format!(
-                    "{} inputs    {} messages",
-                    self.connected.len(),
-                    self.total
-                ));
-            } else {
-                if ui.button("Listen to all").clicked() {
-                    self.start(true);
-                }
-                if ui.button("Choose inputs").clicked() {
-                    self.selection = Default::default();
-                    self.start(false);
-                    self.view = 3;
-                }
-            }
-            ui.separator();
             for (i, name) in VIEWS.iter().enumerate() {
                 ui.selectable_value(&mut self.view, i, *name);
+            }
+            if self.worker.is_some() || self.example || self.total > 0 || !self.known.is_empty() {
+                ui.separator();
+                self.session_bar(ui);
             }
         });
         if !self.error.is_empty() {
@@ -216,23 +230,132 @@ impl State {
             );
         }
         ui.separator();
-        if self.view == 3 {
+        if self.total == 0 && self.worker.is_none() && self.known.is_empty() {
+            self.welcome(ui);
+            return;
+        }
+        if self.view == 5 {
             self.inputs(ui);
             return;
         }
         self.filters(ui);
-        self.transport(ui);
         match self.view {
             1 => self.voices(ui),
             2 => self.controllers(ui),
-            _ => self.messages(ui),
+            3 => {
+                self.transport(ui);
+                self.dashboard(ui);
+            }
+            4 => self.messages(ui),
+            _ => self.dashboard(ui),
         }
+    }
+    fn session_bar(&mut self, ui: &mut Ui) {
+        if self.worker.is_some() {
+            if ui.button("Disconnect").clicked() {
+                self.suspend();
+            }
+            ui.label(format!(
+                "{} inputs   {} events",
+                self.connected.len(),
+                self.total
+            ));
+        } else if self.example {
+            ui.colored_label(ui.visuals().warn_fg_color, "Offline example");
+            if ui.button("Exit example").clicked() {
+                self.reset();
+                self.known.clear();
+            }
+        } else if self.total > 0 || !self.known.is_empty() {
+            ui.weak("Stopped");
+            if ui
+                .button("Reconnect")
+                .on_hover_text("Start a new capture, replacing this history")
+                .clicked()
+            {
+                self.start(false);
+            }
+        }
+    }
+    fn choose(&mut self) {
+        self.selection = Default::default();
+        self.start(false);
+        self.view = 5;
+    }
+    fn welcome(&mut self, ui: &mut Ui) {
+        let (title, detail) = match self.view {
+            1 => (
+                "Voices & MPE",
+                "Follow every active key, bend, pressure and slide across channels.",
+            ),
+            2 => (
+                "Controllers",
+                "Inspect CC values, high-resolution pairs and parameter changes.",
+            ),
+            3 => (
+                "Timing",
+                "Compare clock intervals, jitter, tempo and transport across inputs.",
+            ),
+            4 => (
+                "Messages",
+                "Search, filter and copy timestamped MIDI events and raw hex.",
+            ),
+            5 => (
+                "Inputs",
+                "Pick specific devices or follow all inputs as they connect.",
+            ),
+            _ => (
+                "MIDI graphs",
+                "Trace notes, velocity, pitch, pressure and controllers for each input.",
+            ),
+        };
+        ui.add_space((ui.available_height() * 0.09).clamp(5., 65.));
+        ui.columns(2, |cols| {
+            let left = &mut cols[0];
+            left.add_space(44.);
+            left.indent("midi-welcome", |ui| {
+                ui.label(RichText::new(title).strong().size(27.));
+                ui.add_space(10.);
+                ui.label(detail);
+                ui.add_space(18.);
+                ui.horizontal_wrapped(|ui| {
+                    if super::view::primary(ui, "Listen to all inputs", true) {
+                        self.start(true);
+                    }
+                    if ui.button("Choose inputs").clicked() {
+                        self.choose();
+                    }
+                });
+                ui.add_space(12.);
+                ui.horizontal(|ui| {
+                    if ui.button("Explore offline example").clicked() {
+                        self.example();
+                    }
+                });
+            });
+            let right = &mut cols[1];
+            right.label("Example performance");
+            let preview = self.preview.get_or_insert_with(|| {
+                let mut data = State::default();
+                data.example();
+                std::mem::take(&mut data.scope)
+            });
+            if preview.preview(right) {
+                self.example();
+            }
+        });
     }
     fn inputs(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.add(TextEdit::singleline(&mut self.input_query).hint_text("Filter ports"));
-            let all = ui.button("All including new ports").clicked();
-            if all || ui.button("None").clicked() {
+            let all = ui
+                .add_enabled(!self.example, egui::Button::new("All including new ports"))
+                .clicked();
+            if all
+                || ui
+                    .add_enabled(!self.example, egui::Button::new("None"))
+                    .clicked()
+            {
                 self.selection = Selection {
                     all,
                     ..Default::default()
@@ -241,12 +364,11 @@ impl State {
                     w.select(self.selection.clone());
                 }
             }
-            if self.worker.is_none() && ui.button("Connect selected").clicked() {
-                self.start(false);
-            }
         });
         if self.known.is_empty() {
-            ui.weak("Choose inputs to scan. Connected ports refresh every two seconds.");
+            ui.label("Waiting for MIDI inputs. Ports refresh every two seconds.");
+        } else {
+            ui.label("Choose a channel to inspect its graphs. Held notes are highlighted.");
         }
         let query = self.input_query.to_lowercase();
         ScrollArea::vertical()
@@ -257,16 +379,45 @@ impl State {
                         continue;
                     }
                     ui.horizontal(|ui| {
-                        let mut checked = self.selection.all || self.selection.ids.contains(id);
-                        if ui.checkbox(&mut checked, name.as_ref()).changed() {
+                        let mut checked =
+                            self.example || self.selection.all || self.selection.ids.contains(id);
+                        if ui
+                            .add_enabled(!self.example, egui::Checkbox::without_text(&mut checked))
+                            .changed()
+                        {
                             self.selection.set(id, checked, self.known.keys());
                             if let Some(w) = &self.worker {
                                 w.select(self.selection.clone());
                             }
                         }
+                        ui.allocate_ui_with_layout(
+                            vec2(ui.available_width() * 0.35, 26.),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.add(
+                                    egui::Label::new(RichText::new(name.as_ref()).strong())
+                                        .truncate(),
+                                )
+                                .on_hover_text(format!("{name}   ·   {id}"));
+                            },
+                        );
+                        if let Some(p) = self.ports.get(id)
+                            && let Some(ch) = channels(ui, p)
+                        {
+                            self.channel = Some(ch);
+                            self.filter = id.clone();
+                            self.view = 0;
+                        }
                         ui.weak(id);
                         if self.connected.contains(id) {
-                            ui.colored_label(Color32::from_rgb(66, 190, 151), "Live");
+                            ui.colored_label(
+                                crate::tools::view::trace_color(
+                                    ui,
+                                    Color32::from_rgb(66, 190, 151),
+                                ),
+                                "Live",
+                            );
                         }
                     });
                 }
@@ -291,20 +442,22 @@ impl State {
                         ui.selectable_value(&mut self.filter, id.clone(), name.as_ref());
                     }
                 });
-            egui::ComboBox::new("midi-ch", "Channel")
-                .width(60.)
-                .selected_text(
-                    self.channel
-                        .map(|c| (c + 1).to_string())
-                        .unwrap_or_else(|| "All".into()),
-                )
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.channel, None, "All");
-                    for i in 0..16 {
-                        ui.selectable_value(&mut self.channel, Some(i), format!("{}", i + 1));
-                    }
-                });
-            if self.view == 0 {
+            if self.view != 3 {
+                egui::ComboBox::new("midi-ch", "Channel")
+                    .width(60.)
+                    .selected_text(
+                        self.channel
+                            .map(|c| (c + 1).to_string())
+                            .unwrap_or_else(|| "All".into()),
+                    )
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.channel, None, "All");
+                        for i in 0..16 {
+                            ui.selectable_value(&mut self.channel, Some(i), format!("{}", i + 1));
+                        }
+                    });
+            }
+            if self.view == 4 {
                 ui.add(
                     TextEdit::singleline(&mut self.query)
                         .hint_text("Search text or 0xB0 4A")
@@ -315,11 +468,17 @@ impl State {
                 if ui.button("Clear log").clicked() {
                     self.events.clear();
                 }
-            } else if ui.button("Reset tracking").clicked() {
-                self.ports.clear();
-                self.dropped = 0;
-                if let Some(w) = &self.worker {
-                    w.dropped.store(0, Relaxed);
+            } else {
+                if matches!(self.view, 0 | 3) {
+                    self.scope.controls(ui);
+                }
+                if self.worker.is_some() && ui.button("Reset tracking").clicked() {
+                    self.scope = Default::default();
+                    self.ports.clear();
+                    self.dropped = 0;
+                    if let Some(w) = &self.worker {
+                        w.dropped.store(0, Relaxed);
+                    }
                 }
             }
         });
@@ -336,9 +495,9 @@ impl State {
             })
     }
     fn transport(&self, ui: &mut Ui) {
-        let rows = self
-            .visible_ports()
-            .filter(|(_, p)| p.bpm.is_some() || !p.timecode.is_empty() || p.playing || p.ticks > 0);
+        let rows = self.visible_ports().filter(|(_, p)| {
+            p.bpm.is_none() && (!p.timecode.is_empty() || p.playing || p.ticks > 0)
+        });
         ScrollArea::vertical()
             .id_salt("midi-clocks")
             .max_height(80.)
@@ -478,135 +637,220 @@ impl State {
     fn voices(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.manual_mpe, "Assume MPE member range ±48");
-            ui.weak("RPN 6 detects zones. RPN 0 sets bend range per channel.");
+            if let Some(k) = self.solo_key {
+                if ui
+                    .button(format!("Show all keys   ·   {} isolated", decoder::note(k)))
+                    .clicked()
+                {
+                    self.solo_key = None;
+                }
+            } else {
+                ui.label("Click a key to isolate it")
+                    .on_hover_text("RPN 6 detects zones. RPN 0 sets bend range per channel.");
+            }
         });
         self.keyboard(ui);
+        ui.add_space(8.);
+        let width = (ui.available_width() - 798.).clamp(158., 350.);
         ScrollArea::both().id_salt("midi-voices").show(ui, |ui| {
             let mut any = false;
-            for (id, (name, p)) in self.visible_ports().enumerate() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(name);
-                    if p.zones != [0, 0] {
-                        ui.weak(format!(
-                            "MPE   lower {} · upper {} members",
-                            p.zones[0], p.zones[1]
-                        ));
+            egui::Grid::new("midi-voices-table")
+                .striped(true)
+                .spacing(vec2(13., 5.))
+                .show(ui, |ui| {
+                    for col in [
+                        "Input",
+                        "Ch",
+                        "Note",
+                        "Key",
+                        "Velocity",
+                        "Bend · st",
+                        "Pressure",
+                        "CC 74",
+                        "Gate",
+                    ] {
+                        ui.strong(col);
+                    }
+                    ui.end_row();
+                    for (name, p) in self.visible_ports() {
+                        any |= self.port_voices(ui, width, name, p);
                     }
                 });
-                egui::Grid::new(("voices", id))
-                    .striped(true)
-                    .spacing(vec2(15., 5.))
-                    .show(ui, |ui| {
-                        for col in [
-                            "Ch",
-                            "Note",
-                            "Key",
-                            "Velocity",
-                            "Bend · st",
-                            "Pressure",
-                            "CC 74",
-                            "Gate",
-                        ] {
-                            ui.strong(col);
-                        }
-                        ui.end_row();
-                        for (ch, c) in p
-                            .channels
+            if !any {
+                ui.label("Play notes to see per-channel pitch, pressure and slide.");
+            }
+            for (name, p) in self.visible_ports().filter(|(_, p)| p.zones != [0, 0]) {
+                ui.label(format!(
+                    "{name}   MPE   lower {} · upper {} members",
+                    p.zones[0], p.zones[1]
+                ));
+            }
+        });
+    }
+    fn port_voices(&self, ui: &mut Ui, width: f32, name: &str, p: &Port) -> bool {
+        let mut any = false;
+        for (ch, c) in p
+            .channels
+            .iter()
+            .enumerate()
+            .filter(|(ch, _)| self.channel.is_none_or(|i| i == *ch))
+        {
+            let bend = p.bend(ch, self.manual_mpe);
+            for (k, v) in
+                c.keys.iter().copied().enumerate().filter(|(k, v)| {
+                    *v != 0 && self.solo_key.is_none_or(|solo| solo as usize == *k)
+                })
+            {
+                any = true;
+                cell(ui, width, 30., RichText::new(name)).on_hover_text(name);
+                ui.monospace(format!("{:2}", ch + 1));
+                ui.strong(decoder::note(k as u8));
+                ui.monospace(k.to_string());
+                bar(ui, Some(v), Color32::from_rgb(88, 223, 189));
+                ui.monospace(format!("{bend:+.2}"));
+                bar(
+                    ui,
+                    c.poly[k].or(c.pressure),
+                    Color32::from_rgb(185, 157, 255),
+                );
+                bar(ui, c.controllers[74], Color32::from_rgb(255, 134, 142));
+                ui.label(if c.held[k] { "Down" } else { "Sustain" });
+                ui.end_row();
+            }
+        }
+
+        any
+    }
+    fn controllers(&mut self, ui: &mut Ui) {
+        let mut focus = None;
+        ScrollArea::vertical()
+            .id_salt("midi-controls")
+            .show(ui, |ui| {
+                let mut any = false;
+                for (id, p) in self
+                    .ports
+                    .iter()
+                    .filter(|(id, _)| self.filter.is_empty() || self.filter == id.as_str())
+                {
+                    let name = self.known.get(id).map_or(id.as_str(), |n| n.as_ref());
+                    for (ch, c) in p
+                        .channels
+                        .iter()
+                        .enumerate()
+                        .filter(|(ch, _)| self.channel.is_none_or(|filter| filter == *ch))
+                    {
+                        let active = c
+                            .controllers
                             .iter()
                             .enumerate()
-                            .filter(|(ch, _)| self.channel.is_none_or(|i| i == *ch))
+                            .filter_map(|(i, v)| v.map(|v| (i, v)))
+                            .collect::<Vec<_>>();
+                        if active.is_empty()
+                            && c.program.is_none()
+                            && c.bend == 0
+                            && c.pressure.is_none()
                         {
-                            let bend = p.bend(ch, self.manual_mpe);
-                            for (k, v) in
-                                c.keys.iter().copied().enumerate().filter(|(_, v)| *v != 0)
-                            {
-                                any = true;
-                                ui.monospace(format!("{:2}", ch + 1));
-                                ui.strong(decoder::note(k as u8));
-                                ui.monospace(k.to_string());
-                                bar(ui, Some(v));
-                                ui.monospace(format!("{bend:+.2}"));
-                                bar(ui, c.poly[k].or(c.pressure));
-                                bar(ui, c.controllers[74]);
-                                ui.weak(if c.held[k] { "Down" } else { "Sustain" });
-                                ui.end_row();
-                            }
+                            continue;
                         }
-                    });
-                ui.separator();
-            }
-            if !any {
-                ui.weak("Play notes to see per-channel pitch, pressure and slide.");
-            }
-        });
-    }
-    fn controllers(&self, ui: &mut Ui) {
-        ScrollArea::both().id_salt("midi-controls").show(ui, |ui| {
-            let mut any = false;
-            for (id, (name, p)) in self.visible_ports().enumerate() {
-                for (ch, c) in p
-                    .channels
-                    .iter()
-                    .enumerate()
-                    .filter(|(ch, _)| self.channel.is_none_or(|i| i == *ch))
-                {
-                    if c.controllers.iter().all(Option::is_none)
-                        && c.pressure.is_none()
-                        && c.bend == 0
-                        && c.program.is_none()
-                    {
-                        continue;
-                    }
-                    any = true;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.strong(name);
-                        ui.strong(format!("Channel {}", ch + 1));
-                        if let Some(program) = c.program {
-                            ui.label(format!("Program {program}"));
-                        }
-                        ui.monospace(format!("Pitch {:+}", c.bend));
-                        if let Some(v) = c.pressure {
-                            ui.label(format!("Pressure {v}"));
-                        }
-                    });
-                    egui::Grid::new(("controllers", id, ch))
-                        .striped(true)
-                        .spacing(vec2(14., 5.))
-                        .show(ui, |ui| {
-                            for (n, v) in c.controllers.iter().enumerate() {
-                                let Some(v) = *v else {
-                                    continue;
-                                };
-                                ui.monospace(format!("CC {n:3}"));
-                                ui.label(decoder::controller(n as u8));
-                                bar(ui, Some(v));
-                                if n < 32
-                                    && let Some(value) = c.combined(n)
-                                {
-                                    ui.monospace(format!("CC {n}+{}    {value:5} / 16383", n + 32));
+                        any = true;
+                        controller_header(ui, name, ch, c);
+                        let columns = ((ui.available_width() / 295.).floor().clamp(1., 5.)
+                            as usize)
+                            .min(active.len().max(1));
+                        for row in active.chunks(columns) {
+                            ui.columns(columns, |cols| {
+                                for (ui, &(n, _)) in cols.iter_mut().zip(row) {
+                                    if self.scope.cc(ui, id, ch, n as u8).clicked() {
+                                        focus = Some((id.clone(), ch, n as u8));
+                                    }
+                                    if n < 32
+                                        && let Some(value) = c.combined(n)
+                                    {
+                                        ui.monospace(format!(
+                                            "CC {n}+{}    {value:5} / 16383",
+                                            n + 32
+                                        ));
+                                    }
                                 }
-                                ui.end_row();
-                            }
-                        });
-                    ui.separator();
+                            });
+                        }
+                        ui.add_space(7.);
+                    }
                 }
-            }
-            if !any {
-                ui.weak("Move a controller to see its current value and 14-bit pairs.");
-            }
-        });
+                if !any {
+                    ui.label("Move a controller to see its values and 14-bit pairs.");
+                }
+            });
+        if let Some((id, ch, n)) = focus {
+            self.scope.focus_cc(&id, ch, n);
+            self.view = 0;
+        }
     }
 }
-fn bar(ui: &mut Ui, v: Option<u8>) {
-    if let Some(value) = v {
-        ui.add(
-            egui::ProgressBar::new(value as f32 / 127.)
-                .desired_width(112.)
-                .text(value.to_string()),
-        );
-    } else {
-        ui.weak("—");
+fn controller_header(ui: &mut Ui, name: &str, ch: usize, c: &decoder::Channel) {
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(name);
+        ui.label(format!("Channel {}", ch + 1));
+        if let Some(program) = c.program {
+            ui.label(format!("Program {program}"));
+        }
+        if c.bend != 0 {
+            ui.monospace(format!("Pitch {:+}", c.bend));
+        }
+        if let Some(v) = c.pressure {
+            ui.label(format!("Pressure {v}"));
+        }
+        if let Some((nrpn, n, v)) = c.parameter() {
+            ui.monospace(format!("{} {n}    {v}", if nrpn { "NRPN" } else { "RPN" }));
+        }
+    });
+}
+fn channels(ui: &mut Ui, p: &Port) -> Option<usize> {
+    let mut selected = None;
+    ui.spacing_mut().item_spacing.x = 3.;
+    for (index, c) in p.channels.iter().enumerate() {
+        let active = c.keys.iter().any(|v| *v > 0);
+        let touched = c.pressure.is_some()
+            || c.bend != 0
+            || c.controllers.iter().any(Option::is_some)
+            || c.program.is_some();
+        let text = RichText::new(format!("{}", index + 1))
+            .monospace()
+            .size(12.);
+        let label = if touched || active {
+            text.strong()
+        } else {
+            text.weak()
+        };
+        if ui
+            .selectable_label(active, label)
+            .on_hover_text(format!("Inspect channel {}", index + 1))
+            .clicked()
+        {
+            selected = Some(index);
+        }
     }
+    selected
+}
+fn bar(ui: &mut Ui, v: Option<u8>, color: Color32) {
+    let (r, _) = ui.allocate_exact_size(vec2(118., 22.), egui::Sense::hover());
+    let rail = egui::Rect::from_min_size(r.left_center() - vec2(0., 4.), vec2(79., 8.));
+    let p = ui.painter();
+    p.rect_filled(rail, 3., ui.visuals().faint_bg_color);
+    if let Some(value) = v {
+        p.rect_filled(
+            egui::Rect::from_min_size(rail.min, vec2(rail.width() * value as f32 / 127., 8.)),
+            3.,
+            color,
+        );
+    }
+    p.text(
+        r.right_center(),
+        egui::Align2::RIGHT_CENTER,
+        v.map_or_else(|| "—".to_owned(), |v| v.to_string()),
+        egui::FontId::monospace(14.),
+        ui.visuals().text_color(),
+    );
 }
 
 impl Selection {
@@ -624,7 +868,7 @@ impl Selection {
 }
 
 impl State {
-    fn keyboard(&self, ui: &mut Ui) {
+    fn keyboard(&mut self, ui: &mut Ui) {
         let mut velocities = [0u8; 128];
         for (_, p) in self.visible_ports() {
             for (ch, c) in p.channels.iter().enumerate() {
@@ -635,50 +879,28 @@ impl State {
                 }
             }
         }
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 92.), egui::Sense::hover());
-        let w = rect.width() / 75.;
-        let mut hover = None;
-        for black in [false, true] {
-            let mut n = 0;
-            for (i, v) in velocities.into_iter().enumerate() {
-                let sharp = matches!(i % 12, 1 | 3 | 6 | 8 | 10);
-                let x = rect.left() + n as f32 * w;
-                n += usize::from(!sharp);
-                if sharp != black {
-                    continue;
-                }
-                let (x, min_w, h, base) = if sharp {
-                    (x - w * 0.32, w * 0.64, 53., Color32::from_gray(27))
+        let keyboard = crate::tools::keyboard::Piano::new(0, 127);
+        let hit = keyboard.draw_with_hover(
+            ui,
+            84.,
+            |k| {
+                let v = velocities[k as usize];
+                if self.solo_key == Some(k) {
+                    Some(Color32::from_rgb(255, 180, 92))
                 } else {
-                    (x, w - 1., 90., Color32::from_gray(209))
-                };
-                let key = egui::Rect::from_min_size(egui::pos2(x, rect.top()), vec2(min_w, h));
-                let color = if v > 0 {
-                    Color32::from_rgb(53, 100 + v, 195)
-                } else {
-                    base
-                };
-                ui.painter().rect_filled(key, 2., color);
-                if i % 12 == 0 {
-                    ui.painter().text(
-                        key.center_bottom() - vec2(0., 3.),
-                        egui::Align2::CENTER_BOTTOM,
-                        decoder::note(i as u8),
-                        egui::FontId::monospace(9.),
-                        Color32::BLACK,
-                    );
+                    (v > 0).then_some(Color32::from_rgb(53, 100 + v, 195))
                 }
-                if response.hover_pos().is_some_and(|p| key.contains(p)) {
-                    hover = Some((i, v));
-                }
-            }
-        }
-        if let Some((k, v)) = hover {
-            response.on_hover_text(format!(
-                "{}   MIDI {k}   Velocity {v}",
-                decoder::note(k as u8)
-            ));
+            },
+            |k| {
+                format!(
+                    "{}   ·   MIDI {k}   ·   Velocity {}",
+                    decoder::note(k),
+                    velocities[k as usize]
+                )
+            },
+        );
+        if let Some(k) = hit {
+            self.solo_key = Some(k);
         }
     }
 }

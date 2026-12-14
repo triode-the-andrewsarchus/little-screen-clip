@@ -179,7 +179,12 @@ impl Calculators {
         if let Some(rows) = subnet(&self.cidr) {
             let (label, value) = rows.last().unwrap();
             ui.horizontal(|ui| {
-                ui.label(RichText::new(value).strong().size(24.).color(BLUE));
+                ui.label(
+                    RichText::new(value)
+                        .strong()
+                        .size(24.)
+                        .color(crate::tools::view::trace_color(ui, BLUE)),
+                );
                 ui.label(label.to_lowercase());
             });
             ui.separator();
@@ -255,7 +260,7 @@ impl Calculators {
                 RichText::new(duration(bytes * 8. / bps))
                     .size(25.)
                     .strong()
-                    .color(GREEN),
+                    .color(crate::tools::view::trace_color(ui, GREEN)),
             );
             ui.weak("Ideal transfer time");
         });
@@ -331,22 +336,55 @@ fn prefix_control(ui: &mut Ui, net: IpNet) -> u8 {
     });
     ui.add_space(5.);
     ui.horizontal(|ui| {
-        ui.colored_label(BLUE, format!("● Network   {prefix} bits"));
-        ui.colored_label(GREEN, format!("● Host   {} bits", bits - prefix));
-    });
-    for row in 0..bits / 32 {
-        let (r, _) = ui.allocate_exact_size(
-            vec2(ui.available_width(), if bits == 32 { 22. } else { 10. }),
-            egui::Sense::hover(),
+        ui.colored_label(
+            crate::tools::view::trace_color(ui, BLUE),
+            format!("● Network   {prefix} bits"),
         );
-        let w = (r.width() - 12.) / 32.;
-        for col in 0..32 {
-            let x = r.left() + f32::from(col) * w + f32::from(col / 8) * 4.;
-            let cell = egui::Rect::from_min_size(egui::pos2(x, r.top()), vec2(w - 1.5, r.height()));
-            ui.painter()
-                .rect_filled(cell, 2., if row * 32 + col < prefix { BLUE } else { GREEN });
+        ui.colored_label(
+            crate::tools::view::trace_color(ui, GREEN),
+            format!("● Host   {} bits", bits - prefix),
+        );
+    });
+    let address = match net {
+        IpNet::V4(v) => u32::from(v.addr()) as u128,
+        IpNet::V6(v) => u128::from(v.addr()),
+    };
+    let height = if bits == 32 { 24. } else { 16. };
+    let (r, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), height * f32::from(bits / 32)),
+        egui::Sense::click_and_drag(),
+    );
+    if let Some(pos) = response.interact_pointer_pos() {
+        prefix = prefix_at(pos, r, bits);
+    }
+    let w = (r.width() - 12.) / 32.;
+    for i in 0..bits {
+        let col = i % 32;
+        let x = r.left() + f32::from(col) * w + f32::from(col / 8) * 4.;
+        let y = r.top() + f32::from(i / 32) * height;
+        let cell = egui::Rect::from_min_size(egui::pos2(x, y), vec2(w - 1.5, height - 1.5));
+        ui.painter()
+            .rect_filled(cell, 2., if i < prefix { BLUE } else { GREEN });
+        if w > 10. {
+            ui.painter().text(
+                cell.center(),
+                egui::Align2::CENTER_CENTER,
+                (address >> (bits - i - 1)) & 1,
+                egui::FontId::monospace(12.),
+                egui::Color32::from_gray(12),
+            );
         }
     }
+    if let Some(pos) = response.hover_pos() {
+        let n = prefix_at(pos, r, bits);
+        response
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+            .on_hover_text(format!(
+                "Set /{n}   ·   {n} network, {} host bits",
+                bits - n
+            ));
+    }
+
     prefix
 }
 
@@ -361,4 +399,19 @@ fn negotiated_presets_and_binary_units_use_bit_rates() {
     assert_eq!(duration(size * 8. / 40e9), "215 ms");
     assert_eq!(duration(3661.), "1 h 01 m 01 s");
     assert_eq!(duration(0.00045), "<1 ms");
+}
+
+fn prefix_at(pos: egui::Pos2, rect: egui::Rect, bits: u8) -> u8 {
+    let row =
+        (((pos.y - rect.top()) / rect.height() * f32::from(bits / 32)) as u8).min(bits / 32 - 1);
+    let col = (((pos.x - rect.left()) / rect.width() * 32.).round() as u8).min(32);
+    row * 32 + col
+}
+#[test]
+fn prefix_drag_handles_all_ipv6_rows_and_extremes() {
+    let r = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(320., 64.));
+    assert_eq!(prefix_at(r.left_top(), r, 128), 0);
+    assert_eq!(prefix_at(egui::pos2(160., 20.), r, 128), 48);
+    assert_eq!(prefix_at(r.right_bottom(), r, 128), 128);
+    assert_eq!(prefix_at(egui::pos2(240., 32.), r, 32), 24);
 }

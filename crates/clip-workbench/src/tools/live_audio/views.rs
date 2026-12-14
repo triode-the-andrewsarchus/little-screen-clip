@@ -9,14 +9,14 @@ const BLUE: Color32 = Color32::from_rgb(117, 182, 251);
 const BG: Color32 = Color32::from_rgb(19, 24, 32);
 const GRID: Color32 = Color32::from_rgb(49, 59, 74);
 const FG: Color32 = Color32::from_rgb(193, 208, 225);
-const LABEL_WIDTH: f32 = 148.;
+const LABEL_WIDTH: f32 = 128.;
 
 fn panel(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     egui::Frame::group(ui.style())
-        .inner_margin(12)
+        .inner_margin(10)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.heading(title);
+            ui.label(RichText::new(title).size(19.).strong());
             ui.add_space(7.);
             body(ui);
         });
@@ -27,9 +27,13 @@ fn graph(ui: &mut Ui, h: f32) -> (Rect, egui::Response) {
     (r, response)
 }
 fn label(ui: &mut Ui, name: &str) {
-    ui.add_sized(
-        [LABEL_WIDTH, 20.],
-        egui::Label::new(RichText::new(name).monospace()).halign(egui::Align::Min),
+    ui.allocate_ui_with_layout(
+        vec2(LABEL_WIDTH, 20.),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(LABEL_WIDTH);
+            ui.label(name);
+        },
     );
 }
 fn choice(ui: &mut Ui, title: &str, choice: &mut Choice, labels: &[&str]) {
@@ -55,8 +59,11 @@ fn choice(ui: &mut Ui, title: &str, choice: &mut Choice, labels: &[&str]) {
 
 impl State {
     pub(super) fn rig(&mut self, ui: &mut Ui) {
-        self.levels(ui);
-        ui.add_space(10.);
+        ui.columns(2, |cols| {
+            self.levels(&mut cols[0]);
+            waveform(&mut cols[1], &self.meter.phase, 82.);
+        });
+        ui.add_space(8.);
         if ui.available_width() >= 830. {
             ui.columns(2, |cols| {
                 self.routing(&mut cols[0]);
@@ -67,33 +74,39 @@ impl State {
             self.track(ui);
         }
     }
-    fn routing(&mut self, ui: &mut Ui) {
-        panel(ui, "PipeWire channels", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(self.session.is_none(), egui::Button::new("Scan ports"))
-                    .clicked()
-                {
-                    self.spawn(true);
-                }
-                ui.add_enabled_ui(self.session.is_none(), |ui| {
-                    egui::ComboBox::new("hz", "Rate")
-                        .selected_text(format!("{} Hz", self.setup.rate))
-                        .show_ui(ui, |ui| {
-                            for hz in [44100, 48000, 88200, 96000] {
-                                ui.selectable_value(&mut self.setup.rate, hz, format!("{hz} Hz"));
-                            }
-                        });
+    pub(super) fn routing(&mut self, ui: &mut Ui) {
+        panel(ui, "PipeWire routing", |ui| {
+            if !self.started {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(self.session.is_none(), egui::Button::new("Scan ports"))
+                        .clicked()
+                    {
+                        self.spawn(true);
+                    }
+                    ui.add_enabled_ui(self.session.is_none(), |ui| {
+                        egui::ComboBox::new("hz", "Rate")
+                            .selected_text(format!("{} Hz", self.setup.rate))
+                            .show_ui(ui, |ui| {
+                                for hz in [44100, 48000, 88200, 96000] {
+                                    ui.selectable_value(
+                                        &mut self.setup.rate,
+                                        hz,
+                                        format!("{hz} Hz"),
+                                    );
+                                }
+                            });
+                    });
                 });
-            });
-            ui.add_space(6.);
-            ui.add_enabled_ui(self.session.is_none(), |ui| {
+                ui.add_space(6.);
+            }
+            ui.add_enabled_ui(self.session.is_none() || self.started, |ui| {
                 for &(i, _) in self.setup.route.mapping() {
                     self.port(ui, i);
                 }
                 if self.setup.route != Route::Tone {
                     ui.separator();
-                    ui.weak("Optional stereo monitoring");
+                    ui.label("Stereo monitoring · optional");
                 }
                 self.port(ui, 5);
                 self.port(ui, 6);
@@ -105,7 +118,11 @@ impl State {
                         .text("Dry send")
                         .suffix(" dB"),
                 );
-                ui.weak("Starting sends the dry instrument to the pedal board. Monitor controls only the stereo return.");
+                ui.label(if self.started {
+                    "Dry send active. Monitor plays the return."
+                } else {
+                    "Start activates the dry send. Monitor plays the return."
+                });
             }
             if self.setup.route == Route::Pair {
                 ui.checkbox(&mut self.signal.matching,"Match mic levels automatically")
@@ -115,42 +132,65 @@ impl State {
                     ui.monospace(format!("Trim     L {l:.1} dB     R {r:.1} dB"));
                 }
             }
-            ui.collapsing("Save routing in config.toml", |ui| {
-                let mut data = self.config.clone();
-                for (key, v) in LABELS.iter().zip(&self.setup.ports) {
-                    if v.is_empty() {
-                        data.remove(*key);
-                    } else {
-                        data.insert(key.to_string(), v.clone());
-                    }
-                }
-                for (key, c, labels) in [
-                    ("NAM", &self.setup.amp, effects::AMPS),
-                    ("IR", &self.setup.cab, effects::CABS),
-                ] {
-                    data.remove(key);
-                    if c.index == labels.len() - 1 && !c.file.is_empty() {
-                        data.insert(key.into(), c.file.clone());
-                    }
-                }
-                let Ok(section) = toml::to_string(&data) else {
-                    ui.label("Cannot serialize these port aliases");
-                    return;
-                };
-                let s = format!("[workbench.live_audio]\n{section}");
-                if ui.button("Copy config section").clicked() {
-                    ui.ctx().copy_text(s.clone());
-                }
-                ui.monospace(s);
-            });
+            ui.collapsing("Save routing in config.toml", |ui| self.config_section(ui));
         });
+    }
+    fn config_section(&self, ui: &mut Ui) {
+        let mut data = self.config.clone();
+        for (key, v) in LABELS.iter().zip(&self.setup.ports) {
+            if v.is_empty() {
+                data.remove(*key);
+            } else {
+                data.insert(key.to_string(), v.clone());
+            }
+        }
+        for (key, c, labels) in [
+            ("NAM", &self.setup.amp, effects::AMPS),
+            ("IR", &self.setup.cab, effects::CABS),
+        ] {
+            data.remove(key);
+            if c.index == labels.len() - 1 && !c.file.is_empty() {
+                data.insert(key.into(), c.file.clone());
+            }
+        }
+        let Ok(section) = toml::to_string(&data) else {
+            ui.label("Cannot serialize these port aliases");
+            return;
+        };
+        let s = format!("[workbench.live_audio]\n{section}");
+        if ui.button("Copy config section").clicked() {
+            ui.ctx().copy_text(s.clone());
+        }
+        ui.monospace(s);
     }
     fn port(&mut self, ui: &mut Ui, i: usize) {
         ui.horizontal(|ui| {
-            label(ui, LABELS[i]);
+            label(
+                ui,
+                [
+                    "Microphone 1",
+                    "Microphone 2",
+                    "Instrument",
+                    "Return L",
+                    "Return R",
+                    "Monitor L",
+                    "Monitor R",
+                    "Pedal send",
+                ][i],
+            );
             let ports = &self.ports[usize::from(i >= 5)];
             let slot = &mut self.setup.ports[i];
-            if ports.is_empty() {
+            if self.started {
+                ui.add(
+                    egui::Label::new(if slot.is_empty() {
+                        "Unassigned"
+                    } else {
+                        slot.as_str()
+                    })
+                    .truncate(),
+                )
+                .on_hover_text(slot.as_str());
+            } else if ports.is_empty() {
                 ui.add(
                     TextEdit::singleline(slot)
                         .hint_text("Scan or paste port alias")
@@ -183,11 +223,22 @@ impl State {
     fn track(&mut self, ui: &mut Ui) {
         if self.setup.route.instrument() {
             panel(ui, "Stereo effects", |ui| {
-                ui.add_enabled_ui(self.session.is_none(), |ui| {
-                    choice(ui, "Amp", &mut self.setup.amp, effects::AMPS);
-                    choice(ui, "Cabinet", &mut self.setup.cab, effects::CABS);
-                });
-                ui.weak("Apply NAM, then the impulse response before recording.");
+                if self.started {
+                    for (title, name) in [
+                        ("Amp · NAM", effects::AMPS[self.setup.amp.index]),
+                        ("Cabinet · IR", effects::CABS[self.setup.cab.index]),
+                    ] {
+                        ui.horizontal(|ui| {
+                            label(ui, title);
+                            ui.strong(name);
+                        });
+                    }
+                } else {
+                    ui.add_enabled_ui(self.session.is_none(), |ui| {
+                        choice(ui, "Amp · NAM", &mut self.setup.amp, effects::AMPS);
+                        choice(ui, "Cabinet · IR", &mut self.setup.cab, effects::CABS);
+                    });
+                }
                 ui.collapsing("Formats & credits",|ui|{
                     ui.label("Two independent NAM instances at full width. Mono or stereo WAV up to 2 s. Match the graph sample rate. Bundled presets use 48 kHz.");
                     ui.hyperlink_to("Amp models by Sean Snaider · CC BY 4.0","https://github.com/SeanSnaider/BellyDSP/tree/6100f85509d9cb4f4e352b0f6551c9857bd09c85/content");
@@ -236,13 +287,10 @@ impl State {
                 ui.label(format!("Saved {}", self.saved));
             }
         });
-        ui.add_space(6.);
-        panel(ui, "Waveform", |ui| {
-            waveform(ui, &self.meter.phase, 132.);
-        });
     }
     fn levels(&self, ui: &mut Ui) {
-        let (r, _) = graph(ui, 82.);
+        let (r, response) = graph(ui, 82.);
+        response.on_hover_text("Bars show RMS, markers show peak levels in dBFS");
         let p = ui.painter();
         let bar = Rect::from_min_max(r.min + vec2(31., 11.), r.max - vec2(92., 24.));
         let pos = |d: f32| bar.left() + ((d + 60.) / 60.).clamp(0., 1.) * bar.width();
@@ -268,9 +316,9 @@ impl State {
                 );
             }
             let v = if peak > -120. {
-                format!("{peak:.1} dB")
+                format!("{peak:.1} dBFS")
             } else {
-                "— dB".into()
+                "— dBFS".into()
             };
             p.text(
                 pos2(r.right() - 9., y + 9.),
@@ -336,8 +384,14 @@ impl State {
                 }
             });
         }
+        let n = match s.wave {
+            0..=2 => (self.setup.rate as f32 * 4. / s.start)
+                .round()
+                .clamp(8., 8192.) as usize,
+            _ => 1024,
+        };
         let mut tone = engine::Tone::default();
-        let samples = (0..1024)
+        let samples = (0..n)
             .map(|_| {
                 [tone.next(
                     s.wave as u32,
@@ -349,11 +403,20 @@ impl State {
             })
             .collect::<Vec<_>>();
         ui.add_space(6.);
-        waveform(ui, &samples, 165.);
-        ui.weak(format!(
-            "Preview  ·  {:.2} ms at {} Hz  ·  Enable Monitor to hear the signal",
-            1024000. / self.setup.rate as f32,
-            self.setup.rate
+        waveform(
+            ui,
+            &samples,
+            (ui.available_height() - 256.).clamp(112., 295.),
+        );
+        ui.label(format!(
+            "Preview  ·  {:.2} ms at {} Hz  ·  {}",
+            1000. * n as f32 / self.setup.rate as f32,
+            self.setup.rate,
+            if self.signal.monitor && self.started {
+                "Monitoring"
+            } else {
+                "Enable Monitor to hear the signal"
+            }
         ));
         ui.add_space(9.);
         self.routing(ui);
@@ -361,7 +424,7 @@ impl State {
 }
 
 fn waveform(ui: &mut Ui, phase: &[[f32; 2]], height: f32) {
-    let (r, _) = graph(ui, height);
+    let (r, response) = graph(ui, height);
     let p = ui.painter();
     p.hline(r.x_range(), r.center().y, Stroke::new(1., GRID));
     if phase.is_empty() {
@@ -373,6 +436,12 @@ fn waveform(ui: &mut Ui, phase: &[[f32; 2]], height: f32) {
             FG,
         );
         return;
+    }
+    if let Some(pointer) = response.hover_pos() {
+        let i = (((pointer.x - r.left()) / r.width()) * (phase.len() - 1) as f32).round() as usize;
+        let [l, rgt] = phase[i.min(phase.len() - 1)];
+        p.vline(pointer.x, r.y_range(), (1., FG));
+        response.on_hover_text(format!("Sample {i}    L {l:+.3}    R {rgt:+.3}"));
     }
     for (ch, color) in [BLUE, AQUA].iter().enumerate() {
         let pts = phase
@@ -404,8 +473,21 @@ pub(super) fn spectrum_row(bins: &[f32], rate: u32) -> Vec<f32> {
 impl State {
     pub(super) fn spectrum(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(BLUE, "Spectrum");
-            ui.toggle_value(&mut self.hide_hold, "Hide peak hold");
+            ui.strong("Spectrum · dBFS");
+            let mut hold = !self.hide_hold;
+            if ui
+                .checkbox(
+                    &mut hold,
+                    RichText::new("Peak hold").color(if ui.visuals().dark_mode {
+                        GOLD
+                    } else {
+                        ui.visuals().text_color()
+                    }),
+                )
+                .changed()
+            {
+                self.hide_hold = !hold;
+            }
             if let Some((i, v)) = self
                 .meter
                 .bins
@@ -425,7 +507,7 @@ impl State {
                 self.setup.rate as f32 / N as f32
             ));
         });
-        let (r, res) = graph(ui, 270.);
+        let (r, res) = graph(ui, ((ui.available_height() - 54.) * 0.59).clamp(178., 400.));
         let p = ui.painter();
         let chart = Rect::from_min_max(r.min + vec2(44., 15.), r.max - vec2(21., 27.));
         let y = |db: f32| chart.top() + (-db / 100.).clamp(0., 1.) * chart.height();
@@ -491,15 +573,19 @@ impl State {
         }
         ui.add_space(8.);
         ui.horizontal(|ui| {
-            ui.heading("Spectrogram");
+            ui.strong("Spectrogram");
             ui.weak("20 Hz – 20 kHz   ·   Newest at bottom   ·   −100 to 0 dBFS");
         });
-        let (r, _) = graph(ui, 190.);
+        self.spectrogram(ui);
+    }
+    fn spectrogram(&mut self, ui: &mut Ui) {
+        let (r, hover) = graph(ui, (ui.available_height() - 8.).clamp(106., 340.));
         if self.history.is_empty() {
             return;
         }
+        let area = Rect::from_min_max(r.min + vec2(44., 0.), r.max - vec2(21., 0.));
         let mut image = egui::ColorImage::filled([WIDTH, 120], BG);
-        for (i, row) in self.history.iter().rev().enumerate() {
+        for (i, row) in self.history.iter().rev().take(120).enumerate() {
             for (x, db) in row.iter().enumerate() {
                 let [r, g, b, _] =
                     little_clip_core::audio::inferno_colormap((1. + db / 100.).clamp(0., 1.));
@@ -516,39 +602,48 @@ impl State {
         };
         ui.painter().image(
             texture.id(),
-            Rect::from_min_max(r.min + vec2(44., 0.), r.max - vec2(21., 0.)),
+            area,
             Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
             Color32::WHITE,
         );
+        if let Some(pt) = hover.hover_pos().filter(|p| area.contains(*p)) {
+            let t = (pt.x - area.left()) / area.width();
+            let row = ((area.bottom() - pt.y) / area.height() * 120.) as usize;
+            if let Some(values) = self.history.iter().rev().nth(row) {
+                let v = values[((t * WIDTH as f32) as usize).min(WIDTH - 1)];
+                ui.painter().vline(pt.x, area.y_range(), (1., FG));
+                ui.painter().hline(area.x_range(), pt.y, (1., FG));
+                hover.on_hover_text(format!("{:.1} Hz    {v:.1} dBFS", 20. * 1000_f32.powf(t)));
+            }
+        }
     }
     pub(super) fn stereo(&self, ui: &mut Ui) {
         self.levels(ui);
         ui.add_space(8.);
         let m = &self.meter;
-        let display = |v: f32| {
-            if m.seconds > 0. && v.is_finite() && v > -120. {
-                format!("{v:.1}")
-            } else {
-                "—".into()
-            }
-        };
+        let display = |v: f32| meter_text(v, m.seconds);
         ui.columns(4, |cols| {
             for (i, title) in ["Momentary", "Short term", "Integrated", "Range"]
                 .iter()
                 .enumerate()
             {
-                panel(&mut cols[i], title, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(display(m.loudness[i])).monospace().size(28.));
-                        ui.weak(if i == 3 { "LU" } else { "LUFS" });
-                    });
+                let ui = &mut cols[i];
+                ui.label(*title);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(display(m.loudness[i]))
+                            .monospace()
+                            .strong()
+                            .size(26.),
+                    );
+                    ui.label(if i == 3 { "LU" } else { "LUFS" });
                 });
             }
         });
         ui.add_space(8.);
         ui.columns(2, |cols| {
             panel(&mut cols[0], "Stereo field", |ui| {
-                let (r, _) = graph(ui, 252.);
+                let (r, _) = graph(ui, (ui.available_height() - 19.).clamp(176., 440.));
                 let p = ui.painter();
                 let radius = r.height() * 0.43;
                 p.circle_stroke(r.center(), radius, Stroke::new(1., GRID));
@@ -575,49 +670,68 @@ impl State {
                 }
             });
             panel(&mut cols[1], "Channel balance", |ui| {
-                egui::Grid::new("live-meters")
-                    .spacing([22., 8.])
-                    .show(ui, |ui| {
-                        ui.weak("Level");
-                        ui.strong("Left");
-                        ui.strong("Right");
-                        ui.end_row();
-                        for (title, values) in [
-                            ("RMS · dBFS", m.rms.map(db)),
-                            ("Peak · dBFS", m.peak.map(db)),
-                            ("True peak · dBTP", m.true_peak.map(db)),
-                            (
-                                "Crest · dB",
-                                std::array::from_fn(|i| db(m.peak[i]) - db(m.rms[i])),
-                            ),
-                        ] {
-                            ui.label(title);
-                            for v in values {
-                                ui.monospace(display(v));
-                            }
-                            ui.end_row();
-                        }
-                    });
-                ui.separator();
-                ui.monospace(format!(
-                    "Mid {}   Side {} dBFS",
-                    display(db(m.mid)),
-                    display(db(m.side))
-                ));
-                ui.label(format!("Phase correlation   {:+.2}", m.correlation));
-                let (r, _) = graph(ui, 21.);
-                let x = r.center().x + m.correlation * r.width() * 0.49;
-                ui.painter()
-                    .vline(r.center().x, r.y_range(), Stroke::new(1., GRID));
-                ui.painter().vline(
-                    x,
-                    r.y_range(),
-                    Stroke::new(4., if m.correlation < 0. { GOLD } else { AQUA }),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    ui.weak("−1 inverted    ·    0 independent    ·    +1 aligned");
-                });
+                self.balance(ui);
             });
         });
+    }
+    fn balance(&self, ui: &mut Ui) {
+        let m = &self.meter;
+        let display = |v: f32| meter_text(v, m.seconds);
+        egui::Grid::new("live-meters")
+            .spacing([22., 4.])
+            .show(ui, |ui| {
+                ui.weak("Level");
+                ui.strong("Left");
+                ui.strong("Right");
+                ui.end_row();
+                for (title, values) in [
+                    ("RMS · dBFS", m.rms.map(db)),
+                    ("Peak · dBFS", m.peak.map(db)),
+                    ("True peak · dBTP", m.true_peak.map(db)),
+                    (
+                        "Crest · dB",
+                        std::array::from_fn(|i| db(m.peak[i]) - db(m.rms[i])),
+                    ),
+                ] {
+                    ui.label(title);
+                    for v in values {
+                        ui.monospace(display(v));
+                    }
+                    ui.end_row();
+                }
+            });
+        ui.separator();
+        ui.monospace(format!(
+            "Mid {}   Side {} dBFS",
+            display(db(m.mid)),
+            display(db(m.side))
+        ));
+        ui.label(format!(
+            "Phase correlation   {}",
+            if m.seconds > 0. && m.rms.iter().all(|v| *v > 1e-6) {
+                format!("{:+.2}", m.correlation)
+            } else {
+                "—".into()
+            }
+        ));
+        let (r, _) = graph(ui, 21.);
+        let x = r.center().x + m.correlation * r.width() * 0.49;
+        ui.painter()
+            .vline(r.center().x, r.y_range(), Stroke::new(1., GRID));
+        if m.seconds > 0. && m.rms.iter().all(|v| *v > 1e-6) {
+            ui.painter().vline(
+                x,
+                r.y_range(),
+                Stroke::new(4., if m.correlation < 0. { GOLD } else { AQUA }),
+            );
+        }
+        ui.label("−1 inverted    ·    0 independent    ·    +1 aligned");
+    }
+}
+fn meter_text(v: f32, seconds: f32) -> String {
+    if seconds > 0. && v.is_finite() && v > -120. {
+        format!("{v:.1}")
+    } else {
+        "—".into()
     }
 }

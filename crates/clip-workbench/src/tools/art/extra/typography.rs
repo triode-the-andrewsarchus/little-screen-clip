@@ -1,9 +1,12 @@
+mod rendering;
 use super::*;
-use egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use crate::tools::{layout, view};
+use egui::{Context, TextureHandle};
 use little_clip_core::{
     CommandRequest, file_source::read_file_snapshot, font_assets::GRAPHVIZ_FONT_BYTES,
 };
 use little_clip_render::fontdue::{Font, FontSettings};
+use std::borrow::Cow;
 use std::{
     path::PathBuf,
     sync::{
@@ -61,42 +64,69 @@ fn list(_: (), cancel: &AtomicBool) -> Result<Vec<Face>, String> {
     faces.dedup();
     Ok(faces)
 }
-fn load(face: Face, _: &AtomicBool) -> Result<Arc<Font>, String> {
-    let bytes;
+struct Loaded {
+    data: Cow<'static, [u8]>,
+    index: u32,
+    raster: Font,
+}
+fn load(face: Face, _: &AtomicBool) -> Result<Arc<Loaded>, String> {
     let (data, index) = if let Some(path) = face.path {
-        bytes = read_file_snapshot(&path, 32 * 1024 * 1024)?;
-        (&bytes[..], face.index)
+        (
+            Cow::Owned(read_file_snapshot(&path, 32 * 1024 * 1024)?),
+            face.index,
+        )
     } else {
-        (GRAPHVIZ_FONT_BYTES[face.index as usize], 0)
+        (Cow::Borrowed(GRAPHVIZ_FONT_BYTES[face.index as usize]), 0)
     };
-    Font::from_bytes(
-        data,
+    let raster = Font::from_bytes(
+        data.as_ref(),
         FontSettings {
             collection_index: index,
             ..Default::default()
         },
     )
-    .map(Arc::new)
-    .map_err(|s| s.to_string())
+    .map_err(|e| e.to_string())?;
+    Ok(Arc::new(Loaded {
+        data,
+        index,
+        raster,
+    }))
 }
-#[derive(Clone)]
-struct Sample {
-    font: Arc<Font>,
-    text: String,
+
+#[derive(Clone, Copy, PartialEq)]
+struct Style {
     size: u16,
     tracking: i32,
     kerning: bool,
+    ligatures: bool,
+}
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            size: 44,
+            tracking: 0,
+            kerning: true,
+            ligatures: true,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Sample {
+    font: Arc<Loaded>,
+    text: String,
+    style: Style,
     width: usize,
+    scale: f32,
     ctx: Context,
 }
 impl PartialEq for Sample {
     fn eq(&self, b: &Self) -> bool {
         Arc::ptr_eq(&self.font, &b.font)
             && self.text == b.text
-            && self.size == b.size
+            && self.style == b.style
             && self.width == b.width
-            && self.tracking == b.tracking
-            && self.kerning == b.kerning
+            && self.scale == b.scale
     }
 }
 struct Preview {
@@ -106,92 +136,36 @@ struct Preview {
     lines: usize,
     clipped: bool,
 }
-fn place_glyph(image: &mut ColorImage, mask: &[u8], stride: usize, x: i64, y: i64) {
-    for (i, opacity) in mask.iter().copied().enumerate() {
-        let px = (x + (i % stride) as i64) as usize;
-        let py = (y + (i / stride) as i64) as usize;
-        if px < image.size[0] && py < image.size[1] {
-            let old = image[(px, py)].a();
-            image[(px, py)] = Color32::from_white_alpha(old.max(opacity));
-        }
-    }
-}
-fn render(sample: Sample, cancel: &AtomicBool) -> Result<Preview, String> {
-    let Sample {
-        font,
-        text,
-        size,
-        tracking,
-        kerning,
-        width,
-        ctx,
-    } = sample;
-    let size = f32::from(size);
-    let mut missing: Vec<_> = text
-        .chars()
-        .filter(|c| !c.is_control() && font.lookup_glyph_index(*c) == 0)
-        .collect();
-    missing.sort();
-    missing.dedup();
-    let (mut pen, mut previous, mut longest) = (4.0f32, None, 0.0f32);
-    let spacing = (size * 1.4).ceil() as usize;
-    let mut lines = 1;
-    let max_lines = (720 / spacing).clamp(1, 6);
-    let mut image = ColorImage::filled([width, max_lines * spacing], Color32::TRANSPARENT);
-    let mut clipped = false;
-    for c in text.chars() {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Cancelled".into());
-        }
-        if c == '\r' {
-            continue;
-        }
-        let m = font.metrics(c, size);
-        if m.width > 1024 || m.height > 1024 {
-            return Err("Oversized glyph bounds".into());
-        }
-        if kerning && let Some(prev) = previous {
-            pen += font.horizontal_kern(prev, c, size).unwrap_or(0.);
-        }
-        if c == '\n' || pen + m.advance_width > width as f32 - 4. {
-            if lines >= max_lines {
-                clipped = true;
-                break;
-            }
-            pen = 4.;
-            lines += 1;
-            previous = None;
-            if c == '\n' {
-                continue;
-            }
-        }
-        let (_, mask) = font.rasterize(c, size);
-        let x = pen.round() as i64 + i64::from(m.xmin);
-        let y = ((lines - 1) * spacing) as i64 + i64::from(size as u16)
-            - i64::from(m.ymin)
-            - m.height as i64;
-        place_glyph(&mut image, &mask, m.width, x, y);
-        pen += m.advance_width;
-        longest = longest.max(pen - 4.);
-        pen += tracking as f32;
-        previous = Some(c);
-    }
-    image.size[1] = spacing * lines;
-    image.pixels.truncate(width * image.size[1]);
-    image.source_size.y = image.size[1] as f32;
-    Ok(Preview {
-        texture: ctx.load_texture("font sample", image, TextureOptions::LINEAR),
-        missing,
-        length: longest,
-        lines,
-        clipped,
-    })
-}
 #[derive(Default)]
 struct Specimen {
-    font: Cache<Face, Arc<Font>>,
+    font: Cache<Face, Arc<Loaded>>,
     sample: Cache<Sample, Preview>,
 }
+
+const PRESETS: &[(&str, &str)] = &[
+    (
+        "Pangram",
+        "The five boxing wizards jump quickly. 0123456789",
+    ),
+    (
+        "Alphabet",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz",
+    ),
+    (
+        "Numbers",
+        "0123456789   $39.95   18:42   1/2   75%   +23.06",
+    ),
+    (
+        "Kerning",
+        "AVATAR   To   Wa   Ty   VA   YO   ffi   fi   fl   office",
+    ),
+    ("Code", "0O oO 1Il | [] {} <> (a != b) => [1, 2, 3]"),
+    (
+        "Accents",
+        "Café   São Paulo   façade   Ångström   naïve   Łódź",
+    ),
+];
+
 pub(super) struct Studio {
     faces: Cache<(), Vec<Face>>,
     specimens: [Specimen; 2],
@@ -199,9 +173,7 @@ pub(super) struct Studio {
     active: usize,
     query: String,
     text: String,
-    size: u16,
-    tracking: i32,
-    kerning: bool,
+    style: Style,
 }
 impl Default for Studio {
     fn default() -> Self {
@@ -211,150 +183,232 @@ impl Default for Studio {
             selected: [0, 2],
             active: 0,
             query: String::new(),
-            text: "The five boxing wizards jump quickly. 0123456789".into(),
-            size: 44,
-            tracking: 0,
-            kerning: true,
+            text: PRESETS[0].1.into(),
+            style: Style::default(),
         }
     }
 }
 impl Studio {
-    pub(super) fn show(&mut self, ui: &mut Ui, height: f32) {
-        let Some(faces) = self.faces.get(ui, false, (), list) else {
-            ui.spinner();
-            return;
-        };
-        ui.horizontal_wrapped(|ui| {
+    fn controls(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 182.).max(128.);
             ui.add(
                 egui::TextEdit::singleline(&mut self.text)
                     .char_limit(512)
-                    .desired_width((ui.available_width() * 0.45).max(230.))
-                    .hint_text("Type a specimen"),
+                    .desired_width(w)
+                    .hint_text("Type a sample to compare…"),
             );
-            ui.add(egui::Slider::new(&mut self.size, 10..=138).suffix(" px"));
+            egui::ComboBox::from_id_salt("sample_text")
+                .width(157.)
+                .selected_text("Sample text")
+                .show_ui(ui, |ui| {
+                    for &(title, text) in PRESETS {
+                        if ui.selectable_label(self.text == text, title).clicked() {
+                            self.text = text.to_owned();
+                        }
+                    }
+                });
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Size");
+            ui.spacing_mut().slider_width = (ui.available_width() * 0.22).clamp(100., 355.);
+            ui.add(egui::Slider::new(&mut self.style.size, 10..=138).suffix(" px"));
             ui.add(
-                egui::DragValue::new(&mut self.tracking)
+                egui::DragValue::new(&mut self.style.tracking)
                     .range(-8..=30)
                     .prefix("Tracking ")
                     .suffix(" px"),
             );
-            ui.checkbox(&mut self.kerning, "Kerning");
+            ui.checkbox(&mut self.style.kerning, "Kerning");
+            ui.checkbox(&mut self.style.ligatures, "Ligatures");
+            if ui.button("Reset").clicked() {
+                self.style = Style::default();
+            }
         });
-        ui.separator();
-        ui.horizontal_top(|ui| {
-            let width = (ui.available_width() * 0.32).clamp(210., 400.);
-            ui.allocate_ui_with_layout(
-                vec2(width, (height - 58.).max(245.)),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Choose");
-                        choices(ui, &mut self.active, &["Face A", "Face B"]);
-                    });
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.query)
-                            .desired_width(width - 6.)
-                            .hint_text("Family or style"),
-                    );
-                    let query = self.query.to_lowercase();
-                    let visible: Vec<_> = faces
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, f)| query.is_empty() || f.name.to_lowercase().contains(&query))
-                        .collect();
-                    ui.weak(format!("{} faces", visible.len()));
-                    egui::ScrollArea::vertical()
-                        .id_salt("faces")
-                        .max_height((height - 154.).max(195.))
-                        .show_rows(ui, 27., visible.len(), |ui, rows| {
-                            for i in rows {
-                                let (index, f) = visible[i];
-                                if ui
-                                    .add_sized(
-                                        [width - 15., 27.],
-                                        egui::Button::selectable(
-                                            index == self.selected[self.active],
-                                            &f.name,
-                                        )
-                                        .truncate()
-                                        .frame_when_inactive(false),
-                                    )
-                                    .on_hover_text(&f.name)
-                                    .clicked()
-                                {
-                                    self.selected[self.active] = index;
-                                }
-                            }
-                        });
-                },
+    }
+
+    pub(super) fn show(&mut self, ui: &mut Ui, height: f32) {
+        let top = ui.cursor().top();
+        self.controls(ui);
+        ui.add_space(9.);
+        let h = height - (ui.cursor().top() - top) - 3.;
+        let Some(faces) = self.faces.get(ui, false, (), list) else {
+            ui.spinner();
+            return;
+        };
+        let width = (ui.available_width() * 0.27).clamp(224., 420.);
+        layout::split(ui, h, width, |left, main| {
+            chooser(
+                left,
+                faces,
+                &mut self.query,
+                &mut self.active,
+                &mut self.selected,
             );
-            ui.vertical(|ui| {
-                for (i, view) in self.specimens.iter_mut().enumerate() {
-                    let face = &faces[self.selected[i]];
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .selectable_label(i == self.active, if i == 0 { "A" } else { "B" })
-                            .clicked()
-                        {
-                            self.active = i;
-                        }
-                        ui.strong(&face.name);
-                        if ui.button("Copy name").clicked() {
-                            ui.ctx()
-                                .copy_text(face.name.split(" · ").next().unwrap_or("").into());
-                        }
-                    });
-                    let Some(font) = view.font.get(ui, false, face.clone(), load).cloned() else {
-                        ui.spinner();
-                        continue;
-                    };
-                    let sample = Sample {
-                        font: font.clone(),
-                        text: self.text.clone(),
-                        size: self.size,
-                        tracking: self.tracking,
-                        kerning: self.kerning,
-                        width: ui.available_width().clamp(100., 2048.) as usize,
-                        ctx: ui.ctx().clone(),
-                    };
-                    let Some(result) = view.sample.get(ui, false, sample, render) else {
-                        ui.spinner();
-                        continue;
-                    };
-                    ui.add(egui::Image::new(&result.texture).tint(ui.visuals().text_color()));
-                    ui.weak(format!(
-                        "{} mapped characters · {} lines · {:.1} px widest line",
-                        font.chars().len(),
-                        result.lines,
-                        result.length
-                    ));
-                    if result.clipped {
-                        ui.weak("Preview truncated · coverage checks the whole sample");
+            for (i, specimen) in self.specimens.iter_mut().enumerate() {
+                let face = &faces[self.selected[i]];
+                let stroke = if self.active == i {
+                    egui::Stroke::new(1.5, main.visuals().selection.bg_fill)
+                } else {
+                    main.visuals().widgets.noninteractive.bg_stroke
+                };
+                main.push_id(i, |ui| {
+                    let card = egui::Frame::new()
+                        .stroke(stroke)
+                        .corner_radius(7)
+                        .inner_margin(12)
+                        .fill(ui.visuals().faint_bg_color)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.set_min_height(((h - 16.) * 0.5 - 28.).clamp(138., 292.));
+                            if specimen.title(ui, i, face, self.active == i) {
+                                self.active = i;
+                            }
+                            specimen.draw(ui, face, &self.text, self.style)
+                        });
+                    if card.inner {
+                        self.active = i;
                     }
-                    if result.missing.is_empty() {
-                        ui.label("All sample characters available");
-                    } else {
-                        ui.colored_label(
-                            ui.visuals().warn_fg_color,
-                            format!(
-                                "Missing {} · {}",
-                                result.missing.len(),
-                                result
-                                    .missing
-                                    .iter()
-                                    .take(16)
-                                    .map(|c| format!("{c} U+{:04X}", *c as u32))
-                                    .collect::<Vec<_>>()
-                                    .join("  ")
-                            ),
-                        );
-                    }
-                    ui.separator();
-                }
-                ui.weak(
-                    "Outline preview · individual glyphs, no fallback or complex script shaping",
-                );
-            });
+                });
+                main.add_space(6.);
+            }
         });
+    }
+}
+
+fn chooser(
+    ui: &mut Ui,
+    faces: &[Face],
+    query: &mut String,
+    active: &mut usize,
+    selected: &mut [usize; 2],
+) {
+    ui.horizontal(|ui| {
+        ui.strong("Set font");
+        choices(ui, active, &["A", "B"]);
+    });
+    ui.add(
+        egui::TextEdit::singleline(query)
+            .desired_width(f32::INFINITY)
+            .hint_text("Filter family or style"),
+    );
+    let q = query.to_lowercase();
+    let visible: Vec<_> = faces
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| q.is_empty() || f.name.to_lowercase().contains(&q))
+        .collect();
+    if visible.is_empty() {
+        ui.weak("No fonts match this filter.");
+        return;
+    }
+    ui.weak(format!("{} faces", visible.len()));
+    ui.spacing_mut().interact_size.y = 30.;
+    ui.spacing_mut().item_spacing.y = 2.;
+    egui::ScrollArea::vertical()
+        .id_salt(("font_list", *active, query.as_str()))
+        .max_height((ui.clip_rect().bottom() - ui.cursor().top() - 3.).max(100.))
+        .show_rows(ui, 30., visible.len(), |ui, rows| {
+            for i in rows {
+                let (index, face) = visible[i];
+                let button = egui::Button::selectable(selected[*active] == index, &face.name)
+                    .min_size(vec2((ui.available_width() - 14.).max(90.), 30.))
+                    .truncate()
+                    .right_text(if index == selected[1 - *active] {
+                        ["B", "A"][*active]
+                    } else {
+                        ""
+                    });
+                if ui.add(button).on_hover_text(&face.name).clicked() {
+                    selected[*active] = index;
+                }
+            }
+        });
+}
+
+impl Specimen {
+    fn title(&self, ui: &mut Ui, i: usize, face: &Face, active: bool) -> bool {
+        ui.horizontal(|ui| {
+            let selected = ui
+                .selectable_label(active, if i == 0 { "A" } else { "B" })
+                .clicked();
+            let w = (ui.available_width() - 135.).max(70.);
+            let title = view::aligned(
+                ui,
+                w,
+                32.,
+                egui::Label::new(egui::RichText::new(&face.name).strong())
+                    .truncate()
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_text(&face.name);
+            view::copy(
+                ui,
+                "Copy name",
+                face.name.split(" · ").next().unwrap_or(&face.name),
+            );
+            selected || title.clicked()
+        })
+        .inner
+    }
+    fn draw(&mut self, ui: &mut Ui, face: &Face, text: &str, style: Style) -> bool {
+        let Some(font) = self.font.get(ui, false, face.clone(), load).cloned() else {
+            if self.font.is_pending() {
+                ui.spinner();
+            }
+            return false;
+        };
+        let scale = ui.ctx().pixels_per_point().clamp(1., 2.);
+        let sample = Sample {
+            font: font.clone(),
+            text: text.to_string(),
+            style,
+            scale,
+            width: (ui.available_width() * scale).clamp(100., 4096.) as usize,
+            ctx: ui.ctx().clone(),
+        };
+        let Some(result) = self.sample.get(ui, false, sample, rendering::render) else {
+            if self.sample.is_pending() {
+                ui.weak("Updating…");
+            }
+            return false;
+        };
+        ui.add_space(5.);
+        let clicked = ui
+            .add(
+                egui::Image::new(&result.texture)
+                    .fit_to_exact_size(result.texture.size_vec2() / scale)
+                    .tint(ui.visuals().text_color())
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked();
+        ui.horizontal_wrapped(|ui| {
+            let plural = if result.lines == 1 { "" } else { "s" };
+            ui.weak(format!(
+                "{:.1} px  ·  {} line{plural}  ·  {} mapped characters",
+                result.length,
+                result.lines,
+                font.raster.chars().len()
+            ))
+            .on_hover_text("Width of the longest line. Glyphs come from this face alone.");
+            if result.clipped {
+                ui.weak("Preview truncated");
+            }
+        });
+        if !result.missing.is_empty() {
+            let examples = result
+                .missing
+                .iter()
+                .take(12)
+                .map(|ch| format!("U+{:04X}", *ch as u32))
+                .collect::<Vec<_>>()
+                .join("  ");
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!("{} missing  ·  {examples}", result.missing.len()),
+            );
+        }
+        clicked
     }
 }

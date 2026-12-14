@@ -150,8 +150,13 @@ impl Day {
     }
 
     fn chart(&self, ui: &mut Ui, minute: &mut f64) {
-        let (outer, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 204.), Sense::click_and_drag());
+        let (outer, response) = ui.allocate_exact_size(
+            vec2(
+                ui.available_width(),
+                (ui.clip_rect().height() - 383.).clamp(125., 355.),
+            ),
+            Sense::click_and_drag(),
+        );
         let rect = Rect::from_min_max(outer.min + vec2(38., 8.), outer.max - vec2(12., 23.));
         let p = ui.painter_at(outer);
         p.rect_filled(rect, 4., ui.visuals().extreme_bg_color);
@@ -212,7 +217,10 @@ impl Day {
                 .enumerate()
                 .map(|(i, s)| point(i, if sun { s.sun.altitude } else { s.moon.altitude }))
                 .collect();
-            p.add(egui::Shape::line(line, Stroke::new(2., color)));
+            p.add(egui::Shape::line(
+                line,
+                Stroke::new(2., crate::tools::view::trace_color(ui, color)),
+            ));
         }
         let x = rect.left() + rect.width() * (*minute / 1440.) as f32;
         p.vline(x, rect.y_range(), (1.5, ui.visuals().text_color()));
@@ -244,7 +252,8 @@ impl Sky {
                 self.date -= TimeDelta::days(1);
             }
             let (mut y, mut m, mut d) = (self.date.year(), self.date.month(), self.date.day());
-            ui.add(egui::DragValue::new(&mut y).range(1900..=2100));
+            ui.add(egui::DragValue::new(&mut y).range(1900..=2100))
+                .on_hover_text("Year");
             ui.add(egui::DragValue::new(&mut m).range(1..=12).suffix(" mo"));
             ui.add(egui::DragValue::new(&mut d).range(1..=31).suffix(" d"));
             self.date = (1..=d)
@@ -292,6 +301,7 @@ impl Sky {
         };
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
+            ui.spacing_mut().item_spacing.y = 4.;
             ui.horizontal_wrapped(|ui| {
                 ui.heading(self.date.format("%a, %d %b %Y").to_string());
                 ui.strong(time(self.minute));
@@ -301,7 +311,7 @@ impl Sky {
             let now = sky(start + self.minute / 1440., self.latitude, self.longitude);
             for (name, color, h) in [("Sun", SUN, now.sun), ("Moon", MOON, now.moon)] {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(color, name);
+                    ui.colored_label(crate::tools::view::trace_color(ui, color), name);
                     value(ui, "Altitude", format!("{:.1}°", h.altitude));
                     value(ui, "Azimuth", format!("{:.1}°", h.azimuth));
                 });
@@ -312,15 +322,15 @@ impl Sky {
                 50. * (1. - cos(now.phase))
             ));
             ui.separator();
-            crossings(ui, &day);
-            ui.weak("Approximate positions. Moon altitude is geocentric. Fixed UTC offset.");
+            crossings(ui, &day, &mut self.minute);
+            ui.weak("Approximate · geocentric Moon · fixed UTC offset");
             self.eclipse_ui(&mut cols[1]);
         });
     }
 
     fn eclipse_ui(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Eclipses");
+            ui.strong("Eclipses");
             super::choices(ui, &mut self.filter, &["All", "Solar", "Lunar"]);
             ui.checkbox(&mut self.total, "Total only");
             ui.checkbox(&mut self.past, "Earlier");
@@ -348,7 +358,7 @@ impl Sky {
         }
         egui::ScrollArea::vertical()
             .id_salt((self.date, self.filter, self.total, self.past))
-            .max_height(330.)
+            .max_height((ui.clip_rect().height() - 205.).max(145.))
             .show_rows(ui, 32., events.len(), |ui, rows| {
                 for i in rows {
                     let e = events[i];
@@ -364,10 +374,13 @@ impl Sky {
                     } else {
                         "Sublunar point"
                     };
-                    let button = egui::Button::selectable(instant.date() == self.date, text)
-                        .frame_when_inactive(false);
+                    let button = egui::Button::selectable(
+                        instant.date() == self.date,
+                        egui::RichText::new(text).monospace(),
+                    )
+                    .frame_when_inactive(false);
                     if ui
-                        .add_sized([ui.available_width(), 32.], button)
+                        .add(button)
                         .on_hover_text(format!(
                             "{description} · {}\nSaros {}\nSelect to explore this date",
                             e.location, e.saros
@@ -375,45 +388,61 @@ impl Sky {
                         .clicked()
                     {
                         self.set_time(e.instant);
+                        self.past = false;
                     }
                 }
             });
-        ui.label("Location and time do not guarantee local visibility.");
+        ui.label("Worldwide events may not be visible locally.");
         ui.weak("Eclipse predictions by Fred Espenak, NASA GSFC.");
     }
 }
 
-fn crossings(ui: &mut Ui, day: &Day) {
-    egui::Grid::new("rise_set").striped(true).show(ui, |ui| {
-        for text in ["Sun", "Morning", "Evening"] {
-            ui.strong(text);
-        }
-        ui.end_row();
-        for (label, level) in [
-            ("Rise / set", -0.833),
-            ("Civil", -6.),
-            ("Nautical", -12.),
-            ("Astronomical", -18.),
-        ] {
-            ui.label(label);
-            let times = day.crossings(level);
-            if times == [None, None] {
-                ui.colored_label(
-                    accent(ui),
-                    if day.samples[0].sun.altitude >= level {
-                        "Above all day"
-                    } else {
-                        "Below all day"
-                    },
-                );
-            } else {
-                for t in times {
-                    ui.monospace(t.map_or_else(|| "—".into(), time));
-                }
+fn crossings(ui: &mut Ui, day: &Day, minute: &mut f64) {
+    ui.spacing_mut().interact_size.y = 23.;
+    egui::Grid::new("rise_set")
+        .striped(true)
+        .min_col_width(ui.available_width() * 0.30)
+        .spacing([8., 2.])
+        .show(ui, |ui| {
+            for text in ["Sun", "Morning", "Evening"] {
+                ui.strong(text);
             }
             ui.end_row();
-        }
-    });
+            for (label, level) in [
+                ("Rise / set", -0.833),
+                ("Civil", -6.),
+                ("Nautical", -12.),
+                ("Astronomical", -18.),
+            ] {
+                ui.label(label);
+                let times = day.crossings(level);
+                if times == [None, None] {
+                    ui.colored_label(
+                        accent(ui),
+                        if day.samples[0].sun.altitude >= level {
+                            "Above all day"
+                        } else {
+                            "Below all day"
+                        },
+                    );
+                } else {
+                    for t in times {
+                        if let Some(t) = t {
+                            if ui
+                                .selectable_label((*minute - t).abs() < 0.5, time(t))
+                                .on_hover_text("Jump to this time")
+                                .clicked()
+                            {
+                                *minute = t;
+                            }
+                        } else {
+                            ui.weak("—");
+                        }
+                    }
+                }
+                ui.end_row();
+            }
+        });
 }
 
 #[cfg(test)]

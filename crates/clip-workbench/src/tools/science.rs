@@ -6,6 +6,7 @@ mod optics;
 mod speakers;
 mod waves;
 
+use super::view;
 use egui::{Color32, RichText, Ui};
 
 pub(super) const TABS: &[&str] = &[
@@ -60,15 +61,34 @@ fn accent(ui: &Ui) -> Color32 {
 
 fn value(ui: &mut Ui, label: &str, text: impl Into<String>) {
     let text = text.into();
-    ui.horizontal_wrapped(|ui| {
-        ui.weak(label);
-        if ui
-            .add(egui::Label::new(RichText::new(&text).strong()).sense(egui::Sense::click()))
-            .on_hover_text("Copy value")
-            .clicked()
-        {
-            ui.ctx().copy_text(text);
-        }
+    let inline = ui.layout().main_dir().is_horizontal();
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 21.;
+        ui.horizontal_wrapped(|ui| {
+            if inline {
+                ui.weak(label);
+            } else {
+                let width = (ui.available_width() * 0.42).clamp(130., 197.);
+                view::aligned(
+                    ui,
+                    width,
+                    21.,
+                    egui::Label::new(RichText::new(label).weak()),
+                );
+            }
+            let r = ui
+                .add(egui::Label::new(RichText::new(&text).strong()).sense(egui::Sense::click()))
+                .on_hover_cursor(egui::CursorIcon::Copy);
+            let now = ui.input(|i| i.time);
+            if r.clicked() {
+                ui.ctx().copy_text(text);
+                ui.data_mut(|d| d.insert_temp(r.id, now));
+            }
+            let recent = ui
+                .data(|d| d.get_temp::<f64>(r.id))
+                .is_some_and(|t| now - t < 1.);
+            r.on_hover_text(if recent { "Copied" } else { "Copy value" });
+        });
     });
 }
 
@@ -80,7 +100,14 @@ fn field(
     unit: &str,
     speed: f64,
 ) {
+    let inline = ui.layout().main_dir().is_horizontal();
     ui.horizontal(|ui| {
+        if !inline {
+            let w = (ui.available_width() - 109.).clamp(130., 209.);
+            view::aligned(ui, w, 28., egui::Label::new(label));
+        } else if !label.is_empty() {
+            ui.label(label);
+        }
         ui.add(
             egui::DragValue::new(number)
                 .range(range)
@@ -88,7 +115,6 @@ fn field(
                 .max_decimals(6)
                 .suffix(format!(" {unit}")),
         );
-        ui.label(label);
     });
 }
 

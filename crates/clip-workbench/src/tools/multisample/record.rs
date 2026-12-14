@@ -295,5 +295,6 @@ pub(super) fn process(
         },
         undo: Default::default(),
         raw: false,
+        view: Default::default(),
     })
 }

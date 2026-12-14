@@ -8,9 +8,16 @@ use crate::ui_ext::{
 use egui::{Color32, CornerRadius, Id, Key, Rect, Response, Sense, Stroke, TextStyle, Ui, Vec2};
 use little_clip_core::palette::AppPalette;
 
+struct TabContent {
+    galley: std::sync::Arc<egui::Galley>,
+    icon_width: f32,
+    width: f32,
+}
+
 pub struct Tab<'a, T> {
     value: T,
     label: &'a str,
+    name: &'a str,
     icon: Option<Icon>,
 }
 
@@ -19,13 +26,43 @@ impl<'a, T> Tab<'a, T> {
         Self {
             value,
             label,
+            name: label,
             icon: None,
         }
+    }
+
+    /// A shorter painted label, keeping the full accessible name and tooltip.
+    pub fn short_label(mut self, label: &'a str) -> Self {
+        self.label = label;
+        self
     }
 
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
+    }
+
+    fn content(&self, ui: &Ui) -> TabContent {
+        let font = TextStyle::Button.resolve(ui.style());
+        let galley =
+            ui.fonts_mut(|fonts| fonts.layout_no_wrap(self.label.to_owned(), font, Color32::WHITE));
+        let icon_width = self.icon.map_or(0.0, |_| CONTROL_ICON_SIZE + SPACE_SM);
+        let width = galley.size().x.ceil() + icon_width + 2.0 * BUTTON_PADDING_X + 1.0;
+        TabContent {
+            galley,
+            icon_width,
+            width,
+        }
+    }
+
+    /// Test the same natural widths used to paint a standard horizontal tab
+    /// bar. This lets callers try shorter labels before the row wraps.
+    pub fn row_fits(ui: &Ui, tabs: &[Self]) -> bool {
+        let mut available = ui.available_width();
+        tabs.iter().all(|tab| {
+            available -= tab.content(ui).width;
+            available >= 0.0
+        })
     }
 
     #[expect(
@@ -43,44 +80,43 @@ impl<'a, T> Tab<'a, T> {
         palette: &AppPalette,
     ) -> (Response, bool) {
         let colors = WorkbenchColors::from_palette(palette);
-        let font = TextStyle::Button.resolve(ui.style());
-        let galley = ui.fonts_mut(|fonts| {
-            fonts.layout_no_wrap(self.label.to_owned(), font.clone(), Color32::WHITE)
-        });
-        let icon_width = self.icon.map_or(0.0, |_| CONTROL_ICON_SIZE + SPACE_SM);
+        let TabContent {
+            galley,
+            icon_width,
+            width: natural_width,
+        } = self.content(ui);
         let close_width = if closable { 24.0 } else { 0.0 };
-        let natural_width =
-            galley.size().x.ceil() + icon_width + close_width + 2.0 * BUTTON_PADDING_X + 1.0;
         let size = Vec2::new(
             width
-                .unwrap_or(natural_width)
+                .unwrap_or(natural_width + close_width)
                 .min(ui.max_rect().width())
                 .max(1.0),
             CONTROL_HEIGHT,
         );
         let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Tab, response.enabled(), selected, self.label)
+            egui::WidgetInfo::selected(egui::Role::Tab, response.enabled(), selected, self.name)
         });
-        let background = if selected {
-            colors.raised
-        } else if response.hovered() {
-            colors.panel
+        let (background, ink, outline, thickness) = if selected {
+            (
+                colors.raised,
+                colors.accent,
+                Stroke::new(1.0, colors.border),
+                3.0,
+            )
         } else {
-            colors.canvas
-        };
-        let foreground = contrast_text_c32(
-            background,
-            Some(if selected {
-                colors.accent
+            let fill = if response.hovered() {
+                colors.panel
             } else {
-                colors.text_secondary
-            }),
-            palette,
-        );
+                colors.canvas
+            };
+            (fill, colors.text_secondary, Stroke::NONE, 1.0)
+        };
+        let foreground = contrast_text_c32(background, Some(ink), palette);
         let text_width =
             (rect.width() - icon_width - close_width - 2.0 * BUTTON_PADDING_X).max(1.0);
         let galley = if galley.size().x > text_width + 1.0 {
+            let font = TextStyle::Button.resolve(ui.style());
             let mut text_job =
                 egui::text::LayoutJob::simple(self.label.to_owned(), font, foreground, text_width);
             text_job.wrap.max_rows = 1;
@@ -100,26 +136,13 @@ impl<'a, T> Tab<'a, T> {
             rect,
             rounding,
             background,
-            if selected {
-                Stroke::new(1.0_f32, colors.border)
-            } else {
-                Stroke::NONE
-            },
+            outline,
             egui::StrokeKind::Middle,
         );
         let indicator = if vertical {
-            Rect::from_min_size(
-                rect.min,
-                Vec2::new(if selected { 3.0 } else { 1.0 }, rect.height()),
-            )
+            rect.with_max_x(rect.left() + thickness)
         } else {
-            Rect::from_min_size(
-                egui::pos2(
-                    rect.left(),
-                    rect.bottom() - if selected { 3.0 } else { 1.0 },
-                ),
-                Vec2::new(rect.width(), if selected { 3.0 } else { 1.0 }),
-            )
+            rect.with_min_y(rect.bottom() - thickness)
         };
         if selected {
             painter.add(crate::ui_ext::gradient_surface(
@@ -163,8 +186,8 @@ impl<'a, T> Tab<'a, T> {
             );
         }
         let close_clicked =
-            closable && tab_close_button(ui, rect, response.id, self.label, foreground);
-        (response.on_hover_text(self.label), close_clicked)
+            closable && tab_close_button(ui, rect, response.id, self.name, foreground);
+        (response.on_hover_text(self.name), close_clicked)
     }
 }
 
@@ -478,7 +501,11 @@ mod tests {
             |ctx| {
                 ctx.root_ui(|ui| {
                     egui::CentralPanel::default().show(ui, |ui| {
+                        assert!(Tab::row_fits(ui, &tabs));
                         TabBar::new("natural_tabs", 0, &tabs, &palette).show(ui);
+                        ui.allocate_ui(Vec2::new(140., CONTROL_HEIGHT), |narrow| {
+                            assert!(!Tab::row_fits(narrow, &tabs));
+                        });
                     })
                 });
             },
@@ -525,7 +552,7 @@ mod tests {
         use egui_kittest::{Harness, kittest::Queryable};
 
         let palette = AppPalette::default();
-        let tabs = [Tab::new(0, "First"), Tab::new(1, "Second")];
+        let tabs = [Tab::new(0, "First"), Tab::new(1, "Second").short_label("2")];
         let mut harness = Harness::builder()
             .with_context_setup(crate::ui_ext::configure_workbench_style)
             .build_ui_state(
@@ -540,6 +567,7 @@ mod tests {
                 (0, 0),
             );
 
+        assert!(harness.query_by_label("2").is_none());
         harness.get_by_label("Second").click();
         harness.run();
         assert_eq!(*harness.state(), (1, 1));

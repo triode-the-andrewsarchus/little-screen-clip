@@ -2,6 +2,7 @@
 mod calc;
 mod chart;
 mod dns;
+mod events;
 mod inspect;
 mod lan;
 mod links;
@@ -12,6 +13,7 @@ mod services;
 mod wake;
 mod web;
 
+use super::view;
 use crate::{
     AppPalette,
     ui_tabs::{Tab, TabBar},
@@ -166,12 +168,24 @@ impl Network {
     }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette, config: &WorkbenchConfig) {
         use Page::*;
-        let tabs = PAGES.map(|(page, name)| Tab::new(page, name));
+        let mut tabs = PAGES.map(|(page, name)| Tab::new(page, name));
+        if !Tab::row_fits(ui, &tabs) {
+            tabs = PAGES.map(|(page, name)| {
+                Tab::new(page, name).short_label(match page {
+                    Info => "Info",
+                    Connections => "Sockets",
+                    Speed => "LAN",
+                    Calculators => "Calc",
+                    Wake => "WoL",
+                    _ => name,
+                })
+            });
+        }
         if let Some(page) = TabBar::new("network_tool", self.page, &tabs, palette).show(ui) {
             self.suspend();
             self.page = page;
         }
-        ui.separator();
+        ui.add_space(3.);
         if matches!(
             self.page,
             Info | Health | Latency | Ping | Wake | Calculators | Events
@@ -188,11 +202,14 @@ impl Network {
                     Tls => self.web.tls(ui),
                     Url => self.web.url(ui),
                     Services => self.services.show(ui),
-                    Events => self.links.events(ui),
-                    Wifi => {
-                        ui.heading("Wi-Fi");
-                        ui.weak("TODO · Test with a wireless adapter before enabling wireless diagnostics.");
-                    }
+                    Events => self.links.log.show(ui),
+                    // TODO: validate on a real adapter before enabling Wi-Fi tools.
+                    Wifi => view::notice(
+                        ui,
+                        crate::Icon::Signal,
+                        "Wi-Fi diagnostics",
+                        "Planned for a future update",
+                    ),
                     Info => self.links.info(ui),
                     Health => self.monitors[0].show(ui, Health, &mut self.links),
                     Latency => self.monitors[1].show(ui, Latency, &mut self.links),
@@ -257,4 +274,59 @@ fn rate(mbps: u32) -> String {
     } else {
         format!("{} Gbps", mbps as f64 / 1000.)
     }
+}
+
+/// Resizable, virtualized local results. Copy uses the original value even
+/// when a long address or a process name has to be abbreviated on screen.
+fn table<'a, T, const N: usize>(
+    ui: &mut Ui,
+    headers: [&str; N],
+    columns: [egui_extras::Column; N],
+    rows: &[&'a T],
+    cells: impl Fn(&'a T) -> [&'a str; N],
+) {
+    let height = (ui.clip_rect().bottom() - ui.cursor().top() - 30.).max(126.);
+    let mut table = egui_extras::TableBuilder::new(ui)
+        .striped(true)
+        .resizable(true)
+        .max_scroll_height(height);
+    for column in columns {
+        table = table.column(column.clip(true));
+    }
+    table
+        .header(26., |mut header| {
+            for title in headers {
+                header.col(|ui| {
+                    ui.strong(title);
+                });
+            }
+        })
+        .body(|body| {
+            body.rows(28., rows.len(), |mut row| {
+                for value in cells(rows[row.index()]) {
+                    row.col(|ui| {
+                        if value.is_empty() {
+                            ui.weak("—");
+                            return;
+                        }
+                        let r = ui
+                            .add(
+                                egui::Label::new(value.replace(['\r', '\n'], "  "))
+                                    .truncate()
+                                    .sense(egui::Sense::click()),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::Copy);
+                        if r.clicked() {
+                            ui.ctx().copy_text(value.to_owned());
+                            ui.data_mut(|d| d.insert_temp(r.id, Instant::now()));
+                            ui.ctx().request_repaint_after(Duration::from_secs(1));
+                        }
+                        let copied = ui
+                            .data(|d| d.get_temp::<Instant>(r.id))
+                            .is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+                        r.on_hover_text(if copied { "Copied" } else { value });
+                    });
+                }
+            })
+        });
 }

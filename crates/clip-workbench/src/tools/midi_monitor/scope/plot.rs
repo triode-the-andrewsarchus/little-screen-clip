@@ -1,0 +1,382 @@
+use super::{Color32, History, Kind, Lane, Ui, decoder};
+use egui::{Align2, FontId, Painter, Rect, Response, Sense, Stroke, pos2, vec2};
+
+const BG: Color32 = Color32::from_rgb(19, 24, 32);
+const GRID: Color32 = Color32::from_rgb(44, 56, 72);
+pub(super) const DIM: Color32 = Color32::from_rgb(144, 162, 182);
+const MINT: Color32 = Color32::from_rgb(88, 223, 189);
+const BLUE: Color32 = Color32::from_rgb(102, 183, 255);
+const AMBER: Color32 = Color32::from_rgb(255, 189, 105);
+const ROSE: Color32 = Color32::from_rgb(255, 134, 142);
+const LILAC: Color32 = Color32::from_rgb(185, 157, 255);
+
+impl Kind {
+    fn color(self) -> Color32 {
+        match self {
+            Self::Keys | Self::Velocity => MINT,
+            Self::Bend => BLUE,
+            Self::Pressure | Self::Poly(_) => LILAC,
+            Self::Slide | Self::Pair(_) => ROSE,
+            Self::Clock => BLUE,
+            _ => AMBER,
+        }
+    }
+    fn display(self, v: f32) -> String {
+        match self {
+            Self::Keys => decoder::note(v as u8),
+            Self::Bend if v.abs() < 1. => "0".into(),
+            Self::Bend => format!("{v:+.0}"),
+            Self::Clock => format!("{v:.3} ms"),
+            _ => format!("{v:.0}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Window {
+    pub end: f64,
+    pub span: f64,
+    pub cursor: Option<f64>,
+}
+impl Window {
+    fn x(self, r: Rect, t: f64) -> f32 {
+        r.right() - r.width() * ((self.end - t) / self.span) as f32
+    }
+}
+pub(super) struct Graph<'a> {
+    pub history: &'a History,
+    pub lane: &'a Lane,
+    pub window: Window,
+}
+// Focused graphs reserve a shared axis gutter, so inspecting the same x
+// coordinate in several lanes always means the same instant.
+fn plot_rect(outer: Rect) -> Rect {
+    let detailed = outer.height() > 165.;
+    let inset = if detailed && outer.width() >= 430. {
+        85.
+    } else {
+        9.
+    };
+    Rect::from_min_max(
+        outer.min + vec2(inset, 25.),
+        outer.max - vec2(9., if detailed { 25. } else { 5. }),
+    )
+}
+fn range_labels(p: &Painter, r: Rect, kind: Kind, lo: f32, hi: f32) {
+    if r.left() - p.clip_rect().left() < 78. {
+        return;
+    }
+    let steps = if r.height() >= 200. { 4 } else { 2 };
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let v = egui::lerp(lo..=hi, t);
+        let y = egui::lerp(r.bottom()..=r.top(), t);
+        p.hline(r.x_range(), y, (1., GRID));
+        p.text(
+            pos2(r.left() - 7., y),
+            Align2::RIGHT_CENTER,
+            kind.display(v),
+            FontId::monospace(12.),
+            DIM,
+        );
+    }
+}
+impl Graph<'_> {
+    pub fn hover(&self, response: &Response) -> Option<f64> {
+        let r = plot_rect(response.rect);
+        let x = response.hover_pos()?.x;
+        Some(
+            self.window.end - self.window.span * ((r.right() - x) / r.width()).clamp(0., 1.) as f64,
+        )
+    }
+    fn samples(&self) -> impl DoubleEndedIterator<Item = (f64, f32)> + '_ {
+        let points = &self.history.lanes[self.lane];
+        let first = points.partition_point(|(t, _)| *t < self.window.end - self.window.span);
+        let last = points.partition_point(|(t, _)| *t <= self.window.end);
+        points.range(first.saturating_sub(1)..last).copied()
+    }
+    pub fn clock_summary(&self, ui: &mut Ui) {
+        let (mut count, mut sum, mut sumsq, mut max) = (0., 0., 0., 0f64);
+        for (_, v) in self
+            .samples()
+            .filter(|(t, _)| *t >= self.window.end - self.window.span)
+        {
+            let x = v as f64;
+            count += 1.;
+            sum += x;
+            sumsq += x * x;
+            max = max.max(x);
+        }
+        if count > 0. {
+            let mean = sum / count;
+            let sigma = (sumsq / count - mean * mean).max(0.).sqrt();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{count} ticks"));
+                ui.label(format!("Mean {mean:.3} ms"));
+                ui.label(format!("Jitter ±{sigma:.3} ms")).on_hover_text(
+                    "Standard deviation of tick intervals within the visible window",
+                );
+                ui.label(format!("Longest {max:.3} ms"));
+            });
+        }
+    }
+    pub fn render(&self, ui: &mut Ui, h: f32) -> Response {
+        let (outer, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+        if !ui.is_rect_visible(outer) {
+            return response;
+        }
+        let p = ui.painter_at(outer);
+        let kind = self.lane.kind;
+        let color = kind.color();
+        p.rect_filled(outer, 5., if response.hovered() { GRID } else { BG });
+        let inner = outer.shrink2(vec2(9., 5.));
+        let r = plot_rect(outer);
+        let cursor = self.hover(&response).or(self.window.cursor);
+        let display = self.readout(cursor);
+        p.text(
+            inner.left_top(),
+            Align2::LEFT_TOP,
+            kind.name(),
+            FontId::proportional(14.),
+            color,
+        );
+        p.text(
+            inner.right_top(),
+            Align2::RIGHT_TOP,
+            display,
+            FontId::monospace(14.),
+            Color32::WHITE,
+        );
+        self.grid(&p, r, inner);
+        match kind {
+            Kind::Keys => self.keys(&p, r),
+            Kind::Velocity => {
+                range_labels(&p, r, kind, 0., 127.);
+                self.velocity(&p.with_clip_rect(r), r);
+            }
+            _ => self.trace(&p, r),
+        }
+        let graph = p.with_clip_rect(r);
+        if let Some(t) = cursor {
+            let x = self.window.x(r, t);
+            graph.vline(x, r.y_range(), Stroke::new(1., Color32::WHITE));
+            if response.hovered() {
+                response
+                    .clone()
+                    .on_hover_text(format!("{t:.3} s    ·    Click to toggle focus"));
+            }
+        }
+        response.on_hover_cursor(egui::CursorIcon::Crosshair)
+    }
+    fn grid(&self, p: &Painter, r: Rect, inner: Rect) {
+        let ticks = if r.width() < 460. { 3 } else { 6 };
+        for i in 0..=ticks {
+            let t = i as f32 / ticks as f32;
+            let x = egui::lerp(r.x_range(), t);
+            p.vline(x, r.y_range(), Stroke::new(1., GRID));
+            if r.bottom() < inner.bottom() {
+                let when = self.window.end - self.window.span * (1. - t as f64);
+                if when < 0. {
+                    continue;
+                }
+                let align = if i == ticks {
+                    Align2::RIGHT_BOTTOM
+                } else if i == 0 {
+                    Align2::LEFT_BOTTOM
+                } else {
+                    Align2::CENTER_BOTTOM
+                };
+                p.text(
+                    pos2(x, inner.bottom()),
+                    align,
+                    format!("{when:.2} s"),
+                    FontId::monospace(12.),
+                    DIM,
+                );
+            }
+        }
+    }
+    fn notes(&self) -> impl DoubleEndedIterator<Item = &super::Note> + Clone {
+        self.history.notes.iter().filter(|n| {
+            n.source == self.lane.source
+                && Some(n.ch) == self.lane.ch
+                && n.start <= self.window.end
+                && n.stop
+                    .is_none_or(|t| t >= self.window.end - self.window.span)
+        })
+    }
+    fn readout(&self, cursor: Option<f64>) -> String {
+        if self.lane.kind == Kind::Keys
+            && let Some(t) = cursor
+        {
+            let mut active = self
+                .notes()
+                .rev()
+                .filter(|n| n.start <= t && n.stop.is_none_or(|end| end > t));
+            let mut keys = active
+                .by_ref()
+                .take(3)
+                .map(|n| decoder::note(n.key))
+                .collect::<Vec<_>>();
+            if keys.is_empty() {
+                return "—".into();
+            }
+            if active.next().is_some() {
+                keys.push("…".into());
+            }
+            return keys.join(" ");
+        }
+        self.samples()
+            .rev()
+            .find(|(t, _)| *t <= cursor.unwrap_or(self.window.end))
+            .map_or_else(|| "—".into(), |(_, v)| self.lane.kind.display(v))
+    }
+    fn keys(&self, p: &Painter, r: Rect) {
+        let notes = self.notes();
+        let (lo, hi) = notes.clone().fold((127., 0.), |(lo, hi): (f32, f32), n| {
+            (lo.min(n.key as f32), hi.max(n.key as f32))
+        });
+        let gap = (r.height() / (hi - lo + 1.).max(5.)).min(24.);
+        if r.left() - p.clip_rect().left() >= 78. {
+            let mut previous = f32::INFINITY;
+            for k in lo as u8..=hi as u8 {
+                let y = r.center().y - (k as f32 - (lo + hi) * 0.5) * gap;
+                if previous - y >= 16. {
+                    previous = y;
+                    p.hline(r.x_range(), y, (1., GRID));
+                    p.text(
+                        pos2(r.left() - 7., y),
+                        Align2::RIGHT_CENTER,
+                        decoder::note(k),
+                        FontId::monospace(12.),
+                        DIM,
+                    );
+                }
+            }
+        }
+        let p = p.with_clip_rect(r);
+        for n in notes {
+            let x = self.window.x(r, n.start).max(r.left());
+            let stop = self
+                .window
+                .x(r, n.stop.unwrap_or(self.window.end))
+                .min(r.right());
+            let y = r.center().y - ((n.key as f32) - (lo + hi) * 0.5) * gap;
+            let rect = Rect::from_min_size(
+                pos2(x, y - gap * 0.43),
+                vec2((stop - x - 1.).max(1.5), (gap * 0.86).max(1.5)),
+            );
+            p.rect_filled(
+                rect,
+                2.,
+                MINT.gamma_multiply(0.45 + 0.55 * (n.velocity as f32 / 127.)),
+            );
+            if gap >= 17. && rect.width() > 37. {
+                p.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    decoder::note(n.key),
+                    FontId::monospace(12.),
+                    BG,
+                );
+            }
+        }
+    }
+    fn velocity(&self, p: &Painter, r: Rect) {
+        for (t, v) in self.samples() {
+            let x = self.window.x(r, t);
+            let y = r.bottom() - r.height() * v / 127.;
+            p.vline(x, y..=r.bottom(), Stroke::new(3., MINT));
+            p.circle_filled(pos2(x, y), 2.5, MINT);
+        }
+    }
+    fn trace(&self, p: &Painter, r: Rect) {
+        let kind = self.lane.kind;
+        let (lo, hi) = if kind == Kind::Clock {
+            let (a, b) = self
+                .samples()
+                .fold((f32::MAX, 0f32), |(a, b), (_, v)| (a.min(v), b.max(v)));
+            if b == 0. {
+                return;
+            }
+            (a - 0.05, b + 0.05)
+        } else {
+            kind.range()
+        };
+        range_labels(p, r, kind, lo, hi);
+        let p = p.with_clip_rect(r);
+        let y = |v: f32| r.bottom() - r.height() * (v - lo) / (hi - lo);
+        let base = y(0.).clamp(r.top(), r.bottom());
+        p.hline(r.x_range(), base, Stroke::new(1., DIM));
+        let mut values = self.samples().peekable();
+        // A shared mesh avoids anti-aliased seams between adjacent steps.
+        let mut fill = egui::Mesh::default();
+        let mut paths = Vec::new();
+        let mut vertices = Vec::new();
+        let mut active = kind.color();
+        let mut prev = None;
+        while let Some((t, v)) = values.next() {
+            let x = self.window.x(r, t).max(r.left());
+            let next = values
+                .peek()
+                .map_or(r.right(), |(next, _)| self.window.x(r, *next));
+            let color = if v < 0. { ROSE } else { kind.color() };
+            let top = y(v);
+            if color != active && vertices.len() > 1 {
+                paths.push(egui::Shape::line(
+                    std::mem::take(&mut vertices),
+                    Stroke::new(1.5, active),
+                ));
+            }
+            if let Some(py) = prev
+                && vertices.is_empty()
+            {
+                vertices.push(pos2(x, py));
+            }
+            active = color;
+            vertices.extend([pos2(x, top), pos2(next, top)]);
+            prev = Some(top);
+            fill.add_colored_rect(
+                Rect::from_two_pos(pos2(x, top), pos2(next, base)),
+                color.gamma_multiply(0.26),
+            );
+        }
+        p.add(egui::Shape::mesh(fill));
+        p.extend(paths);
+        if vertices.len() > 1 {
+            p.add(egui::Shape::line(vertices, Stroke::new(1.5, active)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chord_readout_tracks_note_off_and_silence_instead_of_last_trigger() {
+        let mut h = History::default();
+        h.key("a".into(), 0, 0., 60, 90);
+        h.key("a".into(), 1, 0., 62, 50);
+        h.key("a".into(), 0, 0.5, 64, 100);
+        h.key("a".into(), 0, 1., 64, 0);
+        h.key("a".into(), 0, 1.5, 60, 0);
+        let lane = Lane {
+            source: "a".into(),
+            ch: Some(0),
+            kind: Kind::Keys,
+        };
+        let g = Graph {
+            history: &h,
+            lane: &lane,
+            window: Window {
+                end: 2.,
+                span: 2.,
+                cursor: None,
+            },
+        };
+        assert_eq!(g.readout(Some(0.7)), "E4 C4");
+        assert_eq!(g.readout(Some(1.)), "C4");
+        assert_eq!(g.readout(Some(1.55)), "—");
+    }
+}

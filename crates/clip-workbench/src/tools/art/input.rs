@@ -1,0 +1,40 @@
+//! A common reference, file and clipboard source for image tools.
+use super::palette::{
+    artwork::{Artwork, Reference},
+    files::Files,
+};
+use egui::Ui;
+
+#[derive(Default)]
+pub(super) struct Input {
+    pub(super) art: Option<Artwork>,
+    files: Files,
+    initial: bool,
+}
+impl Input {
+    pub(super) fn open(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
+        self.initial = true;
+        self.files.open_path(ctx, path);
+    }
+    pub(super) fn poll(&mut self, ui: &mut Ui, reference: Reference) -> bool {
+        if !self.initial {
+            self.files.reference(ui.ctx(), reference);
+            self.initial = true;
+        }
+        if let Some(a) = self.files.poll_image(ui.ctx()) {
+            self.art = Some(a);
+            return true;
+        }
+        false
+    }
+    pub(super) fn show(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>) {
+        ui.horizontal_wrapped(|ui| self.controls(ui, item));
+    }
+    pub(super) fn controls(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>) {
+        if let Some(a) = &self.art {
+            ui.strong(format!("{} × {}", a.full.width(), a.full.height()));
+        }
+        self.files.image_input(ui, item, self.art.as_ref());
+        self.files.notice_ui(ui);
+    }
+}

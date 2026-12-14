@@ -9,6 +9,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Speed {
     entered: bool,
+    setup_target: String,
     phase: Option<(usize, Instant)>,
     jobs: [Job<Report>; 2],
 }
@@ -40,9 +41,7 @@ impl Speed {
             .and_then(|s| s.parse::<SocketAddr>().ok())
             .filter(|a| a.port() != 0)
         else {
-            ui.heading("LAN speed");
-            ui.label("Disabled. Set lan_speed_target under [workbench] in config.toml to the iperf3 server’s IP and port, then reopen.");
-            ui.monospace("lan_speed_target = \"192.0.2.10:5201\"");
+            self.setup(ui, config);
             return;
         };
         if let Some((i, _)) = self.phase
@@ -90,6 +89,7 @@ impl Speed {
             .enumerate()
             {
                 let ui = &mut cols[i];
+                let color = crate::tools::view::trace_color(ui, color);
                 egui::Frame::group(ui.style())
                     .inner_margin(14)
                     .show(ui, |ui| {
@@ -109,6 +109,70 @@ impl Speed {
         });
     }
 
+    fn setup(&mut self, ui: &mut Ui, config: &WorkbenchConfig) {
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            ui.heading("LAN speed");
+            ui.strong("Disabled");
+        });
+        ui.label(
+            "Choose an iperf3 server on your LAN to enable automatic upload and download tests.",
+        );
+        ui.add_space(15.);
+        if config.lan_speed_target.is_some() {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                "The configured server needs a valid IP address and a nonzero port.",
+            );
+        }
+        ui.strong("1   Prepare the server");
+        ui.label("Run iperf3 on the other computer. The default TCP port is 5201.");
+        ui.horizontal(|ui| {
+            ui.monospace("iperf3 -s");
+            if ui.button("Copy command").clicked() {
+                ui.ctx().copy_text("iperf3 -s".into());
+            }
+        });
+        ui.add_space(12.);
+        ui.strong("2   Set the destination");
+        ui.label("Add the generated line to the [workbench] section of config.toml.");
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Server IP and port");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.setup_target)
+                    .desired_width(285.)
+                    .hint_text("192.0.2.10:5201"),
+            );
+            let address = self
+                .setup_target
+                .trim()
+                .parse::<SocketAddr>()
+                .ok()
+                .filter(|a| a.port() != 0);
+            if ui
+                .add_enabled(address.is_some(), egui::Button::new("Copy setting"))
+                .clicked()
+                && let Some(addr) = address
+            {
+                ui.ctx()
+                    .copy_text(format!(r#"lan_speed_target = "{addr}""#));
+            }
+            if self.setup_target.is_empty() {
+                ui.weak("Example");
+            } else if address.is_none() {
+                ui.colored_label(ui.visuals().error_fg_color, "Use IP:port or [IPv6]:port");
+            }
+        });
+        let target = if self.setup_target.trim().is_empty() {
+            "192.0.2.10:5201"
+        } else {
+            self.setup_target.trim()
+        };
+        ui.monospace(format!(r#"lan_speed_target = "{target}""#));
+        ui.add_space(12.);
+        ui.strong("3   Reopen the workbench");
+        ui.label("Opening this tab then runs five seconds in each direction. Leaving the tab stops the test.");
+    }
     fn progress(&self, ui: &mut Ui, i: usize) {
         if let Some((phase, start)) = self.phase {
             if phase == i {
