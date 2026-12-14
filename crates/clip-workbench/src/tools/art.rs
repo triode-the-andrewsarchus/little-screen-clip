@@ -103,6 +103,12 @@ pub(crate) struct Art {
 }
 
 impl Art {
+    pub(crate) fn poll_studio(&mut self, ctx: &Context, visible: bool) {
+        self.studio.poll(
+            ctx,
+            visible && self.tool == Tool::Palette && !self.capturing(),
+        );
+    }
     pub(crate) fn dismiss_selector(&mut self) -> bool {
         self.displays.dismiss()
     }

@@ -43,11 +43,11 @@ Select a node and choose an HSLuv view. Switching views preserves the selected c
 
 ![HSLuv square with a saturation bar](assets/art-palette-square.png)
 
-- Choose **Synth** or **Pedals** above the photo to switch between the built-in references without changing your palette.
-- Drop an image into **Open**, load a path, or use **Left hand** for a clipboard image. Drag the divider in **Split** to compare the original and recolored previews.
+- Choose **Synth**, **Pedals**, or **Cat** above the photo to switch between the built-in references without changing your palette.
+- Drop an image or palette JSON anywhere in Palette maker, or use **Open…** above the photo to browse files with Zenity. Under **Import**, you can enter a path or choose **Left hand** for a clipboard image. Drag the divider in **Split** to compare the original and recolored previews.
 - Click a swatch to copy its hex value. **Copy HEX** copies all distinct colors, one per line.
-- **Export** writes to a new absolute path. Choose a full-size recolored PNG, a one-pixel-high PNG strip, a GIMP palette (.gpl), or editable nodes and ramps (.json). Reopen the JSON with **Open**. It stores the graph separately from the image.
-- Images are limited to 16,777,216 pixels and recoloring supports up to 256 distinct colors. The preview uses a reduced image up to 512 pixels per side, so dither patterns can differ at full resolution. PNG export preserves the original alpha channel.
+- **Export** writes to a new absolute path. Choose a full-size recolored PNG, a one-pixel-high PNG strip, a GIMP palette (.gpl), or editable nodes and ramps (.json). Reopen the JSON with **Open…**. It stores the graph separately from the image.
+- Images are limited to 16,777,216 pixels and recoloring supports up to 256 distinct colors. Ordered dithering is selected by default. The original preview uses smooth scaling with a 2,048-pixel limit on the long edge. Sampling and export use the full image. The live recolored preview uses up to 512 pixels per side, so dither patterns can differ at full resolution. PNG export preserves the original alpha channel.
 
 ## Desktop support
 
