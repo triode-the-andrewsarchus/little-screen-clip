@@ -229,7 +229,7 @@ impl Art {
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
             let enabled = if self.tool == Tool::Palette {
-                self.studio.editor.toolbar(ui);
+                self.studio.toolbar(ui);
                 ui.separator();
                 self.studio.editor.node_selected()
             } else {

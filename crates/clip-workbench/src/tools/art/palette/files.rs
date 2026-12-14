@@ -12,7 +12,7 @@ use std::{io::Cursor, path::PathBuf, sync::atomic::AtomicBool, time::Duration};
 pub enum Loaded {
     Art(Artwork),
     Graph(Graph),
-    Saved,
+    Saved(PathBuf),
     Cancelled,
 }
 fn load(ctx: &Context, path: PathBuf) -> Result<Loaded, String> {
@@ -24,26 +24,27 @@ fn load(ctx: &Context, path: PathBuf) -> Result<Loaded, String> {
         decode(&read_file_snapshot(&path, 64 * 1024 * 1024)?, None)?,
     )))
 }
-fn choose_file(ctx: &Context, cancel: &AtomicBool) -> Result<Loaded, String> {
+fn choose_file(args: &[&str], cancel: &AtomicBool) -> Result<Option<PathBuf>, String> {
     use std::os::unix::ffi::OsStringExt;
     let output = little_clip_core::CommandRequest::new("zenity")
-        .args(["--file-selection", "--title=Open image or palette"])
+        .arg("--file-selection")
+        .args(args.iter().copied())
         .timeout(Duration::from_secs(600))
         .max_output_bytes(16 * 1024)
         .die_with_parent()
         .run_cancellable(cancel)
         .map_err(|e| e.to_string())?;
     if output.status.code() == Some(1) {
-        return Ok(Loaded::Cancelled);
+        return Ok(None);
     }
     if !output.status.success() || output.stdout_truncated {
-        return Err("File chooser failed. Drop an image or enter its path instead.".into());
+        return Err("File chooser failed. Enter a path below instead.".into());
     }
     let mut bytes = output.stdout;
     if bytes.last() == Some(&b'\n') {
         bytes.pop();
     }
-    load(ctx, std::ffi::OsString::from_vec(bytes).into())
+    Ok(Some(std::ffi::OsString::from_vec(bytes).into()))
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -86,12 +87,19 @@ impl Format {
         }
     }
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Panel {
+    Import,
+    Export,
+}
+
 #[derive(Default)]
 pub struct Files {
     job: Option<Task<Result<Loaded, String>>>,
     saving: bool,
     path: String,
-    export: bool,
+    panel: Option<Panel>,
+    destination: String,
     format: Format,
     notice: String,
 }
@@ -143,7 +151,7 @@ impl Files {
         self.job = None;
         self.saving = false;
         match result.map_err(|e| e.to_string()).and_then(|v| v) {
-            Ok(Loaded::Saved) => self.notice = "Saved".into(),
+            Ok(Loaded::Saved(path)) => self.notice = format!("Saved {}", path.display()),
             Ok(Loaded::Cancelled) => return None,
             Ok(v) => return Some(v),
             Err(e) => self.notice = e,
@@ -174,41 +182,57 @@ impl Files {
                 .add_enabled(chooser, egui::Button::new("Open…"))
                 .on_hover_text("Choose an image or palette JSON, or drop a file here.")
                 .on_disabled_hover_text(
-                    "Drop a file or enter a path below. The chooser requires Zenity.",
+                    "Drop a file or enter a path under Import. The chooser requires Zenity.",
                 )
                 .clicked()
             {
                 let ctx = ui.ctx().clone();
-                self.start(move |cancel| choose_file(&ctx, cancel));
+                self.start(move |cancel| {
+                    match choose_file(&["--title=Open image or palette"], cancel)? {
+                        Some(path) => load(&ctx, path),
+                        None => Ok(Loaded::Cancelled),
+                    }
+                });
             }
         });
+    }
+    pub fn toolbar(&mut self, ui: &mut Ui) {
+        for (panel, label) in [(Panel::Import, "Import"), (Panel::Export, "Export")] {
+            let open = self.panel == Some(panel);
+            if ui.selectable_label(open, label).clicked() {
+                self.panel = (!open).then_some(panel);
+            }
+        }
+        if self.job.is_some() {
+            ui.spinner();
+        }
     }
     pub fn show(
         &mut self,
         ui: &mut Ui,
         item: Option<&crate::ClipItem>,
         graph: &Graph,
-        map: &Mapping,
+        method: little_clip_ops::creative_fx::DitherMethod,
         art: &Artwork,
     ) {
-        let busy = self.job.is_some();
-        ui.add_enabled_ui(!busy, |ui| {
+        if let Some(panel) = self.panel {
+            ui.add_enabled_ui(self.job.is_none(), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak(format!("{} × {}", art.full.width(), art.full.height()));
+                    match panel {
+                        Panel::Import => self.input(ui, item),
+                        Panel::Export => self.output(ui, graph, method, art),
+                    }
+                });
+            });
+        }
+        if !self.notice.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.export, false, "Import");
-                ui.selectable_value(&mut self.export, true, "Export");
-                ui.separator();
-                if self.export {
-                    self.output(ui, graph, map, art);
-                } else {
-                    self.input(ui, item);
-                }
-                if busy {
-                    ui.spinner();
+                ui.label(&self.notice);
+                if ui.small_button("Dismiss").clicked() {
+                    self.notice.clear();
                 }
             });
-        });
-        if !self.notice.is_empty() {
-            ui.label(&self.notice);
         }
     }
     fn input(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>) {
@@ -240,9 +264,36 @@ impl Files {
             });
         }
     }
-    fn output(&mut self, ui: &mut Ui, graph: &Graph, map: &Mapping, art: &Artwork) {
+    pub fn save_image(&mut self, ui: &mut Ui, graph: &Graph, map: &Mapping, art: &Artwork) {
+        if !ui
+            .add_enabled(self.job.is_none(), egui::Button::new("Save PNG…"))
+            .on_hover_text(format!(
+                "Save the recolored image at {} × {} with the current dithering",
+                art.full.width(),
+                art.full.height()
+            ))
+            .clicked()
+        {
+            return;
+        }
+        if clip_studios::ui_ext::is_zenity_available() {
+            self.save(Format::Image, None, graph, map, art);
+        } else {
+            self.panel = Some(Panel::Export);
+            self.format = Format::Image;
+            self.notice = "Enter a new PNG path under Export".into();
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+        }
+    }
+    fn output(
+        &mut self,
+        ui: &mut Ui,
+        graph: &Graph,
+        method: little_clip_ops::creative_fx::DitherMethod,
+        art: &Artwork,
+    ) {
         for (format, title) in [
-            (Format::Image, "Art PNG"),
+            (Format::Image, "Recolored PNG"),
             (Format::Strip, "Strip PNG"),
             (Format::Project, "Nodes JSON"),
             (Format::Gimp, "GPL"),
@@ -250,26 +301,65 @@ impl Files {
             ui.selectable_value(&mut self.format, format, title);
         }
         ui.add(
-            egui::TextEdit::singleline(&mut self.path)
+            egui::TextEdit::singleline(&mut self.destination)
                 .desired_width(235.)
                 .hint_text("New absolute file path"),
         );
         if !ui.button("Save").clicked() {
             return;
         }
-        let path = PathBuf::from(self.path.trim());
+        let path = PathBuf::from(self.destination.trim());
         if !path.is_absolute() || path.file_name().is_none() {
             self.notice = "Enter an absolute file path".into();
             return;
         }
-        let (format, graph, map, img) = (self.format, graph.clone(), map.clone(), art.full.clone());
+        let map = Mapping {
+            colors: graph.colors(),
+            method,
+        };
+        self.save(self.format, Some(path), graph, &map, art);
+    }
+
+    fn save(
+        &mut self,
+        format: Format,
+        path: Option<PathBuf>,
+        graph: &Graph,
+        map: &Mapping,
+        art: &Artwork,
+    ) {
+        // Snapshot the preview settings before opening the chooser.
+        let (graph, map, img) = (graph.clone(), map.clone(), art.full.clone());
         self.saving = true;
         self.start(move |cancel| {
+            let path = match path {
+                Some(path) => path,
+                None => {
+                    let Some(mut path) = choose_file(
+                        &[
+                            "--save",
+                            "--title=Save recolored PNG",
+                            "--filename=recolored.png",
+                        ],
+                        cancel,
+                    )?
+                    else {
+                        return Ok(Loaded::Cancelled);
+                    };
+                    if !path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+                    {
+                        path.as_mut_os_string().push(".png");
+                    }
+                    path
+                }
+            };
             let dir = create_content_directory(path.parent().ok_or("Missing folder")?)
                 .map_err(|e| e.to_string())?;
             let bytes = format.encode(&graph, &map, &img, cancel)?;
             create_file_in(&path, &bytes, &dir)?;
-            Ok(Loaded::Saved)
+            Ok(Loaded::Saved(path))
         });
     }
 }
@@ -277,6 +367,26 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn image_export_dithers_the_entire_source_and_preserves_alpha() {
+        let graph = Graph::from_colors(vec![[0; 3], [255; 3]]);
+        let map = Mapping {
+            colors: graph.colors(),
+            method: little_clip_ops::creative_fx::DitherMethod::Bayer4x4,
+        };
+        let src = RgbaImage::from_pixel(1024, 8, image::Rgba([128, 128, 128, 76]));
+        let bytes = Format::Image
+            .encode(&graph, &map, &src, &AtomicBool::new(false))
+            .unwrap();
+        let result = decode(&bytes, Some("image/png")).unwrap();
+        assert_eq!(result.dimensions(), src.dimensions());
+        let colors: std::collections::HashSet<_> = result.pixels().map(|p| p.0).collect();
+        assert_eq!(
+            colors,
+            [[0, 0, 0, 76], [255, 255, 255, 76]].into_iter().collect()
+        );
+    }
+
     #[test]
     fn exports_reopen_with_palette_order_and_alpha_intact() {
         let graph = Graph::from_colors(vec![[0; 3], [255; 3]]);

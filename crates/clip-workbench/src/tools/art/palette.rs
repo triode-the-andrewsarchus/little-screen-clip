@@ -56,20 +56,38 @@ impl Studio {
             _ => {}
         }
     }
+    pub(super) fn toolbar(&mut self, ui: &mut Ui) {
+        self.editor.toolbar(ui);
+        if let Some(art) = &self.art {
+            ui.separator();
+            if ui
+                .add_enabled(!art.seeds.is_empty(), egui::Button::new("Extract"))
+                .on_hover_text("Build a palette from the reference image")
+                .clicked()
+            {
+                self.editor.replace(Graph::from_colors(art.seeds.clone()));
+            }
+            self.files.toolbar(ui);
+        }
+    }
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
         item: Option<&crate::ClipItem>,
         samples: &[(Region, Sample)],
     ) {
-        let height =
-            (ui.available_height() - 252.).clamp(226., (ui.available_width() / 3.).max(226.));
+        let available = ui.available_height();
         egui::ScrollArea::vertical().show(ui, |ui| {
             let Some(art) = self.art.as_ref() else {
                 self.files.initial(ui);
                 return;
             };
             let method = self.method.get_or_insert(DitherMethod::Bayer4x4);
+            let start = ui.cursor().top();
+            self.files.show(ui, item, &self.editor.graph, *method, art);
+            let controls = ui.cursor().top() - start;
+            let height =
+                (available - controls - 204.).clamp(226., (ui.available_width() / 3.).max(226.));
             let mut map = Mapping::default();
             ui.columns(3, |cols| {
                 let [graph, picker, ui] = cols else { return };
@@ -103,6 +121,7 @@ impl Studio {
                     ui.selectable_value(&mut self.view, View::Original, "Original");
                     ui.selectable_value(&mut self.view, View::Split, "Split");
                     ui.selectable_value(&mut self.view, View::Result, "Recolored");
+                    self.files.save_image(ui, &self.editor.graph, &map, art);
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Dither");
@@ -117,19 +136,6 @@ impl Studio {
             });
             ui.separator();
             swatches(ui, &map.colors, samples, &mut self.editor);
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                ui.weak(format!("{} × {}", art.full.width(), art.full.height()));
-                if ui
-                    .add_enabled(!art.seeds.is_empty(), egui::Button::new("Extract"))
-                    .on_hover_text("Build a palette from the image")
-                    .clicked()
-                {
-                    self.editor.replace(Graph::from_colors(art.seeds.clone()));
-                }
-                ui.separator();
-                self.files.show(ui, item, &self.editor.graph, &map, art);
-            });
         });
     }
 }
