@@ -1,5 +1,7 @@
 //! Screen-relative sizing for the fixed-size workbench popup.
 
+mod capture;
+pub(crate) use capture::{refocus_after_overlay, while_hidden};
 pub(crate) mod x11;
 
 use std::fs::{File, OpenOptions};
@@ -52,6 +54,7 @@ struct NiriWindow {
     id: u64,
     app_id: Option<String>,
     pid: Option<u32>,
+    workspace_id: Option<u64>,
     layout: Option<NiriWindowLayout>,
 }
 
@@ -106,29 +109,34 @@ pub(crate) fn claim_instance() -> Option<File> {
     }
 }
 
+fn workbench_window(
+    windows: Vec<NiriWindow>,
+    pid: Option<u32>,
+    expected_size: Option<Vec2>,
+) -> Option<NiriWindow> {
+    windows.into_iter().find(|window| {
+        window.app_id.as_deref() == Some("little-clip-workbench")
+            && pid.is_none_or(|pid| window.pid == Some(pid))
+            && expected_size.is_none_or(|size| {
+                window.layout.as_ref().is_some_and(|layout| {
+                    (layout.window_size[0] as f32 - size.x).abs() <= 2.0
+                        && (layout.window_size[1] as f32 - size.y).abs() <= 2.0
+                })
+            })
+    })
+}
 fn window_id(
     windows: Vec<NiriWindow>,
     pid: Option<u32>,
     expected_size: Option<Vec2>,
 ) -> Option<u64> {
-    windows
-        .into_iter()
-        .find(|window| {
-            window.app_id.as_deref() == Some("little-clip-workbench")
-                && pid.is_none_or(|pid| window.pid == Some(pid))
-                && expected_size.is_none_or(|size| {
-                    window.layout.as_ref().is_some_and(|layout| {
-                        (layout.window_size[0] as f32 - size.x).abs() <= 2.0
-                            && (layout.window_size[1] as f32 - size.y).abs() <= 2.0
-                    })
-                })
-        })
-        .map(|window| window.id)
+    workbench_window(windows, pid, expected_size).map(|w| w.id)
 }
 
 #[derive(Deserialize)]
 enum NiriResponse {
     Windows(Vec<NiriWindow>),
+    Workspaces(Vec<capture::Workspace>),
     FocusedOutput(Option<Output>),
     Handled,
 }
