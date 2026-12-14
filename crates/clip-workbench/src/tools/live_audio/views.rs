@@ -1,3 +1,5 @@
+mod mixer;
+mod rig;
 pub(super) mod tuner;
 use super::*;
 use egui::{Align2, FontId, Rect, Sense, Stroke, TextEdit, pos2, vec2};
@@ -9,15 +11,28 @@ const BLUE: Color32 = Color32::from_rgb(117, 182, 251);
 const BG: Color32 = Color32::from_rgb(19, 24, 32);
 const GRID: Color32 = Color32::from_rgb(49, 59, 74);
 const FG: Color32 = Color32::from_rgb(193, 208, 225);
-const LABEL_WIDTH: f32 = 128.;
 
-fn panel(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
-    egui::Frame::group(ui.style())
-        .inner_margin(10)
+fn panel(ui: &mut Ui, title: &str, accent: Color32, body: impl FnOnce(&mut Ui)) {
+    let compact = ui.spacing().interact_size.y <= 30.;
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .corner_radius(7)
+        .inner_margin(if compact { 7 } else { 12 })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).size(19.).strong());
-            ui.add_space(7.);
+            ui.horizontal(|ui| {
+                let (bar, _) = ui.allocate_exact_size(vec2(3., 17.), Sense::hover());
+                ui.painter()
+                    .rect_filled(bar, 1., crate::tools::view::trace_color(ui, accent));
+                ui.label(
+                    RichText::new(title)
+                        .size(if compact { 17. } else { 19. })
+                        .strong(),
+                );
+            });
+            if !compact {
+                ui.add_space(4.);
+            }
             body(ui);
         });
 }
@@ -26,112 +41,46 @@ fn graph(ui: &mut Ui, h: f32) -> (Rect, egui::Response) {
     ui.painter().rect_filled(r, 6., BG);
     (r, response)
 }
-fn label(ui: &mut Ui, name: &str) {
-    ui.allocate_ui_with_layout(
-        vec2(LABEL_WIDTH, 20.),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.set_width(LABEL_WIDTH);
-            ui.label(name);
-        },
-    );
-}
-fn choice(ui: &mut Ui, title: &str, choice: &mut Choice, labels: &[&str]) {
-    ui.horizontal(|ui| {
-        label(ui, title);
-        egui::ComboBox::from_id_salt(title)
-            .width(ui.available_width())
-            .selected_text(labels[choice.index])
-            .show_ui(ui, |ui| {
-                for (i, text) in labels.iter().enumerate() {
-                    ui.selectable_value(&mut choice.index, i, *text);
-                }
-            });
-    });
-    if choice.index == labels.len() - 1 {
-        ui.add(
-            TextEdit::singleline(&mut choice.file)
-                .hint_text("Absolute file path")
-                .desired_width(f32::INFINITY),
-        );
-    }
-}
-
 impl State {
-    pub(super) fn rig(&mut self, ui: &mut Ui) {
-        ui.columns(2, |cols| {
-            self.levels(&mut cols[0]);
-            waveform(&mut cols[1], &self.meter.phase, 82.);
-        });
-        ui.add_space(8.);
-        if ui.available_width() >= 830. {
-            ui.columns(2, |cols| {
-                self.routing(&mut cols[0]);
-                self.track(&mut cols[1]);
-            });
-        } else {
-            self.routing(ui);
-            self.track(ui);
+    pub(super) fn port_controls(&mut self, ui: &mut Ui) {
+        if ui
+            .add_enabled(self.session.is_none(), egui::Button::new("Scan ports"))
+            .clicked()
+        {
+            self.spawn(true);
         }
+        ui.add_enabled_ui(self.session.is_none(), |ui| {
+            egui::ComboBox::from_id_salt("hz")
+                .width(121.)
+                .selected_text(format!("{} Hz", self.setup.rate))
+                .show_ui(ui, |ui| {
+                    for hz in [44100, 48000, 88200, 96000] {
+                        ui.selectable_value(&mut self.setup.rate, hz, format!("{hz} Hz"));
+                    }
+                })
+                .response
+                .on_hover_text("PipeWire graph sample rate");
+        });
     }
     pub(super) fn routing(&mut self, ui: &mut Ui) {
-        panel(ui, "PipeWire routing", |ui| {
+        panel(ui, "PipeWire routing", BLUE, |ui| {
             if !self.started {
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(self.session.is_none(), egui::Button::new("Scan ports"))
-                        .clicked()
-                    {
-                        self.spawn(true);
-                    }
-                    ui.add_enabled_ui(self.session.is_none(), |ui| {
-                        egui::ComboBox::new("hz", "Rate")
-                            .selected_text(format!("{} Hz", self.setup.rate))
-                            .show_ui(ui, |ui| {
-                                for hz in [44100, 48000, 88200, 96000] {
-                                    ui.selectable_value(
-                                        &mut self.setup.rate,
-                                        hz,
-                                        format!("{hz} Hz"),
-                                    );
-                                }
-                            });
-                    });
-                });
-                ui.add_space(6.);
+                ui.horizontal_wrapped(|ui| self.port_controls(ui));
             }
-            ui.add_enabled_ui(self.session.is_none() || self.started, |ui| {
-                for &(i, _) in self.setup.route.mapping() {
-                    self.port(ui, i);
-                }
-                if self.setup.route != Route::Tone {
-                    ui.separator();
-                    ui.label("Stereo monitoring · optional");
-                }
-                self.port(ui, 5);
-                self.port(ui, 6);
-            });
-            if self.setup.route == Route::Pedals {
+            for &(i, _) in self.setup.route.mapping() {
+                self.port(ui, i);
+            }
+            if self.setup.route.instrument() {
+                self.hardware_switch(ui);
+            } else if self.setup.stereo_mics() && self.setup.route == Route::Mic {
+                self.mic_matching(ui);
+            }
+            if self.setup.route != Route::Tone {
                 ui.separator();
-                ui.add(
-                    egui::Slider::new(&mut self.signal.send, -60.0..=0.)
-                        .text("Dry send")
-                        .suffix(" dB"),
-                );
-                ui.label(if self.started {
-                    "Dry send active. Monitor plays the return."
-                } else {
-                    "Start activates the dry send. Monitor plays the return."
-                });
+                ui.label("Stereo monitoring · optional");
             }
-            if self.setup.route == Route::Pair {
-                ui.checkbox(&mut self.signal.matching,"Match mic levels automatically")
-                    .on_hover_text("Attenuates the louder microphone by up to 12 dB. Matching pauses below −60 dBFS.");
-                if self.signal.matching && self.started {
-                    let [l, r] = self.meter.trim.map(db);
-                    ui.monospace(format!("Trim     L {l:.1} dB     R {r:.1} dB"));
-                }
-            }
+            self.port(ui, 5);
+            self.port(ui, 6);
             ui.collapsing("Save routing in config.toml", |ui| self.config_section(ui));
         });
     }
@@ -165,38 +114,47 @@ impl State {
     }
     fn port(&mut self, ui: &mut Ui, i: usize) {
         ui.horizontal(|ui| {
-            label(
-                ui,
-                [
-                    "Microphone 1",
-                    "Microphone 2",
-                    "Instrument",
-                    "Return L",
-                    "Return R",
-                    "Monitor L",
-                    "Monitor R",
-                    "Pedal send",
-                ][i],
-            );
+            let name = [
+                "Mic 1",
+                "Mic 2",
+                "Instrument",
+                "Return L",
+                "Return R",
+                "Monitor L",
+                "Monitor R",
+                "Send",
+            ][i];
+            let title = ui
+                .allocate_ui_with_layout(
+                    vec2(86., 20.),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(86.);
+                        ui.strong(name).on_hover_text(LABELS[i])
+                    },
+                )
+                .inner;
             let ports = &self.ports[usize::from(i >= 5)];
             let slot = &mut self.setup.ports[i];
-            if self.started {
-                ui.add(
+            let response = if self.session.is_some() {
+                ui.add_sized(
+                    [ui.available_width(), ui.spacing().interact_size.y],
                     egui::Label::new(if slot.is_empty() {
                         "Unassigned"
                     } else {
                         slot.as_str()
                     })
-                    .truncate(),
+                    .truncate()
+                    .halign(egui::Align::LEFT),
                 )
-                .on_hover_text(slot.as_str());
+                .on_hover_text(slot.as_str())
             } else if ports.is_empty() {
                 ui.add(
                     TextEdit::singleline(slot)
                         .hint_text("Scan or paste port alias")
                         .desired_width(f32::INFINITY),
                 )
-                .on_hover_text(slot.as_str());
+                .on_hover_text(slot.as_str())
             } else {
                 let selected = if slot.is_empty() {
                     "Choose port…".to_owned()
@@ -216,42 +174,13 @@ impl State {
                         }
                     })
                     .response
-                    .on_hover_text(slot.as_str());
-            }
+                    .on_hover_text(slot.as_str())
+            };
+            response.labelled_by(title.id);
         });
     }
     fn track(&mut self, ui: &mut Ui) {
-        if self.setup.route.instrument() {
-            panel(ui, "Stereo effects", |ui| {
-                if self.started {
-                    for (title, name) in [
-                        ("Amp · NAM", effects::AMPS[self.setup.amp.index]),
-                        ("Cabinet · IR", effects::CABS[self.setup.cab.index]),
-                    ] {
-                        ui.horizontal(|ui| {
-                            label(ui, title);
-                            ui.strong(name);
-                        });
-                    }
-                } else {
-                    ui.add_enabled_ui(self.session.is_none(), |ui| {
-                        choice(ui, "Amp · NAM", &mut self.setup.amp, effects::AMPS);
-                        choice(ui, "Cabinet · IR", &mut self.setup.cab, effects::CABS);
-                    });
-                }
-                ui.collapsing("Formats & credits",|ui|{
-                    ui.label("Two independent NAM instances at full width. Mono or stereo WAV up to 2 s. Match the graph sample rate. Bundled presets use 48 kHz.");
-                    ui.hyperlink_to("Amp models by Sean Snaider · CC BY 4.0","https://github.com/SeanSnaider/BellyDSP/tree/6100f85509d9cb4f4e352b0f6551c9857bd09c85/content");
-                    ui.hyperlink_to("IRs by Jester Dyne Productions · CC0","https://www.jester-dyne-productions.com/");
-                });
-            });
-            ui.add_space(6.);
-        }
-        panel(ui, "Stereo recording", |ui| {
-            if let Some((path, _)) = &self.recording {
-                ui.monospace(path);
-                return;
-            }
+        panel(ui, "Stereo recording", Color32::LIGHT_RED, |ui| {
             if self.record_path.is_empty()
                 && !ui.memory(|m| m.has_focus(ui.scope_id().with("take")))
             {
@@ -267,82 +196,67 @@ impl State {
                     })
                     .unwrap_or_default();
             }
-            ui.add(
+            ui.add_enabled(
+                self.recording.is_none(),
                 TextEdit::singleline(&mut self.record_path)
                     .hint_text("WAV destination")
                     .id(ui.scope_id().with("take"))
                     .desired_width(f32::INFINITY),
-            );
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(self.started, egui::Button::new("Record WAV"))
-                    .clicked()
-                {
-                    self.error.clear();
-                    self.command(Command::Take(self.record_path.trim().into()));
+            )
+            .on_hover_text(&self.record_path);
+            ui.horizontal(|ui| {
+                if let Some((path, start)) = &self.recording {
+                    if ui.button("Finish WAV").clicked() {
+                        self.command(Command::Finish);
+                    }
+                    ui.colored_label(
+                        crate::tools::view::trace_color(ui, Color32::LIGHT_RED),
+                        format!("REC   {:.1} s", start.elapsed().as_secs_f32()),
+                    )
+                    .on_hover_text(path);
+                } else {
+                    if ui
+                        .add_enabled(
+                            self.started && !self.record_path.trim().is_empty(),
+                            egui::Button::new("Record WAV"),
+                        )
+                        .clicked()
+                    {
+                        self.error.clear();
+                        self.command(Command::Take(self.record_path.trim().into()));
+                    }
+                    if self.saved.is_empty() {
+                        ui.weak("32-bit float")
+                            .on_hover_text("Record the master before monitor gain.");
+                    } else {
+                        let name = std::path::Path::new(&self.saved)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(&self.saved);
+                        if ui
+                            .add(
+                                egui::Label::new(format!("Saved {name}"))
+                                    .truncate()
+                                    .sense(Sense::click()),
+                            )
+                            .on_hover_text(format!("{}\nClick to copy path", self.saved))
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(self.saved.clone());
+                        }
+                    }
                 }
-                ui.weak("32-bit float  ·  Before monitor gain");
             });
-            if !self.saved.is_empty() {
-                ui.label(format!("Saved {}", self.saved));
-            }
         });
     }
     fn levels(&self, ui: &mut Ui) {
-        let (r, response) = graph(ui, 82.);
-        response.on_hover_text("Bars show RMS, markers show peak levels in dBFS");
-        let p = ui.painter();
-        let bar = Rect::from_min_max(r.min + vec2(31., 11.), r.max - vec2(92., 24.));
-        let pos = |d: f32| bar.left() + ((d + 60.) / 60.).clamp(0., 1.) * bar.width();
-        for i in 0..2 {
-            let y = bar.top() + i as f32 * 25.;
-            let peak = db(self.meter.peak[i]);
-            let rms = db(self.meter.rms[i]);
-            p.text(
-                pos2(r.left() + 14., y + 9.),
-                Align2::CENTER_CENTER,
-                ["L", "R"][i],
-                FontId::monospace(14.),
-                FG,
-            );
-            let strip = |a, b| Rect::from_min_max(pos2(pos(a), y), pos2(pos(b), y + 18.));
-            p.rect_filled(strip(-60., 0.), 3., GRID);
-            p.rect_filled(strip(-60., rms), 3., if rms > -6. { GOLD } else { AQUA });
-            if peak > -60. {
-                p.vline(
-                    pos(peak),
-                    y..=y + 18.,
-                    Stroke::new(2., if peak >= 0. { Color32::LIGHT_RED } else { FG }),
-                );
-            }
-            let v = if peak > -120. {
-                format!("{peak:.1} dBFS")
-            } else {
-                "— dBFS".into()
-            };
-            p.text(
-                pos2(r.right() - 9., y + 9.),
-                Align2::RIGHT_CENTER,
-                v,
-                FontId::monospace(13.),
-                FG,
-            );
-        }
-        for d in [-60, -48, -36, -24, -18, -12, -6, 0] {
-            p.text(
-                pos2(pos(d as f32), r.bottom() - 11.),
-                Align2::CENTER_CENTER,
-                d,
-                FontId::monospace(11.),
-                FG,
-            );
-        }
+        mixer::meter(ui, &self.meter.peak, Some(&self.meter.rms));
     }
     pub(super) fn generator(&mut self, ui: &mut Ui) {
         if self.setup.route != Route::Tone {
             ui.label("Stop the current input to switch to the generator.");
             if self.session.is_none() && ui.button("Switch to generator").clicked() {
-                self.setup.route = Route::Tone;
+                self.select_source(Route::Tone);
             }
             return;
         }
@@ -642,7 +556,7 @@ impl State {
         });
         ui.add_space(8.);
         ui.columns(2, |cols| {
-            panel(&mut cols[0], "Stereo field", |ui| {
+            panel(&mut cols[0], "Stereo field", BLUE, |ui| {
                 let (r, _) = graph(ui, (ui.available_height() - 19.).clamp(176., 440.));
                 let p = ui.painter();
                 let radius = r.height() * 0.43;
@@ -669,7 +583,7 @@ impl State {
                     }
                 }
             });
-            panel(&mut cols[1], "Channel balance", |ui| {
+            panel(&mut cols[1], "Channel balance", AQUA, |ui| {
                 self.balance(ui);
             });
         });

@@ -1,5 +1,7 @@
 //! No file I/O, mutexes or analysis on the PipeWire data thread.
-use super::{Route, effects::Chain};
+pub(super) mod mix;
+use super::{Route, Signal, effects::Chain};
+use mix::{Fader::*, Mix, Parameters, Ramp};
 use std::{
     f32::consts::TAU,
     sync::{
@@ -20,10 +22,8 @@ pub const WAVES: &[&str] = &[
 #[derive(Default)]
 pub struct Controls {
     pub stop: AtomicBool,
-    pub monitor: AtomicBool,
+    mix: Parameters,
     pub matching: AtomicBool,
-    pub level: AtomicU32,
-    pub send: AtomicU32,
     pub frequency: AtomicU32,
     pub end: AtomicU32,
     pub seconds: AtomicU32,
@@ -33,14 +33,57 @@ pub struct Controls {
     pub actual_rate: AtomicU32,
     pub failed: AtomicBool,
 }
+impl Controls {
+    pub(super) fn publish_mix(&self, s: &Signal) {
+        self.mix.publish(s);
+    }
+    pub(super) fn fx_bypass(&self) -> bool {
+        self.mix.bypass()
+    }
+}
 fn value(a: &AtomicU32) -> f32 {
     f32::from_bits(a.load(Relaxed))
 }
 #[derive(Clone, Copy, Default)]
+pub struct Stages {
+    pub mic: [f32; 2],
+    pub instrument: f32,
+    pub send: f32,
+    pub returns: [f32; 2],
+    pub amp_in: [f32; 2],
+    pub amp_out: [f32; 2],
+    pub cab: [f32; 2],
+    pub monitor: [f32; 2],
+}
+impl Stages {
+    pub(super) fn peaks(&mut self, x: Self) {
+        self.instrument = self.instrument.max(x.instrument.abs());
+        self.send = self.send.max(x.send.abs());
+        for (dst, values) in [
+            (&mut self.mic, x.mic),
+            (&mut self.returns, x.returns),
+            (&mut self.amp_in, x.amp_in),
+            (&mut self.amp_out, x.amp_out),
+            (&mut self.cab, x.cab),
+            (&mut self.monitor, x.monitor),
+        ] {
+            for i in 0..2 {
+                dst[i] = dst[i].max(values[i].abs());
+            }
+        }
+    }
+}
+#[derive(Clone, Copy, Default)]
 pub struct Frame {
+    pub stages: Stages,
     pub audio: [f32; 2],
     pub dry: f32,
     pub trim: [f32; 2],
+}
+#[derive(Clone, Copy, Default)]
+pub(super) struct Sample {
+    pub frame: Frame,
+    pub mix: Mix,
 }
 #[derive(Default)]
 pub struct Tone {
@@ -129,114 +172,137 @@ impl Match {
     }
 }
 
+// These choices are immutable for the lifetime of one PipeWire graph.
+// A temporarily empty buffer is silence, not a change to mono routing.
+#[derive(Clone, Copy)]
+struct Wiring {
+    route: Route,
+    linked: [bool; 2],
+    hardware: bool,
+    monitors: bool,
+}
+impl Wiring {
+    fn pair(self, input: [f32; 2]) -> [f32; 2] {
+        match self.linked {
+            [true, false] => [input[0]; 2],
+            [false, true] => [input[1]; 2],
+            _ => input,
+        }
+    }
+    fn frame(self, [l, r, di]: [f32; 3], mix: Mix, matcher: &mut Match, matched: bool) -> Frame {
+        let mut f = Frame {
+            trim: [1.; 2],
+            ..Default::default()
+        };
+        let left = if self.linked[0] { l } else { 0. };
+        let right = if self.linked[1] { r } else { 0. };
+        match self.route {
+            Route::Mic => {
+                f.stages.mic = [left * mix[Mic1], right * mix[Mic2]];
+                f.audio = self.pair(f.stages.mic);
+                f.dry = f.audio[0];
+                if self.linked == [true, true] {
+                    matcher.apply(&mut f.audio, matched);
+                    f.trim = matcher.trim;
+                }
+            }
+            Route::Instrument => {
+                f.dry = di * mix[Instrument];
+                f.stages.instrument = f.dry;
+                f.stages.send = f.dry * mix[Send];
+                f.stages.returns = [left * mix[ReturnL], right * mix[ReturnR]];
+                f.audio = self
+                    .pair(f.stages.returns)
+                    .map(|x| blend(f.dry, x, mix[Hardware]));
+            }
+            Route::Tone => {
+                f.audio = [di; 2];
+                f.dry = di;
+            }
+        }
+        f
+    }
+}
+pub(super) fn blend(dry: f32, wet: f32, mix: f32) -> f32 {
+    (1. - mix) * dry + mix * wet
+}
+pub(super) fn finite(value: f32) -> f32 {
+    if value.is_finite() { value } else { 0. }
+}
+pub(super) const BLOCK: usize = 256;
 pub struct Engine {
     pub controls: Arc<Controls>,
     pub rate: u32,
-    route: Route,
+    wiring: Wiring,
     tone: Tone,
     matcher: Match,
     effects: Chain,
     queue: rtrb::Producer<Frame>,
-    monitor_gain: f32,
-    send_gain: f32,
+    gains: Ramp,
+    block: Box<[Sample; BLOCK]>,
 }
 impl Engine {
     pub fn new(
         route: Route,
+        targets: &[String; 6],
         rate: u32,
         effects: Chain,
         controls: Arc<Controls>,
         queue: rtrb::Producer<Frame>,
     ) -> Self {
-        Self {
+        let linked = [!targets[0].is_empty(), !targets[1].is_empty()];
+        let hardware = route.instrument() && !targets[5].is_empty() && linked.contains(&true);
+        let wiring = Wiring {
             route,
+            linked,
+            hardware,
+            monitors: !targets[3].is_empty() && !targets[4].is_empty(),
+        };
+        Self {
+            wiring,
             rate,
             effects,
+            gains: Ramp::new(rate, controls.mix.read(wiring)),
             controls,
             queue,
             matcher: Match::new(rate),
             tone: Tone::default(),
-            monitor_gain: 0.,
-            send_gain: 0.,
+            block: Box::new([Sample::default(); BLOCK]),
         }
     }
     pub fn process(&mut self, inputs: [&[f32]; 3], mut outputs: [&mut [f32]; 3], count: usize) {
         let c = &*self.controls;
-        let monitor = if c.monitor.load(Relaxed) {
-            value(&c.level)
-        } else {
-            0.
-        };
-        let send = if self.route == Route::Pedals {
-            value(&c.send)
-        } else {
-            0.
-        };
+        self.gains.set(c.mix.read(self.wiring));
         let matched = c.matching.load(Relaxed);
         let wave = c.wave.load(Relaxed);
         let (start, end, seconds) = (value(&c.frequency), value(&c.end), value(&c.seconds));
         if c.restart.swap(false, Relaxed) {
             self.tone = Tone::default();
         }
-        for offset in (0..count).step_by(256) {
-            let n = 256.min(count - offset);
-            let mut block = [[0.; 256]; 2];
-            let mut dry = [0.; 256];
-            for (i, d) in dry[..n].iter_mut().enumerate() {
-                let [l, r, di] = inputs.map(|s| {
-                    s.get(offset + i)
-                        .copied()
-                        .filter(|v| v.is_finite())
-                        .unwrap_or(0.)
-                });
-                *d = if self.route.instrument() { di } else { l };
-                let [left, right] = match self.route {
-                    Route::Tone => {
-                        let x = self.tone.next(wave, start, end, seconds, self.rate as f32);
-                        *d = x;
-                        [x; 2]
-                    }
-                    Route::Direct => [di; 2],
-                    Route::Pedals => [l, r],
-                    Route::Mic => [l; 2],
-                    Route::Pair => {
-                        let mut pair = [l, r];
-                        self.matcher.apply(&mut pair, matched);
-                        pair
-                    }
-                };
-                block[0][i] = left;
-                block[1][i] = right;
+        for offset in (0..count).step_by(BLOCK) {
+            let n = BLOCK.min(count - offset);
+            let block = &mut self.block[..n];
+            for (i, s) in block.iter_mut().enumerate() {
+                let mut input =
+                    inputs.map(|a| finite(a.get(offset + i).copied().unwrap_or_default()));
+                if self.wiring.route == Route::Tone {
+                    input[2] = self.tone.next(wave, start, end, seconds, self.rate as f32);
+                }
+                s.mix = self.gains.next();
+                s.frame = self.wiring.frame(input, s.mix, &mut self.matcher, matched);
             }
-            for (ch, buf) in block.iter_mut().enumerate() {
-                self.effects.apply(ch, &mut buf[..n]);
-            }
-            for (i, d) in dry[..n].iter().copied().enumerate() {
-                self.monitor_gain += (monitor - self.monitor_gain) * 0.005;
-                self.send_gain += (send - self.send_gain) * 0.005;
-                let audio = std::array::from_fn(|ch| {
-                    let x = block[ch][i];
-                    if x.is_finite() { x } else { 0. }
-                });
-                let signals = [
-                    audio[0] * self.monitor_gain,
-                    audio[1] * self.monitor_gain,
-                    d * self.send_gain,
-                ];
-                for (out, v) in outputs.iter_mut().zip(signals) {
+            self.effects.process(block);
+            for (i, s) in block.iter_mut().enumerate() {
+                let f = &mut s.frame;
+                f.audio = f.audio.map(|x| finite(x * s.mix[Master]));
+                f.stages.monitor = f.audio.map(|x| x * s.mix[Monitor]);
+                let [l, r] = f.stages.monitor;
+                for (out, v) in outputs.iter_mut().zip([l, r, f.stages.send]) {
                     if let Some(slot) = out.get_mut(offset + i) {
-                        *slot = v.clamp(-1., 1.);
+                        *slot = finite(v).clamp(-1., 1.);
                     }
                 }
-                if self
-                    .queue
-                    .push(Frame {
-                        audio,
-                        dry: d,
-                        trim: self.matcher.trim,
-                    })
-                    .is_err()
-                {
+                if self.queue.push(*f).is_err() {
                     c.dropped.fetch_add(1, Relaxed);
                 }
             }
@@ -245,39 +311,4 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn match_reduces_only_hotter_mic_and_gates_silence() {
-        let mut m = Match::new(48000);
-        for _ in 0..240000 {
-            m.apply(&mut [0.8, 0.2], true);
-        }
-        assert!((m.trim[0] - 0.25).abs() < 0.005);
-        assert_eq!(m.trim[1], 1.);
-        let mut m = Match::new(48000);
-        for _ in 0..96000 {
-            m.apply(&mut [0., 0.8], true);
-        }
-        assert_eq!(m.trim, [1.; 2]);
-    }
-    #[test]
-    fn pedal_send_uses_dry_while_recording_uses_returns_and_monitor_is_muted() {
-        let controls = Arc::new(Controls::default());
-        controls.send.store(0.5_f32.to_bits(), Relaxed);
-        let (tx, mut rx) = rtrb::RingBuffer::new(2048);
-        let mut e = Engine::new(Route::Pedals, 48000, Chain::default(), controls, tx);
-        let mut send = [0.; 2048];
-        let mut left = [1.; 2048];
-        e.process(
-            [&[0.1; 2048], &[0.7; 2048], &[0.8; 2048]],
-            [&mut left, &mut [], &mut send],
-            2048,
-        );
-        assert!((send[2047] - 0.4).abs() < 0.001);
-        assert_eq!(left, [0.; 2048]);
-        let f = rx.pop().unwrap();
-        assert_eq!(f.audio, [0.1, 0.7]);
-        assert_eq!(f.dry, 0.8);
-    }
-}
+mod tests;

@@ -36,40 +36,29 @@ const LABELS: [&str; 8] = [
     "MONITOR_R",
     "HW_FX_SEND_MONO",
 ];
-const ROUTES: [Route; 5] = [
-    Route::Mic,
-    Route::Pair,
-    Route::Direct,
-    Route::Pedals,
-    Route::Tone,
-];
+const ROUTES: [Route; 3] = [Route::Mic, Route::Instrument, Route::Tone];
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Route {
     Mic,
-    Pair,
-    Direct,
-    Pedals,
+    Instrument,
     Tone,
 }
 impl Route {
     fn name(self) -> &'static str {
         match self {
-            Self::Mic => "Mic",
-            Self::Pair => "Stereo mics",
-            Self::Direct => "Instrument",
-            Self::Pedals => "Pedal loop",
+            Self::Mic => "Microphones",
+            Self::Instrument => "Instrument",
             Self::Tone => "Generator",
         }
     }
     fn instrument(self) -> bool {
-        matches!(self, Self::Direct | Self::Pedals)
+        self == Self::Instrument
     }
+    // (UI channel, PipeWire graph port)
     fn mapping(self) -> &'static [(usize, usize)] {
         match self {
-            Self::Mic => &[(0, 0)],
-            Self::Pair => &[(0, 0), (1, 1)],
-            Self::Direct => &[(2, 2)],
-            Self::Pedals => &[(2, 2), (7, 5), (3, 0), (4, 1)],
+            Self::Mic => &[(0, 0), (1, 1)],
+            Self::Instrument => &[(2, 2), (7, 5), (3, 0), (4, 1)],
             Self::Tone => &[],
         }
     }
@@ -94,25 +83,63 @@ impl Default for Setup {
     }
 }
 impl Setup {
+    fn assigned(&self, channel: usize) -> bool {
+        !self.ports[channel].trim().is_empty()
+    }
     fn monitors(&self) -> bool {
-        self.ports[5..=6].iter().all(|s| !s.is_empty())
+        self.assigned(5) && self.assigned(6)
+    }
+    fn stereo_mics(&self) -> bool {
+        self.assigned(0) && self.assigned(1)
+    }
+    fn any_hardware_port(&self) -> bool {
+        [3, 4, 7].into_iter().any(|i| self.assigned(i))
+    }
+    /// A running graph accepts live bypass changes only with a wired loop.
+    fn hardware_fx(&self) -> bool {
+        self.route.instrument() && self.assigned(7) && (self.assigned(3) || self.assigned(4))
     }
     fn targets(&self) -> Result<[String; 6], String> {
+        self.targets_for(false)
+    }
+    fn validate_ports(&self, bypass: bool) -> Result<(), String> {
+        match self.route {
+            Route::Mic if !self.assigned(0) && !self.assigned(1) => {
+                return Err("Choose at least one microphone input".into());
+            }
+            Route::Instrument if !self.assigned(2) => {
+                return Err("Choose the instrument input".into());
+            }
+            Route::Instrument if !bypass && !self.hardware_fx() && self.any_hardware_port() => {
+                return Err(
+                    "Choose a pedal send and at least one return, or bypass hardware FX".into(),
+                );
+            }
+            _ => {}
+        }
+        if !self.monitors() && (self.route == Route::Tone || self.assigned(5) || self.assigned(6)) {
+            return Err("Choose both monitor outputs".into());
+        }
+        Ok(())
+    }
+    fn targets_for(&self, bypass: bool) -> Result<[String; 6], String> {
+        self.validate_ports(bypass)?;
+        if self.route.instrument() {
+            self.amp.validate(self.rate, effects::AMPS)?;
+            self.cab.validate(self.rate, effects::CABS)?;
+        }
         let mut targets: [String; 6] = Default::default();
-        let need_outputs =
-            self.route == Route::Tone || self.ports[5..=6].iter().any(|s| !s.is_empty());
-        let monitors = if need_outputs {
-            &[(5, 3), (6, 4)][..]
-        } else {
-            &[]
-        };
-        for &(source, target) in self.route.mapping().iter().chain(monitors) {
-            let port = self.ports[source].trim();
+        for &(channel, target) in self.route.mapping().iter().chain(&[(5, 3), (6, 4)]) {
+            // Incomplete bypassed loops must never activate a send or read a return.
+            if matches!(channel, 3 | 4 | 7) && !self.hardware_fx() {
+                continue;
+            }
+            let port = self.ports[channel].trim();
             if port.is_empty() {
-                return Err(format!("Choose {} on Live rig", LABELS[source]));
+                continue;
             }
             if targets.iter().any(|target| target == port) {
-                return Err(format!("Choose a separate port for {}", LABELS[source]));
+                return Err(format!("Choose a separate port for {}", LABELS[channel]));
             }
             targets[target] = port.into();
         }
@@ -121,6 +148,18 @@ impl Setup {
 }
 
 struct Signal {
+    mic: [f32; 2],
+    instrument: f32,
+    returns: [f32; 2],
+    amp_in: f32,
+    amp_out: f32,
+    eq: [f32; 3],
+    cab_out: f32,
+    cab_mix: f32,
+    master: f32,
+    fx_bypass: bool,
+    amp_bypass: bool,
+    cab_bypass: bool,
     level: f32,
     send: f32,
     matching: bool,
@@ -133,6 +172,18 @@ struct Signal {
 impl Default for Signal {
     fn default() -> Self {
         Self {
+            mic: [0.; 2],
+            instrument: 0.,
+            returns: [0.; 2],
+            amp_in: 0.,
+            amp_out: 0.,
+            eq: [0.; 3],
+            cab_out: 0.,
+            cab_mix: 1.,
+            master: 0.,
+            fx_bypass: false,
+            amp_bypass: false,
+            cab_bypass: false,
             level: -24.,
             send: -12.,
             matching: false,
@@ -146,12 +197,10 @@ impl Default for Signal {
 }
 impl Signal {
     fn publish(&self, c: &Controls) {
-        c.monitor.store(self.monitor, Relaxed);
+        c.publish_mix(self);
         c.matching.store(self.matching, Relaxed);
         c.wave.store(self.wave as u32, Relaxed);
         for (slot, x) in [
-            (&c.level, 10f32.powf(self.level / 20.)),
-            (&c.send, 10f32.powf(self.send / 20.)),
             (&c.frequency, self.start),
             (&c.end, self.end),
             (&c.seconds, self.seconds),
@@ -183,6 +232,7 @@ pub(super) struct State {
     routing_open: bool,
     hide_hold: bool,
     previous: Option<usize>,
+    last_input: Option<Route>,
 }
 impl State {
     pub(super) fn configure(&mut self, config: &BTreeMap<String, String>) {
@@ -191,12 +241,16 @@ impl State {
         }
         self.config.clone_from(config);
         self.setup.ports = LABELS.map(|key| config.get(key).cloned().unwrap_or_default());
+        let old_cab = self.setup.cab.index;
         for (choice, key, count) in [
             (&mut self.setup.amp, "NAM", effects::AMPS.len()),
             (&mut self.setup.cab, "IR", effects::CABS.len()),
         ] {
             choice.file = config.get(key).cloned().unwrap_or_default();
             choice.index = if choice.file.is_empty() { 0 } else { count - 1 };
+        }
+        if old_cab != self.setup.cab.index {
+            self.signal.cab_out = effects::cabinet_trim(self.setup.cab.index);
         }
     }
     pub(super) fn suspend(&mut self) {
@@ -268,6 +322,7 @@ impl State {
             self.started = false;
             if !self.scanning {
                 self.signal.monitor = false;
+                self.meter = Default::default();
             }
             self.scanning = false;
             self.recording = None;
@@ -290,9 +345,12 @@ impl State {
         if self.previous != Some(index) {
             self.freeze = false;
             self.routing_open = false;
-            if index == 4 && self.session.is_none() {
-                self.setup.route = Route::Tone;
-                self.signal.monitor = false;
+            if self.session.is_none() {
+                if index == 4 {
+                    self.select_source(Route::Tone);
+                } else if index == 0 && self.setup.route == Route::Tone {
+                    self.select_source(self.last_input.unwrap_or(Route::Mic));
+                }
             }
             self.previous = Some(index);
         }
@@ -331,24 +389,47 @@ impl State {
             });
         self.signal.publish(&self.controls);
     }
+    fn select_source(&mut self, route: Route) {
+        if self.setup.route == route {
+            return;
+        }
+        if self.setup.route != Route::Tone {
+            self.last_input = Some(self.setup.route);
+        }
+        self.setup.route = route;
+        self.signal.monitor = false;
+        self.meter = Default::default();
+        self.trace.clear();
+        self.history.clear();
+        self.error.clear();
+    }
+
+    fn source_buttons(&mut self, ui: &mut Ui, index: usize) {
+        for source in ROUTES {
+            if index == 0 && source == Route::Tone && self.setup.route != Route::Tone {
+                continue;
+            }
+            if ui
+                .add_enabled(
+                    self.session.is_none(),
+                    egui::Button::selectable(self.setup.route == source, source.name()),
+                )
+                .on_disabled_hover_text("Stop before switching inputs")
+                .clicked()
+            {
+                self.select_source(source);
+            }
+        }
+        ui.separator();
+        if index == 0 {
+            self.port_controls(ui);
+            ui.separator();
+        }
+    }
     fn transport(&mut self, ui: &mut Ui, index: usize) {
         let idle = self.session.is_none();
-        let locked = index == 4 && idle;
-        if idle && !locked {
-            ui.label("Source");
-            egui::ComboBox::from_id_salt("source")
-                .selected_text(self.setup.route.name())
-                .width(145.)
-                .show_ui(ui, |ui| {
-                    for src in ROUTES {
-                        if ui
-                            .selectable_value(&mut self.setup.route, src, src.name())
-                            .changed()
-                        {
-                            self.signal.monitor = false;
-                        }
-                    }
-                });
+        if index == 0 || (idle && index != 4) {
+            self.source_buttons(ui, index);
         } else {
             ui.strong(self.setup.route.name());
         }
@@ -363,30 +444,19 @@ impl State {
                 } else {
                     "Opening…"
                 });
-            } else {
+            } else if index != 0 {
                 ui.label(format!("{} Hz", self.setup.rate));
             }
             return;
         }
-        let issue = self.setup.targets().err();
+        let issue = self.setup.targets_for(self.signal.fx_bypass).err();
         if matches!(index, 1..=3) {
             ui.toggle_value(&mut self.routing_open, "Routing");
         }
-        let start = ui.add_enabled(
-            issue.is_none(),
-            egui::Button::new(RichText::new("Start").strong()),
-        );
+        let start = super::view::primary(ui, "Start", issue.is_none());
         if let Some(detail) = issue {
-            let short = detail.replace(
-                "on Live rig",
-                if self.routing_open || matches!(index, 0 | 4) {
-                    "below"
-                } else {
-                    "in Routing"
-                },
-            );
-            ui.label(short);
-        } else if start.clicked() {
+            ui.weak(detail);
+        } else if start {
             self.routing_open = false;
             self.spawn(false);
         }
@@ -396,10 +466,16 @@ impl State {
             self.transport(ui, index);
             if self.setup.monitors() {
                 ui.separator();
-                ui.checkbox(&mut self.signal.monitor, "Monitor");
-                ui.add(egui::Slider::new(&mut self.signal.level, -60.0..=0.).suffix(" dB"));
+                ui.checkbox(&mut self.signal.monitor, "Monitor")
+                    .on_hover_text(
+                        "Listen through the stereo outputs. Recording and the hardware send stay independent.",
+                    );
+                if index != 0 {
+                    ui.add(egui::Slider::new(&mut self.signal.level, -60.0..=0.).suffix(" dB"))
+                        .on_hover_text("Monitor level in dB");
+                }
             }
-            if let Some((_, start)) = &self.recording {
+            if index != 0 && let Some((_, start)) = &self.recording {
                 ui.colored_label(
                     Color32::LIGHT_RED,
                     format!("REC  {:.1} s", start.elapsed().as_secs_f32()),
@@ -432,6 +508,48 @@ impl Drop for State {
 mod tests {
     use super::*;
     #[test]
+    fn the_rig_derives_mic_and_loop_layouts_from_the_patch_and_keeps_ports_on_bypass() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut rig = State::default();
+        rig.setup.ports = LABELS.map(|label| format!("Interface:{label}"));
+        rig.setup.ports[0].clear();
+        rig.setup.amp.index = 1;
+        rig.setup.cab.index = 1;
+        let mut h = Harness::builder()
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .with_size([1177., 640.])
+            .build_ui_state(|ui, state| state.show(ui, 0), rig);
+        h.get_by_label("Mono  ·  Mic 2 to both channels");
+        h.get_by_label("Instrument").click();
+        h.run();
+        h.get_by_label("Stereo return");
+        for name in [
+            "Input gain",
+            "Bass",
+            "Mid",
+            "Treble",
+            "Output",
+            "Mix",
+            "Wet gain",
+        ] {
+            assert!(
+                h.get_all_by_label(name)
+                    .all(|widget| widget.rect().bottom() <= 640.)
+            );
+        }
+        let ports = h.state().setup.ports.clone();
+        h.get_by_label("Bypass FX").click();
+        h.run();
+        assert!(h.state().signal.fx_bypass);
+        assert_eq!(h.state().setup.ports, ports);
+        h.get_by_label("Direct input");
+        h.get_by_label("Microphones").click();
+        h.run();
+        assert!(h.state().setup.route == Route::Mic);
+        assert!(!h.state().signal.monitor);
+    }
+
+    #[test]
     fn config_roles_resolve_to_distinct_pedal_channels_and_muted_monitors() {
         let mut state = State::default();
         let cfg = LABELS
@@ -439,7 +557,7 @@ mod tests {
             .map(|s| (s.to_owned(), format!("interface:{s}")))
             .collect();
         state.configure(&cfg);
-        state.setup.route = Route::Pedals;
+        state.setup.route = Route::Instrument;
         let targets = state.setup.targets().unwrap();
         assert_eq!(
             targets,
@@ -454,7 +572,69 @@ mod tests {
         let mut setup = Setup::default();
         setup.ports[0] = "Card:input 1".to_owned();
         assert!(setup.targets().is_ok());
-        setup.route = Route::Pair;
+        assert!(!setup.stereo_mics());
+        setup.ports.swap(0, 1);
+        assert_eq!(setup.targets().unwrap()[1], "Card:input 1");
+        setup.ports[0] = "Card:input 2".into();
+        assert!(setup.stereo_mics());
+        setup.ports[5] = "Card:out 1".into();
         assert!(setup.targets().is_err());
+    }
+    #[test]
+    fn incomplete_pedal_loop_requires_bypass_and_does_not_link_or_send() {
+        let mut setup = Setup {
+            route: Route::Instrument,
+            ..Default::default()
+        };
+        assert!(setup.targets_for(true).is_err());
+        setup.ports[2] = "DI".into();
+        assert!(setup.targets().is_ok());
+        for port in [7, 3, 4] {
+            setup.ports[port] = "partial".into();
+            assert!(setup.targets().is_err());
+            assert!(!setup.hardware_fx());
+            assert_eq!(setup.targets_for(true).unwrap(), ["", "", "DI", "", "", ""]);
+            setup.ports[port].clear();
+        }
+        setup.ports[7] = "send".into();
+        setup.ports[4] = "mono".into();
+        assert!(setup.hardware_fx());
+        assert_eq!(setup.targets().unwrap(), ["", "mono", "DI", "", "", "send"]);
+        assert_eq!(setup.targets_for(true), setup.targets());
+    }
+    #[test]
+    fn rig_checks_model_requirements_before_connecting_instrument_ports() {
+        let mut setup = Setup {
+            route: Route::Instrument,
+            rate: 44100,
+            ..Default::default()
+        };
+        setup.ports[2] = "guitar".into();
+        assert!(setup.targets().is_ok());
+        setup.cab.index = 1;
+        assert!(setup.targets().unwrap_err().contains("48"));
+        setup.rate = 48000;
+        assert!(setup.targets().is_ok());
+        setup.amp.index = effects::AMPS.len() - 1;
+        assert!(setup.targets().unwrap_err().contains("NAM"));
+        setup.route = Route::Mic;
+        setup.ports[0] = "vocal".into();
+        assert!(setup.targets().is_ok());
+    }
+
+    #[test]
+    fn generator_requires_distinct_monitors_and_ignores_the_input_patch() {
+        let mut setup = Setup {
+            route: Route::Tone,
+            ..Default::default()
+        };
+        setup.ports[0] = "out".into();
+        assert!(setup.targets().is_err());
+        setup.ports[5] = "out".into();
+        assert!(setup.targets().is_err());
+        setup.ports[6] = " out ".into();
+        assert!(setup.targets().is_err());
+        setup.ports[6] = "R".into();
+        assert_eq!(setup.targets().unwrap(), ["", "", "", "out", "R", ""]);
     }
 }
