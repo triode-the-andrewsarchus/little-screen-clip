@@ -14,7 +14,7 @@ Choose **Measure screen** and drag in either direction. Width and height include
 
 ## Color picker
 
-Choose **Pick from screen** and click a pixel or drag a rectangle. Click a swatch to copy its hex value. The RGB button copies CSS functional notation.
+Choose **Pick from screen** and click a pixel or drag a rectangle. Click a swatch to copy its hex value. Current and previous colors each have buttons to copy the hex value or CSS `rgb()` notation.
 
 - **Average** rounds each channel’s arithmetic mean to the nearest byte.
 - **Most common** counts exact RGB matches and shows the winning percentage. If colors tie, the first to reach that count in top-to-bottom, left-to-right order wins.
@@ -43,7 +43,7 @@ Select a node and choose an HSLuv view. Switching views preserves the selected c
 
 ![HSLuv square with a saturation bar](assets/art-palette-square.png)
 
-- Choose **Synth** or **Pedals** under **Open** to switch between the built-in references without changing your palette.
+- Choose **Synth** or **Pedals** above the photo to switch between the built-in references without changing your palette.
 - Drop an image into **Open**, load a path, or use **Left hand** for a clipboard image. Drag the divider in **Split** to compare the original and recolored previews.
 - Click a swatch to copy its hex value. **Copy HEX** copies all distinct colors, one per line.
 - **Export** writes to a new absolute path. Choose a full-size recolored PNG, a one-pixel-high PNG strip, a GIMP palette (.gpl), or editable nodes and ramps (.json). Reopen the JSON with **Open**. It stores the graph separately from the image.

@@ -118,6 +118,21 @@ impl Files {
         }
         None
     }
+    pub fn references(&mut self, ui: &mut Ui, art: &Artwork) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Reference");
+            for (source, name) in [(Reference::Synth, "Synth"), (Reference::Pedals, "Pedals")] {
+                let selected = art.reference == Some(source);
+                if ui
+                    .add_enabled(self.job.is_none(), egui::Button::selectable(selected, name))
+                    .clicked()
+                    && !selected
+                {
+                    self.reference(ui.ctx(), source);
+                }
+            }
+        });
+    }
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -136,18 +151,6 @@ impl Files {
                     self.output(ui, graph, map, art);
                 } else {
                     self.input(ui, item);
-                    ui.separator();
-                    for (source, name) in
-                        [(Reference::Synth, "Synth"), (Reference::Pedals, "Pedals")]
-                    {
-                        if ui
-                            .selectable_label(art.reference == Some(source), name)
-                            .clicked()
-                            && self.job.is_none()
-                        {
-                            self.reference(ui.ctx(), source);
-                        }
-                    }
                 }
                 if busy {
                     ui.spinner();

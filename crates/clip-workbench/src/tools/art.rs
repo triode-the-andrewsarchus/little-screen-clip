@@ -356,28 +356,29 @@ fn color_history(ui: &mut Ui, colors: &mut Vec<(Region, Sample)>) {
         ui.add_space(12.);
         ui.separator();
         ui.strong("Previous colors");
-        ui.horizontal_wrapped(|ui| {
-            for &(region, sample) in previous {
-                for (name, color) in [("Average", sample.average), ("Most common", sample.common)] {
-                    let value = hex(color);
-                    let (rect, r) = ui.allocate_exact_size(vec2(44., 38.), egui::Sense::click());
-                    ui.painter().rect_filled(rect, 4., color);
-                    let title = if sample.count == 1 { "Pixel" } else { name };
-                    if r.on_hover_text(format!(
-                        "{title} · {value} · {} · click to copy",
-                        region.describe()
-                    ))
-                    .clicked()
-                    {
-                        ui.ctx().copy_text(value);
-                    }
-                    if sample.count == 1 {
+        for &(region, sample) in previous {
+            ui.columns(2, |cols| {
+                let pixel = sample.count == 1;
+                for (ui, (name, color)) in cols.iter_mut().zip([
+                    (if pixel { "Pixel" } else { "Average" }, sample.average),
+                    ("Most common", sample.common),
+                ]) {
+                    ui.horizontal_wrapped(|ui| {
+                        copy_swatch(
+                            ui,
+                            color,
+                            vec2(44., 34.),
+                            format!("{} · Copy hex", region.describe()),
+                        );
+                        ui.label(name);
+                        color_codes(ui, color);
+                    });
+                    if pixel {
                         break;
                     }
                 }
-                ui.separator();
-            }
-        });
+            });
+        }
     }
     if clear {
         colors.clear();
@@ -425,23 +426,33 @@ fn color_result(ui: &mut Ui, s: Sample) {
 }
 fn swatch(ui: &mut Ui, title: &str, color: Color32) {
     ui.strong(title);
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 112.), egui::Sense::click());
-    ui.painter().rect_filled(rect, 7., color);
+    copy_swatch(
+        ui,
+        color,
+        vec2(ui.available_width(), 112.),
+        "Copy hex".into(),
+    );
+    ui.horizontal_wrapped(|ui| color_codes(ui, color));
+}
+
+fn copy_swatch(ui: &mut Ui, color: Color32, size: egui::Vec2, hint: String) {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    ui.painter().rect_filled(rect, 4., color);
     ui.painter().rect_stroke(
         rect,
-        7.,
+        4.,
         ui.visuals().widgets.noninteractive.bg_stroke,
         egui::StrokeKind::Inside,
     );
-    if response.on_hover_text("Copy hex").clicked() {
+    if response.on_hover_text(hint).clicked() {
         ui.ctx().copy_text(hex(color));
     }
-    ui.horizontal_wrapped(|ui| {
-        copy(ui, hex(color));
-        copy(
-            ui,
-            format!("rgb({}, {}, {})", color.r(), color.g(), color.b()),
-        );
-    });
+}
+
+fn color_codes(ui: &mut Ui, color: Color32) {
+    copy(ui, hex(color));
+    copy(
+        ui,
+        format!("rgb({}, {}, {})", color.r(), color.g(), color.b()),
+    );
 }

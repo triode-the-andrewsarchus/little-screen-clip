@@ -60,11 +60,7 @@ impl Studio {
                 self.editor.show(graph, picker, height);
                 map.colors = self.editor.graph.colors();
 
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.view, View::Original, "Original");
-                    ui.selectable_value(&mut self.view, View::Split, "Split");
-                    ui.selectable_value(&mut self.view, View::Result, "Recolored");
-                });
+                self.files.references(ui, art);
                 map.method = *method;
                 let key = Preview(map.clone(), art.small.clone(), ui.ctx().clone());
                 let texture = self
@@ -77,12 +73,11 @@ impl Studio {
                 if let Some(rgb) = point {
                     self.editor.assign(rgb);
                 }
-                ui.weak(if self.view == View::Split {
-                    "Drag to compare · click to sample"
-                } else {
-                    "Click to sample original"
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut self.view, View::Original, "Original");
+                    ui.selectable_value(&mut self.view, View::Split, "Split");
+                    ui.selectable_value(&mut self.view, View::Result, "Recolored");
                 });
-
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Dither");
                     for (value, name) in [
@@ -164,6 +159,11 @@ fn compare(
                 .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         }
     }
+    let r = r.on_hover_text(if *view == View::Split {
+        "Drag to compare · click to sample the original"
+    } else {
+        "Click to sample the original"
+    });
     if !r.clicked() || !rect.contains(r.interact_pointer_pos()?) {
         return None;
     }
