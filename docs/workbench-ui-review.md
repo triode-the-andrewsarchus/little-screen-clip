@@ -1,5 +1,7 @@
 # Workbench interaction review
 
+For circuit calculators, instrument routing, the alternate periodic tables, lens projection and enclosure design, see the [instrument walkthrough, sources and screenshots](workbench-instruments.md).
+
 The review covers all 77 destinations after combining Sounds and Word explorer with Word lookup. The initial review and follow-up used the native workbench in a compact 1177 × 736 window. Separate passes checked the wider 1766 × 993 layout, the 960 × 540 fallback and the light theme. The notes below identify the important check for each page. Follow-ups include interaction tests with known inputs, offline helpers and synthetic fixtures. A visual check does not imply a hardware test.
 
 The workbench uses the same application controls for each category. **Ctrl+K** finds a destination by name or purpose. Try “piano tuning”, “checksum” or “speaker enclosure”. Hover over a shortened section name for the full label and shortcut. Checked keyboard selection, reopening at the first result, and using F1–F12 during search. Checked section widths up to 2355 × 1324. The Textures and Wi-Fi tabs remain visible by request. Both are placeholders.
@@ -59,7 +61,7 @@ The countdown defaults to five minutes. Click the dial to set whole minutes, dra
 
 ## Audio
 
-Open **F9 → MIDI → Explore offline example** to try three instruments without connecting hardware. Each input has a mode selector, also available in **Inputs**. The workbench saves manual overrides for live inputs in `midi-modes.json` beside the user configuration. Each choice belongs to the reported port ID and instrument name together. A renumbered or renamed input starts on Auto. Returning to Auto removes the override. The file excludes raw MIDI and offline example choices.
+Open **F9 → MIDI** and click a trace in **Offline performance** to try three instruments without connecting hardware. Each input has a mode selector, also available in **Inputs**. The workbench saves manual overrides for live inputs in `midi-modes.json` beside the user configuration. Each choice belongs to the reported port ID and instrument name together. A renumbered or renamed input starts on Auto. Returning to Auto removes the override. The file excludes raw MIDI and offline display choices.
 
 - **Auto** groups voices when the instrument reports an MPE zone via RPN 6.
 - **MPE** combines the note roll and overlays expression by voice, including for instruments that never announce a zone. The number range shows the lowest and highest values across voices. Hover for a per-channel reading.
@@ -87,7 +89,7 @@ The [multisampler guide](multisampler.md) walks through a capture with the test 
 | Tuner | Pitch history and stretch | Checked raw and averaged pitch, sustained input and piano stretch with simulated tones. |
 | Spectrum | Frequency and time axes | Reviewed the spectrum, peak hold and waterfall with a synthetic signal and checked the scale under the pointer. |
 | Stereo | Levels, field and balance | Checked the stereo field, channel balance and correlation display both at rest and with a generated signal. |
-| Generator | Source and output control | Reviewed source-dependent settings, waveform preview and routing. No signal was sent to hardware. |
+| Generator | Source and output control | Checked white, pink and brown sources, the four filter options, Q, the response probe and the filtered waveform against a virtual output. No signal was sent to hardware. |
 | Music | Note selection and timing | Checked pitch selection on the keyboard, interval presets, delay subdivisions, samples and buffer time. |
 
 ## Language
@@ -108,11 +110,11 @@ The [multisampler guide](multisampler.md) walks through a capture with the test 
 
 | Tool | First review focus | Follow-up |
 |---|---|---|
-| Standard | Expression entry, results and plots | Checked the bottom input, grouped exact and approximate copy actions, inline examples and plot readability. |
+| Standard | Expression entry, results and plots | Checked the bottom input, grouped exact and approximate copy actions, the Syntax guide and plot readability. |
 | Bit math | Bit grid and outputs | Checked the 32-bit selection, pin, custom CRCs and fixed input. The 64-bit detail area scrolls separately. |
-| Difference equations | Equations and plots | Reviewed equations, the filter designer, signal lab and sweep. Checked tone and stability markings. |
-| Electronics | Components, diagrams and units | Reviewed component markings, resistor bands, circuit calculators, swept response and E96 references. |
-| Uncertainty | Ranges and distribution | Inspected density labels, draggable threshold, tail probabilities and median reset. |
+| Difference equations | Equations and plots | Reviewed equations, the filter designer, signal lab and sweep. Dragged a sweep probe, switched between stacked and overlaid traces and checked the phase plot in both appearances. |
+| Electronics | Components, diagrams and units | Selected a wheel sector, loaded the divider, probed LED curves and RC response and checked the markings and E96 guide. |
+| Uncertainty | Ranges and distribution | Inspected density labels, draggable threshold, tail probabilities and median reset. Evaluated each expression in the syntax guide. |
 | Programmer | Number systems and factors | Checked integer and base conversions, reusable factors, modular math and combination controls. |
 | Herbie | Inputs, run status and feedback | Ran the local engine. Checked domain and precision, side-by-side rewrite feedback and FPCore disclosure. |
 | Geometry | Construction and measurements | Reviewed rectangle, circle and polygon construction, point editing, dimension toggles and fit. |
@@ -128,13 +130,13 @@ The timestamp inspector uses one sample for all live readouts. Its default is 10
 | Tool | First review focus | Follow-up |
 |---|---|---|
 | Regex | Matches, captures and replacement | Jumped to a Japanese match on line 98, copied only that match and applied and restored replacements. Checked error feedback. |
-| Structured data | Conversion and validation | Reviewed the example, source and result panes, format conversion and validation. |
-| Encode | Direction, source and output | Checked the format and direction selectors, example and text output. |
+| Structured data | Conversion and validation | Reviewed the source and result panes, format conversion and validation. |
+| Encode | Direction, source and output | Checked the format and direction selectors and text output. |
 | Hashes | Digest comparison and files | Compared a full checksum line with a known local file. Tested an empty file, a cancelled large read, and drops on X11 and Wayland. |
 | Timestamp | Epoch and local formats | Checked a 19-digit nanosecond timestamp, negative milliseconds, local and UTC dates and elapsed time. Tested live pacing at 1 Hz, 10 Hz and display refresh, freezing with Now and resuming with Clear. |
 | UUID | Generation and inspection | Generated and copied seven v7 IDs. Verified uniqueness and order, then inspected a compact v4 ID, malformed input and a previously generated ID. |
 | Systemd | Linked units and next runs | Checked both units, local and UTC times, invalid schedules and dates in the past. No units were installed. |
-| SQLite | Input, query and result | Checked the local example, source table, SQL entry and query result. |
+| SQLite | Input, query and result | Checked the source table, SQL entry and query result. |
 | Generate | Dataset options and output | Added a timestamp by keyboard, changed field types, undid edits and restored them. Checked consistent profiles across columns, output escaping and SQL insertion into SQLite. |
 
 ![Regex with named captures and a replacement preview](assets/developer-regex.png)
@@ -145,13 +147,13 @@ The timestamp inspector uses one sample for all live readouts. Its default is 10
 
 | Tool | First review focus | Follow-up |
 |---|---|---|
-| Elements | Table and selected element | Checked group headings, element selection, search, color key and the property panel. |
+| Elements | Table and selected element | Checked search, family highlighting, selection, zoom and the property panel in the grid and all three alternative layouts. |
 | Formula mass | Amounts and composition | Reviewed formula parsing, mass and amount controls, percentage strip and element breakdown. |
 | Constants | Search and handoff | Searched for Planck and checked the selected row with the pointer elsewhere in both themes. Checked pins and the handoff to Standard. |
 | Astronomy | Solar timeline and events | Reviewed date and location inputs, solar and lunar altitude, twilight bands and eclipse list. |
-| Optics | Distortion and focal plane | Checked the distortion grid, off-center lens control, focus and chromatic separation. |
+| Optics | Distortion and focal plane | Loaded a photo, moved the center, compared the distorted grid and photo, held Space for the original and exported a clipped PNG. |
 | Waves | Units, waveform and propagation | Reviewed medium selection, frequency and wavelength units, waveform probe and propagation calculations. |
-| Speaker box | Driver, enclosure and response | Checked sealed and vented settings, response plots, probe, excursion and port-speed readouts. |
+| Speaker box | Driver, enclosure and response | Inspected multi-woofer fits, rotated and opened the assembly, compared acoustic curves and saved and reloaded projects. Checked the moved holes in the exported SVG and the panel schedule. |
 
 ## Data
 
