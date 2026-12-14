@@ -41,21 +41,21 @@ Each row tracks implementation, checks, and visual review separately. â€œPassedâ
 | Developer | Structured data and validation | Implemented | Passed | Reviewed |
 | Developer | Encoding and decoding | Implemented | Passed | Reviewed |
 | Developer | File and text hashes | Implemented | Passed | Reviewed |
-| Developer | Timestamp inspector | Implemented | Passed | Reviewed |
+| Developer | Timestamp conversion, live pacing and freeze | Implemented | Passed | Reviewed |
 | Developer | UUID inspect and create | Implemented | Passed | Reviewed |
 | Developer | Systemd service and timer generator | Implemented | Passed | Reviewed |
 | Developer | Local SQLite scratchpad | Implemented | Passed | Reviewed |
-| Developer | Synthetic data | Implemented | Passed | Reviewed |
-| Audio | Named channel configuration and routing | Implemented | Synthetic | Reviewed |
+| Developer | Typed sample records, seeded values, CSV, TSV, JSON and SQL | Implemented | Passed | Reviewed |
+| Audio | [Live rig](../crates/clip-workbench/assets/live_audio/README.md), named channels, stage meters and gain | Implemented | Synthetic | Reviewed |
 | Audio | Stereo mic recording and gain match | Implemented | Synthetic | Reviewed |
 | Audio | Pre-effects tuner, instrument and voice | Implemented | Synthetic | Reviewed |
-| Audio | Mono send, stereo return | Implemented | Synthetic | Reviewed |
-| Audio | Stereo NAM and IR, format and license verification | Implemented | Synthetic | Reviewed |
+| Audio | Optional mono send, mono or stereo return and bypass | Implemented | Synthetic | Reviewed |
+| Audio | Stereo NAM, post-amp EQ, IR mix, bypass and preset licenses | Implemented | Synthetic | Reviewed |
 | Audio | Spectrum and spectrogram | Implemented | Synthetic | Reviewed |
 | Audio | Generator | Implemented | Synthetic | Reviewed |
 | Audio | Music and tempo | Implemented | Synthetic | Reviewed |
 | Audio | Loudness and stereo analysis | Implemented | Synthetic | Reviewed |
-| Audio | MIDI ports, voice, CC, NRPN, RPN, MPE, clock and SysEx | Implemented | Synthetic | Reviewed |
+| Audio | Compact MIDI graphs, controller meters, per-input MPE, CC, NRPN, RPN, clock and SysEx | Implemented | Synthetic | Reviewed |
 | Audio | Vibrato averaging, pitch history and piano stretch | Implemented | Synthetic | Reviewed |
 | Audio | [Multisampler](multisampler.md) guided and MIDI capture, note-off and batch resume | Implemented | Synthetic | Reviewed |
 | Audio | Trained denoising, onset, silence and loop detection | Implemented | Synthetic | Reviewed |
