@@ -49,9 +49,10 @@ impl Studio {
         let height =
             (ui.available_height() - 252.).clamp(226., (ui.available_width() / 3.).max(226.));
         egui::ScrollArea::vertical().show(ui, |ui| {
-            let art = self
-                .art
-                .get_or_insert_with(|| Artwork::new(ui.ctx(), example()));
+            let Some(art) = self.art.as_ref() else {
+                self.files.initial(ui);
+                return;
+            };
             let method = self.method.get_or_insert(DitherMethod::None);
             let mut map = Mapping::default();
             ui.columns(3, |cols| {

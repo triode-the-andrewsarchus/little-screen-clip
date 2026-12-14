@@ -77,6 +77,26 @@ impl Files {
         self.notice.clear();
         self.job = Some(Task::start_unbounded(BackgroundJobs::global(), run));
     }
+    fn reference(&mut self, ctx: &Context, reference: Reference) {
+        let ctx = ctx.clone();
+        self.start(move |_| {
+            Ok(Loaded::Art(Artwork::prepare(
+                &ctx,
+                reference.image()?,
+                Some(reference),
+            )))
+        });
+    }
+    pub fn initial(&mut self, ui: &mut Ui) {
+        if self.job.is_none() {
+            if self.notice.is_empty() || ui.button("Retry").clicked() {
+                self.reference(ui.ctx(), Reference::Synth);
+            } else {
+                ui.label(&self.notice);
+            }
+        }
+        ui.spinner();
+    }
     pub fn saving(&self) -> bool {
         self.saving
     }
@@ -116,6 +136,18 @@ impl Files {
                     self.output(ui, graph, map, art);
                 } else {
                     self.input(ui, item);
+                    ui.separator();
+                    for (source, name) in
+                        [(Reference::Synth, "Synth"), (Reference::Pedals, "Pedals")]
+                    {
+                        if ui
+                            .selectable_label(art.reference == Some(source), name)
+                            .clicked()
+                            && self.job.is_none()
+                        {
+                            self.reference(ui.ctx(), source);
+                        }
+                    }
                 }
                 if busy {
                     ui.spinner();
@@ -130,7 +162,7 @@ impl Files {
         let ctx = ui.ctx().clone();
         let edit = ui.add(
             egui::TextEdit::singleline(&mut self.path)
-                .desired_width(320.)
+                .desired_width(250.)
                 .hint_text("Drop image / JSON or enter path"),
         );
         let open = ui.button("Load").clicked()

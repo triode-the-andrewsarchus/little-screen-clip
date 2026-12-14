@@ -25,7 +25,9 @@ Each tool keeps its last 12 results in memory. **Clear history** removes that to
 
 ## Palette maker
 
-Click the canvas to add a color, drag a node to move it, and Shift-click another node or empty space to connect them. Select a connecting ramp to set the number of colors between its endpoints and choose OKLab or RGB interpolation. Moving a node changes the layout only. Editing its color updates every connected ramp.
+Click the canvas to add a color, drag a node to move it, and Shift-click another node or empty space to connect them. Drag from empty space to box-select nodes, then drag any selected node to move the group. Press **Delete** to remove selected nodes and their links or a selected link alone. Keep at least one node in the graph.
+
+Scroll over a connecting ramp to add or remove intermediate colors. The hover count includes both endpoints. Click a ramp to set the exact number of intermediate colors and choose OKLab or RGB interpolation. Moving a node changes the layout only. Editing its color updates every connected ramp.
 
 Select a node and choose an HSLuv view. Switching views preserves the selected color.
 
@@ -39,6 +41,7 @@ Select a node and choose an HSLuv view. Switching views preserves the selected c
 
 ![HSLuv square with a saturation bar](assets/art-palette-square.png)
 
+- Choose **Synth** or **Pedals** under **Open** to switch between the built-in references without changing your palette.
 - Drop an image into **Open**, load a path, or use **Left hand** for a clipboard image. Drag the divider in **Split** to compare the original and recolored previews.
 - Click a swatch to copy its hex value. **Copy HEX** copies all distinct colors, one per line.
 - **Export** writes to a new absolute path. Choose a full-size recolored PNG, a one-pixel-high PNG strip, a GIMP palette (.gpl), or editable nodes and ramps (.json). Reopen the JSON with **Open**. It stores the graph separately from the image.
