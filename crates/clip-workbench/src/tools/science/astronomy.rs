@@ -377,8 +377,7 @@ impl Sky {
                     let button = egui::Button::selectable(
                         instant.date() == self.date,
                         egui::RichText::new(text).monospace(),
-                    )
-                    .frame_when_inactive(false);
+                    );
                     if ui
                         .add(button)
                         .on_hover_text(format!(
