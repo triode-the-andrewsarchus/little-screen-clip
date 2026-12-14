@@ -6,17 +6,17 @@ use super::palette::{
 use egui::Ui;
 
 #[derive(Default)]
-pub(super) struct Input {
-    pub(super) art: Option<Artwork>,
+pub(in crate::tools) struct Input {
+    pub(in crate::tools) art: Option<Artwork>,
     files: Files,
     initial: bool,
 }
 impl Input {
-    pub(super) fn open(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
+    pub(in crate::tools) fn open(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
         self.initial = true;
         self.files.open_path(ctx, path);
     }
-    pub(super) fn poll(&mut self, ui: &mut Ui, reference: Reference) -> bool {
+    pub(in crate::tools) fn poll(&mut self, ui: &mut Ui, reference: Reference) -> bool {
         if !self.initial {
             self.files.reference(ui.ctx(), reference);
             self.initial = true;
@@ -27,10 +27,10 @@ impl Input {
         }
         false
     }
-    pub(super) fn show(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>) {
+    pub(in crate::tools) fn show(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>) {
         ui.horizontal_wrapped(|ui| self.controls(ui, item));
     }
-    pub(super) fn controls(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>) {
+    pub(in crate::tools) fn controls(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>) {
         if let Some(a) = &self.art {
             ui.strong(format!("{} × {}", a.full.width(), a.full.height()));
         }

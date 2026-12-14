@@ -12,6 +12,7 @@ mod masking;
 mod ntsc;
 mod pixel_sort;
 mod presets;
+mod radial;
 mod structure;
 mod trichromatic;
 
@@ -26,6 +27,7 @@ pub use masking::*;
 pub use ntsc::*;
 pub use pixel_sort::*;
 pub use presets::*;
+pub use radial::*;
 pub use structure::*;
 pub use trichromatic::*;
 
