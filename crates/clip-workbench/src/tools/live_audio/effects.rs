@@ -1,5 +1,9 @@
 //! Independent mono amp instances and uniform partitioned convolution.
 //! All decoding, planning, allocation and model warmup happen before activation.
+use super::engine::{
+    BLOCK, Sample, blend, finite,
+    mix::{Fader::*, Mix},
+};
 use rustfft::{Fft, FftPlanner, num_complex::Complex32};
 use std::{io::Cursor, sync::Arc};
 
@@ -11,6 +15,16 @@ pub const AMPS: &[&str] = &[
     "Custom NAM",
 ];
 pub const CABS: &[&str] = &["Off", "Vintage 4×12", "Modern 4×12", "Custom WAV"];
+// The bundled IRs are peak-normalized in the time domain. At resonance they
+// add 23.12 and 20.27 dB respectively. Expose the compensation on the wet
+// fader so users can adjust or remove it. Custom files retain unity gain.
+pub fn cabinet_trim(index: usize) -> f32 {
+    match index {
+        1 => -24.,
+        2 => -21.,
+        _ => 0.,
+    }
+}
 const ASSETS_AMPS: [&[u8]; 3] = [
     include_bytes!("../../../assets/live_audio/glass.nam"),
     include_bytes!("../../../assets/live_audio/ember.nam"),
@@ -26,6 +40,18 @@ pub struct Choice {
     pub file: String,
 }
 impl Choice {
+    // Keep I/O and inspection of custom files on the audio setup worker.
+    pub fn validate(&self, rate: u32, labels: &[&str]) -> Result<(), String> {
+        if self.index == labels.len() - 1 {
+            if self.file.trim().is_empty() {
+                return Err(format!("Enter a file path for {}", labels[self.index]));
+            }
+        } else if self.index != 0 && rate != 48_000 {
+            return Err("Set the rig and PipeWire to 48 kHz for the bundled presets.".into());
+        }
+        Ok(())
+    }
+
     fn read(&self, assets: &[&'static [u8]]) -> Result<Vec<u8>, String> {
         match assets.get(self.index - 1) {
             Some(data) => Ok(data.to_vec()),
@@ -36,9 +62,57 @@ impl Choice {
         }
     }
 }
+// Fixed complementary crossovers keep their state through bypass and parameter
+// moves. Flat gains sum to the original signal exactly, with no added delay.
+struct ToneStack {
+    coefficient: [f32; 2],
+    memory: [f32; 2],
+}
+impl ToneStack {
+    fn new(rate: u32) -> Self {
+        let coefficient = [220., 2200.].map(|hz| {
+            let g = (std::f32::consts::PI * hz / rate as f32).tan();
+            g / (1. + g)
+        });
+        Self {
+            coefficient,
+            memory: [0.; 2],
+        }
+    }
+    fn sample(&mut self, x: f32, mix: Mix) -> f32 {
+        let [low, body] = std::array::from_fn(|i| {
+            let step = (x - self.memory[i]) * self.coefficient[i];
+            let value = self.memory[i] + step;
+            self.memory[i] = value + step;
+            value
+        });
+        x * mix[Mid] + low * (mix[Bass] - mix[Mid]) + (x - body) * (mix[Treble] - mix[Mid])
+    }
+}
+struct Amp {
+    model: nam_rs::Model,
+    tone: ToneStack,
+}
+impl Amp {
+    fn process(&mut self, channel: usize, samples: &mut [Sample]) {
+        let mut scratch = [0.; BLOCK];
+        let wet = &mut scratch[..samples.len()];
+        for (s, v) in samples.iter_mut().zip(wet.iter_mut()) {
+            *v = finite(s.frame.audio[channel] * s.mix[AmpInput]);
+            s.frame.stages.amp_in[channel] = *v;
+        }
+        self.model.process_buffer(wet);
+        for (s, v) in samples.iter_mut().zip(wet) {
+            let level = finite(self.tone.sample(finite(*v), s.mix) * s.mix[AmpOutput]);
+            let audio = &mut s.frame.audio[channel];
+            *audio = blend(*audio, level, s.mix[AmpWet]);
+            s.frame.stages.amp_out[channel] = *audio;
+        }
+    }
+}
 #[derive(Default)]
 pub struct Chain {
-    amp: Option<[nam_rs::Model; 2]>,
+    amp: Option<[Amp; 2]>,
     cab: Option<[Cab; 2]>,
 }
 impl Chain {
@@ -58,7 +132,10 @@ impl Chain {
                         "This amp requires {hz} Hz. Match the graph and rig rates."
                     ));
                 }
-                Ok(model)
+                Ok(Amp {
+                    model,
+                    tone: ToneStack::new(rate),
+                })
             };
             chain.amp = Some([make()?, make()?]);
         }
@@ -68,13 +145,24 @@ impl Chain {
         }
         Ok(chain)
     }
-    pub fn apply(&mut self, channel: usize, audio: &mut [f32]) {
+    pub(super) fn process(&mut self, samples: &mut [Sample]) {
         if let Some(amps) = &mut self.amp {
-            amps[channel].process_buffer(audio);
+            for (ch, amp) in amps.iter_mut().enumerate() {
+                amp.process(ch, samples);
+            }
         }
         if let Some(cabs) = &mut self.cab {
-            for x in audio {
-                *x = cabs[channel].sample(*x);
+            for s in samples {
+                for (ch, cab) in cabs.iter_mut().enumerate() {
+                    // The convolver already holds one hop of input. Read
+                    // that delay line before writing the next dry sample.
+                    // Mixing or bypassing never jumps 256 samples in time.
+                    let dry = cab.input[cab.pos];
+                    let wet = finite(cab.sample(s.frame.audio[ch]) * s.mix[CabOutput]);
+                    let out = blend(dry, wet, s.mix[CabWet]);
+                    s.frame.audio[ch] = out;
+                    s.frame.stages.cab[ch] = out;
+                }
             }
         }
     }
@@ -226,16 +314,147 @@ mod tests {
                 48000,
             )
             .unwrap();
-            let mut left = [0.1; 512];
-            let mut right = [0.; 512];
-            chain.apply(0, &mut left);
-            chain.apply(1, &mut right);
-            assert!(left.iter().all(|s| s.is_finite()));
-            assert_ne!(left, right);
+            let mut samples = [Sample::default(); BLOCK];
+            for s in &mut samples {
+                s.frame.audio = [0.1, 0.];
+                s.mix = Mix::from(&super::super::Signal::default());
+            }
+            chain.process(&mut samples);
+            assert!(
+                samples
+                    .iter()
+                    .all(|s| s.frame.audio.iter().all(|v| v.is_finite()))
+            );
+            assert!(samples.iter().any(|s| s.frame.audio[0] != s.frame.audio[1]));
             for ir in ASSETS_CABS {
                 let channels = read_ir(ir, 48000).unwrap();
                 assert_eq!(channels[0], channels[1]);
             }
+        }
+    }
+
+    #[test]
+    fn cab_blends_aligned_dry_with_delayed_wet_and_bypass() {
+        let mut chain = Chain {
+            cab: Some([Cab::new(&[1.]), Cab::new(&[-1.])]),
+            ..Default::default()
+        };
+        let mut input = [Sample::default(); HOP];
+        for (i, s) in input.iter_mut().enumerate() {
+            s.frame.audio = [(i as f32 * 1.7).sin(), (i as f32 * 0.3).cos()];
+            s.mix[CabWet] = 1.;
+            s.mix[CabOutput] = 1.;
+        }
+        let original = input;
+        chain.process(&mut input);
+        assert!(input.iter().all(|s| s.frame.audio == [0.; 2]));
+        for (wet, gain) in [(0.5, 1.), (1., 0.5), (0., 2.)] {
+            input = original;
+            for s in &mut input {
+                s.mix[CabWet] = wet;
+                s.mix[CabOutput] = gain;
+            }
+            for part in input.chunks_mut(61) {
+                chain.process(part);
+            }
+            for (s, x) in input.iter().zip(original) {
+                assert_eq!(s.frame.stages.cab, s.frame.audio);
+                for (ch, sign) in [1., -1.].into_iter().enumerate() {
+                    let expected = x.frame.audio[ch] * (1. - wet + sign * wet * gain);
+                    assert!((s.frame.audio[ch] - expected).abs() < 1e-5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn amp_gain_stages_apply_around_the_model_and_bypass_is_dry() {
+        let mut chain = Chain::new(
+            &Choice {
+                index: 1,
+                ..Default::default()
+            },
+            &Choice::default(),
+            48000,
+        )
+        .unwrap();
+        let mut samples = [Sample::default(); BLOCK];
+        for (i, s) in samples.iter_mut().enumerate() {
+            s.mix = Mix::from(&super::super::Signal::default());
+            s.mix[AmpInput] = 2.;
+            s.mix[AmpOutput] = if i % 2 == 0 { 1. } else { 0.5 };
+            s.mix[AmpWet] = if i < 8 { 0. } else { 1. };
+            s.frame.audio = [0.12; 2];
+        }
+        let mut reference = samples;
+        for s in &mut reference {
+            s.mix[AmpInput] = 1.;
+            s.mix[AmpOutput] = 1.;
+            s.mix[AmpWet] = 1.;
+            s.frame.audio = [0.24; 2];
+        }
+        let mut other = Chain::new(
+            &Choice {
+                index: 1,
+                ..Default::default()
+            },
+            &Choice::default(),
+            48000,
+        )
+        .unwrap();
+        chain.process(&mut samples);
+        other.process(&mut reference);
+        for (i, (s, r)) in samples.into_iter().zip(reference).enumerate() {
+            assert_eq!(s.frame.stages.amp_in, [0.24; 2]);
+            assert_eq!(s.frame.stages.amp_out, s.frame.audio);
+            let expected = if i < 8 {
+                [0.12; 2]
+            } else {
+                r.frame.audio.map(|x| x * s.mix[AmpOutput])
+            };
+            assert_eq!(s.frame.audio, expected);
+        }
+    }
+
+    #[test]
+    fn factory_cabinet_faders_compensate_for_resonant_gain() {
+        for (i, bytes) in ASSETS_CABS.iter().enumerate() {
+            let taps = read_ir(bytes, 48000).unwrap();
+            let len = 1 << 17;
+            let mut fft = FftPlanner::<f32>::new();
+            let fft = fft.plan_fft_forward(len);
+            for channel in taps {
+                let mut response = vec![Complex32::default(); len];
+                for (v, x) in response.iter_mut().zip(channel) {
+                    v.re = x;
+                }
+                fft.process(&mut response);
+                let maximum = response.iter().map(|v| v.norm()).fold(0f32, f32::max);
+                let peak = 20. * maximum.log10() + cabinet_trim(i + 1);
+                assert!((-2.0..=0.).contains(&peak), "IR {i} peak is {peak} dB");
+            }
+        }
+        assert_eq!(cabinet_trim(CABS.len() - 1), 0.);
+    }
+    #[test]
+    fn complementary_eq_is_flat_at_unity_and_selective_when_boosted() {
+        for (band, hz) in [(Bass, 40.), (Mid, 700.), (Treble, 12000.)] {
+            let mut eq = ToneStack::new(48000);
+            let mut mix = Mix::from(&super::super::Signal::default());
+            let mut energy = 0.;
+            for i in 0..4800 {
+                let x = (std::f32::consts::TAU * hz * i as f32 / 48000.).sin();
+                let y = eq.sample(x, mix);
+                if i < 2400 {
+                    assert_eq!(x, y);
+                } else {
+                    energy += y * y;
+                }
+                if i == 2399 {
+                    mix[band] = 2.;
+                }
+            }
+            assert!((1.75..2.01).contains(&(energy / 1200.).sqrt()));
         }
     }
 }

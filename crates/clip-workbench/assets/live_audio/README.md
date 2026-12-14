@@ -23,15 +23,46 @@ MONITOR_R = "Interface:playback_2"
 # IR = "/path/to/cabinet.wav"
 ```
 
-Check the hardware send before starting **Pedal loop**. The monitor mute does
-not mute the dry send. Use headphones to avoid microphone feedback. Recordings
-are pre-monitor, stereo 32-bit float WAVs with no overwrite. Automatic matching
-trims only the louder mic by up to 12 dB. A meter overflow warning also indicates
-a recording gap. The graph and both processors must run at the selected rate.
-Custom WAVs can be mono or stereo, up to 2 seconds. The partitioned convolver
-adds 256 frames. NAM uses two independent full-width nam-rs instances, including
-supported slimmable WaveNet models. Bundled models and IRs run at 48 kHz.
-CPU requirements depend on the selected model and PipeWire quantum.
+## Routing and level controls
+
+**Microphones** accepts either mic or both. One input uses its own gain and
+feeds both channels. Two inputs preserve stereo. Each meter reads after manual
+gain. Automatic matching then attenuates the louder mic by up to 12 dB. The tuner
+listens to MIC1 when assigned, otherwise MIC2.
+
+**Instrument** takes a mono DI. Leave all three hardware FX ports empty for a
+direct signal. For a pedalboard, patch one send and at least one return. A
+single return feeds both channels. The send and tuner follow instrument gain
+before any effects. Each return has its own gain. Hardware bypass fades to
+the DI and silences the send. A complete loop stays wired for live switching.
+If only part of the loop is configured, bypass it before starting. In that
+case the pedal ports stay disconnected until you stop and finish routing.
+
+**Check the send before starting.** Muting the monitor leaves the pedal send
+active. The default send is −12 dB. Use headphones to avoid mic feedback.
+Assign both monitor outputs or neither. The generator requires both.
+
+The instrument chain processes the DI or pedal returns in this order.
+
+1. Amp input gain drives two independent full-width NAM instances. The bass,
+   mid and treble EQ follows the model, with crossovers at 220 Hz and 2.2 kHz.
+   Amp output gain follows the EQ. These controls process the signal around a
+   fixed capture. Amp bypass skips the entire amp section.
+2. Cabinet output gain affects the convolved signal only. Mix blends it with
+   the cabinet input. A loaded IR adds 256 frames to both paths, including
+   during bypass, to keep them time-aligned. Select Off to remove this delay.
+   The Vintage and Modern presets start at −24 dB and −21 dB wet gain to
+   compensate for their resonant peaks. Custom IRs start at 0 dB. Double-click
+   a fader to restore its default or click the number to enter a value.
+3. Master gain sets the recorded level. The monitor has separate gain and mute.
+   Physical outputs clamp at full scale. Meters and stereo 32-bit float WAVs
+   retain overloads above 0 dBFS. Recordings never overwrite existing files.
+
+Live gain changes and bypass transitions ramp over 6 ms. A dropped-frame
+warning also indicates a recording gap when recording. Match the graph,
+model and IR sample rates. Custom WAVs can be mono or stereo up to two seconds.
+Supported slimmable WaveNet models run at full width. Bundled models and IRs
+run at 48 kHz. CPU requirements depend on the model and PipeWire quantum.
 
 ## Preset credits
 

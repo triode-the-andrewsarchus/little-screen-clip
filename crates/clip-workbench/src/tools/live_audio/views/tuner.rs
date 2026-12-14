@@ -262,8 +262,10 @@ impl State {
         ui.horizontal_wrapped(|ui| {
             ui.strong(match self.setup.route {
                 Route::Tone => "Generated pitch",
-                Route::Direct | Route::Pedals => "Dry instrument · pre FX",
-                _ => "Mic 1",
+                Route::Instrument => "Dry instrument · pre FX",
+                Route::Mic if self.setup.assigned(0) => "Mic 1",
+                Route::Mic if self.setup.assigned(1) => "Mic 2",
+                Route::Mic => "Microphones",
             });
             self.music.reference(ui);
         });

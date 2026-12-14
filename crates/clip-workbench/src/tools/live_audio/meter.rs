@@ -1,5 +1,5 @@
 mod pitch;
-use super::engine::Frame;
+use super::engine::{Frame, Stages};
 use ebur128::{EbuR128, Mode};
 use rustfft::{Fft, FftPlanner, num_complex::Complex32};
 use std::{collections::VecDeque, f32::consts::TAU, sync::Arc};
@@ -10,6 +10,7 @@ pub fn db(x: f32) -> f32 {
 }
 #[derive(Clone, Default)]
 pub struct Meter {
+    pub stages: Stages,
     pub peak: [f32; 2],
     pub rms: [f32; 2],
     pub trim: [f32; 2],
@@ -27,6 +28,7 @@ pub struct Meter {
     pub seconds: f32,
 }
 pub struct Analyzer {
+    stages: Stages,
     ebu: EbuR128,
     rate: u32,
     history: VecDeque<Frame>,
@@ -39,6 +41,7 @@ pub struct Analyzer {
 impl Analyzer {
     pub fn new(rate: u32) -> Result<Self, String> {
         Ok(Self {
+            stages: Default::default(),
             ebu: EbuR128::new(
                 2,
                 rate,
@@ -56,6 +59,7 @@ impl Analyzer {
     }
     pub fn reset(&mut self) {
         self.ebu.reset();
+        self.stages = Default::default();
         self.count = 0;
         self.hold.fill(-120.);
         self.history.clear();
@@ -66,6 +70,7 @@ impl Analyzer {
         if self.history.len() == N {
             self.history.pop_front();
         }
+        self.stages.peaks(frame.stages);
         self.history.push_back(frame);
         self.tuner.push(frame.dry);
         self.batch.extend(frame.audio);
@@ -79,6 +84,7 @@ impl Analyzer {
             .add_frames_f32(&self.batch)
             .map_err(|e| e.to_string())?;
         let mut meter = Meter {
+            stages: std::mem::take(&mut self.stages),
             seconds: self.count as f32 / self.rate as f32,
             ..Default::default()
         };
@@ -175,5 +181,30 @@ mod tests {
         assert!((m.bins[128] + 6.0206).abs() < 0.02);
         assert!(m.correlation < -0.99 && m.mid < 0.001);
         assert!((m.pitch.unwrap().0 - 220.).abs() < 1.);
+    }
+
+    #[test]
+    fn stage_peaks_preserve_short_transients_for_one_report() {
+        let mut a = Analyzer::new(48000).unwrap();
+        a.push(Frame {
+            stages: Stages {
+                mic: [-0.9, 0.3],
+                amp_out: [0.2, -0.7],
+                send: -0.35,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        for _ in 0..2400 {
+            a.push(Frame::default());
+        }
+        let peaks = a.read().unwrap().stages;
+        assert_eq!(peaks.mic, [0.9, 0.3]);
+        assert_eq!(peaks.amp_out, [0.2, 0.7]);
+        assert_eq!(peaks.send, 0.35);
+        for _ in 0..2400 {
+            a.push(Frame::default());
+        }
+        assert_eq!(a.read().unwrap().stages.mic, [0.; 2]);
     }
 }

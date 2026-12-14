@@ -2,7 +2,7 @@
 //! Call on the sampler's control worker. The consumer is never invoked on
 //! the real-time thread and cannot delay graph teardown once it returns.
 use super::{
-    Route, Setup,
+    Setup,
     backend::Graph,
     effects::Chain,
     engine::{Controls, Engine},
@@ -24,13 +24,15 @@ fn setup(left: &str, right: Option<&str>, rate: u32) -> Result<Setup, String> {
     if !(8000..=384000).contains(&rate) {
         return Err(format!("Unsupported capture rate {rate} Hz"));
     }
+    if left.trim().is_empty() || right.is_some_and(|s| s.trim().is_empty()) {
+        return Err("Each requested capture channel needs a port".into());
+    }
     let mut setup = Setup {
         rate,
         ..Default::default()
     };
     setup.ports[0] = left.to_owned();
     if let Some(right) = right {
-        setup.route = Route::Pair;
         setup.ports[1] = right.to_owned();
     }
     Ok(setup)
@@ -54,6 +56,7 @@ pub fn run(
     let (producer, mut frames) = rtrb::RingBuffer::new(rate as usize * 2);
     let engine = Engine::new(
         setup.route,
+        &targets,
         rate,
         Chain::default(),
         controls.clone(),
@@ -124,6 +127,8 @@ mod tests {
                 .is_err()
         );
         assert!(setup("left", None, 0).is_err());
+        assert!(setup("  ", Some("right"), 48000).is_err());
+        assert!(setup("left", Some("  "), 48000).is_err());
     }
     #[test]
     fn sample_rate_mismatch_and_overflow_invalidate_take() {

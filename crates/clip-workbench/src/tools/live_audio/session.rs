@@ -49,7 +49,7 @@ impl Session {
                     return Ok(());
                 };
                 let rate = setup.rate;
-                let targets = setup.targets()?;
+                let targets = setup.targets_for(c.fx_bypass())?;
                 let effects = if setup.route.instrument() {
                     Chain::new(&setup.amp, &setup.cab, rate)?
                 } else {
@@ -62,7 +62,7 @@ impl Session {
                 let mut meter = Analyzer::new(rate)?;
                 let mut graph = Graph::new()?;
                 graph.start(
-                    Engine::new(setup.route, rate, effects, c.clone(), producer),
+                    Engine::new(setup.route, &targets, rate, effects, c.clone(), producer),
                     &targets,
                 )?;
                 let mut recorder = Recorder {
