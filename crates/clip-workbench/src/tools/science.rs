@@ -10,6 +10,7 @@ use super::{file_input::Destination, view};
 use egui::{Color32, RichText, Ui};
 
 pub(super) const OPTICS: usize = 4;
+pub(super) const SPEAKER_BOX: usize = 6;
 pub(super) const TABS: &[&str] = &[
     "Elements",
     "Formula mass",
@@ -39,12 +40,20 @@ impl State {
         path: &mut Option<std::path::PathBuf>,
         hovered: bool,
     ) {
-        let active = owner == Some(Destination::Optics);
-        let image = if active { path.take() } else { None };
-        self.optics.poll(ctx, image, active && hovered);
+        let mut take = |target| {
+            if owner == Some(target) {
+                (path.take(), hovered)
+            } else {
+                (None, false)
+            }
+        };
+        let (image, over) = take(Destination::Optics);
+        self.optics.poll(ctx, image, over);
+        let (project, over) = take(Destination::SpeakerProject);
+        self.speakers.poll(ctx, project, over);
     }
     pub(super) fn saving(&self) -> bool {
-        self.optics.export.saving()
+        self.optics.export.saving() || self.speakers.export.saving()
     }
     pub(super) fn show(&mut self, ui: &mut Ui, index: usize, slots: Option<&crate::SlotManager>) {
         let height = ui.available_height();
@@ -61,7 +70,7 @@ impl State {
                         .optics
                         .show(ui, slots.and_then(|s| s.left_hand()), height),
                     5 => self.waves.show(ui),
-                    6 => self.speakers.show(ui),
+                    SPEAKER_BOX => self.speakers.show(ui, height),
                     _ => {}
                 });
             });
