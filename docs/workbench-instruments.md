@@ -1,0 +1,93 @@
+# Workbench instruments
+
+Use **Ctrl+K** to find a tool by name. The [full workbench review](workbench-ui-review.md) covers the other destinations. These notes connect each interaction to its design references and spell out what the visualizations measure. All screenshots are from the native workbench.
+
+| Area | Interaction checked | Result |
+|---|---|---|
+| [Electronics](#electronics) | Select a formula, edit values on a circuit and probe a curve | Checked all six pages |
+| [Uncertainty](#uncertainty-and-expression-entry) | Read the syntax while editing a valid or invalid expression | Evaluated every expression in the guide |
+| [Live rig](#live-rig-and-noise) | Follow signal levels, link and unlink hardware returns, bypass effects | Recorded a stereo take on virtual ports |
+| [Noise](#live-rig-and-noise) | Tune the filter and change Q while watching the preview | Compared the running filter with the plotted response |
+| [Charts](#charts-and-meters) | Read axes, labels and overlays in both appearances | Reviewed desktop and compact layouts |
+| [Elements](#elements) | Change layouts and find the same element | Checked all 118 targets in every layout |
+| [Optics](#optics) | Load, distort, compare and save a photo | Checked folded and off-center images |
+| [Speaker box](#speaker-box) | Design, simulate, compare and lay out a cabinet | Reopened a saved design and inspected the exported drawings and cut list |
+
+## Optics
+
+Open a photo, drop it on the workbench or use **Left hand**. Drag on a fitted image to move the optical center. Scroll to zoom around the pointer, then drag to pan. **Split** compares the original with the projection. Hold **Space** for the original and release to return. **Overlay grid** shows how straight lines would bend under the same lens.
+
+![Off-center optical projection clipped at its first fold, with a grid over the instrument photo](assets/optics-clipping.png)
+
+To reproduce the clipped edge, select **Synth**, set **Radial k₁** to −0.450 and **Radial k₂** to −0.250, then turn on **Overlay grid**. Drag the center toward the left side of the image. **Folded edges clipped** appears as soon as the lens would project part of the source back over itself. Adjust **Image scale** to fill more of the frame.
+
+The farthest corner is one unit from the optical center. Before magnification the map is `r′ = r (1 + k₁ r² + k₂ r⁴)`. Lateral color changes k₁ in opposite directions for red and blue. If the radial slope reverses, each channel stops at its first reversal. The preview, grid and exported image all keep the continuous region around the optical center. A lens can regain a positive slope beyond the fold, but those outer pixels would overlap the inner image.
+
+**Save PNG** works at the input resolution. It samples only the inner branch of the inverse, interpolates color with alpha and leaves uncovered pixels transparent. Black around a distorted photo is the viewing surface. The divider, grid, zoom and center marker stay out of the PNG. A check against an independently projected outline covered all 1,769,472 pixels of a centered 1536 × 1152 export. The off-center check used the rounded percentages shown on screen and agreed to within half a pixel at the edge.
+
+The [Sunex simulator](https://www.optics-online.com/DISsim.asp) accepts a photograph in place of a test target. [GIMP](https://docs.gimp.org/3.0/en/gimp-filter-lens-distortion.html) pairs a split preview with optical center controls. [darktable](https://docs.darktable.org/usermanual/development/en/module-reference/processing-modules/lens-correction/) separates distortion, color fringing and scale. [FLOGVIT](https://image.flogvit.com/en/tools/lens-distortion/) uses a reference grid. Here all three views share the same projection.
+
+## Speaker box
+
+1. In **Drivers**, enter the manufacturer's Thiele/Small parameters and mounting dimensions for one woofer. Choose the number of matching woofers and the series or parallel wiring in the top bar. **Scale box** can scale net volume and port count as the driver count changes.
+2. In **Box**, choose **Target volume** to find the depth and port length, or **Fixed size** to calculate usable volume and tuning from an existing cabinet. Include brace displacement separately. **Fit baffle** sizes the front and centers the openings.
+3. Drag the cabinet to orbit, Shift-drag to pan and scroll to zoom. Double-click to fit. Inspect the **Cutaway** and separate the panels with **Explode**.
+4. In **Signal**, set input power, source resistance and any high-pass filter. **Pin design** holds a second curve while editing. **Graphs** links all six measurements at the same frequency. **Swap** exchanges the current design with the pinned one.
+5. In **Baffle & cuts**, drag a hole or type its center. Resolve collisions and insufficient depth before exporting the SVG or CSV. The SVG is a full-size millimeter drawing. The cut list assumes butt joints without saw kerf. Check each cutout against the actual driver drawing.
+6. Save the editable JSON in **Project**. Reopen it from disk, paste its contents or drop the file onto the tool. If a load finishes after you edit the design, the newer design stays in place until you explicitly apply the incoming one.
+
+![Two vented woofers in a cutaway cabinet, response and peak cone travel](assets/speaker-cutaway.png)
+
+The model handles one to eight identical in-phase woofers in a single sealed or vented chamber. It subtracts driver, duct and other displacement. Slot tuning uses an equal-area circular approximation. The simulation uses a linear electrical and mechanical model at constant input voltage, set from the requested power and the array's DC resistance. It estimates half-space SPL at 1 m, peak one-way cone travel, peak vent speed, impedance and group delay from 5 to 300 Hz. Room gain, high-level compression and thermal limits are outside the model. The excursion-based power estimate applies to this sweep and filter only.
+
+Checks include the sealed resonance and Q, an independent fourth-order vented response, series and parallel scaling, both high-pass slopes, reverse volume calculations, panel fit and a drawing with a manually relocated port. The enclosure vocabulary follows [Klippel's parameter reference](https://klippel.de/know-how/measurements/transducer-parameters/parameters-of-the-enclosure.html). [Klippel SIM2](https://docs.klippel.de/db-lab/latest/simulation-auralisation/sim2/sim2.html) and [Micka](https://www.micka.de/en/index.php) informed the choice of plots and comparison controls.
+
+[SubForge](https://subforge.studio/) connects a frequency probe with an exploded assembly. [Solvex Audio](https://nordbassaudio.com/) puts fit checks next to the design. [BassBox Pro](https://www.ht-audio.com/pages/BassBoxPro.html) keeps a response preview per design, [00 Audio](https://simulator.00aud.io/) lets builders compare power and excursion, and [SubBox](https://subbox.pro/en/online-calculator-help/) distinguishes usable air volume from component displacement.
+
+## Electronics
+
+**Ohm’s law** has a wheel of twelve formulas. Select a sector and type the two known quantities. The equation, remaining values and plotted operating point change together. [OhmPlay](https://www.ohmplay.com/en/tools/ohms-law/) pairs numerical entry with the substituted equations and [MechSimulator](https://mechsimulator.com/tools/ohms-law/) places measurements at the circuit.
+
+![Ohm’s law formula wheel and the corresponding current curve](assets/electronics-ohm.png)
+
+**Voltage divider** puts editable values beside the resistor bands. Enter a load or drag on the plot to see how it changes output and dissipation. Clear the load for an open circuit. Bands describe the nominal resistance. [All About Circuits](https://www.allaboutcircuits.com/tools/voltage-divider-calculator/) keeps the schematic beside the values. [KiCad](https://docs.kicad.org/master/en/pcb_calculator/pcb_calculator.html) provides separate code and preferred-value references.
+
+**LED resistor** lets you pick a color, specify the supply, number in series and target current, or enter a custom forward drop. The solid dot is the target. The ring shows the intersection with the load line for the next E24 resistor at or above the ideal value. Drag vertically on the graph to change the target. [All About Circuits](https://www.allaboutcircuits.com/tools/led-resistor-calculator/) and [PickettCalc](https://pickettech.com/PickettCalc) both tie a color choice to a forward drop.
+
+![Red LED with the target point, E24 load line and operating point](assets/electronics-led.png)
+
+The six curves interpolate typical 25 °C data between 1 and 20 mA. Samples are approximate readings from the graphs on page 3 of Kingbright's [RGB](https://www.kingbrightusa.com/images/catalog/SPEC/WP154A4SUREQBFZGC.pdf#page=3), [orange](https://www.kingbrightusa.com/images/catalog/SPEC/WP7113SEC.pdf#page=3), [yellow](https://www.kingbrightusa.com/images/catalog/SPEC/WP7113SYCK.pdf#page=3) and [white](https://www.kingbrightusa.com/images/catalog/SPEC/WP7113VW1C.pdf#page=3) datasheets. Another LED of the same color may behave differently. Check the part's ratings, temperature and tolerance before choosing components.
+
+**RC & reactance** uses the same frequency for the circuit, numerical results and plotted probe. Drag along the plot or set it to cutoff. [Amptronex](https://www.amptronex.com/filter-bode-plot) pairs component controls and response views, the [RC MicroSim](https://dmccreary.github.io/circuits/sims/filter-frequency-response/) links cutoff and the frequency axis, and [Ground Plane Studio](https://groundplanestudio.com/calculators/reactance) compares reactances at a chosen frequency.
+
+**Part markings** shows the marking on the component. **Reference** lets you select a preferred-value series and see the nearest part and error. [PickettCalc](https://pickettech.com/PickettCalc) and [Electronics Tools](https://electronics.tools/) informed the band editor and nearby-value lookup.
+
+## Uncertainty and expression entry
+
+Read the syntax below the histogram even when an expression is incomplete. Each `10~20` is an independent normal input centered at 15 with standard deviation 2.5. These endpoints are two standard deviations from the mean, so samples can extend beyond them. The output interval uses sampled quantiles. Drag the threshold to read tail probabilities.
+
+[Unsure](https://filiph.github.io/unsure/) uses a tilde for estimates. [Squiggle](https://www.squiggle-language.com/docs/Guides/DistributionCreation) distinguishes quantiles from distribution parameters. The short guide makes that distinction explicit. [GeoGebra](https://geogebra.github.io/docs/manual/en/Input_Bar/), [Desmos](https://help.desmos.com/hc/en-us/articles/202529279-Desmos-Graphing-Calculator-User-Guide) and [Uncertainty Calculator](https://uncertaintycalculator.com/) informed the placement of syntax next to the work. The Standard calculator has a **Syntax** reference. Reading a guide leaves the current expression intact.
+
+## Live rig and noise
+
+The [routing guide](../crates/clip-workbench/assets/live_audio/README.md) explains signal order, optional ports and the link control. Tests used virtual PipeWire sources and a stereo WAV capture. No physical pedalboard or microphone was required. For the [running instrument mixer](assets/live-rig.png), the tuner follows the input, the stereo return precedes the amp and cabinet, and monitor level is independent of the recorder.
+
+[Ableton Live](https://www.ableton.com/en/manual/mixing/) pairs gain controls with metering. [Bitwig](https://www.bitwig.com/userguide/latest/the_mix_view/) keeps strips aligned as available height changes. [RME TotalMix](https://www.rme-audio.de/totalmix-fx.html) separates hardware and monitor paths. [qpwgraph](https://github.com/rncbc/qpwgraph/blob/main/docs/qpwgraph-user_manual.md) makes direction visible in the routing itself.
+
+**Generator → Noise** offers an unfiltered source and low-pass, high-pass and band-pass modes. Drag the response to tune. The two plots distinguish filter gain from the level of the resulting source. A resonant filter can push peaks above full scale. The [REW generator](https://www.roomeqwizard.com/help/help_en-GB/html/siggen.html) and [Audio Test Bench](https://github.com/Michael-pdlsn/Audio-Test-Bench) informed the source grouping and preview.
+
+![Noise filter with a high Q setting and the resulting waveform beyond full scale](assets/noise-filter.png)
+
+## Elements
+
+Switch between the grid, Benfey spiral, Hyde loops and Moran hexagons. Search, selection, properties and family filtering are shared. Double-click an element or choose **Locate** to zoom to it. Pan by dragging and use **Fit** to see the whole table. All layouts use the current 118 named elements. The cells show relationships, with no size encoding for atomic mass or radius.
+
+![Periodic table with regular, flat-topped hexagons and a shared element inspector](assets/elements-hex.png)
+
+The [Royal Society of Chemistry](https://periodic-table.rsc.org/) and [Ptable](https://ptable.com/) keep the selected element as the focus. The [Science History Institute archive](https://digital.sciencehistory.org/works/9p290b30x) and [interactive Benfey table](https://www.periodictable.education/tables/benfey/) show the periods as a continuous spiral. The supplied J. F. Hyde diagram places silicon at the junction of three lobes. [Jeff Moran's spiral](https://www.periodicspiral.com/) and [development notes](https://www.periodicspiral.com/story/) explain the hexagonal walk. These layouts use generated geometry and upright text. Tests check every cell center, sampled interiors and the equality of radius and edge length at multiple zoom levels and screen sizes.
+
+## Charts and meters
+
+[Datawrapper](https://www.datawrapper.de/academy/dark-mode-in-embedded-datawrapper-visualizations) adapts charts to the host appearance. [Office's chart guidelines](https://learn.microsoft.com/en-us/office/dev/add-ins/design/data-visualization-guidelines) keep axes legible while letting the grid recede. [REW](https://www.roomeqwizard.com/help/help/html/overlays.html) shares cursor readings across traces and [Audacity](https://manual.audacityteam.org/man/themes.html) distinguishes levels across themes. Workbench plots use neutral surfaces in both appearances and reserve color for traces, selections and warnings.
+
+Review passes used the running application at 883 × 552, 1177 × 736, 1766 × 993 and 3532 × 1987, plus focused widget tests. Desktop checks included changing parameters by dragging, switching appearances, following live meters and saving a design to a new file. File drops on X11 and Wayland loaded a photo in Optics and a two-driver project in Speaker box. Undo and redo restored the expected designs, and an invalid file left the current design intact. The screenshots above use the project’s own photographs and isolated fixtures.

@@ -8,8 +8,8 @@ Each row tracks implementation, checks, and visual review separately. â€œPassedâ
 |---|---|---|---|---|
 | Navigation | F1â€“F12, keyboard and pointer navigation, compact layout | Implemented | Passed | Reviewed |
 | Navigation | Ctrl+K tool finder and clipboard suggestions | Implemented | Passed | Reviewed |
-| Calculators | Electronics, markings and references | Implemented | Passed | Reviewed |
-| Calculators | Uncertainty ranges and distributions | Implemented | Passed | Reviewed |
+| Calculators | [Electronics](workbench-instruments.md#electronics), part markings, formula wheel, LED curves and references | Implemented | Passed | Reviewed |
+| Calculators | [Uncertainty](workbench-instruments.md#uncertainty-and-expression-entry), distributions and syntax guide | Implemented | Passed | Reviewed |
 | Calculators | Programmer math | Implemented | Passed | Reviewed |
 | Calculators | Local Herbie | Implemented | Passed | Reviewed |
 | Calculators | Interactive geometry | Implemented | Passed | Reviewed |
@@ -46,13 +46,13 @@ Each row tracks implementation, checks, and visual review separately. â€œPassedâ
 | Developer | Systemd service and timer generator | Implemented | Passed | Reviewed |
 | Developer | Local SQLite scratchpad | Implemented | Passed | Reviewed |
 | Developer | Typed sample records, seeded values, CSV, TSV, JSON and SQL | Implemented | Passed | Reviewed |
-| Audio | [Live rig](../crates/clip-workbench/assets/live_audio/README.md), named channels, stage meters and gain | Implemented | Synthetic | Reviewed |
+| Audio | [Live rig](../crates/clip-workbench/assets/live_audio/README.md), signal flow, stage meters and linked return gains | Implemented | Synthetic | Reviewed |
 | Audio | Stereo mic recording and gain match | Implemented | Synthetic | Reviewed |
 | Audio | Pre-effects tuner, instrument and voice | Implemented | Synthetic | Reviewed |
 | Audio | Optional mono send, mono or stereo return and bypass | Implemented | Synthetic | Reviewed |
 | Audio | Stereo NAM, post-amp EQ, IR mix, bypass and preset licenses | Implemented | Synthetic | Reviewed |
 | Audio | Spectrum and spectrogram | Implemented | Synthetic | Reviewed |
-| Audio | Generator | Implemented | Synthetic | Reviewed |
+| Audio | [Generator](workbench-instruments.md#live-rig-and-noise), filtered noise and Q | Implemented | Synthetic | Reviewed |
 | Audio | Music and tempo | Implemented | Synthetic | Reviewed |
 | Audio | Loudness and stereo analysis | Implemented | Synthetic | Reviewed |
 | Audio | Compact MIDI graphs, controller meters, per-input MPE, CC, NRPN, RPN, clock and SysEx | Implemented | Synthetic | Reviewed |
@@ -66,11 +66,11 @@ Each row tracks implementation, checks, and visual review separately. â€œPassedâ
 | Time | Timers, stopwatches and Pomodoro | Implemented | Passed | Reviewed |
 | Time | Task tracking | Implemented | Passed | Reviewed |
 | Time | Frame rates and timecode | Implemented | Passed | Reviewed |
-| Science | Elements and periodic table | Implemented | Passed | Reviewed |
+| Science | [Elements](workbench-instruments.md#elements) in four interactive arrangements | Implemented | Passed | Reviewed |
 | Science | Molecular mass | Implemented | Passed | Reviewed |
 | Science | Constants handoff | Implemented | Passed | Reviewed |
-| Science | Waves, physics conversions, loudspeaker boxes | Implemented | Passed | Reviewed |
-| Science | Optics, distortion and dispersion | Implemented | Passed | Reviewed |
+| Science | Waves, physics conversions, [multi-woofer cabinets](workbench-instruments.md#speaker-box) and fabrication drawings | Implemented | Passed | Reviewed |
+| Science | [Optics](workbench-instruments.md#optics), photo distortion, fold clipping and PNG export | Implemented | Passed | Reviewed |
 | Science | Astronomy events and eclipses | Implemented | Passed | Reviewed |
 | Data | Clipboard and delimited input, column inspection and filtering | Implemented | Passed | Reviewed |
 | Data | Statistics and regression | Implemented | Passed | Reviewed |
