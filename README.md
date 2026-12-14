@@ -27,7 +27,7 @@ Standard clipboard managers flatten everything into a single chronological list.
 - **Crafting Workbench (`Mod+C`)**: An interactive GUI modal featuring:
   - **Quick Action Palette**: Fuzzy search for instantaneous transforms (case changes, JSON formatting, URL cleaning, hashing, extraction).
   - **Language Tools** includes [Character lookup](crates/clip-workbench/assets/glyphs/README.md) with text search, sketch matching and a visual-to-language similarity slider. [Word lookup](crates/clip-workbench/assets/words/README.md) combines a dictionary, thesaurus and rhyme finder offline.
-  - **[Art](docs/art.md)** opens a full-screen pixel ruler or color picker. Drag over a region to see its average and most common colors.
+  - **[Art](docs/art.md)** includes a screen ruler, a color picker with area statistics and a node-based palette editor for recoloring images.
   - **[Networking Tools](docs/networking.md)** includes live latency, traffic and health graphs, socket inspection, DNS, LAN throughput, calculators and Wake-on-LAN.
   - **[Calculators → Standard](docs/calculator.md)** combines Casette input, a calculation tape, interactive plots and side-by-side engine results. **[Difference equations](docs/difference-equations.md)** lets you edit systems and inspect their behavior live. **[Bit math](docs/bit-math.md)** edits fixed-width words, evaluates bitwise expressions and swaps byte order. F1–F7 select Quick Palette, Auto Actions, Node Flows, Calculators, Language, Art and Networking in that order.
   - **Node Flows**: Visual node canvas to build and execute multi-step pipelines (Python, Bash, ImageMagick, FFmpeg).

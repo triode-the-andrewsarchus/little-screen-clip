@@ -7,8 +7,9 @@ mod lab;
 mod linear;
 mod views;
 
+use super::cache::Cache;
 use crate::AppPalette;
-use compute::{Cache, Chart, Exploration, History, Model, Search, Table};
+use compute::{Chart, Exploration, History, Model, Search, Table};
 use difference_equation_calc::{
     document::Document,
     presets::ALL_PRESETS,

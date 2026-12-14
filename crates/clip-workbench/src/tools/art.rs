@@ -1,6 +1,8 @@
 //! On-demand desktop measurements. Keep only the results after closing an overlay.
+mod displays;
 mod measure;
 mod overlay;
+mod palette;
 mod portal;
 mod wayland;
 
@@ -23,12 +25,14 @@ enum Tool {
     #[default]
     Ruler,
     Picker,
+    Palette,
 }
 impl Tool {
     fn title(self) -> &'static str {
         match self {
             Self::Ruler => "Screen ruler",
             Self::Picker => "Color picker",
+            Self::Palette => "Palette maker",
         }
     }
 }
@@ -50,7 +54,13 @@ impl Source {
     }
     fn capture(self, cancel: &AtomicBool) -> Result<(ColorImage, Pos2), String> {
         if detect_session_kind() == SessionKind::X11 {
-            return crate::popup::x11::capture();
+            return crate::popup::x11::capture(
+                match &self {
+                    Self::Output(n) => Some(n),
+                    _ => None,
+                },
+                false,
+            );
         }
         // Let the compositor present the transparent workbench frame first.
         std::thread::sleep(Duration::from_millis(150));
@@ -77,9 +87,9 @@ struct Active {
 #[derive(Default)]
 pub(crate) struct Art {
     tool: Tool,
+    pub(crate) studio: palette::Studio,
     source: Source,
-    displays: Option<Vec<String>>,
-    discovering: Option<Task<Vec<String>>>,
+    displays: displays::Selector,
     launch: bool,
     capture: Option<Task<Result<(ColorImage, Pos2), String>>>,
     active: Option<Active>,
@@ -90,6 +100,12 @@ pub(crate) struct Art {
 }
 
 impl Art {
+    pub(crate) fn dismiss_selector(&mut self) -> bool {
+        self.displays.dismiss()
+    }
+    pub(super) fn suspend(&mut self) {
+        self.displays = Default::default();
+    }
     pub(crate) fn capturing(&self) -> bool {
         self.launch || self.capture.is_some()
     }
@@ -181,15 +197,27 @@ impl Art {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         ctx.request_repaint();
     }
-    pub(crate) fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        palette: &AppPalette,
+        slots: Option<&crate::SlotManager>,
+    ) {
         use crate::ui_tabs::{Tab, TabBar};
-        let tabs = [Tool::Ruler, Tool::Picker].map(|tool| Tab::new(tool, tool.title()));
+        let tabs =
+            [Tool::Ruler, Tool::Picker, Tool::Palette].map(|tool| Tab::new(tool, tool.title()));
         if let Some(tool) = TabBar::new("art_tool", self.tool, &tabs, palette).show(ui) {
+            self.displays = Default::default();
             self.tool = tool;
             self.error = None;
         }
         ui.separator();
         self.poll(ui);
+        if self.tool == Tool::Palette {
+            self.studio
+                .show(ui, slots.and_then(|s| s.left_hand()), &self.colors);
+            return;
+        }
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
             let title = if self.tool == Tool::Ruler {
@@ -204,30 +232,18 @@ impl Art {
                 )
                 .clicked()
             {
+                self.displays = Default::default();
                 self.launch = true;
                 self.error = None;
                 ui.ctx().request_repaint();
             }
-            if detect_session_kind() == SessionKind::Wayland {
-                ui.label("Display");
-                egui::ComboBox::from_id_salt("art_source")
-                    .selected_text(self.source.name())
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.source, Source::Auto, "Automatic");
-                        for name in self.displays.iter().flatten() {
-                            ui.selectable_value(
-                                &mut self.source,
-                                Source::Output(name.clone()),
-                                name,
-                            );
-                        }
-                        ui.selectable_value(&mut self.source, Source::Portal, "Desktop portal");
-                    });
-            }
+            self.displays.toggle(ui, &self.source);
         });
+        self.displays.show(ui, &mut self.source);
         ui.add_space(6.);
         ui.label(match self.tool {
             Tool::Ruler => "Drag to measure width, height and straight-line distance in pixels.",
+            Tool::Palette => return,
             Tool::Picker => {
                 "Click a pixel or drag to find the average and most common colors in an area."
             }
@@ -244,21 +260,11 @@ impl Art {
                 Tool::Picker if self.sampling.is_some() => {
                     ui.spinner();
                 }
+                Tool::Palette => {}
                 Tool::Picker => color_history(ui, &mut self.colors),
             });
     }
     fn poll(&mut self, ui: &Ui) {
-        if detect_session_kind() == SessionKind::Wayland && self.displays.is_none() {
-            let task = self.discovering.get_or_insert_with(|| {
-                Task::start(BackgroundJobs::global(), Duration::from_secs(2), |_| {
-                    wayland::displays()
-                })
-            });
-            if let Some(result) = task.poll() {
-                self.displays = Some(result.unwrap_or_default());
-                self.discovering = None;
-            }
-        }
         if let Some(result) = self.sampling.as_ref().and_then(Task::poll) {
             self.sampling = None;
             match result {
@@ -269,7 +275,7 @@ impl Art {
                 Err(e) => self.error = Some(e.to_string()),
             }
         }
-        if self.discovering.is_some() || self.sampling.is_some() {
+        if self.sampling.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
         }
     }

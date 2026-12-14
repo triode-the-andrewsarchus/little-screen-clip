@@ -1,0 +1,223 @@
+use super::{artwork::*, graph::*};
+use crate::BackgroundJobs;
+use egui::{Context, Ui};
+use image::{DynamicImage, ImageFormat, RgbaImage};
+use little_clip_core::{
+    file_source::{create_file_in, read_file_snapshot},
+    jobs::task::Task,
+    kernel_interface::create_content_directory,
+};
+use std::{io::Cursor, path::PathBuf, sync::atomic::AtomicBool, time::Duration};
+
+pub enum Loaded {
+    Art(Artwork),
+    Graph(Graph),
+    Saved,
+}
+fn load(ctx: &Context, path: PathBuf) -> Result<Loaded, String> {
+    if path.extension().is_some_and(|s| s == "json") {
+        return Graph::load(&read_file_snapshot(&path, 512 * 1024)?).map(Loaded::Graph);
+    }
+    Ok(Loaded::Art(Artwork::new(
+        ctx,
+        decode(&read_file_snapshot(&path, 64 * 1024 * 1024)?, None)?,
+    )))
+}
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Format {
+    #[default]
+    Image,
+    Strip,
+    Project,
+    Gimp,
+}
+fn png(img: RgbaImage) -> Result<Vec<u8>, String> {
+    let mut data = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(img)
+        .write_to(&mut data, ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(data.into_inner())
+}
+impl Format {
+    fn encode(
+        self,
+        graph: &Graph,
+        map: &Mapping,
+        img: &RgbaImage,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Project => serde_json::to_vec_pretty(graph).map_err(|e| e.to_string()),
+            Self::Image => png(map.apply(img, cancel)?),
+            Self::Strip => png(RgbaImage::from_fn(map.colors.len() as u32, 1, |x, _| {
+                let [r, g, b] = map.colors[x as usize];
+                image::Rgba([r, g, b, 255])
+            })),
+            Self::Gimp => {
+                let mut text = String::from("GIMP Palette\nName: Little Screen Clip\n#\n");
+                for [r, g, b] in &map.colors {
+                    text.push_str(&format!("{r:3} {g:3} {b:3}\t#{r:02X}{g:02X}{b:02X}\n"));
+                }
+                Ok(text.into_bytes())
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub struct Files {
+    job: Option<Task<Result<Loaded, String>>>,
+    saving: bool,
+    path: String,
+    export: bool,
+    format: Format,
+    notice: String,
+}
+impl Files {
+    fn start(&mut self, run: impl FnOnce(&AtomicBool) -> Result<Loaded, String> + Send + 'static) {
+        self.notice.clear();
+        self.job = Some(Task::start_unbounded(BackgroundJobs::global(), run));
+    }
+    pub fn saving(&self) -> bool {
+        self.saving
+    }
+    pub fn poll(&mut self, ctx: &Context) -> Option<Loaded> {
+        let job = self.job.as_ref()?;
+        let Some(result) = job.poll() else {
+            if self.saving && ctx.input(|i| i.viewport().close_requested()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            ctx.request_repaint_after(Duration::from_millis(25));
+            return None;
+        };
+        self.job = None;
+        self.saving = false;
+        match result.map_err(|e| e.to_string()).and_then(|v| v) {
+            Ok(Loaded::Saved) => self.notice = "Saved".into(),
+            Ok(v) => return Some(v),
+            Err(e) => self.notice = e,
+        }
+        None
+    }
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        item: Option<&crate::ClipItem>,
+        graph: &Graph,
+        map: &Mapping,
+        art: &Artwork,
+    ) {
+        let busy = self.job.is_some();
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.export, false, "Open");
+                ui.selectable_value(&mut self.export, true, "Export");
+                ui.separator();
+                if self.export {
+                    self.output(ui, graph, map, art);
+                } else {
+                    self.input(ui, item);
+                }
+                if busy {
+                    ui.spinner();
+                }
+            });
+        });
+        if !self.notice.is_empty() {
+            ui.label(&self.notice);
+        }
+    }
+    fn input(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>) {
+        let ctx = ui.ctx().clone();
+        let edit = ui.add(
+            egui::TextEdit::singleline(&mut self.path)
+                .desired_width(320.)
+                .hint_text("Drop image / JSON or enter path"),
+        );
+        let open = ui.button("Load").clicked()
+            || edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let item = item.filter(|i| i.is_image());
+        let left = ui
+            .add_enabled(item.is_some(), egui::Button::new("Left hand"))
+            .on_hover_text("Use the clipboard image")
+            .clicked();
+        if self.job.is_some() {
+            return;
+        }
+        let drop = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()));
+        if let Some(path) = drop.or_else(|| open.then(|| PathBuf::from(self.path.trim()))) {
+            self.start(move |_| load(&ctx, path));
+        } else if left && let Some(item) = item.cloned() {
+            self.start(move |_| {
+                let (bytes, mime, _) = item.resolve_image_data().ok_or("Image unavailable")?;
+                Ok(Loaded::Art(Artwork::new(
+                    &ctx,
+                    decode(&bytes, Some(&mime))?,
+                )))
+            });
+        }
+    }
+    fn output(&mut self, ui: &mut Ui, graph: &Graph, map: &Mapping, art: &Artwork) {
+        for (format, title) in [
+            (Format::Image, "Art PNG"),
+            (Format::Strip, "Strip PNG"),
+            (Format::Project, "Nodes JSON"),
+            (Format::Gimp, "GPL"),
+        ] {
+            ui.selectable_value(&mut self.format, format, title);
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut self.path)
+                .desired_width(235.)
+                .hint_text("New absolute file path"),
+        );
+        if !ui.button("Save").clicked() {
+            return;
+        }
+        let path = PathBuf::from(self.path.trim());
+        if !path.is_absolute() || path.file_name().is_none() {
+            self.notice = "Enter an absolute file path".into();
+            return;
+        }
+        let (format, graph, map, img) = (self.format, graph.clone(), map.clone(), art.full.clone());
+        self.saving = true;
+        self.start(move |cancel| {
+            let dir = create_content_directory(path.parent().ok_or("Missing folder")?)
+                .map_err(|e| e.to_string())?;
+            let bytes = format.encode(&graph, &map, &img, cancel)?;
+            create_file_in(&path, &bytes, &dir)?;
+            Ok(Loaded::Saved)
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exports_reopen_with_palette_order_and_alpha_intact() {
+        let graph = Graph::from_colors(vec![[0; 3], [255; 3]]);
+        let map = Mapping {
+            colors: graph.colors(),
+            method: little_clip_ops::creative_fx::DitherMethod::None,
+        };
+        let src = RgbaImage::from_raw(2, 1, vec![23, 30, 29, 81, 230, 217, 240, 0]).unwrap();
+        let encode = |f: Format| {
+            f.encode(&graph, &map, &src, &AtomicBool::new(false))
+                .unwrap()
+        };
+        assert_eq!(
+            decode(&encode(Format::Image), None).unwrap().as_raw(),
+            &[0, 0, 0, 81, 255, 255, 255, 0]
+        );
+        assert_eq!(
+            decode(&encode(Format::Strip), None).unwrap().as_raw(),
+            &[0, 0, 0, 255, 255, 255, 255, 255]
+        );
+        assert_eq!(Graph::load(&encode(Format::Project)).unwrap(), graph);
+        assert!(
+            String::from_utf8(encode(Format::Gimp))
+                .unwrap()
+                .contains("#FFFFFF")
+        );
+    }
+}

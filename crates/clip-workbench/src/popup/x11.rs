@@ -1,10 +1,14 @@
 //! EWMH single-instance window activation for X11 sessions.
 
+use egui::Pos2;
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection as _;
-use x11rb::protocol::xproto::{
-    self, Atom, AtomEnum, ClientMessageData, ClientMessageEvent, ConfigureWindowAux,
-    ConnectionExt as _, Window,
+use x11rb::protocol::{
+    randr::ConnectionExt as _,
+    xproto::{
+        self, Atom, AtomEnum, ClientMessageData, ClientMessageEvent, ConfigureWindowAux,
+        ConnectionExt as _, MapState, Window,
+    },
 };
 use x11rb::rust_connection::RustConnection;
 
@@ -12,13 +16,39 @@ const WORKBENCH_CLASS: &str = "little-clip-workbench";
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
-        WM_CLASS,
+        _XSETTINGS_SETTINGS,
         STRING,
         _NET_ACTIVE_WINDOW,
         _NET_SUPPORTING_WM_CHECK,
         _NET_CURRENT_DESKTOP,
         _NET_WM_DESKTOP,
+        _NET_WM_PID,
         _NET_CLIENT_LIST,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct MonitorRect {
+    name: Option<Atom>,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub primary: bool,
+}
+
+impl MonitorRect {
+    fn contains(self, px: i32, py: i32) -> bool {
+        px >= self.x
+            && py >= self.y
+            && px
+                < self
+                    .x
+                    .saturating_add(i32::try_from(self.width).unwrap_or(i32::MAX))
+            && py
+                < self
+                    .y
+                    .saturating_add(i32::try_from(self.height).unwrap_or(i32::MAX))
     }
 }
 
@@ -39,7 +69,7 @@ pub(super) fn focus_existing() {
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut target = None;
     while Instant::now() < deadline {
-        target = find_workbench_window(&conn, root, &atoms);
+        target = find_workbench_window(&conn, root, &atoms, None, false);
         if target.is_some() {
             break;
         }
@@ -49,7 +79,13 @@ pub(super) fn focus_existing() {
     activate_window(&conn, root, win, &atoms);
 }
 
-fn find_workbench_window(conn: &RustConnection, root: Window, atoms: &Atoms) -> Option<Window> {
+fn find_workbench_window(
+    conn: &RustConnection,
+    root: Window,
+    atoms: &Atoms,
+    expected_pid: Option<u32>,
+    require_viewable: bool,
+) -> Option<Window> {
     let mut candidates = read_window_list(conn, root, atoms._NET_CLIENT_LIST);
     if candidates.is_empty()
         && let Some(tree) = conn.query_tree(root).ok().and_then(|c| c.reply().ok())
@@ -58,10 +94,16 @@ fn find_workbench_window(conn: &RustConnection, root: Window, atoms: &Atoms) -> 
     }
     candidates
         .into_iter()
-        .find(|&win| matches_workbench_window(conn, win, atoms))
+        .find(|&win| matches_workbench_window(conn, win, atoms, expected_pid, require_viewable))
 }
 
-fn matches_workbench_window(conn: &RustConnection, win: Window, atoms: &Atoms) -> bool {
+fn matches_workbench_window(
+    conn: &RustConnection,
+    win: Window,
+    atoms: &Atoms,
+    expected_pid: Option<u32>,
+    require_viewable: bool,
+) -> bool {
     let Some(reply) = conn
         .get_property(false, win, atoms.WM_CLASS, atoms.STRING, 0, 256)
         .ok()
@@ -69,7 +111,27 @@ fn matches_workbench_window(conn: &RustConnection, win: Window, atoms: &Atoms) -
     else {
         return false;
     };
-    wm_class_matches(&reply.value)
+    if !wm_class_matches(&reply.value) {
+        return false;
+    }
+    if let Some(pid) = expected_pid
+        && read_cardinal_u32(conn, win, atoms._NET_WM_PID, AtomEnum::CARDINAL) != Some(pid)
+    {
+        return false;
+    }
+    if require_viewable {
+        let Some(attrs) = conn
+            .get_window_attributes(win)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        else {
+            return false;
+        };
+        if attrs.map_state != MapState::VIEWABLE {
+            return false;
+        }
+    }
+    true
 }
 
 fn activate_window(conn: &RustConnection, root: Window, win: Window, atoms: &Atoms) {
@@ -141,36 +203,146 @@ pub(super) fn wm_class_matches(raw: &[u8]) -> bool {
         .any(|part| part == WORKBENCH_CLASS.as_bytes())
 }
 
-/// Hide only this process's popup while reading the monitor underneath it.
-pub(crate) fn capture() -> Result<(egui::ColorImage, Pos2), String> {
+fn query_monitors(
+    conn: &RustConnection,
+    root: Window,
+    screen: &xproto::Screen,
+) -> Vec<MonitorRect> {
+    if let Ok(cookie) = conn.randr_get_monitors(root, true)
+        && let Ok(reply) = cookie.reply()
+    {
+        let active: Vec<MonitorRect> = reply
+            .monitors
+            .into_iter()
+            .filter(|mon| mon.width > 0 && mon.height > 0)
+            .map(|mon| MonitorRect {
+                name: Some(mon.name),
+                x: i32::from(mon.x),
+                y: i32::from(mon.y),
+                width: u32::from(mon.width),
+                height: u32::from(mon.height),
+                primary: mon.primary,
+            })
+            .collect();
+        if !active.is_empty() {
+            return active;
+        }
+    }
+    if let Ok(cookie) = conn.randr_get_screen_resources_current(root)
+        && let Ok(res) = cookie.reply()
+    {
+        let primary_output = conn
+            .randr_get_output_primary(root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| r.output);
+        let crtcs: Vec<MonitorRect> = res
+            .crtcs
+            .into_iter()
+            .filter_map(|crtc| conn.randr_get_crtc_info(crtc, res.config_timestamp).ok())
+            .filter_map(|cookie| cookie.reply().ok())
+            .filter(|info| info.width > 0 && info.height > 0)
+            .map(|info| MonitorRect {
+                name: None,
+                x: i32::from(info.x),
+                y: i32::from(info.y),
+                width: u32::from(info.width),
+                height: u32::from(info.height),
+                primary: primary_output.is_some_and(|p| info.outputs.contains(&p)),
+            })
+            .collect();
+        if !crtcs.is_empty() {
+            return crtcs;
+        }
+    }
+    vec![MonitorRect {
+        name: None,
+        x: 0,
+        y: 0,
+        width: u32::from(screen.width_in_pixels),
+        height: u32::from(screen.height_in_pixels),
+        primary: true,
+    }]
+}
+
+fn query_focus_point(conn: &RustConnection, root: Window, atoms: &Atoms) -> Option<(i32, i32)> {
+    if let Some(active) = read_cardinal_u32(conn, root, atoms._NET_ACTIVE_WINDOW, AtomEnum::WINDOW)
+        && active != x11rb::NONE
+        && let Some(geom) = conn.get_geometry(active).ok().and_then(|c| c.reply().ok())
+        && let Some(coords) = conn
+            .translate_coordinates(
+                active,
+                root,
+                i16::try_from(geom.width / 2).unwrap_or(0),
+                i16::try_from(geom.height / 2).unwrap_or(0),
+            )
+            .ok()
+            .and_then(|c| c.reply().ok())
+    {
+        return Some((i32::from(coords.dst_x), i32::from(coords.dst_y)));
+    }
+    conn.query_pointer(root)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|ptr| (i32::from(ptr.root_x), i32::from(ptr.root_y)))
+}
+
+pub(super) fn select_monitor(
+    monitors: &[MonitorRect],
+    focus: Option<(i32, i32)>,
+) -> Option<MonitorRect> {
+    if let Some((px, py)) = focus
+        && let Some(&found) = monitors.iter().find(|mon| mon.contains(px, py))
+    {
+        return Some(found);
+    }
+    monitors
+        .iter()
+        .copied()
+        .find(|mon| mon.primary)
+        .or_else(|| monitors.first().copied())
+}
+
+fn label(conn: &RustConnection, m: &MonitorRect) -> String {
+    m.name
+        .and_then(|atom| conn.get_atom_name(atom).ok()?.reply().ok())
+        .and_then(|reply| String::from_utf8(reply.name).ok())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| format!("{}×{} at {},{}", m.width, m.height, m.x, m.y))
+}
+pub(crate) fn displays() -> Result<Vec<String>, String> {
+    let (conn, num, _) = connect_with_atoms()?;
+    let screen = &conn.setup().roots[num];
+    Ok(query_monitors(&conn, screen.root, screen)
+        .iter()
+        .map(|m| label(&conn, m))
+        .collect())
+}
+/// Keep the popup visible in display thumbnails. Hide it for measurements.
+pub(crate) fn capture(
+    preferred: Option<&str>,
+    preview: bool,
+) -> Result<(egui::ColorImage, Pos2), String> {
     let (conn, screen_num, atoms) = connect_with_atoms()?;
     let screen = &conn.setup().roots[screen_num];
     let root = screen.root;
     let win = find_workbench_window(&conn, root, &atoms, Some(std::process::id()), true)
         .ok_or("Cannot locate the workbench window")?;
-    let m = select_monitor(
-        &query_monitors(&conn, root, screen),
-        query_focus_point(&conn, root, &atoms),
-    )
-    .ok_or("No active X11 monitor")?;
-    let size = [m.width as usize, m.height as usize];
-    let format = conn
-        .setup()
-        .pixmap_formats
-        .iter()
-        .find(|f| f.depth == screen.root_depth);
-    if screen.root_depth != 24
-        || format.is_none_or(|f| f.bits_per_pixel != 32)
-        || conn.setup().image_byte_order != xproto::ImageOrder::LSB_FIRST
-        || size[0] * size[1] > 33_554_432
-    {
-        return Err("Unsupported X11 screen size or pixel format".into());
+    let monitors = query_monitors(&conn, root, screen);
+    let m = match preferred {
+        Some(name) => monitors.into_iter().find(|m| label(&conn, m) == name),
+        None => select_monitor(&monitors, query_focus_point(&conn, root, &atoms)),
     }
-    conn.unmap_window(win)
-        .map_err(|e| e.to_string())?
-        .check()
-        .map_err(|e| e.to_string())?;
-    std::thread::sleep(Duration::from_millis(100));
+    .ok_or("X11 monitor unavailable")?;
+    let size = [m.width as usize, m.height as usize];
+    validate_capture(&conn, screen, size)?;
+    if !preview {
+        conn.unmap_window(win)
+            .map_err(|e| e.to_string())?
+            .check()
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let capture = conn
         .get_image(
             xproto::ImageFormat::Z_PIXMAP,
@@ -183,10 +355,12 @@ pub(crate) fn capture() -> Result<(egui::ColorImage, Pos2), String> {
         )
         .map_err(|e| e.to_string())
         .and_then(|c| c.reply().map_err(|e| e.to_string()));
-    conn.map_window(win)
-        .map_err(|e| e.to_string())?
-        .check()
-        .map_err(|e| e.to_string())?;
+    if !preview {
+        conn.map_window(win)
+            .map_err(|e| e.to_string())?
+            .check()
+            .map_err(|e| e.to_string())?;
+    }
     let data = capture?.data;
     if data.len() != size[0] * size[1] * 4 {
         return Err("Incomplete X11 screen image".into());
@@ -203,9 +377,63 @@ pub(crate) fn capture() -> Result<(egui::ColorImage, Pos2), String> {
     ))
 }
 
+fn validate_capture(
+    conn: &RustConnection,
+    screen: &xproto::Screen,
+    size: [usize; 2],
+) -> Result<(), String> {
+    let format = conn
+        .setup()
+        .pixmap_formats
+        .iter()
+        .find(|f| f.depth == screen.root_depth);
+    if screen.root_depth != 24
+        || format.is_none_or(|f| f.bits_per_pixel != 32)
+        || conn.setup().image_byte_order != xproto::ImageOrder::LSB_FIRST
+        || size[0] * size[1] > 33_554_432
+    {
+        return Err("Unsupported X11 screen size or pixel format".into());
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn select_monitor_picks_focused_output_with_primary_fallback() {
+        let monitors = [
+            MonitorRect {
+                name: None,
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                primary: true,
+            },
+            MonitorRect {
+                name: None,
+                x: 1920,
+                y: 0,
+                width: 3840,
+                height: 2160,
+                primary: false,
+            },
+        ];
+        assert_eq!(
+            select_monitor(&monitors, Some((2500, 900))),
+            Some(monitors[1])
+        );
+        assert_eq!(
+            select_monitor(&monitors, Some((100, 100))),
+            Some(monitors[0])
+        );
+        assert_eq!(
+            select_monitor(&monitors, Some((-50, 100))),
+            Some(monitors[0])
+        );
+        assert_eq!(select_monitor(&monitors, None), Some(monitors[0]));
+    }
 
     #[test]
     fn wm_class_matching_checks_nul_separated_segments() {

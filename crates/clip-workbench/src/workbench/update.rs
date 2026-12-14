@@ -20,6 +20,7 @@ impl eframe::App for WorkbenchApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tools.art.studio.poll(ctx);
         // Apply the fixed appearance to egui on the first frame or mode changes.
         if !self.appearance_applied {
             ui_appearance::apply_visuals(ctx, &self.ui_palette);

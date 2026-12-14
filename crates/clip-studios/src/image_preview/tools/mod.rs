@@ -195,7 +195,7 @@ pub(crate) use ocr::{OcrEngine, OcrMsg, run_png_ocr};
 pub(super) use ocr::{OcrRequest, OcrState};
 mod palette;
 pub(super) use palette::PaletteState;
-pub(crate) use palette::{PaletteColor, extract_palette};
+pub use palette::{PaletteColor, extract_palette};
 mod pick_color;
 pub(super) use pick_color::{PickColorState, schedule_system_clipboard_copy_on};
 mod redact;

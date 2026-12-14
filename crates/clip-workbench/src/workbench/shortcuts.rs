@@ -19,7 +19,7 @@ impl WorkbenchApp {
         if !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             return false;
         }
-        if egui::Popup::is_any_open(ctx) {
+        if egui::Popup::is_any_open(ctx) || self.tools.art.dismiss_selector() {
             return true;
         }
         match route_workbench_escape(
@@ -37,6 +37,7 @@ impl WorkbenchApp {
             }
             WorkbenchEscapeRoute::CloseWorkbench => {
                 if self.daemon_mutation.is_none()
+                    && !self.tools.art.studio.saving()
                     && !self
                         .rolling_audio_strip
                         .as_ref()
