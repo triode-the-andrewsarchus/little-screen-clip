@@ -894,88 +894,75 @@ impl ImagePreviewState {
         orig_tex: &egui::TextureHandle,
         palette: &AppPalette,
     ) {
-        let b_med = hex_to_c32(&palette.colors.surface_panel);
         let base_c = hex_to_c32(&palette.harmonies.base);
 
         // Render split comparison using unified SplitCompareView
-        let split_view = crate::shell::SplitCompareView::new(
+        crate::shell::SplitCompareView::new(
             orig_tex,
             self.film_sim_state.preview_texture.as_ref(),
             &mut self.film_sim_state.comparison_split,
             &mut self.film_sim_state.is_dragging_split,
-        );
-        split_view.paint(ui, response, painter, img_rect, palette);
+        )
+        .show_processing_badge(false)
+        .paint(ui, response, painter, img_rect, palette);
 
-        // HUD badges
-        let badge_bg = hex_to_c32_alpha(&palette.colors.surface_recessed, 210);
-        let badge_font = egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE);
-        let orig_badge_w = painter
-            .layout_no_wrap("ORIGINAL".to_owned(), badge_font.clone(), b_med)
-            .size()
-            .x
-            + 20.0;
-
-        let orig_rect = Rect::from_min_size(
-            Pos2::new(img_rect.min.x + 10.0, img_rect.min.y + 10.0),
-            Vec2::new(orig_badge_w, crate::ui_ext::CONTROL_HEIGHT),
-        );
-        painter.rect_filled(orig_rect, CornerRadius::same(4), badge_bg);
-        painter.rect_stroke(
-            orig_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0_f32, b_med),
-            egui::StrokeKind::Middle,
-        );
-        painter.text(
-            orig_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "ORIGINAL",
-            badge_font.clone(),
-            hex_to_c32(&palette.colors.text_secondary),
-        );
-
-        let stocks = all_film_stocks();
-        let idx = self
-            .film_sim_state
-            .selected_stock_idx
-            .min(stocks.len().saturating_sub(1));
-        let sim_label = if self.film_sim_state.is_rendering {
-            "Rendering…".to_string()
-        } else {
-            format!(
-                "{} ({:.1}s)",
-                stocks[idx].name,
-                self.film_sim_state.last_render_duration_ms as f64 / 1000.0
-            )
-        };
-        let sim_badge_w = painter
-            .layout_no_wrap(sim_label.clone(), badge_font.clone(), base_c)
-            .size()
-            .x
-            + 38.0;
-        let sim_rect = Rect::from_min_size(
-            Pos2::new(img_rect.max.x - sim_badge_w - 10.0, img_rect.min.y + 10.0),
-            Vec2::new(sim_badge_w, crate::ui_ext::CONTROL_HEIGHT),
-        );
-        painter.rect_filled(sim_rect, CornerRadius::same(4), badge_bg);
-        painter.rect_stroke(
-            sim_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0_f32, base_c),
-            egui::StrokeKind::Middle,
-        );
-        let badge_icon = if self.film_sim_state.is_rendering {
-            crate::icons::Icon::Hourglass
-        } else {
-            crate::icons::Icon::Film
-        };
-        badge_icon.paint_text(
+        crate::ui_ext::CanvasBadge {
+            heading: "ORIGINAL",
+            value: None,
+            accent: None,
+        }
+        .paint(
             painter,
-            sim_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            sim_label,
-            badge_font,
-            base_c,
+            Pos2::new(img_rect.min.x + 8.0, img_rect.min.y + 8.0),
+            egui::Align2::LEFT_TOP,
+            img_rect,
+            140.0,
+            palette,
         );
+
+        let show_rendering = crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            egui::Id::unique("film_look_rendering"),
+            self.film_sim_state.is_rendering,
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        if show_rendering {
+            crate::ui_ext::CanvasBadge {
+                heading: "Rendering…",
+                value: None,
+                accent: Some(base_c),
+            }
+            .paint(
+                painter,
+                Pos2::new(img_rect.max.x - 8.0, img_rect.min.y + 8.0),
+                egui::Align2::RIGHT_TOP,
+                img_rect,
+                220.0,
+                palette,
+            );
+        } else {
+            let stocks = all_film_stocks();
+            let idx = self
+                .film_sim_state
+                .selected_stock_idx
+                .min(stocks.len().saturating_sub(1));
+            let duration = format!(
+                "{:.1}s",
+                self.film_sim_state.last_render_duration_ms as f64 / 1000.0
+            );
+            crate::ui_ext::CanvasBadge {
+                heading: stocks[idx].name,
+                value: Some(&duration),
+                accent: Some(base_c),
+            }
+            .paint(
+                painter,
+                Pos2::new(img_rect.max.x - 8.0, img_rect.min.y + 8.0),
+                egui::Align2::RIGHT_TOP,
+                img_rect,
+                220.0,
+                palette,
+            );
+        }
     }
 }

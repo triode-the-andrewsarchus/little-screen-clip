@@ -553,32 +553,6 @@ impl ImagePreviewState {
         canvas_rect: Rect,
         palette: &AppPalette,
     ) {
-        let b_med = hex_to_c32(&palette.colors.surface_panel);
-        let f_med = hex_to_c32(&palette.colors.text_secondary);
-        // Rendering spinner overlay
-        if self.creative_fx_state.is_rendering
-            && self.creative_fx_state.selected_fx != CreativeFxType::ByteBend
-        {
-            let spinner_pos = canvas_rect.center();
-            let spin_bg = hex_to_c32_alpha(&palette.colors.surface_recessed, 210);
-            let spin_rect = Rect::from_center_size(spinner_pos, Vec2::new(220.0, 36.0));
-            painter.rect_filled(spin_rect, CornerRadius::same(8), spin_bg);
-            painter.rect_stroke(
-                spin_rect,
-                CornerRadius::same(8),
-                Stroke::new(1.0_f32, b_med),
-                egui::StrokeKind::Middle,
-            );
-            crate::icons::Icon::Hourglass.paint_text(
-                painter,
-                spinner_pos,
-                egui::Align2::CENTER_CENTER,
-                "Processing Creative FX…",
-                egui::FontId::proportional(12.0),
-                f_med,
-            );
-        }
-
         // Error overlay
         if let Some(err) = &self.creative_fx_state.render_error {
             let err_pos = Pos2::new(canvas_rect.min.x + 10.0, canvas_rect.min.y + 10.0);
@@ -606,9 +580,7 @@ impl ImagePreviewState {
         orig_tex: &egui::TextureHandle,
         palette: &AppPalette,
     ) {
-        let b_med = hex_to_c32(&palette.colors.surface_panel);
         let base_c = hex_to_c32(&palette.harmonies.base);
-
         let preview = self.creative_fx_state.preview_texture.as_ref().filter(|_| {
             self.creative_fx_preview_is_current()
                 || self
@@ -638,67 +610,65 @@ impl ImagePreviewState {
                 &mut self.creative_fx_state.comparison_split,
                 &mut self.creative_fx_state.is_dragging_split,
             )
+            .show_processing_badge(false)
             .paint(ui, response, painter, img_rect, palette);
         }
 
-        // HUD badges
-        let badge_bg = hex_to_c32_alpha(&palette.colors.surface_recessed, 210);
-
         if !full {
-            let orig_rect = Rect::from_min_size(
-                Pos2::new(img_rect.min.x + 10.0, img_rect.min.y + 10.0),
-                Vec2::new(100.0, 22.0),
-            );
-            painter.rect_filled(orig_rect, CornerRadius::same(4), badge_bg);
-            painter.rect_stroke(
-                orig_rect,
-                CornerRadius::same(4),
-                Stroke::new(1.0_f32, b_med),
-                egui::StrokeKind::Middle,
-            );
-            painter.text(
-                orig_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "ORIGINAL",
-                egui::FontId::proportional(11.0),
-                hex_to_c32(&palette.colors.text_secondary),
+            crate::ui_ext::CanvasBadge {
+                heading: "ORIGINAL",
+                value: None,
+                accent: None,
+            }
+            .paint(
+                painter,
+                Pos2::new(img_rect.min.x + 8.0, img_rect.min.y + 8.0),
+                egui::Align2::LEFT_TOP,
+                img_rect,
+                140.0,
+                palette,
             );
         }
 
+        let show_processing = crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            egui::Id::unique("creative_fx_processing"),
+            self.creative_fx_state.is_rendering,
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         let cur_fx = self.creative_fx_state.selected_fx;
-        let fx_label = if self.creative_fx_state.is_rendering {
-            "Processing…".to_string()
+        if show_processing {
+            crate::ui_ext::CanvasBadge {
+                heading: "Processing…",
+                value: None,
+                accent: Some(base_c),
+            }
+            .paint(
+                painter,
+                Pos2::new(img_rect.max.x - 8.0, img_rect.min.y + 8.0),
+                egui::Align2::RIGHT_TOP,
+                img_rect,
+                220.0,
+                palette,
+            );
         } else {
-            format!(
-                "{} ({:.1}s)",
-                cur_fx.name(),
+            let duration = format!(
+                "{:.1}s",
                 self.creative_fx_state.last_render_duration_ms as f64 / 1000.0
-            )
-        };
-        let fx_badge_w = (fx_label.len() as f32 * 6.5 + 18.0).max(130.0);
-        let fx_rect = Rect::from_min_size(
-            Pos2::new(img_rect.max.x - fx_badge_w - 10.0, img_rect.min.y + 10.0),
-            Vec2::new(fx_badge_w, 22.0),
-        );
-        painter.rect_filled(fx_rect, CornerRadius::same(4), badge_bg);
-        painter.rect_stroke(
-            fx_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0_f32, base_c),
-            egui::StrokeKind::Middle,
-        );
-        let badge_icon = if self.creative_fx_state.is_rendering {
-            crate::icons::Icon::Hourglass
-        } else {
-            creative_fx_icon(cur_fx)
-        };
-        badge_icon.paint_text(
-            painter,
-            fx_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            fx_label,
-            egui::FontId::proportional(10.0),
-            base_c,
-        );
+            );
+            crate::ui_ext::CanvasBadge {
+                heading: cur_fx.name(),
+                value: Some(&duration),
+                accent: Some(base_c),
+            }
+            .paint(
+                painter,
+                Pos2::new(img_rect.max.x - 8.0, img_rect.min.y + 8.0),
+                egui::Align2::RIGHT_TOP,
+                img_rect,
+                220.0,
+                palette,
+            );
+        }
     }
 }

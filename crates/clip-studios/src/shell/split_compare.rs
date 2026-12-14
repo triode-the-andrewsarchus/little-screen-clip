@@ -14,6 +14,8 @@ pub struct SplitCompareView<'a> {
     pub proc_tex: Option<&'a egui::TextureHandle>,
     pub split_pos: &'a mut f32, // 0.0 ..= 1.0
     pub is_dragging: &'a mut bool,
+    pub show_processing_badge: bool,
+    pub processing_badge_id: Option<egui::Id>,
 }
 
 impl<'a> SplitCompareView<'a> {
@@ -28,7 +30,19 @@ impl<'a> SplitCompareView<'a> {
             proc_tex,
             split_pos,
             is_dragging,
+            show_processing_badge: true,
+            processing_badge_id: None,
         }
+    }
+
+    pub fn show_processing_badge(mut self, show: bool) -> Self {
+        self.show_processing_badge = show;
+        self
+    }
+
+    pub fn processing_badge_id(mut self, id: egui::Id) -> Self {
+        self.processing_badge_id = Some(id);
+        self
     }
 
     /// Paints the split comparison inside `img_rect` and handles dragging of the split knob.
@@ -101,8 +115,18 @@ impl<'a> SplitCompareView<'a> {
             palette,
         );
 
-        // Processing badge when preview is not ready yet
-        if self.proc_tex.is_none() {
+        // Processing badge when preview is not ready yet (debounced to avoid flashing on fast ops)
+        let badge_id = self
+            .processing_badge_id
+            .unwrap_or_else(|| ui.scope_id().with("split_compare_processing"));
+        if self.show_processing_badge
+            && crate::ui_ext::debounced_busy(
+                ui.ctx(),
+                badge_id,
+                self.proc_tex.is_none(),
+                crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+            )
+        {
             CanvasBadge {
                 heading: "Processing…",
                 value: None,
@@ -151,5 +175,108 @@ impl<'a> SplitCompareView<'a> {
         if near_divider && response.double_clicked() {
             *self.split_pos = 0.5;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn collect_texts(output: &egui::FullOutput) -> Vec<String> {
+        let mut texts = Vec::new();
+        fn visit(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| visit(s, out)),
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            visit(&clipped.shape, &mut texts);
+        }
+        texts
+    }
+
+    #[test]
+    fn split_compare_suppresses_processing_badge_when_disabled() {
+        let ctx = egui::Context::default();
+        let palette = AppPalette::default();
+        let orig = ctx.load_texture(
+            "split_orig",
+            egui::ColorImage::filled([8, 8], Color32::GRAY),
+            egui::TextureOptions::NEAREST,
+        );
+        let mut split = 0.5;
+        let mut dragging = false;
+
+        for time in [1.0, 1.5] {
+            let output = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 200.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            let (rect, response) = ui
+                                .allocate_exact_size(egui::vec2(240.0, 160.0), egui::Sense::drag());
+                            let painter = ui.painter().clone();
+                            SplitCompareView::new(&orig, None, &mut split, &mut dragging)
+                                .show_processing_badge(false)
+                                .paint(ui, &response, &painter, rect, &palette);
+                        });
+                    });
+                },
+            );
+            let texts = collect_texts(&output);
+            assert!(
+                !texts.iter().any(|t| t == "Processing…"),
+                "badge must not paint when disabled: {texts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn split_compare_debounces_processing_badge_until_delay_elapses() {
+        let ctx = egui::Context::default();
+        let palette = AppPalette::default();
+        let orig = ctx.load_texture(
+            "split_orig_debounced",
+            egui::ColorImage::filled([8, 8], Color32::GRAY),
+            egui::TextureOptions::NEAREST,
+        );
+        let mut split = 0.5;
+        let mut dragging = false;
+        let badge_id = egui::Id::unique("split_debounce_id");
+
+        let mut frame = |time: f64| -> Vec<String> {
+            let output = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 200.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            let (rect, response) = ui
+                                .allocate_exact_size(egui::vec2(240.0, 160.0), egui::Sense::drag());
+                            let painter = ui.painter().clone();
+                            SplitCompareView::new(&orig, None, &mut split, &mut dragging)
+                                .processing_badge_id(badge_id)
+                                .paint(ui, &response, &painter, rect, &palette);
+                        });
+                    });
+                },
+            );
+            collect_texts(&output)
+        };
+
+        assert!(!frame(1.0).iter().any(|t| t == "Processing…"));
+        assert!(!frame(1.1).iter().any(|t| t == "Processing…"));
+        assert!(frame(1.25).iter().any(|t| t == "Processing…"));
     }
 }
