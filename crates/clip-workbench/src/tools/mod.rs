@@ -2,15 +2,27 @@
 pub(super) mod art;
 mod bits;
 mod cache;
+mod calc_extra;
 mod calculator;
+mod data;
+mod developer;
 mod difference;
+mod finder;
+mod history;
 mod index;
+mod language_extra;
+mod live_audio;
+mod midi_monitor;
+mod multisample;
+use history::history;
 mod map;
 mod network;
 mod preview;
 mod reflow;
 mod roots;
+mod science;
 mod sketch;
+mod time_tools;
 mod words;
 
 use crate::{AppPalette, BackgroundJobs, hex_to_c32};
@@ -39,44 +51,136 @@ impl Matches {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Category {
     #[default]
     Language,
     Art,
     Networking,
+    Developer,
     Calculator,
-}
-
-#[derive(Default, Clone, Copy, PartialEq)]
-enum CalculatorTab {
-    #[default]
-    Standard,
-    Difference,
-    Bits,
+    Audio,
+    Time,
+    Science,
+    Data,
 }
 
 #[derive(Default)]
 pub(super) struct Tools {
     category: Category,
-    language: Language,
+    pub(super) finder: finder::Finder,
+    language_extra: language_extra::State,
+    developer: developer::State,
+    data: data::State,
+    selected: HashMap<Category, usize>,
+    audio: live_audio::State,
+    midi: midi_monitor::State,
+    sampler: multisample::State,
+    closing: bool,
+    time: time_tools::State,
+    science: science::State,
+    extra: calc_extra::State,
+
     words: words::Words,
     pub(super) art: art::Art,
     network: network::Network,
     calculator: calculator::Calculator,
-    calculator_tab: CalculatorTab,
+
     difference: difference::Difference,
     bits: bits::BitCalculator,
     characters: Characters,
 }
 
+fn tool_tabs(ui: &mut Ui, palette: &AppPalette, id: &str, selected: &mut usize, labels: &[&str]) {
+    use crate::ui_tabs::{Tab, TabBar};
+    let tabs = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| Tab::new(i, label))
+        .collect::<Vec<_>>();
+    if let Some(tab) = TabBar::new(id, *selected, &tabs, palette).show(ui) {
+        *selected = tab;
+    }
+    ui.separator();
+}
+
 impl Tools {
     pub(super) fn suspend(&mut self) {
+        self.sampler.suspend();
+        self.midi.suspend();
+        self.audio.suspend();
         self.art.suspend();
         self.network.suspend();
         self.difference.suspend();
     }
 
+    pub(super) fn tick(&mut self, root: &mut Ui) {
+        self.time.tick(root);
+        self.sampler.close_bar(root);
+    }
+    pub(super) fn closing(&mut self, ctx: &egui::Context) -> bool {
+        self.sampler.poll(ctx);
+        let requested = ctx.input(|i| i.viewport().close_requested());
+        if !self.closing && !requested {
+            return false;
+        }
+        self.sampler.suspend();
+        self.closing = self.audio.stop_for_close() || self.sampler.busy();
+        if self.closing {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.request_repaint_after(Duration::from_millis(25));
+        } else if self.sampler.defer_close() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        } else if !requested {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        self.closing
+    }
+    fn audio_page(
+        &mut self,
+        ui: &mut Ui,
+        index: usize,
+        config: &std::collections::BTreeMap<String, String>,
+    ) {
+        let midi = live_audio::TABS.len();
+        if index != midi + 1 {
+            self.sampler.suspend();
+        }
+        if index != midi {
+            self.midi.suspend();
+        }
+        if index < midi {
+            self.audio.configure(config);
+            self.audio.show(ui, index);
+            return;
+        }
+        self.audio.suspend();
+        if index == midi {
+            self.midi.show(ui);
+        } else {
+            self.sampler.show(ui, config);
+        }
+    }
+    fn labels(category: Category) -> Vec<&'static str> {
+        match category {
+            Category::Language => [
+                &["Character lookup", "Word lookup"][..],
+                language_extra::TABS,
+            ]
+            .concat(),
+            Category::Calculator => [
+                &["Standard", "Difference equations", "Bit math"][..],
+                calc_extra::TABS,
+            ]
+            .concat(),
+            Category::Developer => developer::TABS.to_vec(),
+            Category::Data => data::TABS.to_vec(),
+            Category::Time => time_tools::TABS.to_vec(),
+            Category::Science => science::TABS.to_vec(),
+            Category::Audio => [live_audio::TABS, &["MIDI", "Multisampler"]].concat(),
+            _ => Vec::new(),
+        }
+    }
     pub(super) fn show(
         &mut self,
         category: Category,
@@ -84,59 +188,55 @@ impl Tools {
         palette: &AppPalette,
         config: &little_clip_core::config::WorkbenchConfig,
         slots: Option<&crate::SlotManager>,
-    ) {
-        use crate::ui_tabs::{Tab, TabBar};
+    ) -> bool {
         if self.category != category {
             self.suspend();
             self.category = category;
         }
-        if self.category == Category::Art {
-            self.art.show(ui, palette, slots);
-        } else if self.category == Category::Networking {
-            self.network.show(ui, palette, config);
-        } else if self.category == Category::Calculator {
-            let tabs = [
-                Tab::new(CalculatorTab::Standard, "Standard"),
-                Tab::new(CalculatorTab::Difference, "Difference equations"),
-                Tab::new(CalculatorTab::Bits, "Bit math"),
-            ];
-            if let Some(tab) =
-                TabBar::new("calculator_tool", self.calculator_tab, &tabs, palette).show(ui)
-            {
-                self.difference.suspend();
-                self.calculator_tab = tab;
-            }
-            ui.separator();
-            match self.calculator_tab {
-                CalculatorTab::Standard => self.calculator.show(ui, palette),
-                CalculatorTab::Difference => self.difference.show(ui, palette),
-                CalculatorTab::Bits => self.bits.show(ui, palette),
-            }
-        } else {
-            let tabs = [
-                Tab::new(Language::Characters, "Character lookup"),
-                Tab::new(Language::Words, "Word lookup"),
-            ];
-            if let Some(tab) = TabBar::new("language_tool", self.language, &tabs, palette).show(ui)
-            {
-                self.language = tab;
-            }
-            ui.separator();
-            match self.language {
-                Language::Characters => self.characters.show(ui, palette),
-                Language::Words => self.words.show(ui, palette, slots),
-            }
+        let selected = self.selected.entry(category).or_default();
+        let labels = Self::labels(category);
+        let old = *selected;
+        if !labels.is_empty() {
+            tool_tabs(
+                ui,
+                palette,
+                &format!("tool_{category:?}"),
+                selected,
+                &labels,
+            );
         }
+        let i = *selected;
+        if category == Category::Calculator && old != i {
+            self.difference.suspend();
+        }
+        ui.push_id((category, i), |ui| match category {
+            Category::Developer => self.developer.show(ui, i),
+            Category::Data => self.data.show(ui, i, slots),
+            Category::Time => self.time.show(ui, i),
+            Category::Science => self.science.show(ui, i),
+            Category::Audio => self.audio_page(ui, i, &config.live_audio),
+            Category::Art => self.art.show(ui, palette, slots),
+            Category::Networking => self.network.show(ui, palette, config),
+            Category::Calculator => match i {
+                0 => self.calculator.show(ui, palette),
+                1 => self.difference.show(ui, palette),
+                2 => self.bits.show(ui, palette),
+                _ => self.extra.show(ui, i - 3),
+            },
+            Category::Language => match i {
+                0 => self.characters.show(ui, palette),
+                1 => self.words.show(ui, palette, slots),
+                _ => self.language_extra.show(ui, i - 2),
+            },
+        });
+        if let Some(value) = self.science.take_expression() {
+            self.calculator.insert_constant(value);
+            self.selected.insert(Category::Calculator, 0);
+            return true;
+        }
+        false
     }
 }
-
-#[derive(Default, Clone, Copy, PartialEq)]
-enum Language {
-    #[default]
-    Characters,
-    Words,
-}
-
 struct Characters {
     reflow: reflow::Reflow,
     data: Option<Matches>,

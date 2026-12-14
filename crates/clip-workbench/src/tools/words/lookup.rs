@@ -9,7 +9,7 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct Entry {
+pub(in crate::tools) struct Entry {
     pub pos: String,
     pub pronunciation: String,
     pub origin: String,
@@ -19,7 +19,7 @@ pub(super) struct Entry {
 }
 
 #[derive(Default)]
-pub(super) struct Page {
+pub(in crate::tools) struct Page {
     pub word: String,
     pub webster: Vec<Entry>,
     pub modern: Vec<Entry>,
@@ -32,7 +32,7 @@ pub(super) struct Page {
     pub warning: Option<String>,
 }
 
-pub(super) struct Dictionary {
+pub(in crate::tools) struct Dictionary {
     bundled: Connection,
     local: Option<Connection>,
     warning: Option<String>,
@@ -63,7 +63,46 @@ fn headwords(db: &Connection, sql: &str) -> Result<HashSet<String>> {
     db.prepare(sql)?.query_map([], |r| r.get(0))?.collect()
 }
 
+/// All dictionary-backed tabs share one snapshot. The lock is only acquired on workers.
+pub(in crate::tools) fn with_dictionary<T>(
+    cancel: &std::sync::atomic::AtomicBool,
+    refresh: bool,
+    work: impl FnOnce(&mut Dictionary) -> Result<T, String>,
+) -> Result<T, String> {
+    use std::sync::{Mutex, atomic::Ordering};
+    static CACHE: Mutex<Option<Dictionary>> = Mutex::new(None);
+    let mut guard = CACHE.lock().map_err(|_| "Dictionary worker interrupted")?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled".into());
+    }
+    if refresh || guard.is_none() {
+        *guard = Some(Dictionary::open()?);
+    }
+    work(guard.as_mut().unwrap())
+}
 impl Dictionary {
+    pub(in crate::tools) fn headwords(&self) -> &HashSet<String> {
+        &self.known
+    }
+    pub(in crate::tools) fn pronunciation(
+        &mut self,
+        word: &str,
+    ) -> Result<(String, String, Vec<String>)> {
+        renew(&mut self.bundled)?;
+        let mut stmt = self
+            .bundled
+            .prepare("SELECT ipa, rime FROM word_rimes WHERE word=?1")?;
+        let (ipa, rime): (String, String) =
+            stmt.query_row([word], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut stmt = self.bundled.prepare(
+            "SELECT word FROM word_rimes WHERE ipa=?1 AND word!=?2 ORDER BY word LIMIT 100",
+        )?;
+        let same = stmt
+            .query_map([&ipa, word], |r| r.get(0))?
+            .collect::<Result<Vec<_>>>()?;
+        Ok((ipa, rime, same))
+    }
+
     pub fn open() -> Result<Self, String> {
         let mut dict = Self::bundled()?;
         if let Some(path) = local_path()

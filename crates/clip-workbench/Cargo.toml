@@ -10,6 +10,29 @@ default-run = "clip-workbench"
 ui-inspection = ["eframe/inspection"]
 
 [dependencies]
+rtrb = "0.3.6"
+nam-rs = "0.5.1"
+ebur128 = "0.1.11"
+midir = "0.11"
+zip.workspace = true
+chrono-tz = "0.10"
+regex.workspace = true
+serde-saphyr.workspace = true
+toml.workspace = true
+csv = "1.4"
+quick-xml = { version = "0.42", features = ["serialize"] }
+base64.workspace = true
+hex = "0.4"
+htmlize = { version = "1.1", features = ["unescape"] }
+percent-encoding.workspace = true
+md-5 = "0.11"
+sha1 = "0.11"
+sha2 = "0.11"
+unicode-normalization = "0.1"
+unicode-script = "0.5"
+rand = "0.9"
+openssl = "0.10"
+mdns-sd = "0.20"
 chrono = "0.4"
 palette = "0.7.7"
 crc = "3.4"
@@ -26,7 +49,7 @@ tokio.workspace = true
 pest = "2.8"
 pest_derive = { version = "2.8", default-features = false }
 ipnet = "2"
-rusqlite = { version = "0.43", features = ["hooks"] }
+rusqlite = { version = "0.43", features = ["hooks", "limits"] }
 strsim = "0.11"
 unicode-segmentation = "1"
 hickory-proto = "0.26.4"
@@ -46,7 +69,7 @@ egui.workspace = true
 egui_extras.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
 tracing.workspace = true
 rodio = { version = "0.22.2", features = ["symphonia-mp2", "symphonia-caf", "symphonia-mkv", "symphonia-aiff"] }
 hound = "3.5.1"
@@ -60,6 +83,10 @@ url.workspace = true
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 futures-util = "0.3"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"
 
 [dev-dependencies]
 clip-ui = { path = "../clip-ui", features = ["test-support"] }

@@ -12,16 +12,25 @@ pub(super) struct Overlay {
     image: Arc<ColorImage>,
     texture: TextureHandle,
     tool: Tool,
+    composition: super::guides::Guides,
+    frame: Option<Rect>,
     start: Option<Pixel>,
     cursor: Pixel,
     pub result: Option<Option<Region>>,
 }
 
 impl Overlay {
-    pub fn new(ctx: &Context, image: Arc<ColorImage>, tool: Tool) -> Self {
+    pub fn new(
+        ctx: &Context,
+        image: Arc<ColorImage>,
+        tool: Tool,
+        composition: super::guides::Guides,
+    ) -> Self {
         let texture = ctx.load_texture("art_capture", image.clone(), egui::TextureOptions::NEAREST);
         Self {
             texture,
+            composition,
+            frame: None,
             cursor: Pixel(image.size[0] / 2, image.size[1] / 2),
             image,
             tool,
@@ -57,6 +66,36 @@ impl Overlay {
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             Color32::WHITE,
         );
+        if self.tool == Tool::Guides {
+            let response = ui.interact(
+                area,
+                ui.scope_id().with("guide_frame"),
+                egui::Sense::click_and_drag(),
+            );
+            if response.double_clicked() {
+                self.frame = None;
+            }
+            if response.dragged()
+                && let Some((a, b)) =
+                    ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()))
+            {
+                let frame = Rect::from_two_pos(a, b).intersect(area);
+                if frame.width() > 10. && frame.height() > 10. {
+                    self.frame = Some(frame);
+                }
+            }
+            self.composition.paint(ui, self.frame.unwrap_or(area));
+            egui::Area::new(egui::Id::unique("composition_controls"))
+                .fixed_pos(area.min + vec2(12., 12.))
+                .show(ctx, |ui| {
+                    egui::Frame::group(ui.style())
+                        .fill(ui.visuals().panel_fill)
+                        .show(ui, |ui| {
+                            self.composition.controls(ui);
+                        });
+                });
+            return;
+        }
         ctx.set_cursor_icon(egui::CursorIcon::None);
         self.input(ctx, area);
         let at = |Pixel(x, y)| {

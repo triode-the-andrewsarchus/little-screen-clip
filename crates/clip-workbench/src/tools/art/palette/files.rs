@@ -116,7 +116,7 @@ impl Files {
         let ctx = ctx.clone();
         self.start(move |_| load(&ctx, path));
     }
-    fn reference(&mut self, ctx: &Context, reference: Reference) {
+    pub fn reference(&mut self, ctx: &Context, reference: Reference) {
         let ctx = ctx.clone();
         self.start(move |_| {
             Ok(Loaded::Art(Artwork::prepare(
@@ -159,42 +159,52 @@ impl Files {
         None
     }
     pub fn references(&mut self, ui: &mut Ui, art: &Artwork) {
-        ui.horizontal_wrapped(|ui| {
-            if ui.available_width() >= 350. {
-                ui.strong("Reference");
-            }
-            for (source, name) in [
-                (Reference::Synth, "Synth"),
-                (Reference::Pedals, "Pedals"),
-                (Reference::Cat, "Cat"),
-            ] {
-                let selected = art.reference == Some(source);
-                if ui
-                    .add_enabled(self.job.is_none(), egui::Button::selectable(selected, name))
-                    .clicked()
-                    && !selected
-                {
-                    self.reference(ui.ctx(), source);
-                }
-            }
-            let chooser = self.job.is_none() && clip_studios::ui_ext::is_zenity_available();
+        ui.horizontal_wrapped(|ui| self.sources(ui, art, true));
+    }
+    fn sources(&mut self, ui: &mut Ui, art: &Artwork, palette: bool) {
+        if palette && ui.available_width() >= 350. {
+            ui.strong("Reference");
+        }
+        for (source, name) in [
+            (Reference::Synth, "Synth"),
+            (Reference::Pedals, "Pedals"),
+            (Reference::Cat, "Cat"),
+        ] {
+            let selected = art.reference == Some(source);
             if ui
-                .add_enabled(chooser, egui::Button::new("Open…"))
-                .on_hover_text("Choose an image or palette JSON, or drop a file here.")
-                .on_disabled_hover_text(
-                    "Drop a file or enter a path under Import. The chooser requires Zenity.",
-                )
+                .add_enabled(self.job.is_none(), egui::Button::selectable(selected, name))
                 .clicked()
+                && !selected
             {
-                let ctx = ui.ctx().clone();
-                self.start(move |cancel| {
-                    match choose_file(&["--title=Open image or palette"], cancel)? {
-                        Some(path) => load(&ctx, path),
-                        None => Ok(Loaded::Cancelled),
-                    }
-                });
+                self.reference(ui.ctx(), source);
             }
-        });
+        }
+        let chooser = self.job.is_none() && clip_studios::ui_ext::is_zenity_available();
+        if ui
+            .add_enabled(chooser, egui::Button::new("Open…"))
+            .on_hover_text(if palette {
+                "Choose an image or palette JSON, or drop a file here."
+            } else {
+                "Choose an image or drop it here."
+            })
+            .on_disabled_hover_text("Drop a file or enter a path. The chooser requires Zenity.")
+            .clicked()
+        {
+            let ctx = ui.ctx().clone();
+            self.start(move |cancel| {
+                match choose_file(
+                    &[if palette {
+                        "--title=Open image or palette"
+                    } else {
+                        "--title=Open image"
+                    }],
+                    cancel,
+                )? {
+                    Some(path) => load(&ctx, path),
+                    None => Ok(Loaded::Cancelled),
+                }
+            });
+        }
     }
     pub fn toolbar(&mut self, ui: &mut Ui) {
         for (panel, label) in [(Panel::Import, "Import"), (Panel::Export, "Export")] {
@@ -220,12 +230,52 @@ impl Files {
                 ui.horizontal_wrapped(|ui| {
                     ui.weak(format!("{} × {}", art.full.width(), art.full.height()));
                     match panel {
-                        Panel::Import => self.input(ui, item),
+                        Panel::Import => self.input(ui, item, true),
                         Panel::Export => self.output(ui, graph, method, art),
                     }
                 });
             });
         }
+        self.notice_ui(ui);
+    }
+    pub fn poll_image(&mut self, ctx: &Context) -> Option<Artwork> {
+        match self.poll(ctx) {
+            Some(Loaded::Art(a)) => Some(a),
+            Some(Loaded::Graph(_)) => {
+                self.notice =
+                    "Open a palette project in Palette maker. Choose an image here.".into();
+                None
+            }
+            _ => None,
+        }
+    }
+    pub fn image_input(
+        &mut self,
+        ui: &mut Ui,
+        item: Option<&crate::ClipItem>,
+        art: Option<&Artwork>,
+    ) {
+        if let Some(a) = art {
+            self.sources(ui, a, false);
+        }
+        let path = self.panel == Some(Panel::Import);
+        if clip_studios::ui_ext::is_zenity_available()
+            && ui.selectable_label(path, "Path").clicked()
+        {
+            self.panel = (!path).then_some(Panel::Import);
+        }
+        ui.add_enabled_ui(self.job.is_none(), |ui| {
+            self.input(
+                ui,
+                item,
+                path || !clip_studios::ui_ext::is_zenity_available(),
+            );
+        });
+        if self.job.is_some() {
+            ui.spinner();
+        }
+    }
+    pub fn notice_ui(&mut self, ui: &mut Ui) {
         if !self.notice.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(&self.notice);
@@ -235,15 +285,17 @@ impl Files {
             });
         }
     }
-    fn input(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>) {
+    fn input(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>, path: bool) {
         let ctx = ui.ctx().clone();
-        let edit = ui.add(
-            egui::TextEdit::singleline(&mut self.path)
-                .desired_width(250.)
-                .hint_text("Drop image / JSON or enter path"),
-        );
-        let open = ui.button("Load").clicked()
-            || edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let open = path && {
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.path)
+                    .desired_width(250.)
+                    .hint_text("Drop a file or enter a path"),
+            );
+            ui.button("Load").clicked()
+                || edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        };
         let item = item.filter(|i| i.is_image());
         let left = ui
             .add_enabled(item.is_some(), egui::Button::new("Left hand"))
@@ -330,17 +382,58 @@ impl Files {
     ) {
         // Snapshot the preview settings before opening the chooser.
         let (graph, map, img) = (graph.clone(), map.clone(), art.full.clone());
+        self.save_bytes(path, "recolored.png", move |cancel| {
+            format.encode(&graph, &map, &img, cancel)
+        });
+    }
+    pub fn png_export(
+        &mut self,
+        ui: &mut Ui,
+        name: &'static str,
+        render: impl FnOnce(&AtomicBool) -> Result<RgbaImage, String> + Send + 'static,
+    ) {
+        let chooser = clip_studios::ui_ext::is_zenity_available();
+        ui.horizontal_wrapped(|ui| {
+            if !chooser {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.destination)
+                        .desired_width(265.)
+                        .hint_text("New absolute PNG path"),
+                );
+            }
+            let path = (!chooser).then(|| PathBuf::from(self.destination.trim()));
+            let allowed = self.job.is_none()
+                && path
+                    .as_ref()
+                    .is_none_or(|p| p.is_absolute() && p.file_name().is_some());
+            if ui
+                .add_enabled(
+                    allowed,
+                    egui::Button::new(if chooser { "Save PNG…" } else { "Save PNG" }),
+                )
+                .clicked()
+            {
+                self.save_bytes(path, name, move |cancel| png(render(cancel)?));
+            }
+            if self.saving {
+                ui.spinner();
+            }
+            self.notice_ui(ui);
+        });
+    }
+    fn save_bytes(
+        &mut self,
+        path: Option<PathBuf>,
+        name: &'static str,
+        encode: impl FnOnce(&AtomicBool) -> Result<Vec<u8>, String> + Send + 'static,
+    ) {
         self.saving = true;
         self.start(move |cancel| {
             let path = match path {
                 Some(path) => path,
                 None => {
                     let Some(mut path) = choose_file(
-                        &[
-                            "--save",
-                            "--title=Save recolored PNG",
-                            "--filename=recolored.png",
-                        ],
+                        &["--save", "--title=Save PNG", &format!("--filename={name}")],
                         cancel,
                     )?
                     else {
@@ -357,7 +450,7 @@ impl Files {
             };
             let dir = create_content_directory(path.parent().ok_or("Missing folder")?)
                 .map_err(|e| e.to_string())?;
-            let bytes = format.encode(&graph, &map, &img, cancel)?;
+            let bytes = encode(cancel)?;
             create_file_in(&path, &bytes, &dir)?;
             Ok(Loaded::Saved(path))
         });

@@ -2,6 +2,9 @@ use super::*;
 
 impl WorkbenchApp {
     pub(crate) fn handle_global_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.tools.finder.keys(ctx) {
+            return;
+        }
         let audio_active = self.is_audio_region_active();
         if self.handle_escape_shortcut(ctx, audio_active) {
             return;
@@ -37,7 +40,7 @@ impl WorkbenchApp {
             }
             WorkbenchEscapeRoute::CloseWorkbench => {
                 if self.daemon_mutation.is_none()
-                    && !self.tools.art.studio.saving()
+                    && !self.tools.art.saving()
                     && !self
                         .rolling_audio_strip
                         .as_ref()

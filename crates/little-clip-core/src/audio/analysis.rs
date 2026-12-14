@@ -131,32 +131,28 @@ fn detect_pitch_yin_simd<S: Simd>(
 
     // Fallback: global minimum if no dip below threshold
     if tau_found == 0 {
-        let mut min_val = 1.0f32;
-        let mut min_tau_idx = 0;
-        for (tau, difference) in d_prime.iter().enumerate().take(max_tau + 1).skip(min_tau) {
-            if (*difference) < min_val {
-                min_val = *difference;
-                min_tau_idx = tau;
-            }
-        }
-        if min_val < 0.40 && min_tau_idx > 0 {
-            tau_found = min_tau_idx;
-        } else {
-            return None;
-        }
+        tau_found = d_prime
+            .iter()
+            .enumerate()
+            .skip(min_tau.max(1))
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
+            .filter(|(_, difference)| **difference < 0.40)?
+            .0;
     }
 
-    // Parabolic interpolation for sub-sample accuracy
-    let x0 = tau_found.saturating_sub(1);
-    let x1 = tau_found;
-    let x2 = (tau_found + 1).min(max_tau);
-    let y0 = d_prime[x0];
-    let y1 = d_prime[x1];
-    let y2 = d_prime[x2];
-
-    let denom = 2.0 * (2.0 * y1 - y0 - y2);
-    let delta = if denom.abs() > 1e-6 {
-        (y0 - y2) / denom
+    // YIN selects a period using the normalized difference, then refines
+    // the vertex on the raw difference to avoid a lag-dependent bias.
+    // A smaller right neighbor must increase the period, lowering pitch.
+    let delta = if tau_found < max_tau {
+        let left = d[tau_found - 1];
+        let center = d[tau_found];
+        let right = d[tau_found + 1];
+        let curvature = left + right - 2.0 * center;
+        if curvature > 0.0 {
+            (left - right) / (2.0 * curvature)
+        } else {
+            0.0
+        }
     } else {
         0.0
     };
@@ -632,6 +628,18 @@ mod yin_tests {
                 clarity > 0.9,
                 "unexpected clarity {clarity} at {expected} Hz"
             );
+        }
+    }
+
+    #[test]
+    fn yin_refines_fractional_periods_in_both_directions() {
+        for hz in [220.0_f32, 329.63, 440.0, 659.26, 1000.0] {
+            let tone = (0..4096)
+                .map(|i| (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin())
+                .collect::<Vec<_>>();
+            let (detected, _) = detect_pitch_yin(&tone, 48_000.0).unwrap();
+            let cents = 1200.0 * (detected / hz).log2();
+            assert!(cents.abs() < 0.15, "{hz} Hz was off by {cents} cents");
         }
     }
 

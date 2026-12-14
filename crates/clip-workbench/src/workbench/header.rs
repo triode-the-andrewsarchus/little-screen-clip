@@ -1,7 +1,7 @@
 use super::*;
 
 impl WorkbenchApp {
-    pub(super) const SECTIONS: [(egui::Key, WorkbenchView, &'static str, Icon); 7] = [
+    pub(crate) const SECTIONS: [(egui::Key, WorkbenchView, &'static str, Icon); 12] = [
         (
             egui::Key::F1,
             WorkbenchView::Palette,
@@ -43,6 +43,36 @@ impl WorkbenchApp {
             WorkbenchView::Tools(crate::tools::Category::Networking),
             "Networking [F7]",
             Icon::Globe,
+        ),
+        (
+            egui::Key::F8,
+            WorkbenchView::Tools(crate::tools::Category::Developer),
+            "Developer [F8]",
+            Icon::Code,
+        ),
+        (
+            egui::Key::F9,
+            WorkbenchView::Tools(crate::tools::Category::Audio),
+            "Audio [F9]",
+            Icon::Audio,
+        ),
+        (
+            egui::Key::F10,
+            WorkbenchView::Tools(crate::tools::Category::Time),
+            "Time [F10]",
+            Icon::Clock,
+        ),
+        (
+            egui::Key::F11,
+            WorkbenchView::Tools(crate::tools::Category::Science),
+            "Science [F11]",
+            Icon::Waves,
+        ),
+        (
+            egui::Key::F12,
+            WorkbenchView::Tools(crate::tools::Category::Data),
+            "Data [F12]",
+            Icon::Chart,
         ),
     ];
     fn render_mirror_presentation_controls(&mut self, ui: &mut egui::Ui) {
@@ -134,6 +164,27 @@ impl WorkbenchApp {
         }
     }
 
+    fn loading_status(&self, ui: &mut egui::Ui) {
+        if !self.state_loaded
+            || (self.view == WorkbenchView::Palette
+                && self.mirror_texture.is_none()
+                && self.mirror_job.is_some())
+        {
+            ui.spinner();
+            ui.label(if self.state_loaded {
+                "Preparing preview…"
+            } else {
+                "Loading clipboard…"
+            });
+        }
+        if let Some(error) = &self.mirror_error {
+            ui.label(format!("Preview unavailable: {error}"));
+        }
+        if self.spreadsheet_load_job.is_some() {
+            ui.spinner();
+            ui.label("Opening spreadsheet…");
+        }
+    }
     pub(crate) fn render_workbench_header(&mut self, root: &mut egui::Ui) {
         let ctx = &root.ctx().clone();
         if self.view == WorkbenchView::Palette && (self.dirty_mirror || self.mirror_job.is_some()) {
@@ -199,43 +250,15 @@ impl WorkbenchApp {
                     {
                         self.toggle_appearance(ctx);
                     }
+                    if ui.button("Find tool  Ctrl+K").clicked() {
+                        self.tools.finder.toggle();
+                    }
                     self.render_mirror_presentation_controls(ui);
-                    if !self.state_loaded
-                        || (self.view == WorkbenchView::Palette
-                            && self.mirror_texture.is_none()
-                            && self.mirror_job.is_some())
-                    {
-                        ui.spinner();
-                        ui.label(if self.state_loaded {
-                            "Preparing preview…"
-                        } else {
-                            "Loading clipboard…"
-                        });
-                    }
-                    if let Some(error) = &self.mirror_error {
-                        ui.label(format!("Preview unavailable: {error}"));
-                    }
-                    if self.spreadsheet_load_job.is_some() {
-                        ui.spinner();
-                        ui.label("Opening spreadsheet…");
-                    }
+                    self.loading_status(ui);
                 });
 
-                // All workbench sections remain one click away on compact screens.
-                let tabs = Self::SECTIONS
-                    .map(|(_, view, label, icon)| crate::ui_tabs::Tab::new(view, label).icon(icon));
-                if let Some(view) = crate::ui_tabs::TabBar::new(
-                    "workbench_views",
-                    self.view,
-                    &tabs,
-                    &self.ui_palette,
-                )
-                .show(ui)
-                {
-                    self.view = view;
-                }
-
-                if self.view == WorkbenchView::Palette {
+                self.section_tabs(ui);
+                if self.view == WorkbenchView::Palette && !self.tools.finder.open {
                     ui.add_space(crate::ui_ext::SPACE_SM);
                     let mirror_action = ScreenMirrorWidget::new(
                         self.mirror_texture.as_ref(),
@@ -253,5 +276,23 @@ impl WorkbenchApp {
                     self.handle_mirror_action(mirror_action);
                 }
             });
+    }
+    fn section_tabs(&mut self, ui: &mut egui::Ui) {
+        // All workbench sections remain one click away on compact screens.
+        let compact = ui.available_width() < 1850.;
+        let tabs = Self::SECTIONS.map(|(_, view, label, icon)| {
+            if compact {
+                crate::ui_tabs::Tab::new(view, label.split(" [").next().unwrap_or(label))
+            } else {
+                crate::ui_tabs::Tab::new(view, label).icon(icon)
+            }
+        });
+        if let Some(view) =
+            crate::ui_tabs::TabBar::new("workbench_views", self.view, &tabs, &self.ui_palette)
+                .show(ui)
+        {
+            self.tools.finder.dismiss();
+            self.view = view;
+        }
     }
 }

@@ -235,6 +235,8 @@ impl History {
 #[derive(Default)]
 pub(super) struct Links {
     pending: Job<Snapshot>,
+    events: std::collections::VecDeque<(String, String, String)>,
+    facts: std::collections::BTreeMap<String, String>,
     devices: Vec<Device>,
     env: Environment,
     history: HashMap<String, History>,
@@ -298,7 +300,62 @@ impl Links {
             .collect()
     }
 
+    pub(super) fn events(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Network changes");
+            if ui.button("Clear").clicked() {
+                self.events.clear();
+            }
+        });
+        ui.weak("Observed on network pages that refresh interface details. Times indicate when the change was detected.");
+        egui::Grid::new("link_events")
+            .striped(true)
+            .max_col_width(ui.available_width() * 0.55)
+            .show(ui, |ui| {
+                for (time, label, value) in &self.events {
+                    ui.monospace(time);
+                    ui.strong(label);
+                    ui.label(value);
+                    ui.end_row();
+                }
+            });
+    }
+    fn observe(&mut self, data: &Snapshot) {
+        let mut facts = std::collections::BTreeMap::from([
+            (
+                "Default route".into(),
+                format!("{} via {}", data.env.route.dev, data.env.route.gateway),
+            ),
+            ("DNS".into(), data.env.dns.clone()),
+        ]);
+        for d in &data.devices {
+            let mut ips = d
+                .addr_info
+                .iter()
+                .map(|a| format!("{}/{}", a.local, a.prefixlen))
+                .collect::<Vec<_>>();
+            ips.sort();
+            facts.insert(
+                d.ifname.clone(),
+                format!("{}  ·  MTU {}  ·  {}", d.operstate, d.mtu, ips.join("  ")),
+            );
+        }
+        let time = chrono::Local::now().format("%F %T").to_string();
+        for (key, value) in &facts {
+            if self.facts.get(key) != Some(value) {
+                self.events
+                    .push_front((time.clone(), key.clone(), value.clone()));
+            }
+        }
+        for key in self.facts.keys().filter(|k| !facts.contains_key(*k)) {
+            self.events
+                .push_front((time.clone(), key.clone(), "Removed".into()));
+        }
+        self.facts = facts;
+        self.events.truncate(500);
+    }
     fn accept(&mut self, mut data: Snapshot) {
+        self.observe(&data);
         let env = data.env;
         if env.route.gateway != self.env.route.gateway {
             self.wan = Job::default();

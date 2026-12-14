@@ -20,6 +20,7 @@ impl eframe::App for WorkbenchApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tools.closing(ctx);
         self.tools.art.poll_studio(
             ctx,
             matches!(
@@ -92,6 +93,7 @@ impl eframe::App for WorkbenchApp {
             return;
         }
         root.set_style(ctx.global_style());
+        self.tools.tick(root);
 
         if self.daemon_mutation.is_some() {
             egui::Panel::bottom("daemon_mutation_progress").show(root, |ui| {
@@ -125,6 +127,9 @@ impl eframe::App for WorkbenchApp {
         egui::CentralPanel::default().show(root, |ui| {
             ui.visuals_mut().override_text_color = Some(hex_to_c32(&self.ui_palette.colors.text_primary));
 
+            if self.tools.find(ui, &mut self.view, &self.state) {
+                return;
+            }
             show_workbench_footer(
                 ui,
                 self.view,
@@ -401,26 +406,9 @@ impl eframe::App for WorkbenchApp {
                         ctx.request_repaint();
                     }
                 }
-                WorkbenchView::Tools(category) => self.tools.show(
-                    category,
-                    ui,
-                    &self.ui_palette,
-                    &self.config.workbench,
-                    self.state_loaded.then_some(self.state.as_ref()),
-                ),
-                WorkbenchView::AutoActions => {
-                    let previous_enabled = self.config.auto_actions.trim_link_tracking;
-                    let changed = ui.add_enabled_ui(self.daemon_mutation.is_none(), |ui| {
-                        render_auto_actions(ui, &mut self.config, &self.ui_palette).0
-                    }).inner;
-                    if let Some(enabled) = changed {
-                        self.config.auto_actions.trim_link_tracking = previous_enabled;
-                        self.submit_daemon_mutation(
-                            IpcRequest::SetAutoAction { key: "trim_link_tracking".into(), enabled },
-                            DaemonMutationKind::AutoAction { enabled },
-                        );
-                    }
-                }
+                WorkbenchView::Tools(category) => self.render_tools(ui, category),
+                WorkbenchView::AutoActions => self.render_auto_actions(ui),
+
             }
         });
         self.retire_hidden_rolling_audio();
@@ -428,6 +416,38 @@ impl eframe::App for WorkbenchApp {
 }
 
 impl WorkbenchApp {
+    fn render_auto_actions(&mut self, ui: &mut egui::Ui) {
+        let previous_enabled = self.config.auto_actions.trim_link_tracking;
+        let changed = ui
+            .add_enabled_ui(self.daemon_mutation.is_none(), |ui| {
+                render_auto_actions(ui, &mut self.config, &self.ui_palette).0
+            })
+            .inner;
+        if let Some(enabled) = changed {
+            self.config.auto_actions.trim_link_tracking = previous_enabled;
+            self.submit_daemon_mutation(
+                IpcRequest::SetAutoAction {
+                    key: "trim_link_tracking".into(),
+                    enabled,
+                },
+                DaemonMutationKind::AutoAction { enabled },
+            );
+        }
+    }
+
+    fn render_tools(&mut self, ui: &mut egui::Ui, category: tools::Category) {
+        if self.tools.show(
+            category,
+            ui,
+            &self.ui_palette,
+            &self.config.workbench,
+            self.state_loaded.then_some(self.state.as_ref()),
+        ) {
+            self.view = WorkbenchView::Tools(tools::Category::Calculator);
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn render_rolling_audio_panel(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
         let mut host_action = None;
 

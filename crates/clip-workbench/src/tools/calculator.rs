@@ -82,6 +82,7 @@ impl Row {
             _ if self.questionable() => "Review result".into(),
             Vote::Agreed => String::new(),
             Vote::Unknown => "Compare results".into(),
+            Vote::Single if self.input.expr.0 == "__casette_convert" => String::new(),
             Vote::Single => "Only one result available".into(),
             Vote::Empty => "No result".into(),
         }
@@ -175,6 +176,10 @@ impl Row {
 }
 
 impl Calculator {
+    pub(super) fn insert_constant(&mut self, value: String) {
+        self.prompt.push_str(&value);
+        self.focus = true;
+    }
     fn overlay(&self, body: &str) -> Result<(Input, plot::Graph)> {
         let (target, function) = plot::overlay_args(body)?;
         let (idx, row) = if let Some(id) = target {
@@ -407,7 +412,7 @@ impl Calculator {
                 next = Some(format!("onplot #{id}, "));
             }
             if !row.questionable()
-                && row.vote == Vote::Agreed
+                && matches!(row.vote, Vote::Agreed | Vote::Single)
                 && let Some(result) = shared_result(&row.states)
                     .or_else(|| row.states.iter().find(|s| s.answer().is_some()))
             {
@@ -431,6 +436,7 @@ impl Calculator {
     fn examples(&mut self, ui: &mut Ui) {
         for example in [
             "(3 + 4)^2 / 7",
+            "10 km to mi",
             "factor x^4 - 1",
             "solve x^2 - 5*x + 6 = 0 for x",
             "diff sin(x^2) wrt x",
