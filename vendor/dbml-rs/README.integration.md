@@ -33,3 +33,8 @@ Records preserve raw scalar/expression spellings; no SQL is executed. Row shape,
 column/partial identities and numeric/boolean/declared-enum forms are checked;
 date normalization and custom database type coercion are intentionally unclaimed
 and visibly disclosed. See `docs/diagrams/dbml-research.md` for scope and limits.
+
+The desktop renderer enables the local opt-in `std` feature. Building alongside
+Woxi enables Pest derive’s standard-library code generation across the workspace.
+An explicit import makes those generated paths resolve while preserving the
+parser’s default no_std build and its original prelude.

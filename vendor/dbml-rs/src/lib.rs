@@ -2,6 +2,9 @@
 #![forbid(clippy::all)]
 #![no_std]
 
+#[cfg(feature = "std")]
+extern crate std;
+
 use ast::SchemaBlock;
 use pest::error::Error as ParseError;
 

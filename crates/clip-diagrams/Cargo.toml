@@ -50,7 +50,7 @@ excalidraw-render = { version = "=0.1.0", default-features = false, features = [
 base64.workspace = true
 data-url = "0.3"
 quick-xml = "0.41"
-dbml-rs = "=1.0.1"
+dbml-rs = { version = "=1.0.1", features = ["std"] }
 plantuml-core = "=0.5.4"
 document-svg-drawio = { path = "../../vendor/document-svg-drawio" }
 structurizr-core = { path = "../../vendor/structurizr-rs/crates/structurizr-core" }
