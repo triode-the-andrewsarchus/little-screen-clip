@@ -1,132 +1,219 @@
+//! User-defined records and the smaller, single-column generators share one
+//! deterministic row count and seed. Formats only change the serialization.
+mod fields;
+mod model;
+
 use super::*;
+use crate::tools::{history, layout};
+use fields::Builder;
+use model::{Format, Output, Schema};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 
 #[derive(Clone, PartialEq)]
 struct Config {
-    count: usize,
+    schema: Schema,
     first: i64,
     step: i64,
-    kind: usize,
-    seed: u32,
+    mode: usize,
 }
 impl Default for Config {
     fn default() -> Self {
         Self {
-            count: 20,
+            schema: Schema::default(),
             first: 1,
             step: 1,
-            kind: 0,
-            seed: 42,
+            mode: 0,
         }
     }
 }
+
 #[derive(Default)]
 pub(super) struct Generator {
     settings: Config,
-    last: Option<Config>,
+    builder: Builder,
     undo: egui::util::undoer::Undoer<Config>,
-    result: String,
-    preview: Option<view::Table>,
+    output: Cache<Schema, Output>,
+    plain: Option<(Config, String)>,
     raw: bool,
 }
 impl Generator {
     pub(super) fn show(&mut self, ui: &mut Ui) {
-        let cfg = &mut self.settings;
         ui.horizontal_wrapped(|ui| {
+            let mode = self.settings.mode;
             controls(
                 ui,
-                &mut cfg.kind,
-                &["CSV", "JSON", "Sequence", "Random numbers", "Lorem ipsum"],
+                &mut self.settings.mode,
+                &["Table", "Sequence", "Random numbers", "Lorem ipsum"],
             );
             ui.separator();
-            super::super::history(ui, &mut self.undo, cfg);
+            if self.settings.mode == 0 {
+                counts(ui, &mut self.settings.schema, false, true);
+                ui.separator();
+            }
+            if history(ui, &mut self.undo, &mut self.settings) || mode != self.settings.mode {
+                self.builder = Builder::default();
+                self.output.cancel();
+            }
         });
         ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(if cfg.kind == 4 { "Paragraphs" } else { "Rows" });
-            ui.add(egui::DragValue::new(&mut cfg.count).range(1..=5000));
-            if cfg.kind < 3 {
-                ui.label("Start");
-                ui.add(egui::DragValue::new(&mut cfg.first));
-                ui.label("Step");
-                ui.add(egui::DragValue::new(&mut cfg.step));
-            }
-            if matches!(cfg.kind, 0 | 1 | 3) {
-                ui.label("Seed");
-                ui.add(egui::DragValue::new(&mut cfg.seed))
-                    .on_hover_text("Reuse a seed to reproduce these values");
-                if ui.button("Shuffle").clicked() {
-                    cfg.seed = rand::random();
-                }
-            }
-        });
-        if self.last.as_ref() != Some(cfg) {
-            self.result = cfg.generate();
-            self.preview = (cfg.kind == 0)
-                .then(|| view::Table::read(&self.result, b',').ok())
-                .flatten();
-            self.last = Some(cfg.clone());
-        }
-        ui.horizontal_wrapped(|ui| {
-            if self.preview.is_some() {
-                ui.selectable_value(&mut self.raw, false, "Table");
-                ui.selectable_value(&mut self.raw, true, "Text");
-            }
-            ui.weak(format!("{} bytes", self.result.len()));
-            copy(
+        if self.settings.mode == 0 {
+            layout::panes(
                 ui,
-                match cfg.kind {
-                    0 => "Copy CSV",
-                    1 => "Copy JSON",
-                    _ => "Copy output",
+                ui.available_height(),
+                (ui.available_width() * 0.41).clamp(384., 715.),
+                |left, right| {
+                    self.builder.show(left, &mut self.settings.schema.fields);
+                    self.table(right);
                 },
-                &self.result,
             );
+        } else {
+            self.simple(ui);
+        }
+    }
+
+    fn table(&mut self, ui: &mut Ui) {
+        let schema = &mut self.settings.schema;
+        let narrow = ui.available_width() < 550.;
+        let action = ui
+            .horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.raw, false, "Preview");
+                ui.selectable_value(&mut self.raw, true, "Text");
+                ui.separator();
+                let label = schema.format.label();
+                let mut formats = |ui: &mut Ui| {
+                    for f in Format::ALL {
+                        ui.selectable_value(&mut schema.format, f, f.label());
+                    }
+                };
+                if narrow {
+                    egui::ComboBox::from_id_salt("records-format")
+                        .width(85.)
+                        .selected_text(label)
+                        .show_ui(ui, formats)
+                        .response
+                        .accessible_name("Output format");
+                } else {
+                    formats(ui);
+                }
+                ui.separator();
+                let action = ui
+                    .allocate_space(egui::vec2(116., ui.spacing().interact_size.y))
+                    .1;
+                if schema.format == Format::Sql {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(216., ui.spacing().interact_size.y),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            let label = ui.label("Table");
+                            ui.add(
+                                TextEdit::singleline(&mut schema.table)
+                                    .desired_width(146.)
+                                    .char_limit(128),
+                            )
+                            .labelled_by(label.id);
+                        },
+                    );
+                }
+                action
+            })
+            .inner;
+        ui.separator();
+        if schema.fields.is_empty() {
+            self.output.cancel();
+            ui.add_space(15.);
+            ui.weak("Add a field to preview your rows here.");
+            return;
+        }
+        let immediate = schema.rows * schema.fields.len() <= 512;
+        let result = self
+            .output
+            .get(ui, immediate, schema.clone(), model::generate);
+        let Some(result) = result else {
+            if self.output.is_pending() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.weak("Generating rows…");
+                });
+            }
+            return;
+        };
+        let mut copy_ui = ui.new_child(egui::UiBuilder::new().max_rect(action));
+        copy(
+            &mut copy_ui,
+            &format!("Copy {}", schema.format.label()),
+            &result.text,
+        );
+        if self.raw {
+            code(ui, &result.text, ui.available_height());
+        } else {
+            let reveal = self
+                .builder
+                .pending_column
+                .take()
+                .and_then(|id| schema.fields.iter().position(|field| field.id == id));
+            view::grid(
+                ui,
+                &result.names,
+                &result.rows.iter().collect::<Vec<_>>(),
+                reveal,
+            );
+        }
+    }
+
+    fn simple(&mut self, ui: &mut Ui) {
+        let cfg = &mut self.settings;
+        ui.horizontal_wrapped(|ui| {
+            counts(ui, &mut cfg.schema, cfg.mode == 3, cfg.mode == 2);
+            if cfg.mode == 1 {
+                let label = ui.label("Start");
+                ui.add(egui::DragValue::new(&mut cfg.first))
+                    .labelled_by(label.id);
+                let label = ui.label("Step");
+                ui.add(egui::DragValue::new(&mut cfg.step))
+                    .labelled_by(label.id);
+            }
         });
-        if let Some(table) = &self.preview
-            && !self.raw
-        {
-            table.show(ui);
-        } else {
-            code(ui, &self.result, ui.available_height());
+        if self.plain.as_ref().is_none_or(|(key, _)| key != cfg) {
+            self.plain = Some((cfg.clone(), cfg.plain_text()));
+        }
+        if let Some((_, text)) = &self.plain {
+            ui.horizontal(|ui| {
+                copy(ui, "Copy output", text);
+                ui.weak(format!("{} bytes", text.len()));
+            });
+            code(ui, text, ui.available_height());
         }
     }
 }
+
+fn counts(ui: &mut Ui, schema: &mut Schema, paragraphs: bool, seed: bool) {
+    let label = ui.label(if paragraphs { "Paragraphs" } else { "Rows" });
+    ui.add(egui::DragValue::new(&mut schema.rows).range(1..=5000))
+        .labelled_by(label.id);
+    if seed {
+        let label = ui.label("Seed");
+        ui.add(egui::DragValue::new(&mut schema.seed).range(0..=u32::MAX as u64))
+            .labelled_by(label.id)
+            .on_hover_text("Reuse a seed to reproduce the same records");
+        if ui.button("Shuffle").clicked() {
+            schema.seed = u64::from(rand::random::<u32>());
+        }
+    }
+}
+
 impl Config {
-    fn generate(&self) -> String {
-        let mut rng = StdRng::seed_from_u64(self.seed.into());
-        let mut rows = Vec::with_capacity(self.count + 1);
-        if self.kind == 0 {
-            rows.push("id,name,email,score".into());
-        }
-        for i in 0..self.count {
-            let id = i128::from(self.first) + i128::from(self.step) * i as i128;
-            let row=match self.kind{
- 0|1=>{
- let score=rng.random_range(0..100);
- let name=format!("{} {}",["Ali","Bea","Jin","Kai","Tess"][rng.random_range(0..5)],["Chen","Patel","Jones","Diaz"][rng.random_range(0..4)]);
- if self.kind==0{format!("{id},{name},user{id}@example.org,{score}")}else{format!(r#"  {{"id":{id},"name":"{name}","email":"user{id}@example.org","score":{score}}}"#)}
- }
- 2=>id.to_string(),3=>rng.random::<f64>().to_string(),
- _=>"Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed posuere urna vel justo pretium, ac tempus ligula consequat.".into(),
- };
-            rows.push(row);
-        }
-        if self.kind == 1 {
-            format!("[\n{}\n]", rows.join(",\n"))
-        } else if self.kind == 4 {
-            rows.join("\n\n")
-        } else {
-            rows.join("\n")
-        }
+    fn plain_text(&self) -> String {
+        let mut rng = StdRng::seed_from_u64(self.schema.seed);
+        let separator = if self.mode == 3 { "\n\n" } else { "\n" };
+        (0..self.schema.rows)
+            .map(|i| match self.mode {
+                1 => (i128::from(self.first) + i128::from(self.step) * i as i128).to_string(),
+                2 => rng.random::<f64>().to_string(),
+                _ => "Lorem ipsum dolor sit amet, consectetur adipiscing elit. \
+                      Sed posuere urna vel justo pretium, ac tempus ligula consequat."
+                    .to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(separator)
     }
-}
-#[test]
-fn seeded_records_agree_across_formats() {
-    let mut cfg = Config::default();
-    let csv = view::Table::read(&cfg.generate(), b',').unwrap();
-    cfg.kind = 1;
-    let json: serde_json::Value = serde_json::from_str(&cfg.generate()).unwrap();
-    assert_eq!(json[8]["name"], csv.rows[8][1]);
-    assert_eq!(cfg.generate(), cfg.generate());
 }

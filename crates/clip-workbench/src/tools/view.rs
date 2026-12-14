@@ -180,17 +180,48 @@ pub(crate) fn field(ui: &mut Ui, label: &str, value: impl ToString) {
     });
 }
 
-pub(crate) fn grid(ui: &mut Ui, names: &[String], rows: &[&csv::StringRecord]) {
+// Give identifiers and other short fields less space than longer text. Only
+// sample a few rows so measuring a wide table stays independent of its length.
+fn column_widths(ui: &Ui, names: &[String], rows: &[&csv::StringRecord]) -> Vec<f32> {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let digit = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
+    let mut widths = names
+        .iter()
+        .map(|label| (label.chars().take(42).count() as f32 * digit + 10.).max(46.))
+        .collect::<Vec<_>>();
+    for row in rows.iter().take(32) {
+        for (w, cell) in widths.iter_mut().zip(row.iter()) {
+            *w = w.max(cell.chars().take(42).count() as f32 * digit + 9.);
+        }
+    }
+    let available = ui.available_width() - 60. - ui.spacing().item_spacing.x * names.len() as f32;
+    let spare = (available - widths.iter().sum::<f32>()).max(0.) / names.len().max(1) as f32;
+    for w in &mut widths {
+        *w = (*w + spare).min(500.);
+    }
+    widths
+}
+
+pub(crate) fn grid(
+    ui: &mut Ui,
+    names: &[String],
+    rows: &[&csv::StringRecord],
+    reveal: Option<usize>,
+) {
     let gap = ui.spacing().item_spacing.x;
-    let width = ((ui.available_width() - 58.) / names.len().max(1) as f32 - gap).clamp(107., 500.);
+    let widths = column_widths(ui, names, rows);
     let h = ui.available_height().max(90.);
     let row_height = 24.;
     ScrollArea::horizontal().id_salt("columns").show(ui, |ui| {
         ui.spacing_mut().interact_size.y = row_height;
-        ui.set_width(50. + (width + gap) * names.len() as f32);
+        ui.set_width(50. + widths.iter().sum::<f32>() + gap * names.len() as f32);
         ui.horizontal(|ui| {
             cell(ui, "#", 42., true);
-            for name in names {
+            for (index, (name, &width)) in names.iter().zip(&widths).enumerate() {
+                if Some(index) == reveal {
+                    let rect = egui::Rect::from_min_size(ui.cursor().min, vec2(width, row_height));
+                    ui.scroll_to_rect(rect, None);
+                }
                 cell(ui, name, width, true);
             }
         });
@@ -210,7 +241,7 @@ pub(crate) fn grid(ui: &mut Ui, names: &[String], rows: &[&csv::StringRecord]) {
                                 .rect_filled(rect, 3., ui.visuals().faint_bg_color);
                         }
                         cell(ui, &(i + 1).to_string(), 42., true);
-                        for col in 0..names.len() {
+                        for (col, &width) in widths.iter().enumerate() {
                             cell(ui, rows[i].get(col).unwrap_or_default(), width, false);
                         }
                     });
@@ -273,7 +304,7 @@ impl Table {
         Ok(Self { names, rows })
     }
     pub(super) fn show(&self, ui: &mut Ui) {
-        grid(ui, &self.names, &self.rows.iter().collect::<Vec<_>>());
+        grid(ui, &self.names, &self.rows.iter().collect::<Vec<_>>(), None);
     }
 }
 

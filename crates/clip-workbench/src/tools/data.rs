@@ -194,7 +194,7 @@ impl State {
             return;
         }
         match index {
-            0 => view::grid(ui, names, &rows),
+            0 => view::grid(ui, names, &rows, None),
             1 => statistics(ui, names, &rows, &mut self.y, self.generation),
             3 => distribution(
                 ui,

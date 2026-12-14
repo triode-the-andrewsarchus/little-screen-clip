@@ -2,7 +2,7 @@
 //! settings lists must not move the preview, capture controls or plot off screen.
 use egui::{Rect, ScrollArea, Sense, Ui, UiBuilder, vec2};
 
-pub(super) fn split(ui: &mut Ui, height: f32, width: f32, contents: impl FnOnce(&mut Ui, &mut Ui)) {
+pub(super) fn panes(ui: &mut Ui, height: f32, width: f32, contents: impl FnOnce(&mut Ui, &mut Ui)) {
     let total = ui.available_width();
     let gap = 24.;
     let width = width.min(total * 0.45);
@@ -19,16 +19,22 @@ pub(super) fn split(ui: &mut Ui, height: f32, width: f32, contents: impl FnOnce(
         area.y_range(),
         ui.visuals().widgets.noninteractive.bg_stroke,
     );
+    contents(&mut left, &mut right);
+}
+
+pub(super) fn split(ui: &mut Ui, height: f32, width: f32, contents: impl FnOnce(&mut Ui, &mut Ui)) {
     let scroll = || {
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .min_scrolled_height(0.)
     };
-    scroll().show(&mut left, |ui| {
-        ui.set_min_width(ui.available_width());
-        scroll().show(&mut right, |surface| {
-            surface.set_min_width(surface.available_width());
-            contents(ui, surface);
+    panes(ui, height, width, |left, right| {
+        scroll().show(left, |ui| {
+            ui.set_min_width(ui.available_width());
+            scroll().show(right, |surface| {
+                surface.set_min_width(surface.available_width());
+                contents(ui, surface);
+            });
         });
     });
 }
