@@ -665,16 +665,42 @@ impl Viewers {
             && !self.audio_return_saving
             && !self.signal_return_saving
             && !blocked;
-        if self.loading.is_some() {
-            ui.spinner();
-            ui.label("Opening file…");
+        let ctx = ui.ctx().clone();
+        let loading_visible = clip_ui::ui_ext::debounced_busy(
+            &ctx,
+            egui::Id::unique("fm_viewer_opening"),
+            self.loading.is_some(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        if self.session.is_some() {
+            ui.add_enabled_ui(editor_enabled, |ui| {
+                self.render_file_session(ui, palette, &mut close, copies)
+            });
+            self.viewer_status_overlay(&ctx, loading_visible, palette);
+        } else {
+            let size = ui.available_size().max(egui::vec2(1.0, 120.0));
+            ui.allocate_ui_with_layout(
+                size,
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                |ui| {
+                    if let Some(error) = &self.error {
+                        clip_ui::ui_ext::empty_state(
+                            ui,
+                            crate::icons::Icon::Alert,
+                            "Could not open file",
+                            Some(error),
+                            palette,
+                        );
+                    } else if loading_visible {
+                        ui.vertical_centered(|ui| {
+                            ui.add(egui::Spinner::new().size(20.0));
+                            ui.add_space(clip_ui::ui_ext::SPACE_XS);
+                            ui.label("Opening file…");
+                        });
+                    }
+                },
+            );
         }
-        if let Some(error) = &self.error {
-            ui.label(error);
-        }
-        ui.add_enabled_ui(editor_enabled, |ui| {
-            self.render_file_session(ui, palette, &mut close, copies)
-        });
         // Dialogs paint after the disabled editor, whose focus registrations must not steal typing.
         self.rename_ui(ui, palette);
         // Studios consume Escape when cancelling their own nested interaction.
@@ -695,6 +721,98 @@ impl Viewers {
         self.close_confirmation(ui, palette);
         !self.active()
     }
+    fn viewer_status_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        loading_visible: bool,
+        palette: &AppPalette,
+    ) {
+        if !loading_visible && self.error.is_none() {
+            return;
+        }
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+        let shadow = ctx
+            .style_of(if palette.is_dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            })
+            .visuals
+            .popup_shadow;
+        let max_width = (ctx.content_rect().width() - 24.0).clamp(220.0, 440.0);
+        let mut clear_error = false;
+        egui::Area::new(egui::Id::unique("fm_viewer_status_overlay"))
+            .order(egui::Order::Foreground)
+            .fade_in(false)
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 42.0))
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(colors.panel)
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        if self.error.is_some() {
+                            colors.danger
+                        } else {
+                            colors.border_subtle
+                        },
+                    ))
+                    .corner_radius(egui::CornerRadius::from(
+                        clip_ui::ui_ext::CONTROL_CORNER_RADIUS,
+                    ))
+                    .shadow(shadow)
+                    .inner_margin(egui::Margin::from(egui::vec2(
+                        clip_ui::ui_ext::BUTTON_PADDING_X,
+                        clip_ui::ui_ext::SPACE_XS,
+                    )))
+                    .show(ui, |ui| {
+                        ui.set_max_width(max_width);
+                        if loading_visible {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE),
+                                );
+                                ui.label("Opening file…");
+                            });
+                        }
+                        if let Some(error) = &self.error {
+                            ui.horizontal(|ui| {
+                                crate::icons::Icon::Alert.ui(
+                                    ui,
+                                    clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                                    colors.danger,
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(error).color(colors.danger),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(error);
+                                if ui
+                                    .add(
+                                        clip_ui::ui_ext::icon_button(
+                                            crate::icons::Icon::Close,
+                                            clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                                            colors.raised,
+                                            Some(colors.text_secondary),
+                                            palette,
+                                        )
+                                        .compact(),
+                                    )
+                                    .on_hover_text("Dismiss error")
+                                    .clicked()
+                                {
+                                    clear_error = true;
+                                }
+                            });
+                        }
+                    });
+            });
+        if clear_error {
+            self.error = None;
+        }
+    }
+
     fn poll_audio_return(&mut self) {
         if self.audio_return_saving
             && let Some(ViewerSession::Audio(state)) = &mut self.session
@@ -2523,5 +2641,59 @@ internal events logged
         assert_eq!(viewers.path.as_ref(), Some(&rtf_path));
         assert!(viewers.request_close());
         assert!(!viewers.active());
+    }
+
+    #[test]
+    fn viewer_loading_debounces_and_active_studio_never_shifts_on_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("note.txt");
+        std::fs::write(&file, b"hello viewer").unwrap();
+
+        let ctx = egui::Context::default();
+        clip_ui::ui_ext::configure_workbench_style(&ctx);
+        let palette =
+            crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
+        let mut viewers = Viewers::default();
+        let mut copies = crate::file_manager::preview_copy::Copies::default();
+        viewers.open(file.clone());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while viewers.loading.is_some() {
+            viewers.poll(&ctx);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let mut render = |v: &mut Viewers, time: f64| -> (egui::Rect, egui::FullOutput) {
+            let mut body_rect = egui::Rect::NOTHING;
+            let output = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 500.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            body_rect = ui.available_rect_before_wrap();
+                            v.ui(ui, &palette, &mut copies);
+                        });
+                    });
+                },
+            );
+            (body_rect, output)
+        };
+
+        let (idle_rect, _) = render(&mut viewers, 1.0);
+        viewers.error = Some("Transient export failure".into());
+        let _ = render(&mut viewers, 1.1);
+        let (error_rect, error_out) = render(&mut viewers, 1.2);
+        assert_eq!(error_rect, idle_rect);
+        assert!(error_out.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().contains("Transient export failure"))
+        }));
     }
 }

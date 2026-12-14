@@ -197,7 +197,7 @@ impl Viewers {
                 && self.archive_location.is_none()
             {
                 collection.enable_waveforms(self.path.as_deref());
-                let target = collection.controls(ui, self.loading.is_none(), None);
+                let target = collection.controls(ui, self.loading.is_none(), None, palette);
                 self.gallery = Some(collection);
                 if let Some(index) = target {
                     self.select_waveform(index);
@@ -223,7 +223,7 @@ impl Viewers {
             && active
                 .as_ref()
                 .is_none_or(|state| !state.show_fallback_save_modal);
-        let target = collection.controls(ui, ready, active.as_deref());
+        let target = collection.controls(ui, ready, active.as_deref(), palette);
         collection.export_ui(ui, active, palette);
         self.gallery = Some(collection);
         if let Some(target) = target {
@@ -338,6 +338,7 @@ impl Collection {
         ui: &mut Ui,
         ready: bool,
         active: Option<&ImagePreviewState>,
+        palette: &AppPalette,
     ) -> Option<usize> {
         let mut target = None;
         let mut visible = Vec::new();
@@ -423,8 +424,67 @@ impl Collection {
         if self.ratings.busy() {
             ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
-        if let Some(status) = &self.status {
-            ui.label(status);
+        if let Some(status) = self.status.clone() {
+            let ctx = ui.ctx();
+            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+            let shadow = ctx
+                .style_of(if palette.is_dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                })
+                .visuals
+                .popup_shadow;
+            let mut dismiss = false;
+            let max_width = (ctx.content_rect().width() - 24.0).clamp(200.0, 420.0);
+            egui::Area::new(egui::Id::unique("fm_viewer_gallery_status_overlay"))
+                .order(egui::Order::Foreground)
+                .fade_in(false)
+                .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -54.0))
+                .show(ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(colors.panel)
+                        .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
+                        .corner_radius(egui::CornerRadius::from(
+                            clip_ui::ui_ext::CONTROL_CORNER_RADIUS,
+                        ))
+                        .shadow(shadow)
+                        .inner_margin(egui::Margin::from(egui::vec2(
+                            clip_ui::ui_ext::BUTTON_PADDING_X,
+                            clip_ui::ui_ext::SPACE_XS,
+                        )))
+                        .show(ui, |ui| {
+                            ui.set_max_width(max_width);
+                            ui.horizontal(|ui| {
+                                Icon::Info.ui(
+                                    ui,
+                                    clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                                    colors.accent,
+                                );
+                                ui.add(egui::Label::new(&status).truncate())
+                                    .on_hover_text(&status);
+                                if ui
+                                    .add(
+                                        clip_ui::ui_ext::icon_button(
+                                            Icon::Close,
+                                            clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                                            colors.raised,
+                                            Some(colors.text_secondary),
+                                            palette,
+                                        )
+                                        .compact(),
+                                    )
+                                    .on_hover_text("Dismiss")
+                                    .clicked()
+                                {
+                                    dismiss = true;
+                                }
+                            });
+                        });
+                });
+            if dismiss {
+                self.status = None;
+            }
         }
         if self.waveforms {
             target

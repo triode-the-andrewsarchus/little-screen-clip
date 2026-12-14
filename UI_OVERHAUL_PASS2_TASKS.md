@@ -30,7 +30,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-file-manager/src/file_manager/ui/list.rs`, `midi_strip/transport.rs`, `app.rs`, `transfers/ui.rs`, `shelf/view.rs`, `ui/gallery/controls.rs`, `ui/gallery/globe.rs`.
   - Replace unreserved inline spinners (MIDI synthesis/copy, `file_manager_summary`, Trash dialog, Shelf header, Gallery similarity search pill, Globe GPS scan) with debounced fixed slots or overlay toasts.
 
-- [ ] **B4 — File Manager viewer loading, error, and archive banners**:
+- [x] **B4 — File Manager viewer loading, error, and archive banners**:
   - `crates/clip-file-manager/src/file_manager/viewers.rs`, `viewers/chrome.rs`, `viewers/gallery.rs`.
   - Center and debounce viewer loading (`self.session.is_none()`); render active viewer errors, archive snapshot notice, and gallery status notices via overlay/reserved chrome so studios never jump.
 

@@ -180,7 +180,31 @@ impl Viewers {
                 .map(|collection| collection.footer(can_rename)),
         };
         if archive_label.is_some() {
-            ui.label("Archive snapshot · Save As outside the archive to keep edits");
+            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+            let bar = egui::Frame::NONE
+                .fill(colors.recessed)
+                .inner_margin(egui::Margin::symmetric(10, 4))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        crate::icons::Icon::FolderZip.ui(
+                            ui,
+                            clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                            colors.accent,
+                        );
+                        ui.label(
+                            egui::RichText::new(
+                                "Archive snapshot · Save As outside the archive to keep edits",
+                            )
+                            .small()
+                            .color(colors.text_secondary),
+                        );
+                    });
+                });
+            let r = bar.response.rect;
+            ui.painter().line_segment(
+                [r.left_bottom(), r.right_bottom()],
+                egui::Stroke::new(1.0_f32, colors.border_subtle),
+            );
         }
         let ctx = ui.ctx().clone();
         let (_, chrome) = chrome.scope(&ctx, || self.render_session(ui, palette, close, copies));
