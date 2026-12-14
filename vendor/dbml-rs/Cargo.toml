@@ -38,6 +38,7 @@ repository = "https://github.com/apskhem/dbml-rs"
 
 [features]
 default = []
+std = []
 utils = []
 
 [lib]
