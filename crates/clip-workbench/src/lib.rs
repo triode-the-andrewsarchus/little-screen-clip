@@ -1298,6 +1298,9 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
         viewport: egui::ViewportBuilder::default()
             .with_resizable(false)
             .with_decorations(false)
+            .with_transparent(
+                little_clip_core::detect_session_kind() == little_clip_core::SessionKind::Wayland,
+            )
             .with_app_id("little-clip-workbench")
             .with_window_type(egui::viewport::X11WindowType::Dialog)
             .with_title("Little Screen Clip — Crafting Workbench"),

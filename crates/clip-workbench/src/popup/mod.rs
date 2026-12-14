@@ -1,6 +1,6 @@
 //! Screen-relative sizing for the fixed-size workbench popup.
 
-mod x11;
+pub(crate) mod x11;
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -37,6 +37,7 @@ static RESOLVED_PLACEMENT: OnceLock<Placement> = OnceLock::new();
 
 #[derive(Deserialize)]
 struct Output {
+    name: Option<String>,
     logical: Option<LogicalOutput>,
 }
 
@@ -272,13 +273,21 @@ fn size_from_output(output: Option<Output>) -> Result<Vec2, String> {
     ))
 }
 
-fn discover_size() -> Result<Vec2, String> {
+fn focused_output() -> Result<Option<Output>, String> {
     let NiriResponse::FocusedOutput(output) =
         niri_request(&serde_json::json!("FocusedOutput"), 64 * 1024)?
     else {
         return Err("Unexpected Niri output response".into());
     };
-    size_from_output(output)
+    Ok(output)
+}
+
+pub(crate) fn focused_output_name() -> Option<String> {
+    focused_output().ok().flatten()?.name
+}
+
+fn discover_size() -> Result<Vec2, String> {
+    size_from_output(focused_output()?)
 }
 
 fn discover_placement() -> Placement {

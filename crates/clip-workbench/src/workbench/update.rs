@@ -1,6 +1,14 @@
 use super::*;
 
 impl eframe::App for WorkbenchApp {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        if self.tools.art.capturing() {
+            [0.; 4]
+        } else {
+            egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32()
+        }
+    }
+
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         if let (Some(runtime), Some(gl)) = (&mut self.vector_runtime, gl) {
             // SAFETY: eframe retains this application's current context through
@@ -73,6 +81,9 @@ impl eframe::App for WorkbenchApp {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
 
+        if self.tools.art.overlay(ctx) {
+            return;
+        }
         root.set_style(ctx.global_style());
 
         if self.daemon_mutation.is_some() {
@@ -102,33 +113,7 @@ impl eframe::App for WorkbenchApp {
         self.render_workbench_header(root);
         self.retire_hidden_rolling_audio();
 
-        let mut host_action = None;
-
-        if self.view == WorkbenchView::Palette
-            && let Some(strip) = &mut self.rolling_audio_strip
-        {
-            egui::Panel::bottom("rolling_audio_strip_panel")
-                .min_size(100.0)
-                .frame(
-                    egui::Frame::NONE
-                        .fill(crate::hex_to_c32(&self.ui_palette.colors.canvas))
-                        .inner_margin(egui::Margin::from(egui::vec2(
-                            crate::ui_ext::PANEL_INSET,
-                            crate::ui_ext::FOOTER_INSET_Y,
-                        )))
-                        .stroke(egui::Stroke::new(
-                            1.0_f32,
-                            crate::hex_to_c32(&self.ui_palette.colors.surface_panel),
-                        )),
-                )
-                .show(root, |ui| {
-                    strip.render_ui(ui, &self.ui_palette, &mut host_action);
-                });
-        }
-
-        if let Some(host_action) = host_action {
-            self.apply_rolling_audio_action(host_action, ctx);
-        }
+        self.render_rolling_audio_panel(root, ctx);
 
         egui::CentralPanel::default().show(root, |ui| {
             ui.visuals_mut().override_text_color = Some(hex_to_c32(&self.ui_palette.colors.text_primary));
@@ -436,6 +421,36 @@ impl eframe::App for WorkbenchApp {
 }
 
 impl WorkbenchApp {
+    fn render_rolling_audio_panel(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
+        let mut host_action = None;
+
+        if self.view == WorkbenchView::Palette
+            && let Some(strip) = &mut self.rolling_audio_strip
+        {
+            egui::Panel::bottom("rolling_audio_strip_panel")
+                .min_size(100.0)
+                .frame(
+                    egui::Frame::NONE
+                        .fill(crate::hex_to_c32(&self.ui_palette.colors.canvas))
+                        .inner_margin(egui::Margin::from(egui::vec2(
+                            crate::ui_ext::PANEL_INSET,
+                            crate::ui_ext::FOOTER_INSET_Y,
+                        )))
+                        .stroke(egui::Stroke::new(
+                            1.0_f32,
+                            crate::hex_to_c32(&self.ui_palette.colors.surface_panel),
+                        )),
+                )
+                .show(root, |ui| {
+                    strip.render_ui(ui, &self.ui_palette, &mut host_action);
+                });
+        }
+
+        if let Some(host_action) = host_action {
+            self.apply_rolling_audio_action(host_action, ctx);
+        }
+    }
+
     pub(crate) fn render_palette_action_list(&self, ui: &mut egui::Ui) -> Option<usize> {
         let filtered = self.filtered_actions();
         let mut clicked = None;
