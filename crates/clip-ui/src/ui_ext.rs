@@ -94,6 +94,117 @@ pub const CONTROL_HEIGHT: f32 = 30.0;
 /// Minimum hit height for compact toolbar actions at the standard text size.
 pub const COMPACT_CONTROL_HEIGHT: f32 = 24.0;
 pub const CONTROL_ICON_SIZE: f32 = 16.0;
+/// Default delay before transient busy/loading indicators appear.
+///
+/// Sub-threshold operations complete without flashing spinners for a few frames.
+pub const LOADING_SHOW_DELAY_SECS: f64 = 0.18;
+
+/// Returns `true` only after `active` has remained set for at least `delay_secs`.
+///
+/// Tracks per-indicator start time in `ctx` memory and schedules a repaint at the
+/// expiry boundary so fast operations never flash a brief spinner.
+pub fn debounced_busy(ctx: &egui::Context, id: egui::Id, active: bool, delay_secs: f64) -> bool {
+    if !active {
+        ctx.data_mut(|data| {
+            data.remove_temp::<f64>(id);
+        });
+        return false;
+    }
+    let now = ctx.input(|input| input.time);
+    let started_at = ctx.data_mut(|data| match data.get_temp::<f64>(id) {
+        Some(existing) if existing <= now => existing,
+        _ => {
+            data.insert_temp(id, now);
+            now
+        }
+    });
+    let elapsed = (now - started_at).max(0.0);
+    if elapsed >= delay_secs {
+        true
+    } else {
+        let remaining = (delay_secs - elapsed).max(0.01);
+        if let Ok(wait) = std::time::Duration::try_from_secs_f64(remaining) {
+            ctx.request_repaint_after(wait);
+        }
+        false
+    }
+}
+
+/// Allocates a constant-footprint `size` slot and paints a debounced spinner + optional label
+/// inside it once `active` persists past [`LOADING_SHOW_DELAY_SECS`].
+pub fn loading_slot_sized(
+    ui: &mut Ui,
+    id: egui::Id,
+    active: bool,
+    label: Option<&str>,
+    size: Vec2,
+    palette: &AppPalette,
+) -> bool {
+    let visible = debounced_busy(ui.ctx(), id, active, LOADING_SHOW_DELAY_SECS);
+    let colors = WorkbenchColors::from_palette(palette);
+    ui.allocate_ui_with_layout(
+        size,
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_size(size);
+            ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+            if visible {
+                ui.spinner();
+                if let Some(text) = label {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(text)
+                                .size(BODY_FONT_SIZE)
+                                .color(colors.text_muted),
+                        )
+                        .truncate(),
+                    );
+                }
+            }
+        },
+    );
+    visible
+}
+
+/// Allocates a fixed `width × CONTROL_HEIGHT` loading slot without shifting sibling controls.
+pub fn loading_slot(
+    ui: &mut Ui,
+    id: egui::Id,
+    active: bool,
+    label: Option<&str>,
+    width: f32,
+    palette: &AppPalette,
+) -> bool {
+    loading_slot_sized(
+        ui,
+        id,
+        active,
+        label,
+        Vec2::new(width, CONTROL_HEIGHT),
+        palette,
+    )
+}
+
+/// Allocates a constant icon-sized spinner slot so inline busy state never shifts neighbors.
+pub fn loading_icon_slot(ui: &mut Ui, id: egui::Id, active: bool, tooltip: &str) -> bool {
+    let visible = debounced_busy(ui.ctx(), id, active, LOADING_SHOW_DELAY_SECS);
+    let slot_size = Vec2::splat(CONTROL_ICON_SIZE + 4.0);
+    ui.allocate_ui_with_layout(
+        slot_size,
+        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+        |ui| {
+            ui.set_min_size(slot_size);
+            ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+            if visible {
+                let spinner = ui.spinner();
+                if !tooltip.is_empty() {
+                    spinner.on_hover_text(tooltip);
+                }
+            }
+        },
+    );
+    visible
+}
 /// Returns the unfiltered wheel movement for a canvas gesture.
 pub fn wheel_delta(ctx: &egui::Context) -> Vec2 {
     wheel_movement(ctx, false)
@@ -1137,6 +1248,94 @@ impl StatusToast {
                 });
         }
     }
+
+    /// Paints an optional toast as a non-layout-shifting floating foreground pill anchored to `anchor`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Overlay renderer keeps toast state, expiry duration, context, id, anchor geometry, clock, and palette explicit"
+    )]
+    pub fn render_opt_overlay(
+        toast: &Option<(StatusMessage, f64)>,
+        duration: f64,
+        ctx: &egui::Context,
+        id: egui::Id,
+        anchor: egui::Align2,
+        offset: Vec2,
+        now: f64,
+        palette: &AppPalette,
+    ) {
+        let Some((message, ts)) = toast else {
+            return;
+        };
+        if !message.visible(*ts, duration, now) {
+            return;
+        }
+        let colors = WorkbenchColors::from_palette(palette);
+        let (bg, border, icon_color, text_color) = if message.is_error {
+            let fg = contrast_text_c32(colors.danger, Some(colors.text_primary), palette);
+            (colors.danger, colors.danger, fg, fg)
+        } else {
+            (
+                colors.panel,
+                colors.border_subtle,
+                colors.accent,
+                colors.text_primary,
+            )
+        };
+        let shadow = ctx
+            .style_of(if palette.is_dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            })
+            .visuals
+            .popup_shadow;
+        egui::Area::new(id)
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .anchor(anchor, offset)
+            .show(ctx, |ui| {
+                message.schedule_expiry(ui, *ts, duration, now);
+                egui::Frame::NONE
+                    .fill(bg)
+                    .stroke(Stroke::new(1.0_f32, border))
+                    .corner_radius(CornerRadius::from(CONTROL_CORNER_RADIUS))
+                    .shadow(shadow)
+                    .inner_margin(egui::Margin::from(egui::vec2(BUTTON_PADDING_X, SPACE_XS)))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            message.icon.ui(ui, CONTROL_ICON_SIZE, icon_color);
+                            ui.label(
+                                egui::RichText::new(&message.text)
+                                    .size(BODY_FONT_SIZE)
+                                    .color(text_color),
+                            );
+                        });
+                    });
+            });
+    }
+
+    /// Paints this toast as a non-layout-shifting floating foreground overlay anchored to `anchor`.
+    pub fn render_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        id: egui::Id,
+        anchor: egui::Align2,
+        offset: Vec2,
+        now: f64,
+        palette: &AppPalette,
+    ) {
+        Self::render_opt_overlay(
+            &self.toast,
+            self.duration,
+            ctx,
+            id,
+            anchor,
+            offset,
+            now,
+            palette,
+        );
+    }
 }
 
 /// Standard label + value indicator (e.g. "Matches: 120 B" or "Deletions: 4").
@@ -2109,5 +2308,152 @@ mod tests {
             assert!(texts.iter().any(|t| t == "Modal check"), "{texts:?}");
             assert!(texts.iter().any(|t| t == "Modal body"), "{texts:?}");
         }
+    }
+
+    #[test]
+    fn debounced_busy_waits_for_delay_and_resets_when_cleared() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("debounce_test");
+
+        let frame = |time: f64, active: bool| -> bool {
+            let mut visible = false;
+            let _ = crate::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| {
+                    visible = super::debounced_busy(ctx, id, active, 0.2);
+                },
+            );
+            visible
+        };
+
+        assert!(!frame(1.0, false));
+        assert!(!frame(1.1, true));
+        assert!(!frame(1.25, true));
+        assert!(frame(1.31, true));
+        // Clearing resets the timer so a subsequent brief burst must wait the full delay again.
+        assert!(!frame(1.4, false));
+        assert!(!frame(1.45, true));
+        assert!(!frame(1.6, true));
+        assert!(frame(1.66, true));
+    }
+
+    #[test]
+    fn loading_slot_keeps_constant_footprint_across_idle_delayed_and_visible_states() {
+        let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
+        let ctx = egui::Context::default();
+        super::configure_workbench_style(&ctx);
+        let id = egui::Id::unique("slot_stability");
+
+        let render_slot = |time: f64, active: bool| -> (egui::Rect, bool, Vec<String>) {
+            let mut trailing_rect = Rect::NOTHING;
+            let mut shown = false;
+            let output = crate::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 120.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                shown = super::loading_slot(
+                                    ui,
+                                    id,
+                                    active,
+                                    Some("Working…"),
+                                    110.0,
+                                    &palette,
+                                );
+                                trailing_rect = ui.label("Anchor").rect;
+                            });
+                        });
+                    });
+                },
+            );
+            let mut texts = Vec::new();
+            for clipped in &output.shapes {
+                if let egui::Shape::Text(t) = &clipped.shape {
+                    texts.push(t.galley.text().to_owned());
+                }
+            }
+            (trailing_rect, shown, texts)
+        };
+
+        let (idle_rect, idle_shown, idle_texts) = render_slot(10.0, false);
+        assert!(!idle_shown);
+        assert!(!idle_texts.iter().any(|t| t == "Working…"));
+
+        let (early_rect, early_shown, early_texts) = render_slot(10.05, true);
+        assert!(!early_shown);
+        assert!(!early_texts.iter().any(|t| t == "Working…"));
+        assert_eq!(early_rect, idle_rect);
+
+        let (late_rect, late_shown, late_texts) = render_slot(10.30, true);
+        assert!(late_shown);
+        assert!(late_texts.iter().any(|t| t == "Working…"));
+        assert_eq!(late_rect, idle_rect);
+    }
+
+    #[test]
+    fn status_toast_overlay_renders_without_shifting_host_layout() {
+        let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
+        let ctx = egui::Context::default();
+        super::configure_workbench_style(&ctx);
+        let mut toast = super::StatusToast::new();
+
+        let render = |toast: &mut super::StatusToast, now: f64| -> (egui::Rect, Vec<String>) {
+            let mut btn_rect = Rect::NOTHING;
+            let output = crate::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    time: Some(now),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 240.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            btn_rect = ui.label("Primary Content").rect;
+                        });
+                    });
+                    toast.render_overlay(
+                        ctx,
+                        egui::Id::unique("overlay_toast_test"),
+                        egui::Align2::RIGHT_BOTTOM,
+                        Vec2::new(-12.0, -12.0),
+                        now,
+                        &palette,
+                    );
+                },
+            );
+            let mut texts = Vec::new();
+            fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+                match shape {
+                    egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                    _ => {}
+                }
+            }
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut texts);
+            }
+            (btn_rect, texts)
+        };
+
+        let (idle_rect, idle_texts) = render(&mut toast, 1.0);
+        assert!(!idle_texts.iter().any(|t| t == "Saved"));
+
+        toast.set("Saved", 1.5);
+        let (first_rect, _) = render(&mut toast, 1.55);
+        assert_eq!(first_rect, idle_rect);
+        let (toast_rect, toast_texts) = render(&mut toast, 1.6);
+        assert_eq!(toast_rect, idle_rect);
+        assert!(toast_texts.iter().any(|t| t == "Saved"), "{toast_texts:?}");
     }
 }
