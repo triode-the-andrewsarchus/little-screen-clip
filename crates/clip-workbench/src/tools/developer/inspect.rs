@@ -2,12 +2,23 @@
 use super::*;
 use chrono::{DateTime, Datelike, Local, Utc};
 use egui::{RichText, vec2};
+use std::time::Duration;
 use uuid::Uuid;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Pace {
+    Second,
+    #[default]
+    Tenth,
+    Display,
+}
 
 #[derive(Default)]
 pub(super) struct Timestamp {
     text: String,
     unit: usize,
+    pace: Pace,
+    sample: Option<DateTime<Utc>>,
 }
 const UNITS: &[&str] = &[
     "Auto",
@@ -38,9 +49,6 @@ fn epoch(text: &str, unit: usize) -> Option<(DateTime<Utc>, usize)> {
     Some((DateTime::from_timestamp(sec, nanos)?, unit))
 }
 fn parse_time(text: &str, unit: usize) -> Option<(DateTime<Utc>, usize)> {
-    if text.is_empty() {
-        return Some((Utc::now(), 0));
-    }
     if text
         .trim_start_matches(['-', '+'])
         .chars()
@@ -81,6 +89,26 @@ fn elapsed_label(seconds: i64) -> String {
 }
 
 impl Timestamp {
+    // Incidental repaints (e.g. a moving pointer) must not advance the digits.
+    // Align deadlines to wall time, but keep the actual sample at full precision.
+    fn live_sample(&mut self, now: DateTime<Utc>) -> (DateTime<Utc>, Duration) {
+        let period = match self.pace {
+            Pace::Second => 1_000_000_000,
+            Pace::Tenth => 100_000_000,
+            Pace::Display => {
+                self.sample = Some(now);
+                return (now, Duration::ZERO);
+            }
+        };
+        let elapsed = now.timestamp_subsec_nanos() % period;
+        let start = now - Duration::from_nanos(elapsed.into());
+        let sample = self.sample.get_or_insert(now);
+        if *sample < start || *sample > now {
+            *sample = now;
+        }
+        (*sample, Duration::from_nanos((period - elapsed).into()))
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.add(
@@ -90,20 +118,40 @@ impl Timestamp {
                     .char_limit(100),
             );
             if primary(ui, "Now", true) {
-                self.text = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                self.text = self
+                    .sample
+                    .unwrap_or_else(Utc::now)
+                    .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
                 self.unit = 0;
             }
             if ui.button("Clear").clicked() {
-                *self = Self::default();
+                self.text.clear();
+                self.unit = 0;
             }
         });
+        let live = self.text.trim().is_empty();
         ui.horizontal_wrapped(|ui| {
             ui.weak("Epoch units");
             controls(ui, &mut self.unit, UNITS);
+            if live {
+                ui.separator();
+                ui.weak("Live");
+                ui.selectable_value(&mut self.pace, Pace::Second, "1 Hz");
+                ui.selectable_value(&mut self.pace, Pace::Tenth, "10 Hz");
+                ui.selectable_value(&mut self.pace, Pace::Display, "VSync")
+                    .on_hover_text("Update on each frame presented by the display.");
+            }
         });
         ui.separator();
-        let input = self.text.trim();
-        let Some((time, unit)) = parse_time(input, self.unit) else {
+        let parsed = if live {
+            let (now, delay) = self.live_sample(Utc::now());
+            ui.ctx().request_repaint_after(delay);
+            Some((now, 0))
+        } else {
+            self.sample = None;
+            parse_time(self.text.trim(), self.unit)
+        };
+        let Some((time, unit)) = parsed else {
             ui.colored_label(
                 ui.visuals().error_fg_color,
                 "Couldn’t read this timestamp. Check its units or use a date with a time zone.",
@@ -118,11 +166,6 @@ impl Timestamp {
             });
             return;
         };
-        let live = input.is_empty();
-        if live {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs(1));
-        }
         let local = time.with_timezone(&Local);
         ui.columns(2, |cols| {
             panel(&mut cols[0], |ui| {
@@ -154,8 +197,7 @@ impl Timestamp {
                     let offset = (time - Utc::now()).num_seconds();
                     ui.weak(elapsed_label(offset))
                         .on_hover_text(format!("UTC difference {offset:+} s"));
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_secs(1));
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
             });
         });
@@ -171,12 +213,13 @@ impl Timestamp {
                 } else {
                     format!("Unix time · input in {}", UNITS[unit].to_lowercase())
                 });
-                field(
-                    l,
-                    "ISO UTC",
-                    time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
-                );
-                field(l, "ISO local", local.to_rfc3339());
+                let precision = if live {
+                    chrono::SecondsFormat::Nanos
+                } else {
+                    chrono::SecondsFormat::AutoSi
+                };
+                field(l, "ISO UTC", time.to_rfc3339_opts(precision, true));
+                field(l, "ISO local", local.to_rfc3339_opts(precision, false));
                 field(l, "HTTP date", time.format("%a, %d %b %Y %H:%M:%S GMT"));
                 field(l, "Calendar day", local.format("%F"));
                 let ns = i128::from(time.timestamp()) * 1_000_000_000
@@ -356,4 +399,30 @@ fn elapsed_time_explains_direction_and_units() {
     assert_eq!(elapsed_label(61), "In 1 min 1 s");
     assert_eq!(elapsed_label(-87_300), "1 day 0 h ago");
     assert_eq!(elapsed_label(185_400), "In 2 days 3 h");
+}
+
+#[test]
+fn incidental_repaints_share_an_exact_timestamp_until_the_next_tick() {
+    let at = |nanos| DateTime::from_timestamp(1_800_000_000, nanos).unwrap();
+    let mut clock = Timestamp::default();
+    let first = at(123_456_789);
+    assert_eq!(clock.live_sample(first).0, first);
+    assert_eq!(
+        clock.live_sample(at(199_999_999)),
+        (first, Duration::from_nanos(1)),
+    );
+    assert_eq!(
+        clock.live_sample(at(200_000_000)),
+        (at(200_000_000), Duration::from_millis(100))
+    );
+    // Skipped frames and a clock adjustment should both resynchronize immediately.
+    assert_eq!(clock.live_sample(at(816_000_000)).0, at(816_000_000));
+    assert_eq!(clock.live_sample(at(811_000_000)).0, at(811_000_000));
+    clock.pace = Pace::Second;
+    assert_eq!(clock.live_sample(at(955_000_000)).0, at(811_000_000));
+    let next = at(0) + Duration::from_secs(1);
+    assert_eq!(clock.live_sample(next), (next, Duration::from_secs(1)));
+    clock.pace = Pace::Display;
+    let frame = next + Duration::from_micros(8101);
+    assert_eq!(clock.live_sample(frame), (frame, Duration::ZERO));
 }
