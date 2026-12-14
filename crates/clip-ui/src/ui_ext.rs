@@ -149,7 +149,7 @@ pub fn loading_slot_sized(
             ui.set_min_size(size);
             ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
             if visible {
-                ui.spinner();
+                ui.add(egui::Spinner::new().size(CONTROL_ICON_SIZE));
                 if let Some(text) = label {
                     ui.add(
                         egui::Label::new(
@@ -196,7 +196,7 @@ pub fn loading_icon_slot(ui: &mut Ui, id: egui::Id, active: bool, tooltip: &str)
             ui.set_min_size(slot_size);
             ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
             if visible {
-                let spinner = ui.spinner();
+                let spinner = ui.add(egui::Spinner::new().size(CONTROL_ICON_SIZE));
                 if !tooltip.is_empty() {
                     spinner.on_hover_text(tooltip);
                 }
@@ -1293,6 +1293,7 @@ impl StatusToast {
         egui::Area::new(id)
             .order(egui::Order::Foreground)
             .interactable(false)
+            .fade_in(false)
             .anchor(anchor, offset)
             .show(ctx, |ui| {
                 message.schedule_expiry(ui, *ts, duration, now);
