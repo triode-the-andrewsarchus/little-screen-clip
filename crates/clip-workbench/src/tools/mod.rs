@@ -1,6 +1,7 @@
 //! Two-level tool navigation and the offline Unicode explorer.
 pub(super) mod art;
 mod bits;
+mod cache;
 mod calculator;
 mod difference;
 mod index;
@@ -71,6 +72,7 @@ pub(super) struct Tools {
 
 impl Tools {
     pub(super) fn suspend(&mut self) {
+        self.art.suspend();
         self.network.suspend();
         self.difference.suspend();
     }
@@ -89,7 +91,7 @@ impl Tools {
             self.category = category;
         }
         if self.category == Category::Art {
-            self.art.show(ui, palette);
+            self.art.show(ui, palette, slots);
         } else if self.category == Category::Networking {
             self.network.show(ui, palette, config);
         } else if self.category == Category::Calculator {

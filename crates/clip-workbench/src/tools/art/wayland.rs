@@ -12,7 +12,7 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 
 #[derive(Default)]
 struct Capture {
-    outputs: Vec<(wl_output::WlOutput, String)>,
+    outputs: Vec<(wl_output::WlOutput, String, wl_output::Transform)>,
     manager: Option<Manager>,
     shm: Option<wl_shm::WlShm>,
     layout: Option<(wl_shm::Format, u32, u32, u32)>,
@@ -42,9 +42,11 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Capture {
         } = e
         {
             match interface.as_str() {
-                "wl_output" => s
-                    .outputs
-                    .push((r.bind(name, version.min(4), q, ()), String::new())),
+                "wl_output" => s.outputs.push((
+                    r.bind(name, version.min(4), q, ()),
+                    String::new(),
+                    wl_output::Transform::Normal,
+                )),
                 "wl_shm" => s.shm = Some(r.bind(name, 1, q, ())),
                 "zwlr_screencopy_manager_v1" => s.manager = Some(r.bind(name, 1, q, ())),
                 _ => {}
@@ -61,10 +63,15 @@ impl Dispatch<wl_output::WlOutput, ()> for Capture {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Name { name } = e
-            && let Some(pair) = s.outputs.iter_mut().find(|o| &o.0 == output)
-        {
-            pair.1 = name;
+        if let Some(pair) = s.outputs.iter_mut().find(|o| &o.0 == output) {
+            match e {
+                wl_output::Event::Name { name } => pair.1 = name,
+                wl_output::Event::Geometry {
+                    transform: WEnum::Value(t),
+                    ..
+                } => pair.2 = t,
+                _ => {}
+            }
         }
     }
 }
@@ -115,17 +122,20 @@ pub(super) fn displays() -> Vec<String> {
     state
         .outputs
         .into_iter()
-        .map(|(_, name)| name)
+        .map(|(_, name, _)| name)
         .filter(|n| !n.is_empty())
         .collect()
 }
 
 impl Capture {
-    fn output(&self, preferred: Option<&str>) -> Result<&wl_output::WlOutput, &'static str> {
+    fn output(
+        &self,
+        preferred: Option<&str>,
+    ) -> Result<(&wl_output::WlOutput, wl_output::Transform), &'static str> {
         if let [one] = self.outputs.as_slice()
             && preferred.is_none()
         {
-            return Ok(&one.0);
+            return Ok((&one.0, one.2));
         }
         let name = preferred
             .map(str::to_owned)
@@ -134,7 +144,7 @@ impl Capture {
         self.outputs
             .iter()
             .find(|o| o.1 == name)
-            .map(|o| &o.0)
+            .map(|o| (&o.0, o.2))
             .ok_or("Display unavailable")
     }
 }
@@ -165,7 +175,7 @@ pub(super) fn capture(preferred: Option<&str>) -> Result<ColorImage, Box<dyn std
         .manager
         .take()
         .ok_or("This Wayland compositor does not offer wlr screen capture")?;
-    let output = state.output(preferred)?;
+    let (output, transform) = state.output(preferred)?;
     let frame = manager.capture_output(0, output, &q, ());
     queue.roundtrip(&mut state)?;
     let (format, w, h, stride) = state.layout.ok_or("Screen capture denied or unavailable")?;
@@ -196,6 +206,7 @@ pub(super) fn capture(preferred: Option<&str>) -> Result<ColorImage, Box<dyn std
         bgr,
         state.inverted,
     )
+    .map(|image| orient(image, transform))
     .map_err(Into::into)
 }
 
@@ -233,4 +244,41 @@ fn handles_padding_vertical_flip_and_channel_order() {
         image.pixels,
         [Color32::from_rgb(6, 5, 4), Color32::from_rgb(3, 2, 1)]
     );
+}
+
+// wl_output describes the physical buffer orientation independently of YInvert.
+fn orient(mut image: ColorImage, transform: wl_output::Transform) -> ColorImage {
+    use wl_output::Transform::*;
+    let [w, h] = image.size;
+    if matches!(transform, Flipped | Flipped90 | Flipped180 | Flipped270) {
+        for row in image.pixels.chunks_exact_mut(w) {
+            row.reverse();
+        }
+    }
+    match transform {
+        wl_output::Transform::_180 | Flipped180 => image.pixels.reverse(),
+        wl_output::Transform::_90 | Flipped90 | wl_output::Transform::_270 | Flipped270 => {
+            let mut out = ColorImage::filled([h, w], Color32::BLACK);
+            let ccw = matches!(transform, wl_output::Transform::_90 | Flipped90);
+            for y in 0..h {
+                for x in 0..w {
+                    let point = if ccw { (y, w - 1 - x) } else { (h - 1 - y, x) };
+                    out[point] = image[(x, y)];
+                }
+            }
+            return out;
+        }
+        _ => {}
+    }
+    image
+}
+
+#[test]
+fn output_transform_applies_after_frame_orientation() {
+    use wl_output::Transform::*;
+    let input = ColorImage::new([2, 1], vec![Color32::RED, Color32::BLUE]);
+    let rotated = orient(input.clone(), wl_output::Transform::_90);
+    assert_eq!(rotated.size, [1, 2]);
+    assert_eq!(orient(rotated.clone(), wl_output::Transform::_270), input);
+    assert_eq!(orient(rotated, Flipped180).pixels, input.pixels);
 }

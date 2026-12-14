@@ -146,7 +146,7 @@ impl Overlay {
             (_, Some(_)) if !p.ctx().input(|i| i.pointer.primary_down()) => "Enter to finish",
             (_, Some(_)) => "Release to finish",
             (Tool::Ruler, None) => "Drag to measure",
-            (Tool::Picker, None) => "Click or drag",
+            (_, None) => "Click or drag",
         };
         let size = vec2(301., 135.);
         let start = self.start.unwrap_or(self.cursor);

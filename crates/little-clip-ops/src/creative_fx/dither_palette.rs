@@ -276,7 +276,18 @@ pub(super) fn apply_dither_palette_cancellable(
     params: &DitherPaletteParams,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Option<RgbaImage> {
-    if super::is_cancelled(cancel) {
+    apply_custom_palette(img, params.palette.colors(), params, cancel)
+}
+
+/// Quantize to user-defined RGB colors, retaining source dimensions and alpha.
+/// Returns None on cancellation or an empty palette.
+pub fn apply_custom_palette(
+    img: &RgbaImage,
+    colors: &[[u8; 3]],
+    params: &DitherPaletteParams,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Option<RgbaImage> {
+    if colors.is_empty() || super::is_cancelled(cancel) {
         return None;
     }
     let (w, h) = (img.width(), img.height());
@@ -287,109 +298,48 @@ pub(super) fn apply_dither_palette_cancellable(
     let scale = params.pixel_scale.clamp(1, 16);
     let dw = w.div_ceil(scale).max(1);
     let dh = h.div_ceil(scale).max(1);
-    let colors = params.palette.colors();
 
-    // Sample downscaled grid cells
-    let mut downsampled: Vec<[f32; 3]> = Vec::with_capacity((dw * dh) as usize);
+    // Keep one row of carried errors and one row of incoming errors. Padding
+    // absorbs contributions outside the image without special edge cases.
+    let diffuse = params.method == DitherMethod::FloydSteinberg;
+    let mut current = vec![[0.; 3]; dw as usize + 2];
+    let mut next = current.clone();
+    let mut quantized = Vec::with_capacity((dw * dh) as usize);
     for dy in 0..dh {
         if super::is_cancelled(cancel) {
             return None;
         }
-        let src_y = (dy * scale + scale / 2).min(h - 1);
+        let y = (dy * scale + scale / 2).min(h - 1);
         for dx in 0..dw {
-            let src_x = (dx * scale + scale / 2).min(w - 1);
-            let p = img.get_pixel(src_x, src_y);
-            let r = apply_contrast_val(p[0] as f32, params.contrast);
-            let g = apply_contrast_val(p[1] as f32, params.contrast);
-            let b = apply_contrast_val(p[2] as f32, params.contrast);
-            downsampled.push([r, g, b]);
-        }
-    }
-
-    let mut quantized: Vec<[u8; 3]> = vec![[0, 0, 0]; (dw * dh) as usize];
-
-    if params.method == DitherMethod::FloydSteinberg {
-        let mut cur_err: Vec<[f32; 3]> = vec![[0.0, 0.0, 0.0]; dw as usize];
-        let mut nxt_err: Vec<[f32; 3]> = vec![[0.0, 0.0, 0.0]; dw as usize];
-
-        for dy in 0..dh {
-            if super::is_cancelled(cancel) {
-                return None;
-            }
-            for dx in 0..dw {
-                let idx = (dy * dw + dx) as usize;
-                let base = downsampled[idx];
-                let err = cur_err[dx as usize];
-                let r = (base[0] + err[0]).clamp(0.0, 255.0);
-                let g = (base[1] + err[1]).clamp(0.0, 255.0);
-                let b = (base[2] + err[2]).clamp(0.0, 255.0);
-
-                let chosen = find_nearest_palette_color(r, g, b, colors);
-                quantized[idx] = chosen;
-
-                let er = (r - chosen[0] as f32) * params.dither_strength;
-                let eg = (g - chosen[1] as f32) * params.dither_strength;
-                let eb = (b - chosen[2] as f32) * params.dither_strength;
-
-                if dx + 1 < dw {
-                    cur_err[(dx + 1) as usize][0] += er * (7.0 / 16.0);
-                    cur_err[(dx + 1) as usize][1] += eg * (7.0 / 16.0);
-                    cur_err[(dx + 1) as usize][2] += eb * (7.0 / 16.0);
-                }
-                if dy + 1 < dh {
-                    if dx > 0 {
-                        nxt_err[(dx - 1) as usize][0] += er * (3.0 / 16.0);
-                        nxt_err[(dx - 1) as usize][1] += eg * (3.0 / 16.0);
-                        nxt_err[(dx - 1) as usize][2] += eb * (3.0 / 16.0);
-                    }
-                    nxt_err[dx as usize][0] += er * (5.0 / 16.0);
-                    nxt_err[dx as usize][1] += eg * (5.0 / 16.0);
-                    nxt_err[dx as usize][2] += eb * (5.0 / 16.0);
-                    if dx + 1 < dw {
-                        nxt_err[(dx + 1) as usize][0] += er * (1.0 / 16.0);
-                        nxt_err[(dx + 1) as usize][1] += eg * (1.0 / 16.0);
-                        nxt_err[(dx + 1) as usize][2] += eb * (1.0 / 16.0);
-                    }
+            let x = (dx * scale + scale / 2).min(w - 1);
+            let pixel = img.get_pixel(x, y);
+            let i = dx as usize + 1;
+            let offset = if diffuse {
+                current[i]
+            } else {
+                [ordered_offset(params, dx, dy); 3]
+            };
+            let adjusted: [f32; 3] = std::array::from_fn(|c| {
+                (apply_contrast_val(pixel[c] as f32, params.contrast) + offset[c]).clamp(0., 255.)
+            });
+            let [r, g, b] = adjusted;
+            let chosen = find_nearest_palette_color(r, g, b, colors);
+            quantized.push(chosen);
+            if diffuse {
+                for c in 0..3 {
+                    let err = (adjusted[c] - chosen[c] as f32) * params.dither_strength;
+                    current[i + 1][c] += err * (7. / 16.);
+                    next[i - 1][c] += err * (3. / 16.);
+                    next[i][c] += err * (5. / 16.);
+                    next[i + 1][c] += err * (1. / 16.);
                 }
             }
-            cur_err = nxt_err;
-            nxt_err = vec![[0.0, 0.0, 0.0]; dw as usize];
         }
-    } else {
-        // Ordered dithering (Bayer, Blue Noise, or None)
-        for dy in 0..dh {
-            if super::is_cancelled(cancel) {
-                return None;
-            }
-            for dx in 0..dw {
-                let idx = (dy * dw + dx) as usize;
-                let base = downsampled[idx];
-                let offset = match params.method {
-                    DitherMethod::Bayer4x4 => {
-                        let v = BAYER_4X4[(dy % 4) as usize][(dx % 4) as usize] as f32 / 16.0 - 0.5;
-                        v * params.dither_strength * 64.0
-                    }
-                    DitherMethod::Bayer8x8 => {
-                        let v = BAYER_8X8[(dy % 8) as usize][(dx % 8) as usize] as f32 / 64.0 - 0.5;
-                        v * params.dither_strength * 64.0
-                    }
-                    DitherMethod::BlueNoise => {
-                        let v = BLUE_NOISE_16X16[(dy % 16) as usize][(dx % 16) as usize] as f32
-                            / 255.0
-                            - 0.5;
-                        v * params.dither_strength * 64.0
-                    }
-                    DitherMethod::None | DitherMethod::FloydSteinberg => 0.0,
-                };
-
-                let r = (base[0] + offset).clamp(0.0, 255.0);
-                let g = (base[1] + offset).clamp(0.0, 255.0);
-                let b = (base[2] + offset).clamp(0.0, 255.0);
-                quantized[idx] = find_nearest_palette_color(r, g, b, colors);
-            }
+        if diffuse {
+            std::mem::swap(&mut current, &mut next);
+            next.fill([0.; 3]);
         }
     }
-
     // Upscale quantized pixel blocks to output image
     let mut out = RgbaImage::new(w, h);
     out.enumerate_rows_mut().par_bridge().for_each(|(y, row)| {
@@ -406,4 +356,40 @@ pub(super) fn apply_dither_palette_cancellable(
     });
 
     (!super::is_cancelled(cancel)).then_some(out)
+}
+
+fn ordered_offset(params: &DitherPaletteParams, dx: u32, dy: u32) -> f32 {
+    match params.method {
+        DitherMethod::Bayer4x4 => {
+            let v = BAYER_4X4[(dy % 4) as usize][(dx % 4) as usize] as f32 / 16.0 - 0.5;
+            v * params.dither_strength * 64.0
+        }
+        DitherMethod::Bayer8x8 => {
+            let v = BAYER_8X8[(dy % 8) as usize][(dx % 8) as usize] as f32 / 64.0 - 0.5;
+            v * params.dither_strength * 64.0
+        }
+        DitherMethod::BlueNoise => {
+            let v = BLUE_NOISE_16X16[(dy % 16) as usize][(dx % 16) as usize] as f32 / 255.0 - 0.5;
+            v * params.dither_strength * 64.0
+        }
+        DitherMethod::None | DitherMethod::FloydSteinberg => 0.0,
+    }
+}
+
+#[test]
+fn custom_palette_diffuses_error_across_rows_and_keeps_alpha() {
+    let img = RgbaImage::from_pixel(3, 2, Rgba([128, 128, 128, 76]));
+    let params = DitherPaletteParams {
+        method: DitherMethod::FloydSteinberg,
+        pixel_scale: 1,
+        dither_strength: 1.,
+        ..Default::default()
+    };
+    assert!(apply_custom_palette(&img, &[], &params, None).is_none());
+    let out = apply_custom_palette(&img, &[[0; 3], [255; 3]], &params, None).unwrap();
+    assert_eq!(
+        out.pixels().map(|p| p[0]).collect::<Vec<_>>(),
+        [255, 0, 255, 0, 255, 0]
+    );
+    assert!(out.pixels().all(|p| p[3] == 76));
 }

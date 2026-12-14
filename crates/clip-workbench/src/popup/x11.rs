@@ -32,6 +32,7 @@ x11rb::atom_manager! {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct MonitorRect {
+    name: Option<Atom>,
     pub x: i32,
     pub y: i32,
     pub width: u32,
@@ -132,6 +133,7 @@ fn query_monitors(
             .into_iter()
             .filter(|mon| mon.width > 0 && mon.height > 0)
             .map(|mon| MonitorRect {
+                name: Some(mon.name),
                 x: i32::from(mon.x),
                 y: i32::from(mon.y),
                 width: u32::from(mon.width),
@@ -158,6 +160,7 @@ fn query_monitors(
             .filter_map(|cookie| cookie.reply().ok())
             .filter(|info| info.width > 0 && info.height > 0)
             .map(|info| MonitorRect {
+                name: None,
                 x: i32::from(info.x),
                 y: i32::from(info.y),
                 width: u32::from(info.width),
@@ -170,6 +173,7 @@ fn query_monitors(
         }
     }
     vec![MonitorRect {
+        name: None,
         x: 0,
         y: 0,
         width: u32::from(screen.width_in_pixels),
@@ -479,36 +483,46 @@ pub(super) fn wm_class_matches(raw: &[u8]) -> bool {
         .any(|part| part == WORKBENCH_CLASS.as_bytes())
 }
 
-/// Hide only this process's popup while reading the monitor underneath it.
-pub(crate) fn capture() -> Result<(egui::ColorImage, Pos2), String> {
+fn label(conn: &RustConnection, m: &MonitorRect) -> String {
+    m.name
+        .and_then(|atom| conn.get_atom_name(atom).ok()?.reply().ok())
+        .and_then(|reply| String::from_utf8(reply.name).ok())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| format!("{}×{} at {},{}", m.width, m.height, m.x, m.y))
+}
+pub(crate) fn displays() -> Result<Vec<String>, String> {
+    let (conn, num, _) = connect_with_atoms()?;
+    let screen = &conn.setup().roots[num];
+    Ok(query_monitors(&conn, screen.root, screen)
+        .iter()
+        .map(|m| label(&conn, m))
+        .collect())
+}
+/// Keep the popup visible in display thumbnails. Hide it for measurements.
+pub(crate) fn capture(
+    preferred: Option<&str>,
+    preview: bool,
+) -> Result<(egui::ColorImage, Pos2), String> {
     let (conn, screen_num, atoms) = connect_with_atoms()?;
     let screen = &conn.setup().roots[screen_num];
     let root = screen.root;
     let win = find_workbench_window(&conn, root, &atoms, Some(std::process::id()), true)
         .ok_or("Cannot locate the workbench window")?;
-    let m = select_monitor(
-        &query_monitors(&conn, root, screen),
-        query_focus_point(&conn, root, &atoms),
-    )
-    .ok_or("No active X11 monitor")?;
-    let size = [m.width as usize, m.height as usize];
-    let format = conn
-        .setup()
-        .pixmap_formats
-        .iter()
-        .find(|f| f.depth == screen.root_depth);
-    if screen.root_depth != 24
-        || format.is_none_or(|f| f.bits_per_pixel != 32)
-        || conn.setup().image_byte_order != xproto::ImageOrder::LSB_FIRST
-        || size[0] * size[1] > 33_554_432
-    {
-        return Err("Unsupported X11 screen size or pixel format".into());
+    let monitors = query_monitors(&conn, root, screen);
+    let m = match preferred {
+        Some(name) => monitors.into_iter().find(|m| label(&conn, m) == name),
+        None => select_monitor(&monitors, query_focus_point(&conn, root, &atoms)),
     }
-    conn.unmap_window(win)
-        .map_err(|e| e.to_string())?
-        .check()
-        .map_err(|e| e.to_string())?;
-    std::thread::sleep(Duration::from_millis(100));
+    .ok_or("X11 monitor unavailable")?;
+    let size = [m.width as usize, m.height as usize];
+    validate_capture(&conn, screen, size)?;
+    if !preview {
+        conn.unmap_window(win)
+            .map_err(|e| e.to_string())?
+            .check()
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let capture = conn
         .get_image(
             xproto::ImageFormat::Z_PIXMAP,
@@ -521,10 +535,12 @@ pub(crate) fn capture() -> Result<(egui::ColorImage, Pos2), String> {
         )
         .map_err(|e| e.to_string())
         .and_then(|c| c.reply().map_err(|e| e.to_string()));
-    conn.map_window(win)
-        .map_err(|e| e.to_string())?
-        .check()
-        .map_err(|e| e.to_string())?;
+    if !preview {
+        conn.map_window(win)
+            .map_err(|e| e.to_string())?
+            .check()
+            .map_err(|e| e.to_string())?;
+    }
     let data = capture?.data;
     if data.len() != size[0] * size[1] * 4 {
         return Err("Incomplete X11 screen image".into());
@@ -541,6 +557,25 @@ pub(crate) fn capture() -> Result<(egui::ColorImage, Pos2), String> {
     ))
 }
 
+fn validate_capture(
+    conn: &RustConnection,
+    screen: &xproto::Screen,
+    size: [usize; 2],
+) -> Result<(), String> {
+    let format = conn
+        .setup()
+        .pixmap_formats
+        .iter()
+        .find(|f| f.depth == screen.root_depth);
+    if screen.root_depth != 24
+        || format.is_none_or(|f| f.bits_per_pixel != 32)
+        || conn.setup().image_byte_order != xproto::ImageOrder::LSB_FIRST
+        || size[0] * size[1] > 33_554_432
+    {
+        return Err("Unsupported X11 screen size or pixel format".into());
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,6 +605,7 @@ mod tests {
     fn select_monitor_picks_focused_output_with_primary_fallback() {
         let monitors = [
             MonitorRect {
+                name: None,
                 x: 0,
                 y: 0,
                 width: 1920,
@@ -577,6 +613,7 @@ mod tests {
                 primary: true,
             },
             MonitorRect {
+                name: None,
                 x: 1920,
                 y: 0,
                 width: 3840,
@@ -602,6 +639,7 @@ mod tests {
     #[test]
     fn placement_for_monitor_centers_and_scales_consistently() {
         let mon_1x = MonitorRect {
+            name: None,
             x: 0,
             y: 0,
             width: 1920,
@@ -614,6 +652,7 @@ mod tests {
         assert_eq!(p1.logical_position, Some(Pos2::new(77.0, 44.0)));
 
         let mon_2x = MonitorRect {
+            name: None,
             x: 1920,
             y: 0,
             width: 3840,
