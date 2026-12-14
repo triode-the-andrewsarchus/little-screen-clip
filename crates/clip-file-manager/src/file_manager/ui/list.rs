@@ -369,22 +369,37 @@ impl FileManager {
         self.midi.render_feedback(ui, palette);
         let scroll = self.list_scroll(ui, ROW_HEIGHT);
         let Some(directory) = &self.directory else {
-            ui.label(if self.pending.is_some() {
-                "Loading folder…"
-            } else {
-                "Choose a folder or enter a path."
-            });
+            let loading_visible = clip_ui::ui_ext::debounced_busy(
+                ui.ctx(),
+                Id::unique("fm_list_dir_loading"),
+                self.pending.is_some(),
+                clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
+            ui.allocate_ui_with_layout(
+                ui.available_size().max(vec2(1.0, 120.0)),
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                |ui| {
+                    if self.pending.is_some() {
+                        if loading_visible {
+                            ui.vertical_centered(|ui| {
+                                ui.add(egui::Spinner::new().size(20.0));
+                                ui.add_space(clip_ui::ui_ext::SPACE_XS);
+                                ui.label("Loading folder…");
+                            });
+                        }
+                    } else {
+                        clip_ui::ui_ext::empty_state(
+                            ui,
+                            Icon::Folder,
+                            "Choose a folder or enter a path.",
+                            None,
+                            palette,
+                        );
+                    }
+                },
+            );
             return;
         };
-        if self.visible.is_empty() {
-            ui.label(if self.search.applied.is_some() {
-                "No matching files."
-            } else if directory.entries.is_empty() {
-                "This folder is empty."
-            } else {
-                "No visible items. Enable hidden files to see this folder's contents."
-            });
-        }
         let selected = self
             .index
             .and_then(|index| self.history.get(index))
@@ -393,6 +408,21 @@ impl FileManager {
         let can_edit = self.can_edit();
         let selection_count = self.selection_count();
         let background = actions.background(ui, can_edit, selection_count > 0);
+        if self.visible.is_empty() {
+            let (title, subtitle) = if self.search.applied.is_some() {
+                ("No matching files.", None)
+            } else if directory.entries.is_empty() {
+                ("This folder is empty.", None)
+            } else {
+                (
+                    "No visible items.",
+                    Some("Enable hidden files to see this folder's contents."),
+                )
+            };
+            ui.scope_builder(egui::UiBuilder::new().max_rect(background.rect), |ui| {
+                clip_ui::ui_ext::empty_state(ui, Icon::Folder, title, subtitle, palette);
+            });
+        }
         let mut targets = Vec::new();
         let preview_paths = std::collections::BTreeSet::new();
         self.containers.protect(selected);

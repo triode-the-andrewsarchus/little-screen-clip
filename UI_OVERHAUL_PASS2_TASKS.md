@@ -34,7 +34,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-file-manager/src/file_manager/viewers.rs`, `viewers/chrome.rs`, `viewers/gallery.rs`.
   - Center and debounce viewer loading (`self.session.is_none()`); render active viewer errors, archive snapshot notice, and gallery status notices via overlay/reserved chrome so studios never jump.
 
-- [ ] **B5 — File Manager scroll momentum & empty states**:
+- [x] **B5 — File Manager scroll momentum & empty states**:
   - `crates/clip-file-manager/src/file_manager/ui.rs`, `ui/columns.rs`, `ui/gallery.rs`, `ui/list.rs`, `app.rs`.
   - Avoid resetting unrelated scroll state where `State::default()` wipes momentum prematurely (preserving existing scroll-restoration invariants); anchor top visible item when dragging Masonry thumbnail slider; replace inline empty labels and bare `Closing...` with centered `empty_state` + early returns.
 

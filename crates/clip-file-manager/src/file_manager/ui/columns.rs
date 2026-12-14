@@ -332,10 +332,26 @@ impl FileManager {
         );
         let branch = self.tree.branches.get(parent);
         let Some(directory) = branch.and_then(|branch| branch.directory.as_ref()) else {
-            ui.label(
-                branch
-                    .and_then(|branch| branch.error.as_deref())
-                    .unwrap_or("Loading folder…"),
+            let error = branch.and_then(|branch| branch.error.as_deref());
+            let loading_visible = clip_ui::ui_ext::debounced_busy(
+                ui.ctx(),
+                Id::unique(("fm_column_loading", parent)),
+                error.is_none(),
+                clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
+            ui.allocate_ui_with_layout(
+                ui.available_size().max(vec2(1.0, 80.0)),
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                |ui| {
+                    if let Some(error) = error {
+                        ui.colored_label(colors.danger, error);
+                    } else if loading_visible {
+                        ui.vertical_centered(|ui| {
+                            ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+                            ui.small("Loading folder…");
+                        });
+                    }
+                },
             );
             return None;
         };

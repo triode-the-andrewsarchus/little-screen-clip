@@ -966,8 +966,17 @@ impl eframe::App for FileManagerApp {
         let ctx = &root.ctx().clone();
         if self.closing {
             egui::CentralPanel::default().show(root, |ui| {
-                ui.spinner();
-                ui.label("Closing...");
+                ui.allocate_ui_with_layout(
+                    ui.available_size().max(egui::vec2(1.0, 120.0)),
+                    egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                    |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add(egui::Spinner::new().size(20.0));
+                            ui.add_space(clip_ui::ui_ext::SPACE_XS);
+                            ui.label("Closing…");
+                        });
+                    },
+                );
             });
             return;
         }

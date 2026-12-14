@@ -206,12 +206,14 @@ impl FileManager {
             }
         });
 
+        let old_edge = self.thumbnail_edge;
         if ui
             .add(egui::Slider::new(&mut self.thumbnail_edge, 80.0..=280.0).text("Thumbnail size"))
             .changed()
         {
+            let scale = (self.thumbnail_edge / old_edge.max(1.0)).powi(2);
             if let Some(location) = self.location_mut() {
-                location.scroll = 0.0;
+                location.scroll = (location.scroll * scale).max(0.0);
             }
             self.restore_scroll = true;
         }
@@ -269,12 +271,37 @@ impl FileManager {
             scroll = scroll.vertical_scroll_offset(offset * unit);
         }
         let Some(directory) = &self.directory else {
-            ui.label("Loading folder…");
+            let loading_visible = clip_ui::ui_ext::debounced_busy(
+                ui.ctx(),
+                Id::unique("fm_gallery_dir_loading"),
+                self.pending.is_some(),
+                clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
+            ui.allocate_ui_with_layout(
+                ui.available_size().max(vec2(1.0, 120.0)),
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                |ui| {
+                    if self.pending.is_some() {
+                        if loading_visible {
+                            ui.vertical_centered(|ui| {
+                                ui.add(egui::Spinner::new().size(20.0));
+                                ui.add_space(clip_ui::ui_ext::SPACE_XS);
+                                ui.label("Loading folder…");
+                            });
+                        }
+                    } else {
+                        clip_ui::ui_ext::empty_state(
+                            ui,
+                            Icon::Image,
+                            "Choose a folder or enter a path.",
+                            None,
+                            palette,
+                        );
+                    }
+                },
+            );
             return;
         };
-        if self.visible.is_empty() {
-            ui.label("No visible items.");
-        }
         let selected = current_selection(&self.history, self.index);
         let can_edit = self.can_edit();
         let count = self.selection_count();
@@ -284,6 +311,16 @@ impl FileManager {
         };
         let check_color = crate::ui_ext::contrast_text_c32(colors.accent, None, palette);
         let background = actions.background(ui, can_edit, count > 0);
+        if self.visible.is_empty() {
+            let message = if self.search.applied.is_some() {
+                "No matching photos."
+            } else {
+                "No visible items."
+            };
+            ui.scope_builder(egui::UiBuilder::new().max_rect(background.rect), |ui| {
+                clip_ui::ui_ext::empty_state(ui, Icon::Image, message, None, palette);
+            });
+        }
         let mut targets = Vec::new();
         let mut paths = std::collections::BTreeSet::new();
         let mut retain_paths = std::collections::BTreeSet::new();
