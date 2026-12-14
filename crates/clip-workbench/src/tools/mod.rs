@@ -126,12 +126,13 @@ impl Tools {
     }
     pub(super) fn closing(&mut self, ctx: &egui::Context) -> bool {
         self.sampler.poll(ctx);
+        let saving_modes = self.midi.modes.poll(ctx);
         let requested = ctx.input(|i| i.viewport().close_requested());
         if !self.closing && !requested {
             return false;
         }
         self.sampler.suspend();
-        self.closing = self.audio.stop_for_close() || self.sampler.busy();
+        self.closing = self.audio.stop_for_close() || self.sampler.busy() || saving_modes;
         if self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.request_repaint_after(Duration::from_millis(25));

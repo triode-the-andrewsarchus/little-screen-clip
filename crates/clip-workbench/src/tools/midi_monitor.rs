@@ -2,6 +2,7 @@
 mod decoder;
 mod example;
 mod input;
+mod mode;
 mod scope;
 use decoder::{CLOCK, NOTES, Port, SYSEX, TYPES};
 use egui::{Color32, RichText, ScrollArea, TextEdit, Ui, vec2};
@@ -13,13 +14,23 @@ use std::{
 };
 
 const LIMIT: usize = 4096;
-const VIEWS: [&str; 6] = [
-    "Graphs",
-    "Voices & MPE",
-    "Controllers",
-    "Timing",
-    "Messages",
-    "Inputs",
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum View {
+    #[default]
+    Graphs,
+    Voices,
+    Controllers,
+    Timing,
+    Messages,
+    Inputs,
+}
+const VIEWS: [(View, &str); 6] = [
+    (View::Graphs, "Graphs"),
+    (View::Voices, "Voices & MPE"),
+    (View::Controllers, "Controllers"),
+    (View::Timing, "Timing"),
+    (View::Messages, "Messages"),
+    (View::Inputs, "Inputs"),
 ];
 struct Entry {
     time: f64,
@@ -86,7 +97,7 @@ pub(super) struct State {
     events: VecDeque<Entry>,
     query: String,
     input_query: String,
-    view: usize,
+    view: View,
     filter: String,
     channel: Option<usize>,
     hide: [bool; 8],
@@ -94,7 +105,7 @@ pub(super) struct State {
     show_clock: bool,
     total: u64,
     dropped: u64,
-    manual_mpe: bool,
+    pub(super) modes: mode::Modes,
     solo_key: Option<u8>,
     scope: scope::Scope,
     preview: Option<scope::Scope>,
@@ -130,6 +141,7 @@ impl State {
         match Worker::start(self.selection.clone()) {
             Ok(worker) => {
                 self.reset();
+                self.modes.connect();
                 self.known.clear();
                 self.worker = Some(worker);
             }
@@ -203,22 +215,35 @@ impl State {
             size,
         });
     }
+    fn has_session(&self) -> bool {
+        // A disconnected input list or captured take can still be inspected.
+        self.worker.is_some() || self.total > 0 || !self.known.is_empty()
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui) {
         self.poll();
         if self.worker.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(30));
         }
         ui.horizontal_wrapped(|ui| {
-            for (i, name) in VIEWS.iter().enumerate() {
-                ui.selectable_value(&mut self.view, i, *name);
+            for (view, name) in VIEWS {
+                ui.selectable_value(&mut self.view, view, name);
             }
-            if self.worker.is_some() || self.example || self.total > 0 || !self.known.is_empty() {
+            if self.has_session() {
                 ui.separator();
                 self.session_bar(ui);
             }
         });
         if !self.error.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.error);
+        }
+        if !self.example
+            && let Some(error) = &self.modes.error
+        {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("MIDI mode changes will last this session only. {error}"),
+            );
         }
         if self.dropped > 0 {
             ui.colored_label(
@@ -230,24 +255,22 @@ impl State {
             );
         }
         ui.separator();
-        if self.total == 0 && self.worker.is_none() && self.known.is_empty() {
+        if !self.has_session() {
             self.welcome(ui);
             return;
         }
-        if self.view == 5 {
-            self.inputs(ui);
-            return;
+        if self.view != View::Inputs {
+            self.filters(ui);
         }
-        self.filters(ui);
         match self.view {
-            1 => self.voices(ui),
-            2 => self.controllers(ui),
-            3 => {
+            View::Voices => self.voices(ui),
+            View::Timing => {
                 self.transport(ui);
                 self.dashboard(ui);
             }
-            4 => self.messages(ui),
-            _ => self.dashboard(ui),
+            View::Messages => self.messages(ui),
+            View::Graphs | View::Controllers => self.dashboard(ui),
+            View::Inputs => self.inputs(ui),
         }
     }
     fn session_bar(&mut self, ui: &mut Ui) {
@@ -266,7 +289,7 @@ impl State {
                 self.reset();
                 self.known.clear();
             }
-        } else if self.total > 0 || !self.known.is_empty() {
+        } else {
             ui.weak("Stopped");
             if ui
                 .button("Reconnect")
@@ -280,31 +303,31 @@ impl State {
     fn choose(&mut self) {
         self.selection = Default::default();
         self.start(false);
-        self.view = 5;
+        self.view = View::Inputs;
     }
     fn welcome(&mut self, ui: &mut Ui) {
         let (title, detail) = match self.view {
-            1 => (
+            View::Voices => (
                 "Voices & MPE",
                 "Follow every active key, bend, pressure and slide across channels.",
             ),
-            2 => (
+            View::Controllers => (
                 "Controllers",
                 "Inspect CC values, high-resolution pairs and parameter changes.",
             ),
-            3 => (
+            View::Timing => (
                 "Timing",
                 "Compare clock intervals, jitter, tempo and transport across inputs.",
             ),
-            4 => (
+            View::Messages => (
                 "Messages",
                 "Search, filter and copy timestamped MIDI events and raw hex.",
             ),
-            5 => (
+            View::Inputs => (
                 "Inputs",
                 "Pick specific devices or follow all inputs as they connect.",
             ),
-            _ => (
+            View::Graphs => (
                 "MIDI graphs",
                 "Trace notes, velocity, pitch, pressure and controllers for each input.",
             ),
@@ -346,70 +369,94 @@ impl State {
         });
     }
     fn inputs(&mut self, ui: &mut Ui) {
+        let mut changed = false;
         ui.horizontal_wrapped(|ui| {
             ui.add(TextEdit::singleline(&mut self.input_query).hint_text("Filter ports"));
-            let all = ui
-                .add_enabled(!self.example, egui::Button::new("All including new ports"))
-                .clicked();
-            if all
-                || ui
-                    .add_enabled(!self.example, egui::Button::new("None"))
-                    .clicked()
-            {
-                self.selection = Selection {
-                    all,
-                    ..Default::default()
-                };
-                if let Some(w) = &self.worker {
-                    w.select(self.selection.clone());
+            if !self.example {
+                for (all, label) in [(true, "Listen to all"), (false, "None")] {
+                    let selected = self.selection.all == all && self.selection.ids.is_empty();
+                    let hint = if all {
+                        "Include inputs that connect later"
+                    } else {
+                        "Stop listening to every input"
+                    };
+                    if ui
+                        .selectable_label(selected, label)
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        self.selection = Selection {
+                            all,
+                            ..Default::default()
+                        };
+                        changed = true;
+                    }
                 }
             }
         });
+        // A bulk selection also changes whether newly attached ports are
+        // subscribed, even while the inventory is still empty.
+        changed |= self.input_rows(ui);
+        if changed && let Some(w) = &self.worker {
+            w.select(self.selection.clone());
+        }
+    }
+    fn input_rows(&mut self, ui: &mut Ui) -> bool {
         if self.known.is_empty() {
             ui.label("Waiting for MIDI inputs. Ports refresh every two seconds.");
-        } else {
-            ui.label("Choose a channel to inspect its graphs. Held notes are highlighted.");
+            return false;
         }
         let query = self.input_query.to_lowercase();
+        let mut rows = self
+            .known
+            .iter()
+            .filter(|(_, name)| query.is_empty() || name.to_lowercase().contains(&query))
+            .peekable();
+        if rows.peek().is_none() {
+            ui.weak("No matching inputs");
+            return false;
+        }
+        let width = (ui.available_width() - 664.).clamp(180., 520.);
+        let heading = match (self.example, self.worker.is_some()) {
+            (true, _) => "Instrument",
+            (_, true) => "Listen to input",
+            (_, false) => "Listen on reconnect",
+        };
+        ui.horizontal(|ui| {
+            for (w, label) in [(width, heading), (116., "Display")] {
+                super::view::aligned(ui, w, 22., egui::Label::new(RichText::new(label).weak()));
+            }
+            if !self.ports.is_empty() {
+                ui.weak("Channels · click to inspect");
+            }
+        });
+        let mut changed = false;
         ScrollArea::vertical()
             .id_salt("midi-inputs")
             .show(ui, |ui| {
-                for (id, name) in &self.known {
-                    if !query.is_empty() && !name.to_lowercase().contains(&query) {
-                        continue;
-                    }
+                for (id, name) in rows {
                     ui.horizontal(|ui| {
-                        let mut checked =
-                            self.example || self.selection.all || self.selection.ids.contains(id);
-                        if ui
-                            .add_enabled(!self.example, egui::Checkbox::without_text(&mut checked))
-                            .changed()
-                        {
-                            self.selection.set(id, checked, self.known.keys());
-                            if let Some(w) = &self.worker {
-                                w.select(self.selection.clone());
-                            }
-                        }
-                        ui.allocate_ui_with_layout(
-                            vec2(ui.available_width() * 0.35, 26.),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.add(
-                                    egui::Label::new(RichText::new(name.as_ref()).strong())
-                                        .truncate(),
-                                )
-                                .on_hover_text(format!("{name}   ·   {id}"));
-                            },
+                        changed |= self.selection.input(
+                            ui,
+                            width,
+                            id,
+                            name,
+                            self.known.keys(),
+                            self.example,
+                        );
+                        self.modes.select(
+                            ui,
+                            id,
+                            name,
+                            self.ports.get(id).map_or([0; 2], |p| p.zones),
                         );
                         if let Some(p) = self.ports.get(id)
                             && let Some(ch) = channels(ui, p)
                         {
                             self.channel = Some(ch);
                             self.filter = id.clone();
-                            self.view = 0;
+                            self.view = View::Graphs;
                         }
-                        ui.weak(id);
                         if self.connected.contains(id) {
                             ui.colored_label(
                                 crate::tools::view::trace_color(
@@ -422,42 +469,54 @@ impl State {
                     });
                 }
             });
+        changed
     }
     fn filters(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            let name = self.known.get(&self.filter).map(|s| s.as_ref()).unwrap_or(
-                if self.filter.is_empty() {
-                    "All inputs"
-                } else {
-                    "Disconnected"
-                },
-            );
-            egui::ComboBox::new("midi-device", "Input")
-                .width(220.)
+            let name = match self.known.get(&self.filter) {
+                Some(name) => input::caption(&self.filter, name),
+                None if self.filter.is_empty() => "All inputs".into(),
+                None => "Disconnected".into(),
+            };
+            egui::ComboBox::from_id_salt("midi-device")
+                .width(187.)
                 .truncate()
-                .selected_text(name)
+                .selected_text(name.as_ref())
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.filter, String::new(), "All inputs");
                     for (id, name) in &self.known {
-                        ui.selectable_value(&mut self.filter, id.clone(), name.as_ref());
+                        ui.selectable_value(
+                            &mut self.filter,
+                            id.clone(),
+                            input::caption(id, name).as_ref(),
+                        )
+                        .on_hover_text(name.as_ref());
                     }
-                });
-            if self.view != 3 {
-                egui::ComboBox::new("midi-ch", "Channel")
-                    .width(60.)
+                })
+                .response
+                .accessible_name("MIDI input");
+            if self.view != View::Timing {
+                egui::ComboBox::from_id_salt("midi-ch")
+                    .width(134.)
                     .selected_text(
                         self.channel
-                            .map(|c| (c + 1).to_string())
-                            .unwrap_or_else(|| "All".into()),
+                            .map(|c| format!("Channel {}", c + 1))
+                            .unwrap_or_else(|| "All channels".into()),
                     )
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.channel, None, "All");
+                        ui.selectable_value(&mut self.channel, None, "All channels");
                         for i in 0..16 {
-                            ui.selectable_value(&mut self.channel, Some(i), format!("{}", i + 1));
+                            ui.selectable_value(
+                                &mut self.channel,
+                                Some(i),
+                                format!("Channel {}", i + 1),
+                            );
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name("MIDI channel");
             }
-            if self.view == 4 {
+            if self.view == View::Messages {
                 ui.add(
                     TextEdit::singleline(&mut self.query)
                         .hint_text("Search text or 0xB0 4A")
@@ -469,8 +528,9 @@ impl State {
                     self.events.clear();
                 }
             } else {
-                if matches!(self.view, 0 | 3) {
-                    self.scope.controls(ui);
+                if matches!(self.view, View::Graphs | View::Controllers | View::Timing) {
+                    ui.separator();
+                    self.scope.controls(ui, self.view);
                 }
                 if self.worker.is_some() && ui.button("Reset tracking").clicked() {
                     self.scope = Default::default();
@@ -483,26 +543,27 @@ impl State {
             }
         });
     }
-    fn visible_ports(&self) -> impl Iterator<Item = (&str, &Port)> {
+    fn visible_ports(&self) -> impl Iterator<Item = (&str, &str, &Port)> {
         self.ports
             .iter()
             .filter(|(k, _)| self.filter.is_empty() || self.filter == k.as_str())
             .map(|(id, p)| {
                 (
+                    id.as_str(),
                     self.known.get(id).map_or(id.as_str(), |s| s.as_ref()),
                     p.as_ref(),
                 )
             })
     }
     fn transport(&self, ui: &mut Ui) {
-        let rows = self.visible_ports().filter(|(_, p)| {
+        let rows = self.visible_ports().filter(|(_, _, p)| {
             p.bpm.is_none() && (!p.timecode.is_empty() || p.playing || p.ticks > 0)
         });
         ScrollArea::vertical()
             .id_salt("midi-clocks")
             .max_height(80.)
             .show(ui, |ui| {
-                for (name, p) in rows {
+                for (_, name, p) in rows {
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(name);
                         if let Some(bpm) = p.bpm {
@@ -595,8 +656,13 @@ impl State {
                             row_height,
                             RichText::new(format!("{:.3}", e.time)).monospace(),
                         );
-                        cell(ui, b, row_height, RichText::new(e.name.as_ref()))
-                            .on_hover_text(e.name.as_ref());
+                        cell(
+                            ui,
+                            b,
+                            row_height,
+                            RichText::new(input::caption(&e.source, &e.name)),
+                        )
+                        .on_hover_text(e.name.as_ref());
                         cell(ui, c, row_height, RichText::new(e.channel()));
                         cell(ui, f, row_height, RichText::new(TYPES[d.kind]).color(color));
                         cell(ui, g, row_height, RichText::new(&d.text)).on_hover_text(&d.text);
@@ -636,7 +702,14 @@ fn cell(ui: &mut Ui, w: f32, h: f32, text: RichText) -> egui::Response {
 impl State {
     fn voices(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.manual_mpe, "Assume MPE member range ±48");
+            if let Some(name) = self.known.get(&self.filter) {
+                self.modes.select(
+                    ui,
+                    &self.filter,
+                    name,
+                    self.ports.get(&self.filter).map_or([0; 2], |p| p.zones),
+                );
+            }
             if let Some(k) = self.solo_key {
                 if ui
                     .button(format!("Show all keys   ·   {} isolated", decoder::note(k)))
@@ -672,14 +745,20 @@ impl State {
                         ui.strong(col);
                     }
                     ui.end_row();
-                    for (name, p) in self.visible_ports() {
-                        any |= self.port_voices(ui, width, name, p);
+                    for (id, name, p) in self.visible_ports() {
+                        any |= self.port_voices(
+                            ui,
+                            width,
+                            &input::caption(id, name),
+                            p,
+                            self.modes.get(id, name),
+                        );
                     }
                 });
             if !any {
                 ui.label("Play notes to see per-channel pitch, pressure and slide.");
             }
-            for (name, p) in self.visible_ports().filter(|(_, p)| p.zones != [0, 0]) {
+            for (_, name, p) in self.visible_ports().filter(|(_, _, p)| p.zones != [0, 0]) {
                 ui.label(format!(
                     "{name}   MPE   lower {} · upper {} members",
                     p.zones[0], p.zones[1]
@@ -687,7 +766,7 @@ impl State {
             }
         });
     }
-    fn port_voices(&self, ui: &mut Ui, width: f32, name: &str, p: &Port) -> bool {
+    fn port_voices(&self, ui: &mut Ui, width: f32, name: &str, p: &Port, mode: mode::Mode) -> bool {
         let mut any = false;
         for (ch, c) in p
             .channels
@@ -695,7 +774,7 @@ impl State {
             .enumerate()
             .filter(|(ch, _)| self.channel.is_none_or(|i| i == *ch))
         {
-            let bend = p.bend(ch, self.manual_mpe);
+            let bend = p.bend(ch, mode);
             for (k, v) in
                 c.keys.iter().copied().enumerate().filter(|(k, v)| {
                     *v != 0 && self.solo_key.is_none_or(|solo| solo as usize == *k)
@@ -721,93 +800,11 @@ impl State {
 
         any
     }
-    fn controllers(&mut self, ui: &mut Ui) {
-        let mut focus = None;
-        ScrollArea::vertical()
-            .id_salt("midi-controls")
-            .show(ui, |ui| {
-                let mut any = false;
-                for (id, p) in self
-                    .ports
-                    .iter()
-                    .filter(|(id, _)| self.filter.is_empty() || self.filter == id.as_str())
-                {
-                    let name = self.known.get(id).map_or(id.as_str(), |n| n.as_ref());
-                    for (ch, c) in p
-                        .channels
-                        .iter()
-                        .enumerate()
-                        .filter(|(ch, _)| self.channel.is_none_or(|filter| filter == *ch))
-                    {
-                        let active = c
-                            .controllers
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(i, v)| v.map(|v| (i, v)))
-                            .collect::<Vec<_>>();
-                        if active.is_empty()
-                            && c.program.is_none()
-                            && c.bend == 0
-                            && c.pressure.is_none()
-                        {
-                            continue;
-                        }
-                        any = true;
-                        controller_header(ui, name, ch, c);
-                        let columns = ((ui.available_width() / 295.).floor().clamp(1., 5.)
-                            as usize)
-                            .min(active.len().max(1));
-                        for row in active.chunks(columns) {
-                            ui.columns(columns, |cols| {
-                                for (ui, &(n, _)) in cols.iter_mut().zip(row) {
-                                    if self.scope.cc(ui, id, ch, n as u8).clicked() {
-                                        focus = Some((id.clone(), ch, n as u8));
-                                    }
-                                    if n < 32
-                                        && let Some(value) = c.combined(n)
-                                    {
-                                        ui.monospace(format!(
-                                            "CC {n}+{}    {value:5} / 16383",
-                                            n + 32
-                                        ));
-                                    }
-                                }
-                            });
-                        }
-                        ui.add_space(7.);
-                    }
-                }
-                if !any {
-                    ui.label("Move a controller to see its values and 14-bit pairs.");
-                }
-            });
-        if let Some((id, ch, n)) = focus {
-            self.scope.focus_cc(&id, ch, n);
-            self.view = 0;
-        }
-    }
-}
-fn controller_header(ui: &mut Ui, name: &str, ch: usize, c: &decoder::Channel) {
-    ui.horizontal_wrapped(|ui| {
-        ui.strong(name);
-        ui.label(format!("Channel {}", ch + 1));
-        if let Some(program) = c.program {
-            ui.label(format!("Program {program}"));
-        }
-        if c.bend != 0 {
-            ui.monospace(format!("Pitch {:+}", c.bend));
-        }
-        if let Some(v) = c.pressure {
-            ui.label(format!("Pressure {v}"));
-        }
-        if let Some((nrpn, n, v)) = c.parameter() {
-            ui.monospace(format!("{} {n}    {v}", if nrpn { "NRPN" } else { "RPN" }));
-        }
-    });
 }
 fn channels(ui: &mut Ui, p: &Port) -> Option<usize> {
     let mut selected = None;
     ui.spacing_mut().item_spacing.x = 3.;
+    ui.spacing_mut().button_padding.x = 4.;
     for (index, c) in p.channels.iter().enumerate() {
         let active = c.keys.iter().any(|v| *v > 0);
         let touched = c.pressure.is_some()
@@ -823,7 +820,7 @@ fn channels(ui: &mut Ui, p: &Port) -> Option<usize> {
             text.weak()
         };
         if ui
-            .selectable_label(active, label)
+            .add_sized([25., 26.], egui::Button::selectable(active, label))
             .on_hover_text(format!("Inspect channel {}", index + 1))
             .clicked()
         {
@@ -854,6 +851,37 @@ fn bar(ui: &mut Ui, v: Option<u8>, color: Color32) {
 }
 
 impl Selection {
+    fn input<'a>(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        id: &String,
+        name: &str,
+        ids: impl Iterator<Item = &'a String>,
+        example: bool,
+    ) -> bool {
+        let label = RichText::new(input::caption(id, name)).strong();
+        if example {
+            super::view::aligned(ui, width, 26., egui::Label::new(label).truncate())
+                .on_hover_text(name);
+            return false;
+        }
+        let mut checked = self.all || self.ids.contains(id);
+        let response = ui
+            .allocate_ui(vec2(width, 26.), |ui| {
+                ui.set_width(width);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                ui.checkbox(&mut checked, label)
+            })
+            .inner;
+        if response.on_hover_text(name).changed() {
+            self.set(id, checked, ids);
+            true
+        } else {
+            false
+        }
+    }
+
     fn set<'a>(&mut self, id: &String, checked: bool, all_ids: impl Iterator<Item = &'a String>) {
         if self.all {
             self.ids = all_ids.cloned().collect();
@@ -867,10 +895,38 @@ impl Selection {
     }
 }
 
+#[test]
+fn selecting_one_of_two_similarly_named_ports_leaves_the_other_alone() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut state = State::default();
+    for port in ["21:0", "21:1"] {
+        state
+            .known
+            .insert(port.into(), format!("Keys:Keys MIDI {port}").into());
+    }
+    let mut h = Harness::builder()
+        .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+        .with_size([930., 450.])
+        .build_ui_state(|ui, state| state.inputs(ui), state);
+    h.get_by_label("21:1   Keys MIDI").click();
+    h.run();
+    assert_eq!(h.state().selection.ids, BTreeSet::from(["21:1".to_owned()]));
+    h.get_by_label("Listen to all").click();
+    h.run();
+    assert!(h.state().selection.all);
+    h.get_by_label("21:1   Keys MIDI").click();
+    h.run();
+    assert!(!h.state().selection.all);
+    assert_eq!(h.state().selection.ids, BTreeSet::from(["21:0".to_owned()]));
+    h.get_by_label("None").click();
+    h.run();
+    assert!(h.state().selection.ids.is_empty());
+}
+
 impl State {
     fn keyboard(&mut self, ui: &mut Ui) {
         let mut velocities = [0u8; 128];
-        for (_, p) in self.visible_ports() {
+        for (_, _, p) in self.visible_ports() {
             for (ch, c) in p.channels.iter().enumerate() {
                 if self.channel.is_none_or(|filter| filter == ch) {
                     for (val, vel) in velocities.iter_mut().zip(c.keys) {

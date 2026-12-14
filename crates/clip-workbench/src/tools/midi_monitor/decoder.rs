@@ -1,5 +1,6 @@
 //! MIDI 1.0 state scoped to a single input port. Only join CC pairs and
 //! parameter messages within the same source and channel.
+use super::mode::Mode;
 use std::collections::VecDeque;
 
 pub const TYPES: [&str; 8] = [
@@ -345,9 +346,12 @@ impl Port {
             None
         }
     }
-    pub fn bend(&self, ch: usize, assume_member: bool) -> f32 {
+    pub fn bend(&self, ch: usize, mode: Mode) -> f32 {
+        if mode == Mode::Channels {
+            return self.channels[ch].semitones(2.);
+        }
         let manager = self.manager(ch);
-        let range = if manager.is_some() || assume_member {
+        let range = if manager.is_some() || (mode == Mode::Mpe && self.zones == [0, 0]) {
             48.
         } else {
             2.
@@ -514,6 +518,24 @@ mod tests {
         assert!(!p.parse(&[0xb0, 6, 2], 0).text.contains("RPN"));
     }
     #[test]
+    fn an_instrument_override_changes_default_bend_but_respects_rpn_zero() {
+        let mut p = Port::default();
+        p.parse(&[0xe2, 0, 96], 0);
+        assert_eq!(p.bend(2, Mode::Auto), 1.);
+        assert_eq!(p.bend(2, Mode::Mpe), 24.);
+        for msg in [[0xb0, 101, 0], [0xb0, 100, 6], [0xb0, 6, 3], [0xe0, 0, 96]] {
+            p.parse(&msg, 0);
+        }
+        assert_eq!(p.bend(2, Mode::Auto), 25.);
+        assert_eq!(p.bend(2, Mode::Channels), 1.);
+        for msg in [[0xb2, 101, 0], [0xb2, 100, 0], [0xb2, 6, 12]] {
+            p.parse(&msg, 0);
+        }
+        assert_eq!(p.bend(2, Mode::Mpe), 7.);
+        assert_eq!(p.bend(2, Mode::Channels), 6.);
+    }
+
+    #[test]
     fn mpe_and_sustained_voice_follow_per_channel_expression() {
         let mut p = Port::default();
         for msg in [
@@ -559,8 +581,8 @@ mod tests {
         ] {
             p.parse(&msg, 0);
         }
-        assert_eq!(p.bend(14, false), 25.);
-        assert_eq!(p.bend(2, false), 0.);
+        assert_eq!(p.bend(14, Mode::Auto), 25.);
+        assert_eq!(p.bend(2, Mode::Auto), 0.);
         assert_eq!(p.channels[14].keys[62], 120);
         assert_eq!(p.channels[2].keys[65], 0);
         p.parse(&[0xbf, 64, 0], 0);

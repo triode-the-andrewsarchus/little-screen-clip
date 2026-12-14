@@ -1,4 +1,7 @@
-use super::{Color32, History, Kind, Lane, Ui, decoder};
+use super::{History, Kind, Lane, Ui, decoder};
+use egui::Color32;
+mod meter;
+mod overlay;
 use egui::{Align2, FontId, Painter, Rect, Response, Sense, Stroke, pos2, vec2};
 
 const BG: Color32 = Color32::from_rgb(19, 24, 32);
@@ -10,6 +13,10 @@ const AMBER: Color32 = Color32::from_rgb(255, 189, 105);
 const ROSE: Color32 = Color32::from_rgb(255, 134, 142);
 const LILAC: Color32 = Color32::from_rgb(185, 157, 255);
 
+pub(super) fn voice_ink(ch: usize) -> Color32 {
+    // Golden angle distinguishes adjacent member channels.
+    egui::epaint::Hsva::new((ch as f32 * 0.618_034 + 0.84).fract(), 0.63, 1., 1.).into()
+}
 impl Kind {
     fn color(self) -> Color32 {
         match self {
@@ -46,11 +53,19 @@ impl Window {
 pub(super) struct Graph<'a> {
     pub history: &'a History,
     pub lane: &'a Lane,
+    pub peers: &'a [&'a Lane],
+    pub merged: bool,
+    pub compact: bool,
     pub window: Window,
 }
 // Focused graphs reserve a shared axis gutter, so inspecting the same x
 // coordinate in several lanes always means the same instant.
-fn plot_rect(outer: Rect) -> Rect {
+fn plot_rect(outer: Rect, compact: bool) -> Rect {
+    if compact {
+        let label = (outer.width() * 0.30).clamp(83., 113.);
+        let value = (outer.width() * 0.23).clamp(79., 96.);
+        return Rect::from_min_max(outer.min + vec2(label, 4.), outer.max - vec2(value, 4.));
+    }
     let detailed = outer.height() > 165.;
     let inset = if detailed && outer.width() >= 430. {
         85.
@@ -83,14 +98,17 @@ fn range_labels(p: &Painter, r: Rect, kind: Kind, lo: f32, hi: f32) {
 }
 impl Graph<'_> {
     pub fn hover(&self, response: &Response) -> Option<f64> {
-        let r = plot_rect(response.rect);
+        let r = plot_rect(response.rect, self.compact);
         let x = response.hover_pos()?.x;
         Some(
             self.window.end - self.window.span * ((r.right() - x) / r.width()).clamp(0., 1.) as f64,
         )
     }
-    fn samples(&self) -> impl DoubleEndedIterator<Item = (f64, f32)> + '_ {
-        let points = &self.history.lanes[self.lane];
+    fn members(&self) -> impl Iterator<Item = &Lane> {
+        std::iter::once(self.lane).chain(self.peers.iter().copied())
+    }
+    fn samples(&self, lane: &Lane) -> impl DoubleEndedIterator<Item = (f64, f32)> + '_ {
+        let points = &self.history.lanes[lane];
         let first = points.partition_point(|(t, _)| *t < self.window.end - self.window.span);
         let last = points.partition_point(|(t, _)| *t <= self.window.end);
         points.range(first.saturating_sub(1)..last).copied()
@@ -98,7 +116,7 @@ impl Graph<'_> {
     pub fn clock_summary(&self, ui: &mut Ui) {
         let (mut count, mut sum, mut sumsq, mut max) = (0., 0., 0., 0f64);
         for (_, v) in self
-            .samples()
+            .samples(self.lane)
             .filter(|(t, _)| *t >= self.window.end - self.window.span)
         {
             let x = v as f64;
@@ -120,41 +138,48 @@ impl Graph<'_> {
             });
         }
     }
-    pub fn render(&self, ui: &mut Ui, h: f32) -> Response {
+    fn row(&self, ui: &mut Ui, h: f32) -> (Rect, Response) {
         let (outer, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+        response.widget_info(|| {
+            let mut title = format!("{} · {}", self.lane.source, self.lane.kind.name());
+            if self.peers.is_empty()
+                && let Some(ch) = self.lane.ch
+            {
+                title.push_str(&format!(" · Ch {}", ch + 1));
+            }
+            let mut info = egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), title);
+            info.current_text_value = Some(self.readout(self.window.cursor));
+            info
+        });
+        if ui.is_rect_visible(outer) {
+            let highlight = response.hovered() || response.has_focus();
+            ui.painter()
+                .rect_filled(outer, 5., if highlight { GRID } else { BG });
+        }
+        (outer, response)
+    }
+    pub fn render(&self, ui: &mut Ui, h: f32) -> Response {
+        let (outer, response) = self.row(ui, h);
         if !ui.is_rect_visible(outer) {
             return response;
         }
         let p = ui.painter_at(outer);
         let kind = self.lane.kind;
-        let color = kind.color();
-        p.rect_filled(outer, 5., if response.hovered() { GRID } else { BG });
         let inner = outer.shrink2(vec2(9., 5.));
-        let r = plot_rect(outer);
+        let r = plot_rect(outer, self.compact);
         let cursor = self.hover(&response).or(self.window.cursor);
-        let display = self.readout(cursor);
-        p.text(
-            inner.left_top(),
-            Align2::LEFT_TOP,
-            kind.name(),
-            FontId::proportional(14.),
-            color,
-        );
-        p.text(
-            inner.right_top(),
-            Align2::RIGHT_TOP,
-            display,
-            FontId::monospace(14.),
-            Color32::WHITE,
-        );
+        self.caption(&p, inner, r, cursor);
         self.grid(&p, r, inner);
         match kind {
             Kind::Keys => self.keys(&p, r),
             Kind::Velocity => {
-                range_labels(&p, r, kind, 0., 127.);
+                if !self.compact {
+                    range_labels(&p, r, kind, 0., 127.);
+                }
                 self.velocity(&p.with_clip_rect(r), r);
             }
+            _ if self.merged && self.lane.ch.is_some() => self.expression(&p, r),
             _ => self.trace(&p, r),
         }
         let graph = p.with_clip_rect(r);
@@ -162,9 +187,10 @@ impl Graph<'_> {
             let x = self.window.x(r, t);
             graph.vline(x, r.y_range(), Stroke::new(1., Color32::WHITE));
             if response.hovered() {
-                response
-                    .clone()
-                    .on_hover_text(format!("{t:.3} s    ·    Click to toggle focus"));
+                response.clone().on_hover_ui(|ui| {
+                    self.details(ui, t);
+                    ui.weak("Click to toggle focus");
+                });
             }
         }
         response.on_hover_cursor(egui::CursorIcon::Crosshair)
@@ -175,7 +201,7 @@ impl Graph<'_> {
             let t = i as f32 / ticks as f32;
             let x = egui::lerp(r.x_range(), t);
             p.vline(x, r.y_range(), Stroke::new(1., GRID));
-            if r.bottom() < inner.bottom() {
+            if !self.compact && r.bottom() < inner.bottom() {
                 let when = self.window.end - self.window.span * (1. - t as f64);
                 if when < 0. {
                     continue;
@@ -200,37 +226,40 @@ impl Graph<'_> {
     fn notes(&self) -> impl DoubleEndedIterator<Item = &super::Note> + Clone {
         self.history.notes.iter().filter(|n| {
             n.source == self.lane.source
-                && Some(n.ch) == self.lane.ch
+                && self.members().any(|l| l.ch == Some(n.ch))
                 && n.start <= self.window.end
                 && n.stop
                     .is_none_or(|t| t >= self.window.end - self.window.span)
         })
     }
     fn readout(&self, cursor: Option<f64>) -> String {
-        if self.lane.kind == Kind::Keys
-            && let Some(t) = cursor
-        {
-            let mut active = self
+        let t = cursor.unwrap_or(self.window.end);
+        if self.lane.kind == Kind::Keys {
+            let active = self
                 .notes()
                 .rev()
                 .filter(|n| n.start <= t && n.stop.is_none_or(|end| end > t));
-            let mut keys = active
-                .by_ref()
-                .take(3)
-                .map(|n| decoder::note(n.key))
-                .collect::<Vec<_>>();
-            if keys.is_empty() {
-                return "—".into();
-            }
-            if active.next().is_some() {
-                keys.push("…".into());
-            }
-            return keys.join(" ");
+            return match active.clone().count() {
+                0 => "—".into(),
+                1..=3 => active
+                    .map(|n| decoder::note(n.key))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                count => format!("{count} notes"),
+            };
         }
-        self.samples()
-            .rev()
-            .find(|(t, _)| *t <= cursor.unwrap_or(self.window.end))
-            .map_or_else(|| "—".into(), |(_, v)| self.lane.kind.display(v))
+        let mut values = self
+            .members()
+            .filter_map(|lane| self.at(lane, t).map(|(_, v)| v));
+        let Some(first) = values.next() else {
+            return "—".into();
+        };
+        let (lo, hi) = values.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        if lo == hi {
+            self.lane.kind.display(lo)
+        } else {
+            format!("{lo:.0}…{hi:.0}")
+        }
     }
     fn keys(&self, p: &Painter, r: Rect) {
         let notes = self.notes();
@@ -238,7 +267,7 @@ impl Graph<'_> {
             (lo.min(n.key as f32), hi.max(n.key as f32))
         });
         let gap = (r.height() / (hi - lo + 1.).max(5.)).min(24.);
-        if r.left() - p.clip_rect().left() >= 78. {
+        if !self.compact && r.left() - p.clip_rect().left() >= 78. {
             let mut previous = f32::INFINITY;
             for k in lo as u8..=hi as u8 {
                 let y = r.center().y - (k as f32 - (lo + hi) * 0.5) * gap;
@@ -270,7 +299,8 @@ impl Graph<'_> {
             p.rect_filled(
                 rect,
                 2.,
-                MINT.gamma_multiply(0.45 + 0.55 * (n.velocity as f32 / 127.)),
+                self.voice_color(n.ch)
+                    .gamma_multiply(0.45 + 0.55 * (n.velocity as f32 / 127.)),
             );
             if gap >= 17. && rect.width() > 37. {
                 p.text(
@@ -284,18 +314,21 @@ impl Graph<'_> {
         }
     }
     fn velocity(&self, p: &Painter, r: Rect) {
-        for (t, v) in self.samples() {
-            let x = self.window.x(r, t);
-            let y = r.bottom() - r.height() * v / 127.;
-            p.vline(x, y..=r.bottom(), Stroke::new(3., MINT));
-            p.circle_filled(pos2(x, y), 2.5, MINT);
+        for lane in self.members() {
+            let ink = self.voice_color(lane.ch.unwrap_or_default());
+            for (t, v) in self.samples(lane) {
+                let x = self.window.x(r, t);
+                let y = r.bottom() - r.height() * v / 127.;
+                p.vline(x, y..=r.bottom(), Stroke::new(2., ink));
+                p.circle_filled(pos2(x, y), 2., ink);
+            }
         }
     }
     fn trace(&self, p: &Painter, r: Rect) {
         let kind = self.lane.kind;
         let (lo, hi) = if kind == Kind::Clock {
             let (a, b) = self
-                .samples()
+                .samples(self.lane)
                 .fold((f32::MAX, 0f32), |(a, b), (_, v)| (a.min(v), b.max(v)));
             if b == 0. {
                 return;
@@ -304,12 +337,14 @@ impl Graph<'_> {
         } else {
             kind.range()
         };
-        range_labels(p, r, kind, lo, hi);
+        if !self.compact {
+            range_labels(p, r, kind, lo, hi);
+        }
         let p = p.with_clip_rect(r);
         let y = |v: f32| r.bottom() - r.height() * (v - lo) / (hi - lo);
         let base = y(0.).clamp(r.top(), r.bottom());
         p.hline(r.x_range(), base, Stroke::new(1., DIM));
-        let mut values = self.samples().peekable();
+        let mut values = self.samples(self.lane).peekable();
         // A shared mesh avoids anti-aliased seams between adjacent steps.
         let mut fill = egui::Mesh::default();
         let mut paths = Vec::new();
@@ -354,6 +389,47 @@ impl Graph<'_> {
 mod tests {
     use super::*;
     #[test]
+    fn chord_count_and_expression_ranges_respect_the_time_and_instrument() {
+        let mut h = History::default();
+        let lane = |ch, kind| Lane {
+            source: "keys".into(),
+            ch: Some(ch),
+            kind,
+        };
+        for ch in 1..=6 {
+            h.key("keys".into(), ch, 0., 60 + ch as u8, 90);
+            h.point(lane(ch, Kind::Pressure), 0., ch as f32 * 10.);
+        }
+        h.key("keys".into(), 3, 1., 63, 0);
+        h.key("bass".into(), 3, 0., 34, 64);
+        h.point(lane(6, Kind::Pressure), 1., 95.);
+        let read = |kind: Kind, t| {
+            let lanes: Vec<_> = h
+                .lanes
+                .keys()
+                .filter(|l| l.kind == kind && l.source.as_ref() == "keys")
+                .collect();
+            let graph = Graph {
+                history: &h,
+                lane: lanes[0],
+                peers: &lanes[1..],
+                merged: true,
+                compact: true,
+                window: Window {
+                    end: 2.,
+                    span: 2.,
+                    cursor: None,
+                },
+            };
+            graph.readout(Some(t))
+        };
+        assert_eq!(read(Kind::Keys, 0.8), "6 notes");
+        assert_eq!(read(Kind::Keys, 1.), "5 notes");
+        assert_eq!(read(Kind::Pressure, 0.5), "10…60");
+        assert_eq!(read(Kind::Pressure, 1.), "10…95");
+    }
+
+    #[test]
     fn chord_readout_tracks_note_off_and_silence_instead_of_last_trigger() {
         let mut h = History::default();
         h.key("a".into(), 0, 0., 60, 90);
@@ -369,6 +445,9 @@ mod tests {
         let g = Graph {
             history: &h,
             lane: &lane,
+            peers: &[],
+            merged: false,
+            compact: false,
             window: Window {
                 end: 2.,
                 span: 2.,
