@@ -56,7 +56,7 @@ const DESCRIPTIONS: &[(&str, &str, &str)] = &[
     ("UUID", "Generate or inspect random and time-ordered IDs", "guid v4 v7"),
     ("Systemd", "Create a service and timer and preview run times", "generator schedule calendar unit"),
     ("SQLite", "Query a local table with SQL", "database csv"),
-    ("Generate", "Make sample data, sequences and random values", "synthetic generator seed lorem ipsum json csv"),
+    ("Generate", "Build tables with typed fields, sequences and random values", "synthetic generator seed lorem ipsum json csv tsv sql database schema mock records timestamps email"),
     ("Live rig", "Route microphones, an instrument and a pedal loop", "record stereo guitar pipewire nam ir"),
     ("Tuner", "Follow pitch over time and adjust piano tuning", "stretch guitar bass vibrato cents"),
     ("Spectrum", "Inspect frequencies and the scrolling waterfall", "fft spectrogram peaks"),
