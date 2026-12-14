@@ -44,28 +44,32 @@ impl Settings {
         ui.label("Restore source");
         ui.add(egui::TextEdit::singleline(&mut self.restore_address).desired_width(f32::INFINITY));
         if self.restore_confirm {
-            ui.label("Replace the generated index with this backup and pause indexing? Configured folders will be kept. Restored files require fresh verification.");
-            if ui
-                .add_enabled(
-                    !busy,
-                    ButtonRole::Destructive.button("Restore index and pause", palette),
-                )
-                .clicked()
-            {
-                match filesystem::decode_path(&self.restore_address) {
-                    Ok(path) if path.is_absolute() && path.file_name().is_some() => {
-                        self.restore_confirm = false;
-                        command = Some(Command::Restore(path));
+            ui.small("Replace generated index with this backup and pause indexing? Folders are kept; restored files require verification.");
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            ButtonRole::Destructive.button("Restore index and pause", palette),
+                        )
+                        .clicked()
+                    {
+                        match filesystem::decode_path(&self.restore_address) {
+                            Ok(path) if path.is_absolute() && path.file_name().is_some() => {
+                                self.restore_confirm = false;
+                                command = Some(Command::Restore(path));
+                            }
+                            _ => self.error = Some("Enter an absolute backup filename".into()),
+                        }
                     }
-                    _ => self.error = Some("Enter an absolute backup filename".into()),
-                }
-            }
-            if ui
-                .add(ButtonRole::Secondary.button("Cancel restore", palette))
-                .clicked()
-            {
-                self.restore_confirm = false;
-            }
+                    if ui
+                        .add(ButtonRole::Secondary.button("Cancel restore", palette))
+                        .clicked()
+                    {
+                        self.restore_confirm = false;
+                    }
+                });
+            });
         } else if ui
             .add_enabled(
                 !busy,
@@ -88,22 +92,30 @@ impl Settings {
         palette: &AppPalette,
     ) -> Option<Command> {
         if self.recover_confirm {
-            ui.label("Pause indexing and create an empty cache? The previous database and SQLite sidecars will be preserved in a private recovery folder. Configured folders, models and source files are kept. Use this when the index cannot be opened.");
-            if ui
-                .add_enabled(
-                    !busy,
-                    ButtonRole::Primary.button("Preserve old cache and reset", palette),
-                )
-                .clicked()
-            {
-                self.recover_confirm = false;
+            let mut recover_confirmed = false;
+            ui.small("Pause indexing and reset into an empty cache? The old database is kept in a recovery folder.");
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            ButtonRole::Primary.button("Preserve old cache and reset", palette),
+                        )
+                        .clicked()
+                    {
+                        self.recover_confirm = false;
+                        recover_confirmed = true;
+                    }
+                    if ui
+                        .add(ButtonRole::Secondary.button("Cancel recovery", palette))
+                        .clicked()
+                    {
+                        self.recover_confirm = false;
+                    }
+                });
+            });
+            if recover_confirmed {
                 return Some(Command::Recover);
-            }
-            if ui
-                .add(ButtonRole::Secondary.button("Cancel recovery", palette))
-                .clicked()
-            {
-                self.recover_confirm = false;
             }
         } else if ui
             .add_enabled(
@@ -144,29 +156,40 @@ impl Settings {
                 _ => self.error = Some("Enter an absolute unused backup filename".into()),
             }
         }
+        clip_ui::ui_ext::loading_slot(
+            ui,
+            egui::Id::unique("fm_search_maintenance_busy"),
+            busy,
+            Some("Index maintenance in progress…"),
+            ui.available_width(),
+            palette,
+        );
         if busy {
-            ui.small("Index maintenance in progress…");
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
         if self.clear_confirm {
-            ui.label("Clear generated inventory and embeddings, then pause indexing? Enrolled folders and models will be kept. Source files are unchanged.");
-            if ui
-                .add_enabled(
-                    !busy,
-                    ButtonRole::Destructive.button("Clear index and pause", palette),
-                )
-                .clicked()
-            {
-                self.clear_confirm = false;
-                command = Some(Command::Clear);
-            }
-            if ui
-                .add(ButtonRole::Secondary.button("Cancel clear", palette))
-                .clicked()
-            {
-                self.clear_confirm = false;
-            }
+            ui.small("Clear generated inventory and embeddings, then pause indexing? Folders, models, and source files are kept.");
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            ButtonRole::Destructive.button("Clear index and pause", palette),
+                        )
+                        .clicked()
+                    {
+                        self.clear_confirm = false;
+                        command = Some(Command::Clear);
+                    }
+                    if ui
+                        .add(ButtonRole::Secondary.button("Cancel clear", palette))
+                        .clicked()
+                    {
+                        self.clear_confirm = false;
+                    }
+                });
+            });
         } else if ui
             .add_enabled(
                 !busy && has_index,

@@ -31,8 +31,18 @@ impl FileManager {
             .current_mut()
             .filter(|folder| !folder.columns.is_empty())
         {
+            let active_answer_jobs = folder
+                .columns
+                .iter()
+                .any(|column| column.finished < column.total);
             ui.horizontal_wrapped(|ui| {
                 ui.small("Session answers");
+                clip_ui::ui_ext::loading_icon_slot(
+                    ui,
+                    Id::unique("fm_answer_columns_busy"),
+                    active_answer_jobs,
+                    "Generating answers…",
+                );
                 for column in &folder.columns {
                     if ui
                         .selectable_label(
@@ -50,12 +60,12 @@ impl FileManager {
                     }
                 }
                 if folder.paused {
-                    ui.label("Answer model unavailable. Install it from Index, then retry.");
+                    ui.small("Answer model unavailable; install it from Index, then retry.");
                     if ui
                         .add(
                             clip_ui::buttons::ButtonRole::Secondary
                                 .button("Retry", palette)
-                                .small(),
+                                .compact(),
                         )
                         .clicked()
                     {
@@ -63,11 +73,7 @@ impl FileManager {
                     }
                 }
             });
-            if folder
-                .columns
-                .iter()
-                .any(|column| column.finished < column.total)
-            {
+            if active_answer_jobs {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(100));
             }

@@ -22,7 +22,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - Remove conditional bottom panel bounce for transient busy/toast states (`filesystem_busy`, `fuse_mounts.busy`, `mounts.busy`, `last_active`, `directory.skipped > 0`, `edit_busy`, `import`).
   - Route transient busy indicators through a debounced fixed slot in `file_manager_summary` (`app.rs`), and render actionable errors / active transfers / reports as floating anchored overlays above `file_manager_summary` without shifting browser geometry or hiding mutation reports.
 
-- [ ] **B2 — File Manager live search header height & maintenance confirmations**:
+- [x] **B2 — File Manager live search header height & maintenance confirmations**:
   - `crates/clip-file-manager/src/file_manager/search/ui.rs`, `search/columns_ui.rs`, `search/settings.rs`.
   - Reserve one compact status row under the search box so `file_manager_header` height stays constant across typing / searching / result counts; debounce search spinners; compact `search/settings.rs` confirmation rows.
 

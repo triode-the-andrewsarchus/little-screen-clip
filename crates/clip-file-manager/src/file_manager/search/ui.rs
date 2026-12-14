@@ -229,62 +229,141 @@ impl FileManager {
     }
 
     fn search_status(&mut self, ui: &mut Ui, palette: &AppPalette) {
-        if let Some(error) = &self.search.error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
-        } else if self.search.edit_at.is_some() {
-            ui.small("Updating filename search…");
-        } else if self.search.pending {
-            let checked = self.search.service.as_ref().and_then(|service| {
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+        let row_height = ui
+            .text_style_height(&egui::TextStyle::Small)
+            .max(clip_ui::ui_ext::COMPACT_CONTROL_HEIGHT);
+        let is_busy =
+            self.search.edit_at.is_some() || self.search.pending || self.search.images.active();
+        let checked = if self.search.pending {
+            self.search.service.as_ref().and_then(|service| {
                 service
                     .snapshot
                     .lock()
                     .unwrap()
                     .checked_segments(self.search.request_id)
-            });
-            if let Some(checked) = checked {
-                ui.small(format!("Searching · {checked} indexed parts checked…"));
-            } else {
-                ui.small(if self.search.automatic {
-                    "No local matches · searching subtree and configured locations…"
-                } else {
-                    "Searching…"
-                });
-            }
+            })
+        } else {
+            None
+        };
+        let busy_visible = checked.is_some()
+            || clip_ui::ui_ext::debounced_busy(
+                ui.ctx(),
+                Id::unique("fm_search_status_busy"),
+                is_busy,
+                clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
+        if is_busy {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
-        } else if self.search.images.active() {
-            if let Some(directory) = &self.directory {
-                ui.small(self.search.images.status(directory, &self.visible));
-            }
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
-        } else if self.search.applied.is_some() {
-            ui.small(format!(
-                "{} of {} matching entries · {}",
-                self.visible.len(),
-                self.search.matching_count,
-                if self.search.message.is_empty() {
-                    "Current folder"
-                } else {
-                    &self.search.message
-                }
-            ));
-            if self.visible.len() < self.search.matching_count
-                && ui
-                    .add(ButtonRole::Secondary.button("Load more", palette))
-                    .clicked()
-            {
-                self.search.result_pages = self.search.result_pages.saturating_add(1);
-                self.rebuild_visible();
-            }
         }
-        if let Some(summary) = self
+
+        let load_more_visible =
+            self.search.applied.is_some() && self.visible.len() < self.search.matching_count;
+        let date_summary = self
             .search
             .applied
             .as_ref()
-            .and_then(super::query::Query::date_summary)
-        {
-            ui.add(egui::Label::new(egui::RichText::new(summary).small()).truncate());
+            .and_then(super::query::Query::date_summary);
+
+        let row_size = egui::vec2(ui.available_width(), row_height);
+        ui.allocate_ui_with_layout(
+            row_size,
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_size(row_size);
+                ui.set_max_height(row_height);
+                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                if load_more_visible {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(ButtonRole::Secondary.button("Load more", palette).compact())
+                            .clicked()
+                        {
+                            self.search.result_pages = self.search.result_pages.saturating_add(1);
+                            self.rebuild_visible();
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            self.render_search_status_text(
+                                ui,
+                                colors,
+                                busy_visible,
+                                checked,
+                                date_summary.as_deref(),
+                            );
+                        });
+                    });
+                } else {
+                    self.render_search_status_text(
+                        ui,
+                        colors,
+                        busy_visible,
+                        checked,
+                        date_summary.as_deref(),
+                    );
+                }
+            },
+        );
+    }
+
+    fn render_search_status_text(
+        &self,
+        ui: &mut Ui,
+        colors: crate::ui_appearance::WorkbenchColors,
+        busy_visible: bool,
+        checked: Option<u64>,
+        date_summary: Option<&str>,
+    ) {
+        if let Some(error) = &self.search.error {
+            crate::icons::Icon::Alert.ui(ui, clip_ui::ui_ext::CONTROL_ICON_SIZE, colors.danger);
+            ui.add(
+                egui::Label::new(egui::RichText::new(error).small().color(colors.danger))
+                    .truncate(),
+            )
+            .on_hover_text(error);
+            return;
+        }
+        if busy_visible {
+            let status_text = if self.search.edit_at.is_some() {
+                "Updating filename search…".to_string()
+            } else if self.search.pending {
+                if let Some(checked) = checked {
+                    format!("Searching · {checked} indexed parts checked…")
+                } else if self.search.automatic {
+                    "No local matches · searching subtree and configured locations…".to_string()
+                } else {
+                    "Searching…".to_string()
+                }
+            } else if let Some(directory) = &self.directory {
+                self.search.images.status(directory, &self.visible)
+            } else {
+                "Searching…".to_string()
+            };
+            ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+            ui.add(egui::Label::new(egui::RichText::new(&status_text).small()).truncate())
+                .on_hover_text(status_text);
+            return;
+        }
+        if self.search.applied.is_some() {
+            let scope = if self.search.message.is_empty() {
+                "Current folder"
+            } else {
+                &self.search.message
+            };
+            let text = match date_summary {
+                Some(summary) if !summary.is_empty() => format!(
+                    "{} of {} matching entries · {scope} · {summary}",
+                    self.visible.len(),
+                    self.search.matching_count
+                ),
+                _ => format!(
+                    "{} of {} matching entries · {scope}",
+                    self.visible.len(),
+                    self.search.matching_count
+                ),
+            };
+            ui.add(egui::Label::new(egui::RichText::new(&text).small()).truncate())
+                .on_hover_text(text);
         }
     }
 
@@ -441,4 +520,78 @@ fn index_menu(
         command = Some(Command::SetupAnswer); ui.close();
     }
     command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_manager::search::query::Query;
+    use little_clip_core::config::WorkbenchAppearance;
+
+    #[test]
+    fn search_header_keeps_constant_height_across_idle_busy_and_results() {
+        let mut manager = FileManager::default();
+        manager.search.open(String::new());
+        manager.search.focus = false;
+        let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
+        let ctx = egui::Context::default();
+        clip_ui::ui_ext::configure_workbench_style(&ctx);
+
+        let measure = |browser: &mut FileManager, time: f64| -> (f32, Vec<String>) {
+            let mut height = 0.0;
+            let output = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(720.0, 240.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            let start = ui.cursor().top();
+                            browser.search_ui(ui, &palette);
+                            height = ui.cursor().top() - start;
+                        });
+                    });
+                },
+            );
+            let texts = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+            (height, texts)
+        };
+
+        let (idle_h, _) = measure(&mut manager, 1.0);
+        manager.search.pending = true;
+        let (early_busy_h, early_texts) = measure(&mut manager, 1.05);
+        assert_eq!(early_busy_h, idle_h);
+        assert!(
+            !early_texts.iter().any(|t| t.contains("Searching")),
+            "sub-180ms search should not flash busy text: {early_texts:?}"
+        );
+
+        let (late_busy_h, late_texts) = measure(&mut manager, 1.3);
+        assert_eq!(late_busy_h, idle_h);
+        assert!(late_texts.iter().any(|t| t.contains("Searching")));
+
+        manager.search.pending = false;
+        manager.search.applied = Some(Query::parse("after:2025-01-01 report").unwrap());
+        manager.search.matching_count = 42;
+        let (results_h, result_texts) = measure(&mut manager, 1.5);
+        assert_eq!(results_h, idle_h);
+        assert!(result_texts.iter().any(|t| t == "Load more"));
+
+        manager.search.error = Some("Search failed".into());
+        let (error_h, _) = measure(&mut manager, 1.7);
+        assert_eq!(error_h, idle_h);
+    }
 }
