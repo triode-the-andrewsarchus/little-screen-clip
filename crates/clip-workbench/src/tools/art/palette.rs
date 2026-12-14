@@ -2,6 +2,7 @@ mod artwork;
 mod editor;
 mod files;
 mod graph;
+mod picker;
 use super::{super::cache::Cache, measure::*};
 use artwork::*;
 use egui::{Color32, Context, Pos2, Rect, Sense, TextureHandle, Ui, pos2, vec2};
@@ -17,7 +18,7 @@ enum View {
 }
 #[derive(Default)]
 pub(crate) struct Studio {
-    editor: editor::Editor,
+    pub(super) editor: editor::Editor,
     files: files::Files,
     art: Option<Artwork>,
     preview: Cache<Preview, TextureHandle>,
@@ -45,32 +46,23 @@ impl Studio {
         item: Option<&crate::ClipItem>,
         samples: &[(Region, Sample)],
     ) {
-        let height = (ui.available_height() - 262.).max(225.);
+        let height =
+            (ui.available_height() - 252.).clamp(226., (ui.available_width() / 3.).max(226.));
         egui::ScrollArea::vertical().show(ui, |ui| {
             let art = self
                 .art
                 .get_or_insert_with(|| Artwork::new(ui.ctx(), example()));
             let method = self.method.get_or_insert(DitherMethod::None);
             let mut map = Mapping::default();
-            ui.columns(2, |cols| {
-                let ui = &mut cols[0];
-                self.editor.show(ui, height);
+            ui.columns(3, |cols| {
+                let [graph, picker, ui] = cols else { return };
+                self.editor.show(graph, picker, height);
                 map.colors = self.editor.graph.colors();
-                let ui = &mut cols[1];
+
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut self.view, View::Original, "Original");
                     ui.selectable_value(&mut self.view, View::Split, "Split");
                     ui.selectable_value(&mut self.view, View::Result, "Recolored");
-                    ui.separator();
-                    ui.weak(format!("{} × {}", art.full.width(), art.full.height()));
-                    if ui
-                        .add_enabled(!art.seeds.is_empty(), egui::Button::new("Extract"))
-                        .on_hover_text("Build a palette from the image")
-                        .clicked()
-                    {
-                        self.editor.replace(Graph::from_colors(art.seeds.clone()));
-                        map.colors = self.editor.graph.colors();
-                    }
                 });
                 map.method = *method;
                 let key = Preview(map.clone(), art.small.clone(), ui.ctx().clone());
@@ -85,10 +77,11 @@ impl Studio {
                     self.editor.assign(rgb);
                 }
                 ui.weak(if self.view == View::Split {
-                    "Drag the divider to compare · click to sample the original"
+                    "Drag to compare · click to sample"
                 } else {
-                    "Click to sample the original color into a selected node"
+                    "Click to sample original"
                 });
+
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Dither");
                     for (value, name) in [
@@ -103,7 +96,18 @@ impl Studio {
             ui.separator();
             swatches(ui, &map.colors, samples, &mut self.editor);
             ui.separator();
-            self.files.show(ui, item, &self.editor.graph, &map, art);
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(format!("{} × {}", art.full.width(), art.full.height()));
+                if ui
+                    .add_enabled(!art.seeds.is_empty(), egui::Button::new("Extract"))
+                    .on_hover_text("Build a palette from the image")
+                    .clicked()
+                {
+                    self.editor.replace(Graph::from_colors(art.seeds.clone()));
+                }
+                ui.separator();
+                self.files.show(ui, item, &self.editor.graph, &map, art);
+            });
         });
     }
 }

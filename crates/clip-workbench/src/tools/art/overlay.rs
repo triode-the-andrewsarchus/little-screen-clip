@@ -29,6 +29,9 @@ impl Overlay {
             result: None,
         }
     }
+    fn anchor(&self) -> Option<Pixel> {
+        self.start.filter(|_| self.tool != Tool::Palette)
+    }
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx();
         if self.result.is_some() {
@@ -61,7 +64,7 @@ impl Overlay {
         };
         let cursor = at(self.cursor);
         let rect = self
-            .start
+            .anchor()
             .map(|start| Rect::from_two_pos(at(start), cursor).expand2(area.size() / size * 0.5));
         let painter = p.with_clip_rect(area);
         guides(&painter, area, cursor);
@@ -114,7 +117,7 @@ impl Overlay {
             }
             done = i.pointer.primary_released() && self.start.is_some();
             if i.key_pressed(Key::Enter) {
-                if self.start.is_some() || self.tool == Tool::Picker {
+                if self.start.is_some() || self.tool != Tool::Ruler {
                     done = true;
                 } else {
                     self.start = Some(self.cursor);
@@ -124,14 +127,14 @@ impl Overlay {
         if done {
             self.finish(
                 ctx,
-                Some(Region(self.start.unwrap_or(self.cursor), self.cursor)),
+                Some(Region(self.anchor().unwrap_or(self.cursor), self.cursor)),
             );
         }
     }
     fn loupe(&self, p: &egui::Painter, screen: Rect, point: Pos2) {
         let Pixel(x, y) = self.cursor;
         let color = self.cursor.color(&self.image);
-        let label = match self.start {
+        let label = match self.anchor() {
             Some(a) => {
                 let region = Region(a, self.cursor);
                 let mut label = region.describe();
@@ -145,6 +148,7 @@ impl Overlay {
         let prompt = match (self.tool, self.start) {
             (_, Some(_)) if !p.ctx().input(|i| i.pointer.primary_down()) => "Enter to finish",
             (_, Some(_)) => "Release to finish",
+            (Tool::Palette, None) => "Pick node color",
             (Tool::Ruler, None) => "Drag to measure",
             (_, None) => "Click or drag",
         };
@@ -193,7 +197,7 @@ impl Overlay {
         };
         text(10., prompt, ACCENT);
         text(36., &label, Color32::WHITE);
-        if self.tool == Tool::Picker {
+        if self.tool != Tool::Ruler {
             text(65., &hex(color), Color32::WHITE);
             p.rect_filled(
                 Rect::from_min_size(panel.min + vec2(220., 64.), vec2(61., 22.)),
