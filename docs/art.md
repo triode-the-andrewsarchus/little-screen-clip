@@ -27,9 +27,17 @@ Each tool keeps its last 12 results in memory. **Clear history** removes that to
 
 Click the canvas to add a color, drag a node to move it, and Shift-click another node or empty space to connect them. Select a connecting ramp to set the number of colors between its endpoints and choose OKLab or RGB interpolation. Moving a node changes the layout only. Editing its color updates every connected ramp.
 
-Select a node to edit its hex value or RGB channels. Click the reference image to sample the original, or choose one of the recent screen picks. **Extract** builds a new graph from up to eight prominent image colors. **Undo** restores the previous graph.
+Select a node and choose an HSLuv view. Switching views preserves the selected color.
+
+- **Wheel** sets hue by angle and saturation by distance from the center. The vertical bar sets lightness.
+- **Square** sets hue horizontally and lightness vertically. The vertical bar sets saturation.
+- Drag the H, S and L values or click to type them. You can also enter a six-digit hex color under the graph.
+
+**Pick from screen** applies one pixel to the selected node. Use the shared **Display** selector to choose a screen. Click or press Enter to pick, or press Escape to cancel. For area averages and most common colors, use **Color picker** and select a recent screen pick in Palette maker. Click the reference image to sample the original. **Extract** builds a new graph from up to eight prominent image colors. **Undo** restores the previous graph.
 
 ![Palette editor with a split recoloring preview](assets/art-palette.png)
+
+![HSLuv square with a saturation bar](assets/art-palette-square.png)
 
 - Drop an image into **Open**, load a path, or use **Left hand** for a clipboard image. Drag the divider in **Split** to compare the original and recolored previews.
 - Click a swatch to copy its hex value. **Copy HEX** copies all distinct colors, one per line.

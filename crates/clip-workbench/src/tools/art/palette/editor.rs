@@ -15,11 +15,12 @@ pub struct Editor {
     selected: Selection,
     connect: bool,
     field: String,
+    picker: super::picker::Picker,
     steps: u8,
-    undo: Vec<Graph>,
-    redo: Vec<Graph>,
+    undo: Vec<(Graph, Selection)>,
+    redo: Vec<(Graph, Selection)>,
     drag: Option<usize>,
-    before: Option<Graph>,
+    before: Option<(Graph, Selection)>,
 }
 impl Default for Editor {
     fn default() -> Self {
@@ -28,6 +29,7 @@ impl Default for Editor {
             selected: Selection::None,
             connect: false,
             field: String::new(),
+            picker: Default::default(),
             steps: 3,
             undo: vec![],
             redo: vec![],
@@ -49,11 +51,11 @@ impl Editor {
     pub fn replace(&mut self, graph: Graph) {
         self.drag = None;
         self.before = None;
-        self.checkpoint(self.graph.clone());
+        self.checkpoint((self.graph.clone(), self.selected));
         self.graph = graph;
         self.select(Selection::Node(0));
     }
-    fn checkpoint(&mut self, g: Graph) {
+    fn checkpoint(&mut self, g: (Graph, Selection)) {
         if self.undo.len() == 80 {
             self.undo.remove(0);
         }
@@ -66,12 +68,12 @@ impl Editor {
         } else {
             (&mut self.redo, &mut self.undo)
         };
-        if let Some(g) = from.pop() {
-            to.push(std::mem::replace(&mut self.graph, g));
-            self.select(Selection::Node(0));
+        if let Some((g, selected)) = from.pop() {
+            to.push((std::mem::replace(&mut self.graph, g), self.selected));
+            self.select(selected);
         }
     }
-    fn toolbar(&mut self, ui: &mut Ui) {
+    pub fn toolbar(&mut self, ui: &mut Ui) {
         if ui
             .add_enabled(!self.undo.is_empty(), egui::Button::new("Undo"))
             .clicked()
@@ -101,9 +103,10 @@ impl Editor {
             .add_enabled(self.can_delete(), egui::Button::new("Delete"))
             .clicked()
         {
-            self.checkpoint(self.graph.clone());
+            self.checkpoint((self.graph.clone(), self.selected));
             self.delete();
         }
+        ui.separator();
         if ui
             .button("New")
             .on_hover_text("Start with one color")
@@ -115,17 +118,21 @@ impl Editor {
             self.replace(Graph::default());
         }
     }
-    pub fn show(&mut self, ui: &mut Ui, height: f32) {
-        ui.horizontal_wrapped(|ui| self.toolbar(ui));
-        let old = self.graph.clone();
+    pub fn show(&mut self, ui: &mut Ui, picker: &mut Ui, height: f32) {
+        ui.horizontal(|ui| {
+            ui.strong("Color ramps");
+            ui.weak(format!("{} nodes", self.graph.nodes.len()));
+            ui.set_min_height(ui.spacing().interact_size.y);
+        });
+        let old = (self.graph.clone(), self.selected);
         self.canvas(ui, height);
-        self.inspector(ui);
-        if self.graph != old && self.before.is_none() {
+        self.inspector(ui, picker, height);
+        if self.graph != old.0 && self.before.is_none() {
             self.before = Some(old);
         }
         if !ui.input(|i| i.pointer.primary_down())
             && let Some(g) = self.before.take()
-            && g != self.graph
+            && g.0 != self.graph
         {
             self.checkpoint(g);
         }
@@ -280,7 +287,7 @@ impl Editor {
         if let Selection::Node(i) = self.selected
             && self.graph.nodes[i].rgb != c
         {
-            self.checkpoint(self.graph.clone());
+            self.checkpoint((self.graph.clone(), self.selected));
             self.graph.nodes[i].rgb = c;
             self.select(Selection::Node(i));
         }
@@ -288,32 +295,58 @@ impl Editor {
     pub fn node_selected(&self) -> bool {
         matches!(self.selected, Selection::Node(_))
     }
-    fn inspector(&mut self, ui: &mut Ui) {
+    fn inspector(&mut self, ui: &mut Ui, picker: &mut Ui, height: f32) {
         match self.selected {
             Selection::Node(i) => {
                 ui.weak(if self.connect {
                     "Click a node or empty space to connect."
                 } else {
-                    "Click to add · drag to move · Shift-click to connect · select a ramp to edit"
+                    "Click to add · Shift-click to link"
                 });
-                edit_node(ui, &mut self.graph.nodes[i].rgb, &mut self.field);
+                let c = &mut self.graph.nodes[i].rgb;
+                edit_node(ui, c, &mut self.field);
+                if self.picker.show(picker, height, c) {
+                    self.field = hex(color(*c));
+                }
             }
             Selection::Ramp(i) => {
+                ui.weak("Select a node to edit its color");
+                picker.heading("Ramp");
+                picker.add_space(12.);
+                let colors = self.graph.ramp_colors(self.graph.ramps[i]);
                 let r = &mut self.graph.ramps[i];
-                ui.weak(format!(
-                    "{} → {} · choose the number of intermediate colors",
-                    hex(color(self.graph.nodes[r.a].rgb)),
-                    hex(color(self.graph.nodes[r.b].rgb))
-                ));
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Steps");
-                    ui.spacing_mut().slider_width = 130.;
-                    ui.add(egui::Slider::new(&mut r.steps, 0..=MAX_STEPS));
-                    self.steps = r.steps;
-                    ui.separator();
+                let (rect, _) = picker.allocate_exact_size(
+                    vec2(picker.available_width(), height * 0.33),
+                    Sense::hover(),
+                );
+                for (i, &c) in colors.iter().enumerate() {
+                    let w = rect.width() / colors.len() as f32;
+                    let cell = Rect::from_min_size(
+                        rect.min + vec2(w * i as f32, 0.),
+                        vec2(w, rect.height()),
+                    );
+                    picker.painter().rect_filled(cell, 0., color(c));
+                }
+                picker.add_space(8.);
+                picker.label("Colors between nodes");
+                picker.spacing_mut().slider_width = (picker.available_width() - 80.).max(50.);
+                picker.add(egui::Slider::new(&mut r.steps, 0..=MAX_STEPS));
+                self.steps = r.steps;
+                picker.horizontal(|ui| {
                     ui.label("Blend");
                     ui.selectable_value(&mut r.perceptual, true, "OKLab");
                     ui.selectable_value(&mut r.perceptual, false, "RGB");
+                });
+                let ends = [r.a, r.b];
+                picker.horizontal(|ui| {
+                    for id in ends {
+                        if ui
+                            .button(format!("Edit {}", hex(color(self.graph.nodes[id].rgb))))
+                            .clicked()
+                        {
+                            self.select(Selection::Node(id));
+                        }
+                    }
                 });
             }
             _ => {}
@@ -348,16 +381,19 @@ fn edit_node(ui: &mut Ui, c: &mut Rgb, field: &mut String) {
         if edit.lost_focus() {
             *field = hex(color(*c));
         }
-        let width = ((ui.available_width() - 205.) / 3.).clamp(35., 130.);
-        ui.spacing_mut().slider_width = width;
-        ui.spacing_mut().item_spacing.x = 4.;
-        let mut changed = false;
-        for (label, channel) in ["R", "G", "B"].into_iter().zip(c.iter_mut()) {
-            ui.label(label);
-            changed |= ui.add(egui::Slider::new(channel, 0..=255)).changed();
-        }
-        if changed {
-            *field = hex(color(*c));
-        }
+        ui.weak(format!("RGB   {}  {}  {}", c[0], c[1], c[2]));
     });
+}
+
+#[test]
+fn eyedropper_undo_and_redo_keep_the_edited_node_selected() {
+    let mut editor = Editor::default();
+    let original = editor.graph.clone();
+    editor.assign([33, 138, 194]);
+    editor.history(true);
+    assert_eq!(editor.graph, original);
+    assert!(editor.selected == Selection::Node(2));
+    editor.history(false);
+    assert_eq!(editor.graph.nodes[2].rgb, [33, 138, 194]);
+    assert_eq!(editor.field, "#218AC2");
 }

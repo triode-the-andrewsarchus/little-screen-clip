@@ -189,6 +189,9 @@ impl Art {
             if self.tool == Tool::Ruler {
                 self.measurements.insert(0, region);
                 self.measurements.truncate(12);
+            } else if self.tool == Tool::Palette {
+                let c = region.1.color(&active.image);
+                self.studio.editor.assign([c.r(), c.g(), c.b()]);
             } else {
                 let image = active.image.clone();
                 self.sampling = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
@@ -217,23 +220,22 @@ impl Art {
         }
         ui.separator();
         self.poll(ui);
-        if self.tool == Tool::Palette {
-            self.studio
-                .show(ui, slots.and_then(|s| s.left_hand()), &self.colors);
-            return;
-        }
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
+            let enabled = if self.tool == Tool::Palette {
+                self.studio.editor.toolbar(ui);
+                ui.separator();
+                self.studio.editor.node_selected()
+            } else {
+                self.sampling.is_none()
+            };
             let title = if self.tool == Tool::Ruler {
                 "Measure screen"
             } else {
                 "Pick from screen"
             };
             if ui
-                .add_enabled(
-                    self.sampling.is_none(),
-                    ButtonRole::Primary.button(title, palette),
-                )
+                .add_enabled(enabled, ButtonRole::Primary.button(title, palette))
                 .clicked()
             {
                 self.displays = Default::default();
@@ -245,6 +247,14 @@ impl Art {
         });
         self.displays.show(ui, &mut self.source);
         ui.add_space(6.);
+        if self.tool == Tool::Palette {
+            if let Some(error) = &self.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            self.studio
+                .show(ui, slots.and_then(|s| s.left_hand()), &self.colors);
+            return;
+        }
         ui.label(match self.tool {
             Tool::Ruler => "Drag to measure width, height and straight-line distance in pixels.",
             Tool::Palette => return,

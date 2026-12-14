@@ -2079,6 +2079,7 @@ dependencies = [
  "num-complex",
  "num-rational",
  "num-traits",
+ "palette",
  "pest",
  "pest_derive",
  "rodio",
