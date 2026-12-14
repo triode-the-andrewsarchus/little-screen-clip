@@ -477,6 +477,7 @@ fn node_machine_catalog_and_save_overlays_hold_all_view_switches() {
         egui::Key::F4,
         egui::Key::F5,
         egui::Key::F6,
+        egui::Key::F7,
     ];
     for catalog_open in [true, false] {
         for shortcut in shortcuts {
@@ -757,6 +758,10 @@ fn tool_shortcuts_select_categories_and_escape_returns_to_palette() {
         (egui::Key::Escape, WorkbenchView::Palette),
         (
             egui::Key::F6,
+            WorkbenchView::Tools(crate::tools::Category::Art),
+        ),
+        (
+            egui::Key::F7,
             WorkbenchView::Tools(crate::tools::Category::Networking),
         ),
         (

@@ -1,4 +1,5 @@
 //! Two-level tool navigation and the offline Unicode explorer.
+pub(super) mod art;
 mod bits;
 mod calculator;
 mod difference;
@@ -41,6 +42,7 @@ impl Matches {
 pub(super) enum Category {
     #[default]
     Language,
+    Art,
     Networking,
     Calculator,
 }
@@ -58,6 +60,7 @@ pub(super) struct Tools {
     category: Category,
     language: Language,
     words: words::Words,
+    pub(super) art: art::Art,
     network: network::Network,
     calculator: calculator::Calculator,
     calculator_tab: CalculatorTab,
@@ -85,7 +88,9 @@ impl Tools {
             self.suspend();
             self.category = category;
         }
-        if self.category == Category::Networking {
+        if self.category == Category::Art {
+            self.art.show(ui, palette);
+        } else if self.category == Category::Networking {
             self.network.show(ui, palette, config);
         } else if self.category == Category::Calculator {
             let tabs = [

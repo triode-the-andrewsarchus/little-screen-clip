@@ -16,7 +16,7 @@ fn mirror_height_scale(content_height: f32, has_audio_strip: bool) -> f32 {
 }
 
 impl WorkbenchApp {
-    pub(super) const SECTIONS: [(egui::Key, WorkbenchView, &'static str, Icon); 6] = [
+    pub(super) const SECTIONS: [(egui::Key, WorkbenchView, &'static str, Icon); 7] = [
         (
             egui::Key::F1,
             WorkbenchView::Palette,
@@ -49,8 +49,14 @@ impl WorkbenchApp {
         ),
         (
             egui::Key::F6,
+            WorkbenchView::Tools(crate::tools::Category::Art),
+            "Art [F6]",
+            Icon::Palette,
+        ),
+        (
+            egui::Key::F7,
             WorkbenchView::Tools(crate::tools::Category::Networking),
-            "Networking [F6]",
+            "Networking [F7]",
             Icon::Globe,
         ),
     ];

@@ -2064,6 +2064,7 @@ dependencies = [
  "egui_kittest",
  "egui_plot",
  "friendly-compiler",
+ "futures-util",
  "hickory-proto",
  "hound",
  "image 0.25.10",
@@ -2095,9 +2096,13 @@ dependencies = [
  "tracing",
  "unicode-segmentation",
  "ureq",
+ "url",
  "uuid",
+ "wayland-client",
+ "wayland-protocols-wlr",
  "webpx",
  "x11rb",
+ "zbus 5.19.0",
  "zstd",
 ]
 
@@ -13063,6 +13068,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
+ "tracing",
  "windows-sys 0.61.2",
 ]
 
@@ -15070,6 +15076,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_repr",
+ "tokio",
  "tracing",
  "uds_windows",
  "uuid",

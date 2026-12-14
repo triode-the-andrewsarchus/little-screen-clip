@@ -1305,6 +1305,9 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
             .with_min_inner_size([640.0, 400.0])
             .with_resizable(true)
             .with_decorations(false)
+            .with_transparent(
+                little_clip_core::detect_session_kind() == little_clip_core::SessionKind::Wayland,
+            )
             .with_app_id("little-clip-workbench")
             .with_window_type(egui::viewport::X11WindowType::Dialog)
             .with_title("Little Screen Clip — Crafting Workbench"),

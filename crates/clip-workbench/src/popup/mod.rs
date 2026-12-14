@@ -1,6 +1,6 @@
 //! Single-instance locking and existing-window focus for the workbench popup.
 
-mod x11;
+pub(crate) mod x11;
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};

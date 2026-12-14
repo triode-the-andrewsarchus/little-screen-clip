@@ -1,0 +1,427 @@
+//! On-demand desktop measurements. Keep only the results after closing an overlay.
+mod measure;
+mod overlay;
+mod portal;
+mod wayland;
+
+use crate::{AppPalette, BackgroundJobs};
+use clip_ui::buttons::ButtonRole;
+use egui::{Color32, ColorImage, Context, Pos2, Ui, ViewportBuilder, ViewportId, vec2};
+use little_clip_core::{SessionKind, detect_session_kind, jobs::task::Task};
+use measure::*;
+use overlay::Overlay;
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Tool {
+    #[default]
+    Ruler,
+    Picker,
+}
+impl Tool {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Ruler => "Screen ruler",
+            Self::Picker => "Color picker",
+        }
+    }
+}
+
+#[derive(Default, Clone, PartialEq)]
+enum Source {
+    #[default]
+    Auto,
+    Output(String),
+    Portal,
+}
+impl Source {
+    fn name(&self) -> &str {
+        match self {
+            Self::Auto => "Automatic",
+            Self::Portal => "Desktop portal",
+            Self::Output(name) => name,
+        }
+    }
+    fn capture(self, cancel: &AtomicBool) -> Result<(ColorImage, Pos2), String> {
+        if detect_session_kind() == SessionKind::X11 {
+            return crate::popup::x11::capture();
+        }
+        // Let the compositor present the transparent workbench frame first.
+        std::thread::sleep(Duration::from_millis(150));
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        let image = match self {
+            Self::Output(name) => wayland::capture(Some(&name)).map_err(|e| e.to_string())?,
+            Self::Portal => portal::capture(cancel).map_err(|e| e.to_string())?,
+            Self::Auto => wayland::capture(None).or_else(|direct| {
+                portal::capture(cancel).map_err(|e| format!("{direct}. Desktop portal: {e}"))
+            })?,
+        };
+        Ok((image, Pos2::ZERO))
+    }
+}
+
+struct Active {
+    image: Arc<ColorImage>,
+    state: Arc<Mutex<Overlay>>,
+    builder: ViewportBuilder,
+}
+
+#[derive(Default)]
+pub(crate) struct Art {
+    tool: Tool,
+    source: Source,
+    displays: Option<Vec<String>>,
+    discovering: Option<Task<Vec<String>>>,
+    launch: bool,
+    capture: Option<Task<Result<(ColorImage, Pos2), String>>>,
+    active: Option<Active>,
+    sampling: Option<Task<(Region, Sample)>>,
+    measurements: Vec<Region>,
+    colors: Vec<(Region, Sample)>,
+    error: Option<String>,
+}
+
+impl Art {
+    pub(crate) fn capturing(&self) -> bool {
+        self.launch || self.capture.is_some()
+    }
+    pub(crate) fn overlay(&mut self, ctx: &Context) -> bool {
+        if std::mem::take(&mut self.launch) {
+            let source = self.source.clone();
+            let timeout = Duration::from_secs(65);
+            self.capture = Some(
+                Task::start(BackgroundJobs::global(), timeout, move |cancel| {
+                    source.capture(cancel)
+                })
+                .with_response_deadline(timeout),
+            );
+        }
+        if let Some(task) = &self.capture {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.capture = None;
+                ctx.request_repaint();
+                return true;
+            }
+            let Some(result) = task.poll() else {
+                ctx.request_repaint_after(Duration::from_millis(16));
+                return true;
+            };
+            self.capture = None;
+            match result.map_err(|e| e.to_string()).and_then(|r| r) {
+                Ok((image, pos)) => self.open(ctx, image, pos),
+                Err(e) => self.error = Some(e),
+            }
+        }
+        if self.active.is_some() {
+            self.run_overlay(ctx);
+            return true;
+        }
+        false
+    }
+    fn open(&mut self, ctx: &Context, image: ColorImage, pos: Pos2) {
+        let limit = ctx.input(|i| i.max_texture_side);
+        if image.size.into_iter().max().unwrap_or(0) > limit {
+            self.error = Some(format!(
+                "This screen exceeds the GPU texture limit of {limit} px. Select one display."
+            ));
+            return;
+        }
+        let scale = ctx.pixels_per_point();
+        let builder = ViewportBuilder::default()
+            .with_title(self.tool.title())
+            .with_app_id("little-clip-art")
+            .with_decorations(false)
+            .with_active(true)
+            .with_always_on_top()
+            .with_position(pos / scale)
+            .with_inner_size(image.source_size / scale)
+            .with_fullscreen(true);
+        let image = Arc::new(image);
+        let state = Arc::new(Mutex::new(Overlay::new(ctx, image.clone(), self.tool)));
+        self.active = Some(Active {
+            state,
+            image,
+            builder,
+        });
+    }
+    fn run_overlay(&mut self, ctx: &Context) {
+        let active = self.active.as_ref().unwrap();
+        let state = active.state.clone();
+        let result = state.lock().unwrap().result;
+        let Some(selection) = result else {
+            ctx.show_viewport_deferred(
+                ViewportId::from_hash_of("desktop_art"),
+                active.builder.clone(),
+                move |ui, _| {
+                    state.lock().unwrap().show(ui);
+                },
+            );
+            return;
+        };
+        if let Some(region) = selection {
+            if self.tool == Tool::Ruler {
+                self.measurements.insert(0, region);
+                self.measurements.truncate(12);
+            } else {
+                let image = active.image.clone();
+                self.sampling = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
+                    (region, Sample::calculate(&image, region))
+                }));
+            }
+        }
+        self.active = None;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+    pub(crate) fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        use crate::ui_tabs::{Tab, TabBar};
+        let tabs = [Tool::Ruler, Tool::Picker].map(|tool| Tab::new(tool, tool.title()));
+        if let Some(tool) = TabBar::new("art_tool", self.tool, &tabs, palette).show(ui) {
+            self.tool = tool;
+            self.error = None;
+        }
+        ui.separator();
+        self.poll(ui);
+        ui.add_space(8.);
+        ui.horizontal_wrapped(|ui| {
+            let title = if self.tool == Tool::Ruler {
+                "Measure screen"
+            } else {
+                "Pick from screen"
+            };
+            if ui
+                .add_enabled(
+                    self.sampling.is_none(),
+                    ButtonRole::Primary.button(title, palette),
+                )
+                .clicked()
+            {
+                self.launch = true;
+                self.error = None;
+                ui.ctx().request_repaint();
+            }
+            if detect_session_kind() == SessionKind::Wayland {
+                ui.label("Display");
+                egui::ComboBox::from_id_salt("art_source")
+                    .selected_text(self.source.name())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.source, Source::Auto, "Automatic");
+                        for name in self.displays.iter().flatten() {
+                            ui.selectable_value(
+                                &mut self.source,
+                                Source::Output(name.clone()),
+                                name,
+                            );
+                        }
+                        ui.selectable_value(&mut self.source, Source::Portal, "Desktop portal");
+                    });
+            }
+        });
+        ui.add_space(6.);
+        ui.label(match self.tool {
+            Tool::Ruler => "Drag to measure width, height and straight-line distance in pixels.",
+            Tool::Picker => {
+                "Click a pixel or drag to find the average and most common colors in an area."
+            }
+        });
+        ui.weak("Arrow keys move one pixel. Hold Shift for ten. Enter selects. Esc cancels.");
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        ui.add_space(12.);
+        egui::ScrollArea::vertical()
+            .id_salt("art_results")
+            .show(ui, |ui| match self.tool {
+                Tool::Ruler => measurement_history(ui, &mut self.measurements),
+                Tool::Picker if self.sampling.is_some() => {
+                    ui.spinner();
+                }
+                Tool::Picker => color_history(ui, &mut self.colors),
+            });
+    }
+    fn poll(&mut self, ui: &Ui) {
+        if detect_session_kind() == SessionKind::Wayland && self.displays.is_none() {
+            let task = self.discovering.get_or_insert_with(|| {
+                Task::start(BackgroundJobs::global(), Duration::from_secs(2), |_| {
+                    wayland::displays()
+                })
+            });
+            if let Some(result) = task.poll() {
+                self.displays = Some(result.unwrap_or_default());
+                self.discovering = None;
+            }
+        }
+        if let Some(result) = self.sampling.as_ref().and_then(Task::poll) {
+            self.sampling = None;
+            match result {
+                Ok(sample) => {
+                    self.colors.insert(0, sample);
+                    self.colors.truncate(12);
+                }
+                Err(e) => self.error = Some(e.to_string()),
+            }
+        }
+        if self.discovering.is_some() || self.sampling.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(25));
+        }
+    }
+}
+
+fn copy(ui: &mut Ui, value: String) {
+    if ui
+        .button(egui::RichText::new(&value).monospace())
+        .on_hover_text("Copy")
+        .clicked()
+    {
+        ui.ctx().copy_text(value);
+    }
+}
+
+fn measurement_history(ui: &mut Ui, measurements: &mut Vec<Region>) {
+    let Some((&region, previous)) = measurements.split_first() else {
+        return;
+    };
+    let clear = history_title(ui, region.describe());
+    ruler_result(ui, region);
+    if !previous.is_empty() {
+        ui.add_space(12.);
+        ui.separator();
+        ui.strong("Previous measurements");
+        for &r in previous {
+            ui.horizontal_wrapped(|ui| {
+                copy(ui, r.describe());
+                let Region(Pixel(x, y), Pixel(u, v)) = r;
+                ui.monospace(format!("{:.2} px   ({x}, {y}) → ({u}, {v})", r.distance()));
+            });
+        }
+    }
+    if clear {
+        measurements.clear();
+    }
+}
+
+fn history_title(ui: &mut Ui, title: String) -> bool {
+    ui.horizontal(|ui| {
+        ui.heading(title);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.button("Clear history").clicked()
+        })
+        .inner
+    })
+    .inner
+}
+
+fn color_history(ui: &mut Ui, colors: &mut Vec<(Region, Sample)>) {
+    let Some((&(region, sample), previous)) = colors.split_first() else {
+        return;
+    };
+    let clear = history_title(
+        ui,
+        if sample.count == 1 {
+            format!("Pixel at ({}, {})", region.0.0, region.0.1)
+        } else {
+            region.describe()
+        },
+    );
+    color_result(ui, sample);
+    if !previous.is_empty() {
+        ui.add_space(12.);
+        ui.separator();
+        ui.strong("Previous colors");
+        ui.horizontal_wrapped(|ui| {
+            for &(region, sample) in previous {
+                for (name, color) in [("Average", sample.average), ("Most common", sample.common)] {
+                    let value = hex(color);
+                    let (rect, r) = ui.allocate_exact_size(vec2(44., 38.), egui::Sense::click());
+                    ui.painter().rect_filled(rect, 4., color);
+                    let title = if sample.count == 1 { "Pixel" } else { name };
+                    if r.on_hover_text(format!(
+                        "{title} · {value} · {} · click to copy",
+                        region.describe()
+                    ))
+                    .clicked()
+                    {
+                        ui.ctx().copy_text(value);
+                    }
+                    if sample.count == 1 {
+                        break;
+                    }
+                }
+                ui.separator();
+            }
+        });
+    }
+    if clear {
+        colors.clear();
+    }
+}
+
+fn ruler_result(ui: &mut Ui, region: Region) {
+    let Region(Pixel(x, y), Pixel(u, v)) = region;
+
+    ui.weak(format!(
+        "From ({x}, {y}) to ({u}, {v}) · dimensions include both endpoint pixels"
+    ));
+    ui.separator();
+    let [w, h] = region.size();
+    ui.columns(3, |cols| {
+        for (ui, (label, value)) in cols.iter_mut().zip([
+            ("Width", w.to_string()),
+            ("Height", h.to_string()),
+            ("Center distance", format!("{:.2}", region.distance())),
+        ]) {
+            ui.strong(label);
+            ui.horizontal(|ui| {
+                copy(ui, value);
+                ui.label("px");
+            });
+        }
+    });
+}
+fn color_result(ui: &mut Ui, s: Sample) {
+    if s.count == 1 {
+        swatch(ui, "Pixel", s.common);
+        return;
+    }
+    ui.columns(2, |cols| {
+        swatch(&mut cols[0], "Average", s.average);
+        cols[0].weak("Mean of the red, green and blue channels");
+        swatch(&mut cols[1], "Most common", s.common);
+        cols[1].weak(format!(
+            "{} of {} pixels · {:.2}%",
+            s.frequency,
+            s.count,
+            100. * s.frequency as f64 / s.count as f64
+        ));
+    });
+}
+fn swatch(ui: &mut Ui, title: &str, color: Color32) {
+    ui.strong(title);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 112.), egui::Sense::click());
+    ui.painter().rect_filled(rect, 7., color);
+    ui.painter().rect_stroke(
+        rect,
+        7.,
+        ui.visuals().widgets.noninteractive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    if response.on_hover_text("Copy hex").clicked() {
+        ui.ctx().copy_text(hex(color));
+    }
+    ui.horizontal_wrapped(|ui| {
+        copy(ui, hex(color));
+        copy(
+            ui,
+            format!("rgb({}, {}, {})", color.r(), color.g(), color.b()),
+        );
+    });
+}

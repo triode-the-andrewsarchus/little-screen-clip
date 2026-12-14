@@ -141,6 +141,68 @@ pub(super) fn wm_class_matches(raw: &[u8]) -> bool {
         .any(|part| part == WORKBENCH_CLASS.as_bytes())
 }
 
+/// Hide only this process's popup while reading the monitor underneath it.
+pub(crate) fn capture() -> Result<(egui::ColorImage, Pos2), String> {
+    let (conn, screen_num, atoms) = connect_with_atoms()?;
+    let screen = &conn.setup().roots[screen_num];
+    let root = screen.root;
+    let win = find_workbench_window(&conn, root, &atoms, Some(std::process::id()), true)
+        .ok_or("Cannot locate the workbench window")?;
+    let m = select_monitor(
+        &query_monitors(&conn, root, screen),
+        query_focus_point(&conn, root, &atoms),
+    )
+    .ok_or("No active X11 monitor")?;
+    let size = [m.width as usize, m.height as usize];
+    let format = conn
+        .setup()
+        .pixmap_formats
+        .iter()
+        .find(|f| f.depth == screen.root_depth);
+    if screen.root_depth != 24
+        || format.is_none_or(|f| f.bits_per_pixel != 32)
+        || conn.setup().image_byte_order != xproto::ImageOrder::LSB_FIRST
+        || size[0] * size[1] > 33_554_432
+    {
+        return Err("Unsupported X11 screen size or pixel format".into());
+    }
+    conn.unmap_window(win)
+        .map_err(|e| e.to_string())?
+        .check()
+        .map_err(|e| e.to_string())?;
+    std::thread::sleep(Duration::from_millis(100));
+    let capture = conn
+        .get_image(
+            xproto::ImageFormat::Z_PIXMAP,
+            root,
+            m.x as i16,
+            m.y as i16,
+            m.width as u16,
+            m.height as u16,
+            u32::MAX,
+        )
+        .map_err(|e| e.to_string())
+        .and_then(|c| c.reply().map_err(|e| e.to_string()));
+    conn.map_window(win)
+        .map_err(|e| e.to_string())?
+        .check()
+        .map_err(|e| e.to_string())?;
+    let data = capture?.data;
+    if data.len() != size[0] * size[1] * 4 {
+        return Err("Incomplete X11 screen image".into());
+    }
+    let pixels = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| egui::Color32::from_rgb(p[2], p[1], p[0]))
+        .collect();
+    Ok((
+        egui::ColorImage::new(size, pixels),
+        Pos2::new(m.x as f32, m.y as f32),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

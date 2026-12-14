@@ -1,6 +1,14 @@
 use super::*;
 
 impl eframe::App for WorkbenchApp {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        if self.tools.art.capturing() {
+            [0.; 4]
+        } else {
+            egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32()
+        }
+    }
+
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         if let (Some(runtime), Some(gl)) = (&mut self.vector_runtime, gl) {
             // SAFETY: eframe retains this application's current context through
@@ -73,6 +81,9 @@ impl eframe::App for WorkbenchApp {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
 
+        if self.tools.art.overlay(ctx) {
+            return;
+        }
         root.set_style(ctx.global_style());
 
         let daemon_busy_visible = ui_ext::debounced_busy(
