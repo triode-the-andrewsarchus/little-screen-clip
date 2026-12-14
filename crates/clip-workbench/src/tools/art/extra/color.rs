@@ -78,19 +78,20 @@ pub(super) fn swatch(ui: &mut Ui, c: Rgb, w: f32, h: f32) -> egui::Response {
 
 #[derive(Default)]
 pub(super) struct Editor {
-    picker: Picker,
+    pub(super) picker: Picker,
     text: String,
     previous: Option<Rgb>,
 }
 impl Editor {
-    pub(super) fn show(&mut self, ui: &mut Ui, height: f32, c: &mut Rgb) {
-        let changed = self.picker.show(ui, height, c);
+    pub(super) fn field(&mut self, ui: &mut Ui, height: f32, c: &mut Rgb) {
+        let changed = self.picker.field(ui, height, c);
         if changed || self.previous != Some(*c) {
             self.text = hex(color(*c));
         }
         ui.horizontal_wrapped(|ui| {
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.text)
+                    .hint_text("#RRGGBB")
                     .char_limit(7)
                     .desired_width(95.),
             );
@@ -144,54 +145,70 @@ impl Lab {
         self.active = index;
     }
     pub(super) fn show(&mut self, ui: &mut Ui, height: f32) {
-        ui.horizontal_wrapped(|ui| {
-            for (i, c) in self.pair.colors.into_iter().enumerate() {
-                let name = if i == 0 { "A" } else { "B" };
-                let label = egui::RichText::new(format!("{name}    {}", hex(color(c))))
-                    .color(ink(c))
-                    .monospace();
-                let button = egui::Button::new(label).fill(color(c));
-                let response = ui.add_sized([145., 36.], button);
-                if response.clicked() {
-                    self.active = i;
-                }
-                if self.active == i {
-                    ui.painter().rect_stroke(
-                        response.rect.expand(1.),
-                        6.,
-                        (2., ui.visuals().text_color()),
-                        egui::StrokeKind::Outside,
-                    );
-                }
-                response.on_hover_text(format!("Edit color {name}"));
-            }
-            if ui.button("Swap").clicked() {
-                self.pair.colors.swap(0, 1);
-                self.active = 1 - self.active;
-            }
-            history(ui, &mut self.undo, &mut self.pair);
-            if ui.button("Reset").clicked() {
-                self.pair = Pair::default();
-            }
-        });
-        ui.separator();
         ui.columns(2, |cols| {
-            self.editor.show(
-                &mut cols[0],
-                (height - 237.).clamp(160., 510.),
-                &mut self.pair.colors[self.active],
-            );
+            crate::tools::view::panel(&mut cols[0], |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    self.editor.picker.layout_controls(ui);
+                    ui.separator();
+                    history(ui, &mut self.undo, &mut self.pair);
+                    if ui.button("Reset").clicked() {
+                        self.pair = Pair::default();
+                    }
+                });
+                ui.add_space(4.);
+                self.color_pair(ui);
+                self.editor.field(
+                    ui,
+                    (height - 239.).min(ui.available_width()).max(160.),
+                    &mut self.pair.colors[self.active],
+                );
+            });
             self.blends(&mut cols[1]);
             cols[1].separator();
             self.harmonies(&mut cols[1]);
         });
     }
+    fn color_pair(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let swap_width = crate::equal_button_width(ui, &["Swap"], false);
+            let width = (ui.available_width() - swap_width) * 0.5 - ui.spacing().item_spacing.x;
+            let swatch = |ui: &mut Ui, name: &str, c| {
+                let label = egui::RichText::new(format!("{name}    {}", hex(color(c))))
+                    .color(ink(c))
+                    .monospace();
+                ui.add_sized([width, 42.], egui::Button::new(label).fill(color(c)))
+                    .on_hover_text(format!("Edit color {name}"))
+            };
+            let [a, b] = self.pair.colors;
+            let left = swatch(ui, "A", a);
+            let swap = ui.add_sized(
+                [swap_width, crate::CONTROL_HEIGHT],
+                egui::Button::new("Swap"),
+            );
+            let right = swatch(ui, "B", b);
+            let buttons = [left, right];
+            if let Some(active) = buttons.iter().position(egui::Response::clicked) {
+                self.active = active;
+            }
+            ui.painter().rect_stroke(
+                buttons[self.active].rect.expand(1.),
+                6.,
+                (2., ui.visuals().text_color()),
+                egui::StrokeKind::Outside,
+            );
+            if swap.clicked() {
+                self.pair.colors.swap(0, 1);
+                self.active = 1 - self.active;
+            }
+        });
+    }
     fn blends(&mut self, ui: &mut Ui) {
         let [a, b] = self.pair.colors;
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Blend");
+            let blend = ui.strong("Blend");
             ui.label("A");
-            ui.add(egui::Slider::new(&mut self.pair.t, 0.0..=1.0).fixed_decimals(2));
+            ui.add(egui::Slider::new(&mut self.pair.t, 0.0..=1.0).fixed_decimals(2))
+                .labelled_by(blend.id);
             ui.label("B");
         });
         for (mode, name) in MIX.iter().enumerate() {
@@ -249,7 +266,7 @@ impl Lab {
     }
     fn harmonies(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.strong(if self.active == 0 {
+            let harmony = ui.strong(if self.active == 0 {
                 "Harmony from A"
             } else {
                 "Harmony from B"
@@ -268,7 +285,9 @@ impl Lab {
                     for (i, name) in names.iter().enumerate() {
                         ui.selectable_value(&mut self.harmony, i, *name);
                     }
-                });
+                })
+                .response
+                .labelled_by(harmony.id);
         });
         let base = lab(self.pair.colors[self.active]).to_oklch();
         let angles: &[f32] = match self.harmony {
@@ -307,4 +326,31 @@ fn mixes_preserve_endpoints_and_linear_light_is_brighter() {
     assert_eq!(bytes(mix(a, b, 0.5, 1)), [188; 3]);
     assert_eq!(bytes(mix(a, b, 0.5, 3)), [128; 3]);
     assert!(bytes(mix(a, b, 0.5, 2))[0] < 128);
+}
+
+#[test]
+fn both_color_selections_have_room_for_their_full_outline() {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    let mut h = Harness::builder()
+        .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+        .with_size([960., 540.])
+        .build_ui_state(
+            |ui, lab| {
+                egui::ScrollArea::vertical().show(ui, |ui| lab.show(ui, 540.));
+            },
+            Lab::default(),
+        );
+    let top = h.get_by_label("Wheel").rect().bottom();
+    for (i, label) in ["A    #245DAA", "B    #FBC036"].iter().enumerate() {
+        let button = h.get_by_label(label);
+        assert!(button.rect().top() >= top + 3.);
+        button.click();
+        h.run();
+        assert_eq!(h.state().active, i);
+    }
+    h.get_by_label("Swap").click();
+    h.run();
+    assert_eq!(h.state().active, 0);
+    h.get_by_label("A    #FBC036");
 }

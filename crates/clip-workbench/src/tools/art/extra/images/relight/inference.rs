@@ -67,7 +67,7 @@ fn predict(
         .arg("-I")
         .arg(helper)
         .arg("--direction")
-        .arg(DIRECTIONS[settings.direction].to_ascii_lowercase())
+        .arg(DIRECTIONS[settings.direction].1)
         .arg("--steps")
         .arg(settings.steps.to_string())
         .arg("--seed")
@@ -220,9 +220,10 @@ mod tests {
     fn relight_bundled_photo_offline_and_mix_at_full_size() {
         let photo = Arc::new(Reference::Cat.image().unwrap());
         let settings = Settings {
+            prompt: "Soft amber rim light from the back".to_owned(),
             quality: 0,
             steps: 6,
-            direction: 2,
+            seed: u32::MAX,
             ..Settings::default()
         };
         let cancel = AtomicBool::new(false);

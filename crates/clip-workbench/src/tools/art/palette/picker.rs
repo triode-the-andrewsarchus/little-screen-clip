@@ -117,17 +117,18 @@ pub struct Picker {
     mesh: Option<(Gradient, Arc<Mesh>)>,
 }
 impl Picker {
-    pub fn show(&mut self, ui: &mut Ui, height: f32, c: &mut Rgb) -> bool {
+    pub fn layout_controls(&mut self, ui: &mut Ui) {
+        ui.strong("HSLuv");
+        ui.separator();
+        ui.selectable_value(&mut self.layout, Layout::Wheel, "Wheel");
+        ui.selectable_value(&mut self.layout, Layout::Square, "Square");
+    }
+
+    pub fn field(&mut self, ui: &mut Ui, height: f32, c: &mut Rgb) -> bool {
         if self.last != Some(*c) {
             self.hsl = Hsl::read(*c, self.hsl.h);
             self.last = Some(*c);
         }
-        ui.horizontal(|ui| {
-            ui.strong("HSLuv");
-            ui.separator();
-            ui.selectable_value(&mut self.layout, Layout::Wheel, "Wheel");
-            ui.selectable_value(&mut self.layout, Layout::Square, "Square");
-        });
         let (bounds, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let side = (bounds.width() - 62.).min(height - 18.).max(1.);

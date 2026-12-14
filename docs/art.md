@@ -58,7 +58,9 @@ Drop an image onto the visible tool, choose **Open…**, or use one of the refer
 
 ## Lighting
 
-**Shading reference** is an interactive light and material study. It works without a model. **Relight photo** uses the local GPU with [IC-Light FC](https://github.com/lllyasviel/IC-Light). Pick a light, describe the effect, choose a direction and press **Relight photo**. **Auto** leaves the direction to the prompt. Draft, Standard and Fine limit the longest side sent to the model to 512, 768 and 1024 pixels. The advanced controls change the sampling steps and random seed.
+**Shading reference** is an interactive light and material study. It works without a model. **Relight photo** uses the local GPU with [IC-Light FC](https://github.com/lllyasviel/IC-Light). Type a short lighting description such as “cool moonlight with a warm glow from the right” and press **Relight photo**. The faint examples disappear when you type. **Auto** follows the prompt. Choosing a direction adds a light source on that side.
+
+Draft, Standard and Fine limit the longest side sent to the model to 512, 768 and 1024 pixels. **Steps** adjusts the number of sampling passes from 6 to 40. **Seed** changes the starting noise. Drag the sliders, click a number to type it or use the dice button to try a random seed. Keep the seed fixed to compare lighting changes.
 
 The default **Preserve detail** mode applies smooth changes in color and lighting to the source. **Model render** uses generated pixels, which can change objects and fine details. Adjust **Strength** after generation without rerunning inference. **Save PNG** exports at the source dimensions with the original alpha. A low-resolution model render is upsampled for export. Changing photos clears the previous result. Neither mode overwrites the input.
 

@@ -345,7 +345,8 @@ impl Editor {
                 );
                 let c = &mut self.graph.nodes[i].rgb;
                 edit_node(ui, c, &mut self.field);
-                if self.picker.show(picker, height, c) {
+                picker.horizontal(|ui| self.picker.layout_controls(ui));
+                if self.picker.field(picker, height, c) {
                     self.field = hex(color(*c));
                 }
             }
