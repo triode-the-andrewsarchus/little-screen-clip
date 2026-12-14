@@ -79,19 +79,39 @@ impl Editor {
             self.select(selected);
         }
     }
-    pub fn toolbar(&mut self, ui: &mut Ui) {
+    fn history_controls(&mut self, ui: &mut Ui) {
+        use egui::{Key, Modifiers};
+
+        // A drag becomes one history entry on release. Don't restore a different
+        // graph while the gesture still holds the old node indices.
+        let ready = self.drag.is_none() && self.before.is_none();
+        let shortcuts = ready && !ui.ctx().text_edit_focused() && !ui.input(|i| i.modifiers.alt);
+        // egui's key matching tolerates extra Shift, so consume redo first.
+        let redo = shortcuts
+            && ui.input_mut(|i| {
+                i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                    || i.consume_key(Modifiers::COMMAND, Key::Y)
+            });
+        let undo = shortcuts && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
         if ui
-            .add_enabled(!self.undo.is_empty(), egui::Button::new("Undo"))
+            .add_enabled(ready && !self.undo.is_empty(), egui::Button::new("Undo"))
+            .on_hover_text("Undo (Ctrl+Z)")
             .clicked()
+            || undo
         {
             self.history(true);
         }
         if ui
-            .add_enabled(!self.redo.is_empty(), egui::Button::new("Redo"))
+            .add_enabled(ready && !self.redo.is_empty(), egui::Button::new("Redo"))
+            .on_hover_text("Redo (Ctrl+Y or Ctrl+Shift+Z)")
             .clicked()
+            || redo
         {
             self.history(false);
         }
+    }
+    pub fn toolbar(&mut self, ui: &mut Ui) {
+        self.history_controls(ui);
         ui.separator();
         if ui
             .add_enabled(
@@ -419,4 +439,45 @@ fn eyedropper_undo_and_redo_keep_the_edited_node_selected() {
     editor.history(false);
     assert_eq!(editor.graph.nodes[2].rgb, [33, 138, 194]);
     assert_eq!(editor.field, "#218AC2");
+}
+
+#[test]
+fn graph_history_shortcuts_restore_a_split_and_its_selection() {
+    use egui::{Event, Key, Modifiers};
+    let ctx = egui::Context::default();
+    let mut editor = Editor::default();
+    let original = editor.graph.clone();
+    editor.checkpoint((original.clone(), editor.selected));
+    let id = editor.promote(0, 0.5).unwrap();
+    let split = editor.graph.clone();
+    let press = |editor: &mut Editor, key, shift| {
+        let modifiers = Modifiers {
+            ctrl: true,
+            command: true,
+            shift,
+            ..Default::default()
+        };
+        let input = egui::RawInput {
+            events: vec![
+                Event::ModifiersChanged(modifiers),
+                Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ],
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| editor.history_controls(ui));
+    };
+    for (key, shift) in [(Key::Y, false), (Key::Z, true)] {
+        press(&mut editor, Key::Z, false);
+        assert_eq!(editor.graph, original);
+        assert!(editor.selected == Selection::Node(2));
+        press(&mut editor, key, shift);
+        assert_eq!(editor.graph, split);
+        assert!(editor.selected == Selection::Node(id));
+    }
 }
