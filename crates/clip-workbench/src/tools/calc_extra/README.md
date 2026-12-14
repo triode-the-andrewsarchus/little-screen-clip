@@ -1,0 +1,24 @@
+# Workbench calculators
+
+Electronics, Uncertainty, Programmer and Geometry run in Rust. Herbie is optional and runs locally on demand. The workbench sends generated FPCore to the process over stdin. It does not start a web server or execute user-supplied Racket code.
+
+## Herbie setup
+
+Install [Racket and Herbie](https://herbie.uwplse.org/doc/2.3/installing.html) and put `herbie` or `racket` on PATH. An isolated installation under `~/.local/share/little-screen-clip/herbie/racket/bin/herbie` is also recognized. With an existing Racket installation use the following command.
+
+```sh
+raco pkg install --auto --no-docs herbie
+```
+
+The test environment used Racket 9.2 Minimal for x86-64 Linux and Herbie 2.3 with its dependencies, about 942 MiB installed. Herbie 2.3 declares MIT in its package metadata. No runtime is redistributed.
+
+The backend runs [improve](https://herbie.uwplse.org/doc/2.3/options.html) with one worker, a fixed seed and a 30-second optimizer budget. All variables share the numeric bounds. The infix display is for reading. Expand FPCore to copy the original and proposed programs, including precision and preconditions. Check the rewritten program at extrema, discontinuities and exceptional inputs before adopting it. The result is a sampled heuristic.
+
+## Interpretation and limits
+
+- **Electronics** accepts SI prefixes. In printed code mode, a three-digit value has two significant digits and a power of ten. Read the base unit according to the part. A three-digit marking can be ambiguous across resistors, capacitors and inductors. EIA-96 results are shown separately. The circuits use ideal parts and nominal values.
+- **Uncertainty** follows the [Unsure](https://filiph.github.io/unsure/) convention. Each occurrence of `a~b` draws an independent normal sample with mean `(a+b)/2` and standard deviation `(b-a)/4`. Bounds therefore allow outliers. 100,000 trials produce empirical central intervals. The plot omits the lowest and highest 0.1% for readability. Summary statistics and threshold probabilities use every finite result. Nonfinite results are counted separately. Heavy tails can make the mean and deviation unstable.
+- **Programmer** uses exact integers. Factorization uses deterministic Miller–Rabin witnesses for 64-bit integers and a bounded Pollard rho search. A failed search is reported explicitly. Combinatorics supports populations up to 5,000.
+- **Geometry** supports vertex and coordinate edits, grid snapping, pan, zoom, fit, undo and redo. The regular polygon and circle use a center and a point on the rim. Split or remove vertices of a free polygon to change its outline. Lengths are in world units and areas in square units. Crossed and degenerate outlines have no reported interior area.
+
+Run the optional local integration check using `cargo test -p clip-workbench --lib tools::calc_extra::herbie::tests::local_backend -- --ignored --nocapture`.

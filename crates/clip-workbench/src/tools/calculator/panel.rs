@@ -264,6 +264,7 @@ impl Panel {
                         );
                     }
                 });
+                ui.weak("Formatting applies to approximate values. Changing digits preserves the exact result and engine precision.");
             }
             Tab::History => return self.history(ui, tape),
             Tab::Constants => return constants(ui, &mut self.constants),

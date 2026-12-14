@@ -1,81 +1,93 @@
 # Workbench expansion tracker
 
-Each row tracks implementation, checks, and visual review separately. A dash means pending. “Check” requires an automated or interactive behavior check. “UI” requires inspecting a running screen. Hardware and third-party runtime checks are listed separately below.
+Each row tracks implementation, checks, and visual review separately. “Passed” covers automated or interactive checks. “Screen” indicates visual inspection only. “Synthetic” uses test audio, simulated devices or generated events. “Reviewed” refers to the running UI. Hardware and third-party runtime checks are listed separately below.
 
 | Area | Tool and acceptance criteria | Implementation | Check | UI |
 |---|---|---|---|---|
-| Navigation | F1–F12, keyboard and pointer navigation, compact layout | In progress | — | — |
-| Navigation | Ctrl+K tool finder and clipboard suggestions | In progress | — | — |
-| Calculators | Electronics, markings and references | In progress | — | — |
-| Calculators | Uncertainty ranges and distributions | In progress | — | — |
-| Calculators | Programmer math | In progress | — | — |
-| Calculators | Local Herbie | In progress | — | — |
-| Calculators | Interactive geometry | In progress | — | — |
-| Calculators | Audit standard conversion support and precision details | In progress | — | — |
-| Language | Readability, frequency and repeats | — | — | — |
-| Language | Word finder, anagrams and wildcards | — | — | — |
-| Language | Phonetics, stress and sound matches | — | — | — |
-| Language | Prosodic scansion | — | — | — |
-| Language | Unicode and normalization | — | — | — |
-| Language | Semantic word explorer | — | — | — |
-| Language | Writing checks | — | — | — |
-| Language | Offline translation and model footprint | — | — | — |
-| Art | Color lab, light and paint, contrast, harmony | — | — | — |
-| Art | Color vision simulation | — | — | — |
-| Art | Gradient stops, interpolation, dithering, export | — | — | — |
-| Art | Image comparison, zoom and differences | — | — | — |
-| Art | Composition guides and overlay | — | — | — |
-| Art | Pixel art, sheets and tiles | — | — | — |
-| Art | Typography and glyph coverage | — | — | — |
-| Art | Lighting reference and IC-Light feasibility | — | — | — |
-| Art | Procedural textures (visible TODO) | — | — | — |
-| Networking | HTTP client | — | — | — |
-| Networking | Certificate viewer | — | — | — |
-| Networking | URL inspector | — | — | — |
-| Networking | Service discovery | — | — | — |
-| Networking | Event history | — | — | — |
-| Networking | Wi-Fi (visible TODO) | — | — | — |
-| Developer | Regex and replacements | — | — | — |
-| Developer | Structured data and validation | — | — | — |
-| Developer | Encoding and decoding | — | — | — |
-| Developer | File and text hashes | — | — | — |
-| Developer | Timestamp inspector | — | — | — |
-| Developer | UUID inspect and create | — | — | — |
-| Developer | Systemd service and timer generator | — | — | — |
-| Developer | Local SQLite scratchpad | — | — | — |
-| Developer | Synthetic data | — | — | — |
-| Audio | Named channel configuration and routing | In progress | — | — |
-| Audio | Stereo mic recording and gain match | In progress | — | — |
-| Audio | Pre-effects tuner, instrument and voice | In progress | — | — |
-| Audio | Mono send, stereo return | In progress | — | — |
-| Audio | Stereo NAM and IR, format and license verification | In progress | — | — |
-| Audio | Spectrum and spectrogram | In progress | — | — |
-| Audio | Generator | In progress | — | — |
-| Audio | Music and tempo | In progress | — | — |
-| Audio | Loudness and stereo analysis | In progress | — | — |
-| Audio | MIDI ports, voice, CC, NRPN, RPN, MPE, clock and SysEx | In progress | — | — |
-| Time | Calendar, durations and business days | — | — | — |
-| Time | World clocks and meeting planner | — | — | — |
-| Time | Timers, stopwatches and Pomodoro | — | — | — |
-| Time | Task tracking | — | — | — |
-| Time | Frame rates and timecode | — | — | — |
-| Science | Elements and periodic table | In progress | — | — |
-| Science | Molecular mass | In progress | — | — |
-| Science | Constants handoff | In progress | — | — |
-| Science | Waves, physics conversions, loudspeaker boxes | In progress | — | — |
-| Science | Optics, distortion and dispersion | In progress | — | — |
-| Science | Astronomy events and eclipses | In progress | — | — |
-| Data | Clipboard and delimited input, column inspection and filtering | — | — | — |
-| Data | Statistics and regression | — | — | — |
-| Data | Scatter, line and bar plots | — | — | — |
-| Data | Histogram and box plot | — | — | — |
-| Data | Heatmap and correlation matrix | — | — | — |
-| Data | Curve fitting | — | — | — |
-| Distribution | Prosodic and GPL compatibility review | In progress | — | — |
-| Distribution | External tools, optional models and offline setup | In progress | — | — |
+| Navigation | F1–F12, keyboard and pointer navigation, compact layout | Implemented | Passed | Reviewed |
+| Navigation | Ctrl+K tool finder and clipboard suggestions | Implemented | Passed | Reviewed |
+| Calculators | Electronics, markings and references | Implemented | Passed | Reviewed |
+| Calculators | Uncertainty ranges and distributions | Implemented | Passed | Reviewed |
+| Calculators | Programmer math | Implemented | Passed | Reviewed |
+| Calculators | Local Herbie | Implemented | Passed | Reviewed |
+| Calculators | Interactive geometry | Implemented | Passed | Reviewed |
+| Calculators | Audit standard conversion support and precision details | Implemented | Passed | Reviewed |
+| Language | Readability, frequency and repeats | Implemented | Passed | Reviewed |
+| Language | Word finder, anagrams and wildcards | Implemented | Passed | Reviewed |
+| Language | Phonetics, stress and sound matches | Implemented | Passed | Reviewed |
+| Language | Prosodic scansion | Implemented | Passed | Reviewed |
+| Language | Unicode and normalization | Implemented | Passed | Reviewed |
+| Language | Semantic word explorer | Implemented | Passed | Reviewed |
+| Language | Writing checks | Implemented | Passed | Reviewed |
+| Language | Offline translation and model footprint | Implemented | Passed | Reviewed |
+| Art | Color lab, light and paint, contrast, harmony | Implemented | Passed | Reviewed |
+| Art | Color vision simulation | Implemented | Passed | Reviewed |
+| Art | Gradient stops, interpolation, dithering, export | Implemented | Passed | Reviewed |
+| Art | Image comparison, zoom and differences | Implemented | Passed | Reviewed |
+| Art | Composition guides and overlay | Implemented | Passed | Reviewed |
+| Art | Pixel art, sheets and tiles | Implemented | Passed | Reviewed |
+| Art | Typography and glyph coverage | Implemented | Passed | Reviewed |
+| Art | Lighting reference and IC-Light feasibility | Implemented | Passed | Reviewed |
+| Art | Procedural textures (visible TODO) | Placeholder | Deferred | Reviewed |
+| Networking | HTTP client | Implemented | Passed | Reviewed |
+| Networking | Certificate viewer | Implemented | Passed | Reviewed |
+| Networking | URL inspector | Implemented | Passed | Reviewed |
+| Networking | Service discovery | Implemented | Screen | Reviewed |
+| Networking | Event history | Implemented | Screen | Reviewed |
+| Networking | Wi-Fi (visible TODO) | Placeholder | Deferred | Reviewed |
+| Developer | Regex and replacements | Implemented | Passed | Reviewed |
+| Developer | Structured data and validation | Implemented | Passed | Reviewed |
+| Developer | Encoding and decoding | Implemented | Passed | Reviewed |
+| Developer | File and text hashes | Implemented | Screen | Reviewed |
+| Developer | Timestamp inspector | Implemented | Screen | Reviewed |
+| Developer | UUID inspect and create | Implemented | Screen | Reviewed |
+| Developer | Systemd service and timer generator | Implemented | Passed | Reviewed |
+| Developer | Local SQLite scratchpad | Implemented | Passed | Reviewed |
+| Developer | Synthetic data | Implemented | Screen | Reviewed |
+| Audio | Named channel configuration and routing | Implemented | Synthetic | Reviewed |
+| Audio | Stereo mic recording and gain match | Implemented | Synthetic | Reviewed |
+| Audio | Pre-effects tuner, instrument and voice | Implemented | Synthetic | Reviewed |
+| Audio | Mono send, stereo return | Implemented | Synthetic | Reviewed |
+| Audio | Stereo NAM and IR, format and license verification | Implemented | Synthetic | Reviewed |
+| Audio | Spectrum and spectrogram | Implemented | Synthetic | Reviewed |
+| Audio | Generator | Implemented | Synthetic | Reviewed |
+| Audio | Music and tempo | Implemented | Synthetic | Reviewed |
+| Audio | Loudness and stereo analysis | Implemented | Synthetic | Reviewed |
+| Audio | MIDI ports, voice, CC, NRPN, RPN, MPE, clock and SysEx | Implemented | Synthetic | Reviewed |
+| Audio | Vibrato averaging, pitch history and piano stretch | Implemented | Synthetic | Reviewed |
+| Audio | [Multisampler](multisampler.md) guided and MIDI capture, note-off and batch resume | Implemented | Synthetic | Reviewed |
+| Audio | Trained denoising, onset, silence and loop detection | Implemented | Synthetic | Reviewed |
+| Audio | Retakes, waveform markers, undo, crossfade and close guard | Implemented | Synthetic | Reviewed |
+| Audio | WAV, SoundFont 2, SFZ, Bitwig and Decent Sampler export | Implemented | Synthetic | Reviewed |
+| Time | Calendar, durations and business days | Implemented | Passed | Reviewed |
+| Time | World clocks and meeting planner | Implemented | Screen | Reviewed |
+| Time | Timers, stopwatches and Pomodoro | Implemented | Passed | Reviewed |
+| Time | Task tracking | Implemented | Passed | Reviewed |
+| Time | Frame rates and timecode | Implemented | Passed | Reviewed |
+| Science | Elements and periodic table | Implemented | Passed | Reviewed |
+| Science | Molecular mass | Implemented | Passed | Reviewed |
+| Science | Constants handoff | Implemented | Passed | Reviewed |
+| Science | Waves, physics conversions, loudspeaker boxes | Implemented | Passed | Reviewed |
+| Science | Optics, distortion and dispersion | Implemented | Passed | Reviewed |
+| Science | Astronomy events and eclipses | Implemented | Passed | Reviewed |
+| Data | Clipboard and delimited input, column inspection and filtering | Implemented | Passed | Reviewed |
+| Data | Statistics and regression | Implemented | Passed | Reviewed |
+| Data | Scatter, line and bar plots | Implemented | Passed | Reviewed |
+| Data | Histogram and box plot | Implemented | Passed | Reviewed |
+| Data | Heatmap and correlation matrix | Implemented | Passed | Reviewed |
+| Data | Curve fitting | Implemented | Passed | Reviewed |
+| Distribution | Prosodic and GPL compatibility review | Documented | Reviewed | — |
+| Distribution | External tools, optional models and offline setup | Documented | Reviewed | — |
 
 ## Verification notes
 
 - Keep the Wi-Fi and procedural texture tabs visible as requested. No standalone magnifier or cron generator.
 - Use test sources for routing and MIDI. Physical mic gain, instrument sends and returns, and device-specific controllers require separate validation.
 - Do not bundle third-party weights or recordings without confirmed redistribution terms. Workspace licensing remains unchanged during review.
+
+- Native audio uses PipeWire 0.3.52 or newer. An isolated null graph passed 19,456 stereo frames. No physical send or recording has been enabled. See [routing and model credits](../crates/clip-workbench/assets/live_audio/README.md).
+- The optional local Herbie 2.3 and Racket installation used about 942 MiB here. Three numerical examples ran successfully.
+- [Language tools](../crates/clip-workbench/src/tools/language_extra/README.md) describe the optional Prosodic environment and a local English-to-Spanish translation pack. [Distribution notes](workbench-distribution.md) cover the unresolved package license.
+- [Science sources](../crates/clip-workbench/src/tools/science/SOURCES.md) explain the limits of optics, eclipse and enclosure models. Art lighting is analytic. No IC-Light models ship with the workbench.
+- A separate PipeWire graph exercised stereo capture and MIDI timing. FluidSynth rendered a looped SoundFont through release. Other sampler formats received file and mapping checks. Listening tests with physical instruments and third-party sampler hosts remain open.
+- [Analysis results](../crates/clip-workbench/src/tools/multisample/analysis/README.md) cover generated noise and synthetic notes. The piano curve is manually adjustable. Real pianos need instrument-specific evaluation.

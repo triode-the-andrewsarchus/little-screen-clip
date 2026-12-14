@@ -1,19 +1,15 @@
 //! Offline dictionary, thesaurus and rhyme browser.
-mod lookup;
+pub(super) mod lookup;
 mod rhymes;
 
 use crate::{AppPalette, BackgroundJobs, hex_to_c32};
 use egui::{Button, Key, RichText, ScrollArea, Ui};
 use little_clip_core::jobs::task::Task;
-use lookup::{Dictionary, Entry, Page};
-use std::{
-    sync::{Arc, Mutex, atomic::Ordering},
-    time::Duration,
-};
+use lookup::{Entry, Page};
+use std::time::Duration;
 
 #[derive(Default)]
 pub(super) struct Words {
-    cache: Arc<Mutex<Option<Dictionary>>>,
     pending: Option<Task<Result<Page, String>>>,
     page: Option<Page>,
     error: Option<String>,
@@ -47,29 +43,23 @@ impl Words {
             self.history.push(word);
             self.cursor = self.history.len() - 1;
         }
-        self.load();
+        self.load(false);
     }
 
-    fn load(&mut self) {
+    fn load(&mut self, refresh: bool) {
         let Some(current) = self.history.get(self.cursor) else {
             return;
         };
         self.query.clone_from(current);
         let word = self.query.clone();
-        let cache = self.cache.clone();
+
         self.error = None;
         self.pending = Some(Task::start_unbounded(
             BackgroundJobs::global(),
             move |cancel| {
-                let mut guard = cache.lock().map_err(|_| "Dictionary worker interrupted")?;
-                if cancel.load(Ordering::Relaxed) {
-                    return Err("Cancelled".into());
-                }
-                let dict = match &mut *guard {
-                    Some(dict) => dict,
-                    None => guard.insert(Dictionary::open()?),
-                };
-                dict.search(&word).map_err(|e| e.to_string())
+                lookup::with_dictionary(cancel, refresh, |dict| {
+                    dict.search(&word).map_err(|e| e.to_string())
+                })
             },
         ));
     }
@@ -144,14 +134,14 @@ impl Words {
                 .clicked()
             {
                 self.cursor -= 1;
-                self.load();
+                self.load(false);
             }
             if ui
                 .add_enabled(self.cursor + 1 < self.history.len(), Button::new("Forward"))
                 .clicked()
             {
                 self.cursor += 1;
-                self.load();
+                self.load(false);
             }
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
@@ -195,8 +185,7 @@ impl Words {
                     .add_enabled(!self.history.is_empty(), Button::new("Reload dictionaries"))
                     .clicked()
                 {
-                    self.cache = Default::default();
-                    self.load();
+                    self.load(true);
                     ui.close();
                 }
             });

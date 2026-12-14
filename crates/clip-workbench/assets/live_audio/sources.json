@@ -1,0 +1,56 @@
+{
+  "source": "https://raw.githubusercontent.com/SeanSnaider/BellyDSP/6100f85509d9cb4f4e352b0f6551c9857bd09c85/content/",
+  "changes": "Renamed only. The original source paths appear below.",
+  "files": {
+    "glass.nam": {
+      "path": "models/Glass/Glass, gain 2.5.nam",
+      "title": "Glass, gain 2.5 (clean, amp only)",
+      "description": "Built-in gain set for amp slot 1, step 2 of 5",
+      "author": "Sean Snaider",
+      "source": "Made for BellyDSP by tools/content/make_default_captures.py (https://github.com/SeanSnaider/BellyDSP)",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "Trained from BellyDSP's own gray-box reference amp (prototypes/amp_sim.py, clean channel, gain 2.5 (first stage -5.7 dB), bass 5, mid 5, treble 6, master 4; amp only, no cab) with neural-amp-modeler 0.12.3, standard WaveNet, 100 epochs; a stand-in until Sean's own captures"
+    },
+    "ember.nam": {
+      "path": "models/Ember/Ember, gain 5.nam",
+      "title": "Ember, gain 5 (crunch, amp only)",
+      "description": "Built-in gain set for amp slot 2, step 3 of 5",
+      "author": "Sean Snaider",
+      "source": "Made for BellyDSP by tools/content/make_default_captures.py (https://github.com/SeanSnaider/BellyDSP)",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "Trained from BellyDSP's own gray-box reference amp (prototypes/amp_sim.py, crunch channel, gain 5 (first stage -10.3 dB), bass 5, mid 6, treble 5, master 3.5; amp only, no cab) with neural-amp-modeler 0.12.3, standard WaveNet, 100 epochs; a stand-in until Sean's own captures"
+    },
+    "monolith.nam": {
+      "path": "models/Monolith/Monolith, gain 7.5.nam",
+      "title": "Monolith, gain 7.5 (high gain, amp only)",
+      "description": "Built-in gain set for amp slot 3, step 4 of 5",
+      "author": "Sean Snaider",
+      "source": "Made for BellyDSP by tools/content/make_default_captures.py (https://github.com/SeanSnaider/BellyDSP)",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "Trained from BellyDSP's own gray-box reference amp (prototypes/amp_sim.py, the app's Screamer boost (TS808 at minimum drive, tone noon, level +6 dB) into the lead channel, gain 7.5 (first stage -24.1 dB), bass 4, mid 6, treble 6, master 2; amp only, no cab) with neural-amp-modeler 0.12.3, standard WaveNet, 200 epochs; a stand-in until Sean's own captures"
+    },
+    "modern.wav": {
+      "path": "irs/Modern 4x12/Modern 4x12, dynamic, 75 W, var. 1.wav",
+      "title": "Jesters Brutal Pack 1.0, patch 2",
+      "description": "One mic, room ambience",
+      "author": "Jester Dyne Productions (Bastian Karschewski)",
+      "source": "https://www.jester-dyne-productions.com/brutal-ir-pack/",
+      "license": "CC0 1.0",
+      "license_file": "CC0-1.0.txt",
+      "notes": "Original: handbook patch 2 (48 kHz folder). Renamed. Cut from 1.112 s to 1.000 s with a 50 ms half-cosine fade-out (the app plays at most 1 s of an IR). Handbook p. 3: \"LICENSED 2022 UNDER: [CC0 Public Domain badge] CC0 (aka CC Zero) is a public dedication tool, which allows creators to give up their copyright and put their works into the worldwide public domain. CC0 allows reusers to distribute, remix, adapt, and build upon the material in any medium or format, with no conditions.\""
+    },
+    "vintage.wav": {
+      "path": "irs/Vintage 4x12/Vintage 4x12, dynamic, lower.wav",
+      "title": "Jesters Emerald Pack 1.0, patch 5",
+      "description": "25 W speakers, dry room",
+      "author": "Jester Dyne Productions (Bastian Karschewski)",
+      "source": "https://www.jester-dyne-productions.com/emerald-ir-pack/",
+      "license": "CC0 1.0",
+      "license_file": "CC0-1.0.txt",
+      "notes": "Original: handbook patch 5 (48 kHz folder). Renamed. Handbook p. 3: \"LICENSED 2022 UNDER: [CC0 Public Domain badge] CC0 (aka CC Zero) is a public dedication tool, which allows creators to give up their copyright and put their works into the worldwide public domain. CC0 allows reusers to distribute, remix, adapt, and build upon the material in any medium or format, with no conditions.\""
+    }
+  }
+}

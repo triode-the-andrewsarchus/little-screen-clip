@@ -1,5 +1,7 @@
 //! On-demand desktop measurements. Keep only the results after closing an overlay.
 mod displays;
+mod extra;
+mod guides;
 mod measure;
 mod overlay;
 mod palette;
@@ -26,6 +28,8 @@ enum Tool {
     Ruler,
     Picker,
     Palette,
+    Guides,
+    Extra(usize),
 }
 impl Tool {
     fn title(self) -> &'static str {
@@ -33,6 +37,8 @@ impl Tool {
             Self::Ruler => "Screen ruler",
             Self::Picker => "Color picker",
             Self::Palette => "Palette maker",
+            Self::Guides => "Composition",
+            Self::Extra(i) => extra::TABS[i],
         }
     }
 }
@@ -90,6 +96,8 @@ struct Active {
 #[derive(Default)]
 pub(crate) struct Art {
     tool: Tool,
+    extra: extra::State,
+    guides: guides::Guides,
     pub(crate) studio: palette::Studio,
     source: Source,
     displays: displays::Selector,
@@ -102,12 +110,42 @@ pub(crate) struct Art {
     error: Option<String>,
 }
 
+const TOOLS: [Tool; 4] = [Tool::Ruler, Tool::Picker, Tool::Palette, Tool::Guides];
 impl Art {
+    pub(super) fn labels() -> Vec<&'static str> {
+        [&TOOLS.map(Tool::title)[..], extra::TABS].concat()
+    }
+    pub(super) fn select(&mut self, i: usize) {
+        self.displays = Default::default();
+        self.error = None;
+        self.tool = Self::item(i);
+    }
+
+    fn item(i: usize) -> Tool {
+        TOOLS
+            .get(i)
+            .copied()
+            .unwrap_or_else(|| Tool::Extra(i - TOOLS.len()))
+    }
+    pub(crate) fn saving(&self) -> bool {
+        self.studio.saving() || self.extra.saving()
+    }
     pub(crate) fn poll_studio(&mut self, ctx: &Context, visible: bool) {
-        self.studio.poll(
-            ctx,
-            visible && self.tool == Tool::Palette && !self.capturing(),
-        );
+        self.extra.poll(ctx);
+        let accepts = match self.tool {
+            Tool::Palette => !self.studio.saving(),
+            Tool::Extra(index) => extra::accepts_image(index),
+            _ => false,
+        };
+        let mut dropped = self
+            .studio
+            .dropped(ctx, visible && accepts && !self.capturing());
+        if let Tool::Extra(index) = self.tool
+            && let Some(path) = dropped.take()
+        {
+            self.extra.open_image(ctx, index, path);
+        }
+        self.studio.poll(ctx, dropped);
     }
     pub(crate) fn dismiss_selector(&mut self) -> bool {
         self.displays.dismiss()
@@ -170,7 +208,12 @@ impl Art {
             .with_inner_size(image.source_size / scale)
             .with_fullscreen(true);
         let image = Arc::new(image);
-        let state = Arc::new(Mutex::new(Overlay::new(ctx, image.clone(), self.tool)));
+        let state = Arc::new(Mutex::new(Overlay::new(
+            ctx,
+            image.clone(),
+            self.tool,
+            self.guides,
+        )));
         self.active = Some(Active {
             state,
             image,
@@ -210,22 +253,42 @@ impl Art {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         ctx.request_repaint();
     }
+    fn tool_tabs(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        use crate::ui_tabs::{Tab, TabBar};
+        let compact = ui.available_width() < 1260.;
+        let tabs = Self::labels()
+            .into_iter()
+            .enumerate()
+            .map(|(i, title)| {
+                let item = Self::item(i);
+                let label = match (compact, item) {
+                    (true, Tool::Picker) => "Picker",
+                    (true, Tool::Ruler) => "Ruler",
+                    (true, Tool::Palette) => "Palette",
+                    _ => title,
+                };
+                Tab::new(item, label)
+            })
+            .collect::<Vec<_>>();
+        if let Some(tool) = TabBar::new("art_tool", self.tool, &tabs, palette).show(ui) {
+            self.displays = Default::default();
+            self.tool = tool;
+            self.error = None;
+        }
+    }
     pub(crate) fn show(
         &mut self,
         ui: &mut Ui,
         palette: &AppPalette,
         slots: Option<&crate::SlotManager>,
     ) {
-        use crate::ui_tabs::{Tab, TabBar};
-        let tabs =
-            [Tool::Ruler, Tool::Picker, Tool::Palette].map(|tool| Tab::new(tool, tool.title()));
-        if let Some(tool) = TabBar::new("art_tool", self.tool, &tabs, palette).show(ui) {
-            self.displays = Default::default();
-            self.tool = tool;
-            self.error = None;
-        }
+        self.tool_tabs(ui, palette);
         ui.separator();
         self.poll(ui);
+        if let Tool::Extra(i) = self.tool {
+            self.extra.show(ui, i, slots);
+            return;
+        }
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
             let enabled = if self.tool == Tool::Palette {
@@ -235,7 +298,9 @@ impl Art {
             } else {
                 self.sampling.is_none()
             };
-            let title = if self.tool == Tool::Ruler {
+            let title = if self.tool == Tool::Guides {
+                "Show guides"
+            } else if self.tool == Tool::Ruler {
                 "Measure screen"
             } else {
                 "Pick from screen"
@@ -261,9 +326,16 @@ impl Art {
                 .show(ui, slots.and_then(|s| s.left_hand()), &self.colors);
             return;
         }
+        if self.tool == Tool::Guides {
+            if let Some(error) = &self.error {
+                ui.label(error);
+            }
+            self.guides.preview(ui);
+            return;
+        }
         ui.label(match self.tool {
             Tool::Ruler => "Drag to measure width, height and straight-line distance in pixels.",
-            Tool::Palette => return,
+            Tool::Palette | Tool::Guides | Tool::Extra(_) => return,
             Tool::Picker => {
                 "Click a pixel or drag to find the average and most common colors in an area."
             }
@@ -280,7 +352,7 @@ impl Art {
                 Tool::Picker if self.sampling.is_some() => {
                     ui.spinner();
                 }
-                Tool::Palette => {}
+                Tool::Palette | Tool::Guides | Tool::Extra(_) => {}
                 Tool::Picker => color_history(ui, &mut self.colors),
             });
     }

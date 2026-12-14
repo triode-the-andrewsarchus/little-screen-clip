@@ -61,3 +61,7 @@ With only the target set, the remote machine must already be running an iperf3 s
 ## Local dependencies
 
 Run as a regular user. The relevant tools use iproute2 (ip and ss), getent for hostname resolution, resolvectl with a resolv.conf fallback for server information, iw for wireless details, ethtool for link speeds, and optionally upnpc for WAN discovery. LAN speed uses iperf3 on both ends and optionally ssh on the client and timeout on the server. No external measurement API or service account is required.
+
+## Requests and discovery
+
+HTTP shows the response status, headers, timing and a bounded preview. Redirects are left for you to inspect. TLS inspects a server certificate. URL inspection parses addresses and repeated query keys locally. Browse services requests DNS-SD announcements on the local network for six seconds and resolves advertised services. A quiet network or blocked multicast can produce an empty list. Events keeps a session history. Wi-Fi remains a visible placeholder until adapter testing.

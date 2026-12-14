@@ -8,7 +8,9 @@ mod links;
 mod monitor;
 mod probe;
 mod resolver;
+mod services;
 mod wake;
+mod web;
 
 use crate::{
     AppPalette,
@@ -102,10 +104,18 @@ enum Page {
     Speed,
     Calculators,
     Wake,
+    Http,
+    Tls,
+    Url,
+    Services,
+    Events,
+    Wifi,
 }
 
 #[derive(Default)]
 pub(super) struct Network {
+    web: web::Web,
+    services: services::Browser,
     page: Page,
     links: links::Links,
     monitors: [monitor::Monitor; 3],
@@ -115,7 +125,35 @@ pub(super) struct Network {
     wake: wake::Wake,
     calculators: calc::Calculators,
 }
+const PAGES: [(Page, &str); 15] = {
+    use Page::*;
+    [
+        (Info, "Quick info"),
+        (Health, "Health"),
+        (Latency, "Latency"),
+        (Ping, "Ping"),
+        (Connections, "Connections"),
+        (Dns, "DNS"),
+        (Speed, "LAN speed"),
+        (Calculators, "Calculators"),
+        (Wake, "Wake-on-LAN"),
+        (Http, "HTTP"),
+        (Tls, "TLS"),
+        (Url, "URL"),
+        (Services, "Services"),
+        (Events, "Events"),
+        (Wifi, "Wi-Fi"),
+    ]
+};
 impl Network {
+    pub(super) fn labels() -> Vec<&'static str> {
+        PAGES.map(|(_, name)| name).to_vec()
+    }
+    pub(super) fn select(&mut self, i: usize) {
+        self.suspend();
+        self.page = PAGES[i].0;
+    }
+
     pub fn suspend(&mut self) {
         for monitor in &mut self.monitors {
             monitor.stop();
@@ -124,20 +162,11 @@ impl Network {
         self.wake.leave();
         self.links.suspend();
         self.connections.suspend();
+        self.services.stop();
     }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette, config: &WorkbenchConfig) {
         use Page::*;
-        let tabs = [
-            Tab::new(Info, "Quick info"),
-            Tab::new(Health, "Health"),
-            Tab::new(Latency, "Latency"),
-            Tab::new(Ping, "Ping"),
-            Tab::new(Connections, "Connections"),
-            Tab::new(Dns, "DNS"),
-            Tab::new(Speed, "LAN speed"),
-            Tab::new(Calculators, "Calculators"),
-            Tab::new(Wake, "Wake-on-LAN"),
-        ];
+        let tabs = PAGES.map(|(page, name)| Tab::new(page, name));
         if let Some(page) = TabBar::new("network_tool", self.page, &tabs, palette).show(ui) {
             self.suspend();
             self.page = page;
@@ -145,7 +174,7 @@ impl Network {
         ui.separator();
         if matches!(
             self.page,
-            Info | Health | Latency | Ping | Wake | Calculators
+            Info | Health | Latency | Ping | Wake | Calculators | Events
         ) {
             self.links.poll(ui, self.page);
         }
@@ -155,6 +184,15 @@ impl Network {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 match self.page {
+                    Http => self.web.http(ui),
+                    Tls => self.web.tls(ui),
+                    Url => self.web.url(ui),
+                    Services => self.services.show(ui),
+                    Events => self.links.events(ui),
+                    Wifi => {
+                        ui.heading("Wi-Fi");
+                        ui.weak("TODO · Test with a wireless adapter before enabling wireless diagnostics.");
+                    }
                     Info => self.links.info(ui),
                     Health => self.monitors[0].show(ui, Health, &mut self.links),
                     Latency => self.monitors[1].show(ui, Latency, &mut self.links),

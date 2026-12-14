@@ -19,6 +19,9 @@ impl<K, V> Default for Cache<K, V> {
     }
 }
 impl<K: PartialEq + Clone + Send + 'static, V: Send + 'static> Cache<K, V> {
+    pub fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
     pub fn cancel(&mut self) {
         self.pending = None;
     }

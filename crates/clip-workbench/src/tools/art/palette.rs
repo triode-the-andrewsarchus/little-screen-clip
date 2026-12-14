@@ -1,8 +1,8 @@
-mod artwork;
+pub(super) mod artwork;
 mod editor;
-mod files;
-mod graph;
-mod picker;
+pub(super) mod files;
+pub(super) mod graph;
+pub(super) mod picker;
 mod wayland_drop;
 use super::{super::cache::Cache, measure::*};
 use artwork::*;
@@ -35,16 +35,20 @@ impl Studio {
     pub(crate) fn saving(&self) -> bool {
         self.files.saving()
     }
-    pub(crate) fn poll(&mut self, ctx: &Context, active: bool) {
-        if let Some(target) = &mut self.drops
-            && let Some(path) = target.poll(ctx, active && !self.files.saving())
-        {
-            self.files.open_path(ctx, path);
+    // One Wayland URI listener owns the surface. Route its result to the
+    // visible tool, with winit's dropped files as the X11 fallback.
+    pub(super) fn dropped(&mut self, ctx: &Context, active: bool) -> Option<std::path::PathBuf> {
+        let native = self
+            .drops
+            .as_mut()
+            .and_then(|target| target.poll(ctx, active));
+        if !active {
+            return None;
         }
-        if active
-            && let Some(path) =
-                ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()))
-        {
+        native.or_else(|| ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned())))
+    }
+    pub(super) fn poll(&mut self, ctx: &Context, dropped: Option<std::path::PathBuf>) {
+        if let Some(path) = dropped {
             self.files.open_path(ctx, path);
         }
         match self.files.poll(ctx) {

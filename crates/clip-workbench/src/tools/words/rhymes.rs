@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, Result};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
-pub(super) struct Rhymes {
+pub(in crate::tools) struct Rhymes {
     pub ipa: String,
     pub syllables: i64,
     pub perfect: Vec<String>,

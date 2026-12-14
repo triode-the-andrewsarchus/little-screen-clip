@@ -110,7 +110,7 @@ impl Gradient {
     }
 }
 #[derive(Default)]
-pub(super) struct Picker {
+pub struct Picker {
     layout: Layout,
     hsl: Hsl,
     last: Option<Rgb>,

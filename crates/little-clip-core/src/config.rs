@@ -587,6 +587,9 @@ impl WorkbenchAppearance {
 /// Workbench application editor settings.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WorkbenchConfig {
+    /// Named PipeWire ports and optional effect files for the live rig.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub live_audio: std::collections::BTreeMap<String, String>,
     /// Explicit iperf3 destination, including port. Absent disables LAN tests.
     pub lan_speed_target: Option<String>,
     /// Optional SSH alias for a short-lived, single-client iperf3 server.

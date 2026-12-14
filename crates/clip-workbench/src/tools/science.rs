@@ -1,0 +1,123 @@
+//! Offline science references, interactive models and calculators.
+mod astronomy;
+mod chemistry;
+mod constants;
+mod optics;
+mod speakers;
+mod waves;
+
+use egui::{Color32, RichText, Ui};
+
+pub(super) const TABS: &[&str] = &[
+    "Elements",
+    "Formula mass",
+    "Constants",
+    "Astronomy",
+    "Optics",
+    "Waves",
+    "Speaker box",
+];
+
+#[derive(Default)]
+pub(super) struct State {
+    chemistry: chemistry::Chemistry,
+    constants: constants::Constants,
+    sky: astronomy::Sky,
+    optics: optics::Optics,
+    waves: waves::Waves,
+    speakers: speakers::Cabinet,
+    expression: Option<String>,
+}
+
+impl State {
+    pub(super) fn show(&mut self, ui: &mut Ui, index: usize) {
+        let height = ui.available_height();
+        egui::ScrollArea::vertical()
+            .id_salt(("science", index))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.push_id(("science", index), |ui| match index {
+                    0 => self.chemistry.elements(ui),
+                    1 => self.chemistry.formula(ui),
+                    2 => self.constants.show(ui, height, &mut self.expression),
+                    3 => self.sky.show(ui),
+                    4 => self.optics.show(ui),
+                    5 => self.waves.show(ui),
+                    6 => self.speakers.show(ui),
+                    _ => {}
+                });
+            });
+    }
+
+    pub(super) fn take_expression(&mut self) -> Option<String> {
+        self.expression.take()
+    }
+}
+
+fn accent(ui: &Ui) -> Color32 {
+    ui.visuals().hyperlink_color
+}
+
+fn value(ui: &mut Ui, label: &str, text: impl Into<String>) {
+    let text = text.into();
+    ui.horizontal_wrapped(|ui| {
+        ui.weak(label);
+        if ui
+            .add(egui::Label::new(RichText::new(&text).strong()).sense(egui::Sense::click()))
+            .on_hover_text("Copy value")
+            .clicked()
+        {
+            ui.ctx().copy_text(text);
+        }
+    });
+}
+
+fn field(
+    ui: &mut Ui,
+    label: &str,
+    number: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    unit: &str,
+    speed: f64,
+) {
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::DragValue::new(number)
+                .range(range)
+                .speed(speed)
+                .max_decimals(6)
+                .suffix(format!(" {unit}")),
+        );
+        ui.label(label);
+    });
+}
+
+fn ratio(ui: &mut Ui, label: &str, number: &mut f64, range: std::ops::RangeInclusive<f64>) {
+    ui.add(egui::Slider::new(number, range).text(label).max_decimals(4));
+}
+
+fn choices(ui: &mut Ui, selected: &mut usize, names: &[&str]) {
+    ui.horizontal_wrapped(|ui| {
+        for (i, name) in names.iter().enumerate() {
+            ui.selectable_value(selected, i, *name);
+        }
+    });
+}
+
+fn format_unit(value: f64, unit: &str) -> String {
+    if value == 0. {
+        return format!("0 {unit}");
+    }
+    let exponent = ((value.abs().log10() / 3.).floor() as i32).clamp(-15, 15);
+    let prefix = ["f", "p", "n", "µ", "m", "", "k", "M", "G", "T", "P"][(exponent + 5) as usize];
+    let scaled = value / 1000_f64.powi(exponent);
+    let number = if scaled.abs() >= 1000. || scaled.abs() < 0.001 {
+        return format!("{value:.5e} {unit}");
+    } else {
+        format!("{scaled:.5}")
+    };
+    format!(
+        "{} {prefix}{unit}",
+        number.trim_end_matches('0').trim_end_matches('.')
+    )
+}
