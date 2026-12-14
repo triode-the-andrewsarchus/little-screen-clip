@@ -1,93 +1,460 @@
-//! The desk follows the signal from physical inputs through effects to recording
-//! and monitoring. A single connected mic or return feeds both output channels.
+//! Mixer groups follow the signal in processing order. Port selection and
+//! bypass stay in the same group as the controls and measured output.
 use super::*;
-use mixer::{fader, gain, meter};
+use mixer::Strip;
+pub(super) const VIOLET: Color32 = Color32::from_rgb(199, 161, 248);
+const PATCH: f32 = 113.;
+
+#[derive(Clone, Copy)]
+struct Bank {
+    area: Rect,
+    lanes: f32,
+}
+impl Bank {
+    fn new(ui: &mut Ui, lanes: usize, height: f32) -> Self {
+        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        Self {
+            area,
+            lanes: lanes as f32,
+        }
+    }
+    fn group(
+        self,
+        ui: &mut Ui,
+        cols: std::ops::Range<usize>,
+        name: &str,
+        accent: Color32,
+        body: impl FnOnce(&mut Ui),
+    ) -> Self {
+        let x = |i: usize| self.area.left() + self.area.width() * i as f32 / self.lanes;
+        let area = Rect::from_min_max(
+            pos2(x(cols.start) + 3., self.area.top()),
+            pos2(x(cols.end) - 3., self.area.bottom()),
+        );
+        let ink = trace_color(ui, accent);
+        let title = if name == "Cabinet · IR" && area.width() < 119. {
+            "Cab · IR"
+        } else {
+            name
+        };
+        let bg = ui.visuals().faint_bg_color;
+        let p = ui.painter();
+        p.rect_filled(area, 6., bg);
+        let head = Rect::from_min_size(area.min, vec2(area.width(), 29.));
+        p.rect_filled(
+            head,
+            egui::CornerRadius {
+                nw: 5,
+                ne: 5,
+                sw: 0,
+                se: 0,
+            },
+            bg.lerp_to_gamma(ink, 0.13),
+        );
+        p.text(
+            head.left_center() + vec2(9., 0.),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(16.),
+            ink,
+        );
+        if (cols.end as f32) < self.lanes {
+            let c = head.right_center() - vec2(12., 0.);
+            p.line_segment([c - vec2(10., 0.), c], (1.8, ink));
+            for s in [-1., 1.] {
+                p.line_segment([c - vec2(5., s * 4.), c], (1.8, ink));
+            }
+        }
+        let patch = Rect::from_min_max(
+            area.min + vec2(6., 34.),
+            pos2(area.right() - 6., area.top() + PATCH - 5.),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(patch)
+                .id_salt(("patch", name)),
+            body,
+        );
+        let area = Rect::from_min_max(area.min + vec2(0., PATCH), area.max);
+        ui.painter()
+            .hline(area.x_range(), area.top(), (1., plot_grid(ui)));
+        Self {
+            area,
+            lanes: cols.len() as f32,
+        }
+    }
+    fn strips<'a>(self, ui: &mut Ui, accent: Color32, strips: impl IntoIterator<Item = Strip<'a>>) {
+        let width = self.area.width() / self.lanes;
+        for (i, strip) in strips.into_iter().enumerate() {
+            let r = Rect::from_min_size(
+                self.area.min + vec2(i as f32 * width, 4.),
+                vec2(width, self.area.height() - 8.),
+            );
+            if i > 0 {
+                ui.painter()
+                    .vline(r.left(), r.y_range(), (1., plot_grid(ui)));
+            }
+            let layout = egui::Layout::top_down(egui::Align::Center);
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt(("strip", strip.name))
+                    .layout(layout)
+                    .max_rect(r),
+                |ui| {
+                    let ink = trace_color(ui, accent);
+                    strip.show(ui, r.height() - 76., ink);
+                },
+            );
+        }
+    }
+}
 
 impl State {
     pub(in crate::tools::live_audio) fn rig(&mut self, ui: &mut Ui) {
-        let height = ui.available_height();
-        let width = ui.available_width();
-        let roomy = height > 770. && width > 1300.;
-        let scope_height = (height
-            * if self.setup.route.instrument() {
-                0.16
-            } else {
-                0.33
-            })
-        .clamp(78., 340.);
-        if roomy {
-            ui.spacing_mut().item_spacing = vec2(12., 10.);
-        } else if height < 800. && self.setup.route.instrument() {
-            let spacing = ui.spacing_mut();
-            spacing.interact_size.y = 26.;
-            spacing.button_padding = vec2(7., 3.);
-            spacing.item_spacing = vec2(7., 3.);
-        }
-        let instrument = self.setup.route.instrument();
-        let cols = if self.setup.route == Route::Tone {
-            2
-        } else {
-            3
-        };
-        if width >= 883. {
-            ui.columns(cols, |cols| {
-                if self.setup.route == Route::Mic {
-                    self.microphones(&mut cols[0]);
-                } else if instrument {
-                    self.instrument(&mut cols[0]);
-                    self.models(&mut cols[1]);
-                }
-                let master = if instrument { 2 } else { cols.len() - 2 };
-                self.master(&mut cols[master], scope_height);
-                self.monitor(&mut cols[cols.len() - 1]);
-            });
-        } else {
-            if self.setup.route == Route::Mic {
-                self.microphones(ui);
-            } else if instrument {
-                self.instrument(ui);
-                self.models(ui);
+        ui.spacing_mut().interact_size = vec2(30., 25.);
+        ui.spacing_mut().button_padding = vec2(5., 2.);
+        ui.spacing_mut().item_spacing = vec2(6., 3.);
+        ui.style_mut()
+            .text_styles
+            .insert(egui::TextStyle::Button, FontId::proportional(15.));
+        ui.style_mut()
+            .text_styles
+            .insert(egui::TextStyle::Body, FontId::proportional(15.));
+        let available = ui.available_height();
+        let footer = (available * 0.21).clamp(78., 400.);
+        let height = (available - footer - 43.).max(337.);
+        ui.scope(|ui| match self.setup.route {
+            Route::Mic => {
+                let bank = Bank::new(ui, 4, height);
+                self.microphones(ui, bank);
+                self.output(ui, bank, 2);
             }
-            self.master(ui, scope_height);
-            self.monitor(ui);
+            Route::Instrument => {
+                if ui.available_width() >= 970. {
+                    let bank = Bank::new(ui, 9, height);
+                    self.instrument(ui, bank);
+                    self.rack(ui, bank, 4);
+                    self.output(ui, bank, 7);
+                } else {
+                    ui.scope(|ui| {
+                        let input = Bank::new(ui, 4, 365.);
+                        self.instrument(ui, input);
+                    });
+                    ui.add_space(5.);
+                    let rack = Bank::new(ui, 5, 365.);
+                    self.rack(ui, rack, 0);
+                    self.output(ui, rack, 3);
+                }
+            }
+            Route::Tone => {
+                let bank = Bank::new(ui, 2, height);
+                self.output(ui, bank, 0);
+            }
+        });
+        self.custom_files(ui);
+        ui.add_space(5.);
+        self.footer(ui, footer);
+        ui.horizontal(|ui| {
+            ui.toggle_value(&mut self.routing_open, "Save routing in config.toml");
+            if self.setup.route.instrument() {
+                credits(ui);
+            }
+        });
+        if self.routing_open {
+            self.config_section(ui);
         }
-        ui.add_space(6.);
-        ui.collapsing("Save routing in config.toml", |ui| self.config_section(ui));
     }
 
-    fn microphones(&mut self, ui: &mut Ui) {
-        panel(ui, "Microphone inputs", BLUE, |ui| {
-            for channel in 0..2 {
-                if channel > 0 {
-                    ui.separator();
-                }
-                self.port(ui, channel);
-                gain(
-                    ui,
-                    "Gain",
-                    &mut self.signal.mic[channel],
-                    &[self.meter.stages.mic[channel]],
+    fn footer(&mut self, ui: &mut Ui, footer: f32) {
+        if ui.available_width() < 850. {
+            self.flow(ui, footer, false);
+            ui.strong("Stereo recording  ·  Master");
+            self.track(ui);
+            return;
+        }
+        let wide = ui.available_width() >= 1470.;
+        let last = if wide { 2 } else { 1 };
+        ui.columns(last + 1, |col| {
+            self.flow(&mut col[0], footer, wide);
+            if wide {
+                let scope = &mut col[1];
+                let top = scope.cursor().top();
+                scope.strong("Master waveform");
+                waveform(
+                    scope,
+                    &self.meter.phase,
+                    footer - (scope.cursor().top() - top),
                 );
             }
-            ui.separator();
-            match (self.setup.assigned(0), self.setup.assigned(1)) {
-                (true, true) => {
-                    ui.strong("Stereo  ·  Mic 1 left, Mic 2 right");
-                }
-                (true, false) => {
-                    ui.strong("Mono  ·  Mic 1 to both channels");
-                }
-                (false, true) => {
-                    ui.strong("Mono  ·  Mic 2 to both channels");
-                }
-                _ => {
-                    ui.weak("Choose either input for mono or both for stereo.");
-                }
-            }
-            self.mic_matching(ui);
+            col[last].strong("Stereo recording  ·  Master");
+            self.track(&mut col[last]);
         });
     }
 
+    fn microphones(&mut self, ui: &mut Ui, bank: Bank) {
+        let group = bank.group(ui, 0..2, "Microphones", BLUE, |ui| {
+            self.patch_row(ui, [0, 1]);
+            ui.horizontal_wrapped(|ui| {
+                match (self.setup.assigned(0), self.setup.assigned(1)) {
+                    (true, true) => ui.strong("Stereo  ·  Mic 1 left, Mic 2 right"),
+                    (true, false) => ui.strong("Mono  ·  Mic 1 to both channels"),
+                    (false, true) => ui.strong("Mono  ·  Mic 2 to both channels"),
+                    _ => ui.weak("One mic for mono, both for stereo"),
+                };
+                self.mic_matching(ui);
+            });
+        });
+        let [l, r] = &mut self.signal.mic;
+        let levels = &self.meter.stages.mic;
+        group.strips(
+            ui,
+            BLUE,
+            [
+                Strip {
+                    active: !self.started || self.setup.assigned(0),
+                    ..Strip::new("Mic 1", l, &levels[..1])
+                },
+                Strip {
+                    active: !self.started || self.setup.assigned(1),
+                    ..Strip::new("Mic 2", r, &levels[1..])
+                },
+            ],
+        );
+    }
+    fn patch_row<const N: usize>(&mut self, ui: &mut Ui, ports: [usize; N]) {
+        ui.columns(N, |cols| {
+            for (i, col) in ports.into_iter().zip(cols) {
+                self.port_slot(col, i).accessible_name(LABELS[i]);
+            }
+        });
+    }
+
+    fn instrument(&mut self, ui: &mut Ui, bank: Bank) {
+        let input = bank.group(ui, 0..1, "Input", BLUE, |ui| {
+            self.patch_row(ui, [2]);
+            let to_loop = self.setup.hardware_fx() && !self.signal.fx_bypass;
+            ui.weak(if to_loop { "DI → Send" } else { "Dry DI" })
+                .on_hover_text("Mono input · tuner listens before all effects");
+        });
+        let linked = self.setup.hardware_fx() && !self.signal.fx_bypass;
+        let ink = if linked {
+            GOLD
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        let hardware = bank.group(ui, 1..4, "Hardware FX", ink, |ui| {
+            self.patch_row(ui, [7, 3, 4]);
+            self.hardware_switch(ui);
+        });
+        let m = &self.meter.stages;
+        let s = &mut self.signal;
+        input.strips(
+            ui,
+            BLUE,
+            [Strip::new(
+                "Instrument in",
+                &mut s.instrument,
+                &[m.instrument],
+            )],
+        );
+        let before = s.returns;
+        let [l, r] = &mut s.returns;
+        hardware.strips(
+            ui,
+            ink,
+            [
+                Strip {
+                    max: 0.,
+                    reset: -12.,
+                    active: !self.started || self.setup.hardware_fx(),
+                    ..Strip::new("Send", &mut s.send, &[m.send])
+                },
+                Strip {
+                    active: !self.started || self.setup.hardware_fx() && self.setup.assigned(3),
+                    ..Strip::new("Return L", l, &m.returns[..1])
+                },
+                Strip {
+                    active: !self.started || self.setup.hardware_fx() && self.setup.assigned(4),
+                    ..Strip::new("Return R", r, &m.returns[1..])
+                },
+            ],
+        );
+        if s.returns_linked
+            && before != s.returns
+            && self.setup.assigned(3) == self.setup.assigned(4)
+        {
+            // Move in dB, stopping both at the first limit so a stereo trim
+            // survives relinking, numeric edits and end-of-travel dragging.
+            let index = usize::from(s.returns[0] == before[0]);
+            let delta = (s.returns[index] - before[index]).clamp(
+                -60. - before[0].min(before[1]),
+                24. - before[0].max(before[1]),
+            );
+            s.returns = before.map(|gain| (gain + delta).clamp(-60., 24.));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn rack(&mut self, ui: &mut Ui, bank: Bank, start: usize) {
+        let can_load = self.session.is_none();
+        let idle = ui.visuals().weak_text_color();
+        let amp_ink = if self.setup.amp.index > 0 && !self.signal.amp_bypass {
+            VIOLET
+        } else {
+            idle
+        };
+        let cab_ink = if self.setup.cab.index > 0 && !self.signal.cab_bypass {
+            VIOLET
+        } else {
+            idle
+        };
+        let amp = bank.group(ui, start..start + 2, "Amp · NAM", amp_ink, |ui| {
+            ui.horizontal(|ui| {
+                let width = ui.available_width() - 68.;
+                model(
+                    ui,
+                    "amp",
+                    width,
+                    can_load,
+                    &mut self.setup.amp,
+                    effects::AMPS,
+                    &mut self.signal.amp_bypass,
+                );
+                bypass(ui, self.setup.amp.index, &mut self.signal.amp_bypass);
+            });
+            ui.add_enabled_ui(self.setup.amp.index > 0 && !self.signal.amp_bypass, |ui| {
+                ui.columns(3, |cols| {
+                    for ((col, band), value) in cols
+                        .iter_mut()
+                        .zip(["Bass", "Mid", "Treble"])
+                        .zip(&mut self.signal.eq)
+                    {
+                        parameter(col, band, value, -12.0..=12., 0., " dB");
+                    }
+                });
+            });
+        });
+        let cab = bank.group(ui, start + 2..start + 3, "Cabinet · IR", cab_ink, |ui| {
+            let previous = self.setup.cab.index;
+            model(
+                ui,
+                "cab",
+                ui.available_width(),
+                can_load,
+                &mut self.setup.cab,
+                effects::CABS,
+                &mut self.signal.cab_bypass,
+            );
+            if previous != self.setup.cab.index {
+                self.signal.cab_out = effects::cabinet_trim(self.setup.cab.index);
+            }
+            ui.horizontal(|ui| {
+                bypass(ui, self.setup.cab.index, &mut self.signal.cab_bypass);
+                ui.add_enabled_ui(self.setup.cab.index > 0 && !self.signal.cab_bypass, |ui| {
+                    let mut percent = self.signal.cab_mix * 100.;
+                    parameter(ui, "Mix", &mut percent, 0.0..=100., 100., "%");
+                    self.signal.cab_mix = percent / 100.;
+                });
+            });
+        });
+        let m = &self.meter.stages;
+        let s = &mut self.signal;
+        let active = self.setup.amp.index > 0 && !s.amp_bypass;
+        amp.strips(
+            ui,
+            VIOLET,
+            [
+                Strip {
+                    active,
+                    ..Strip::new("Input gain", &mut s.amp_in, &m.amp_in)
+                },
+                Strip {
+                    active,
+                    ..Strip::new("Output", &mut s.amp_out, &m.amp_out)
+                },
+            ],
+        );
+        cab.strips(
+            ui,
+            VIOLET,
+            [Strip {
+                active: self.setup.cab.index > 0 && !s.cab_bypass,
+                reset: effects::cabinet_trim(self.setup.cab.index),
+                ..Strip::new("Wet gain", &mut s.cab_out, &m.cab)
+            }],
+        );
+    }
+
+    fn output(&mut self, ui: &mut Ui, bank: Bank, start: usize) {
+        let output = bank.group(ui, start..start + 2, "Master → Monitor", AQUA, |ui| {
+            ui.columns(2, |cols| {
+                for (slot, col) in [5, 6].into_iter().zip(cols) {
+                    col.horizontal(|ui| {
+                        ui.strong(if slot == 5 { "L" } else { "R" });
+                        self.port_slot(ui, slot).accessible_name(LABELS[slot]);
+                    });
+                }
+            });
+            let patched = self.setup.monitors();
+            if !patched {
+                self.signal.monitor = false;
+            }
+            ui.horizontal_wrapped(|ui| {
+                let monitor = egui::Checkbox::new(&mut self.signal.monitor, "Monitor");
+                ui.add_enabled(patched, monitor)
+                    .on_hover_text("Listen without changing the WAV or pedal send.")
+                    .on_disabled_hover_text("Assign both monitor outputs to listen.");
+                ui.weak(if self.signal.monitor {
+                    "Stereo"
+                } else if patched {
+                    "Muted"
+                } else {
+                    "Unpatched"
+                });
+            });
+        });
+        output.strips(
+            ui,
+            AQUA,
+            [
+                Strip {
+                    rms: Some(&self.meter.rms),
+                    ..Strip::new("Master", &mut self.signal.master, &self.meter.peak)
+                },
+                Strip {
+                    max: 0.,
+                    reset: -24.,
+                    active: !self.started || self.setup.monitors(),
+                    ..Strip::new(
+                        "Monitor out",
+                        &mut self.signal.level,
+                        &self.meter.stages.monitor,
+                    )
+                },
+            ],
+        );
+    }
+
+    fn custom_files(&mut self, ui: &mut Ui) {
+        let can_load = self.session.is_none();
+        for (label, choice, len) in [
+            ("NAM", &mut self.setup.amp, effects::AMPS.len()),
+            ("IR", &mut self.setup.cab, effects::CABS.len()),
+        ] {
+            if self.setup.route.instrument() && choice.index == len - 1 {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    ui.add_enabled(
+                        can_load,
+                        TextEdit::singleline(&mut choice.file)
+                            .hint_text("Absolute file path")
+                            .desired_width(f32::INFINITY),
+                    )
+                    .accessible_name(format!("Custom {label} file"));
+                });
+            }
+        }
+    }
     pub(super) fn mic_matching(&mut self, ui: &mut Ui) {
         let stereo = self.setup.stereo_mics();
         ui.add_enabled(
@@ -102,35 +469,6 @@ impl State {
             let [l, r] = self.meter.trim.map(db);
             ui.monospace(format!("Trim   L {l:.1} dB    R {r:.1} dB"));
         }
-    }
-
-    fn instrument(&mut self, ui: &mut Ui) {
-        let levels = self.meter.stages;
-        panel(ui, "Input", BLUE, |ui| {
-            self.port(ui, 2);
-            gain(
-                ui,
-                "Gain",
-                &mut self.signal.instrument,
-                &[levels.instrument],
-            );
-        });
-        panel(ui, "Hardware FX", GOLD, |ui| {
-            self.hardware_switch(ui);
-            self.port(ui, 7);
-            meter(ui, &[levels.send], None);
-            fader(ui, "Send gain", &mut self.signal.send, -60.0..=0., -12.);
-            for channel in 0..2 {
-                ui.separator();
-                self.port(ui, 3 + channel);
-                gain(
-                    ui,
-                    "Gain",
-                    &mut self.signal.returns[channel],
-                    &[levels.returns[channel]],
-                );
-            }
-        });
     }
 
     pub(super) fn hardware_switch(&mut self, ui: &mut Ui) {
@@ -151,6 +489,12 @@ impl State {
             {
                 self.signal.fx_bypass = !self.signal.fx_bypass;
             }
+            let paired = self.setup.assigned(3) == self.setup.assigned(4);
+            ui.add_enabled_ui(paired, |ui| {
+                ui.toggle_value(&mut self.signal.returns_linked, "Link L/R")
+                    .on_hover_text("Move both return gains together, preserving their dB difference. Turn off to trim each side.")
+                    .on_disabled_hover_text("Choose both return channels for stereo linking.");
+            });
             if self.signal.fx_bypass || !linked {
                 ui.weak("Direct input");
             } else if !complete {
@@ -165,162 +509,96 @@ impl State {
             }
         });
     }
-
-    fn models(&mut self, ui: &mut Ui) {
-        let levels = self.meter.stages;
-        let editable = self.session.is_none();
-        panel(ui, "Amp · NAM", GOLD, |ui| {
-            model(
-                ui,
-                "amp",
-                editable,
-                &mut self.setup.amp,
-                effects::AMPS,
-                &mut self.signal.amp_bypass,
-            );
-            let active = self.setup.amp.index > 0 && !self.signal.amp_bypass;
-            ui.add_enabled_ui(active, |ui| {
-                gain(ui, "Input gain", &mut self.signal.amp_in, &levels.amp_in);
-                ui.separator();
-                ui.strong("Post-amp EQ").on_hover_text(
-                    "Three bands split at 220 Hz and 2.2 kHz. The NAM capture itself is fixed.",
-                );
-                for (label, db) in ["Bass", "Mid", "Treble"]
-                    .into_iter()
-                    .zip(&mut self.signal.eq)
-                {
-                    fader(ui, label, db, -12.0..=12., 0.);
-                }
-                ui.separator();
-                fader(ui, "Output", &mut self.signal.amp_out, -60.0..=24., 0.);
-            });
-            meter(ui, &levels.amp_out, None);
-        });
-        panel(ui, "Cabinet · IR", GOLD, |ui| {
-            let previous = self.setup.cab.index;
-            model(
-                ui,
-                "cab",
-                editable,
-                &mut self.setup.cab,
-                effects::CABS,
-                &mut self.signal.cab_bypass,
-            );
-            let trim = effects::cabinet_trim(self.setup.cab.index);
-            if previous != self.setup.cab.index {
-                self.signal.cab_out = trim;
-            }
-            let active = self.setup.cab.index > 0 && !self.signal.cab_bypass;
-            ui.add_enabled_ui(active, |ui| {
-                let mut mix = self.signal.cab_mix * 100.;
-                ui.horizontal(|ui| {
-                    let label = crate::tools::view::aligned(ui, 86., 20., egui::Label::new("Mix"));
-                    ui.spacing_mut().slider_width = (ui.available_width() - 98.).max(42.);
-                    let response = ui
-                        .add(
-                            egui::Slider::new(&mut mix, 0.0..=100.)
-                                .integer()
-                                .suffix("%"),
-                        )
-                        .labelled_by(label.id)
-                        .on_hover_text("Blend the cabinet signal with the dry input. Double-click to reset to 100%.");
-                    if response.enabled() && clip_ui::sliders::slider_double_clicked(ui, &response) {
-                        self.signal.cab_mix = 1.;
-                    } else if response.changed() {
-                        self.signal.cab_mix = mix / 100.;
-                    }
-                });
-                fader(ui, "Wet gain", &mut self.signal.cab_out, -60.0..=24., trim);
-            });
-            meter(ui, &levels.cab, None);
-        });
-        ui.collapsing("Formats & credits", |ui| {
-            ui.label(
-                "One NAM instance per channel. Use a mono or stereo WAV up to 2 seconds long. \
+}
+fn credits(ui: &mut Ui) {
+    ui.collapsing("Formats & credits", |ui| {
+        ui.label(
+            "One NAM instance per channel. Use a mono or stereo WAV up to 2 seconds long. \
                  Match the sample rate of the PipeWire graph. Bundled presets use 48 kHz.",
-            );
-            ui.hyperlink_to(
-                "Amp models by Sean Snaider · CC BY 4.0",
-                concat!(
-                    "https://github.com/SeanSnaider/BellyDSP/tree/",
-                    "6100f85509d9cb4f4e352b0f6551c9857bd09c85/content",
-                ),
-            );
-            ui.hyperlink_to(
-                "IRs by Jester Dyne Productions · CC0",
-                "https://www.jester-dyne-productions.com/",
-            );
-        });
-    }
-
-    fn master(&mut self, ui: &mut Ui, height: f32) {
-        panel(ui, "Master", AQUA, |ui| {
-            self.levels(ui);
-            fader(ui, "Gain", &mut self.signal.master, -60.0..=24., 0.);
-            waveform(ui, &self.meter.phase, height);
-        });
-        self.track(ui);
-    }
-
-    fn monitor(&mut self, ui: &mut Ui) {
-        panel(ui, "Monitor outputs", AQUA, |ui| {
-            self.port(ui, 5);
-            self.port(ui, 6);
-            meter(ui, &self.meter.stages.monitor, None);
-            fader(ui, "Level", &mut self.signal.level, -60.0..=0., -24.);
-            if !self.setup.monitors() {
-                self.signal.monitor = false;
-                ui.weak("Assign both outputs to listen.");
-            } else if !self.signal.monitor {
-                ui.weak("Muted  ·  Enable Monitor to listen.");
-            }
-        });
-    }
+        );
+        ui.hyperlink_to(
+            "Amp models by Sean Snaider · CC BY 4.0",
+            concat!(
+                "https://github.com/SeanSnaider/BellyDSP/tree/",
+                "6100f85509d9cb4f4e352b0f6551c9857bd09c85/content",
+            ),
+        );
+        ui.hyperlink_to(
+            "IRs by Jester Dyne Productions · CC0",
+            "https://www.jester-dyne-productions.com/",
+        );
+    });
 }
 
 fn model(
     ui: &mut Ui,
     id: &str,
+    width: f32,
     editable: bool,
     choice: &mut Choice,
     labels: &[&str],
     bypass: &mut bool,
 ) {
-    ui.horizontal(|ui| {
-        let width = (ui.available_width() - 95.).max(95.);
-        ui.add_enabled_ui(editable, |ui| {
-            egui::ComboBox::from_id_salt(id)
-                .width(width)
-                .truncate()
-                .selected_text(labels[choice.index])
-                .show_ui(ui, |ui| {
-                    for (i, text) in labels.iter().enumerate() {
-                        if ui.selectable_value(&mut choice.index, i, *text).changed() {
-                            *bypass = false;
-                        }
+    ui.add_enabled_ui(editable, |ui| {
+        egui::ComboBox::from_id_salt(id)
+            .width(width)
+            .truncate()
+            .selected_text(labels[choice.index])
+            .show_ui(ui, |ui| {
+                for (i, text) in labels.iter().enumerate() {
+                    if ui.selectable_value(&mut choice.index, i, *text).changed() {
+                        *bypass = false;
                     }
-                })
-                .response
-                .accessible_name(format!("Choose {id}"))
-                .on_disabled_hover_text("Stop the rig to load a different file");
-        });
-        if ui
-            .add_enabled(
-                choice.index > 0,
-                egui::Button::new("Bypass").selected(*bypass),
-            )
-            .clicked()
-        {
-            *bypass = !*bypass;
-        }
+                }
+            })
+            .response
+            .accessible_name(format!("Choose {id}"))
+            .on_disabled_hover_text("Stop the rig to load a different file");
     });
-    if choice.index == labels.len() - 1 {
-        ui.add_enabled(
-            editable,
-            TextEdit::singleline(&mut choice.file)
-                .hint_text("Absolute file path")
-                .desired_width(f32::INFINITY),
-        )
-        .accessible_name(format!("Custom {id} file"));
+}
+fn bypass(ui: &mut Ui, index: usize, flag: &mut bool) {
+    if ui
+        .add_enabled(index > 0, egui::Button::new("Bypass").selected(*flag))
+        .clicked()
+    {
+        *flag = !*flag;
     }
+}
+fn parameter(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    reset: f32,
+    suffix: &str,
+) {
+    ui.vertical_centered(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.;
+        let title = ui
+            .add(egui::Label::new(RichText::new(label).size(12.)).sense(Sense::click()))
+            .on_hover_text(format!("Double-click to reset {label}"));
+        let response = ui
+            .add(
+                egui::DragValue::new(value)
+                    .range(range.clone())
+                    .speed(if suffix == "%" { 0.5 } else { 0.1 })
+                    .max_decimals(usize::from(suffix != "%"))
+                    .suffix(suffix),
+            )
+            .labelled_by(title.id)
+            .on_hover_text("Drag to adjust · Click to type · Double-click the label to reset");
+        if title.double_clicked() {
+            *value = reset;
+        }
+        let rect = response.rect;
+        let p = ui.painter();
+        let y = rect.bottom() + 3.;
+        let x = |value| egui::remap_clamp(value, range.clone(), rect.x_range());
+        p.hline(rect.x_range(), y, (2., plot_grid(ui)));
+        p.line_segment(
+            [pos2(x(0.), y), pos2(x(*value), y)],
+            (2., trace_color(ui, VIOLET)),
+        );
+        p.circle_filled(pos2(x(*value), y), 2., trace_color(ui, VIOLET));
+    });
 }

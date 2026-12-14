@@ -96,7 +96,7 @@ impl FilterChain {
         for sample in samples {
             let mut value = f64::from(*sample);
             for stage in &mut self.stages {
-                value = stage.next(value);
+                value = stage.process_sample(value);
             }
             *sample = value as f32;
         }
@@ -122,14 +122,24 @@ impl FilterChain {
     }
 }
 
-struct Biquad {
+/// One allocation-free filter, including its own two samples of state.
+/// Construct a separate instance for each independent signal channel.
+pub struct Biquad {
     b: [f64; 3],
     a: [f64; 2],
     history: [f64; 2],
 }
 
 impl Biquad {
-    fn new(stage: &FilterStage, sample_rate: f64) -> Result<Self, &'static str> {
+    /// Builds a second-order section with zero initial history.
+    ///
+    /// # Errors
+    /// Returns an error for a nonpositive rate, a cutoff outside the usable
+    /// spectrum, or Q outside the supported range.
+    pub fn new(stage: &FilterStage, sample_rate: f64) -> Result<Self, &'static str> {
+        if !sample_rate.is_finite() || sample_rate <= 0.0 {
+            return Err("A filter needs a finite, positive sample rate");
+        }
         let ratio = stage.frequency_hz / sample_rate;
         if !(1e-7..=0.5 - 1e-7).contains(&ratio) {
             return Err("The filter frequency must be between DC and Nyquist");
@@ -163,7 +173,8 @@ impl Biquad {
         })
     }
 
-    fn next(&mut self, input: f64) -> f64 {
+    /// Processes one sample. Nonfinite input clears the history and returns NaN.
+    pub fn process_sample(&mut self, input: f64) -> f64 {
         if !input.is_finite() {
             self.history = [0.0; 2];
             return f64::NAN;

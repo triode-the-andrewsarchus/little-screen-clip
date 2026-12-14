@@ -204,3 +204,55 @@ fn physical_output_clips_but_float_recording_and_meters_retain_overload() {
     assert_eq!(out, [0.; 3]);
     assert_eq!(f.audio, [0.; 2]);
 }
+
+#[test]
+fn generator_routes_each_noise_color_through_the_selected_filter_and_restarts_cleanly() {
+    use little_clip_core::engineering::analysis::FilterChain;
+    let rate = 48_000;
+    let samples = |settings: noise::Noise| {
+        let signal = Signal {
+            wave: NOISE,
+            noise: settings,
+            ..Signal::default()
+        };
+        let mut rig = Rig::new(Route::Tone, [""; 6], rate, &signal);
+        let mut run = || {
+            rig.engine.controls.restart.store(true, Relaxed);
+            [193, 512, 129, 441]
+                .into_iter()
+                .flat_map(|n| rig.run([0.; 3], n))
+                .map(|(frame, output)| {
+                    assert_eq!(output, [0.; 3]);
+                    assert_eq!(frame.audio, [frame.dry; 2]);
+                    frame.dry
+                })
+                .collect::<Vec<_>>()
+        };
+        let first = run();
+        assert_eq!(first, run());
+        first
+    };
+    let sources = [0, 1, 2].map(|color| {
+        samples(noise::Noise {
+            color,
+            ..Default::default()
+        })
+    });
+    assert_ne!(sources[0], sources[1]);
+    assert_ne!(sources[1], sources[2]);
+    for (color, dry) in sources.iter().enumerate() {
+        for mode in 1..noise::FILTERS.len() {
+            let settings = noise::Noise {
+                color,
+                mode,
+                hz: 730.,
+                q: 1.8,
+            };
+            let mut expected = dry.clone();
+            FilterChain::new(rate.into(), settings.stage().as_slice())
+                .unwrap()
+                .process(&mut expected);
+            assert_eq!(samples(settings), expected);
+        }
+    }
+}
