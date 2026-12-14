@@ -16,7 +16,7 @@ use egui::{Color32, Rect, Sense, Ui, Vec2, vec2};
 use index::{Glyph, Query, START};
 use little_clip_core::jobs::task::Task;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -140,6 +140,7 @@ struct Characters {
     category: &'static str,
     selected: char,
     language: u8,
+    visited: HashSet<char>,
     history: Vec<char>,
     forward: Vec<char>,
     drawing: bool,
@@ -164,6 +165,7 @@ impl Default for Characters {
             text: String::new(),
             category: "All",
             selected: START,
+            visited: HashSet::new(),
             history: Vec::new(),
             forward: Vec::new(),
             drawing: false,
@@ -297,6 +299,9 @@ impl Characters {
                 input.request_focus();
             }
             if input.changed() {
+                if !self.text.trim().is_empty() {
+                    self.visited.clear();
+                }
                 self.drawing = false;
                 self.request(Query::Text(self.text.clone()));
             }
@@ -437,7 +442,7 @@ impl Characters {
         }
         if self.textures.len() > map::CELLS * 2 {
             let data = self.data.as_ref().unwrap();
-            let visible: std::collections::HashSet<_> = data
+            let visible: HashSet<_> = data
                 .indices
                 .iter()
                 .take(map::CELLS)
@@ -452,6 +457,7 @@ impl Characters {
             self.list(ui, palette)
         };
         if let Some((ch, copy)) = action {
+            self.visited.insert(ch);
             if copy {
                 self.copy(ui, ch.to_string());
             } else {
@@ -533,7 +539,9 @@ impl Characters {
                     for &i in data.indices.iter().skip(row * cols).take(cols) {
                         let g = &data.catalog[i];
                         let (_, rect) = ui.allocate_space(vec2(width, 48.));
-                        action = glyph_tile(ui, &mut self.textures, g, rect, palette).or(action);
+                        action =
+                            glyph_tile(ui, &mut self.textures, &self.visited, g, rect, palette)
+                                .or(action);
                     }
                 });
             }
@@ -572,8 +580,15 @@ impl Characters {
             for (cell, &(index, slot)) in self.reflow.displayed.iter().enumerate() {
                 let gap = (slot.size().min_elem() * 0.085).clamp(1.5, 7.);
                 let rect = slot.shrink(gap / 2.);
-                action = glyph_tile(ui, &mut self.textures, &data.catalog[index], rect, palette)
-                    .or(action);
+                action = glyph_tile(
+                    ui,
+                    &mut self.textures,
+                    &self.visited,
+                    &data.catalog[index],
+                    rect,
+                    palette,
+                )
+                .or(action);
                 if cell == selected {
                     ui.painter().rect_stroke(
                         rect,
@@ -615,6 +630,7 @@ fn paint(
 fn glyph_tile(
     ui: &mut Ui,
     cache: &mut HashMap<char, egui::TextureHandle>,
+    visited: &HashSet<char>,
     g: &Glyph,
     rect: Rect,
     palette: &AppPalette,
@@ -639,6 +655,11 @@ fn glyph_tile(
     ui.painter().rect_filled(rect, 5., fill);
     let tile = Rect::from_center_size(rect.center(), Vec2::splat(size.min_elem() * GLYPH_FRACTION));
     let ink = hex_to_c32(&palette.colors.text_primary);
+    let ink = if visited.contains(&g.ch) && !response.hovered() {
+        ink.gamma_multiply(0.58)
+    } else {
+        ink
+    };
     paint(ui, cache, g, tile, ink);
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &g.name));
