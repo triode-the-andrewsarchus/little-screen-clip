@@ -10,6 +10,7 @@ pub(super) enum Destination {
     Palette,
     Composition,
     Optics,
+    SpeakerProject,
     ImageTool(usize),
     Hashes,
 }
@@ -78,6 +79,7 @@ impl Tools {
             Some(Category::Art) => self.art.destination(),
             Some(Category::Science) => match self.selected.get(&Category::Science).copied() {
                 Some(super::science::OPTICS) => Some(Destination::Optics),
+                Some(super::science::SPEAKER_BOX) => Some(Destination::SpeakerProject),
                 _ => None,
             },
             Some(Category::Developer)
