@@ -29,7 +29,7 @@ Click empty space to add a color. Drag from one node to another to connect them.
 
 Hold **Shift** and drag a node to move it. Drag from empty space to box-select nodes, then Shift-drag any selected node to move the group. Press **Delete** to remove selected nodes and their links or a selected link alone. Keep at least one node in the graph.
 
-Scroll over a connecting ramp to add or remove intermediate colors. The hover count includes both endpoints. Click a ramp to set the exact number of intermediate colors and choose OKLab or RGB interpolation. Moving a node changes the layout only. Editing its color updates every connected ramp.
+Scroll over a connecting ramp to add or remove intermediate colors. The hover count includes both endpoints. Click a ramp to set the exact number of intermediate colors and choose OKLab or RGB interpolation. Right-click a shade on the connecting line or in the ramp preview to turn it into an editable node. Both halves keep their original colors and order. Moving a node changes the layout only. Editing its color updates every connected ramp.
 
 Select a node and choose an HSLuv view. Switching views preserves the selected color.
 

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub type Rgb = [u8; 3];
 pub const MAX_NODES: usize = 64;
+const MAX_RAMPS: usize = 128;
 pub const MAX_STEPS: u8 = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -18,6 +19,45 @@ pub struct Ramp {
     pub b: usize,
     pub steps: u8,
     pub perceptual: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<BlendRange>,
+}
+
+// Re-blending from a rounded 8-bit midpoint can alter the other shades.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct BlendRange {
+    a: Rgb,
+    b: Rgb,
+    intervals: u8,
+    start: u8,
+    end: u8,
+    perceptual: bool,
+}
+
+impl BlendRange {
+    fn sample(self, i: u8) -> Rgb {
+        if i == 0 {
+            return self.a;
+        }
+        if i == self.intervals {
+            return self.b;
+        }
+        mix(
+            self.a,
+            self.b,
+            i as f32 / self.intervals as f32,
+            self.perceptual,
+        )
+    }
+
+    fn matches(self, r: Ramp, a: Rgb, b: Rgb) -> bool {
+        self.intervals <= MAX_STEPS + 1
+            && self.end <= self.intervals
+            && self.end.checked_sub(self.start) == Some(r.steps + 1)
+            && self.perceptual == r.perceptual
+            && self.sample(self.start) == a
+            && self.sample(self.end) == b
+    }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Graph {
@@ -65,6 +105,7 @@ impl Default for Graph {
                 b,
                 steps: 3,
                 perceptual: true,
+                source: None,
             })
             .collect();
         Self { nodes, ramps }
@@ -76,7 +117,7 @@ impl Graph {
         let graph: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         if graph.nodes.is_empty()
             || graph.nodes.len() > MAX_NODES
-            || graph.ramps.len() > 128
+            || graph.ramps.len() > MAX_RAMPS
             || graph
                 .nodes
                 .iter()
@@ -133,7 +174,7 @@ impl Graph {
         {
             return Some(i);
         }
-        if self.ramps.len() >= 128 {
+        if self.ramps.len() >= MAX_RAMPS {
             return None;
         }
         self.ramps.push(Ramp {
@@ -141,6 +182,7 @@ impl Graph {
             b,
             steps,
             perceptual: true,
+            source: None,
         });
         Some(self.ramps.len() - 1)
     }
@@ -155,15 +197,63 @@ impl Graph {
             ramp.b -= usize::from(ramp.b > index);
         }
     }
-    pub fn ramp_colors(&self, r: Ramp) -> Vec<Rgb> {
+    fn blend_range(&self, r: Ramp) -> BlendRange {
         let a = self.nodes[r.a].rgb;
         let b = self.nodes[r.b].rgb;
-        let mut colors = vec![a];
-        colors.extend(
-            (1..=r.steps).map(|i| mix(a, b, i as f32 / (r.steps + 1) as f32, r.perceptual)),
+        // Changes to the endpoints, step count or blend mode start a local blend.
+        r.source
+            .filter(|s| s.matches(r, a, b))
+            .unwrap_or(BlendRange {
+                a,
+                b,
+                intervals: r.steps + 1,
+                start: 0,
+                end: r.steps + 1,
+                perceptual: r.perceptual,
+            })
+    }
+    pub fn ramp_colors(&self, r: Ramp) -> Vec<Rgb> {
+        let range = self.blend_range(r);
+        (range.start..=range.end).map(|i| range.sample(i)).collect()
+    }
+    pub fn split_ramp(&mut self, index: usize, fraction: f32) -> Option<usize> {
+        let r = *self.ramps.get(index)?;
+        if r.steps == 0 || self.nodes.len() >= MAX_NODES || self.ramps.len() >= MAX_RAMPS {
+            return None;
+        }
+        // The canvas and inspector both paint equal-width cells including the ends.
+        let cells = f32::from(r.steps + 2);
+        let shade = ((fraction * cells) as u8).clamp(1, r.steps);
+        let t = (f32::from(shade) + 0.5) / cells;
+        let a = self.nodes[r.a].pos;
+        let b = self.nodes[r.b].pos;
+        let pos = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t);
+        let range = self.blend_range(r);
+        let mid = range.start + shade;
+        let id = self.nodes.len();
+        self.nodes.push(Node {
+            pos,
+            rgb: range.sample(mid),
+        });
+        self.ramps[index] = Ramp {
+            b: id,
+            steps: shade - 1,
+            source: Some(BlendRange { end: mid, ..range }),
+            ..r
+        };
+        self.ramps.insert(
+            index + 1,
+            Ramp {
+                a: id,
+                steps: r.steps - shade,
+                source: Some(BlendRange {
+                    start: mid,
+                    ..range
+                }),
+                ..r
+            },
         );
-        colors.push(b);
-        colors
+        Some(id)
     }
     pub fn colors(&self) -> Vec<Rgb> {
         let mut seen = std::collections::HashSet::new();
@@ -189,6 +279,31 @@ mod tests {
         assert_eq!(Graph::load(&json).unwrap(), g);
         g.ramps[0].a = 99;
         assert!(Graph::load(&serde_json::to_vec(&g).unwrap()).is_err());
+    }
+    #[test]
+    fn splitting_preserves_order_and_exact_shades_across_edits_and_reload() {
+        for perceptual in [false, true] {
+            let mut g = Graph::default();
+            g.ramps[1].steps = 11;
+            g.ramps[1].perceptual = perceptual;
+            let before = g.colors();
+            let middle = g.ramp_colors(g.ramps[1])[6];
+            let id = g.split_ramp(1, 0.5).unwrap();
+            assert_eq!(g.nodes[id].rgb, middle);
+            assert_eq!((g.ramps[1].steps, g.ramps[2].steps), (5, 5));
+            assert_eq!((g.ramps[1].b, g.ramps[2].a), (id, id));
+            assert_eq!(g.colors(), before);
+            g.split_ramp(2, 1.5 / 7.).unwrap();
+            assert_eq!((g.ramps[2].steps, g.ramps[3].steps), (0, 4));
+            assert_eq!(g.split_ramp(2, 0.5), None);
+            let mut g = Graph::load(&serde_json::to_vec(&g).unwrap()).unwrap();
+            assert_eq!(g.colors(), before);
+            g.nodes[id].rgb = [0; 3];
+            assert_eq!(
+                g.ramp_colors(g.ramps[1])[3],
+                mix(g.nodes[1].rgb, [0; 3], 0.5, perceptual)
+            );
+        }
     }
     #[test]
     fn midpoint_depends_on_blend_space() {

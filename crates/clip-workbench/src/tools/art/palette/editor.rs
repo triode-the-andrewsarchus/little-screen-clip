@@ -188,12 +188,10 @@ impl Editor {
             .map(|n| area.min + Vec2::from(n.pos) * area.size())
             .collect();
         let marquee = self.drag_nodes(&r, area, &mut positions);
-        let target = |point| gestures::node_at(&positions, point);
+
         let hover = r.hover_pos();
-        let ramp = hover
-            .filter(|_| self.drag.is_none())
-            .and_then(|pos| self.ramp_at(&positions, pos));
-        self.scroll_ramp(ui, ramp);
+        let ramp = self.ramp_gestures(ui, &r, area, &mut positions);
+        let target = |point| gestures::node_at(&positions, point);
         self.draw_ramps(&p, &positions, ramp);
         if r.clicked()
             && let Some(pos) = r.interact_pointer_pos()
@@ -236,6 +234,11 @@ impl Editor {
         } else {
             egui::CursorIcon::Crosshair
         });
+    }
+    fn promote(&mut self, index: usize, fraction: f32) -> Option<usize> {
+        let id = self.graph.split_ramp(index, fraction)?;
+        self.select(Selection::Node(id));
+        Some(id)
     }
     fn draw_ramps(&self, p: &egui::Painter, points: &[Pos2], hover: Option<usize>) {
         for (i, &r) in self.graph.ramps.iter().enumerate() {
@@ -322,14 +325,14 @@ impl Editor {
                 }
             }
             Selection::Ramp(i) => {
-                ui.weak("Select a node to edit its color");
+                ui.weak("Right-click a shade to make it a node");
                 picker.heading("Ramp");
                 picker.add_space(12.);
                 let colors = self.graph.ramp_colors(self.graph.ramps[i]);
                 let r = &mut self.graph.ramps[i];
-                let (rect, _) = picker.allocate_exact_size(
+                let (rect, bar) = picker.allocate_exact_size(
                     vec2(picker.available_width(), height * 0.33),
-                    Sense::hover(),
+                    Sense::click(),
                 );
                 for (i, &c) in colors.iter().enumerate() {
                     let w = rect.width() / colors.len() as f32;
@@ -360,6 +363,11 @@ impl Editor {
                         }
                     }
                 });
+                if bar.secondary_clicked()
+                    && let Some(pos) = bar.interact_pointer_pos()
+                {
+                    self.promote(i, (pos.x - rect.left()) / rect.width());
+                }
             }
             Selection::None => {
                 ui.weak("Click to add · drag to select");

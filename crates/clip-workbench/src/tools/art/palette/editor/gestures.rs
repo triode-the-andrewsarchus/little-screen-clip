@@ -124,19 +124,48 @@ impl Editor {
         }
     }
 
-    pub(super) fn ramp_at(&self, points: &[Pos2], pos: Pos2) -> Option<usize> {
+    pub(super) fn ramp_gestures(
+        &mut self,
+        ui: &Ui,
+        r: &Response,
+        area: Rect,
+        positions: &mut Vec<Pos2>,
+    ) -> Option<usize> {
+        let hit = r
+            .hover_pos()
+            .filter(|_| self.drag.is_none())
+            .and_then(|pos| self.ramp_at(positions, pos));
+        let ramp = if r.secondary_clicked()
+            && let Some((i, t)) = hit
+            && let Some(id) = self.promote(i, t)
+        {
+            positions.push(area.min + egui::Vec2::from(self.graph.nodes[id].pos) * area.size());
+            None
+        } else {
+            hit.map(|(i, _)| i)
+        };
+        self.scroll_ramp(ui, ramp);
+        ramp
+    }
+
+    fn ramp_at(&self, points: &[Pos2], pos: Pos2) -> Option<(usize, f32)> {
         if node_at(points, pos).is_some() {
             return None;
         }
-        self.graph.ramps.iter().rposition(|r| {
-            let a = points[r.a];
-            let ab = points[r.b] - a;
-            let t = ((pos - a).dot(ab) / ab.length_sq().max(1e-5)).clamp(0., 1.);
-            (a + ab * t).distance(pos) <= 11.
-        })
+        self.graph
+            .ramps
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, r)| {
+                let a = points[r.a];
+                let ab = points[r.b] - a;
+                let t = ((pos - a).dot(ab) / ab.length_sq().max(1e-5)).clamp(0., 1.);
+                ((a + ab * t).distance(pos) <= 11.).then_some((i, t))
+            })
     }
 
-    pub(super) fn scroll_ramp(&mut self, ui: &Ui, hover: Option<usize>) {
+    fn scroll_ramp(&mut self, ui: &Ui, hover: Option<usize>) {
         if self.wheel_target != hover {
             ui.ctx().request_repaint();
             self.wheel_target = hover;
