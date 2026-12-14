@@ -46,7 +46,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-workbench/src/workbench/{header,viewers,rolling_editor}.rs`, `rolling_audio_strip.rs`, `lib.rs`, `canvas/panels.rs`, `script_editor.rs`.
   - Stabilize conditional header status row, prevent full-window blankout on viewer open, deduplicate colliding `RIGHT_TOP` foreground overlays, stabilize rolling audio strip wrap & button widths, move `PromptApp` feedback off top injection, keep persistent canvas/script status rows and fixed footer height.
 
-- [ ] **B8 — Binary Diff Studio layout stability**:
+- [x] **B8 — Binary Diff Studio layout stability**:
   - `crates/clip-studios/src/binary_diff_view/{chrome,navigation}.rs`.
   - Fix +58 px byte-hover footer jump; eliminate deferred toolbar/minimap/sidebar pop-in; move search match count and navigation buttons to the right of `TextEdit`.
 

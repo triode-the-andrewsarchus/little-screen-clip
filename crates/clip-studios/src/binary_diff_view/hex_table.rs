@@ -7,27 +7,47 @@ impl BinaryDiffViewState {
         palette: &AppPalette,
         available_height: f32,
     ) {
-        if self.is_computing {
-            ui.vertical_centered(|ui| {
-                ui.add_space(80.0);
-                ui.spinner();
-                ui.add_space(16.0);
-                ui.label(
-                    egui::RichText::new("Aligning binary sequences using Myers LCS diff...")
-                        .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
-                        .color(crate::ui_ext::contrast_text_c32_on(
-                            hex_to_c32(&palette.colors.canvas),
-                            hex_to_c32(&palette.colors.canvas),
-                            Some(hex_to_c32(&palette.harmonies.base)),
-                            palette,
-                        )),
-                );
-            });
-            return;
-        }
-
         let Some(res) = &self.result else {
-            ui.label("No diff result available.");
+            let avail_w = ui.available_width().max(1.0);
+            let show_busy = crate::ui_ext::debounced_busy(
+                ui.ctx(),
+                ui.scope_id().with("binary_diff_table_busy"),
+                self.is_computing,
+                crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
+            ui.allocate_ui_with_layout(
+                Vec2::new(avail_w, available_height),
+                egui::Layout::top_down(egui::Align::Center),
+                |ui| {
+                    ui.add_space((available_height * 0.35).max(16.0));
+                    if show_busy {
+                        ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
+                        ui.add_space(crate::ui_ext::SPACE_SM);
+                        ui.label(
+                            egui::RichText::new(
+                                "Aligning binary sequences using Myers LCS diff...",
+                            )
+                            .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
+                            .color(
+                                crate::ui_ext::contrast_text_c32_on(
+                                    hex_to_c32(&palette.colors.canvas),
+                                    hex_to_c32(&palette.colors.canvas),
+                                    Some(hex_to_c32(&palette.harmonies.base)),
+                                    palette,
+                                ),
+                            ),
+                        );
+                    } else if !self.is_computing {
+                        crate::ui_ext::empty_state(
+                            ui,
+                            Icon::BinaryDiff,
+                            "No diff result available",
+                            Some("Load two binary inputs to inspect differences."),
+                            palette,
+                        );
+                    }
+                },
+            );
             return;
         };
         let min_width = Self::natural_table_width(res.bytes_per_row) * Self::MIN_HEX_FONT_SIZE

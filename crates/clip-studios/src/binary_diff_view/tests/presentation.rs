@@ -519,3 +519,146 @@ fn fragmented_diffs_bound_draw_work_and_reveal_the_last_card() {
         );
     }
 }
+
+#[test]
+fn binary_diff_keeps_chrome_footer_and_search_positions_invariant() {
+    let left = b"header shared-left tail".to_vec();
+    let right = b"header altered-right tail".to_vec();
+    let mut state = BinaryDiffViewState::new(
+        "left-source.bin".into(),
+        left.clone(),
+        "right-source.bin".into(),
+        right.clone(),
+    );
+    if let Some(ticket) = state.compute_ticket.take() {
+        ticket.cancel();
+    }
+    state.receiver = None;
+
+    let ctx = egui::Context::default();
+    crate::ui_ext::configure_workbench_style(&ctx);
+    let palette = AppPalette::default();
+    let host = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280.0, 800.0));
+    let mut time = 0.0;
+
+    let render = |state: &mut BinaryDiffViewState, time: &mut f64| {
+        *time += 0.05;
+        clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(host),
+                time: Some(*time),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        state.render_ui(ui, ctx, &palette, &mut false);
+                    })
+                });
+            },
+        )
+    };
+
+    let text_pos = |output: &egui::FullOutput, needle: &str| -> Option<egui::Pos2> {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().contains(needle) => Some(text.pos),
+                _ => None,
+            })
+    };
+
+    // Frame 1: while is_computing == true and result.is_none(), toolbar & Diffs sidebar are already mounted
+    // and fast (<180ms) loads do not flash the computing banner.
+    let pending = render(&mut state, &mut time);
+    assert!(
+        text_pos(&pending, "Aligned [Tab]").is_some(),
+        "mode bar should mount immediately while computing"
+    );
+    assert!(
+        text_pos(&pending, "Diffs (0)").is_some(),
+        "differences panel should mount immediately while computing"
+    );
+    assert!(
+        text_pos(&pending, "Aligning binary sequences").is_none(),
+        "fast loading should be debounced for the first 180 ms"
+    );
+    let pending_inspect_y = text_pos(&pending, "INSPECT:")
+        .expect("footer inspect prompt")
+        .y;
+    let pending_search_x = text_pos(&pending, "Search Hex / ASCII...")
+        .expect("search field hint")
+        .x;
+
+    // Result arrives without hover or search results: Y positions stay invariant.
+    state.result = Some(compute_binary_diff(
+        "left-source.bin",
+        &left,
+        "right-source.bin",
+        &right,
+        BinaryDiffMode::Aligned,
+        8,
+    ));
+    state.is_computing = false;
+    let ready = render(&mut state, &mut time);
+    let ready_inspect_y = text_pos(&ready, "INSPECT:")
+        .expect("ready footer inspect")
+        .y;
+    let header_offset_y = text_pos(&ready, "Offset L").expect("hex table header").y;
+    assert!(
+        (pending_inspect_y - ready_inspect_y).abs() < 1.0,
+        "footer inspect Y jumped after result loaded: {pending_inspect_y} -> {ready_inspect_y}"
+    );
+    let ready_search_x = text_pos(&ready, "Search Hex / ASCII...")
+        .expect("ready search hint")
+        .x;
+    assert!(
+        (pending_search_x - ready_search_x).abs() < 1.0,
+        "search box X shifted after result loaded: {pending_search_x} -> {ready_search_x}"
+    );
+
+    // Hovering a byte keeps footer Y and hex header Y invariant (no +58 px jump).
+    state.hovered_cell = Some((0, 0));
+    let hovered = render(&mut state, &mut time);
+    let hovered_inspect_y = text_pos(&hovered, "INSPECT:")
+        .expect("hovered footer inspect")
+        .y;
+    let hovered_header_y = text_pos(&hovered, "Offset L")
+        .expect("hovered hex table header")
+        .y;
+    assert!(
+        (ready_inspect_y - hovered_inspect_y).abs() < 1.0,
+        "hovering a byte jumped footer Y: {ready_inspect_y} -> {hovered_inspect_y}"
+    );
+    assert!(
+        (header_offset_y - hovered_header_y).abs() < 1.0,
+        "hovering a byte shifted hex table Y: {header_offset_y} -> {hovered_header_y}"
+    );
+
+    // Entering a matching search query keeps the search input box at the exact same X coordinate
+    // and places the match count to its right.
+    state.search_query = "header".into();
+    state.update_search();
+    let searched = render(&mut state, &mut time);
+    let searched_query_x = text_pos(&searched, "header").expect("search query text").x;
+    let match_count_pos = searched
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.text() == "1/1" => {
+                Some(text.visual_bounding_rect().min)
+            }
+            _ => None,
+        })
+        .expect("exact search match count");
+    assert!(
+        (ready_search_x - searched_query_x).abs() < 1.0,
+        "search input shifted horizontally when matches appeared: {ready_search_x} -> {searched_query_x}"
+    );
+    assert!(
+        match_count_pos.x > searched_query_x,
+        "match count ({match_count_pos:?}) should appear to the right of search box ({searched_query_x})"
+    );
+}

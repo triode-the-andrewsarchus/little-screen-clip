@@ -2,18 +2,9 @@ use super::*;
 
 impl BinaryDiffViewState {
     pub(super) fn render_minimap(&mut self, ui: &mut egui::Ui, palette: &AppPalette, avail_h: f32) {
-        let Some(ref res) = self.result else {
-            return;
-        };
-
-        let total_rows = res.rows.len();
-        if total_rows == 0 {
-            return;
-        }
-
         let width = 16.0;
         let (rect, response) = ui.allocate_exact_size(
-            Vec2::new(width, avail_h - 10.0),
+            Vec2::new(width, (avail_h - 10.0).max(20.0)),
             egui::Sense::click_and_drag(),
         );
 
@@ -29,6 +20,15 @@ impl BinaryDiffViewState {
             Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel)),
             egui::StrokeKind::Middle,
         );
+
+        let Some(ref res) = self.result else {
+            return;
+        };
+
+        let total_rows = res.rows.len();
+        if total_rows == 0 {
+            return;
+        }
 
         // Aggregate into screen-sized bins. Millions of tiny blocks should
         // neither allocate millions of shapes nor create card display strings.
@@ -137,9 +137,8 @@ impl BinaryDiffViewState {
         avail_h: f32,
         panel_width: f32,
     ) {
-        let Some(ref res) = self.result else {
-            return;
-        };
+        let diff_count = self.result.as_ref().map_or(0, |res| res.diff_blocks.len());
+        let has_result = self.result.is_some();
 
         let mut do_next = false;
         let mut do_prev = false;
@@ -155,7 +154,7 @@ impl BinaryDiffViewState {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(
-                                egui::RichText::new(format!("Diffs ({})", res.diff_blocks.len()))
+                                egui::RichText::new(format!("Diffs ({})", diff_count))
                                     .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
                                     .strong()
                                     .color(crate::ui_ext::contrast_text_c32_on(
@@ -169,40 +168,59 @@ impl BinaryDiffViewState {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let next_btn = crate::ui_ext::icon_button(
-                                        Icon::ArrowDown,
-                                        14.0,
-                                        hex_to_c32(&palette.colors.surface_panel),
-                                        None,
-                                        palette,
-                                    );
-                                    if ui
-                                        .add(next_btn)
-                                        .on_hover_text("Next Difference [J]")
-                                        .clicked()
-                                    {
-                                        do_next = true;
-                                    }
-                                    let prev_btn = crate::ui_ext::icon_button(
-                                        Icon::ArrowUp,
-                                        14.0,
-                                        hex_to_c32(&palette.colors.surface_panel),
-                                        None,
-                                        palette,
-                                    );
-                                    if ui
-                                        .add(prev_btn)
-                                        .on_hover_text("Previous Difference [K]")
-                                        .clicked()
-                                    {
-                                        do_prev = true;
-                                    }
+                                    ui.add_enabled_ui(has_result && diff_count > 0, |ui| {
+                                        let next_btn = crate::ui_ext::icon_button(
+                                            Icon::ArrowDown,
+                                            14.0,
+                                            hex_to_c32(&palette.colors.surface_panel),
+                                            None,
+                                            palette,
+                                        );
+                                        if ui
+                                            .add(next_btn)
+                                            .on_hover_text("Next Difference [J]")
+                                            .clicked()
+                                        {
+                                            do_next = true;
+                                        }
+                                        let prev_btn = crate::ui_ext::icon_button(
+                                            Icon::ArrowUp,
+                                            14.0,
+                                            hex_to_c32(&palette.colors.surface_panel),
+                                            None,
+                                            palette,
+                                        );
+                                        if ui
+                                            .add(prev_btn)
+                                            .on_hover_text("Previous Difference [K]")
+                                            .clicked()
+                                        {
+                                            do_prev = true;
+                                        }
+                                    });
                                 },
                             );
                         });
                     });
 
                 ui.separator();
+
+                let Some(ref res) = self.result else {
+                    if self.is_computing {
+                        ui.add_space(20.0);
+                        ui.vertical_centered(|ui| {
+                            crate::ui_ext::loading_slot(
+                                ui,
+                                ui.scope_id().with("binary_diff_panel_spinner"),
+                                self.is_computing,
+                                Some("Computing diffs…"),
+                                (panel_width - 16.0).max(80.0),
+                                palette,
+                            );
+                        });
+                    }
+                    return;
+                };
 
                 if res.diff_blocks.is_empty() {
                     ui.add_space(20.0);
@@ -407,96 +425,130 @@ impl BinaryDiffViewState {
     }
 
     pub(super) fn render_footer_inspection(&self, ui: &mut egui::Ui, palette: &AppPalette) {
-        if let (Some(res), Some((row_idx, col_idx))) = (&self.result, self.hovered_cell)
-            && let Some(row) = res.rows.get(row_idx)
-        {
-            let l_cell = row.left_cells.get(col_idx);
-            let r_cell = row.right_cells.get(col_idx);
+        let inspection_surface = hex_to_c32(&palette.colors.surface_recessed);
+        let inspection_text = |preferred| {
+            crate::ui_ext::contrast_text_c32_on(
+                inspection_surface,
+                inspection_surface,
+                Some(preferred),
+                palette,
+            )
+        };
+        let row = self.hovered_cell.and_then(|(row_idx, col_idx)| {
+            self.result
+                .as_ref()
+                .and_then(|res| res.rows.get(row_idx))
+                .map(|row| (row, col_idx))
+        });
 
-            egui::Frame::NONE
-                    .fill(hex_to_c32(&palette.colors.surface_recessed))
-                    .stroke(Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel)))
-                    .inner_margin(egui::Margin::symmetric(14, 6))
-                    .show(ui, |ui| {
-                        let inspection_surface = hex_to_c32(&palette.colors.surface_recessed);
-                        let inspection_text = |preferred| {
-                            crate::ui_ext::contrast_text_c32_on(
-                                inspection_surface,
-                                inspection_surface,
-                                Some(preferred),
-                                palette,
-                            )
-                        };
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                egui::RichText::new("INSPECT: ")
-                                    .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
-                                    .strong()
-                                    .color(inspection_text(hex_to_c32(&palette.harmonies.base))),
-                            );
+        egui::Frame::NONE
+            .fill(inspection_surface)
+            .stroke(Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel)))
+            .inner_margin(egui::Margin::symmetric(14, 6))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(40.0);
+                if let Some((row, col_idx)) = row {
+                    let l_cell = row.left_cells.get(col_idx);
+                    let r_cell = row.right_cells.get(col_idx);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            egui::RichText::new("INSPECT: ")
+                                .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
+                                .strong()
+                                .color(inspection_text(hex_to_c32(&palette.harmonies.base))),
+                        );
 
-                            // Left cell details
-                            if let Some(c) = l_cell {
-                                if let Some(b) = c.byte_val {
-                                    let off_str = c.offset.map(|o| format!("0x{:08X}", o)).unwrap_or_else(|| "none".to_string());
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "LEFT: 0x{:02X} (Dec: {}, Bin: {:08b}, ASCII: '{}', Off: {})",
-                                            b, b, b, byte_to_ascii_char(b), off_str
-                                        ))
-                                        .font(FontId::monospace(crate::ui_ext::BODY_FONT_SIZE))
-                                        .color(hex_to_c32(&palette.colors.text_primary)),
-                                    );
-                                } else {
-                                    ui.label(
-                                        egui::RichText::new("LEFT: <GAP (Deletion)>")
-                                            .font(FontId::monospace(crate::ui_ext::BODY_FONT_SIZE))
-                                            .color(inspection_text(hex_to_c32(&palette.diff_del))),
-                                    );
-                                }
-                            }
-
-                            ui.separator();
-
-                            // Diff status
-                            let (kind_txt, kind_col) = match (l_cell.map(|c| c.kind), r_cell.map(|c| c.kind)) {
-                                (Some(DiffKind::Match), _) => ("MATCH (=)", hex_to_c32(&palette.diff_add)),
-                                (Some(DiffKind::Mismatch), _) => ("MISMATCH (≠)", hex_to_c32(&palette.diff_mod)),
-                                (Some(DiffKind::LeftOnly), _) => ("LEFT ONLY (DELETION)", hex_to_c32(&palette.diff_del)),
-                                (Some(DiffKind::RightOnly), _) => ("RIGHT ONLY (INSERTION)", hex_to_c32(&palette.diff_add)),
-                                _ => ("UNKNOWN", hex_to_c32(&palette.colors.text_secondary)),
-                            };
-                            ui.label(
-                                egui::RichText::new(format!("DIFF: {}", kind_txt))
+                        // Left cell details
+                        if let Some(c) = l_cell {
+                            if let Some(b) = c.byte_val {
+                                let off_str = c
+                                    .offset
+                                    .map(|o| format!("0x{:08X}", o))
+                                    .unwrap_or_else(|| "none".to_string());
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "LEFT: 0x{:02X} (Dec: {}, Bin: {:08b}, ASCII: '{}', Off: {})",
+                                        b,
+                                        b,
+                                        b,
+                                        byte_to_ascii_char(b),
+                                        off_str
+                                    ))
                                     .font(FontId::monospace(crate::ui_ext::BODY_FONT_SIZE))
-                                    .strong()
-                                    .color(inspection_text(kind_col)),
-                            );
-
-                            ui.separator();
-
-                            // Right cell details
-                            if let Some(c) = r_cell {
-                                if let Some(b) = c.byte_val {
-                                    let off_str = c.offset.map(|o| format!("0x{:08X}", o)).unwrap_or_else(|| "none".to_string());
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "RIGHT: 0x{:02X} (Dec: {}, Bin: {:08b}, ASCII: '{}', Off: {})",
-                                            b, b, b, byte_to_ascii_char(b), off_str
-                                        ))
+                                    .color(hex_to_c32(&palette.colors.text_primary)),
+                                );
+                            } else {
+                                ui.label(
+                                    egui::RichText::new("LEFT: <GAP (Deletion)>")
                                         .font(FontId::monospace(crate::ui_ext::BODY_FONT_SIZE))
-                                        .color(hex_to_c32(&palette.colors.text_primary)),
-                                    );
-                                } else {
-                                    ui.label(
-                                        egui::RichText::new("RIGHT: <GAP (Insertion)>")
-                                            .font(FontId::monospace(crate::ui_ext::BODY_FONT_SIZE))
-                                            .color(inspection_text(hex_to_c32(&palette.diff_add))),
-                                    );
-                                }
+                                        .color(inspection_text(hex_to_c32(&palette.diff_del))),
+                                );
                             }
-                        });
+                        }
+
+                        ui.separator();
+
+                        // Diff status
+                        let (kind_txt, kind_col) = match (l_cell.map(|c| c.kind), r_cell.map(|c| c.kind)) {
+                            (Some(DiffKind::Match), _) => ("MATCH (=)", hex_to_c32(&palette.diff_add)),
+                            (Some(DiffKind::Mismatch), _) => ("MISMATCH (≠)", hex_to_c32(&palette.diff_mod)),
+                            (Some(DiffKind::LeftOnly), _) => ("LEFT ONLY (DELETION)", hex_to_c32(&palette.diff_del)),
+                            (Some(DiffKind::RightOnly), _) => ("RIGHT ONLY (INSERTION)", hex_to_c32(&palette.diff_add)),
+                            _ => ("UNKNOWN", hex_to_c32(&palette.colors.text_secondary)),
+                        };
+                        ui.label(
+                            egui::RichText::new(format!("DIFF: {}", kind_txt))
+                                .font(FontId::monospace(crate::ui_ext::BODY_FONT_SIZE))
+                                .strong()
+                                .color(inspection_text(kind_col)),
+                        );
+
+                        ui.separator();
+
+                        // Right cell details
+                        if let Some(c) = r_cell {
+                            if let Some(b) = c.byte_val {
+                                let off_str = c
+                                    .offset
+                                    .map(|o| format!("0x{:08X}", o))
+                                    .unwrap_or_else(|| "none".to_string());
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "RIGHT: 0x{:02X} (Dec: {}, Bin: {:08b}, ASCII: '{}', Off: {})",
+                                        b,
+                                        b,
+                                        b,
+                                        byte_to_ascii_char(b),
+                                        off_str
+                                    ))
+                                    .font(FontId::monospace(crate::ui_ext::BODY_FONT_SIZE))
+                                    .color(hex_to_c32(&palette.colors.text_primary)),
+                                );
+                            } else {
+                                ui.label(
+                                    egui::RichText::new("RIGHT: <GAP (Insertion)>")
+                                        .font(FontId::monospace(crate::ui_ext::BODY_FONT_SIZE))
+                                        .color(inspection_text(hex_to_c32(&palette.diff_add))),
+                                );
+                            }
+                        }
                     });
-        }
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            egui::RichText::new("INSPECT: ")
+                                .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
+                                .strong()
+                                .color(inspection_text(hex_to_c32(&palette.harmonies.base))),
+                        );
+                        ui.label(
+                            egui::RichText::new("Hover a byte cell to inspect hex, decimal, binary, ASCII, and offset.")
+                                .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
+                                .color(hex_to_c32(&palette.colors.text_muted)),
+                        );
+                    });
+                }
+            });
     }
 }

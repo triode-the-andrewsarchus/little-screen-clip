@@ -79,9 +79,7 @@ impl BinaryDiffViewState {
             .with_escape_hatch(hatch)
             .with_footer_hints("Navigation: [Esc] Close • [Tab] Mode • [S] Swap • [J/K/←/↑/→/↓] Diff Nav • [0/1/2] Width • [Search] Hex/ASCII");
 
-        if self.is_computing {
-            shell = shell.with_badge("Computing...", Some(hex_to_c32(&palette.harmonies.base)));
-        } else if let Some(ref res) = self.result {
+        if let Some(ref res) = self.result {
             let pct_color = if res.stats.similarity_pct >= 90.0 {
                 hex_to_c32(&palette.diff_add)
             } else if res.stats.similarity_pct >= 50.0 {
@@ -104,6 +102,14 @@ impl BinaryDiffViewState {
                     alignment_note,
                     res.diff_blocks.len()
                 ));
+        }
+        if crate::ui_ext::debounced_busy(
+            ctx,
+            ui.scope_id().with("binary_diff_computing_badge"),
+            self.is_computing,
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        ) {
+            shell = shell.with_badge("Computing...", Some(hex_to_c32(&palette.harmonies.base)));
         }
 
         egui::Frame::NONE
@@ -158,10 +164,11 @@ impl BinaryDiffViewState {
 
                 ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
 
-                let footer_height = if self.hovered_cell.is_some() { 110.0 } else { 52.0 };
+                // Keep footer height constant whether a byte is hovered or not so the viewport never jumps.
                 egui::Panel::bottom(ui.scope_id().with("binary-diff-footer"))
                     .resizable(false)
-                    .min_size(footer_height)
+                    .min_size(110.0)
+                    .max_size(110.0)
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
                         self.render_footer_inspection(ui, palette);
@@ -219,15 +226,17 @@ impl BinaryDiffViewState {
         let b_med = hex_to_c32(&palette.colors.surface_panel);
         let f_low = hex_to_c32(&palette.colors.text_muted);
 
-        let Some(ref res) = self.result else {
-            return;
-        };
-
-        let match_count = res.stats.match_count;
-        let mismatch_count = res.stats.mismatch_count;
-        let left_only_count = res.stats.left_only_count;
-        let right_only_count = res.stats.right_only_count;
-        let diff_blocks_len = res.diff_blocks.len();
+        let has_result = self.result.is_some();
+        let (match_count, mismatch_count, left_only_count, right_only_count, diff_blocks_len) =
+            self.result.as_ref().map_or((0, 0, 0, 0, 0), |res| {
+                (
+                    res.stats.match_count,
+                    res.stats.mismatch_count,
+                    res.stats.left_only_count,
+                    res.stats.right_only_count,
+                    res.diff_blocks.len(),
+                )
+            });
         let search_len = self.nav.search_matches.len();
         let search_idx = self.nav.current_search_idx;
 
@@ -330,6 +339,9 @@ impl BinaryDiffViewState {
                     );
                 });
                 ui.horizontal_wrapped(|ui| {
+                    if !has_result {
+                        ui.disable();
+                    }
                     let next_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
                         Some(Icon::ArrowDown),
                         "Next [J]",
@@ -348,6 +360,16 @@ impl BinaryDiffViewState {
                     }
 
                     ui.add_space(crate::ui_ext::SPACE_SM);
+
+                    let search_edit = ui.add_sized(
+                        [180.0, crate::ui_ext::CONTROL_HEIGHT],
+                        egui::TextEdit::singleline(&mut self.search_query)
+                            .id(egui::Id::unique("binary_diff_search_field"))
+                            .hint_text("Search Hex / ASCII..."),
+                    );
+                    if search_edit.changed() {
+                        do_search = true;
+                    }
 
                     if search_len > 0 {
                         let canvas = hex_to_c32(&palette.colors.canvas);
@@ -371,16 +393,6 @@ impl BinaryDiffViewState {
                         if ui.add(up_btn).clicked() {
                             prev_search = true;
                         }
-                    }
-
-                    let search_edit = ui.add_sized(
-                        [180.0, crate::ui_ext::CONTROL_HEIGHT],
-                        egui::TextEdit::singleline(&mut self.search_query)
-                            .id(egui::Id::unique("binary_diff_search_field"))
-                            .hint_text("Search Hex / ASCII..."),
-                    );
-                    if search_edit.changed() {
-                        do_search = true;
                     }
                 });
             });
