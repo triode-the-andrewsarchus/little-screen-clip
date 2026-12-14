@@ -109,23 +109,35 @@ impl WorkbenchApp {
             {
                 let mut cancel = false;
                 show_viewer_panel(root, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(if self.image_load_job.is_some() {
-                            "Loading image…"
-                        } else if self.office_load_job.is_some() {
-                            "Converting document…"
-                        } else if self.spreadsheet_load_job.is_some() {
-                            "Loading spreadsheet…"
-                        } else if self.midi_load_job.is_some() {
-                            "Loading MIDI…"
-                        } else {
-                            "Loading text…"
-                        });
-                        cancel = ui
-                            .add(ButtonRole::Secondary.button("Cancel [Esc]", &self.ui_palette))
-                            .clicked();
-                    });
+                    let message = if self.image_load_job.is_some() {
+                        "Loading image…"
+                    } else if self.office_load_job.is_some() {
+                        "Converting document…"
+                    } else if self.spreadsheet_load_job.is_some() {
+                        "Loading spreadsheet…"
+                    } else if self.midi_load_job.is_some() {
+                        "Loading MIDI…"
+                    } else {
+                        "Loading text…"
+                    };
+                    ui.allocate_ui_with_layout(
+                        ui.available_size().max(egui::vec2(1.0, 120.0)),
+                        egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                        |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.add(egui::Spinner::new().size(20.0));
+                                ui.add_space(ui_ext::SPACE_XS);
+                                ui.label(message);
+                                ui.add_space(ui_ext::SPACE_SM);
+                                cancel = ui
+                                    .add(
+                                        ButtonRole::Secondary
+                                            .button("Cancel [Esc]", &self.ui_palette),
+                                    )
+                                    .clicked();
+                            });
+                        },
+                    );
                 });
                 if cancel || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
                     self.cancel_preview_loads();
@@ -160,13 +172,24 @@ impl WorkbenchApp {
             }
             ViewerSession::ImageLoading(_) => {
                 show_viewer_panel(root, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Loading image…");
-                        close = ui
-                            .add(ButtonRole::Secondary.button("Cancel [Esc]", &self.ui_palette))
-                            .clicked();
-                    });
+                    ui.allocate_ui_with_layout(
+                        ui.available_size().max(egui::vec2(1.0, 120.0)),
+                        egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                        |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.add(egui::Spinner::new().size(20.0));
+                                ui.add_space(ui_ext::SPACE_XS);
+                                ui.label("Loading image…");
+                                ui.add_space(ui_ext::SPACE_SM);
+                                close = ui
+                                    .add(
+                                        ButtonRole::Secondary
+                                            .button("Cancel [Esc]", &self.ui_palette),
+                                    )
+                                    .clicked();
+                            });
+                        },
+                    );
                 });
                 close |= ctx.input(|input| input.key_pressed(egui::Key::Escape));
                 ctx.request_repaint_after(Duration::from_millis(40));
@@ -239,14 +262,20 @@ impl WorkbenchApp {
                     || message.starts_with("Text preview failed:")
             })
         {
+            let rolling_banner_visible = self.rolling_editor_job.is_some()
+                || self.status_msg.as_deref().is_some_and(|message| {
+                    message.starts_with("Could not open rolling audio selection:")
+                });
+            let overlay_y = if rolling_banner_visible { 56.0 } else { 12.0 };
             egui::Area::new(egui::Id::unique("image_load_status"))
                 .order(egui::Order::Foreground)
-                .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
+                .fade_in(false)
+                .anchor(egui::Align2::RIGHT_TOP, [-12.0, overlay_y])
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             if image_loading || text_loading {
-                                ui.spinner();
+                                ui.add(egui::Spinner::new().size(ui_ext::CONTROL_ICON_SIZE));
                                 ui.label(if image_loading {
                                     "Loading image…"
                                 } else {

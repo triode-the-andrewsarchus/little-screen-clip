@@ -138,12 +138,13 @@ impl WorkbenchApp {
         let mut dismiss = false;
         egui::Area::new(egui::Id::unique("rolling_audio_editor_handoff"))
             .order(egui::Order::Foreground)
+            .fade_in(false)
             .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if pending {
-                            ui.spinner();
+                            ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
                         }
                         ui.label(&message);
                         if active {

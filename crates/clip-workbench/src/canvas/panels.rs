@@ -201,21 +201,35 @@ impl NodeCanvasState {
             });
         });
 
-        // Keep status feedback in its own row so a long message never displaces
-        // or paints over the Undo, Redo, and Clear controls at compact widths.
-        if let Some((ref msg, is_err)) = self.status_message {
-            let col = if is_err {
-                hex_to_c32(&palette.diff_del)
-            } else {
-                hex_to_c32(&palette.diff_add)
-            };
-            ui.label(
-                egui::RichText::new(msg)
-                    .color(col)
-                    .size(BODY_FONT_SIZE)
-                    .strong(),
-            );
-        }
+        // Keep status feedback in its own fixed-min-height row so appearing or
+        // clearing a status message never bounces the node canvas below.
+        let min_status_h = ui
+            .text_style_height(&egui::TextStyle::Body)
+            .max(crate::ui_ext::COMPACT_CONTROL_HEIGHT);
+        ui.allocate_ui_with_layout(
+            Vec2::new(ui.available_width(), min_status_h),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_size(Vec2::new(ui.available_width(), min_status_h));
+                if let Some((ref msg, is_err)) = self.status_message {
+                    let col = if is_err {
+                        hex_to_c32(&palette.diff_del)
+                    } else {
+                        hex_to_c32(&palette.diff_add)
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(msg)
+                                .color(col)
+                                .size(BODY_FONT_SIZE)
+                                .strong(),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(msg);
+                }
+            },
+        );
     }
 
     pub(super) fn render_catalog_window(

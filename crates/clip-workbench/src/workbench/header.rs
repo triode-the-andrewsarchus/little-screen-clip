@@ -148,6 +148,19 @@ impl WorkbenchApp {
                     );
                 };
 
+                let mirror_pending = !self.state_loaded
+                    || (self.view == WorkbenchView::Palette
+                        && self.mirror_texture.is_none()
+                        && self.mirror_job.is_some());
+                let header_busy = mirror_pending || self.spreadsheet_load_job.is_some();
+                let header_busy_tip = if self.spreadsheet_load_job.is_some() {
+                    "Opening spreadsheet…"
+                } else if self.state_loaded {
+                    "Preparing preview…"
+                } else {
+                    "Loading clipboard…"
+                };
+
                 if ui.available_width() >= 560.0 {
                     ui.horizontal(|ui| {
                         paint_brand(ui);
@@ -166,6 +179,17 @@ impl WorkbenchApp {
                                 self.toggle_appearance(ctx);
                             }
                             self.render_mirror_presentation_controls(ui);
+                            if let Some(error) = &self.mirror_error {
+                                Icon::Alert
+                                    .ui(ui, ui_ext::CONTROL_ICON_SIZE, colors.warning)
+                                    .on_hover_text(format!("Preview unavailable: {error}"));
+                            }
+                            ui_ext::loading_icon_slot(
+                                ui,
+                                egui::Id::unique("wb_header_busy"),
+                                header_busy,
+                                header_busy_tip,
+                            );
                         });
                     });
                 } else {
@@ -185,43 +209,16 @@ impl WorkbenchApp {
                             self.toggle_appearance(ctx);
                         }
                         self.render_mirror_presentation_controls(ui);
-                    });
-                }
-
-                let mirror_pending = !self.state_loaded
-                    || (self.view == WorkbenchView::Palette
-                        && self.mirror_texture.is_none()
-                        && self.mirror_job.is_some());
-                if mirror_pending || self.mirror_error.is_some() || self.spreadsheet_load_job.is_some()
-                {
-                    ui.add_space(crate::ui_ext::SPACE_XS);
-                    ui.horizontal_wrapped(|ui| {
-                        if mirror_pending {
-                            ui.spinner();
-                            ui.label(
-                                egui::RichText::new(if self.state_loaded {
-                                    "Preparing preview…"
-                                } else {
-                                    "Loading clipboard…"
-                                })
-                                .size(ui_ext::SMALL_FONT_SIZE)
-                                .color(colors.text_muted),
-                            );
-                        }
+                        ui_ext::loading_icon_slot(
+                            ui,
+                            egui::Id::unique("wb_header_busy"),
+                            header_busy,
+                            header_busy_tip,
+                        );
                         if let Some(error) = &self.mirror_error {
-                            ui.label(
-                                egui::RichText::new(format!("Preview unavailable: {error}"))
-                                    .size(ui_ext::SMALL_FONT_SIZE)
-                                    .color(colors.warning),
-                            );
-                        }
-                        if self.spreadsheet_load_job.is_some() {
-                            ui.spinner();
-                            ui.label(
-                                egui::RichText::new("Opening spreadsheet…")
-                                    .size(ui_ext::SMALL_FONT_SIZE)
-                                    .color(colors.text_muted),
-                            );
+                            Icon::Alert
+                                .ui(ui, ui_ext::CONTROL_ICON_SIZE, colors.warning)
+                                .on_hover_text(format!("Preview unavailable: {error}"));
                         }
                     });
                 }

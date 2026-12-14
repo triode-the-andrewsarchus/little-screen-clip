@@ -377,13 +377,13 @@ impl RollingAudioStripState {
                 } else {
                     "Refresh"
                 };
+                let refresh_w =
+                    crate::ui_ext::equal_button_width(ui, &["Refresh", "Refreshing…"], true);
                 let refresh_btn = ui.add_enabled(
                     self.snapshot_job.is_none(),
-                    clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                        Some(Icon::RotateCw),
-                        refresh_label,
-                        palette,
-                    ),
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button_with_icon(Some(Icon::RotateCw), refresh_label, palette)
+                        .min_size(egui::vec2(refresh_w, crate::ui_ext::CONTROL_HEIGHT)),
                 );
                 if refresh_btn.clicked() {
                     self.load_snapshot();
@@ -448,12 +448,17 @@ impl RollingAudioStripState {
                     );
                 }
 
-                if self.playback_job.is_some() {
-                    ui.spinner();
+                if crate::ui_ext::debounced_busy(
+                    ui.ctx(),
+                    egui::Id::unique("wb_rolling_playback_busy"),
+                    self.playback_job.is_some(),
+                    crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+                ) {
+                    ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
                     ui.label("Preparing playback…");
                 }
                 if self.copy_pending() {
-                    ui.spinner();
+                    ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
                     ui.label("Preparing audio slice…");
                 }
                 for notice in [&self.copy_notice, &self.playback_notice] {

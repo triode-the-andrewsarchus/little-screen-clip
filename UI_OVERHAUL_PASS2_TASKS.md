@@ -42,7 +42,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-workbench/src/workbench/update.rs`, `workbench/background.rs`.
   - Remove top `"Preparing actions…"` bounce row; retain prior `palette_ops` during a 180 ms debounce; lock `"View …"` / `"Opening …"` widths via `equal_button_width`; replace transient `Panel::bottom("daemon_mutation_progress")` with overlay/footer slot; stop shifting selected row right by 24 px with conditional `Icon::Play`.
 
-- [ ] **B7 — Workbench header, viewers, overlays, rolling audio, canvas, script editor, prompt & footer**:
+- [x] **B7 — Workbench header, viewers, overlays, rolling audio, canvas, script editor, prompt & footer**:
   - `crates/clip-workbench/src/workbench/{header,viewers,rolling_editor}.rs`, `rolling_audio_strip.rs`, `lib.rs`, `canvas/panels.rs`, `script_editor.rs`.
   - Stabilize conditional header status row, prevent full-window blankout on viewer open, deduplicate colliding `RIGHT_TOP` foreground overlays, stabilize rolling audio strip wrap & button widths, move `PromptApp` feedback off top injection, keep persistent canvas/script status rows and fixed footer height.
 

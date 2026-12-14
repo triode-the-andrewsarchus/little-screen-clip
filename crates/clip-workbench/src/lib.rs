@@ -1043,19 +1043,14 @@ impl eframe::App for PromptApp {
                     .inner_margin(egui::Margin::symmetric(24, 20)),
             )
             .show(root, |ui| {
-                if self.pending.is_some() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Waiting for daemon operation to finish…");
-                    });
-                }
-                if let Some(error) = &self.error {
-                    ui.horizontal(|ui| {
-                        Icon::Alert.ui(ui, 18.0, hex_to_c32(&self.palette.colors.text_primary));
-                        ui.label(error);
-                    });
-                }
-                if !(self.pending.is_none()) {
+                let pending = self.pending.is_some();
+                let pending_visible = crate::ui_ext::debounced_busy(
+                    ctx,
+                    egui::Id::unique("wb_prompt_pending_busy"),
+                    pending,
+                    crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+                );
+                if pending {
                     ui.disable();
                 }
                 ui.horizontal(|ui| {
@@ -1086,41 +1081,75 @@ impl eframe::App for PromptApp {
                     self.first_frame = false;
                 }
 
+                let status_h = ui
+                    .text_style_height(&egui::TextStyle::Body)
+                    .max(crate::ui_ext::COMPACT_CONTROL_HEIGHT);
+                let status_size = egui::vec2(ui.available_width(), status_h);
+                ui.allocate_ui_with_layout(
+                    status_size,
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_size(status_size);
+                        ui.set_max_height(status_h);
+                        ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                        if pending_visible {
+                            ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
+                            ui.label("Waiting for daemon operation to finish…");
+                        } else if let Some(error) = &self.error {
+                            Icon::Alert.ui(
+                                ui,
+                                crate::ui_ext::CONTROL_ICON_SIZE,
+                                hex_to_c32(&self.palette.diff_del),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(error)
+                                        .color(hex_to_c32(&self.palette.diff_del)),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(error);
+                        }
+                    },
+                );
+
                 let enter =
                     edit_resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
 
-                ui.add_space(16.0);
+                ui.add_space(crate::ui_ext::SPACE_XS);
                 ui.horizontal(|ui| {
-                    let submit_btn = ui.add(
-                        clip_ui::buttons::ButtonRole::Primary
-                            .button("Execute & Run [Enter]", &self.palette),
-                    );
-                    let cancel_btn = ui.add(
-                        clip_ui::buttons::ButtonRole::Secondary
-                            .button("Cancel [Esc]", &self.palette),
-                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let submit_btn = ui.add(
+                            clip_ui::buttons::ButtonRole::Primary
+                                .button("Execute & Run [Enter]", &self.palette),
+                        );
+                        let cancel_btn = ui.add(
+                            clip_ui::buttons::ButtonRole::Secondary
+                                .button("Cancel [Esc]", &self.palette),
+                        );
 
-                    if self.pending.is_none() && (submit_btn.clicked() || enter) {
-                        let text = self.input_text.clone();
-                        let request = if let Some(ref name) = self.recipe_name {
-                            IpcRequest::ExecuteRecipeWithPrompt {
-                                recipe_name: name.clone(),
-                                prompt_text: Some(text),
-                            }
-                        } else {
-                            IpcRequest::ExecuteLastAction {
-                                prompt_text: Some(text),
-                            }
-                        };
-                        self.error = None;
-                        self.pending =
-                            Some(DaemonMutation::submit(request, DaemonMutationKind::Action));
-                        ctx.request_repaint();
-                    }
+                        if self.pending.is_none() && (submit_btn.clicked() || enter) {
+                            let text = self.input_text.clone();
+                            let request = if let Some(ref name) = self.recipe_name {
+                                IpcRequest::ExecuteRecipeWithPrompt {
+                                    recipe_name: name.clone(),
+                                    prompt_text: Some(text),
+                                }
+                            } else {
+                                IpcRequest::ExecuteLastAction {
+                                    prompt_text: Some(text),
+                                }
+                            };
+                            self.error = None;
+                            self.pending =
+                                Some(DaemonMutation::submit(request, DaemonMutationKind::Action));
+                            ctx.request_repaint();
+                        }
 
-                    if self.pending.is_none() && cancel_btn.clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
+                        if self.pending.is_none() && cancel_btn.clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
                 });
             });
     }

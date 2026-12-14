@@ -246,17 +246,37 @@ impl ScriptEditor {
         if state_changed {
             state.store(ui.ctx(), id);
         }
-        if let Some(error) = &self.error {
-            ui.colored_label(crate::hex_to_c32(&palette.diff_del), error);
-        }
-        if let Some(status) = &self.status {
-            ui.label(status);
-        }
-        ui.add(
-            egui::Label::new(
-                "Ctrl+S Save · Ctrl+F Find · Ctrl+Z Undo · Ctrl+Shift+Z / Ctrl+Y Redo",
-            )
-            .wrap(),
+        let status_h = ui
+            .text_style_height(&egui::TextStyle::Body)
+            .max(crate::ui_ext::COMPACT_CONTROL_HEIGHT);
+        let status_size = egui::vec2(ui.available_width(), status_h);
+        ui.allocate_ui_with_layout(
+            status_size,
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_size(status_size);
+                ui.set_max_height(status_h);
+                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                if let Some(error) = &self.error {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(error).color(crate::hex_to_c32(&palette.diff_del)),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(error);
+                } else if let Some(status) = &self.status {
+                    ui.add(egui::Label::new(status).truncate())
+                        .on_hover_text(status);
+                } else {
+                    ui.add(
+                        egui::Label::new(
+                            "Ctrl+S Save · Ctrl+F Find · Ctrl+Z Undo · Ctrl+Shift+Z / Ctrl+Y Redo",
+                        )
+                        .truncate(),
+                    );
+                }
+            },
         );
         self.render_code(ui, node, palette, search);
     }
