@@ -1,6 +1,6 @@
 //! Type selection takes place in the editor pane so the data preview stays
 //! visible. A field gets its identity only once its type has been chosen.
-use super::model::{Field, Kind, Schema, TimeFormat};
+use super::model::{Field, Kind, TimeFormat};
 use crate::{Icon, tools::view};
 use egui::{Button, DragValue, TextEdit, Ui, vec2};
 
@@ -61,14 +61,11 @@ impl Builder {
             if view::primary(ui, "Add field", fields.len() < 64) {
                 action = Some(Action::New);
             }
-            if fields.is_empty() {
-                if ui.button("Use example").clicked() {
-                    *fields = Schema::default().fields;
-                }
-            } else if ui
-                .button("Clear")
-                .on_hover_text("Remove all fields · Undo to restore")
-                .clicked()
+            if !fields.is_empty()
+                && ui
+                    .button("Clear")
+                    .on_hover_text("Remove all fields · Undo to restore")
+                    .clicked()
             {
                 fields.clear();
             }

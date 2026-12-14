@@ -1,6 +1,7 @@
 //! Peak overview with sample-accurate trimming. Time coordinates are frames
 //! throughout, including while zoomed in on a short sustain cycle.
 use super::*;
+use crate::tools::view;
 use egui::{Align2, CursorIcon, FontId, Painter, Rect, Sense, pos2, vec2};
 
 #[derive(Default)]
@@ -26,7 +27,7 @@ impl View {
     fn frame(&self, r: Rect, x: f32) -> f32 {
         self.left + (x - r.left()) / r.width() * self.span
     }
-    fn ruler(&self, p: &Painter, r: Rect, rate: u32) {
+    fn ruler(&self, ui: &Ui, p: &Painter, r: Rect, rate: u32) {
         let target = (self.span * 100. / r.width()) / rate as f32;
         let base = 10f32.powf(target.log10().floor());
         let step = [1., 2., 5., 10.]
@@ -42,7 +43,7 @@ impl View {
             if x + 62. > r.right() {
                 break;
             }
-            p.vline(x, r.y_range(), (1., Color32::from_white_alpha(24)));
+            p.vline(x, r.y_range(), (1., view::plot_grid(ui)));
             let s = frame / rate as f32;
             let label = if step < rate as f32 * 0.01 {
                 format!("{:.2} ms", s * 1000.)
@@ -54,7 +55,7 @@ impl View {
                 Align2::LEFT_BOTTOM,
                 label,
                 FontId::monospace(12.),
-                Color32::from_gray(198),
+                ui.visuals().text_color(),
             );
         }
     }
@@ -94,7 +95,7 @@ impl Sample {
         );
         self.navigate(ui, r, &response);
         let p = ui.painter_at(r);
-        p.rect_filled(r, 4., Color32::from_rgb(19, 24, 32));
+        p.rect_filled(r, 4., view::plot_bg(ui));
         let band = |a: usize, b: usize| {
             Rect::from_x_y_ranges(
                 self.view.x(r, a as f32)..=self.view.x(r, b as f32),
@@ -103,16 +104,20 @@ impl Sample {
             .intersect(r)
         };
         let m = self.markers;
-        p.rect_filled(band(m.start, m.end), 0., Color32::from_rgb(29, 52, 65));
+        p.rect_filled(
+            band(m.start, m.end),
+            0.,
+            view::plot_bg(ui).lerp_to_gamma(ui.visuals().text_color(), 0.065),
+        );
         if let Some((a, b)) = m.sustain {
             p.rect_filled(band(a, b), 0., TEAL.gamma_multiply(0.22));
             if m.crossfade > 0 {
                 p.rect_filled(band(b - m.crossfade, b), 0., AMBER.gamma_multiply(0.22));
             }
         }
-        self.view.ruler(&p, r, self.take.rate);
-        self.paint_audio(&p, r);
-        self.paint_handles(&p, r);
+        self.view.ruler(ui, &p, r, self.take.rate);
+        self.paint_audio(ui, &p, r);
+        self.paint_handles(ui, &p, r);
         ui.horizontal_wrapped(|ui| {
             let secs = (m.end - m.start) as f32 / self.take.rate as f32;
             ui.monospace(format!("{secs:.3} s"));
@@ -188,7 +193,7 @@ impl Sample {
         }
     }
 
-    fn paint_audio(&self, p: &Painter, r: Rect) {
+    fn paint_audio(&self, ui: &Ui, p: &Painter, r: Rect) {
         let v = &self.view;
         let peaks = &self.peaks[usize::from(self.raw)];
         let audio = if self.raw {
@@ -198,14 +203,19 @@ impl Sample {
         };
         let gain = r.height() * 0.29 / self.peak.max(0.01);
         let y = r.center().y;
-        p.hline(r.x_range(), y, (1., Color32::from_white_alpha(65)));
+        let teal = view::trace_color(ui, TEAL);
+        let amber = view::trace_color(ui, AMBER);
+        p.hline(r.x_range(), y, (1., view::plot_grid(ui)));
         let count = r.width().ceil().max(1.) as usize;
         if v.span < count as f32 * 2. {
             let range =
                 v.left.floor() as usize..((v.left + v.span).ceil() as usize + 1).min(audio.len());
-            for (ch, color) in [TEAL, Color32::from_rgb(129, 192, 255)]
-                .into_iter()
-                .enumerate()
+            for (ch, color) in [
+                teal,
+                view::trace_color(ui, Color32::from_rgb(129, 192, 255)),
+            ]
+            .into_iter()
+            .enumerate()
             {
                 p.add(egui::Shape::line(
                     range
@@ -238,15 +248,19 @@ impl Sample {
             p.vline(
                 r.left() + i as f32,
                 y - h..=y + h,
-                (1., if peak >= 0.9999 { AMBER } else { TEAL }),
+                (1., if peak >= 0.9999 { amber } else { teal }),
             );
         }
     }
 
-    fn paint_handles(&self, p: &Painter, r: Rect) {
+    fn paint_handles(&self, ui: &Ui, p: &Painter, r: Rect) {
         for (i, handle) in self.view.positions(r, self.markers).into_iter().enumerate() {
             let Some((x, label)) = handle else { continue };
-            let color = if i < 2 { Color32::WHITE } else { AMBER };
+            let color = if i < 2 {
+                ui.visuals().text_color()
+            } else {
+                view::trace_color(ui, AMBER)
+            };
             p.vline(x, r.y_range(), (1.5, color));
             if let Some(rect) = label {
                 p.rect_filled(rect, 2., color);
@@ -255,7 +269,7 @@ impl Sample {
                     Align2::CENTER_CENTER,
                     TITLES[i],
                     FontId::monospace(12.),
-                    Color32::BLACK,
+                    view::plot_bg(ui),
                 );
             }
         }

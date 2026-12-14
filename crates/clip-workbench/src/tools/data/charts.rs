@@ -443,7 +443,7 @@ pub(super) fn heatmap(ui: &mut Ui, names: &[String], cols: &[usize], rows: &[&cs
         });
 }
 fn heat_color(t: f32) -> Color32 {
-    let mid = Color32::from_rgb(58, 56, 76);
+    let mid = Color32::from_gray(62);
     let target = if t < 0.5 {
         Color32::from_rgb(26, 109, 151)
     } else {

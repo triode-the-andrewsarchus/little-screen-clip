@@ -116,9 +116,7 @@ impl Codec {
                 } else {
                     (plain, encoded.as_str())
                 };
-                if transform::example(r, output, a, b) {
-                    self.text = a.into();
-                }
+                transform::reference(r, output, a, b);
                 return;
             }
             if let Some(result) = self.cache.get(

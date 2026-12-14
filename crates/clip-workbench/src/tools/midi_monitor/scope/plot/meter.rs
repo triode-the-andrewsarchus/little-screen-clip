@@ -39,10 +39,10 @@ impl Graph<'_> {
         let (lo, hi) = self.lane.kind.range();
         let x = |v: f32| egui::remap_clamp(v, lo..=hi, r.x_range());
         let track = r.center().y - 2.;
-        p.hline(r.x_range(), track, (5., Color32::from_rgb(66, 77, 93)));
+        p.hline(r.x_range(), track, (5., self.inks.grid));
         for i in 0..=4 {
             let tick = egui::lerp(r.x_range(), i as f32 / 4.);
-            p.vline(tick, track - 5. ..=track + 5., (1., DIM));
+            p.vline(tick, track - 5. ..=track + 5., (1., self.inks.dim));
         }
         let mut travel = egui::Rangef::NOTHING;
         for (index, lane) in self.members().enumerate() {
@@ -61,10 +61,10 @@ impl Graph<'_> {
             } else {
                 track - 6. + 12. * index as f32 / self.peers.len() as f32
             };
-            p.circle(pos2(x(value), y), 4., ink, Stroke::new(1., BG));
+            p.circle(pos2(x(value), y), 4., ink, Stroke::new(1., self.inks.bg));
         }
         if travel.span() > 1. {
-            p.hline(travel, track + 12., (2., self.lane.kind.color()));
+            p.hline(travel, track + 12., (2., self.inks.trace(self.lane.kind)));
         }
         response
             .on_hover_cursor(egui::CursorIcon::PointingHand)

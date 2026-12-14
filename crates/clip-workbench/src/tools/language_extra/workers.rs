@@ -160,11 +160,7 @@ impl Scansion {
             } else {
                 &[("Mieleni minun tekevi\naivoni ajattelevi", "Kalevala")]
             };
-            if let Some(verse) = super::examples(ui, "Scan a sample with Prosodic", samples) {
-                self.text = verse.into();
-                self.result = Cache::default();
-                self.requested = true;
-            }
+            crate::tools::view::syntax_guide(ui, "One line of verse per line", samples);
         }
     }
     pub(super) fn show(&mut self, ui: &mut Ui, height: f32, hand: Option<&str>) {

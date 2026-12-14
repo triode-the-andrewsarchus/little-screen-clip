@@ -429,6 +429,7 @@ impl State {
         }
         let focused = scope.focus.as_ref();
         let mut panel = desk::Panel {
+            inks: plot::Inks::new(ui),
             display,
             history,
             window,
@@ -463,6 +464,7 @@ impl State {
 
 impl Scope {
     pub(super) fn preview(&self, ui: &mut Ui) -> bool {
+        let inks = plot::Inks::new(ui);
         let mut open = false;
         let h = ((ui.available_height() - 44.) / 4.).clamp(49., 85.);
         let window = plot::Window {
@@ -479,6 +481,7 @@ impl Scope {
                 )
         }) {
             let response = plot::Graph {
+                inks: &inks,
                 history: &self.history,
                 lane,
                 peers: &[],

@@ -230,14 +230,6 @@ impl Problem {
         }
     }
     fn editor(&mut self, ui: &mut Ui) -> bool {
-        ui.horizontal_wrapped(|ui| {
-            ui.weak("Examples");
-            for (i, (name, ..)) in EXAMPLES.iter().enumerate() {
-                if ui.button(*name).clicked() {
-                    *self = Problem::example(i);
-                }
-            }
-        });
         let submit = ui
             .horizontal(|ui| {
                 ui.strong("Expression");

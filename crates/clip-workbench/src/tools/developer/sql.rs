@@ -73,11 +73,7 @@ impl Sql {
                 r.spinner();
             } else if needs_table {
                 start = false;
-                if transform::example(r, "Group rows by region", DATA, QUERY) {
-                    self.data = DATA.into();
-                    self.query = QUERY.into();
-                    start = true;
-                }
+                transform::reference(r, "Group rows by region", DATA, QUERY);
             } else {
                 self.results(r);
             }

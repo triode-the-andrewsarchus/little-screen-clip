@@ -219,14 +219,21 @@ impl Curve {
 }
 impl Graph {
     pub fn show(&mut self, ui: &mut egui::Ui, id: usize) {
+        // Resolve once per curve in the current appearance. Markers, probe,
+        // controls and labels must agree even when the user changes theme.
+        let inks: Vec<_> = self
+            .curves
+            .iter()
+            .map(|c| crate::tools::view::trace_color(ui, c.color))
+            .collect();
         let reset = ui
             .horizontal_wrapped(|ui| {
-                self.controls(ui);
+                self.controls(ui, &inks);
                 let reset = self.axes.menu(ui, self.domain);
                 if self.curves.len() > 1 {
-                    for c in &self.curves {
+                    for (c, &ink) in self.curves.iter().zip(&inks) {
                         ui.colored_label(
-                            c.color,
+                            ink,
                             egui::RichText::new(c.expr.source()).monospace().strong(),
                         );
                     }
@@ -256,9 +263,9 @@ impl Graph {
             if range != self.range {
                 self.sample(range)
             }
-            for curve in &self.curves {
+            for (curve, &ink) in self.curves.iter().zip(&inks) {
                 for segment in &curve.data.segments {
-                    p.line(Line::new("", segment.clone()).color(curve.color).width(2.));
+                    p.line(Line::new("", segment.clone()).color(ink).width(2.));
                 }
             }
         });
@@ -275,8 +282,8 @@ impl Graph {
                 ui.visuals().text_color(),
             );
         }
-        let hovered = snap::overlay(ui, &plot, self);
-        self.measurements(ui, &plot, hovered);
+        let hovered = snap::overlay(ui, &plot, self, &inks);
+        self.measurements(ui, &plot, hovered, &inks);
     }
 }
 fn crosses_pole(f: impl Fn(f64) -> Option<f64>, [px, py]: [f64; 2], x: f64, y: f64) -> bool {

@@ -117,14 +117,6 @@ fn report(text: String, cancel: &AtomicBool) -> Result<Report, String> {
         notes,
     })
 }
-const EXAMPLE: &str = concat!(
-    "When the tide turns, the harbor wakes. ",
-    "When the tide turns, the the boats drift home.\n",
-    "The end result is a very unique sound.\n",
-    "Gulls call over the water. Their voices echo through empty ",
-    "streets and across the breakwater."
-);
-
 impl Analysis {
     pub(super) fn show(&mut self, ui: &mut Ui, height: f32, hand: Option<&str>) {
         super::text_actions(ui, hand, &mut self.text, 65_536);
@@ -136,14 +128,15 @@ impl Analysis {
                 ui.add_space(12.);
                 ui.strong("Review your writing");
                 ui.label("Check sentence length, repeated phrases and word frequency as you edit.");
-                ui.add_space(12.);
-                view::panel(ui, |ui| {
-                    ui.weak("Example passage");
-                    ui.label(EXAMPLE);
-                    if ui.button("Use example").clicked() {
-                        self.text = EXAMPLE.into();
-                    }
-                });
+                view::syntax_guide(
+                    ui,
+                    "What gets flagged",
+                    &[
+                        ("the the", "Accidental repetition"),
+                        ("end result", "Redundant wording"),
+                        ("very unique", "Unnecessary qualifiers"),
+                    ],
+                );
                 return;
             }
             let Some(report) = self.data.get(ui, false, self.text.clone(), report) else {
@@ -436,9 +429,9 @@ impl Inspector {
         );
         if self.text.is_empty() {
             self.cache.cancel();
-            if let Some(sample) = super::examples(
+            view::syntax_guide(
                 ui,
-                "Inspect a sample",
+                "What to look for",
                 &[
                     (
                         "Cafe\u{301}  ﬁ  ①  Å",
@@ -453,9 +446,7 @@ impl Inspector {
                         "Joined emoji, regional indicators and skin tones",
                     ),
                 ],
-            ) {
-                self.text = sample.into();
-            }
+            );
             return;
         }
         let Some(data) = self.cache.get(ui, false, self.text.clone(), inspect) else {

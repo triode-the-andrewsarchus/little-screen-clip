@@ -250,10 +250,7 @@ impl Finder {
                     ("aabcrst", "Try a rack with two a’s"),
                 ],
             };
-            if let Some(pattern) = super::examples(ui, "Try a search", samples) {
-                self.query.pattern = pattern.into();
-                ui.ctx().request_repaint();
-            }
+            crate::tools::view::syntax_guide(ui, "Search patterns", samples);
             return;
         }
         ui.separator();

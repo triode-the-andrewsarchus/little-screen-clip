@@ -323,10 +323,19 @@ pub(super) fn notice(ui: &mut Ui, icon: crate::Icon, title: &str, hint: &str) {
     });
 }
 
+/// Keep plots on the workbench's neutral recessed surface in both appearances.
+pub(super) fn plot_bg(ui: &Ui) -> Color32 {
+    ui.visuals().extreme_bg_color
+}
+
+/// A quiet, opaque divider for both tiny meters and full-size charts.
+pub(super) fn plot_grid(ui: &Ui) -> Color32 {
+    plot_bg(ui).lerp_to_gamma(ui.visuals().text_color(), 0.16)
+}
+
 /// Keep a series and its legend the same hue on theme-dependent panels.
-/// Fixed dark scopes and actual swatches already supply their own backgrounds.
 pub(super) fn trace_color(ui: &Ui, ink: Color32) -> Color32 {
-    let surface = ui.visuals().faint_bg_color;
+    let surface = ui.visuals().panel_fill.blend(ui.visuals().faint_bg_color);
     let end = if ui.visuals().dark_mode {
         Color32::WHITE
     } else {
@@ -335,7 +344,10 @@ pub(super) fn trace_color(ui: &Ui, ink: Color32) -> Color32 {
     let rgb = |c: Color32| (c.r(), c.g(), c.b());
     for step in 0..16 {
         let c = ink.lerp_to_gamma(end, step as f32 / 16.);
-        if little_clip_core::palette::contrast_ratio(rgb(surface), rgb(c)) >= 4.5 {
+        if [surface, plot_bg(ui), ui.visuals().panel_fill]
+            .into_iter()
+            .all(|bg| little_clip_core::palette::contrast_ratio(rgb(bg), rgb(c)) >= 4.5)
+        {
             return c;
         }
     }
@@ -354,6 +366,12 @@ fn trace_colors_keep_the_series_distinct_and_readable_in_each_theme() {
         let palette = AppPalette::for_appearance(mode);
         crate::ui_appearance::apply_visuals(&ctx, &palette);
         let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for shade in [plot_bg(ui), plot_grid(ui)] {
+                assert_eq!(shade.r(), shade.g());
+                assert_eq!(shade.r(), shade.b());
+            }
+            let grid_ratio = contrast_ratio(rgb(plot_bg(ui)), rgb(plot_grid(ui)));
+            assert!((1.2..2.2).contains(&grid_ratio));
             let blue = trace_color(ui, Color32::from_rgb(64, 164, 241));
             let green = trace_color(ui, Color32::from_rgb(35, 187, 135));
             let sun = trace_color(ui, Color32::from_rgb(247, 169, 46));
@@ -372,4 +390,40 @@ fn trace_colors_keep_the_series_distinct_and_readable_in_each_theme() {
             }
         });
     }
+}
+
+#[test]
+fn translucent_fill_in_light_mode_needs_dark_lines() {
+    let ctx = egui::Context::default();
+    ctx.set_visuals(egui::Visuals::light());
+    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let pastel = Color32::from_rgb(125, 228, 221);
+        assert!(trace_color(ui, pastel).g() < 145);
+    });
+}
+
+/// Selectable reference text never overwrites a draft or runs a command.
+pub(super) fn syntax_guide(ui: &mut Ui, title: &str, rows: &[(&str, &str)]) {
+    ui.add_space(6.);
+    ui.strong(title);
+    ui.add_space(4.);
+    let width = ui.available_width();
+    let ink = ui.visuals().hyperlink_color;
+    egui::Grid::new(("guide", title))
+        .spacing(vec2(14., 6.))
+        .max_col_width((width * 0.54).max(120.))
+        .show(ui, |ui| {
+            for &(sample, description) in rows {
+                ui.add(
+                    Label::new(RichText::new(sample).color(ink).monospace())
+                        .selectable(true)
+                        .wrap(),
+                );
+                ui.add_sized(
+                    vec2((width * 0.46 - 14.).max(96.), 0.),
+                    Label::new(description).wrap().halign(Align::Min),
+                );
+                ui.end_row();
+            }
+        });
 }

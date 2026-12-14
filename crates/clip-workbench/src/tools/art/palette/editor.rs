@@ -143,9 +143,6 @@ impl Editor {
         {
             self.replace(Graph::from_colors(vec![[63, 165, 214]]));
         }
-        if ui.button("Example").clicked() {
-            self.replace(Graph::default());
-        }
     }
     pub fn show(&mut self, ui: &mut Ui, picker: &mut Ui, height: f32) {
         ui.horizontal(|ui| {
@@ -199,7 +196,7 @@ impl Editor {
         let (rect, r) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 7., Color32::from_rgb(22, 25, 32));
+        p.rect_filled(rect, 7., crate::tools::view::plot_bg(ui));
         let area = rect.shrink(20.);
         let mut positions: Vec<_> = self
             .graph

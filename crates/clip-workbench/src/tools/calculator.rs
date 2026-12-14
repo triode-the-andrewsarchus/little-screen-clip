@@ -16,7 +16,7 @@ type Result<T> = std::result::Result<T, String>;
 #[derive(Default)]
 pub(super) struct Calculator {
     panel: panel::Panel,
-    examples_open: bool,
+    syntax_open: bool,
     followup: Option<usize>,
     prompt: String,
     scope: Scope,
@@ -315,12 +315,9 @@ impl Calculator {
                 edit.request_focus();
             }
             if ui.toggle_value(&mut self.panel.open, "Tools").clicked() {
-                self.examples_open = false;
+                self.syntax_open = false;
             }
-            if ui
-                .toggle_value(&mut self.examples_open, "Examples")
-                .clicked()
-            {
+            if ui.toggle_value(&mut self.syntax_open, "Syntax").clicked() {
                 self.panel.open = false;
             }
             if ui
@@ -360,8 +357,8 @@ impl Calculator {
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 5)))
             .exact_size(ui.spacing().interact_size.y + 10.)
             .show(ui, |ui| self.toolbar(ui, palette));
-        if self.examples_open {
-            ui.horizontal_wrapped(|ui| self.examples(ui));
+        if self.syntax_open {
+            Self::syntax(ui);
             ui.separator();
         }
         if self.panel.open {
@@ -389,7 +386,7 @@ impl Calculator {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if self.tape.is_empty() {
-                    if !self.panel.open && !self.examples_open {
+                    if !self.panel.open && !self.syntax_open {
                         welcome(ui);
                     }
                     return;
@@ -467,31 +464,40 @@ impl Calculator {
             self.fill(s)
         }
     }
-    fn examples(&mut self, ui: &mut Ui) {
-        for example in [
-            "(3 + 4)^2 / 7",
-            "10 km to mi",
-            "factor x^4 - 1",
-            "solve x^2 - 5*x + 6 = 0 for x",
-            "diff sin(x^2) wrt x",
-            "integral sin(x), x=0..pi",
-            "plot a*sin(b*x)",
-            "sin(30°)",
-            "plot sin(x)",
-            "onplot cos(x)",
-            "det [1 2; 3 4]",
-        ] {
-            if ui
-                .add(
-                    egui::Button::new(RichText::new(example).monospace())
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                )
-                .clicked()
-            {
-                self.fill(example.into());
-                self.examples_open = false;
-            }
-        }
+    fn syntax(ui: &mut Ui) {
+        let columns = if ui.available_width() >= 820. { 2 } else { 1 };
+        let body = ui.available_height();
+        ScrollArea::vertical()
+            .id_salt("math_reference")
+            .max_height(body * 0.48)
+            .show(ui, |ui| {
+                ui.columns(columns, |cols| {
+                    super::view::syntax_guide(
+                        &mut cols[0],
+                        "Expressions",
+                        &[
+                            ("(3 + 4)^2 / 7", "Powers and arithmetic"),
+                            ("10 km to mi", "Convert units"),
+                            ("sin(30°)", "Degrees, otherwise radians"),
+                            ("det [1 2; 3 4]", "Matrix determinant"),
+                            ("factor x^4 - 1", "Factor a polynomial"),
+                            ("solve x^2 - 1 = 0 for x", "Find roots"),
+                        ],
+                    );
+                    super::view::syntax_guide(
+                        &mut cols[columns - 1],
+                        "Calculus and plots",
+                        &[
+                            ("diff sin(x^2) wrt x", "Differentiate"),
+                            ("integral sin(x), x=0..pi", "Integrate over an interval"),
+                            ("plot a*sin(b*x)", "Plot with adjustable parameters"),
+                            ("plot sin(x), x=0..10", "Set a domain"),
+                            ("onplot cos(x)", "Add to the last plot"),
+                            ("onplot #2, x^2", "Add to plot 2"),
+                        ],
+                    );
+                });
+            });
     }
 }
 // Numerical agreement alone does not imply identical clipboard text.
@@ -590,7 +596,7 @@ fn welcome(ui: &mut Ui) {
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height().min(600.) * 0.24);
         ui.strong("Type an expression in the field below");
-        ui.weak("Use Examples for syntax or Tools for saved values and number formats.");
+        ui.weak("Syntax lists the commands. Tools holds saved values and number formats.");
         ui.add_space(10.);
     });
 }

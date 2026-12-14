@@ -1,6 +1,6 @@
 # Standard calculator
 
-Press **F4** and select **Standard**. Type in the bottom input and press Enter. Up and Down recall previous inputs. Open **Examples** beside Calculate to load a starting expression. Select a row to copy its answer, edit the expression or open **Use result** for follow-up commands. When the engines agree, the tape shows one answer. Expand **Engine results** when you need the individual formats.
+Press **F4** and select **Standard**. Type in the bottom input and press Enter. Up and Down recall previous inputs. Open **Syntax** beside Calculate to read or copy commands without replacing the current input. Select a row to copy its answer, edit the expression or open **Use result** for follow-up commands. When the engines agree, the tape shows one answer. Expand **Engine results** when you need the individual formats.
 
 | Try | Purpose |
 |---|---|

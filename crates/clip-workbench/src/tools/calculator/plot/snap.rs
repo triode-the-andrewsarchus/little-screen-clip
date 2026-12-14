@@ -212,7 +212,12 @@ fn hover_target(
     })
 }
 
-pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, graph: &super::Graph) -> Option<f64> {
+pub(super) fn overlay(
+    ui: &Ui,
+    plot: &PlotResponse<()>,
+    graph: &super::Graph,
+    inks: &[Color32],
+) -> Option<f64> {
     let curves = &graph.curves;
     let axes = graph.axes;
     let t = &plot.transform;
@@ -222,12 +227,12 @@ pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, graph: &super::Graph) ->
     }
     let painter = ui.painter().with_clip_rect(frame);
     let visible = frame.expand(0.5);
-    for curve in curves {
+    for (curve, &ink) in curves.iter().zip(inks) {
         for target in &curve.data.targets {
             if let Some(pos) = target.screen(t, axes)
                 && visible.contains(pos)
             {
-                painter.circle_filled(pos, 3., curve.color);
+                painter.circle_filled(pos, 3., ink);
             }
         }
     }
@@ -235,12 +240,13 @@ pub(super) fn overlay(ui: &Ui, plot: &PlotResponse<()>, graph: &super::Graph) ->
     let p = plot.response.hover_pos().filter(|p| frame.contains(*p))?;
     let nearest = curves
         .iter()
-        .filter_map(|curve| {
+        .zip(inks)
+        .filter_map(|(curve, &ink)| {
             let target = hover_target(curve, t, axes, visible, p)?;
             let pos = target.screen(t, axes)?;
             visible
                 .contains(pos)
-                .then_some((pos.distance_sq(p), target, curve.color))
+                .then_some((pos.distance_sq(p), target, ink))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0));
     let (active, color) =
