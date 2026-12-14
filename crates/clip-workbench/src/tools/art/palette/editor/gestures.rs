@@ -31,6 +31,7 @@ impl Selection {
 
 pub(super) enum Drag {
     Select(Pos2),
+    Link(usize),
     Move {
         origin: Pos2,
         starts: Vec<(usize, Pos2)>,
@@ -39,10 +40,14 @@ pub(super) enum Drag {
 }
 
 impl Editor {
-    fn begin_drag(&mut self, origin: Pos2, points: &[Pos2]) -> Drag {
+    fn begin_drag(&mut self, origin: Pos2, points: &[Pos2], shift: bool) -> Drag {
         let Some(index) = node_at(points, origin) else {
             return Drag::Select(origin);
         };
+        if !shift {
+            self.select(Selection::Node(index));
+            return Drag::Link(index);
+        }
         if !self.selected.contains(index) {
             self.select(Selection::Node(index));
         }
@@ -63,6 +68,7 @@ impl Editor {
 
     fn update_drag(&mut self, area: Rect, points: &mut [Pos2], pos: Pos2) -> Option<Rect> {
         match self.drag.as_ref()? {
+            Drag::Link(_) => None,
             Drag::Select(origin) => {
                 let rect = Rect::from_two_pos(*origin, pos);
                 let selection = Selection::inside(points, rect);
@@ -95,15 +101,27 @@ impl Editor {
         if r.drag_started_by(egui::PointerButton::Primary)
             && let Some(origin) = r.ctx.input(|i| i.pointer.press_origin())
         {
-            self.drag = Some(self.begin_drag(origin, points));
+            self.drag = Some(self.begin_drag(origin, points, r.ctx.input(|i| i.modifiers.shift)));
         }
         let rect = r
             .interact_pointer_pos()
             .and_then(|pos| self.update_drag(area, points, pos));
+        if r.drag_stopped_by(egui::PointerButton::Primary) {
+            self.finish_link(points, r.ctx.input(|i| i.pointer.interact_pos()));
+        }
         if !r.ctx.input(|i| i.pointer.primary_down()) {
             self.drag = None;
         }
         rect
+    }
+
+    fn finish_link(&mut self, points: &[Pos2], release: Option<Pos2>) {
+        if let Some(Drag::Link(start)) = self.drag
+            && let Some(end) = release.and_then(|pos| node_at(points, pos))
+            && let Some(index) = self.graph.connect(start, end, self.steps)
+        {
+            self.select(Selection::Ramp(index));
+        }
     }
 
     pub(super) fn ramp_at(&self, points: &[Pos2], pos: Pos2) -> Option<usize> {
@@ -150,6 +168,32 @@ mod tests {
     use super::*;
     use egui::{Vec2, pos2};
     #[test]
+    fn plain_drag_connects_only_distinct_nodes_without_moving_them() {
+        let mut e = Editor::default();
+        let old = e.graph.clone();
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.));
+        let mut points: Vec<_> = old
+            .nodes
+            .iter()
+            .map(|n| area.min + Vec2::from(n.pos) * area.size())
+            .collect();
+        let start = points[1];
+        let end = points[4];
+        e.drag = Some(e.begin_drag(start, &points, false));
+        e.update_drag(area, &mut points, end);
+        e.finish_link(&points, Some(area.center()));
+        e.finish_link(&points, Some(start));
+        assert_eq!(e.graph, old);
+        e.finish_link(&points, Some(end));
+        assert_eq!(e.graph.nodes, old.nodes);
+        assert_eq!(e.graph.ramps.len(), old.ramps.len() + 1);
+        let link = e.graph.ramps.last().unwrap();
+        assert_eq!((link.a, link.b, link.steps), (1, 4, e.steps));
+        e.drag = Some(e.begin_drag(end, &points, false));
+        e.finish_link(&points, Some(start));
+        assert_eq!(e.graph.ramps.len(), old.ramps.len() + 1);
+    }
+    #[test]
     fn box_selection_moves_rigidly_even_past_the_edge_and_deletes_together() {
         let mut e = Editor::default();
         let area = Rect::from_min_max(Pos2::ZERO, pos2(100., 100.));
@@ -159,10 +203,10 @@ mod tests {
             .iter()
             .map(|n| area.min + Vec2::from(n.pos) * area.size())
             .collect();
-        e.drag = Some(e.begin_drag(pos2(93., 29.), &points));
+        e.drag = Some(e.begin_drag(pos2(93., 29.), &points, false));
         e.update_drag(area, &mut points, pos2(15., 0.));
         assert!(e.selected == Selection::Group(6));
-        e.drag = Some(e.begin_drag(points[1], &points));
+        e.drag = Some(e.begin_drag(points[1], &points, true));
         e.update_drag(area, &mut points, pos2(150., 120.));
         assert_eq!(points[1], pos2(71., 100.));
         assert_eq!(points[2], pos2(100., 100.));

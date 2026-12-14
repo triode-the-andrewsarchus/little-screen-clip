@@ -25,7 +25,9 @@ Each tool keeps its last 12 results in memory. **Clear history** removes that to
 
 ## Palette maker
 
-Click the canvas to add a color, drag a node to move it, and Shift-click another node or empty space to connect them. Drag from empty space to box-select nodes, then drag any selected node to move the group. Press **Delete** to remove selected nodes and their links or a selected link alone. Keep at least one node in the graph.
+Click empty space to add a color. Drag from one node to another to connect them. Release on empty space to cancel. You can also use **Connect** and click empty space to add a linked node.
+
+Hold **Shift** and drag a node to move it. Drag from empty space to box-select nodes, then Shift-drag any selected node to move the group. Press **Delete** to remove selected nodes and their links or a selected link alone. Keep at least one node in the graph.
 
 Scroll over a connecting ramp to add or remove intermediate colors. The hover count includes both endpoints. Click a ramp to set the exact number of intermediate colors and choose OKLab or RGB interpolation. Moving a node changes the layout only. Editing its color updates every connected ramp.
 
