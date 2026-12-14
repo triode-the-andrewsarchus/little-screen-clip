@@ -26,7 +26,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-file-manager/src/file_manager/search/ui.rs`, `search/columns_ui.rs`, `search/settings.rs`.
   - Reserve one compact status row under the search box so `file_manager_header` height stays constant across typing / searching / result counts; debounce search spinners; compact `search/settings.rs` confirmation rows.
 
-- [ ] **B3 — File Manager inline spinners & gallery control stability**:
+- [x] **B3 — File Manager inline spinners & gallery control stability**:
   - `crates/clip-file-manager/src/file_manager/ui/list.rs`, `midi_strip/transport.rs`, `app.rs`, `transfers/ui.rs`, `shelf/view.rs`, `ui/gallery/controls.rs`, `ui/gallery/globe.rs`.
   - Replace unreserved inline spinners (MIDI synthesis/copy, `file_manager_summary`, Trash dialog, Shelf header, Gallery similarity search pill, Globe GPS scan) with debounced fixed slots or overlay toasts.
 

@@ -107,11 +107,20 @@ impl FileManager {
                                 self.similarity_canvas.clear_all_searches();
                             }
                         }
-                        if self.similarity_canvas.is_searching() {
-                            ui.spinner();
+                        let searching = self.similarity_canvas.is_searching();
+                        let searching_visible = clip_ui::ui_ext::debounced_busy(
+                            ui.ctx(),
+                            Id::unique("fm_similarity_search_busy"),
+                            searching,
+                            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+                        );
+                        if searching_visible || has_searches {
+                            ui.separator();
+                        }
+                        if searching_visible {
+                            ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
                             ui.label("Searching…");
                         } else if has_searches {
-                            ui.separator();
                             let target_grids = self
                                 .similarity_canvas
                                 .grids

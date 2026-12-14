@@ -86,9 +86,12 @@ impl FileManager {
                             ui.colored_label(colors.warning, error);
                         }
                     });
-                    if self.shelf.busy() {
-                        ui.spinner();
-                    }
+                    clip_ui::ui_ext::loading_icon_slot(
+                        ui,
+                        egui::Id::unique("fm_shelf_busy"),
+                        self.shelf.busy(),
+                        "Updating shelf…",
+                    );
                     if let Some(notice) = &self.shelf.notice {
                         ui.add(Icon::Info.image_tinted(16.0, colors.warning))
                             .on_hover_text(notice);

@@ -411,6 +411,12 @@ impl Transfers {
                     close |= ui
                         .add(ButtonRole::Secondary.button("Close", palette).compact())
                         .clicked();
+                    clip_ui::ui_ext::loading_icon_slot(
+                        ui,
+                        egui::Id::unique("fm_trash_busy"),
+                        self.trash.pending.is_some(),
+                        "Loading Trash…",
+                    );
                 });
                 ui.add_space(clip_ui::ui_ext::SPACE_XS);
                 ui.label(
@@ -420,23 +426,29 @@ impl Transfers {
                     .small()
                     .color(colors.text_muted),
                 );
-                if self.trash.pending.is_some() {
-                    ui.spinner();
-                }
                 if let Some(error) = &self.trash.error {
                     ui.colored_label(colors.danger, error);
                 }
                 ui.add_space(clip_ui::ui_ext::SPACE_XS);
                 if self.trash.items.is_empty() && self.trash.pending.is_none() {
-                    clip_ui::ui_ext::empty_state(
-                        ui,
-                        Icon::Trash,
-                        "Trash is empty.",
-                        Some("Deleted files appear here for recovery."),
-                        palette,
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 240.0),
+                        egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                        |ui| {
+                            clip_ui::ui_ext::empty_state(
+                                ui,
+                                Icon::Trash,
+                                "Trash is empty.",
+                                Some("Deleted files appear here for recovery."),
+                                palette,
+                            );
+                        },
                     );
                 } else {
-                    egui::ScrollArea::vertical().max_height(300.0).show_rows(
+                    egui::ScrollArea::vertical()
+                        .min_scrolled_height(240.0)
+                        .max_height(240.0)
+                        .show_rows(
                         ui,
                         28.0,
                         self.trash.items.len(),

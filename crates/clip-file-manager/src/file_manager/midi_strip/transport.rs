@@ -143,25 +143,85 @@ impl Preview {
         ui: &mut egui::Ui,
         palette: &little_clip_core::palette::AppPalette,
     ) {
-        let now = ui.input(|input| input.time);
-        if self.copying()
-            || self
-                .playback
-                .as_ref()
-                .is_some_and(|(_, state)| state.is_synthesizing)
-        {
-            let message = if self.copying() {
+        let ctx = ui.ctx().clone();
+        let now = ctx.input(|input| input.time);
+        let copying = self.copying();
+        let synthesizing = self
+            .playback
+            .as_ref()
+            .is_some_and(|(_, state)| state.is_synthesizing);
+        let busy_visible = crate::ui_ext::debounced_busy(
+            &ctx,
+            egui::Id::unique("fm_midi_strip_busy"),
+            copying || synthesizing,
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        if busy_visible {
+            let message = if copying {
                 "Preparing selected MIDI for the clipboard…"
             } else {
                 "Synthesizing MIDI audio…"
             };
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(message);
-            });
+            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+            let shadow = ctx
+                .style_of(if palette.is_dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                })
+                .visuals
+                .popup_shadow;
+            egui::Area::new(egui::Id::unique("fm_midi_busy_overlay"))
+                .order(egui::Order::Foreground)
+                .interactable(false)
+                .fade_in(false)
+                .anchor(
+                    egui::Align2::RIGHT_BOTTOM,
+                    egui::vec2(-12.0, -(crate::ui_ext::COMPACT_CONTROL_HEIGHT + 18.0)),
+                )
+                .show(&ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(colors.panel)
+                        .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
+                        .corner_radius(egui::CornerRadius::from(
+                            crate::ui_ext::CONTROL_CORNER_RADIUS,
+                        ))
+                        .shadow(shadow)
+                        .inner_margin(egui::Margin::from(egui::vec2(
+                            crate::ui_ext::BUTTON_PADDING_X,
+                            crate::ui_ext::SPACE_XS,
+                        )))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
+                                ui.label(message);
+                            });
+                        });
+                });
         }
-        self.copy_notice.render(ui, now, palette);
-        self.playback_notice.render(ui, now, palette);
+        let base_y =
+            -(crate::ui_ext::COMPACT_CONTROL_HEIGHT + if busy_visible { 52.0 } else { 18.0 });
+        self.copy_notice.render_overlay(
+            &ctx,
+            egui::Id::unique("fm_midi_copy_notice"),
+            egui::Align2::RIGHT_BOTTOM,
+            egui::vec2(-12.0, base_y),
+            now,
+            palette,
+        );
+        let playback_offset = if self.copy_notice.is_active(now) {
+            base_y - 34.0
+        } else {
+            base_y
+        };
+        self.playback_notice.render_overlay(
+            &ctx,
+            egui::Id::unique("fm_midi_playback_notice"),
+            egui::Align2::RIGHT_BOTTOM,
+            egui::vec2(-12.0, playback_offset),
+            now,
+            palette,
+        );
     }
 }
 
@@ -279,19 +339,27 @@ mod tests {
         preview
             .copy_notice
             .set(StatusMessage::error("persistent copy failure"), 0.0);
-        let output = clip_ui::test_support::run_frame(
-            &ctx,
-            egui::RawInput {
-                time: Some(100.0),
-                ..Default::default()
-            },
-            |ctx| {
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default()
-                        .show(ui, |ui| preview.render_feedback(ui, &palette))
-                });
-            },
-        );
+        let mut cursor_y = None;
+        let mut output = egui::FullOutput::default();
+        for _ in 0..2 {
+            output = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    time: Some(100.0),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            let before = ui.cursor().top();
+                            preview.render_feedback(ui, &palette);
+                            let delta = ui.cursor().top() - before;
+                            assert_eq!(*cursor_y.get_or_insert(delta), 0.0);
+                        })
+                    });
+                },
+            );
+        }
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Text(text) if text.galley.text() == "persistent copy failure")));
     }

@@ -116,17 +116,29 @@ pub(in crate::file_manager) struct PhotoLayer<'a> {
 impl PhotoLayer<'_> {
     pub fn status(&self, ui: &mut Ui) {
         let count = self.locations.photos.len();
-        if self.locations.scanning() {
-            ui.horizontal(|ui| {
-                ui.spinner();
+        let scanning = self.locations.scanning();
+        let scanning_visible = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            egui::Id::unique("fm_globe_gps_scan_busy"),
+            scanning,
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        ui.horizontal(|ui| {
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                egui::Id::unique("fm_globe_gps_scan_slot"),
+                scanning,
+                "Finding photo locations…",
+            );
+            if scanning_visible {
                 ui.label(format!("Finding photo locations · {count} found"));
-            });
-        } else if count == 0 {
-            ui.label("No photos with GPS data");
-        } else {
-            let noun = if count == 1 { "photo" } else { "photos" };
-            ui.label(format!("{count} located {noun}"));
-        }
+            } else if count == 0 {
+                ui.label("No photos with GPS data");
+            } else {
+                let noun = if count == 1 { "photo" } else { "photos" };
+                ui.label(format!("{count} located {noun}"));
+            }
+        });
     }
 
     pub fn pointer_in_row(&self, ui: &Ui, rect: Rect) -> bool {
