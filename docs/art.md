@@ -37,7 +37,7 @@ Select a node and choose an HSLuv view. Switching views preserves the selected c
 - **Square** sets hue horizontally and lightness vertically. The vertical bar sets saturation.
 - Drag the H, S and L values or click to type them. You can also enter a six-digit hex color under the graph.
 
-**Pick from screen** applies one pixel to the selected node. Use the shared **Display** selector to choose a screen. Click or press Enter to pick, or press Escape to cancel. For area averages and most common colors, use **Color picker** and select a recent screen pick in Palette maker. Click the reference image to sample the original. **Extract** builds a new graph from up to eight colors. It starts with the image workbench’s dominant color and selects contrasting tones and accents in OKLab. **Undo** restores the previous graph.
+**Pick from screen** applies one pixel to the selected node. Use the shared **Display** selector to choose a screen. Click or press Enter to pick, or press Escape to cancel. For area averages and most common colors, use **Color picker** and select a recent screen pick in Palette maker. Click the reference image to sample the original. **Extract** builds a new graph from up to eight colors. It starts with the image workbench’s dominant color and selects contrasting tones and accents in OKLab. Press **Ctrl+Z** to undo a graph edit and **Ctrl+Y** or **Ctrl+Shift+Z** to redo it. Text fields keep their own editing shortcuts.
 
 ![Palette editor with a split recoloring preview](assets/art-palette.png)
 
