@@ -1,11 +1,11 @@
 use crate::document::Document;
 use crate::filter::{
-    CascadeFilter, Complex, FilterEngine, FilterType, FirWindow, NonLinearPlacement,
-    NonLinearityKind, StimulusType, compute_fir_coeffs, eval_fir_frequency_response, ladder_poles,
-    ladder_rate, ladder_response, pole_to_fc_q_ext, svf_params,
+    compute_fir_coeffs, eval_fir_frequency_response, ladder_poles, ladder_rate, ladder_response,
+    pole_to_fc_q_ext, svf_params, CascadeFilter, Complex, FilterEngine, FilterType, FirWindow,
+    NonLinearPlacement, NonLinearityKind, StimulusType,
 };
 
-use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2, epaint::Mesh, pos2, vec2};
+use egui::{epaint::Mesh, pos2, vec2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::f64::consts::PI;
 
 #[derive(Debug, Clone)]
@@ -434,11 +434,12 @@ pub fn apply_filter_to_document(state: &FilterDesignerState, doc: &mut Document)
 }
 
 fn filter_canvas(ui: &mut Ui, size: Vec2) -> (egui::Response, egui::Painter) {
+    let ink = super::PlotStyle::new(ui.visuals());
     let (response, painter) = ui.allocate_painter(size, Sense::click_and_drag());
     let rect = response.rect;
 
     // Background
-    painter.rect_filled(rect, 4.0, Color32::from_rgb(16, 20, 28));
+    painter.rect_filled(rect, 4.0, ink.bg);
 
     (response, painter)
 }
@@ -451,6 +452,7 @@ fn render_zplane_canvas(
     all_poles: &[(Complex, Complex)],
     radius: f64,
 ) -> bool {
+    let ink = super::PlotStyle::new(ui.visuals());
     let (response, painter) = filter_canvas(ui, size);
     let rect = response.rect;
     // Coordinate mapping: center is at rect center, unit circle radius is r_pixels
@@ -474,24 +476,12 @@ fn render_zplane_canvas(
 
     // If self-oscillation is allowed, render outer unstable boundary zone
     if state.allow_self_oscillation {
-        painter.circle_filled(
-            center,
-            r_pixels * 1.25,
-            Color32::from_rgba_unmultiplied(70, 20, 30, 40),
-        );
-        painter.circle_stroke(
-            center,
-            r_pixels * 1.25,
-            Stroke::new(1.0_f32, Color32::from_rgb(120, 45, 55)),
-        );
+        painter.circle_filled(center, r_pixels * 1.25, ink.alert.gamma_multiply_u8(24));
+        painter.circle_stroke(center, r_pixels * 1.25, Stroke::new(1.0_f32, ink.alert));
     }
 
     // Shaded stable unit disc (|z| < 1)
-    painter.circle_filled(
-        center,
-        r_pixels,
-        Color32::from_rgba_unmultiplied(20, 50, 75, 50),
-    );
+    painter.circle_filled(center, r_pixels, ink.label.gamma_multiply_u8(16));
 
     // Axes
     painter.line_segment(
@@ -499,30 +489,26 @@ fn render_zplane_canvas(
             pos2(rect.left() + 8.0, center.y),
             pos2(rect.right() - 8.0, center.y),
         ],
-        Stroke::new(1.0_f32, Color32::from_rgb(50, 60, 80)),
+        Stroke::new(1.0_f32, ink.axis),
     );
     painter.line_segment(
         [
             pos2(center.x, rect.top() + 8.0),
             pos2(center.x, rect.bottom() - 8.0),
         ],
-        Stroke::new(1.0_f32, Color32::from_rgb(50, 60, 80)),
+        Stroke::new(1.0_f32, ink.axis),
     );
 
     // Unit circle boundary (|z| = 1)
     let unit_circle_stroke = if state.allow_self_oscillation {
-        Stroke::new(2.0_f32, Color32::from_rgb(255, 170, 70))
+        Stroke::new(2.0_f32, ink.selected)
     } else {
-        Stroke::new(1.5_f32, Color32::from_rgb(60, 140, 200))
+        Stroke::new(1.5_f32, ink.trace)
     };
     painter.circle_stroke(center, r_pixels, unit_circle_stroke);
 
     // Half circle (|z| = 0.5)
-    painter.circle_stroke(
-        center,
-        r_pixels * 0.5,
-        Stroke::new(1.0_f32, Color32::from_rgb(35, 45, 60)),
-    );
+    painter.circle_stroke(center, r_pixels * 0.5, Stroke::new(1.0_f32, ink.grid));
 
     // Axis coordinate labels
     let font_id = FontId::monospace(9.0);
@@ -531,28 +517,28 @@ fn render_zplane_canvas(
         egui::Align2::LEFT_TOP,
         "1",
         font_id.clone(),
-        Color32::from_rgb(120, 140, 170),
+        ink.label,
     );
     painter.text(
         pos2(center.x - r_pixels - 3.0, center.y + 2.0),
         egui::Align2::RIGHT_TOP,
         "-1",
         font_id.clone(),
-        Color32::from_rgb(120, 140, 170),
+        ink.label,
     );
     painter.text(
         pos2(center.x + 3.0, center.y - r_pixels - 2.0),
         egui::Align2::LEFT_BOTTOM,
         "j",
         font_id.clone(),
-        Color32::from_rgb(120, 140, 170),
+        ink.label,
     );
     painter.text(
         pos2(center.x + 3.0, center.y + r_pixels + 2.0),
         egui::Align2::LEFT_TOP,
         "-j",
         font_id.clone(),
-        Color32::from_rgb(120, 140, 170),
+        ink.label,
     );
 
     if state.allow_self_oscillation {
@@ -561,13 +547,13 @@ fn render_zplane_canvas(
             egui::Align2::CENTER_TOP,
             "OSCILLATION ZONE (|z| >= 1.0)",
             FontId::monospace(8.0),
-            Color32::from_rgb(255, 140, 90),
+            ink.selected,
         );
     }
 
     // Draw Zeros as 'O' cyan circles (for IIR cascade)
     if state.engine == FilterEngine::BiquadDirectForm2 {
-        let zero_color = Color32::from_rgb(70, 220, 240);
+        let zero_color = ink.trace;
         for (z1, z2) in cascade.all_zeros() {
             for z in [z1, z2] {
                 if z != Complex::ZERO {
@@ -581,11 +567,7 @@ fn render_zplane_canvas(
     // Helper to draw pole 'X' mark with optional glowing halo for unstable poles
     let draw_x = |painter: &egui::Painter, pos: Pos2, color: Color32, is_unstable: bool| {
         if is_unstable {
-            painter.circle_stroke(
-                pos,
-                9.0,
-                Stroke::new(1.5_f32, Color32::from_rgb(255, 70, 70)),
-            );
+            painter.circle_stroke(pos, 9.0, Stroke::new(1.5_f32, ink.alert));
         }
         let d = 5.0;
         painter.line_segment(
@@ -602,13 +584,13 @@ fn render_zplane_canvas(
 
     if state.engine == FilterEngine::WindowedSincFir {
         let center_s = to_screen(Complex::ZERO);
-        draw_x(&painter, center_s, Color32::from_rgb(140, 200, 255), false);
+        draw_x(&painter, center_s, ink.trace, false);
         painter.text(
             pos2(center_s.x + 8.0, center_s.y - 8.0),
             egui::Align2::LEFT_BOTTOM,
             format!("{} poles at origin", state.fir_taps.saturating_sub(1)),
             FontId::monospace(9.0),
-            Color32::from_rgb(160, 200, 240),
+            ink.trace,
         );
     }
 
@@ -616,11 +598,11 @@ fn render_zplane_canvas(
         let is_resonant = stage_idx == all_poles.len().saturating_sub(1);
         let is_unstable = p1.mag().max(p2.mag()) >= 1.0;
         let color = if is_unstable {
-            Color32::from_rgb(255, 60, 60)
+            ink.alert
         } else if is_resonant {
-            Color32::from_rgb(255, 110, 110)
+            ink.alert
         } else {
-            Color32::from_rgb(220, 140, 140)
+            ink.alert
         };
 
         let p1_s = to_screen(*p1);
@@ -695,16 +677,17 @@ fn bode_grid(
     db_to_y: impl Fn(f64) -> f32,
     norm_f_to_x: impl Fn(f64) -> f32,
 ) {
+    let ink = super::PlotStyle::new(&painter.ctx().global_style().visuals);
     // Horizontal dB grid lines
     let font_id = FontId::monospace(12.);
     for db in [-80.0, -60.0, -40.0, -20.0, -3.0, 0.0, 12.0] {
         let y = db_to_y(db);
         let stroke = if db == 0.0 {
-            Stroke::new(1.2_f32, Color32::from_rgb(90, 110, 140))
+            Stroke::new(1.2_f32, ink.axis)
         } else if db == -3.0 {
-            Stroke::new(1.0_f32, Color32::from_rgb(160, 120, 50))
+            Stroke::new(1.0_f32, ink.selected)
         } else {
-            Stroke::new(0.8_f32, Color32::from_rgb(32, 40, 55))
+            Stroke::new(0.8_f32, ink.grid)
         };
 
         painter.line_segment(
@@ -720,7 +703,7 @@ fn bode_grid(
             egui::Align2::RIGHT_CENTER,
             format!("{:>3.0} dB", db),
             font_id.clone(),
-            Color32::from_rgb(110, 130, 160),
+            ink.label,
         );
     }
 
@@ -729,7 +712,7 @@ fn bode_grid(
         let x = norm_f_to_x(f);
         painter.line_segment(
             [pos2(x, plot_rect.top()), pos2(x, plot_rect.bottom())],
-            Stroke::new(0.8_f32, Color32::from_rgb(32, 40, 55)),
+            Stroke::new(0.8_f32, ink.grid),
         );
 
         let khz = (f * sample_rate) / 1000.0;
@@ -738,7 +721,7 @@ fn bode_grid(
             egui::Align2::CENTER_TOP,
             format!("{:.1}k", khz),
             font_id.clone(),
-            Color32::from_rgb(110, 130, 160),
+            ink.label,
         );
     }
 }
@@ -751,6 +734,7 @@ fn render_bode_plot_canvas(
     fc: f64,
     sample_rate: f64,
 ) -> Option<f64> {
+    let ink = super::PlotStyle::new(ui.visuals());
     let (response, painter) = filter_canvas(ui, size);
     let rect = response.rect;
     let plot_rect = rect
@@ -823,10 +807,7 @@ fn render_bode_plot_canvas(
 
     // Response Curve line
     for window in curve_points.windows(2) {
-        painter.line_segment(
-            [window[0], window[1]],
-            Stroke::new(1.8_f32, Color32::from_rgb(90, 200, 255)),
-        );
+        painter.line_segment([window[0], window[1]], Stroke::new(1.8_f32, ink.trace));
     }
 
     // Cutoff frequency indicator marker
@@ -836,10 +817,10 @@ fn render_bode_plot_canvas(
 
     painter.line_segment(
         [pos2(fc_x, plot_rect.top()), pos2(fc_x, plot_rect.bottom())],
-        Stroke::new(1.0_f32, Color32::from_rgb(255, 180, 60)),
+        Stroke::new(1.0_f32, ink.selected),
     );
 
-    painter.circle_filled(pos2(fc_x, fc_y), 4.0, Color32::from_rgb(255, 180, 60));
+    painter.circle_filled(pos2(fc_x, fc_y), 4.0, ink.selected);
 
     // Interactive Hover read-out
     if let Some(pos) = response.hover_pos() {
@@ -855,9 +836,9 @@ fn render_bode_plot_canvas(
                     pos2(pos.x, plot_rect.top()),
                     pos2(pos.x, plot_rect.bottom()),
                 ],
-                Stroke::new(0.8_f32, Color32::from_rgb(200, 210, 240)),
+                Stroke::new(0.8_f32, ink.text),
             );
-            painter.circle_filled(pos2(pos.x, hover_y), 3.5, Color32::from_rgb(255, 255, 255));
+            painter.circle_filled(pos2(pos.x, hover_y), 3.5, ink.text);
 
             let desc = match state.engine {
                 FilterEngine::WindowedSincFir => format!("{} Taps FIR", state.fir_taps),

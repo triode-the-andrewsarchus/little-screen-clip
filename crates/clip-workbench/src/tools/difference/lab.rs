@@ -1,4 +1,5 @@
 use super::{Arc, Cache, Model, ScrollArea, Ui, dsp::*, files};
+use crate::tools::view::trace_color;
 use difference_equation_calc::document::DocumentState;
 use egui_plot::{Legend, Line, Plot};
 use std::num::{NonZeroU16, NonZeroU32};
@@ -380,15 +381,15 @@ fn play(player: &mut Option<rodio::Player>, data: &[f64], rate: u32) -> Result<(
     Ok(())
 }
 fn signal_plot<'a>(ui: &Ui, a: &Analysis, plot: Plot<'a>) -> Plot<'a> {
-    plot.height(
-        (ui.available_height() - if a.stability.is_ok() { 183. } else { 106. }).clamp(190., 650.),
-    )
-    .grid_spacing(22.0..=330.0)
-    .grid_color(ui.visuals().text_color().gamma_multiply(0.52))
-    .allow_drag(false)
-    .allow_scroll(false)
-    .allow_zoom(false)
+    plot.height((ui.available_height() - if a.stability.is_ok() { 183. } else { 106. }).max(190.))
+        .grid_spacing(22.0..=330.0)
+        .grid_color(ui.visuals().text_color().gamma_multiply(0.52))
+        .allow_drag(false)
+        .allow_scroll(false)
+        .allow_zoom(false)
 }
+const SIGNAL: egui::Color32 = egui::Color32::from_rgb(52, 174, 222);
+
 fn waveform(ui: &mut Ui, a: &Analysis, rate: u32, fixed: bool) {
     if fixed {
         let rms = (a
@@ -401,23 +402,25 @@ fn waveform(ui: &mut Ui, a: &Analysis, rate: u32, fixed: bool) {
             .sqrt();
         ui.monospace(format!("{} overflows · RMS error {rms:.5e}", a.clips));
     }
+    let output = trace_color(ui, SIGNAL);
+    let reference = trace_color(ui, egui::Color32::ORANGE);
     signal_plot(ui, a, Plot::new("lab_signals"))
         .legend(Legend::default())
         .y_axis_label("Amplitude")
         .x_axis_label("Seconds")
         .show(ui, |p| {
-            for (label, ys) in [("Reference", &a.clean), ("Output", &a.processed)] {
-                if !fixed && label == "Reference" {
-                    continue;
-                }
-                p.line(Line::new(label, envelope(ys, rate)).width(1.7).color(
-                    if label == "Reference" {
-                        egui::Color32::ORANGE
-                    } else {
-                        egui::Color32::from_rgb(52, 174, 222)
-                    },
-                ));
+            if fixed {
+                p.line(
+                    Line::new("Reference", envelope(&a.clean, rate))
+                        .width(1.7)
+                        .color(reference),
+                );
             }
+            p.line(
+                Line::new("Output", envelope(&a.processed, rate))
+                    .width(1.7)
+                    .color(output),
+            );
         });
 }
 fn plot_measurement(
@@ -426,6 +429,7 @@ fn plot_measurement(
     rate: u32,
     chart: usize,
     bin: usize,
+    ink: egui::Color32,
 ) {
     if chart == 4 {
         for (i, &h) in a.harmonics.iter().enumerate().take(64) {
@@ -435,7 +439,8 @@ fn plot_measurement(
                     format!("H{}", i + 1),
                     vec![[x, -150.], [x, 20. * h.max(1e-7).log10()]],
                 )
-                .width(3.),
+                .width(3.)
+                .color(ink),
             );
         }
     } else {
@@ -454,11 +459,7 @@ fn plot_measurement(
                 ])
             })
             .collect::<Vec<_>>();
-        p.line(
-            Line::new("Measured", points)
-                .width(2.)
-                .color(egui::Color32::from_rgb(52, 174, 222)),
-        );
+        p.line(Line::new("Measured", points).width(2.).color(ink));
     }
 }
 fn response(ui: &mut Ui, a: &Analysis, rate: u32, chart: &mut usize, selected: &mut usize) {
@@ -478,6 +479,8 @@ fn response(ui: &mut Ui, a: &Analysis, rate: u32, chart: &mut usize, selected: &
         }
     });
 
+    let ink = trace_color(ui, SIGNAL);
+    let tone = trace_color(ui, egui::Color32::ORANGE);
     signal_plot(ui, a, Plot::new(("response", *chart)))
         .x_axis_label("Hz")
         .show(ui, |p| {
@@ -487,11 +490,8 @@ fn response(ui: &mut Ui, a: &Analysis, rate: u32, chart: &mut usize, selected: &
             {
                 *selected = tone_bin(point.x, rate);
             }
-            p.vline(
-                egui_plot::VLine::new("Tone", bin as f64 * rate as f64 / N as f64)
-                    .color(egui::Color32::ORANGE),
-            );
-            plot_measurement(p, a, rate, *chart, bin);
+            p.vline(egui_plot::VLine::new("Tone", bin as f64 * rate as f64 / N as f64).color(tone));
+            plot_measurement(p, a, rate, *chart, bin, ink);
         });
     if let Some(v) = a
         .response

@@ -21,6 +21,7 @@ pub fn render_sweep_panel(
     sweep_param_y: &mut String,
     available_vars: &[String],
 ) -> SweepPlotResponse {
+    let ink = super::PlotStyle::new(ui.visuals());
     let mut response_action = SweepPlotResponse {
         param_changed: None,
         param_y_changed: None,
@@ -180,11 +181,11 @@ pub fn render_sweep_panel(
         let rect = response.rect;
 
         // Background
-        painter.rect_filled(rect, 4.0_f32, Color32::from_rgb(18, 20, 26));
+        painter.rect_filled(rect, 4.0_f32, ink.bg);
         painter.rect_stroke(
             rect,
             4.0_f32,
-            Stroke::new(1.0_f32, Color32::from_rgb(38, 42, 54)),
+            Stroke::new(1.0_f32, ink.grid),
             egui::StrokeKind::Outside,
         );
 
@@ -201,8 +202,19 @@ pub fn render_sweep_panel(
             pos2(rect.right() - margin_right, rect.bottom() - margin_bottom),
         );
 
+        if !p_min.is_finite() || !p_max.is_finite() || p_max <= p_min {
+            painter.text(
+                plot_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Set the sweep end above its start.",
+                FontId::proportional(14.),
+                ink.label,
+            );
+            return;
+        }
+
         let to_screen_x = |pval: f64| -> f32 {
-            let norm = (pval - p_min) / (p_max - p_min).max(1e-6);
+            let norm = (pval - p_min) / (p_max - p_min);
             plot_rect.left() + (norm as f32) * plot_rect.width()
         };
 
@@ -210,55 +222,48 @@ pub fn render_sweep_panel(
             let norm = ((sx - plot_rect.left()) / plot_rect.width()).clamp(0.0, 1.0);
             p_min + (norm as f64) * (p_max - p_min)
         };
+        // The curve and attractor plots share the same projection, both
+        // axis labels, zero reference and parameter scrubber.
+        let vertical_axis = |low: f64, high: f64| {
+            let (low, high) = if low.is_finite() && high.is_finite() && low <= high {
+                (low, high)
+            } else {
+                (-1., 1.)
+            };
+            let margin = (high - low).max(1e-4) * 0.05;
+            let (low, high) = (low - margin, high + margin);
+            let screen_y = move |v: f64| {
+                let fraction = (v.clamp(low, high) - low) / (high - low).max(f64::EPSILON);
+                egui::lerp(plot_rect.bottom()..=plot_rect.top(), fraction as f32)
+            };
+            for (value, anchor) in [
+                (high, egui::Align2::LEFT_TOP),
+                (low, egui::Align2::LEFT_BOTTOM),
+            ] {
+                painter.text(
+                    pos2(rect.left() + 6., screen_y(value)),
+                    anchor,
+                    format_compact_value(value),
+                    FontId::monospace(11.5),
+                    ink.label,
+                );
+            }
+            if (low..=high).contains(&0.) {
+                painter.hline(plot_rect.x_range(), screen_y(0.), Stroke::new(1., ink.grid));
+            }
+            screen_y
+        };
+        let scrubber = |stroke: Stroke| {
+            let x = to_screen_x(current_param_val);
+            if !plot_rect.x_range().contains(x) {
+                return None;
+            }
+            painter.vline(x, plot_rect.y_range(), stroke);
+            Some(x)
+        };
         match *sweep_mode {
             SweepMode::Measurement => {
-                let raw_m_min = if sweep_result.min_measure.is_finite() {
-                    sweep_result.min_measure
-                } else {
-                    -1.0
-                };
-                let raw_m_max = if sweep_result.max_measure.is_finite() {
-                    sweep_result.max_measure
-                } else {
-                    1.0
-                };
-                let span = (raw_m_max - raw_m_min).max(1e-4);
-                let m_min = raw_m_min - span * 0.05;
-                let m_max = raw_m_max + span * 0.05;
-
-                let to_screen_y = |mval: f64| -> f32 {
-                    let clamped = mval.clamp(m_min, m_max);
-                    let norm = (clamped - m_min) / (m_max - m_min).max(1e-6);
-                    plot_rect.bottom() - (norm as f32) * plot_rect.height()
-                };
-
-                // Grid labels
-                painter.text(
-                    pos2(rect.left() + 6.0, plot_rect.top()),
-                    egui::Align2::LEFT_TOP,
-                    format_compact_value(m_max),
-                    FontId::monospace(11.5),
-                    Color32::from_rgb(120, 130, 150),
-                );
-                painter.text(
-                    pos2(rect.left() + 6.0, plot_rect.bottom()),
-                    egui::Align2::LEFT_BOTTOM,
-                    format_compact_value(m_min),
-                    FontId::monospace(11.5),
-                    Color32::from_rgb(120, 130, 150),
-                );
-
-                // Zero line if in range
-                if m_min <= 0.0 && m_max >= 0.0 {
-                    let zero_y = to_screen_y(0.0);
-                    painter.line_segment(
-                        [
-                            pos2(plot_rect.left(), zero_y),
-                            pos2(plot_rect.right(), zero_y),
-                        ],
-                        Stroke::new(1.0_f32, Color32::from_rgb(45, 50, 65)),
-                    );
-                }
+                let to_screen_y = vertical_axis(sweep_result.min_measure, sweep_result.max_measure);
 
                 // Measurement line curve
                 let mut path_points = Vec::new();
@@ -270,40 +275,28 @@ pub fn render_sweep_panel(
                     } else {
                         painter.add(egui::Shape::line(
                             std::mem::take(&mut path_points),
-                            Stroke::new(2.0_f32, Color32::from_rgb(0, 220, 255)),
+                            Stroke::new(2.0_f32, ink.trace),
                         ));
                     }
                 }
                 if path_points.len() >= 2 {
                     painter.add(egui::Shape::line(
                         path_points,
-                        Stroke::new(2.0_f32, Color32::from_rgb(0, 220, 255)),
+                        Stroke::new(2.0_f32, ink.trace),
                     ));
                 }
 
                 // Handle dot and vertical line
-                let cur_x = to_screen_x(current_param_val);
-                if cur_x >= plot_rect.left() && cur_x <= plot_rect.right() {
-                    painter.line_segment(
-                        [
-                            pos2(cur_x, plot_rect.top()),
-                            pos2(cur_x, plot_rect.bottom()),
-                        ],
-                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 200, 80, 160)),
-                    );
-
+                if let Some(cur_x) = scrubber(Stroke::new(1., ink.selected.gamma_multiply_u8(160)))
+                {
                     if let Some(measured) = sweep_result.interpolate(current_param_val) {
                         let cur_y = to_screen_y(measured);
                         painter.circle_filled(
                             pos2(cur_x, cur_y),
                             7.0,
-                            Color32::from_rgba_unmultiplied(255, 200, 80, 80),
+                            ink.selected.gamma_multiply_u8(80),
                         );
-                        painter.circle_filled(
-                            pos2(cur_x, cur_y),
-                            4.5,
-                            Color32::from_rgb(255, 215, 90),
-                        );
+                        painter.circle_filled(pos2(cur_x, cur_y), 4.5, ink.selected);
 
                         let label = format!(
                             "{} = {} · M ≈ {}",
@@ -324,63 +317,17 @@ pub fn render_sweep_panel(
                             },
                             label,
                             FontId::monospace(12.),
-                            Color32::from_rgb(255, 235, 140),
+                            ink.selected,
                         );
                     }
                 }
             }
             SweepMode::AttractorBifurcation => {
                 if let Some(attractor) = attractor_sweep {
-                    let raw_s_min = if attractor.state_min.is_finite() {
-                        attractor.state_min
-                    } else {
-                        -1.0
-                    };
-                    let raw_s_max = if attractor.state_max.is_finite() {
-                        attractor.state_max
-                    } else {
-                        1.0
-                    };
-                    let span = (raw_s_max - raw_s_min).max(1e-4);
-                    let s_min = raw_s_min - span * 0.05;
-                    let s_max = raw_s_max + span * 0.05;
-
-                    let to_screen_y = |sval: f64| -> f32 {
-                        let clamped = sval.clamp(s_min, s_max);
-                        let norm = (clamped - s_min) / (s_max - s_min).max(1e-6);
-                        plot_rect.bottom() - (norm as f32) * plot_rect.height()
-                    };
-
-                    // Grid labels
-                    painter.text(
-                        pos2(rect.left() + 6.0, plot_rect.top()),
-                        egui::Align2::LEFT_TOP,
-                        format_compact_value(s_max),
-                        FontId::monospace(11.5),
-                        Color32::from_rgb(120, 130, 150),
-                    );
-                    painter.text(
-                        pos2(rect.left() + 6.0, plot_rect.bottom()),
-                        egui::Align2::LEFT_BOTTOM,
-                        format_compact_value(s_min),
-                        FontId::monospace(11.5),
-                        Color32::from_rgb(120, 130, 150),
-                    );
-
-                    // Zero line if in range
-                    if s_min <= 0.0 && s_max >= 0.0 {
-                        let zero_y = to_screen_y(0.0);
-                        painter.line_segment(
-                            [
-                                pos2(plot_rect.left(), zero_y),
-                                pos2(plot_rect.right(), zero_y),
-                            ],
-                            Stroke::new(1.0_f32, Color32::from_rgb(45, 50, 65)),
-                        );
-                    }
+                    let to_screen_y = vertical_axis(attractor.state_min, attractor.state_max);
 
                     // Render attractor point cloud
-                    let pt_color = Color32::from_rgba_unmultiplied(0, 225, 255, 160);
+                    let pt_color = ink.trace.gamma_multiply_u8(160);
                     for pt in &attractor.points {
                         let sx = to_screen_x(pt.param_val);
                         let sy = to_screen_y(pt.state_val);
@@ -394,15 +341,7 @@ pub fn render_sweep_panel(
                     }
 
                     // Vertical parameter scrub line
-                    let cur_x = to_screen_x(current_param_val);
-                    if cur_x >= plot_rect.left() && cur_x <= plot_rect.right() {
-                        painter.line_segment(
-                            [
-                                pos2(cur_x, plot_rect.top()),
-                                pos2(cur_x, plot_rect.bottom()),
-                            ],
-                            Stroke::new(1.2_f32, Color32::from_rgb(255, 215, 90)),
-                        );
+                    if scrubber(Stroke::new(1.2, ink.selected)).is_some() {
                         painter.text(
                             pos2(plot_rect.center().x, plot_rect.top() - 2.0),
                             egui::Align2::CENTER_BOTTOM,
@@ -412,7 +351,7 @@ pub fn render_sweep_panel(
                                 format_compact_value(current_param_val)
                             ),
                             FontId::monospace(11.5),
-                            Color32::from_rgb(255, 235, 140),
+                            ink.selected,
                         );
                     }
                 } else {
@@ -421,7 +360,7 @@ pub fn render_sweep_panel(
                         egui::Align2::CENTER_CENTER,
                         "Calculating attractor bifurcation map...",
                         FontId::proportional(12.0),
-                        Color32::from_rgb(140, 150, 170),
+                        ink.label,
                     );
                 }
             }
@@ -448,21 +387,17 @@ pub fn render_sweep_panel(
                             pos2(cur_x, plot_rect.top()),
                             pos2(cur_x, plot_rect.bottom()),
                         ],
-                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 160)),
+                        Stroke::new(1.0_f32, ink.text.gamma_multiply_u8(160)),
                     );
                     painter.line_segment(
                         [
                             pos2(plot_rect.left(), cur_y),
                             pos2(plot_rect.right(), cur_y),
                         ],
-                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 160)),
+                        Stroke::new(1.0_f32, ink.text.gamma_multiply_u8(160)),
                     );
-                    painter.circle_stroke(
-                        pos2(cur_x, cur_y),
-                        6.5,
-                        Stroke::new(1.8_f32, Color32::WHITE),
-                    );
-                    painter.circle_filled(pos2(cur_x, cur_y), 3.5, Color32::from_rgb(255, 220, 60));
+                    painter.circle_stroke(pos2(cur_x, cur_y), 6.5, Stroke::new(1.8_f32, ink.text));
+                    painter.circle_filled(pos2(cur_x, cur_y), 3.5, ink.selected);
 
                     // 2D direct drag manipulation
                     if response.dragged() || response.clicked() {
@@ -483,7 +418,7 @@ pub fn render_sweep_panel(
                         egui::Align2::CENTER_CENTER,
                         "Calculating 2D parameter map...",
                         FontId::proportional(12.0),
-                        Color32::from_rgb(140, 150, 170),
+                        ink.label,
                     );
                 }
             }
@@ -495,14 +430,14 @@ pub fn render_sweep_panel(
             egui::Align2::LEFT_TOP,
             format_compact_value(p_min),
             FontId::monospace(11.5),
-            Color32::from_rgb(120, 130, 150),
+            ink.label,
         );
         painter.text(
             pos2(plot_rect.right(), plot_rect.bottom() + 4.0),
             egui::Align2::RIGHT_TOP,
             format_compact_value(p_max),
             FontId::monospace(11.5),
-            Color32::from_rgb(120, 130, 150),
+            ink.label,
         );
 
         // Parameter name label at center bottom
@@ -511,7 +446,7 @@ pub fn render_sweep_panel(
             egui::Align2::CENTER_TOP,
             &doc.state.sweep_config.parameter_name,
             FontId::monospace(11.0),
-            Color32::from_rgb(200, 210, 230),
+            ink.text,
         );
 
         // Direct manipulation: Dragging horizontally updates parameter live in 1D modes
@@ -561,6 +496,7 @@ fn heatmap(
     plot_rect: Rect,
     hm: &Sweep2DResult,
 ) {
+    let ink = super::PlotStyle::new(&painter.ctx().global_style().visuals);
     let rows = hm.grid.len().max(2);
     let cols = hm.grid.first().map_or(2, |r| r.len()).max(2);
     let cell_w = plot_rect.width() / ((cols - 1) as f32);
@@ -594,7 +530,7 @@ fn heatmap(
                 };
                 heatmap_colormap(t)
             } else {
-                Color32::from_rgb(45, 22, 28)
+                ink.bg.lerp_to_gamma(ink.alert, 0.15)
             };
             painter.rect_filled(cell_rect, 0.0, color);
         }
@@ -610,7 +546,7 @@ fn heatmap(
             format_compact_value(hm.config.y_max)
         ),
         FontId::monospace(11.5),
-        Color32::from_rgb(150, 165, 190),
+        ink.label,
     );
     painter.text(
         pos2(rect.left() + 6.0, plot_rect.bottom()),
@@ -621,7 +557,7 @@ fn heatmap(
             format_compact_value(hm.config.y_min)
         ),
         FontId::monospace(11.5),
-        Color32::from_rgb(150, 165, 190),
+        ink.label,
     );
     painter.text(
         pos2(plot_rect.center().x, plot_rect.top() - 2.),
@@ -633,7 +569,7 @@ fn heatmap(
             format_compact_value(hm.max_measure)
         ),
         FontId::monospace(11.5),
-        Color32::from_rgb(0, 225, 255),
+        ink.trace,
     );
 
     if let Some(pointer) = response.hover_pos().filter(|p| plot_rect.contains(*p)) {

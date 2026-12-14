@@ -50,7 +50,10 @@ impl Difference {
                     ui.painter().rect_filled(
                         egui::Rect::from_x_y_ranges(rect.x_range(), field.rect.y_range()),
                         2.,
-                        TRACE_COLORS[row.color_idx % TRACE_COLORS.len()],
+                        crate::tools::view::trace_color(
+                            ui,
+                            TRACE_COLORS[row.color_idx % TRACE_COLORS.len()],
+                        ),
                     );
                     ui.menu_button("…", |ui| {
                         constants(ui, &mut row.source, &mut s.parameters);

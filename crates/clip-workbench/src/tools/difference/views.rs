@@ -6,8 +6,10 @@ use difference_equation_calc::{
     sim::goal_seek_parameter,
     sweep::SweepResult,
     ui::{
-        format::format_compact_value, phase_view::render_phase_panel,
-        sweep_view::render_sweep_panel, waveforms::*,
+        format::format_compact_value,
+        phase_view::{PhaseInput, render_phase_panel},
+        sweep_view::render_sweep_panel,
+        waveforms::*,
     },
 };
 
@@ -115,7 +117,10 @@ impl Views {
             .enumerate()
             .map(|(i, n)| WaveformRowInfo {
                 name: n.clone(),
-                color: TRACE_COLORS[h.colors[i] % TRACE_COLORS.len()],
+                color: crate::tools::view::trace_color(
+                    ui,
+                    TRACE_COLORS[h.colors[i] % TRACE_COLORS.len()],
+                ),
                 values: &h.sim.series[n].values,
                 ghost_values: self
                     .ghost
@@ -162,18 +167,17 @@ impl Views {
     }
 
     fn phase(&mut self, ui: &mut Ui, s: &mut DocumentState, h: &History) {
-        let r = render_phase_panel(
-            ui,
-            &h.sim,
-            self.ghost.as_deref(),
-            self.cursor,
-            s.selection,
-            &h.eqs,
-            &s.initial_conditions,
-            &s.get_parameters_map(),
-            s.clamping_mode.threshold(),
-            &mut self.phase,
-        );
+        let input = PhaseInput {
+            sim_result: &h.sim,
+            ghost_sim: self.ghost.as_deref(),
+            cursor_step: self.cursor,
+            selection: s.selection,
+            equations: &h.eqs,
+            initial_conditions: &s.initial_conditions,
+            parameters: &s.get_parameters_map(),
+            clamp_threshold: s.clamping_mode.threshold(),
+        };
+        let r = render_phase_panel(ui, input, &mut self.phase);
         if let Some(n) = r.clicked_step {
             self.cursor = Some(n);
         }
