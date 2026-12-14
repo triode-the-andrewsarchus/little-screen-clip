@@ -24,6 +24,7 @@ mod preview;
 mod reflow;
 mod roots;
 mod science;
+mod settings;
 mod sketch;
 mod time_tools;
 mod view;

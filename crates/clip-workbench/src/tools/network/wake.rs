@@ -327,15 +327,23 @@ impl Wake {
     pub fn show(&mut self, ui: &mut Ui, links: &Links, palette: &AppPalette) {
         self.poll(ui);
         let lans = links.lans();
-        ui.add_enabled_ui(self.storage.task.is_none(), |ui| {
-            super::two_panels(ui, |i, ui| {
+        super::two_panels(ui, |i, ui| {
+            ui.add_enabled_ui(self.storage.task.is_none(), |ui| {
                 if i == 0 {
-                    self.library(ui, &lans)
+                    egui::ScrollArea::vertical()
+                        .id_salt("wake_library")
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| self.library(ui, &lans));
                 } else {
-                    self.editor(ui, &lans, palette)
+                    self.editor(ui, &lans, palette);
                 }
             });
+            if i == 1 {
+                self.feedback(ui);
+            }
         });
+    }
+    fn feedback(&mut self, ui: &mut Ui) {
         self.storage.status(ui);
         if self.storage.result.is_some() && ui.button("Reload saved devices").clicked() {
             self.select(Host::default(), None);
@@ -364,30 +372,25 @@ impl Wake {
         if hosts.is_empty() {
             ui.weak("Select a local device or enter a MAC address to save your first device.");
         } else {
-            egui::ScrollArea::vertical()
-                .id_salt("saved")
-                .max_height(165.)
-                .show(ui, |ui| {
-                    for (i, h) in hosts.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            let target = h.target(lans);
-                            if power_button(ui, "Wake", target.is_ok() && self.ready(h), None)
-                                .on_hover_text(
-                                    target
-                                        .as_ref()
-                                        .err()
-                                        .map_or("Send a magic packet", String::as_str),
-                                )
-                                .clicked()
-                            {
-                                wake = Some((h.clone(), target.unwrap()));
-                            }
-                            if device_row(ui, h, self.selected == Some(i), "Saved").clicked() {
-                                selection = Some((h.clone(), Some(i)));
-                            }
-                        });
+            for (i, h) in hosts.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let target = h.target(lans);
+                    if power_button(ui, "Wake", target.is_ok() && self.ready(h), None)
+                        .on_hover_text(
+                            target
+                                .as_ref()
+                                .err()
+                                .map_or("Send a magic packet", String::as_str),
+                        )
+                        .clicked()
+                    {
+                        wake = Some((h.clone(), target.unwrap()));
+                    }
+                    if device_row(ui, h, self.selected == Some(i), "Saved").clicked() {
+                        selection = Some((h.clone(), Some(i)));
                     }
                 });
+            }
         }
         if let Some(h) = Self::suggestions(ui, lans, hosts, &mut self.inventory) {
             selection = Some((h, None));
@@ -415,31 +418,22 @@ impl Wake {
         });
         ui.weak("SSH aliases and cached neighbors. Select one to review.");
         inventory.status(ui);
+        let inventory = inventory.result.as_ref()?.as_ref().ok()?;
+        let mut suggestions = inventory.suggestions(lans);
+        suggestions.retain(|h| {
+            !hosts.iter().any(|v| {
+                v.mac == h.mac || (!v.ip.is_empty() && v.ip == h.ip && v.interface == h.interface)
+            })
+        });
+        if suggestions.is_empty() {
+            ui.weak("No other devices in the local cache.");
+        }
         let mut choice = None;
-        if let Some(Ok(inventory)) = &inventory.result {
-            let suggestions = inventory.suggestions(lans);
-            egui::ScrollArea::vertical()
-                .id_salt("neighbors")
-                .max_height(if hosts.is_empty() { 285. } else { 185. })
-                .show(ui, |ui| {
-                    let mut any = false;
-                    for h in suggestions {
-                        if hosts.iter().any(|v| {
-                            v.mac == h.mac
-                                || (!v.ip.is_empty() && v.ip == h.ip && v.interface == h.interface)
-                        }) {
-                            continue;
-                        }
-                        any = true;
-                        let source = if h.name.is_empty() { "Neighbor" } else { "SSH" };
-                        if device_row(ui, &h, false, source).clicked() {
-                            choice = Some(h);
-                        }
-                    }
-                    if !any {
-                        ui.weak("No other devices in the local cache.");
-                    }
-                });
+        for h in suggestions {
+            let source = if h.name.is_empty() { "Neighbor" } else { "SSH" };
+            if device_row(ui, &h, false, source).clicked() {
+                choice = Some(h);
+            }
         }
         choice
     }
@@ -550,7 +544,6 @@ fn editor_fields(ui: &mut Ui, h: &mut Host, lans: &[Lan]) -> bool {
             if let Some(mac) = canonical(&h.mac) {
                 h.mac = mac;
             }
-            ui.label("Network");
             changed |= network_picker(ui, h, lans, width);
             ui.end_row();
             ui.label("Broadcast IPv4");
@@ -568,9 +561,10 @@ fn editor_fields(ui: &mut Ui, h: &mut Host, lans: &[Lan]) -> bool {
                 )
                 .changed();
             ui.end_row();
-            ui.label("UDP port");
+            let port = ui.label("UDP port");
             changed |= ui
                 .add(egui::DragValue::new(&mut h.port).range(1..=65535))
+                .labelled_by(port.id)
                 .changed();
             ui.end_row();
         });
@@ -585,6 +579,7 @@ fn editor_fields(ui: &mut Ui, h: &mut Host, lans: &[Lan]) -> bool {
     changed
 }
 fn network_picker(ui: &mut Ui, h: &mut Host, lans: &[Lan], width: f32) -> bool {
+    let network = ui.label("Network");
     let selected = h
         .lan(lans)
         .map(|lan| {
@@ -624,7 +619,9 @@ fn network_picker(ui: &mut Ui, h: &mut Host, lans: &[Lan], width: f32) -> bool {
                 h.subnet.clear();
                 changed = true;
             }
-        });
+        })
+        .response
+        .labelled_by(network.id);
     if changed {
         h.broadcast.clear();
     }
@@ -644,6 +641,9 @@ fn device_row(ui: &mut Ui, h: &Host, selected: bool, source: &str) -> egui::Resp
     let ip = if h.name.is_empty() { "" } else { &h.ip };
     let size = vec2(ui.available_width(), 59.);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
     let fill = if selected {
         BLUE.gamma_multiply(0.18)
     } else if response.hovered() {

@@ -1,16 +1,12 @@
 use super::{Host, Result};
-use little_clip_core::{
-    config::get_user_config_path,
-    file_source::{FileSource, create_file_in, read_file_snapshot_with_source},
-    kernel_interface::create_content_directory,
-};
-use std::path::{Path, PathBuf};
+use crate::tools::settings::JsonFile;
+use little_clip_core::config::get_user_config_path;
+use std::path::Path;
 
 #[derive(Clone)]
 pub(super) struct Book {
     pub hosts: Vec<Host>,
-    path: PathBuf,
-    source: Option<FileSource>,
+    file: JsonFile,
 }
 
 impl Book {
@@ -21,32 +17,11 @@ impl Book {
         Self::read(&path)
     }
     fn read(path: &Path) -> Result<Self> {
-        let (hosts, source) = match read_file_snapshot_with_source(path, 1024 * 1024) {
-            Ok((bytes, source)) => (
-                serde_json::from_slice(&bytes).map_err(|e| format!("Invalid device book · {e}"))?,
-                Some(source),
-            ),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
-            Err(e) => return Err(e.to_string()),
-        };
-        Ok(Self {
-            hosts,
-            path: path.to_owned(),
-            source,
-        })
+        let (file, hosts) = JsonFile::read(path)?;
+        Ok(Self { file, hosts })
     }
     pub fn write(mut self) -> Result<Self> {
-        let bytes = serde_json::to_vec_pretty(&self.hosts).map_err(|e| e.to_string())?;
-        if bytes.len() > 1024 * 1024 {
-            return Err("Device book exceeds 1 MiB".into());
-        }
-        self.source = Some(if let Some(source) = self.source {
-            source.write(&self.path, &bytes)?
-        } else {
-            let dir = create_content_directory(self.path.parent().ok_or("Missing user directory")?)
-                .map_err(|e| e.to_string())?;
-            FileSource::capture_file(&create_file_in(&self.path, &bytes, &dir)?)?
-        });
+        self.file.write(&self.hosts)?;
         Ok(self)
     }
 }
@@ -68,4 +43,38 @@ fn saved_devices_round_trip_and_reject_stale_edits() {
     fresh.write().unwrap();
     assert!(stale.write().is_err());
     assert!(Book::read(&path).unwrap().hosts.is_empty());
+}
+
+#[test]
+fn a_tall_library_exposes_later_devices_with_the_editor_still_visible() {
+    use super::{AppPalette, Links, Wake};
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut book = Book::read(&dir.path().join("devices.json")).unwrap();
+    book.hosts = (1..=12)
+        .map(|i| Host {
+            name: format!("Studio {i}"),
+            mac: format!("02:11:22:33:44:{i:02X}"),
+            ..Default::default()
+        })
+        .collect();
+    let mut wake = Wake {
+        book: Some(book),
+        ..Default::default()
+    };
+    wake.inventory.result = Some(Err("Offline".into()));
+    let mut h = Harness::builder()
+        .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+        .with_size([1620., 1120.])
+        .build_ui_state(
+            |ui, app| app.show(ui, &Links::default(), &AppPalette::default()),
+            wake,
+        );
+    h.get_by_label("Studio 12").click();
+    h.run();
+    assert_eq!(h.state().selected, Some(11));
+    h.get_by_label("Edit device");
+    h.get_by_label("Local suggestions");
+    assert!(h.state().history.is_empty());
 }
