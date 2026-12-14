@@ -16,7 +16,7 @@ const WORKBENCH_CLASS: &str = "little-clip-workbench";
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
-        _XSETTINGS_SETTINGS,
+        WM_CLASS,
         STRING,
         _NET_ACTIVE_WINDOW,
         _NET_SUPPORTING_WM_CHECK,

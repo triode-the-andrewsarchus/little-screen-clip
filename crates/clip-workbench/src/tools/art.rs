@@ -52,7 +52,7 @@ impl Source {
             Self::Output(name) => name,
         }
     }
-    fn capture(self, cancel: &AtomicBool) -> Result<(ColorImage, Pos2), String> {
+    fn capture(self, cancel: &AtomicBool, timeout: Duration) -> Result<(ColorImage, Pos2), String> {
         if detect_session_kind() == SessionKind::X11 {
             return crate::popup::x11::capture(
                 match &self {
@@ -62,7 +62,10 @@ impl Source {
                 false,
             );
         }
-        // Let the compositor present the transparent workbench frame first.
+        crate::popup::while_hidden(timeout, || self.capture_wayland(cancel))
+    }
+    fn capture_wayland(self, cancel: &AtomicBool) -> Result<(ColorImage, Pos2), String> {
+        // Wait for the workspace change or the transparent fallback frame.
         std::thread::sleep(Duration::from_millis(150));
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
@@ -107,7 +110,7 @@ impl Art {
         self.displays = Default::default();
     }
     pub(crate) fn capturing(&self) -> bool {
-        self.launch || self.capture.is_some()
+        self.launch || self.capture.is_some() || self.active.is_some()
     }
     pub(crate) fn overlay(&mut self, ctx: &Context) -> bool {
         if std::mem::take(&mut self.launch) {
@@ -115,7 +118,7 @@ impl Art {
             let timeout = Duration::from_secs(65);
             self.capture = Some(
                 Task::start(BackgroundJobs::global(), timeout, move |cancel| {
-                    source.capture(cancel)
+                    source.capture(cancel, timeout)
                 })
                 .with_response_deadline(timeout),
             );
@@ -194,6 +197,7 @@ impl Art {
             }
         }
         self.active = None;
+        crate::popup::refocus_after_overlay();
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         ctx.request_repaint();
     }

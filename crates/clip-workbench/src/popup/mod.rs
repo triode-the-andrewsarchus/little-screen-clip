@@ -1,6 +1,8 @@
 //! Single-instance locking and existing-window focus for the workbench popup.
 
+mod capture;
 pub(crate) mod x11;
+pub(crate) use capture::{focused_output_name, refocus_after_overlay, while_hidden};
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};

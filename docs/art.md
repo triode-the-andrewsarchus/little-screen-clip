@@ -2,7 +2,7 @@
 
 Press **F6** to open Art. **F7** opens Networking. Start the ruler or picker to freeze the display and open a full-screen overlay. Use the magnifier to target an edge, then release the mouse to return to the workbench. Right-click or press Escape to cancel. Arrow keys move one captured pixel at a time, or ten with Shift. Enter selects a point.
 
-Open **Display** to see small snapshots and resolutions of the available screens. Click a preview to use that screen for both tools. Opening the selector refreshes its snapshots, including any visible workbench window. The workbench hides for the actual measurement. Desktops with portal-only capture manage selection themselves and do not supply these previews.
+Open **Display** to see small snapshots and resolutions of the available screens. Click a preview to use that screen for both tools. Opening the selector refreshes its snapshots, including any visible workbench window. During measurement, X11 unmaps the workbench. On Niri the workbench briefly moves to an empty, inactive workspace on the same output and returns after capture. This keeps the compositor’s focus ring and shadow out of the image. Other Wayland desktops use a transparent workbench frame and may still show compositor decorations. Desktops with portal-only capture manage selection themselves and do not supply these previews.
 
 ![Screen selector with three virtual displays](assets/art-displays.png)
 
