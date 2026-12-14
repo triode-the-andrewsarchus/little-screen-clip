@@ -42,7 +42,8 @@ pub fn extract_palette(img: &RgbaImage, target_count: usize) -> (Vec<PaletteColo
         })
         .collect();
 
-    candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
+    // Keep equally frequent candidates stable across runs, regardless of hash order.
+    candidates.sort_by_key(|&(count, r, g, b)| (std::cmp::Reverse(count), r, g, b));
 
     fn color_dist(r1: f32, g1: f32, b1: f32, r2: f32, g2: f32, b2: f32) -> f32 {
         let r_mean = (r1 + r2) / 2.0;

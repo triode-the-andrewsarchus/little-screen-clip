@@ -37,11 +37,13 @@ Select a node and choose an HSLuv view. Switching views preserves the selected c
 - **Square** sets hue horizontally and lightness vertically. The vertical bar sets saturation.
 - Drag the H, S and L values or click to type them. You can also enter a six-digit hex color under the graph.
 
-**Pick from screen** applies one pixel to the selected node. Use the shared **Display** selector to choose a screen. Click or press Enter to pick, or press Escape to cancel. For area averages and most common colors, use **Color picker** and select a recent screen pick in Palette maker. Click the reference image to sample the original. **Extract** builds a new graph from up to eight prominent image colors. **Undo** restores the previous graph.
+**Pick from screen** applies one pixel to the selected node. Use the shared **Display** selector to choose a screen. Click or press Enter to pick, or press Escape to cancel. For area averages and most common colors, use **Color picker** and select a recent screen pick in Palette maker. Click the reference image to sample the original. **Extract** builds a new graph from up to eight colors. It starts with the image workbench’s dominant color and selects contrasting tones and accents in OKLab. **Undo** restores the previous graph.
 
 ![Palette editor with a split recoloring preview](assets/art-palette.png)
 
 ![HSLuv square with a saturation bar](assets/art-palette-square.png)
+
+![Eight extracted Synth colors with the original and dithered image side by side](assets/art-palette-extracted.png)
 
 - Choose **Synth**, **Pedals**, or **Cat** above the photo to switch between the built-in references without changing your palette.
 - Drop an image or palette JSON anywhere in Palette maker, or use **Open…** above the photo to browse files with Zenity. Under **Import**, you can enter a path or choose **Left hand** for a clipboard image. Drag the divider in **Split** to compare the original and recolored previews.
