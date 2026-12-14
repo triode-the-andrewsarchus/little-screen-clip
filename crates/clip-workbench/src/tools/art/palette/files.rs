@@ -80,13 +80,13 @@ pub struct Files {
     // Composition, Lighting and the image tools share one export worker.
     // Keep unfinished filenames and the last result with their own controls.
     destinations: std::collections::BTreeMap<&'static str, String>,
-    png_source: Option<&'static str>,
+    export_source: Option<&'static str>,
     format: Format,
     notice: String,
 }
 impl Files {
     fn start(&mut self, run: impl FnOnce(&AtomicBool) -> Result<Loaded, String> + Send + 'static) {
-        self.png_source = None;
+        self.export_source = None;
         self.notice.clear();
         self.job = Some(Task::start_unbounded(BackgroundJobs::global(), run));
     }
@@ -375,6 +375,19 @@ impl Files {
         name: &'static str,
         render: impl FnOnce(&AtomicBool) -> Result<RgbaImage, String> + Send + 'static,
     ) {
+        self.bytes_export(ui, name, move |cancel| png(render(cancel)?));
+        self.export_status(ui, &[name]);
+    }
+    pub fn bytes_export(
+        &mut self,
+        ui: &mut Ui,
+        name: &'static str,
+        encode: impl FnOnce(&AtomicBool) -> Result<Vec<u8>, String> + Send + 'static,
+    ) {
+        let kind = name
+            .rsplit_once('.')
+            .map_or("file", |(_, suffix)| suffix)
+            .to_ascii_uppercase();
         let chooser = clip_studios::ui_ext::is_zenity_available();
         ui.horizontal_wrapped(|ui| {
             let path = (!chooser).then(|| {
@@ -383,7 +396,7 @@ impl Files {
                     egui::TextEdit::singleline(destination)
                         .id_salt(name)
                         .desired_width(265.)
-                        .hint_text("New absolute PNG path"),
+                        .hint_text(format!("New absolute {kind} path")),
                 );
                 PathBuf::from(destination.trim())
             });
@@ -394,22 +407,30 @@ impl Files {
             if ui
                 .add_enabled(
                     allowed,
-                    egui::Button::new(if chooser { "Save PNG…" } else { "Save PNG" }),
+                    egui::Button::new(format!("Save {kind}{}", if chooser { "…" } else { "" })),
                 )
                 .clicked()
             {
-                self.save_bytes(path, name, move |cancel| png(render(cancel)?));
-                self.png_source = Some(name);
-            }
-            if self.png_source == Some(name) {
-                if self.saving {
-                    ui.spinner();
-                }
-                self.notice_ui(ui);
-            } else if self.saving {
-                ui.weak("Another image is being saved");
+                self.save_bytes(path, name, encode);
+                self.export_source = Some(name);
             }
         });
+    }
+
+    /// Place shared progress after a row of export actions. A long filename
+    /// must not move other buttons between presses.
+    pub fn export_status(&mut self, ui: &mut Ui, sources: &[&str]) {
+        if self
+            .export_source
+            .is_some_and(|name| sources.contains(&name))
+        {
+            if self.saving {
+                ui.spinner();
+            }
+            self.notice_ui(ui);
+        } else if self.saving {
+            ui.weak("Another file is being saved");
+        }
     }
     fn save_bytes(
         &mut self,
@@ -422,8 +443,13 @@ impl Files {
             let path = match path {
                 Some(path) => path,
                 None => {
+                    let (_, suffix) = name.rsplit_once('.').ok_or("Missing file extension")?;
                     let Some(mut path) = choose_file(
-                        &["--save", "--title=Save PNG", &format!("--filename={name}")],
+                        &[
+                            "--save",
+                            &format!("--title=Save {}", suffix.to_ascii_uppercase()),
+                            &format!("--filename={name}"),
+                        ],
                         cancel,
                     )?
                     else {
@@ -431,9 +457,9 @@ impl Files {
                     };
                     if !path
                         .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case(suffix))
                     {
-                        path.as_mut_os_string().push(".png");
+                        path.as_mut_os_string().push(format!(".{suffix}"));
                     }
                     path
                 }
@@ -455,7 +481,7 @@ mod tests {
         use egui_kittest::{Harness, kittest::Queryable};
 
         let files = Files {
-            png_source: Some("relit.png"),
+            export_source: Some("relit.png"),
             notice: "Saved result.png".into(),
             ..Default::default()
         };

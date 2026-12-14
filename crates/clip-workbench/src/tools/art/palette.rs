@@ -189,14 +189,7 @@ fn compare(
         }
     }
     if dropping {
-        p.rect_filled(bounds, 6., Color32::from_black_alpha(185));
-        p.text(
-            bounds.center(),
-            egui::Align2::CENTER_CENTER,
-            "Drop image or palette here",
-            egui::TextStyle::Button.resolve(ui.style()),
-            Color32::WHITE,
-        );
+        crate::tools::file_input::drop_overlay(ui, bounds, "Drop image or palette");
         return None;
     }
     let r = r.on_hover_text(if *view == View::Split {

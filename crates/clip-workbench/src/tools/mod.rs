@@ -10,6 +10,7 @@ mod difference;
 mod file_input;
 mod finder;
 mod history;
+mod image_view;
 mod index;
 mod keyboard;
 mod language_extra;
@@ -132,7 +133,10 @@ impl Tools {
             return false;
         }
         self.sampler.suspend();
-        self.closing = self.audio.stop_for_close() || self.sampler.busy() || saving_modes;
+        self.closing = self.audio.stop_for_close()
+            || self.sampler.busy()
+            || saving_modes
+            || self.science.saving();
         if self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.request_repaint_after(Duration::from_millis(25));
@@ -220,7 +224,7 @@ impl Tools {
             Category::Developer => self.developer.show(ui, i, view::hand_text(slots)),
             Category::Data => self.data.show(ui, i, slots),
             Category::Time => self.time.show(ui, i),
-            Category::Science => self.science.show(ui, i),
+            Category::Science => self.science.show(ui, i, slots),
             Category::Audio => self.audio_page(ui, i, &config.live_audio),
             Category::Art => self.art.show(ui, palette, slots),
             Category::Networking => self.network.show(ui, palette, config),

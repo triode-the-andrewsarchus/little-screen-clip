@@ -9,8 +9,32 @@ use std::{path::PathBuf, sync::atomic::AtomicBool, time::Duration};
 pub(super) enum Destination {
     Palette,
     Composition,
+    Optics,
     ImageTool(usize),
     Hashes,
+}
+
+/// Paint above the current frame so a drag never moves the target. Use an
+/// opaque caption because the source may contain any combination of colors.
+pub(super) fn drop_overlay(ui: &egui::Ui, area: egui::Rect, message: &str) {
+    use egui::{Color32, Rect, StrokeKind, TextStyle, vec2};
+    let rect = area.intersect(ui.clip_rect());
+    if !rect.is_positive() {
+        return;
+    }
+    let p = ui.painter_at(rect);
+    let selection = ui.visuals().selection;
+    p.rect_filled(rect, 6., Color32::from_black_alpha(115));
+    p.rect_stroke(rect, 6., (3., selection.bg_fill), StrokeKind::Inside);
+    let label = p.layout(
+        message.to_owned(),
+        TextStyle::Button.resolve(ui.style()),
+        selection.stroke.color,
+        (rect.width() - 48.).max(30.),
+    );
+    let card = Rect::from_center_size(rect.center(), label.size());
+    p.rect_filled(card.expand2(vec2(14., 9.)), 6., selection.bg_fill);
+    p.galley(card.min, label, selection.stroke.color);
 }
 
 #[derive(Default)]
@@ -52,6 +76,10 @@ impl Tools {
     pub(crate) fn poll_files(&mut self, ctx: &egui::Context, visible: Option<Category>) {
         let owner = match visible.filter(|_| !self.finder.open && !self.art.capturing()) {
             Some(Category::Art) => self.art.destination(),
+            Some(Category::Science) => match self.selected.get(&Category::Science).copied() {
+                Some(super::science::OPTICS) => Some(Destination::Optics),
+                _ => None,
+            },
             Some(Category::Developer)
                 if self.selected.get(&Category::Developer)
                     == Some(&super::developer::HASH_PAGE) =>
@@ -64,6 +92,7 @@ impl Tools {
         if owner == Some(Destination::Hashes) {
             self.developer.hash_drop(path.take(), hovered);
         }
+        self.science.poll_files(ctx, owner, &mut path, hovered);
         self.art.poll_studio(ctx, owner, path, hovered);
     }
 }
@@ -88,5 +117,14 @@ pub(super) fn choose_file(args: &[&str], cancel: &AtomicBool) -> Result<Option<P
     if bytes.last() == Some(&b'\n') {
         bytes.pop();
     }
-    Ok(Some(std::ffi::OsString::from_vec(bytes).into()))
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+    if !path.is_absolute() {
+        return Err(
+            "File chooser returned a relative path. Enter an absolute path instead.".into(),
+        );
+    }
+    Ok(Some(path))
 }

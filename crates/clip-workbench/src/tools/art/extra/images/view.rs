@@ -1,20 +1,17 @@
 use super::*;
-use egui::{Pos2, Rect, Sense, Vec2, pos2, vec2};
+use crate::tools::image_view::{Viewport, draw_divider};
+use egui::{Pos2, Rect, Sense, pos2, vec2};
 
 pub(super) struct View {
     mode: usize,
-    zoom: f32,
-    center: Vec2,
-    split: f32,
+    viewport: Viewport,
     pub(super) gain: u8,
 }
 impl Default for View {
     fn default() -> Self {
         Self {
             mode: 0,
-            zoom: 1.,
-            center: Vec2::splat(0.5),
-            split: 0.5,
+            viewport: Viewport::default(),
             gain: 4,
         }
     }
@@ -35,11 +32,10 @@ impl View {
             }
             ui.separator();
             if ui.button("Fit").clicked() {
-                self.zoom = 1.;
-                self.center = Vec2::splat(0.5);
+                self.viewport.fit();
             }
             ui.add(
-                egui::Slider::new(&mut self.zoom, 1.0..=64.)
+                egui::Slider::new(&mut self.viewport.zoom, 1.0..=64.)
                     .logarithmic(true)
                     .suffix("×"),
             );
@@ -52,54 +48,6 @@ impl View {
         let mode = std::mem::replace(&mut self.mode, 1);
         self.canvas(ui, art, None, None, (height - 34.).max(100.), None);
         self.mode = mode;
-    }
-    fn navigate(
-        &mut self,
-        ui: &mut Ui,
-        outer: Rect,
-        response: &egui::Response,
-        a: &Artwork,
-    ) -> (Rect, Rect) {
-        let source = vec2(a.full.width() as f32, a.full.height() as f32);
-        let size = source * (outer.size() / source).min_elem();
-        if response.hovered()
-            && let Some(pointer) = response.hover_pos()
-        {
-            let scroll = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
-            let next = (self.zoom * (scroll * 0.006).exp()).clamp(1., 64.);
-            self.center += (pointer - outer.center()) / size * (1. / self.zoom - 1. / next);
-            self.zoom = next;
-        }
-        let scaled = size * self.zoom;
-        let image = |c: Vec2| Rect::from_min_size(outer.center() - c * scaled, scaled);
-        let old = image(self.center);
-        let divider = egui::lerp(old.intersect(outer).x_range(), self.split);
-        let split = self.mode == 0;
-        let handle =
-            Rect::from_center_size(pos2(divider, outer.center().y), vec2(22., outer.height()));
-        let dragging = if split {
-            let grab = ui
-                .interact(handle, ui.scope_id().with("divider"), Sense::drag())
-                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-            if grab.dragged()
-                && let Some(pos) = grab.interact_pointer_pos()
-            {
-                self.split = egui::remap_clamp(pos.x, old.intersect(outer).x_range(), 0.0..=1.0);
-            }
-            grab.dragged()
-        } else {
-            false
-        };
-        if response.dragged() && !dragging {
-            self.center -= response.drag_delta() / scaled;
-        }
-        if response.double_clicked() {
-            self.zoom = 1.;
-            self.center = Vec2::splat(0.5);
-        }
-        let edge = (outer.size() * 0.5 / scaled).min(Vec2::splat(0.5));
-        self.center = self.center.clamp(edge, Vec2::splat(1.) - edge);
-        (image(self.center), handle)
     }
     pub(super) fn canvas(
         &mut self,
@@ -115,8 +63,9 @@ impl View {
         let response = response.on_hover_cursor(egui::CursorIcon::Crosshair);
         let p = ui.painter_at(outer);
         p.rect_filled(outer, 5., ui.visuals().extreme_bg_color);
-        let (r, handle) = self.navigate(ui, outer, &response, a);
         let split = self.mode == 0;
+        let source = vec2(a.full.width() as f32, a.full.height() as f32);
+        let (r, handle) = self.viewport.navigate(ui, outer, &response, source, split);
         let divider = handle.center().x;
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
         let blink = self.mode == 3
@@ -150,17 +99,7 @@ impl View {
             }
         }
         if split {
-            let line = [pos2(divider, outer.top()), pos2(divider, outer.bottom())];
-            p.line_segment(line, (3., Color32::BLACK));
-            p.line_segment(line, (1., Color32::WHITE));
-            p.circle_filled(handle.center(), 10., Color32::WHITE);
-            p.text(
-                handle.center(),
-                egui::Align2::CENTER_CENTER,
-                "↔",
-                egui::FontId::proportional(16.),
-                Color32::BLACK,
-            );
+            draw_divider(&p, outer, handle);
         }
         inspect(ui, response.hover_pos(), r, a, b, filter, split);
     }

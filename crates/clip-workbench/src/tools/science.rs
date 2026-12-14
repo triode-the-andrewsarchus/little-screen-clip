@@ -6,9 +6,10 @@ mod optics;
 mod speakers;
 mod waves;
 
-use super::view;
+use super::{file_input::Destination, view};
 use egui::{Color32, RichText, Ui};
 
+pub(super) const OPTICS: usize = 4;
 pub(super) const TABS: &[&str] = &[
     "Elements",
     "Formula mass",
@@ -31,7 +32,21 @@ pub(super) struct State {
 }
 
 impl State {
-    pub(super) fn show(&mut self, ui: &mut Ui, index: usize) {
+    pub(super) fn poll_files(
+        &mut self,
+        ctx: &egui::Context,
+        owner: Option<Destination>,
+        path: &mut Option<std::path::PathBuf>,
+        hovered: bool,
+    ) {
+        let active = owner == Some(Destination::Optics);
+        let image = if active { path.take() } else { None };
+        self.optics.poll(ctx, image, active && hovered);
+    }
+    pub(super) fn saving(&self) -> bool {
+        self.optics.export.saving()
+    }
+    pub(super) fn show(&mut self, ui: &mut Ui, index: usize, slots: Option<&crate::SlotManager>) {
         let height = ui.available_height();
         egui::ScrollArea::vertical()
             .id_salt(("science", index))
@@ -42,7 +57,9 @@ impl State {
                     1 => self.chemistry.formula(ui),
                     2 => self.constants.show(ui, height, &mut self.expression),
                     3 => self.sky.show(ui),
-                    4 => self.optics.show(ui),
+                    OPTICS => self
+                        .optics
+                        .show(ui, slots.and_then(|s| s.left_hand()), height),
                     5 => self.waves.show(ui),
                     6 => self.speakers.show(ui),
                     _ => {}

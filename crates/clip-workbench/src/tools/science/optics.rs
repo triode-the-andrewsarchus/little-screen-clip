@@ -1,6 +1,8 @@
 //! Thin-lens photography and an interactive radial distortion chart.
-use super::{accent, choices, field, ratio, value};
-use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+mod photo;
+use super::{accent, field, ratio, value};
+use crate::tools::{art::ToolExport, view};
+use egui::{Align2, Color32, FontId, Sense, Ui, pos2, vec2};
 
 pub(super) struct Optics {
     focal: f64,
@@ -11,11 +13,8 @@ pub(super) struct Optics {
     coc: f64,
     wavelength: f64,
     diagram: usize,
-    radial: f64,
-    second: f64,
-    ca: f64,
-    center: Vec2,
-    original: bool,
+    photo: photo::Photo,
+    pub(super) export: ToolExport,
     dispersion: f64,
 }
 
@@ -30,11 +29,8 @@ impl Default for Optics {
             coc: 0.03,
             wavelength: 550.,
             diagram: 0,
-            radial: -0.19,
-            second: 0.035,
-            ca: 0.016,
-            center: Vec2::ZERO,
-            original: true,
+            photo: photo::Photo::with_barrel(),
+            export: ToolExport::default(),
             dispersion: 0.012,
         }
     }
@@ -82,13 +78,16 @@ const CHANNELS: [(Color32, f32); 3] = [
 ];
 
 impl Optics {
-    pub(super) fn show(&mut self, ui: &mut Ui) {
+    pub(super) fn show(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>, height: f32) {
+        let top = ui.cursor().top();
         ui.horizontal_wrapped(|ui| {
-            choices(
-                ui,
-                &mut self.diagram,
-                &["Distortion grid", "Chromatic focus"],
-            );
+            ui.selectable_value(&mut self.diagram, 0, "Lens distortion");
+            ui.selectable_value(&mut self.diagram, 1, "Focus & depth of field");
+            if self.diagram == 0 {
+                ui.separator();
+                self.save_photo(ui);
+                return;
+            }
             ui.separator();
             for (name, w, h, c) in [
                 ("Full frame", 36., 24., 0.03),
@@ -105,24 +104,34 @@ impl Optics {
                 }
             }
             if ui.button("Reset").clicked() {
-                *self = Self::default();
+                self.focal = 50.;
+                self.aperture = 2.8;
+                self.distance = 3.;
+                self.sensor = 36.;
+                self.height = 24.;
+                self.coc = 0.03;
+                self.dispersion = 0.012;
+                self.wavelength = 550.;
             }
         });
         ui.separator();
-        ui.columns(2, |cols| {
-            self.lens(&mut cols[0]);
-            if self.diagram == 0 {
-                self.distortion(&mut cols[1]);
-            } else {
-                self.chromatic(&mut cols[1]);
-            }
-        });
+        let remaining = height - (ui.cursor().top() - top) - 2.;
+        if self.diagram == 0 {
+            self.distortion(ui, item, remaining);
+        } else {
+            let left = (ui.available_width() * 0.45).clamp(350., 680.);
+            crate::tools::layout::split(ui, remaining, left, |settings, plot| {
+                self.lens(settings);
+                self.chromatic(plot);
+            });
+        }
     }
 
     fn lens(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 4.;
-        ui.columns(2, |cols| {
-            let [lens, sensor] = cols else { return };
+        let columns = if ui.available_width() > 510. { 2 } else { 1 };
+        ui.columns(columns, |cols| {
+            let lens = &mut cols[0];
             lens.strong("Lens");
             field(
                 lens,
@@ -149,6 +158,7 @@ impl Optics {
                 "nm",
                 1.,
             );
+            let sensor = &mut cols[columns - 1];
             sensor.strong("Sensor");
             field(sensor, "Width", &mut self.sensor, 0.1..=400., "mm", 0.1);
             field(sensor, "Height", &mut self.height, 0.1..=400., "mm", 0.1);
@@ -214,102 +224,6 @@ impl Optics {
         ui.weak("Thin lens · nominal angles at infinity · geometric depth of field");
     }
 
-    fn distortion(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            for (label, k1, k2) in [
-                ("Straight", 0., 0.),
-                ("Barrel", -0.22, 0.03),
-                ("Pincushion", 0.16, 0.),
-                ("Mustache", -0.18, 0.21),
-            ] {
-                if ui
-                    .selectable_label(self.radial == k1 && self.second == k2, label)
-                    .clicked()
-                {
-                    self.radial = k1;
-                    self.second = k2;
-                }
-            }
-            ui.checkbox(&mut self.original, "Reference");
-        });
-        let size = vec2(
-            ui.available_width(),
-            (ui.clip_rect().height() - 310.).clamp(170., 480.),
-        );
-        let (bounds, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        if let Some(pos) = r.interact_pointer_pos() {
-            self.center =
-                ((pos - bounds.center()) / size).clamp(Vec2::splat(-0.38), Vec2::splat(0.38));
-        }
-        if r.double_clicked() {
-            self.center = Vec2::ZERO;
-        }
-        r.on_hover_text("Drag the optical center. Double-click to recenter.");
-        self.grid(ui, bounds);
-        ui.spacing_mut().slider_width = (ui.available_width() * 0.46).min(280.);
-        ratio(ui, "Radial k₁", &mut self.radial, -0.45..=0.45);
-        ratio(ui, "Radial k₂", &mut self.second, -0.25..=0.25);
-        ratio(ui, "Lateral color", &mut self.ca, -0.06..=0.06);
-        let k1 = self.radial - self.ca.abs();
-        let k2 = self.second;
-        let min = if k2 > 0. {
-            (-3. * k1 / (10. * k2)).clamp(0., 1.)
-        } else {
-            1.
-        };
-        if 1. + 3. * k1 * min + 5. * k2 * min * min <= 0. {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                "Grid folds at this setting. The radial map is no longer one-to-one.",
-            );
-        }
-        ui.weak("Drag the center to shift distortion. Lateral color separates red and blue near the edges.");
-        ui.monospace("r′ = r (1 + k₁ r² + k₂ r⁴)");
-    }
-
-    fn grid(&self, ui: &Ui, bounds: Rect) {
-        let p = ui.painter_at(bounds);
-        p.rect_filled(bounds, 5., Color32::from_rgb(20, 24, 31));
-        let center = bounds.center() + bounds.size() * self.center;
-        let frame = bounds.shrink(16.);
-        let corners = [frame.min, frame.max, frame.left_bottom(), frame.right_top()];
-        let radius = corners
-            .iter()
-            .map(|c| c.distance(center))
-            .fold(1., f32::max);
-        for vertical in [true, false] {
-            let count = if vertical { 14 } else { 8 };
-            for step in 0..=count {
-                let t = step as f32 / count as f32;
-                let grid_point =
-                    |u| frame.min + frame.size() * if vertical { vec2(t, u) } else { vec2(u, t) };
-                if self.original {
-                    p.line_segment(
-                        [grid_point(0.), grid_point(1.)],
-                        (1., Color32::from_gray(59)),
-                    );
-                }
-                for (color, channel) in CHANNELS {
-                    let k1 = self.radial as f32 + channel * self.ca as f32;
-                    let line = (0..=60)
-                        .map(|i| {
-                            let v = grid_point(i as f32 / 60.) - center;
-                            let r2 = v.length_sq() / (radius * radius);
-                            center + v * (1. + r2 * (k1 + self.second as f32 * r2))
-                        })
-                        .collect();
-                    let ink = if self.ca == 0. { Color32::WHITE } else { color };
-                    p.add(egui::Shape::line(line, Stroke::new(1.5, ink)));
-                    if self.ca == 0. {
-                        break;
-                    }
-                }
-            }
-        }
-        p.circle_filled(center, 4., Color32::WHITE);
-        p.circle_stroke(center, 7., (1., Color32::WHITE));
-    }
-
     fn chromatic(&mut self, ui: &mut Ui) {
         ui.strong("Longitudinal chromatic aberration");
         let f = self.focal;
@@ -324,7 +238,7 @@ impl Optics {
         let (rect, _) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
-                (ui.clip_rect().height() - 335.).clamp(170., 460.),
+                (ui.clip_rect().bottom() - ui.cursor().top() - 235.).max(170.),
             ),
             Sense::hover(),
         );
@@ -332,17 +246,22 @@ impl Optics {
         let cy = rect.center().y;
         let x =
             |z: f64| rect.left() + 20. + (rect.width() - 40.) * ((z / plane - 0.86) / 0.28) as f32;
-        p.rect_filled(rect, 5., Color32::from_rgb(20, 24, 31));
+        p.rect_filled(rect, 5., view::plot_bg(ui));
         p.hline(rect.x_range(), cy, (1., Color32::GRAY));
-        p.vline(x(plane), rect.y_range(), (1., Color32::LIGHT_GRAY));
+        p.vline(
+            x(plane),
+            rect.y_range(),
+            (1., ui.visuals().weak_text_color()),
+        );
         p.text(
             pos2(x(plane), rect.top() + 8.),
             Align2::CENTER_TOP,
             "Sensor",
             FontId::proportional(13.),
-            Color32::WHITE,
+            ui.visuals().text_color(),
         );
         for (color, index) in CHANNELS {
+            let color = view::trace_color(ui, color);
             let focal = f * (1. + self.dispersion * f64::from(index));
             let at = v(focal);
             for s in [-1., 1.] {
