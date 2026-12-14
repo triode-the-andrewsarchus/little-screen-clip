@@ -145,12 +145,14 @@ impl AudioPreviewState {
             } else {
                 (crate::icons::Icon::Play, "Play [Space]")
             };
+            let play_width =
+                crate::ui_ext::equal_button_width(ui, &["Play [Space]", "Pause [Space]"], true);
             if ui
-                .add(clip_ui::buttons::ButtonRole::Primary.button_with_icon(
-                    Some(icon),
-                    label,
-                    palette,
-                ))
+                .add(
+                    clip_ui::buttons::ButtonRole::Primary
+                        .button_with_icon(Some(icon), label, palette)
+                        .min_size(Vec2::new(play_width, crate::ui_ext::CONTROL_HEIGHT)),
+                )
                 .clicked()
             {
                 self.toggle_play();
@@ -254,9 +256,14 @@ impl AudioPreviewState {
                     }
                 }
             });
-        if self.session_edit_job.is_some() {
-            ui.label("Applying channel edit…");
-        }
+        crate::ui_ext::loading_slot(
+            ui,
+            ui.scope_id().with("channel_edit_busy"),
+            self.session_edit_job.is_some(),
+            Some("Applying channel edit…"),
+            220.0,
+            palette,
+        );
         self.render_channel_selection_controls(ui, palette);
     }
 
@@ -307,18 +314,17 @@ impl AudioPreviewState {
         {
             self.show_transients = !self.show_transients;
         }
-        if self.show_transients {
-            let mut sensitivity = transient_sensitivity_to_slider(self.transient_sensitivity);
-            if ui
-                .add(
-                    egui::Slider::new(&mut sensitivity, 0.0..=1.0)
-                        .text("Sensitivity")
-                        .show_value(false),
-                )
-                .changed()
-            {
-                self.set_transient_sensitivity(transient_sensitivity_from_slider(sensitivity));
-            }
+        let mut sensitivity = transient_sensitivity_to_slider(self.transient_sensitivity);
+        if ui
+            .add_enabled(
+                ready && self.show_transients,
+                egui::Slider::new(&mut sensitivity, 0.0..=1.0)
+                    .text("Sensitivity")
+                    .show_value(false),
+            )
+            .changed()
+        {
+            self.set_transient_sensitivity(transient_sensitivity_from_slider(sensitivity));
         }
         if let Some((start, end)) = self.active_selection_range() {
             ui.label(format!("{start:.3}–{end:.3}s"));

@@ -50,7 +50,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-studios/src/binary_diff_view/{chrome,navigation}.rs`.
   - Fix +58 px byte-hover footer jump; eliminate deferred toolbar/minimap/sidebar pop-in; move search match count and navigation buttons to the right of `TextEdit`.
 
-- [ ] **B9 — Audio Studio loading & layout stability**:
+- [x] **B9 — Audio Studio loading & layout stability**:
   - `crates/clip-studios/src/audio_preview/{layout,selection}.rs`, `tools/inspect/studio.rs`, `tools/{stem_separation,hf_analysis,channel_tools,digital_decode}.rs`.
   - Move inline toast row out from between header and tabs (`StatusToast` overlay); stabilize Inspect transient slider, multi-slice bar, and tool conditional rows / dynamic label widths.
 

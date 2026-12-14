@@ -15,6 +15,7 @@ impl AudioPreviewState {
     ) {
         layout::AudioWorkspace::info_bar(ui, palette, |ui| {
             ui.horizontal_wrapped(|ui| {
+                ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
                 ui.label(
                     egui::RichText::new("Selection info:")
                         .size(crate::ui_ext::BODY_FONT_SIZE)
@@ -137,17 +138,23 @@ impl AudioPreviewState {
                 }
             });
 
-            // Multi-region slice pill list strip when in Multi mode
-            let has_multi_pills =
-                self.selection_mode == SelectionMode::Multi && !self.multi_selections.is_empty();
-            if has_multi_pills {
+            // Reserve the Multi-region slice strip height even when empty so adding the first slice does not jump the waveform.
+            if self.selection_mode == SelectionMode::Multi {
                 ui.add_space(crate::ui_ext::SPACE_XS);
                 ui.horizontal(|ui| {
+                    ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
                     ui.label(
                         egui::RichText::new("Slices:")
                             .strong()
                             .color(hex_to_c32(&palette.colors.text_secondary)),
                     );
+                    if self.multi_selections.is_empty() {
+                        ui.label(
+                            egui::RichText::new("Drag across the waveform to add slices")
+                                .color(hex_to_c32(&palette.colors.text_muted)),
+                        );
+                        return;
+                    }
                     let mut seek_target = None;
                     let mut preview_target = None;
                     let mut remove_slice_idx = None;

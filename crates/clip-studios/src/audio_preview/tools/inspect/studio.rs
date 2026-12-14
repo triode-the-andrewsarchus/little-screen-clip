@@ -485,6 +485,8 @@ impl AudioPreviewState {
                     .as_ref()
                     .map(|a| a.is_transients_ready)
                     .unwrap_or(false);
+                let trans_width =
+                    crate::ui_ext::equal_button_width(ui, &["Transients [T]", "Transients…"], true);
                 let trans_btn = layout::AudioWorkspace::toggle_button_icon(
                     Some(crate::icons::Icon::Zap),
                     if transients_ready {
@@ -494,7 +496,8 @@ impl AudioPreviewState {
                     },
                     self.show_transients && transients_ready,
                     palette,
-                );
+                )
+                .min_size(Vec2::new(trans_width, crate::ui_ext::CONTROL_HEIGHT));
                 if transients_ready {
                     if ui.add(trans_btn).on_hover_text("Toggle transient marks and magnetic snapping for selections. Press [T] to toggle.").clicked() {
                         self.show_transients = !self.show_transients;
@@ -503,34 +506,57 @@ impl AudioPreviewState {
                             now,
                         ));
                     }
-
-                    // Transient sensitivity slider
-                    if self.show_transients {
-                        ui.add_space(crate::ui_ext::SPACE_XS);
-                        let mut sensitivity_position =
-                            transient_sensitivity_to_slider(self.transient_sensitivity);
-                        let sens_slider = egui::Slider::new(&mut sensitivity_position, 0.0..=1.0)
-                            .step_by(0.01)
-                            .text("Sens")
-                            .show_value(false);
-                        if ui
-                            .add(sens_slider)
-                            .on_hover_text(
-                                "Adjust transient detection from stronger attacks toward softer detail",
-                            )
-                            .changed()
-                        {
-                            self.set_transient_sensitivity(
-                                transient_sensitivity_from_slider(sensitivity_position),
-                            );
-                        }
-                    }
                 } else {
                     crate::ui_ext::on_hover_text_with_disabled_reason(
                         ui.add_enabled(false, trans_btn),
                         "Toggle transient marks and magnetic snapping for selections. Press [T] to toggle.",
                         "Calculating audio spectral flux transients...",
                     );
+                }
+
+                // Always keep the sensitivity slider mounted (disabled when inactive) in a pre-sized slot
+                // so neighboring buttons never shift and horizontal_wrapped wraps before overflowing.
+                ui.add_space(crate::ui_ext::SPACE_XS);
+                let mut sensitivity_position =
+                    transient_sensitivity_to_slider(self.transient_sensitivity);
+                let sens_enabled = transients_ready && self.show_transients;
+                let sens_slot_size = Vec2::new(
+                    ui.spacing().slider_width + 52.0,
+                    crate::ui_ext::CONTROL_HEIGHT,
+                );
+                let sens_response = ui
+                    .allocate_ui_with_layout(
+                        sens_slot_size,
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            let sens_slider =
+                                egui::Slider::new(&mut sensitivity_position, 0.0..=1.0)
+                                    .step_by(0.01)
+                                    .text("Sens")
+                                    .show_value(false);
+                            ui.add_enabled(sens_enabled, sens_slider)
+                        },
+                    )
+                    .inner;
+                let sens_response = if sens_enabled {
+                    sens_response.on_hover_text(
+                        "Adjust transient detection from stronger attacks toward softer detail",
+                    )
+                } else {
+                    crate::ui_ext::on_hover_text_with_disabled_reason(
+                        sens_response,
+                        "Adjust transient detection from stronger attacks toward softer detail",
+                        if transients_ready {
+                            "Enable Transients [T] to adjust detection sensitivity"
+                        } else {
+                            "Calculating audio spectral flux transients..."
+                        },
+                    )
+                };
+                if sens_response.changed() {
+                    self.set_transient_sensitivity(transient_sensitivity_from_slider(
+                        sensitivity_position,
+                    ));
                 }
 
                 ui.add_space(crate::ui_ext::SPACE_SM);
@@ -564,9 +590,15 @@ impl AudioPreviewState {
                         } else {
                             "Copy Track [Ctrl+C]"
                         };
+                        let copy_width = crate::ui_ext::equal_button_width(
+                            ui,
+                            &["Copy Slice [Ctrl+C]", "Copy Track [Ctrl+C]"],
+                            true,
+                        );
 
                         let copy_btn = clip_ui::buttons::ButtonRole::Primary
                             .button_with_icon(Some(crate::icons::Icon::Copy), copy_label, palette)
+                            .min_size(Vec2::new(copy_width, crate::ui_ext::CONTROL_HEIGHT))
                             .corner_radius(CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS));
 
                         if ui
@@ -607,8 +639,14 @@ impl AudioPreviewState {
                         } else {
                             "Save Track... [Ctrl+S]"
                         };
+                        let save_width = crate::ui_ext::equal_button_width(
+                            ui,
+                            &["Save File... [Ctrl+S]", "Save Track... [Ctrl+S]"],
+                            true,
+                        );
                         let save_btn = clip_ui::buttons::ButtonRole::Primary
                             .button_with_icon(Some(crate::icons::Icon::Save), save_label, palette)
+                            .min_size(Vec2::new(save_width, crate::ui_ext::CONTROL_HEIGHT))
                             .corner_radius(CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS));
                         if ui.add(save_btn).on_hover_text("Save slice to disk formatted as original_name + timestamp + duration [Ctrl+S]").clicked() {
                                 self.open_save_dialog();
@@ -621,9 +659,15 @@ impl AudioPreviewState {
                         } else {
                             "Copy Track [Ctrl+C]".to_string()
                         };
+                        let copy_width = crate::ui_ext::equal_button_width(
+                            ui,
+                            &["Copy Track [Ctrl+C]", copy_label.as_str()],
+                            true,
+                        );
 
                         let copy_btn = clip_ui::buttons::ButtonRole::Primary
                             .button_with_icon(Some(crate::icons::Icon::Copy), copy_label, palette)
+                            .min_size(Vec2::new(copy_width, crate::ui_ext::CONTROL_HEIGHT))
                             .corner_radius(CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS));
 
                         if ui
@@ -669,8 +713,14 @@ impl AudioPreviewState {
                         } else {
                             "Save Track [Ctrl+S]".to_string()
                         };
+                        let save_width = crate::ui_ext::equal_button_width(
+                            ui,
+                            &["Save Track [Ctrl+S]", save_label.as_str()],
+                            true,
+                        );
                         let save_btn = clip_ui::buttons::ButtonRole::Primary
                             .button_with_icon(Some(crate::icons::Icon::Save), save_label, palette)
+                            .min_size(Vec2::new(save_width, crate::ui_ext::CONTROL_HEIGHT))
                             .corner_radius(CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS));
                         if ui
                             .add(save_btn)

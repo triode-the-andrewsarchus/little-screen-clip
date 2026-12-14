@@ -188,6 +188,11 @@ impl AudioPreviewState {
             return false;
         }
         let (icon, message) = if self.is_loading_analysis {
+            if self.loading_start_time.elapsed().as_secs_f64()
+                < crate::ui_ext::LOADING_SHOW_DELAY_SECS
+            {
+                return true;
+            }
             (
                 crate::icons::Icon::Hourglass,
                 format!(
@@ -315,20 +320,16 @@ impl AudioPreviewState {
         );
 
         let now = ctx.input(|i| i.time);
-        if let Some((message, started)) = &self.status_toast
-            && now - started < 4.5
-        {
-            ui.horizontal(|ui| {
-                message.icon.ui(
-                    ui,
-                    crate::ui_ext::CONTROL_ICON_SIZE,
-                    ui.visuals().text_color(),
-                );
-                ui.add(egui::Label::new(&message.text).truncate())
-                    .on_hover_text(&message.text);
-            });
-            ctx.request_repaint_after(Duration::from_secs_f64((4.5 - (now - started)).max(0.01)));
-        }
+        crate::ui_ext::StatusToast::render_opt_overlay(
+            &self.status_toast,
+            4.5,
+            ctx,
+            ui.scope_id().with("audio_studio_toast"),
+            egui::Align2::RIGHT_TOP,
+            egui::vec2(-crate::ui_ext::SPACE_MD, crate::ui_ext::SPACE_MD),
+            now,
+            palette,
+        );
 
         if clicked.is_some() {
             if has_separated_stems {

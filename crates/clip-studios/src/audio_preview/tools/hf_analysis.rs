@@ -343,33 +343,34 @@ impl AudioPreviewState {
                 }
             });
 
-            // Ratio selection for Time Expansion or Pitch Shift
-            if self.hf_analysis.mode != HfPlaybackMode::Normal {
-                ui.separator();
-                ui.horizontal(|ui| {
-                    layout::AudioWorkspace::inline_label(ui, "Ratio:", text_f_med);
-                    let available = HfAnalysisState::available_ratios(sample_rate);
-                    for &r in available {
-                        let is_sel = (self.hf_analysis.ratio - r).abs() < 1e-4;
-                        let label = if (r - r.round()).abs() < 1e-4 {
-                            format!("{:.0}x", r)
-                        } else {
-                            format!("{:.2}x", r)
-                        };
-                        if ui
-                            .add(layout::AudioWorkspace::toggle_button_icon(
-                                None, label, is_sel, palette,
-                            ))
-                            .clicked()
-                        {
-                            self.hf_analysis.ratio = r;
-                            if self.is_playing || self.playback_load.is_some() {
-                                self.play_hf_audio_at(self.current_time_sec);
-                            }
+            // Keep Ratio controls mounted (disabled in Normal mode) so toggling modes never shifts High-Pass or SR.
+            ui.separator();
+            ui.horizontal(|ui| {
+                if self.hf_analysis.mode == HfPlaybackMode::Normal {
+                    ui.disable();
+                }
+                layout::AudioWorkspace::inline_label(ui, "Ratio:", text_f_med);
+                let available = HfAnalysisState::available_ratios(sample_rate);
+                for &r in available {
+                    let is_sel = (self.hf_analysis.ratio - r).abs() < 1e-4;
+                    let label = if (r - r.round()).abs() < 1e-4 {
+                        format!("{:.0}x", r)
+                    } else {
+                        format!("{:.2}x", r)
+                    };
+                    if ui
+                        .add(layout::AudioWorkspace::toggle_button_icon(
+                            None, label, is_sel, palette,
+                        ))
+                        .clicked()
+                    {
+                        self.hf_analysis.ratio = r;
+                        if self.is_playing || self.playback_load.is_some() {
+                            self.play_hf_audio_at(self.current_time_sec);
                         }
                     }
-                });
-            }
+                }
+            });
 
             ui.separator();
 
@@ -501,8 +502,11 @@ impl AudioPreviewState {
                 })
                 .unwrap_or((false, 0));
 
-            if has_peaks {
-                ui.separator();
+            ui.separator();
+            ui.horizontal(|ui| {
+                if !has_peaks {
+                    ui.disable();
+                }
                 ui.label(egui::RichText::new("Chirps:").color(text_f_med).strong());
 
                 let mut jump_target = None;
@@ -562,7 +566,7 @@ impl AudioPreviewState {
                         .monospace()
                         .color(accent_cyan),
                 );
-            }
+            });
         });
     }
 

@@ -463,6 +463,7 @@ impl AudioPreviewState {
                 ui.set_width(ui.available_width());
                 let content_start_y = ui.cursor().min.y;
                 layout::AudioWorkspace::control_row(ui, palette, "Separation", |ui| {
+                    ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
                     if !self.stem_separation.stems.is_empty() {
                         if ui
                             .add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
@@ -491,7 +492,19 @@ impl AudioPreviewState {
                             self.stem_separation.save_dialog_open = true;
                         }
                     }
-                    if let Some(status) = &self.stem_separation.status {
+                    crate::ui_ext::loading_icon_slot(
+                        ui,
+                        ui.scope_id().with("stem_separation_busy"),
+                        self.stem_separation.in_progress,
+                        "Separating audio stems…",
+                    );
+                    if let Some(error) = &self.stem_separation.error {
+                        ui.label(
+                            egui::RichText::new(error)
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .color(hex_to_c32(&palette.diff_del)),
+                        );
+                    } else if let Some(status) = &self.stem_separation.status {
                         ui.label(
                             egui::RichText::new(status)
                                 .size(crate::ui_ext::BODY_FONT_SIZE)
@@ -499,13 +512,6 @@ impl AudioPreviewState {
                         );
                     }
                 });
-                if let Some(error) = &self.stem_separation.error {
-                    ui.label(
-                        egui::RichText::new(error)
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .color(hex_to_c32(&palette.diff_del)),
-                    );
-                }
 
                 ui.add_space(5.0);
                 if self.stem_separation.stems.is_empty() {
@@ -535,12 +541,17 @@ impl AudioPreviewState {
                         } else {
                             ("Play All", Icon::Play)
                         };
+                        let group_play_width =
+                            crate::ui_ext::equal_button_width(ui, &["Play All", "Pause All"], true);
                         if ui
-                            .add(clip_ui::buttons::ButtonRole::Primary.button_with_icon(
-                                Some(play_icon),
-                                play_label,
-                                palette,
-                            ))
+                            .add(
+                                clip_ui::buttons::ButtonRole::Primary
+                                    .button_with_icon(Some(play_icon), play_label, palette)
+                                    .min_size(Vec2::new(
+                                        group_play_width,
+                                        crate::ui_ext::CONTROL_HEIGHT,
+                                    )),
+                            )
                             .clicked()
                         {
                             if self.stem_separation.group_is_playing {

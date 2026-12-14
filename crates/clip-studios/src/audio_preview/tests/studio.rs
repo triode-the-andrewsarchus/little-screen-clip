@@ -1218,3 +1218,97 @@ fn embedded_audio_editor_preserves_text_focus_and_yields_editing_shortcuts() {
         assert_eq!(state.view_duration_sec, 0.5);
     }
 }
+
+#[test]
+fn audio_studio_toast_and_transient_controls_do_not_shift_layout() {
+    let ctx = egui::Context::default();
+    crate::ui_ext::configure_workbench_style(&ctx);
+    let palette = AppPalette::default();
+    let mut analysis = empty_audio_analysis();
+    analysis.is_transients_ready = true;
+    let mut state = AudioPreviewState::from_completed_source(
+        PathBuf::from("/missing-layout-test.wav"),
+        "layout.wav".into(),
+        None,
+        Arc::new(analysis),
+    );
+    state.is_loading_analysis = false;
+    state.duration_sec = 2.0;
+    state.view_duration_sec = 2.0;
+
+    let host = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1400.0, 820.0));
+    let mut time = 0.0;
+    let render = |state: &mut AudioPreviewState, time: &mut f64| {
+        *time += 0.05;
+        clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(host),
+                time: Some(*time),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        state.render_ui(ui, ctx, &palette, &mut false);
+                    })
+                });
+            },
+        )
+    };
+
+    let text_rect = |output: &egui::FullOutput, label: &str| -> egui::Rect {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{label:?} missing from rendered frame"))
+    };
+
+    let baseline = render(&mut state, &mut time);
+    let base_inspect_tab = text_rect(&baseline, "[I]nspect & Slice");
+    let base_normalize = text_rect(&baseline, "Normalize Track");
+    let base_selection_info = text_rect(&baseline, "Selection info:");
+
+    // Adding a toast overlay must not shift the tool tab bar or selection bar downward.
+    // Toggling Transients must not shift Normalize Track horizontally.
+    state.status_toast = Some((
+        crate::ui_ext::StatusMessage::new(crate::icons::Icon::Repeat, "Selection Looping: ON"),
+        time,
+    ));
+    state.show_transients = true;
+    // Frame 1 sizes the foreground overlay Area, frame 2 paints it.
+    let _ = render(&mut state, &mut time);
+    let updated = render(&mut state, &mut time);
+    let toast_rect = text_rect(&updated, "Selection Looping: ON");
+    assert!(
+        host.contains_rect(toast_rect),
+        "audio toast overlay outside host: {toast_rect:?}"
+    );
+    let next_inspect_tab = text_rect(&updated, "[I]nspect & Slice");
+    let next_normalize = text_rect(&updated, "Normalize Track");
+    let next_selection_info = text_rect(&updated, "Selection info:");
+    assert!(
+        (base_inspect_tab.min.y - next_inspect_tab.min.y).abs() < 1.0,
+        "tool tab bar shifted Y on toast: {} -> {}",
+        base_inspect_tab.min.y,
+        next_inspect_tab.min.y
+    );
+    assert!(
+        (base_selection_info.min.y - next_selection_info.min.y).abs() < 1.0,
+        "selection info shifted Y on toast: {} -> {}",
+        base_selection_info.min.y,
+        next_selection_info.min.y
+    );
+    assert!(
+        (base_normalize.min.x - next_normalize.min.x).abs() < 1.0,
+        "Normalize Track shifted X when toggling Transients: {} -> {}",
+        base_normalize.min.x,
+        next_normalize.min.x
+    );
+}

@@ -1034,12 +1034,13 @@ impl AudioPreviewState {
             } else {
                 ("Play", Icon::Play)
             };
+            let play_width = crate::ui_ext::equal_button_width(ui, &["Play", "Pause"], true);
             if ui
-                .add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                    Some(play_icon),
-                    play_label,
-                    palette,
-                ))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button_with_icon(Some(play_icon), play_label, palette)
+                        .min_size(Vec2::new(play_width, crate::ui_ext::CONTROL_HEIGHT)),
+                )
                 .on_hover_text("Play / Pause audio (Space)")
                 .clicked()
             {
@@ -1058,16 +1059,25 @@ impl AudioPreviewState {
             } else {
                 ("Re-scan Buffer", Some(Icon::RotateCw))
             };
+            let scan_width =
+                crate::ui_ext::equal_button_width(ui, &["Re-scan Buffer", "Scanning…"], true);
             if ui
                 .add_enabled(
                     !self.digital_decode.in_progress && self.analysis.is_some(),
                     clip_ui::buttons::ButtonRole::Secondary
-                        .button_with_icon(scan_icon, scan_label, palette),
+                        .button_with_icon(scan_icon, scan_label, palette)
+                        .min_size(Vec2::new(scan_width, crate::ui_ext::CONTROL_HEIGHT)),
                 )
                 .clicked()
             {
                 self.start_digital_decode();
             }
+            crate::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("digital_decode_scan_busy"),
+                self.digital_decode.in_progress,
+                "Decoding digital signals…",
+            );
 
             // Protocol enable toggles
             ui.label(egui::RichText::new("Demodulators:").color(text_f_med));
@@ -1102,11 +1112,15 @@ impl AudioPreviewState {
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(ref msg) = self.digital_decode.status_msg {
-                    ui.label(
-                        egui::RichText::new(msg)
-                            .monospace()
-                            .color(crate::hex_to_c32(&palette.diff_add)),
-                    );
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(msg)
+                                .monospace()
+                                .color(crate::hex_to_c32(&palette.diff_add)),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(msg);
                 }
             });
         });
