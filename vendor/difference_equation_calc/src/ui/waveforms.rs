@@ -1,7 +1,7 @@
 use crate::query::SearchResult;
 use crate::sim::SimulationResult;
 use crate::ui::format::format_compact_value;
-use egui::{Color32, FontId, Painter, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use egui::{pos2, vec2, Color32, FontId, Painter, Rect, Response, Sense, Stroke, Ui};
 
 pub const TRACE_COLORS: [Color32; 6] = [
     Color32::from_rgb(0, 220, 255),   // Cyan (a)
@@ -76,6 +76,7 @@ pub fn render_waveform_grid(
     search_result: &SearchResult,
     selection: Option<(usize, usize)>,
 ) -> WaveformGridResponse {
+    let ink = super::PlotStyle::new(ui.visuals());
     let mut response_action = WaveformGridResponse {
         new_selection: None,
         hovered_step: None,
@@ -100,7 +101,7 @@ pub fn render_waveform_grid(
             ))
             .monospace()
             .size(11.0)
-            .color(Color32::from_rgb(150, 165, 190)),
+            .color(ink.label),
         );
 
         let is_zoomed = (viewport.x_min - 0.0).abs() > 0.5
@@ -161,7 +162,7 @@ pub fn render_waveform_grid(
         response.rect.min + vec2(43., 0.),
         response.rect.max - vec2(74., 18.),
     );
-    painter.rect_filled(response.rect, 4., Color32::from_rgb(18, 20, 26));
+    painter.rect_filled(response.rect, 4., ink.bg);
 
     if response.double_clicked() {
         viewport.x_min = 0.0;
@@ -185,7 +186,7 @@ pub fn render_waveform_grid(
     };
 
     // Background
-    painter.rect_filled(canvas_rect, 4.0, Color32::from_rgb(18, 20, 26));
+    painter.rect_filled(canvas_rect, 4.0, ink.bg);
 
     // Draw search highlight regions (spans all rows vertically)
     for region in &search_result.regions {
@@ -210,7 +211,7 @@ pub fn render_waveform_grid(
                     pos2(clamped_x0, canvas_rect.top()),
                     pos2(clamped_x1, canvas_rect.top()),
                 ],
-                Stroke::new(2.0_f32, Color32::from_rgb(0, 220, 255)),
+                Stroke::new(2.0_f32, ink.trace),
             );
         }
     }
@@ -227,25 +228,21 @@ pub fn render_waveform_grid(
                 pos2(clamped_x1, canvas_rect.bottom()),
             );
             // Selection band
-            painter.rect_filled(
-                sel_rect,
-                0.0,
-                Color32::from_rgba_unmultiplied(255, 220, 50, 40),
-            );
+            painter.rect_filled(sel_rect, 0.0, ink.selected.gamma_multiply_u8(40));
             // Selection boundary lines
             painter.line_segment(
                 [
                     pos2(clamped_x0, canvas_rect.top()),
                     pos2(clamped_x0, canvas_rect.bottom()),
                 ],
-                Stroke::new(1.5_f32, Color32::from_rgb(255, 230, 80)),
+                Stroke::new(1.5_f32, ink.selected),
             );
             painter.line_segment(
                 [
                     pos2(clamped_x1, canvas_rect.top()),
                     pos2(clamped_x1, canvas_rect.bottom()),
                 ],
-                Stroke::new(1.5_f32, Color32::from_rgb(255, 230, 80)),
+                Stroke::new(1.5_f32, ink.selected),
             );
         }
     }
@@ -272,7 +269,7 @@ pub fn render_waveform_grid(
                         pos2(canvas_rect.left(), row_top),
                         pos2(canvas_rect.right(), row_top),
                     ],
-                    Stroke::new(1.0_f32, Color32::from_rgb(35, 38, 48)),
+                    Stroke::new(1.0_f32, ink.grid),
                 );
             }
 
@@ -291,14 +288,14 @@ pub fn render_waveform_grid(
                     pos2(fail_x, canvas_rect.top()),
                     pos2(fail_x, canvas_rect.bottom()),
                 ],
-                Stroke::new(2.0_f32, Color32::from_rgb(255, 60, 60)),
+                Stroke::new(2.0_f32, ink.alert),
             );
             painter.text(
                 pos2(fail_x + 4.0, canvas_rect.bottom() - 16.0),
                 egui::Align2::LEFT_BOTTOM,
                 format!("Failed at n={}: {}", failure.step, failure.message),
                 FontId::proportional(11.0),
-                Color32::from_rgb(255, 80, 80),
+                ink.alert,
             );
         }
     }
@@ -309,7 +306,11 @@ pub fn render_waveform_grid(
             return None;
         }
         let idx = ((py - canvas_rect.top()) / row_height).floor() as usize;
-        if idx < rows.len() { Some(idx) } else { None }
+        if idx < rows.len() {
+            Some(idx)
+        } else {
+            None
+        }
     };
 
     let get_row_rect = |idx: usize| -> Rect {
@@ -372,18 +373,14 @@ pub fn render_waveform_grid(
 
             // HUD overlay at n=0
             let x0 = x_to_screen(0.0);
-            painter.circle_filled(pos2(x0, ptr.y), 5.0, Color32::from_rgb(80, 240, 160));
-            painter.circle_stroke(
-                pos2(x0, ptr.y),
-                9.0,
-                Stroke::new(1.5_f32, Color32::from_rgb(255, 255, 255)),
-            );
+            painter.circle_filled(pos2(x0, ptr.y), 5.0, ink.start);
+            painter.circle_stroke(pos2(x0, ptr.y), 9.0, Stroke::new(1.5_f32, ink.text));
             painter.text(
                 pos2(x0 + 12.0, ptr.y - 10.0),
                 egui::Align2::LEFT_BOTTOM,
                 format!("{}[0] = {}", var_name, format_compact_value(new_val)),
                 FontId::monospace(11.0),
-                Color32::from_rgb(80, 240, 160),
+                ink.start,
             );
         }
         if response.drag_stopped() {
@@ -407,17 +404,13 @@ pub fn render_waveform_grid(
                 let sy = ptr.y;
                 painter.line_segment(
                     [pos2(sx - 12.0, sy), pos2(sx + 12.0, sy)],
-                    Stroke::new(1.5_f32, Color32::from_rgb(255, 200, 50)),
+                    Stroke::new(1.5_f32, ink.selected),
                 );
                 painter.line_segment(
                     [pos2(sx, sy - 12.0), pos2(sx, sy + 12.0)],
-                    Stroke::new(1.5_f32, Color32::from_rgb(255, 200, 50)),
+                    Stroke::new(1.5_f32, ink.selected),
                 );
-                painter.circle_stroke(
-                    pos2(sx, sy),
-                    8.0,
-                    Stroke::new(1.5_f32, Color32::from_rgb(255, 200, 50)),
-                );
+                painter.circle_stroke(pos2(sx, sy), 8.0, Stroke::new(1.5_f32, ink.selected));
                 painter.text(
                     pos2(sx + 14.0, sy - 12.0),
                     egui::Align2::LEFT_BOTTOM,
@@ -428,7 +421,7 @@ pub fn render_waveform_grid(
                         format_compact_value(target_value)
                     ),
                     FontId::monospace(11.0),
-                    Color32::from_rgb(255, 220, 80),
+                    ink.selected,
                 );
             }
         }
@@ -479,7 +472,7 @@ pub fn render_waveform_grid(
                         pos2(cursor_x, canvas_rect.top()),
                         pos2(cursor_x, canvas_rect.bottom()),
                     ],
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 180)),
+                    Stroke::new(1.0_f32, ink.text.gamma_multiply_u8(180)),
                 );
 
                 // Cursor readout tooltip/overlay
@@ -567,6 +560,7 @@ fn draw_time_grid(
     viewport: &WaveformViewport,
     x_to_screen: &impl Fn(f64) -> f32,
 ) {
+    let ink = super::PlotStyle::new(&painter.ctx().global_style().visuals);
     let span = viewport.x_max - viewport.x_min;
     let step_n = if span < 50.0 {
         5.0
@@ -593,7 +587,7 @@ fn draw_time_grid(
             if sx >= rect.left() && sx <= rect.right() {
                 painter.line_segment(
                     [pos2(sx, rect.top()), pos2(sx, rect.bottom())],
-                    Stroke::new(1.0_f32, Color32::from_rgb(26, 29, 38)),
+                    Stroke::new(1.0_f32, ink.grid),
                 );
                 // Grid label at bottom
                 painter.text(
@@ -603,11 +597,60 @@ fn draw_time_grid(
                         .sample_rate
                         .map_or_else(|| format!("{t:.0}"), |fs| format!("{:.5}s", t / fs)),
                     FontId::monospace(12.),
-                    Color32::from_rgb(152, 165, 191),
+                    ink.label,
                 );
             }
         }
         t += step_n;
+    }
+}
+
+/// Use the same sample interval for autoscaling, stacked rows and overlays.
+fn visible_indices(len: usize, min: f64, max: f64) -> std::ops::Range<usize> {
+    let start = (min.floor() as usize).min(len);
+    let end = (max.ceil() as usize).clamp(start, len);
+    start..end
+}
+
+/// Keep the original time index even across multiple missing samples.
+fn finite_runs(
+    values: &[f64],
+    visible: std::ops::Range<usize>,
+) -> impl Iterator<Item = (usize, &[f64])> {
+    let mut index = visible.start;
+    values[visible]
+        .split(|x| !x.is_finite())
+        .filter_map(move |run| {
+            let first = index;
+            index += run.len() + 1;
+            (!run.is_empty()).then_some((first, run))
+        })
+}
+
+/// Each continuous run owns its polyline. Draw its sample markers before
+/// handing the points to egui, including short runs on either side of a gap.
+fn draw_trace(
+    painter: &Painter,
+    viewport: &WaveformViewport,
+    values: &[f64],
+    project: &impl Fn(usize, f64) -> egui::Pos2,
+    stroke: Stroke,
+    mut marker: impl FnMut(egui::Pos2, f64),
+) {
+    let range = visible_indices(values.len(), viewport.x_min, viewport.x_max);
+    for (start, run) in finite_runs(values, range) {
+        let points = run
+            .iter()
+            .enumerate()
+            .map(|(i, &value)| {
+                let pos = project(start + i, value);
+                marker(pos, value);
+                pos
+            })
+            .collect::<Vec<_>>();
+        if points.len() > 1 {
+            painter.add(egui::Shape::line(points, stroke));
+        }
     }
 }
 
@@ -617,13 +660,12 @@ pub fn get_row_bounds(
     x_max: f64,
     clamp_threshold: Option<f64>,
 ) -> (f64, f64) {
-    let start_idx = (x_min.floor().max(0.0) as usize).min(values.len());
-    let end_idx = (x_max.ceil().max(0.0) as usize).min(values.len());
+    let visible = visible_indices(values.len(), x_min, x_max);
 
     let mut min_val = f64::INFINITY;
     let mut max_val = f64::NEG_INFINITY;
 
-    for v in &values[start_idx..end_idx] {
+    for v in &values[visible] {
         if v.is_finite() {
             let val = if let Some(th) = clamp_threshold {
                 v.clamp(-th, th)
@@ -669,13 +711,11 @@ fn render_single_row(
     viewport: &WaveformViewport,
     x_to_screen: &impl Fn(f64) -> f32,
 ) {
+    let ink = super::PlotStyle::new(&painter.ctx().global_style().visuals);
     let values = row.values;
     if values.is_empty() {
         return;
     }
-
-    let start_idx = (viewport.x_min.floor().max(0.0) as usize).min(values.len());
-    let end_idx = (viewport.x_max.ceil().max(0.0) as usize).min(values.len());
 
     let (plot_min, plot_max) =
         get_row_bounds(values, viewport.x_min, viewport.x_max, row.clamp_threshold);
@@ -698,7 +738,7 @@ fn render_single_row(
                 pos2(row_rect.left(), zero_y),
                 pos2(row_rect.right(), zero_y),
             ],
-            Stroke::new(1.0_f32, Color32::from_rgb(38, 42, 54)),
+            Stroke::new(1.0_f32, ink.grid),
         );
     }
 
@@ -708,9 +748,9 @@ fn render_single_row(
         let bottom_rail_y = y_to_screen(-th);
 
         let rail_stroke = if row.is_clamped {
-            Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 70, 70, 210))
+            Stroke::new(1.2_f32, ink.alert.gamma_multiply_u8(210))
         } else {
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(85, 95, 115, 80))
+            Stroke::new(1.0_f32, ink.label.gamma_multiply_u8(80))
         };
 
         if top_rail_y >= row_rect.top() && top_rail_y <= row_rect.bottom() {
@@ -727,7 +767,7 @@ fn render_single_row(
                     egui::Align2::RIGHT_TOP,
                     format!("+{} [RAIL]", format_compact_value(th)),
                     FontId::monospace(8.5),
-                    Color32::from_rgb(255, 90, 90),
+                    ink.alert,
                 );
             }
         }
@@ -746,7 +786,7 @@ fn render_single_row(
                     egui::Align2::RIGHT_BOTTOM,
                     format!("-{} [RAIL]", format_compact_value(th)),
                     FontId::monospace(8.5),
-                    Color32::from_rgb(255, 90, 90),
+                    ink.alert,
                 );
             }
         }
@@ -787,151 +827,65 @@ fn render_single_row(
         egui::Align2::RIGHT_TOP,
         format_compact_value(plot_max),
         FontId::monospace(12.),
-        Color32::from_rgb(155, 164, 185),
+        ink.label,
     );
     painter.text(
         pos2(row_rect.right() + 69.0, row_rect.bottom() - 4.0),
         egui::Align2::RIGHT_BOTTOM,
         format_compact_value(plot_min),
         FontId::monospace(12.),
-        Color32::from_rgb(155, 164, 185),
+        ink.label,
     );
 
-    // If ghost trace exists, render it first as a faint comparison curve
+    let project = |i: usize, v| pos2(x_to_screen(i as f64), y_to_screen(v));
+    let comparison = |values: &[f64], width: f32, alpha: u8| {
+        let stroke = Stroke::new(width, row.color.gamma_multiply_u8(alpha));
+        draw_trace(painter, viewport, values, &project, stroke, |_, _| {});
+    };
     if let Some(ghost) = row.ghost_values {
-        let ghost_end = end_idx.min(ghost.len());
-        let ghost_start = start_idx.min(ghost_end);
-        let mut ghost_points = Vec::new();
-        let ghost_stroke = Stroke::new(
-            1.2_f32,
-            Color32::from_rgba_unmultiplied(row.color.r(), row.color.g(), row.color.b(), 75),
-        );
+        comparison(ghost, 1.2, 75);
+    }
+    for (index, trace) in row.family_traces.iter().enumerate() {
+        let alpha = 35 + (index * 45 / row.family_traces.len()) as u8;
+        comparison(trace, 1., alpha);
+    }
 
-        for i in ghost_start..ghost_end {
-            let val = ghost[i];
-            if val.is_finite() {
-                let sx = x_to_screen(i as f64);
-                let sy = y_to_screen(val);
-                ghost_points.push(pos2(sx, sy));
-            } else {
-                if ghost_points.len() >= 2 {
-                    painter.add(egui::Shape::line(ghost_points.clone(), ghost_stroke));
+    let span = visible_indices(values.len(), viewport.x_min, viewport.x_max).len();
+    let dots = (viewport.show_sample_dots || span <= 75) && span <= 300;
+    let stem_zero = zero_y.clamp(row_rect.top(), row_rect.bottom());
+    let mut clipped = Vec::new();
+    draw_trace(
+        painter,
+        viewport,
+        values,
+        &project,
+        Stroke::new(1.8, row.color),
+        |pt, val| {
+            if dots {
+                if viewport.show_sample_dots && span <= 140 {
+                    painter.line_segment(
+                        [pos2(pt.x, stem_zero), pt],
+                        Stroke::new(1., row.color.gamma_multiply_u8(65)),
+                    );
                 }
-                ghost_points.clear();
+                painter.circle_filled(pt, 2.6, row.color);
             }
-        }
-        if ghost_points.len() >= 2 {
-            painter.add(egui::Shape::line(ghost_points, ghost_stroke));
-        }
-    }
-
-    // Parameter Family / Ensemble ribbon traces
-    if !row.family_traces.is_empty() {
-        let total_fam = row.family_traces.len().max(1);
-        for (f_idx, f_trace) in row.family_traces.iter().enumerate() {
-            let f_end = end_idx.min(f_trace.len());
-            let f_start = start_idx.min(f_end);
-            let alpha = 35 + ((f_idx * 45) / total_fam) as u8;
-            let fam_stroke = Stroke::new(
-                1.0_f32,
-                Color32::from_rgba_unmultiplied(row.color.r(), row.color.g(), row.color.b(), alpha),
-            );
-
-            let mut f_points = Vec::new();
-            for i in f_start..f_end {
-                let val = f_trace[i];
-                if val.is_finite() {
-                    let sx = x_to_screen(i as f64);
-                    let sy = y_to_screen(val);
-                    f_points.push(pos2(sx, sy));
-                } else {
-                    if f_points.len() >= 2 {
-                        painter.add(egui::Shape::line(f_points.clone(), fam_stroke));
-                    }
-                    f_points.clear();
-                }
+            if row.clamp_threshold.is_some_and(|th| val.abs() >= th - 1e-4) {
+                clipped.push(pt);
             }
-            if f_points.len() >= 2 {
-                painter.add(egui::Shape::line(f_points, fam_stroke));
-            }
-        }
-    }
-
-    // Build waveform polyline path with clipped peaks highlighted
-    let mut points = Vec::new();
-    let mut clipped_points = Vec::new();
-
-    for i in start_idx..end_idx {
-        let val = values[i];
-        if val.is_finite() {
-            let sx = x_to_screen(i as f64);
-            let sy = y_to_screen(val);
-            let pt = pos2(sx, sy);
-            points.push(pt);
-
-            if let Some(th) = row.clamp_threshold {
-                if val.abs() >= th - 1e-4 {
-                    clipped_points.push(pt);
-                }
-            }
-        } else {
-            // Broken connection on NaN/Inf
-            if points.len() >= 2 {
-                painter.add(egui::Shape::line(
-                    points.clone(),
-                    Stroke::new(1.8_f32, row.color),
-                ));
-            }
-            points.clear();
-        }
-    }
-
-    if points.len() >= 2 {
-        painter.add(egui::Shape::line(
-            points.clone(),
-            Stroke::new(1.8_f32, row.color),
-        ));
-    }
-
-    // Discrete sample dots & stems when zoomed in or toggled
-    let visible_span = end_idx.saturating_sub(start_idx);
-    if (viewport.show_sample_dots || visible_span <= 75) && visible_span <= 300 {
-        let stem_zero = zero_y.clamp(row_rect.top(), row_rect.bottom());
-        for &pt in &points {
-            if viewport.show_sample_dots && visible_span <= 140 {
-                painter.line_segment(
-                    [pos2(pt.x, stem_zero), pt],
-                    Stroke::new(
-                        1.0_f32,
-                        Color32::from_rgba_unmultiplied(
-                            row.color.r(),
-                            row.color.g(),
-                            row.color.b(),
-                            65,
-                        ),
-                    ),
-                );
-            }
-            painter.circle_filled(pt, 2.6_f32, row.color);
-        }
-    }
-
-    // Highlight clipped peaks with red indicator dots
-    for pt in clipped_points {
-        painter.circle_filled(pt, 2.5_f32, Color32::from_rgb(255, 60, 60));
+        },
+    );
+    for pt in clipped {
+        painter.circle_filled(pt, 2.5, ink.alert);
     }
 
     // Draggable initial condition handle at n = 0
     let x0 = x_to_screen(0.0);
-    if x0 >= row_rect.left() - 8.0 && x0 <= row_rect.right() + 8.0 && !values.is_empty() {
+    if x0 >= row_rect.left() - 8.0 && x0 <= row_rect.right() + 8.0 && values[0].is_finite() {
         let y0 = y_to_screen(values[0]);
         let handle_pos = pos2(x0, y0);
-        painter.circle_stroke(
-            handle_pos,
-            5.5,
-            Stroke::new(1.2_f32, Color32::from_rgb(255, 230, 80)),
-        );
-        painter.circle_filled(handle_pos, 3.5, Color32::from_rgb(70, 240, 150));
+        painter.circle_stroke(handle_pos, 5.5, Stroke::new(1.2_f32, ink.selected));
+        painter.circle_filled(handle_pos, 3.5, ink.start);
     }
 }
 
@@ -942,6 +896,7 @@ fn render_overlay_rows(
     viewport: &WaveformViewport,
     x_to_screen: &impl Fn(f64) -> f32,
 ) {
+    let ink = super::PlotStyle::new(&painter.ctx().global_style().visuals);
     let mut global_min = f64::INFINITY;
     let mut global_max = f64::NEG_INFINITY;
     for row in rows {
@@ -968,7 +923,7 @@ fn render_overlay_rows(
     if zero_y >= rect.top() && zero_y <= rect.bottom() {
         painter.line_segment(
             [pos2(rect.left(), zero_y), pos2(rect.right(), zero_y)],
-            Stroke::new(1.0_f32, Color32::from_rgb(38, 42, 54)),
+            Stroke::new(1.0_f32, ink.grid),
         );
     }
 
@@ -977,14 +932,14 @@ fn render_overlay_rows(
         egui::Align2::RIGHT_TOP,
         format_compact_value(global_max),
         FontId::monospace(12.),
-        Color32::from_rgb(155, 164, 185),
+        ink.label,
     );
     painter.text(
         pos2(rect.right() - 6.0, rect.bottom() - 4.0),
         egui::Align2::RIGHT_BOTTOM,
         format_compact_value(global_min),
         FontId::monospace(12.),
-        Color32::from_rgb(155, 164, 185),
+        ink.label,
     );
 
     for (r_idx, row) in rows.iter().enumerate() {
@@ -997,45 +952,24 @@ fn render_overlay_rows(
             row.color,
         );
 
-        let values = row.values;
-        if values.is_empty() {
-            continue;
-        }
-        let start_idx = (viewport.x_min.floor().max(0.0) as usize).min(values.len());
-        let end_idx = (viewport.x_max.ceil().max(0.0) as usize).min(values.len());
-
-        let mut points = Vec::new();
-        for i in start_idx..end_idx {
-            let v = if let Some(th) = row.clamp_threshold {
-                values[i].clamp(-th, th)
-            } else {
-                values[i]
-            };
-            if v.is_finite() {
-                points.push(pos2(x_to_screen(i as f64), y_to_screen(v)));
-            } else {
-                if points.len() >= 2 {
-                    painter.add(egui::Shape::line(
-                        points.clone(),
-                        Stroke::new(1.8_f32, row.color),
-                    ));
+        let project = |i: usize, v: f64| {
+            let y = row.clamp_threshold.map_or(v, |th| v.clamp(-th, th));
+            pos2(x_to_screen(i as f64), y_to_screen(y))
+        };
+        let span = visible_indices(row.values.len(), viewport.x_min, viewport.x_max).len();
+        let dots = (viewport.show_sample_dots || span <= 75) && span <= 300;
+        draw_trace(
+            painter,
+            viewport,
+            row.values,
+            &project,
+            Stroke::new(1.8, row.color),
+            |pt, _| {
+                if dots {
+                    painter.circle_filled(pt, 2.5, row.color);
                 }
-                points.clear();
-            }
-        }
-        if points.len() >= 2 {
-            painter.add(egui::Shape::line(
-                points.clone(),
-                Stroke::new(1.8_f32, row.color),
-            ));
-        }
-
-        let visible_span = end_idx.saturating_sub(start_idx);
-        if (viewport.show_sample_dots || visible_span <= 75) && visible_span <= 300 {
-            for &pt in &points {
-                painter.circle_filled(pt, 2.5_f32, row.color);
-            }
-        }
+            },
+        );
     }
 }
 
@@ -1047,15 +981,7 @@ fn draw_cursor_readout(
     step: usize,
     rows: &[WaveformRowInfo],
 ) {
-    let mut lines = Vec::new();
-    lines.push(format!("n = {step}"));
-
-    for row in rows {
-        if let Some(&val) = row.values.get(step) {
-            lines.push(format!("{}: {}", row.name, format_compact_value(val)));
-        }
-    }
-
+    let ink = super::PlotStyle::new(&painter.ctx().global_style().visuals);
     let has_any_ghost = rows.iter().any(|r| r.ghost_values.is_some());
     let box_width = if has_any_ghost { 170.0 } else { 120.0 };
     let box_height = 20.0 + (rows.len() as f32) * 16.0;
@@ -1071,15 +997,11 @@ fn draw_cursor_readout(
 
     let readout_rect = Rect::from_min_size(pos2(box_x, box_y), vec2(box_width, box_height));
 
-    painter.rect_filled(
-        readout_rect,
-        6.0_f32,
-        Color32::from_rgba_unmultiplied(22, 25, 34, 235),
-    );
+    painter.rect_filled(readout_rect, 6.0_f32, ink.bg);
     painter.rect_stroke(
         readout_rect,
         6.0_f32,
-        Stroke::new(1.0_f32, Color32::from_rgb(60, 68, 85)),
+        Stroke::new(1.0_f32, ink.axis),
         egui::StrokeKind::Outside,
     );
 
@@ -1089,7 +1011,7 @@ fn draw_cursor_readout(
         egui::Align2::LEFT_TOP,
         format!("n = {step}"),
         FontId::monospace(11.0),
-        Color32::WHITE,
+        ink.text,
     );
 
     for (i, row) in rows.iter().enumerate() {
@@ -1113,11 +1035,7 @@ fn draw_cursor_readout(
                 format!("{}: {}", row.name, format_compact_value(val))
             };
 
-            let color = if is_pt_clamped {
-                Color32::from_rgb(255, 90, 90)
-            } else {
-                row.color
-            };
+            let color = if is_pt_clamped { ink.alert } else { row.color };
 
             painter.text(
                 pos2(box_x + 8.0, box_y + 22.0 + (i as f32) * 15.0),
@@ -1132,7 +1050,30 @@ fn draw_cursor_readout(
 
 #[cfg(test)]
 mod tests {
-    use super::WheelZoom;
+    use super::{finite_runs, visible_indices, WheelZoom};
+    #[test]
+    fn visible_samples_keep_their_time_across_gaps() {
+        let values = [
+            0.,
+            1.,
+            2.,
+            f64::NAN,
+            f64::INFINITY,
+            5.,
+            f64::NEG_INFINITY,
+            7.,
+            8.,
+            9.,
+        ];
+        let span = visible_indices(values.len(), 1.1, 8.7);
+        let runs: Vec<_> = finite_runs(&values, span).collect();
+        assert_eq!(
+            runs,
+            [(1, &values[1..3]), (5, &values[5..6]), (7, &values[7..9])]
+        );
+        assert!(visible_indices(1, 5., 3.).is_empty());
+        assert!(finite_runs(&values, 3..5).next().is_none());
+    }
 
     #[test]
     fn rapid_wheel_motion_accelerates_and_resets_after_pause_or_reversal() {
