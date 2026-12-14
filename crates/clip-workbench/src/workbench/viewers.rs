@@ -306,44 +306,33 @@ impl WorkbenchApp {
             let mut close_prompt = false;
             let mut submit_request: Option<IpcRequest> = None;
 
-            let modal_bg = hex_to_c32(&self.ui_palette.colors.surface_recessed);
-            let modal_stroke = hex_to_c32(&self.ui_palette.harmonies.base);
-            egui::Window::new(format!("Input Required — {}", prompt.recipe_name))
+            let title = format!("Input Required — {}", prompt.recipe_name);
+            let max_width = (ctx.content_rect().width() - 24.0).max(260.0);
+            egui::Window::new(&title)
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .fixed_size([500.0, 180.0])
-                .frame(
-                    egui::Frame::window(&ctx.global_style())
-                        .fill(modal_bg)
-                        .stroke(egui::Stroke::new(1.5_f32, modal_stroke))
-                        .corner_radius(crate::ui_ext::CARD_CORNER_RADIUS)
-                        .inner_margin(egui::Margin::symmetric(22, 18)),
-                )
+                .default_width(480.0_f32.min(max_width))
+                .max_width(max_width)
+                .frame(clip_ui::ui_ext::modal_window_frame(ctx, &self.ui_palette))
                 .show(ctx, |ui| {
                     if pending {
                         ui.disable();
                     }
-                    ui.horizontal(|ui| {
-                        Icon::Sparkles.ui(
-                            ui,
-                            18.0,
-                            hex_to_c32(&self.ui_palette.harmonies.triadic_1),
-                        );
-                        ui.heading(
-                            egui::RichText::new(&prompt.recipe_name)
-                                .color(hex_to_c32(&self.ui_palette.colors.text_primary))
-                                .strong(),
-                        );
-                    });
+                    close_prompt |= clip_ui::ui_ext::modal_header(
+                        ui,
+                        Some(Icon::Sparkles),
+                        &title,
+                        &self.ui_palette,
+                    );
 
-                    ui.add_space(crate::ui_ext::SPACE_SM);
                     ui.label(
                         egui::RichText::new(&prompt.message)
                             .color(hex_to_c32(&self.ui_palette.colors.text_secondary)),
                     );
 
-                    ui.add_space(10.0);
+                    ui.add_space(crate::ui_ext::SPACE_SM);
                     let edit_resp = ui.add_sized(
                         [ui.available_width(), ui_ext::CONTROL_HEIGHT],
                         egui::TextEdit::singleline(&mut prompt.input_text)
@@ -358,24 +347,30 @@ impl WorkbenchApp {
                     let enter =
                         edit_resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
 
-                    ui.add_space(14.0);
+                    ui.add_space(crate::ui_ext::SPACE_MD);
                     ui.horizontal(|ui| {
-                        let submit_btn = ui.add(
-                            ButtonRole::Primary.button("Execute & Run [Enter]", &self.ui_palette),
-                        );
-                        let cancel_btn =
-                            ui.add(ButtonRole::Secondary.button("Cancel [Esc]", &self.ui_palette));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let submit_btn = ui.add(
+                                ButtonRole::Primary
+                                    .button("Execute & Run [Enter]", &self.ui_palette),
+                            );
+                            let cancel_btn = ui.add(
+                                ButtonRole::Secondary.button("Cancel [Esc]", &self.ui_palette),
+                            );
 
-                        if !pending && (submit_btn.clicked() || enter) {
-                            submit_request = Some(IpcRequest::ExecuteRecipeWithPrompt {
-                                recipe_name: prompt.recipe_name.clone(),
-                                prompt_text: Some(prompt.input_text.clone()),
-                            });
-                        }
+                            if !pending && (submit_btn.clicked() || enter) {
+                                submit_request = Some(IpcRequest::ExecuteRecipeWithPrompt {
+                                    recipe_name: prompt.recipe_name.clone(),
+                                    prompt_text: Some(prompt.input_text.clone()),
+                                });
+                            }
 
-                        if cancel_btn.clicked() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                            close_prompt = true;
-                        }
+                            if cancel_btn.clicked()
+                                || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                            {
+                                close_prompt = true;
+                            }
+                        });
                     });
                 });
 

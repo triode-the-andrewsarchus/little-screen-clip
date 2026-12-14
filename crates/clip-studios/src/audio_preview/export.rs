@@ -796,16 +796,18 @@ impl AudioPreviewState {
         let mut trigger_save = false;
 
         egui::Window::new("Save Audio Selection to File(s)")
+            .title_bar(false)
             .collapsible(false)
             .resizable(true)
             .default_size(Vec2::new(580.0, 360.0))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .frame(crate::ui_ext::modal_window_frame(ctx, palette))
             .show(ctx, |ui| {
-                ui.add_space(crate::ui_ext::SPACE_XS);
-                ui.heading(
-                    egui::RichText::new("Save Audio Slices to Disk")
-                        .strong()
-                        .color(hex_to_c32(&palette.harmonies.base)),
+                close_dialog |= crate::ui_ext::modal_header(
+                    ui,
+                    Some(crate::icons::Icon::Save),
+                    "Save Audio Selection to File(s)",
+                    palette,
                 );
                 ui.label(
                     egui::RichText::new(
@@ -814,24 +816,23 @@ impl AudioPreviewState {
                     .color(hex_to_c32(&palette.colors.text_secondary)),
                 );
                 ui.add_space(crate::ui_ext::SPACE_SM);
-                ui.separator();
-                ui.add_space(crate::ui_ext::SPACE_SM);
 
                 // 1. Destination Directory
                 ui.horizontal(|ui| {
                     ui.add(crate::icons::Icon::Folder.label(egui::RichText::new("Destination:")
                             .strong()
                             .color(hex_to_c32(&palette.colors.text_primary))));
-                    let text_width = (ui.available_width() - 90.0).max(100.0);
-                    ui.add_sized(
-                        [text_width, crate::ui_ext::CONTROL_HEIGHT],
-                        egui::TextEdit::singleline(&mut self.save_destination_dir)
-                            .id(egui::Id::unique("audio_save_destination")),
-                    );
-                    if ui.add(clip_ui::buttons::ButtonRole::Secondary.button("Browse...", palette))
-                        .on_hover_text("Choose destination folder via file manager dialog").clicked() {
-                        self.start_browse_directory(now);
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(clip_ui::buttons::ButtonRole::Secondary.button("Browse...", palette))
+                            .on_hover_text("Choose destination folder via file manager dialog").clicked() {
+                            self.start_browse_directory(now);
+                        }
+                        ui.add_sized(
+                            [ui.available_width().max(100.0), crate::ui_ext::CONTROL_HEIGHT],
+                            egui::TextEdit::singleline(&mut self.save_destination_dir)
+                                .id(egui::Id::unique("audio_save_destination")),
+                        );
+                    });
                 });
 
                 ui.add_space(10.0);
@@ -863,7 +864,7 @@ impl AudioPreviewState {
                                 ui.label(egui::RichText::new(format!("#{:02}:", idx + 1)).weak());
                                 ui.add_sized(
                                     [
-                                        (ui.available_width() - 8.0).max(64.0),
+                                        ui.available_width().max(64.0),
                                         crate::ui_ext::CONTROL_HEIGHT,
                                     ],
                                     egui::TextEdit::singleline(filename)
@@ -884,23 +885,25 @@ impl AudioPreviewState {
                 ui.add_space(crate::ui_ext::SPACE_SM);
 
                 ui.horizontal(|ui| {
-                    let btn_text = if slice_count == 1 {
-                        "Save File [Enter]".to_string()
-                    } else {
-                        format!("Save All {} Files [Enter]", slice_count)
-                    };
-                    let save_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(Some(crate::icons::Icon::Save), btn_text, palette)
-                        .corner_radius(CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let btn_text = if slice_count == 1 {
+                            "Save File [Enter]".to_string()
+                        } else {
+                            format!("Save All {} Files [Enter]", slice_count)
+                        };
+                        let save_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(Some(crate::icons::Icon::Save), btn_text, palette)
+                            .corner_radius(CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS));
 
-                    let is_enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.add(save_btn).clicked() || is_enter {
-                        trigger_save = true;
-                    }
+                        let is_enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if ui.add(save_btn).clicked() || is_enter {
+                            trigger_save = true;
+                        }
 
-                    if ui.add(clip_ui::buttons::ButtonRole::Secondary.button("Cancel [Esc]", palette)).clicked()
-                        || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                        close_dialog = true;
-                    }
+                        if ui.add(clip_ui::buttons::ButtonRole::Secondary.button("Cancel [Esc]", palette)).clicked()
+                            || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                            close_dialog = true;
+                        }
+                    });
                 });
             });
 

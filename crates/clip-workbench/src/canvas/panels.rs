@@ -225,8 +225,9 @@ impl NodeCanvasState {
         palette: &AppPalette,
     ) {
         let center = parent_rect.center();
-        let modal_w = 480.0;
-        let modal_h = 420.0;
+        let max_size = (parent_rect.size() - Vec2::splat(24.0)).max(Vec2::new(280.0, 240.0));
+        let modal_w = 480.0_f32.min(max_size.x);
+        let modal_h = 420.0_f32.min(max_size.y);
         let modal_rect = Rect::from_center_size(center, Vec2::new(modal_w, modal_h));
 
         // Dark dim backdrop
@@ -236,190 +237,168 @@ impl NodeCanvasState {
             Color32::from_rgba_unmultiplied(0, 0, 0, 160),
         );
 
+        let mut close_catalog = ui
+            .ctx()
+            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+
         egui::Area::new(Id::unique("catalog_modal_area"))
             .fixed_pos(modal_rect.min)
             .show(ui.ctx(), |ui| {
-                egui::Frame::window(ui.style())
-                    .fill(hex_to_c32(&palette.colors.surface_recessed))
-                    .stroke(Stroke::new(1.5_f32, hex_to_c32(&palette.harmonies.base)))
-                    .corner_radius(crate::ui_ext::CARD_CORNER_RADIUS)
-                    .inner_margin(egui::Margin::from(crate::ui_ext::PANEL_INSET))
-                    .show(ui, |ui| {
-                        ui.set_width(modal_w);
-                        ui.set_height(modal_h);
+                clip_ui::ui_ext::modal_window_frame(ui.ctx(), palette).show(ui, |ui| {
+                    ui.set_width(modal_w);
+                    ui.set_height(modal_h);
 
-                        ui.horizontal(|ui| {
-                            ui.heading(
-                                egui::RichText::new("Add Node to Canvas")
-                                    .color(hex_to_c32(&palette.harmonies.base))
-                                    .strong(),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    let close_btn = clip_ui::buttons::ButtonRole::Secondary
-                                        .button_with_icon(Some(Icon::Close), "Close", palette)
-                                        .stroke(egui::Stroke::new(
-                                            1.0_f32,
-                                            hex_to_c32(&palette.undo_border),
-                                        ));
-                                    if ui.add(close_btn).clicked() {
-                                        self.catalog_open = false;
-                                    }
-                                },
-                            );
-                        });
+                    close_catalog |= clip_ui::ui_ext::modal_header(
+                        ui,
+                        Some(Icon::Plus),
+                        "Add Node to Canvas",
+                        palette,
+                    );
 
-                        ui.add_space(crate::ui_ext::SPACE_SM);
+                    // Search box (autofocused)
+                    let resp = ui.add_sized(
+                        [ui.available_width(), CONTROL_HEIGHT],
+                        egui::TextEdit::singleline(&mut self.catalog_search).hint_text(
+                            "Search nodes or tags (e.g. caption, frame, normalize, python)...",
+                        ),
+                    );
+                    if !ui.is_sizing_pass() && std::mem::take(&mut self.catalog_focus_pending) {
+                        resp.request_focus();
+                    }
 
-                        // Search box (autofocused)
-                        let resp = ui.add_sized(
-                            [ui.available_width(), CONTROL_HEIGHT],
-                            egui::TextEdit::singleline(&mut self.catalog_search).hint_text(
-                                "Search nodes or tags (e.g. caption, frame, normalize, python)...",
-                            ),
-                        );
-                        if !ui.is_sizing_pass() && std::mem::take(&mut self.catalog_focus_pending) {
-                            resp.request_focus();
+                    ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
+
+                    // Category Pills
+                    ui.horizontal_wrapped(|ui| {
+                        let categories = [
+                            "All", "Source", "Text", "Image", "Audio", "Files", "Script", "Sink",
+                        ];
+                        let mut selected = self.catalog_category.as_str();
+                        let mut changed = false;
+                        for &cat in &categories {
+                            changed |=
+                                clip_ui::buttons::choice(ui, &mut selected, cat, cat).changed();
                         }
+                        if changed {
+                            self.catalog_category = selected.to_string();
+                        }
+                    });
 
-                        ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
+                    ui.add_space(crate::ui_ext::SPACE_SM);
+                    ui.separator();
 
-                        // Category Pills
-                        ui.horizontal(|ui| {
-                            let categories = [
-                                "All", "Source", "Text", "Image", "Audio", "Files", "Script",
-                                "Sink",
-                            ];
-                            for &cat in &categories {
-                                let is_sel = self.catalog_category == cat;
-                                if ui.selectable_label(is_sel, cat).clicked() {
-                                    self.catalog_category = cat.to_string();
-                                }
-                            }
-                        });
+                    // Filtered Node List
+                    let filtered =
+                        search_templates(&self.catalog_search, Some(&self.catalog_category));
 
-                        ui.add_space(crate::ui_ext::SPACE_SM);
-                        ui.separator();
+                    egui::ScrollArea::vertical()
+                        .max_height(ui.available_height().max(80.0))
+                        .show(ui, |ui| {
+                            if filtered.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("No matching nodes found.")
+                                        .color(hex_to_c32(&palette.colors.text_muted))
+                                        .italics(),
+                                );
+                            } else {
+                                for template in filtered {
+                                    let frame = egui::Frame::NONE
+                                        .fill(hex_to_c32(&palette.colors.surface_panel))
+                                        .corner_radius(crate::ui_ext::CONTROL_CORNER_RADIUS)
+                                        .inner_margin(egui::Margin::from(egui::vec2(
+                                            crate::ui_ext::BUTTON_PADDING_X,
+                                            crate::ui_ext::BUTTON_PADDING_Y,
+                                        )));
 
-                        // Filtered Node List
-                        let filtered =
-                            search_templates(&self.catalog_search, Some(&self.catalog_category));
+                                    frame.show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(template.name)
+                                                    .color(hex_to_c32(&palette.colors.text_primary))
+                                                    .strong(),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "[{}]",
+                                                    template.category
+                                                ))
+                                                .color(hex_to_c32(&palette.colors.text_muted))
+                                                .size(BODY_FONT_SIZE),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    let add_btn =
+                                                        clip_ui::buttons::ButtonRole::Primary
+                                                            .button("+ Add", palette);
+                                                    if ui.add(add_btn).clicked() {
+                                                        let spawn_pos = self
+                                                            .spawn_node_pos
+                                                            .take()
+                                                            .unwrap_or_else(|| {
+                                                                let center_world = screen_to_world(
+                                                                    parent_rect,
+                                                                    self.graph.pan,
+                                                                    self.graph.zoom,
+                                                                    parent_rect.center(),
+                                                                );
+                                                                [center_world.x, center_world.y]
+                                                            });
+                                                        self.snapshot_undo();
+                                                        let mut new_node = instantiate_template(
+                                                            template, spawn_pos,
+                                                        );
 
-                        egui::ScrollArea::vertical()
-                            .max_height(260.0)
-                            .show(ui, |ui| {
-                                if filtered.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new("No matching nodes found.")
-                                            .color(hex_to_c32(&palette.colors.text_muted))
-                                            .italics(),
-                                    );
-                                } else {
-                                    for template in filtered {
-                                        let frame = egui::Frame::NONE
-                                            .fill(hex_to_c32(&palette.colors.surface_panel))
-                                            .corner_radius(crate::ui_ext::CONTROL_CORNER_RADIUS)
-                                            .inner_margin(egui::Margin::from(egui::vec2(
-                                                crate::ui_ext::BUTTON_PADDING_X,
-                                                crate::ui_ext::BUTTON_PADDING_Y,
-                                            )));
-
-                                        frame.show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    egui::RichText::new(template.name)
-                                                        .color(hex_to_c32(
-                                                            &palette.colors.text_primary,
-                                                        ))
-                                                        .strong(),
-                                                );
-                                                ui.label(
-                                                    egui::RichText::new(format!(
-                                                        "[{}]",
-                                                        template.category
-                                                    ))
-                                                    .color(hex_to_c32(&palette.colors.text_muted))
-                                                    .size(BODY_FONT_SIZE),
-                                                );
-                                                ui.with_layout(
-                                                    egui::Layout::right_to_left(
-                                                        egui::Align::Center,
-                                                    ),
-                                                    |ui| {
-                                                        let add_btn =
-                                                            clip_ui::buttons::ButtonRole::Primary
-                                                                .button("+ Add", palette);
-                                                        if ui.add(add_btn).clicked() {
-                                                            let spawn_pos = self
-                                                                .spawn_node_pos
-                                                                .take()
-                                                                .unwrap_or_else(|| {
-                                                                    let center_world =
-                                                                        screen_to_world(
-                                                                            parent_rect,
-                                                                            self.graph.pan,
-                                                                            self.graph.zoom,
-                                                                            parent_rect.center(),
-                                                                        );
-                                                                    [center_world.x, center_world.y]
-                                                                });
-                                                            self.snapshot_undo();
-                                                            let mut new_node = instantiate_template(
-                                                                template, spawn_pos,
-                                                            );
-
-                                                            // Generate script scaffolding for python / bash script nodes
-                                                            if template.kind
-                                                                == NodeKind::PythonScript
-                                                            {
-                                                                if let Ok(fname) =
-                                                                    create_script_file_scaffold(
-                                                                        &self.selected_recipe_name,
-                                                                        true,
-                                                                    )
-                                                                {
-                                                                    new_node.props.insert(
-                                                                        "script_file".to_string(),
-                                                                        fname,
-                                                                    );
-                                                                    new_node.props.remove("script");
-                                                                }
-                                                            } else if template.kind
-                                                                == NodeKind::BashCommand
-                                                                && let Ok(fname) =
-                                                                    create_script_file_scaffold(
-                                                                        &self.selected_recipe_name,
-                                                                        false,
-                                                                    )
+                                                        // Generate script scaffolding for python / bash script nodes
+                                                        if template.kind == NodeKind::PythonScript {
+                                                            if let Ok(fname) =
+                                                                create_script_file_scaffold(
+                                                                    &self.selected_recipe_name,
+                                                                    true,
+                                                                )
                                                             {
                                                                 new_node.props.insert(
                                                                     "script_file".to_string(),
                                                                     fname,
                                                                 );
-                                                                new_node.props.remove("command");
+                                                                new_node.props.remove("script");
                                                             }
-
-                                                            self.graph.nodes.push(new_node);
-                                                            self.catalog_open = false;
+                                                        } else if template.kind
+                                                            == NodeKind::BashCommand
+                                                            && let Ok(fname) =
+                                                                create_script_file_scaffold(
+                                                                    &self.selected_recipe_name,
+                                                                    false,
+                                                                )
+                                                        {
+                                                            new_node.props.insert(
+                                                                "script_file".to_string(),
+                                                                fname,
+                                                            );
+                                                            new_node.props.remove("command");
                                                         }
-                                                    },
-                                                );
-                                            });
-                                            ui.label(
-                                                egui::RichText::new(template.description)
-                                                    .color(hex_to_c32(
-                                                        &palette.colors.text_secondary,
-                                                    ))
-                                                    .size(BODY_FONT_SIZE),
+
+                                                        self.graph.nodes.push(new_node);
+                                                        self.catalog_open = false;
+                                                    }
+                                                },
                                             );
                                         });
-                                        ui.add_space(crate::ui_ext::SPACE_XS);
-                                    }
+                                        ui.label(
+                                            egui::RichText::new(template.description)
+                                                .color(hex_to_c32(&palette.colors.text_secondary))
+                                                .size(BODY_FONT_SIZE),
+                                        );
+                                    });
+                                    ui.add_space(crate::ui_ext::SPACE_XS);
                                 }
-                            });
-                    });
+                            }
+                        });
+                });
             });
+        if close_catalog {
+            self.catalog_open = false;
+        }
     }
 
     pub(super) fn render_save_window(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
@@ -438,12 +417,19 @@ impl NodeCanvasState {
             "Save Pipeline Recipe"
         };
 
+        let mut close_dialog = ui
+            .ctx()
+            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+
         egui::Window::new(title)
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(clip_ui::ui_ext::modal_window_frame(ui.ctx(), palette))
             .show(ui.ctx(), |ui| {
                 ui.set_width(340.0);
+                close_dialog |= clip_ui::ui_ext::modal_header(ui, Some(Icon::Save), title, palette);
                 ui.label("Enter recipe name:");
                 let resp = ui.add_sized(
                     [ui.available_width(), CONTROL_HEIGHT],
@@ -452,35 +438,41 @@ impl NodeCanvasState {
                 if !ui.is_sizing_pass() && std::mem::take(&mut self.save_focus_pending) {
                     resp.request_focus();
                 }
-                ui.add_space(10.0);
+                ui.add_space(crate::ui_ext::SPACE_SM);
                 ui.horizontal(|ui| {
-                    let save_btn = clip_ui::buttons::ButtonRole::Primary.button("Save", palette);
-                    if ui
-                        .add_enabled(!self.save_name.trim().is_empty(), save_btn)
-                        .clicked()
-                    {
-                        match self.persist_recipe(
-                            self.save_name.trim().to_owned(),
-                            self.save_is_save_as,
-                            recipes_dir,
-                        ) {
-                            Ok(()) => {
-                                self.save_error = None;
-                                self.save_dialog_open = false;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let save_btn =
+                            clip_ui::buttons::ButtonRole::Primary.button("Save", palette);
+                        if ui
+                            .add_enabled(!self.save_name.trim().is_empty(), save_btn)
+                            .clicked()
+                        {
+                            match self.persist_recipe(
+                                self.save_name.trim().to_owned(),
+                                self.save_is_save_as,
+                                recipes_dir,
+                            ) {
+                                Ok(()) => {
+                                    self.save_error = None;
+                                    self.save_dialog_open = false;
+                                }
+                                Err(error) => self.save_error = Some(error),
                             }
-                            Err(error) => self.save_error = Some(error),
                         }
-                    }
-                    let cancel_btn =
-                        clip_ui::buttons::ButtonRole::Secondary.button("Cancel", palette);
-                    if ui.add(cancel_btn).clicked() {
-                        self.save_error = None;
-                        self.save_dialog_open = false;
-                    }
+                        let cancel_btn =
+                            clip_ui::buttons::ButtonRole::Secondary.button("Cancel", palette);
+                        if ui.add(cancel_btn).clicked() {
+                            close_dialog = true;
+                        }
+                    });
                 });
                 if let Some(error) = &self.save_error {
                     ui.colored_label(hex_to_c32(&palette.diff_del), error);
                 }
             });
+        if close_dialog {
+            self.save_error = None;
+            self.save_dialog_open = false;
+        }
     }
 }

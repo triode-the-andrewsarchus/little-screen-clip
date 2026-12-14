@@ -325,34 +325,52 @@ impl TextSession {
     }
 
     fn discard_dialog(&mut self, ctx: &egui::Context, palette: &AppPalette) {
+        let mut keep_editing =
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         egui::Window::new("Keep source changes?")
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .frame(crate::ui_ext::modal_window_frame(ctx, palette))
             .show(ctx, |ui| {
+                ui.set_min_width(340.0);
+                keep_editing |= crate::ui_ext::modal_header(
+                    ui,
+                    Some(crate::icons::Icon::Alert),
+                    "Keep source changes?",
+                    palette,
+                );
                 ui.label("Save or copy your edited source before leaving, or discard the changes.");
+                ui.add_space(crate::ui_ext::SPACE_SM);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(ButtonRole::Primary.button("Save…", palette))
-                        .clicked()
-                        && let Some(editor) = &mut self.editor
-                    {
-                        editor.request_save();
-                    }
-                    if ui
-                        .add(ButtonRole::Destructive.button("Discard", palette))
-                        .clicked()
-                        && let Some(request) = &mut self.close
-                    {
-                        request.discard = true;
-                    }
-                    if ui
-                        .add(ButtonRole::Secondary.button("Keep editing", palette))
-                        .clicked()
-                    {
-                        self.close = Some(Default::default());
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(ButtonRole::Primary.button("Save…", palette))
+                            .clicked()
+                            && let Some(editor) = &mut self.editor
+                        {
+                            editor.request_save();
+                        }
+                        if ui
+                            .add(ButtonRole::Destructive.button("Discard", palette))
+                            .clicked()
+                            && let Some(request) = &mut self.close
+                        {
+                            request.discard = true;
+                        }
+                        if ui
+                            .add(ButtonRole::Secondary.button("Keep editing", palette))
+                            .clicked()
+                        {
+                            keep_editing = true;
+                        }
+                    });
                 });
             });
+        if keep_editing {
+            self.close = Some(Default::default());
+        }
     }
 
     fn render_editor(&mut self, ui: &mut egui::Ui, palette: &AppPalette, close: &mut bool) {
@@ -904,39 +922,65 @@ impl Editor {
 
     fn save_as_ui(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         if self.save_as {
+            let mut cancel = ui
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
             egui::Window::new("Save source to a new file")
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .frame(crate::ui_ext::modal_window_frame(ui.ctx(), palette))
                 .show(ui.ctx(), |ui| {
+                    ui.set_min_width(340.0);
+                    cancel |= crate::ui_ext::modal_header(
+                        ui,
+                        Some(crate::icons::Icon::Save),
+                        "Save source to a new file",
+                        palette,
+                    );
                     ui.label("Existing destination directory");
-                    ui.text_edit_singleline(&mut self.directory);
+                    ui.add_sized(
+                        [ui.available_width(), crate::ui_ext::CONTROL_HEIGHT],
+                        egui::TextEdit::singleline(&mut self.directory),
+                    );
+                    ui.add_space(crate::ui_ext::SPACE_XS);
                     ui.label("Choose a new, unused filename.");
-                    ui.text_edit_singleline(&mut self.name);
+                    ui.add_sized(
+                        [ui.available_width(), crate::ui_ext::CONTROL_HEIGHT],
+                        egui::TextEdit::singleline(&mut self.name),
+                    );
+                    ui.add_space(crate::ui_ext::SPACE_SM);
                     ui.horizontal(|ui| {
-                        if ui
-                            .add(ButtonRole::Primary.button("Create file", palette))
-                            .clicked()
-                        {
-                            match little_clip_core::path_address::decode_path(&self.directory)
-                                .and_then(|directory| {
-                                    little_clip_core::path_address::decode_file_name(&self.name)
-                                        .map(|name| directory.join(name))
-                                }) {
-                                Ok(path) => {
-                                    self.save(path);
-                                    self.save_as = false;
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(ButtonRole::Primary.button("Create file", palette))
+                                .clicked()
+                            {
+                                match little_clip_core::path_address::decode_path(&self.directory)
+                                    .and_then(|directory| {
+                                        little_clip_core::path_address::decode_file_name(&self.name)
+                                            .map(|name| directory.join(name))
+                                    }) {
+                                    Ok(path) => {
+                                        self.save(path);
+                                        self.save_as = false;
+                                    }
+                                    Err(error) => self.error = Some(error),
                                 }
-                                Err(error) => self.error = Some(error),
                             }
-                        }
-                        if ui
-                            .add(ButtonRole::Secondary.button("Cancel", palette))
-                            .clicked()
-                        {
-                            self.save_as = false;
-                        }
+                            if ui
+                                .add(ButtonRole::Secondary.button("Cancel", palette))
+                                .clicked()
+                            {
+                                cancel = true;
+                            }
+                        });
                     });
                 });
+            if cancel {
+                self.save_as = false;
+            }
         }
     }
 }

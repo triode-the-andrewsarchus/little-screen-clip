@@ -692,32 +692,49 @@ impl AudioPreviewState {
 
         if self.stem_separation.save_dialog_open {
             let mut save = false;
-            let mut cancel = false;
+            let mut cancel =
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
             egui::Window::new("Save all separated stems")
+                .title_bar(false)
                 .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .frame(crate::ui_ext::modal_window_frame(ctx, palette))
                 .show(ctx, |ui| {
+                    ui.set_min_width(360.0);
+                    cancel |= crate::ui_ext::modal_header(
+                        ui,
+                        Some(Icon::Save),
+                        "Save all separated stems",
+                        palette,
+                    );
                     ui.label("Destination folder (four stereo WAV files will be copied here):");
                     ui.add_sized(
                         egui::vec2(ui.available_width(), crate::ui_ext::CONTROL_HEIGHT),
                         egui::TextEdit::singleline(&mut self.stem_separation.save_destination_dir)
                             .font(egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE)),
                     );
+                    ui.add_space(crate::ui_ext::SPACE_SM);
                     ui.horizontal(|ui| {
-                        save = ui
-                            .add(
-                                clip_ui::buttons::ButtonRole::Primary
-                                    .button("Save all stems", palette),
-                            )
-                            .clicked();
-                        cancel = ui
-                            .add(clip_ui::buttons::ButtonRole::Secondary.button("Cancel", palette))
-                            .clicked();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            save = ui
+                                .add(
+                                    clip_ui::buttons::ButtonRole::Primary
+                                        .button("Save all stems", palette),
+                                )
+                                .clicked();
+                            cancel |= ui
+                                .add(
+                                    clip_ui::buttons::ButtonRole::Secondary
+                                        .button("Cancel", palette),
+                                )
+                                .clicked();
+                        });
                     });
                 });
             if save {
                 self.save_all_stems();
             }
-            cancel |= ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
             if cancel {
                 self.stem_separation.save_dialog_open = false;
             }

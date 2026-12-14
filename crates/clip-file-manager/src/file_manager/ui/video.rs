@@ -546,26 +546,38 @@ impl FileManager {
         let Some((clip, bytes)) = &self.large_video_copy else {
             return;
         };
-        let dialog = egui::Modal::new(Id::unique("copy_large_video_clip")).show(ctx, |ui| {
-            ui.set_width(350.0);
-            ui.heading("Copy a large video clip?");
-            ui.label(format!(
-                "The selected clip from {} to {} is estimated at {:.2} GB.",
-                timestamp(clip.start_ms),
-                timestamp(clip.end_ms),
-                *bytes as f64 / 1_000_000_000.0,
-            ));
-            ui.horizontal(|ui| {
-                let cancel = ui
-                    .add(ButtonRole::Secondary.button("Cancel", palette))
-                    .clicked();
-                let copy = ui
-                    .add(ButtonRole::Primary.button("Copy clip", palette))
-                    .clicked();
-                (cancel, copy)
-            })
-            .inner
-        });
+        let dialog = egui::Modal::new(Id::unique("copy_large_video_clip"))
+            .frame(clip_ui::ui_ext::modal_window_frame(ctx, palette))
+            .show(ctx, |ui| {
+                ui.set_width(360.0);
+                let close_header = clip_ui::ui_ext::modal_header(
+                    ui,
+                    Some(Icon::Film),
+                    "Copy a large video clip?",
+                    palette,
+                );
+                ui.label(format!(
+                    "The selected clip from {} to {} is estimated at {:.2} GB.",
+                    timestamp(clip.start_ms),
+                    timestamp(clip.end_ms),
+                    *bytes as f64 / 1_000_000_000.0,
+                ));
+                ui.add_space(clip_ui::ui_ext::SPACE_SM);
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let copy = ui
+                            .add(ButtonRole::Primary.button("Copy clip", palette))
+                            .clicked();
+                        let cancel = close_header
+                            || ui
+                                .add(ButtonRole::Secondary.button("Cancel", palette))
+                                .clicked();
+                        (cancel, copy)
+                    })
+                    .inner
+                })
+                .inner
+            });
         if dialog.inner.1 {
             if let Some((clip, _)) = self.large_video_copy.take() {
                 self.preview_copies
