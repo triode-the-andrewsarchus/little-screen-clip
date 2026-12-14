@@ -72,13 +72,44 @@ impl eframe::App for WorkbenchApp {
         self.handle_appearance_shortcut(ctx);
         root.set_style(ctx.global_style());
 
-        if self.daemon_mutation.is_some() {
-            egui::Panel::bottom("daemon_mutation_progress").show(root, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Waiting for daemon operation to finish…");
+        let daemon_busy_visible = ui_ext::debounced_busy(
+            ctx,
+            egui::Id::unique("wb_daemon_mutation_busy"),
+            self.daemon_mutation.is_some(),
+            ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        if daemon_busy_visible {
+            let colors = crate::ui_appearance::WorkbenchColors::from_palette(&self.ui_palette);
+            let shadow = ctx
+                .style_of(if self.ui_palette.is_dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                })
+                .visuals
+                .popup_shadow;
+            egui::Area::new(egui::Id::unique("wb_daemon_mutation_overlay"))
+                .order(egui::Order::Foreground)
+                .interactable(false)
+                .fade_in(false)
+                .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -38.0))
+                .show(ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(colors.panel)
+                        .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
+                        .corner_radius(egui::CornerRadius::from(ui_ext::CONTROL_CORNER_RADIUS))
+                        .shadow(shadow)
+                        .inner_margin(egui::Margin::from(egui::vec2(
+                            ui_ext::BUTTON_PADDING_X,
+                            ui_ext::SPACE_XS,
+                        )))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Spinner::new().size(ui_ext::CONTROL_ICON_SIZE));
+                                ui.label("Waiting for daemon operation to finish…");
+                            });
+                        });
                 });
-            });
         }
 
         self.appearance_sync.render(ctx, &self.ui_palette);
@@ -141,7 +172,6 @@ impl eframe::App for WorkbenchApp {
 
             match self.view {
                 WorkbenchView::Palette => {
-                    if self.palette_ops_job.is_some() { ui.horizontal(|ui| { ui.spinner(); ui.label("Preparing actions…"); }); }
                     let text_preview_action = self.check_inspector_text_preview();
 
                     // Selected slots banner & shortcuts
@@ -248,6 +278,11 @@ impl eframe::App for WorkbenchApp {
 
                         if let Some(doc_path) = first_office_doc_item {
                             ui.add_space(crate::ui_ext::SPACE_SM);
+                            let doc_width = ui_ext::equal_button_width(
+                                ui,
+                                &["View Document", "Opening Document…"],
+                                true,
+                            );
                             let doc_btn = contextual_palette_action_button(
                                 Some(Icon::Pdf),
                                 if self.office_load_job.is_some() {
@@ -256,7 +291,8 @@ impl eframe::App for WorkbenchApp {
                                     "View Document"
                                 },
                                 &self.ui_palette,
-                            );
+                            )
+                            .min_size(egui::vec2(doc_width, ui_ext::CONTROL_HEIGHT));
                             let doc_response = ui_ext::on_hover_text_with_disabled_reason(
                                 ui.add_enabled(self.office_load_job.is_none(), doc_btn),
                                 "Open office document in structured preview or PDF viewer",
@@ -269,11 +305,21 @@ impl eframe::App for WorkbenchApp {
 
                         if let Some(slot) = first_spreadsheet_slot {
                             ui.add_space(crate::ui_ext::SPACE_SM);
+                            let sheet_width = ui_ext::equal_button_width(
+                                ui,
+                                &["View Spreadsheet", "Opening Spreadsheet…"],
+                                true,
+                            );
                             let sheet_btn = contextual_palette_action_button(
                                 Some(Icon::Spreadsheet),
-                                if self.spreadsheet_load_job.is_some() { "Opening Spreadsheet…" } else { "View Spreadsheet" },
+                                if self.spreadsheet_load_job.is_some() {
+                                    "Opening Spreadsheet…"
+                                } else {
+                                    "View Spreadsheet"
+                                },
                                 &self.ui_palette,
-                            );
+                            )
+                            .min_size(egui::vec2(sheet_width, ui_ext::CONTROL_HEIGHT));
                             let sheet_response = ui_ext::on_hover_text_with_disabled_reason(
                                 ui.add_enabled(self.spreadsheet_load_job.is_none(), sheet_btn),
                                 "Open full multi-sheet X/Y scrollable table",
@@ -286,11 +332,21 @@ impl eframe::App for WorkbenchApp {
 
                         if let Some(midi_path) = first_midi_item {
                             ui.add_space(crate::ui_ext::SPACE_SM);
+                            let midi_width = ui_ext::equal_button_width(
+                                ui,
+                                &["MIDI Piano Roll", "Opening MIDI…"],
+                                true,
+                            );
                             let midi_btn = contextual_palette_action_button(
                                 Some(Icon::Midi),
-                                if self.midi_load_job.is_some() { "Opening MIDI…" } else { "MIDI Piano Roll" },
+                                if self.midi_load_job.is_some() {
+                                    "Opening MIDI…"
+                                } else {
+                                    "MIDI Piano Roll"
+                                },
                                 &self.ui_palette,
-                            );
+                            )
+                            .min_size(egui::vec2(midi_width, ui_ext::CONTROL_HEIGHT));
                             let midi_response = ui_ext::on_hover_text_with_disabled_reason(
                                 ui.add_enabled(self.midi_load_job.is_none(), midi_btn),
                                 "Open interactive MIDI piano roll visualizer & synth audio",
@@ -340,6 +396,12 @@ impl eframe::App for WorkbenchApp {
                                 }
                             }
                         }
+                        ui_ext::loading_icon_slot(
+                            ui,
+                            egui::Id::unique("wb_palette_ops_busy"),
+                            self.palette_ops_job.is_some(),
+                            "Preparing actions…",
+                        );
 
                     });
 
@@ -440,24 +502,33 @@ impl WorkbenchApp {
         let mut clicked = None;
         let avail_h = ui.available_height().max(0.0);
         if filtered.is_empty() {
-            if !self.state_loaded || self.palette_ops_job.is_some() {
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(
-                        egui::RichText::new(if !self.state_loaded {
-                            "Loading clipboard…"
-                        } else {
-                            "Preparing actions…"
-                        })
-                        .color(colors.text_muted),
-                    );
-                });
-            } else {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), avail_h.max(120.0)),
-                    egui::Layout::top_down(egui::Align::Center),
-                    |ui| {
+            let loading_active = !self.state_loaded || self.palette_ops_job.is_some();
+            let loading_visible = ui_ext::debounced_busy(
+                ui.ctx(),
+                egui::Id::unique("wb_palette_list_loading"),
+                loading_active,
+                ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), avail_h.max(120.0)),
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                |ui| {
+                    if loading_active {
+                        if loading_visible {
+                            ui.vertical_centered(|ui| {
+                                ui.add(egui::Spinner::new().size(20.0));
+                                ui.add_space(ui_ext::SPACE_XS);
+                                ui.label(
+                                    egui::RichText::new(if !self.state_loaded {
+                                        "Loading clipboard…"
+                                    } else {
+                                        "Preparing actions…"
+                                    })
+                                    .color(colors.text_muted),
+                                );
+                            });
+                        }
+                    } else {
                         ui_ext::empty_state(
                             ui,
                             Icon::Search,
@@ -465,9 +536,9 @@ impl WorkbenchApp {
                             Some("Try another keyword or type / to browse recipes."),
                             &self.ui_palette,
                         );
-                    },
-                );
-            }
+                    }
+                },
+            );
             return None;
         }
 
@@ -500,8 +571,12 @@ impl WorkbenchApp {
 
                     let row = frame.show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            let (icon_rect, _) = ui.allocate_exact_size(
+                                egui::Vec2::splat(ui_ext::CONTROL_ICON_SIZE),
+                                egui::Sense::hover(),
+                            );
                             if is_selected {
-                                Icon::Play.ui(ui, ui_ext::CONTROL_ICON_SIZE, colors.accent);
+                                Icon::Play.paint(ui.painter(), icon_rect, colors.accent);
                             }
                             let preferred_fg = if is_selected {
                                 colors.text_primary

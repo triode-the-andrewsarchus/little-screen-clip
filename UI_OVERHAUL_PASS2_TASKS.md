@@ -38,7 +38,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-file-manager/src/file_manager/ui.rs`, `ui/columns.rs`, `ui/gallery.rs`, `ui/list.rs`, `app.rs`.
   - Avoid resetting unrelated scroll state where `State::default()` wipes momentum prematurely (preserving existing scroll-restoration invariants); anchor top visible item when dragging Masonry thumbnail slider; replace inline empty labels and bare `Closing...` with centered `empty_state` + early returns.
 
-- [ ] **B6 — Workbench Quick Palette loading & action stability**:
+- [x] **B6 — Workbench Quick Palette loading & action stability**:
   - `crates/clip-workbench/src/workbench/update.rs`, `workbench/background.rs`.
   - Remove top `"Preparing actions…"` bounce row; retain prior `palette_ops` during a 180 ms debounce; lock `"View …"` / `"Opening …"` widths via `equal_button_width`; replace transient `Panel::bottom("daemon_mutation_progress")` with overlay/footer slot; stop shifting selected row right by 24 px with conditional `Icon::Play`.
 

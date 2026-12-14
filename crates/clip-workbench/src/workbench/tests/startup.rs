@@ -834,3 +834,66 @@ fn startup_view_options_select_node_machine_and_auto_actions() {
     );
     assert_eq!(actions_app.view, WorkbenchView::AutoActions);
 }
+
+#[test]
+fn palette_selection_keeps_action_label_x_invariant() {
+    let ctx = egui::Context::default();
+    ui_ext::configure_workbench_style(&ctx);
+    let mut app = test_workbench_app(None, VecDeque::new());
+    app.recipes = vec![
+        Recipe {
+            name: "Alpha Action".into(),
+            description: "First".into(),
+            input_type: little_clip_ops::pipeline::types::RecipeInputType::None,
+            tags: Vec::new(),
+            graph: little_clip_ops::pipeline::types::NodeGraph::default(),
+        },
+        Recipe {
+            name: "Beta Action".into(),
+            description: "Second".into(),
+            input_type: little_clip_ops::pipeline::types::RecipeInputType::None,
+            tags: Vec::new(),
+            graph: little_clip_ops::pipeline::types::NodeGraph::default(),
+        },
+    ];
+    let actions = app.filtered_actions();
+    assert!(actions.len() >= 2);
+    let first_label = actions[0].label().to_owned();
+    let second_label = actions[1].label().to_owned();
+
+    let label_x = |app: &WorkbenchApp, target: &str| -> f32 {
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(640.0, 420.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = app.render_palette_action_list(ui);
+                    });
+                });
+            },
+        );
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == target => Some(text.pos.x),
+                _ => None,
+            })
+            .expect("rendered action label")
+    };
+
+    app.selected_action_index = 0;
+    let first_selected_x = label_x(&app, &first_label);
+    let second_unselected_x = label_x(&app, &second_label);
+    app.selected_action_index = 1;
+    let second_selected_x = label_x(&app, &second_label);
+    assert_eq!(second_unselected_x, second_selected_x);
+    assert_eq!(first_selected_x, second_selected_x);
+}
