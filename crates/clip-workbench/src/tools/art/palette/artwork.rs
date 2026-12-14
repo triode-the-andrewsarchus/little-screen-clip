@@ -1,10 +1,26 @@
 use super::graph::*;
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
-use image::{DynamicImage, ImageDecoder, Rgba, RgbaImage};
+use image::{DynamicImage, ImageDecoder, RgbaImage};
 use little_clip_ops::creative_fx::{DitherMethod, DitherPaletteParams, apply_custom_palette};
 use std::sync::{Arc, atomic::AtomicBool};
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Reference {
+    Synth,
+    Pedals,
+}
+impl Reference {
+    pub fn image(self) -> Result<RgbaImage, String> {
+        let bytes: &[u8] = match self {
+            Self::Synth => include_bytes!("../../../../assets/palette/synth.jpg"),
+            Self::Pedals => include_bytes!("../../../../assets/palette/pedals.jpg"),
+        };
+        decode(bytes, Some("image/jpeg"))
+    }
+}
+
 pub struct Artwork {
+    pub reference: Option<Reference>,
     pub full: Arc<RgbaImage>,
     pub small: Arc<RgbaImage>,
     pub original: TextureHandle,
@@ -34,6 +50,9 @@ pub fn decode(bytes: &[u8], mime: Option<&str>) -> Result<RgbaImage, String> {
 }
 impl Artwork {
     pub fn new(ctx: &Context, img: RgbaImage) -> Self {
+        Self::prepare(ctx, img, None)
+    }
+    pub fn prepare(ctx: &Context, img: RgbaImage, reference: Option<Reference>) -> Self {
         let full = Arc::new(img);
         let small = if full.width().max(full.height()) > 512 {
             let factor = 512. / full.width().max(full.height()) as f32;
@@ -41,7 +60,11 @@ impl Artwork {
                 &*full,
                 (factor * full.width() as f32).max(1.) as u32,
                 (factor * full.height() as f32).max(1.) as u32,
-                image::imageops::FilterType::Nearest,
+                if reference.is_some() {
+                    image::imageops::FilterType::Triangle
+                } else {
+                    image::imageops::FilterType::Nearest
+                },
             ))
         } else {
             full.clone()
@@ -52,6 +75,7 @@ impl Artwork {
             .map(|p| rgb(p.color))
             .collect();
         Self {
+            reference,
             full,
             original: texture(ctx, &small),
             small,
@@ -92,59 +116,11 @@ pub fn render(
     Ok(texture(&ctx, &map.apply(&img, cancel)?))
 }
 
-pub fn example() -> RgbaImage {
-    RgbaImage::from_fn(320, 220, |x, y| {
-        let (x, y) = (x as f32, y as f32);
-        let ripple = (x * 0.17 + y * 1.8).sin() * 4. + (y * 5.7).cos() * 9.;
-        let water = y > 147.;
-        let h = if water {
-            147. - (y - 147.) * 1.6 + ripple * 0.45
-        } else {
-            y
-        };
-        let u = if water { x + ripple } else { x };
-        let mut c = mix(
-            [48, 57, 130],
-            [255, 179, 95],
-            (h / 119.).clamp(0., 1.),
-            false,
-        );
-        if (u - 206.).hypot(h - 87.) < 31. {
-            c = [255, 244, 186];
-        }
-        for (cx, cy, s, tint) in [
-            (136., 49., 0.66, [157, 100, 126]),
-            (300., 68., 0.60, [111, 76, 126]),
-            (44., 68., 0.52, [70, 73, 118]),
-            (335., 87., 0.42, [42, 57, 91]),
-        ] {
-            let ridge = cy + (u - cx).abs() * s + (u * 0.12).sin() * 4. + (u * 0.41).cos() * 1.6;
-            if h > ridge {
-                c = tint;
-            }
-        }
-        if water {
-            c = mix(c, [36, 106, 142], 0.2 + (y - 147.) / 145., false);
-        }
-        let ground = 150. + x * 0.45 + (x * 0.08).sin() * 3.;
-        if y > ground || y > 331. - x * 0.52 {
-            c = [17, 31, 53];
-        }
-        for (cx, base, height) in [
-            (20., 169., 79.),
-            (52., 184., 58.),
-            (81., 195., 38.),
-            (281., 202., 62.),
-            (306., 185., 89.),
-        ] {
-            let t = (base - y) / height;
-            if (0.0..1.).contains(&t)
-                && (x - cx).abs()
-                    < height * (0.19 * (1. - t) + 0.035 * (t * 27.).sin().abs() + 0.009)
-            {
-                c = [17, 31, 53];
-            }
-        }
-        Rgba([c[0], c[1], c[2], 255])
-    })
+#[test]
+fn bundled_photos_open_in_display_orientation() {
+    assert_eq!(Reference::Synth.image().unwrap().dimensions(), (1536, 1152));
+    assert_eq!(
+        Reference::Pedals.image().unwrap().dimensions(),
+        (1152, 1536)
+    );
 }

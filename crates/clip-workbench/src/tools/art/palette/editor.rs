@@ -1,3 +1,4 @@
+mod gestures;
 use super::super::measure::hex;
 use super::graph::*;
 use egui::{Color32, Pos2, Rect, Sense, StrokeKind, Ui, Vec2, vec2};
@@ -7,6 +8,7 @@ enum Selection {
     #[default]
     None,
     Node(usize),
+    Group(u64),
     Ramp(usize),
 }
 
@@ -19,7 +21,9 @@ pub struct Editor {
     steps: u8,
     undo: Vec<(Graph, Selection)>,
     redo: Vec<(Graph, Selection)>,
-    drag: Option<usize>,
+    drag: Option<gestures::Drag>,
+    wheel_target: Option<usize>,
+    wheel_lines: f32,
     before: Option<(Graph, Selection)>,
 }
 impl Default for Editor {
@@ -34,6 +38,8 @@ impl Default for Editor {
             undo: vec![],
             redo: vec![],
             drag: None,
+            wheel_target: None,
+            wheel_lines: 0.,
             before: None,
         };
         s.select(Selection::Node(2));
@@ -99,9 +105,14 @@ impl Editor {
         {
             self.connect = !self.connect;
         }
+        let can_delete = self.can_delete() && self.drag.is_none();
+        let delete_key = can_delete
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete));
         if ui
-            .add_enabled(self.can_delete(), egui::Button::new("Delete"))
+            .add_enabled(can_delete, egui::Button::new("Delete"))
             .clicked()
+            || delete_key
         {
             self.checkpoint((self.graph.clone(), self.selected));
             self.delete();
@@ -121,7 +132,11 @@ impl Editor {
     pub fn show(&mut self, ui: &mut Ui, picker: &mut Ui, height: f32) {
         ui.horizontal(|ui| {
             ui.strong("Color ramps");
-            ui.weak(format!("{} nodes", self.graph.nodes.len()));
+            if let Some(r) = self.wheel_target.and_then(|i| self.graph.ramps.get(i)) {
+                ui.weak(format!("{} colors · scroll to adjust", r.steps + 2));
+            } else {
+                ui.weak(format!("{} nodes", self.graph.nodes.len()));
+            }
             ui.set_min_height(ui.spacing().interact_size.y);
         });
         let old = (self.graph.clone(), self.selected);
@@ -138,39 +153,29 @@ impl Editor {
         }
     }
     fn can_delete(&self) -> bool {
-        matches!(self.selected, Selection::Ramp(_))
-            || (self.graph.nodes.len() > 1 && matches!(self.selected, Selection::Node(_)))
+        match self.selected {
+            Selection::Ramp(_) => true,
+            Selection::Node(_) => self.graph.nodes.len() > 1,
+            Selection::Group(mask) => (mask.count_ones() as usize) < self.graph.nodes.len(),
+            Selection::None => false,
+        }
     }
     fn delete(&mut self) {
         match self.selected {
             Selection::Node(i) => self.graph.remove(i),
+            Selection::Group(_) => {
+                for i in (0..self.graph.nodes.len()).rev() {
+                    if self.selected.contains(i) {
+                        self.graph.remove(i);
+                    }
+                }
+            }
             Selection::Ramp(i) => {
                 self.graph.ramps.remove(i);
             }
             Selection::None => return,
         }
         self.select(Selection::Node(0));
-    }
-    fn drag_node(&mut self, r: &egui::Response, area: Rect, positions: &mut [Pos2]) {
-        if r.drag_started() {
-            self.drag = r
-                .ctx
-                .input(|i| i.pointer.press_origin())
-                .and_then(|point| positions.iter().rposition(|p| p.distance(point) <= 18.));
-            if let Some(i) = self.drag {
-                self.select(Selection::Node(i));
-            }
-        }
-        if r.dragged()
-            && let Some(i) = self.drag
-            && let Some(pos) = r.interact_pointer_pos()
-        {
-            positions[i] = area.clamp(pos);
-            self.graph.nodes[i].pos = ((area.clamp(pos) - area.min) / area.size()).into();
-        }
-        if r.drag_stopped() {
-            self.drag = None;
-        }
     }
     fn canvas(&mut self, ui: &mut Ui, height: f32) {
         let (rect, r) =
@@ -184,10 +189,14 @@ impl Editor {
             .iter()
             .map(|n| area.min + Vec2::from(n.pos) * area.size())
             .collect();
-        self.drag_node(&r, area, &mut positions);
-        let target = |point: Pos2| positions.iter().rposition(|p| p.distance(point) <= 18.);
+        let marquee = self.drag_nodes(&r, area, &mut positions);
+        let target = |point| gestures::node_at(&positions, point);
         let hover = r.hover_pos();
-        let ramp = self.draw_ramps(&p, &positions, hover);
+        let ramp = hover
+            .filter(|_| self.drag.is_none())
+            .and_then(|pos| self.ramp_at(&positions, pos));
+        self.scroll_ramp(ui, ramp);
+        self.draw_ramps(&p, &positions, ramp);
         if r.clicked()
             && let Some(pos) = r.interact_pointer_pos()
         {
@@ -201,7 +210,7 @@ impl Editor {
         }
         let accent = ui.visuals().hyperlink_color;
         for (i, point) in positions.iter().copied().enumerate() {
-            let selected = self.selected == Selection::Node(i);
+            let selected = self.selected.contains(i);
             if selected
                 && self.connect
                 && let Some(pos) = hover
@@ -218,25 +227,28 @@ impl Editor {
                 );
             }
         }
-        r.on_hover_cursor(egui::CursorIcon::Crosshair);
+        if let Some(rect) = marquee {
+            p.rect(
+                rect,
+                2.,
+                accent.gamma_multiply(0.15),
+                (1., accent),
+                StrokeKind::Inside,
+            );
+        }
+        r.on_hover_cursor(if hover.and_then(target).is_some() {
+            egui::CursorIcon::Grab
+        } else {
+            egui::CursorIcon::Crosshair
+        });
     }
-    fn draw_ramps(&self, p: &egui::Painter, points: &[Pos2], hover: Option<Pos2>) -> Option<usize> {
-        let mut hit = None;
+    fn draw_ramps(&self, p: &egui::Painter, points: &[Pos2], hover: Option<usize>) {
         for (i, &r) in self.graph.ramps.iter().enumerate() {
             let (a, b) = (points[r.a], points[r.b]);
-            let dist = |pos: Pos2| {
-                let ab = b - a;
-                let t = ((pos - a).dot(ab) / ab.length_sq().max(1e-5)).clamp(0., 1.);
-                (a + ab * t).distance(pos)
-            };
-            let over = hover.is_some_and(|pos| dist(pos) < 10.);
-            if over {
-                hit = Some(i);
+            if hover == Some(i) || self.selected == Selection::Ramp(i) {
+                p.line_segment([a, b], (25., Color32::WHITE));
             }
-            let selected = self.selected == Selection::Ramp(i);
-            if over || selected {
-                p.line_segment([a, b], (21., Color32::WHITE));
-            }
+            p.line_segment([a, b], (22., Color32::BLACK));
             let colors = self.graph.ramp_colors(r);
             let delta = (b - a) / colors.len() as f32;
             for (j, c) in colors.into_iter().enumerate() {
@@ -244,7 +256,6 @@ impl Editor {
                 p.line_segment([start, start + delta], (16., color(c)));
             }
         }
-        hit
     }
     fn click(
         &mut self,
@@ -297,11 +308,25 @@ impl Editor {
     }
     fn inspector(&mut self, ui: &mut Ui, picker: &mut Ui, height: f32) {
         match self.selected {
+            Selection::Group(mask) => {
+                ui.weak("Drag a selected node to move the group");
+                picker.heading(format!("{} nodes selected", mask.count_ones()));
+                picker.horizontal_wrapped(|ui| {
+                    for (i, n) in self.graph.nodes.iter().enumerate() {
+                        if self.selected.contains(i) {
+                            let (rect, _) =
+                                ui.allocate_exact_size(Vec2::splat(30.), Sense::hover());
+                            ui.painter().rect_filled(rect, 4., color(n.rgb));
+                        }
+                    }
+                });
+                picker.weak("Click a single node to edit its color.");
+            }
             Selection::Node(i) => {
                 ui.weak(if self.connect {
                     "Click a node or empty space to connect."
                 } else {
-                    "Click to add · Shift-click to link"
+                    "Click to add · drag to select · Shift-click to link"
                 });
                 let c = &mut self.graph.nodes[i].rgb;
                 edit_node(ui, c, &mut self.field);
@@ -349,7 +374,10 @@ impl Editor {
                     }
                 });
             }
-            _ => {}
+            Selection::None => {
+                ui.weak("Click to add · drag to select");
+                picker.weak("Select a node to edit its color or a link to edit its ramp.");
+            }
         }
     }
 }
