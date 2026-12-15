@@ -131,16 +131,15 @@ impl Document {
                 )
                 .ok_or("Diagram preview pixels unavailable")?;
                 let mut warnings = rendered.warnings;
-                let vector =
-                    match little_clip_render::diagram::retained::prepare_preview(&rendered.svg)
-                        .and_then(|svg| clip_ui::vectors::svg::Scene::new(svg.tree, svg.images))
-                    {
-                        Ok(scene) => Some(scene),
-                        Err(error) => {
-                            warnings.push(error);
-                            None
-                        }
-                    };
+                let vector = match clip_studios::retained::prepare_preview(&rendered.svg)
+                    .and_then(|svg| clip_ui::vectors::svg::Scene::new(svg.tree, svg.images))
+                {
+                    Ok(scene) => Some(scene),
+                    Err(error) => {
+                        warnings.push(error);
+                        None
+                    }
+                };
                 // Publish only after all worker-side pixel/vector preparation.
                 self.guard.check()?;
                 Ok((image, vector, warnings))

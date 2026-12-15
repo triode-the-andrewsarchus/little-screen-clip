@@ -10,6 +10,7 @@ license.workspace = true
 test-support = ["little-clip-core/test-support"]
 
 [dependencies]
+clip-diagrams = { path = "../clip-diagrams" }
 rustix.workspace = true
 clip-ui = { path = "../clip-ui" }
 little-clip-core = { path = "../little-clip-core" }

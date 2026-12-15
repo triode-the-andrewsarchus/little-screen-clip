@@ -1,8 +1,8 @@
 use super::{ImageDiffViewMode as Mode, svg_view};
 use crate::{icons::Icon, ui_ext};
+use clip_diagrams::diagram::retained::compare::{Comparison, Preview};
 use egui::{Color32, Context, Painter, Pos2, Rect, Stroke, Ui, Vec2};
 use little_clip_core::palette::AppPalette;
-use little_clip_render::diagram::retained::compare::{Comparison, Preview};
 
 struct Textures {
     pair: [egui::TextureHandle; 2],

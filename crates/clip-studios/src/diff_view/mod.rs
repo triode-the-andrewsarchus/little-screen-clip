@@ -144,7 +144,7 @@ pub struct DiffViewerState {
     pub layout_job: egui::text::LayoutJob,
     // Image diff state
     pub image_result: Option<std::sync::Arc<ImageDiffResult>>,
-    svg: Option<little_clip_render::diagram::retained::compare::Comparison>,
+    svg: Option<clip_diagrams::diagram::retained::compare::Comparison>,
     raster_preview: Option<image_view::RasterPreview>,
     raster_overlay: [Option<egui::ColorImage>; 2],
     // The worker and textures keep the original order, including during an in-flight swap.
@@ -175,7 +175,7 @@ impl Drop for DiffViewerState {
 enum DiffComputation {
     RasterPreview(image_view::RasterPreview),
     Overlay(ImageDiffResult, [egui::ColorImage; 2]),
-    Svg(little_clip_render::diagram::retained::compare::Comparison),
+    Svg(clip_diagrams::diagram::retained::compare::Comparison),
     Text(DiffResult, egui::text::LayoutJob),
 }
 
@@ -208,10 +208,8 @@ fn spawn_graphical_diff_worker(
             };
             match (svg_view::is_svg(&lhs), svg_view::is_svg(&rhs)) {
                 (true, true) => {
-                    return little_clip_render::diagram::retained::compare::compare(
-                        b1, b2, cancelled,
-                    )
-                    .map(DiffComputation::Svg);
+                    return clip_diagrams::diagram::retained::compare::compare(b1, b2, cancelled)
+                        .map(DiffComputation::Svg);
                 }
                 (true, false) | (false, true) => {
                     return Err("SVG comparison requires two SVG or SVGZ operands.".into());

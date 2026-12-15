@@ -1,0 +1,67 @@
+[package]
+name = "clip-diagrams"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "clip-diagram-worker"
+path = "src/main.rs"
+
+[features]
+test-support = []
+
+[dependencies]
+clip-diagram-protocol = { path = "../clip-diagram-protocol" }
+little-clip-core = { path = "../little-clip-core" }
+tiny-skia.workspace = true
+resvg.workspace = true
+image.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+roxmltree.workspace = true
+simplecss = "0.2.2"
+svgtypes = "0.16.2"
+pikchr-rs = "=0.1.0"
+svgbob = "0.7.6"
+merman = { version = "=0.10.0", features = ["system-clock", "system-timezone"] }
+lini = "=1.1.0"
+mathra = { version = "=1.12.0", default-features = false }
+graphviz-pure = "=1.2.0"
+graphviz-pure-core = "=1.2.0"
+graphviz-pure-parser = "=1.2.0"
+
+d2-rs-wasm = "=0.1.7"
+d2-rs-render = "=0.1.7"
+d2-rs-target = "=0.1.7"
+d2-rs-scenebuild = "=0.1.7"
+d2-rs-raster = "=0.1.7"
+
+bpmnkit-bpmn = "=0.6.0"
+bpmnkit-render = { version = "=0.6.0", default-features = false }
+bpmnkit-layout = "=0.6.0"
+bpmnkit-spec = "=0.6.0"
+
+rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
+
+excalidraw-render = { version = "=0.1.0", default-features = false, features = ["cjk", "svg-text-outlines", "svg-source-groups"] }
+base64.workspace = true
+data-url = "0.3"
+quick-xml = "0.41"
+dbml-rs = "=1.0.1"
+plantuml-core = "=0.5.4"
+document-svg-drawio = { path = "../../vendor/document-svg-drawio" }
+structurizr-core = { path = "../../vendor/structurizr-rs/crates/structurizr-core" }
+structurizr-dsl = { path = "../../vendor/structurizr-rs/crates/structurizr-dsl" }
+structurizr-render = { path = "../../vendor/structurizr-rs/crates/structurizr-render" }
+
+tikra = { path = "../../vendor/tikra", default-features = false }
+
+[dev-dependencies]
+clip-diagram-protocol = { path = "../clip-diagram-protocol", features = ["test-support"] }
+tempfile = "3.27"
+
+[lints]
+workspace = true

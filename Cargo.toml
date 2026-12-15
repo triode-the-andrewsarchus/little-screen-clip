@@ -6,6 +6,8 @@ members = [
     "crates/little-clip-core",
     "crates/little-clip-driver",
     "crates/little-clip-render",
+    "crates/clip-diagram-protocol",
+    "crates/clip-diagrams",
     "crates/little-clip-scene",
     "crates/little-clip-ops",
     "crates/little-clipd",

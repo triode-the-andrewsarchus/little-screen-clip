@@ -36,7 +36,7 @@ a reason to demand every upstream feature before acknowledging basic support.
 
 | Requirement | Source evidence | Audit conclusion |
 | --- | --- | --- |
-| All requested diagram fences | `little-clip-core/src/diagram.rs::Format::from_language`; `little-clip-render/src/diagram.rs::render_inline` | All catalog families are named and dispatched, including six distinct BlockDiag grammars, TikZ/PGF, Vega and Vega-Lite, UMLet and Symbolator. |
+| All requested diagram fences | `little-clip-core/src/diagram.rs::Format::from_language`; `clip-diagrams/src/diagram.rs::render_inline` | All catalog families are named and dispatched, including six distinct BlockDiag grammars, TikZ/PGF, Vega and Vega-Lite, UMLet and Symbolator. |
 | Large Markdown | `clip-studios/src/text_preview/markdown.rs::render_blocks` asks the same registry/Preview owner; fallback retains styled source. | Common route covers the newly registered families; final representative native rendering is still the primary agent's job. |
 | Little-screen Markdown and standalone text | `little-clip-render/src/cards/text.rs` resolves fences with `from_language` and source extensions with `from_source_extension`; completed fences retain bounded whole source. | No per-family painter missing from this path. Explicit/compound hints must remain registered; current new-family registrations are present. |
 | Highlighted source, live preview and errors | `clip-studios/src/text_editor.rs::{TextSession::load,Editor::source_ui,Editor::diagram_ui}`; `diagram_preview.rs::status_ui` | All recognized standalone formats use the existing source/live/error owner. Syntax lookup uses `Format::name()`, and bundled syntax definitions cover the registry names. Failed drafts retain a clearly labelled last-valid preview. |

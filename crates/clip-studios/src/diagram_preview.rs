@@ -47,9 +47,9 @@ impl Pixels {
             format,
             Format::Excalidraw | Format::Wireviz | Format::Mermaid
         ) {
-            little_clip_render::diagram::retained::prepare(&rendered.svg)
+            clip_diagrams::diagram::retained::prepare(&rendered.svg)
         } else {
-            little_clip_render::diagram::retained::prepare_preview(&rendered.svg)
+            clip_diagrams::diagram::retained::prepare_preview(&rendered.svg)
         };
         let vector = {
             match prepared.and_then(|prepared| {

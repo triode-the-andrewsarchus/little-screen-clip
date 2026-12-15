@@ -35,7 +35,7 @@ pub fn run() -> bool {
     if little_clip_core::notebook::run_worker_cli() {
         return true;
     }
-    if little_clip_render::diagram::run_worker_cli() {
+    if clip_diagrams::diagram::run_worker_cli() {
         return true;
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();

@@ -34,7 +34,7 @@ before admitting generated components to graphical transactions.
 Local evidence: [model](../../crates/little-clip-core/src/diagram/wireviz.rs),
 [attributes](../../crates/little-clip-core/src/diagram/wireviz/attributes.rs),
 [connections](../../crates/little-clip-core/src/diagram/wireviz/connections.rs),
-[renderer](../../crates/little-clip-render/src/diagram/wireviz.rs),
+[renderer](../../crates/clip-diagrams/src/diagram/wireviz.rs),
 [transactions](../../crates/little-clip-core/src/diagram/wireviz/edits.rs),
 [canvas](../../crates/clip-studios/src/text_editor_wireviz/canvas.rs).
 Many presentation properties are currently silently absent because the model

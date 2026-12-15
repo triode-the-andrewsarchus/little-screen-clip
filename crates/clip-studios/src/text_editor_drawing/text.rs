@@ -50,7 +50,7 @@ impl Action {
                     }
                     TextTarget::New { .. } => TextStyle::default(),
                 };
-                let size = little_clip_render::diagram::measure_drawing_text(
+                let size = clip_diagrams::diagram::measure_drawing_text(
                     &draft.value,
                     font.family,
                     font.size,
@@ -378,7 +378,7 @@ mod tests {
         };
         assert_eq!(id, "capture-label");
         let expected =
-            little_clip_render::diagram::measure_drawing_text("Label", 5, 24.0, 1.25).unwrap();
+            clip_diagrams::diagram::measure_drawing_text("Label", 5, 24.0, 1.25).unwrap();
         assert_eq!(content.width.as_f64().unwrap(), expected[0]);
         assert!(model.apply(Change::Text { id, content }).unwrap().is_some());
         assert_eq!(model.source(), source);

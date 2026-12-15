@@ -1572,6 +1572,63 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "clip-diagram-protocol"
+version = "0.1.0"
+dependencies = [
+ "little-clip-core",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "clip-diagrams"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bpmnkit-bpmn",
+ "bpmnkit-layout",
+ "bpmnkit-render",
+ "bpmnkit-spec",
+ "clip-diagram-protocol",
+ "d2-rs-raster",
+ "d2-rs-render",
+ "d2-rs-scenebuild",
+ "d2-rs-target",
+ "d2-rs-wasm",
+ "data-url",
+ "dbml-rs",
+ "document-svg-drawio",
+ "excalidraw-render",
+ "graphviz-pure",
+ "graphviz-pure-core",
+ "graphviz-pure-parser",
+ "image 0.25.10",
+ "lini",
+ "little-clip-core",
+ "mathra",
+ "merman",
+ "pikchr-rs",
+ "plantuml-core",
+ "quick-xml 0.41.0",
+ "resvg",
+ "roxmltree 0.21.2",
+ "rquickjs",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "simplecss",
+ "structurizr-core",
+ "structurizr-dsl",
+ "structurizr-render",
+ "svgbob",
+ "svgtypes",
+ "tempfile",
+ "tikra",
+ "tiny-skia",
+]
+
+[[package]]
 name = "clip-file-manager"
 version = "0.1.0"
 dependencies = [
@@ -1698,6 +1755,7 @@ dependencies = [
 name = "clip-studios"
 version = "0.1.0"
 dependencies = [
+ "clip-diagrams",
  "clip-ui",
  "egui",
  "fastrand",
@@ -6784,50 +6842,18 @@ dependencies = [
 name = "little-clip-render"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
- "bpmnkit-bpmn",
- "bpmnkit-layout",
- "bpmnkit-render",
- "bpmnkit-spec",
- "d2-rs-raster",
- "d2-rs-render",
- "d2-rs-scenebuild",
- "d2-rs-target",
- "d2-rs-wasm",
- "data-url",
- "dbml-rs",
- "document-svg-drawio",
- "excalidraw-render",
+ "clip-diagram-protocol",
+ "clip-diagrams",
  "fontdue",
- "graphviz-pure",
- "graphviz-pure-core",
- "graphviz-pure-parser",
  "image 0.25.10",
- "lini",
  "little-clip-core",
  "little-clip-scene",
- "mathra",
- "merman",
- "pikchr-rs",
- "plantuml-core",
  "pulldown-cmark 0.13.6",
- "quick-xml 0.41.0",
  "resvg",
- "roxmltree 0.21.2",
- "rquickjs",
- "rustix 1.1.6",
- "serde",
  "serde_json",
- "simplecss",
- "structurizr-core",
- "structurizr-dsl",
- "structurizr-render",
- "svgbob",
- "svgtypes",
  "syntect",
  "tempfile",
  "thiserror 2.0.21",
- "tikra",
  "tiny-skia",
  "tracing",
  "ttf-parser 0.25.1",

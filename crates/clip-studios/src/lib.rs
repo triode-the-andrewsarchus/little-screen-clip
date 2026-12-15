@@ -69,4 +69,5 @@ pub fn send_ipc_request_with_timeout(
     )
 }
 
+pub use clip_diagrams::diagram::retained;
 pub mod diagram_preview;

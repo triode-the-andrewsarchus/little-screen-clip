@@ -14,62 +14,62 @@ pub fn assert_worker(executable: impl AsRef<OsStr>) {
     for (format, source, success) in [
         (
             "blockdiag",
-            include_str!("../../../../docs/examples/diagrams/pipeline.blockdiag"),
+            include_str!("../../../docs/examples/diagrams/pipeline.blockdiag"),
             true,
         ),
         (
             "seqdiag",
-            include_str!("../../../../docs/examples/diagrams/request.seqdiag"),
+            include_str!("../../../docs/examples/diagrams/request.seqdiag"),
             true,
         ),
         (
             "actdiag",
-            include_str!("../../../../docs/examples/diagrams/review.actdiag"),
+            include_str!("../../../docs/examples/diagrams/review.actdiag"),
             true,
         ),
         (
             "nwdiag",
-            include_str!("../../../../docs/examples/diagrams/service.nwdiag"),
+            include_str!("../../../docs/examples/diagrams/service.nwdiag"),
             true,
         ),
         (
             "packetdiag",
-            include_str!("../../../../docs/examples/diagrams/header.packetdiag"),
+            include_str!("../../../docs/examples/diagrams/header.packetdiag"),
             true,
         ),
         (
             "rackdiag",
-            include_str!("../../../../docs/examples/diagrams/server.rackdiag"),
+            include_str!("../../../docs/examples/diagrams/server.rackdiag"),
             true,
         ),
         (
             "ditaa",
-            include_str!("../../../../docs/examples/diagrams/pipeline.ditaa"),
+            include_str!("../../../docs/examples/diagrams/pipeline.ditaa"),
             true,
         ),
         (
             "tikz",
-            include_str!("../../../../docs/examples/diagrams/native-tikz.tikz"),
+            include_str!("../../../docs/examples/diagrams/native-tikz.tikz"),
             true,
         ),
         (
             "tikz",
-            include_str!("../../../../docs/examples/diagrams/native-pgf.pgf"),
+            include_str!("../../../docs/examples/diagrams/native-pgf.pgf"),
             true,
         ),
         (
             "tikz",
-            include_str!("../../../../docs/examples/diagrams/native-pgfplots.pgfplots"),
+            include_str!("../../../docs/examples/diagrams/native-pgfplots.pgfplots"),
             true,
         ),
         (
             "umlet",
-            include_str!("../../../../docs/examples/diagrams/umlet/class-relations.uxf"),
+            include_str!("../../../docs/examples/diagrams/umlet/class-relations.uxf"),
             true,
         ),
         (
             "symbolator",
-            include_str!("../../../../docs/examples/diagrams/entity.symbolator.vhdl"),
+            include_str!("../../../docs/examples/diagrams/entity.symbolator.vhdl"),
             true,
         ),
         ("blockdiag", "blockdiag {", false),
@@ -83,12 +83,12 @@ pub fn assert_worker(executable: impl AsRef<OsStr>) {
         ("symbolator", "module", false),
         (
             "vega",
-            include_str!("../../../../docs/examples/diagrams/native-vega.vega.json"),
+            include_str!("../../../docs/examples/diagrams/native-vega.vega.json"),
             true,
         ),
         (
             "vegalite",
-            include_str!("../../../../docs/examples/diagrams/native-vega-lite.vl.json"),
+            include_str!("../../../docs/examples/diagrams/native-vega-lite.vl.json"),
             true,
         ),
         ("vega", "{", false),
@@ -99,13 +99,13 @@ pub fn assert_worker(executable: impl AsRef<OsStr>) {
         ),
         (
             "structurizr",
-            include_str!("../../../../docs/examples/diagrams/architecture.structurizr"),
+            include_str!("../../../docs/examples/diagrams/architecture.structurizr"),
             true,
         ),
         ("structurizr", "workspace { model {", false),
         (
             "drawio",
-            include_str!("../../../../docs/examples/diagrams/pipeline.drawio"),
+            include_str!("../../../docs/examples/diagrams/pipeline.drawio"),
             true,
         ),
         (
@@ -126,18 +126,18 @@ pub fn assert_worker(executable: impl AsRef<OsStr>) {
         ("nomnoml", "[Unclosed", false),
         (
             "dbml",
-            include_str!("../../../../docs/examples/diagrams/schema.dbml"),
+            include_str!("../../../docs/examples/diagrams/schema.dbml"),
             true,
         ),
         ("dbml", "Table broken {", false),
         (
             "goat",
-            include_str!("../../../../docs/examples/diagrams/pipeline.goat"),
+            include_str!("../../../docs/examples/diagrams/pipeline.goat"),
             true,
         ),
         (
             "goat",
-            include_str!("../../../../docs/examples/diagrams/unicode.goat"),
+            include_str!("../../../docs/examples/diagrams/unicode.goat"),
             true,
         ),
         ("goat", "a\tb", false),
@@ -145,18 +145,18 @@ pub fn assert_worker(executable: impl AsRef<OsStr>) {
         ("bytefield", "(draw-box", false),
         (
             "erd",
-            include_str!("../../../../docs/examples/diagrams/people.er"),
+            include_str!("../../../docs/examples/diagrams/people.er"),
             true,
         ),
         ("erd", "[A]\nA 1--1 Missing", false),
         (
             "plantuml",
-            include_str!("../../../../docs/examples/diagrams/sequence.puml"),
+            include_str!("../../../docs/examples/diagrams/sequence.puml"),
             true,
         ),
         (
             "plantuml",
-            include_str!("../../../../docs/examples/diagrams/architecture.puml"),
+            include_str!("../../../docs/examples/diagrams/architecture.puml"),
             true,
         ),
         (
@@ -169,7 +169,7 @@ pub fn assert_worker(executable: impl AsRef<OsStr>) {
         ("nomnoml", "#import: /etc/passwd\n[A]", false),
         (
             "wireviz",
-            include_str!("../../../../docs/examples/diagrams/harness.wireviz"),
+            include_str!("../../../docs/examples/diagrams/harness.wireviz"),
             true,
         ),
         ("wireviz", "connectors: {}\nconnections: []", false),
@@ -185,7 +185,7 @@ pub fn assert_worker(executable: impl AsRef<OsStr>) {
         ("wavedrom", "{signal:(()=>{throw 'executed'})()}", false),
         (
             "excalidraw",
-            include_str!("../../../../docs/examples/diagrams/drawing.excalidraw"),
+            include_str!("../../../docs/examples/diagrams/drawing.excalidraw"),
             true,
         ),
         (
@@ -195,7 +195,7 @@ pub fn assert_worker(executable: impl AsRef<OsStr>) {
         ),
         (
             "bpmn",
-            include_str!("../../../../docs/examples/diagrams/order.bpmn"),
+            include_str!("../../../docs/examples/diagrams/order.bpmn"),
             true,
         ),
         ("bpmn", "<definitions/>", false),

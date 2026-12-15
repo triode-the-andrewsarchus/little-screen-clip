@@ -232,6 +232,13 @@ function build_if_needed() {
         CLIPCTL_BIN=$(workspace_binary clipctl)
         WORKBENCH_BIN=$(workspace_binary clip-workbench)
     fi
+    if [ ! -x "$(dirname "$DAEMON_BIN")/clip-diagram-worker" ]; then
+        local flags=()
+        if [ "$(dirname "$DAEMON_BIN")" = "$WORKSPACE_TARGET_DIR/release" ]; then
+            flags+=(--release)
+        fi
+        python3 "$SCRIPT_DIR/scripts/cargo_cache.py" build "${flags[@]}" -p clip-diagrams --bin clip-diagram-worker
+    fi
     ensure_media_worker "$DAEMON_BIN"
     ensure_media_worker "$WORKBENCH_BIN"
 }

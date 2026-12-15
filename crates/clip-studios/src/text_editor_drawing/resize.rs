@@ -203,7 +203,7 @@ mod tests {
     fn native_handles_plan_actual_artwork_and_bound_paths_without_source_mutation() {
         let source = include_str!("../../../../docs/examples/diagrams/drawing.excalidraw");
         let model = Arc::new(Scene::parse(source).unwrap());
-        let lines = Arc::new(little_clip_render::diagram::retained::drawing_lines(source).unwrap());
+        let lines = Arc::new(clip_diagrams::diagram::retained::drawing_lines(source).unwrap());
         let mut editor = DrawingEditor {
             model: Some(model.clone()),
             resize_available: true,

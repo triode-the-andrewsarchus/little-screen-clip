@@ -215,9 +215,7 @@ impl DrawingEditor {
                     source: source.to_string(),
                     scene,
                     publish: false,
-                    lines: Arc::new(little_clip_render::diagram::retained::drawing_lines(
-                        &source,
-                    )?),
+                    lines: Arc::new(clip_diagrams::diagram::retained::drawing_lines(&source)?),
                 })
             },
         ));
@@ -469,9 +467,7 @@ fn edit_source(model: Arc<Scene>, change: Action) -> Result<Update, String> {
     let change = change.resolve(&model)?;
     if let Some(source) = model.apply(change).map_err(|error| error.to_string())? {
         let scene = Arc::new(Scene::parse(&source).map_err(|error| error.to_string())?);
-        let lines = Arc::new(little_clip_render::diagram::retained::drawing_lines(
-            &source,
-        )?);
+        let lines = Arc::new(clip_diagrams::diagram::retained::drawing_lines(&source)?);
         Ok(Update {
             source,
             scene,
@@ -481,7 +477,7 @@ fn edit_source(model: Arc<Scene>, change: Action) -> Result<Update, String> {
     } else {
         Ok(Update {
             source: model.source().into(),
-            lines: Arc::new(little_clip_render::diagram::retained::drawing_lines(
+            lines: Arc::new(clip_diagrams::diagram::retained::drawing_lines(
                 model.source(),
             )?),
             scene: model,

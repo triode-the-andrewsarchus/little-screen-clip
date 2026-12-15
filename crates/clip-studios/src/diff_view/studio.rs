@@ -214,7 +214,7 @@ impl DiffViewerState {
                 .with_badge(status, Some(color))
                 .with_footer_readout(format!(
                     "Geometry tolerance: {} SVG user units",
-                    little_clip_render::diagram::retained::compare::USER_TOLERANCE
+                    clip_diagrams::diagram::retained::compare::USER_TOLERANCE
                 ));
         }
         if self.is_image() {

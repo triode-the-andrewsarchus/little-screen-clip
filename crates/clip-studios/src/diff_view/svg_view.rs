@@ -1,7 +1,7 @@
 use super::*;
+use clip_diagrams::diagram::retained::compare::Preview;
 use egui::{Rect, StrokeKind};
 use little_clip_core::svg_image;
-use little_clip_render::diagram::retained::compare::Preview;
 
 pub(super) fn is_svg(target: &DiffTarget) -> bool {
     target.image_mime().is_some_and(|mime| {

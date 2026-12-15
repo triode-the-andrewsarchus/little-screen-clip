@@ -7,7 +7,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub(super) type Lines = HashMap<String, little_clip_render::diagram::retained::LinearPreview>;
+pub(super) type Lines = HashMap<String, clip_diagrams::diagram::retained::LinearPreview>;
 
 #[derive(Clone)]
 struct Request {
@@ -124,7 +124,7 @@ fn regenerate(
         if bytes > 2 * 1024 * 1024 {
             return Err("Live connection geometry exceeds the preview budget".into());
         }
-        let prepared = little_clip_render::diagram::retained::prepare(&svg)?;
+        let prepared = clip_diagrams::diagram::retained::prepare(&svg)?;
         let scene = VectorScene::new(prepared.tree, prepared.images)?;
         replacements.insert(
             group_id("geometry", id),
@@ -160,7 +160,7 @@ mod tests {
     fn connection_batch_is_local_bounded_and_does_not_mutate_source() {
         let source = include_str!("../../../../docs/examples/diagrams/drawing.excalidraw");
         let model = Arc::new(Scene::parse(source).unwrap());
-        let lines = little_clip_render::diagram::retained::drawing_lines(source).unwrap();
+        let lines = clip_diagrams::diagram::retained::drawing_lines(source).unwrap();
         let paths = model
             .movement(&["capture".into()], [-75.0, 43.0])
             .unwrap()
