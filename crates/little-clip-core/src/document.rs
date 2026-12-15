@@ -217,11 +217,15 @@ fn render_with_rdocx(input: &Path, output_pdf: &Path) -> Result<(), String> {
 }
 
 /// Converts an office document into clean Markdown using `anydoc`.
+#[cfg(any(test, feature = "office-preview"))]
 pub fn render_to_markdown(input: &Path) -> Result<String, String> {
-    anydoc::to_markdown(input).map_err(|e| format!("anydoc markdown error: {e}"))
+    let bytes = crate::file_source::read_file_snapshot(input, 64 * 1024 * 1024)?;
+    let format = anydoc::Format::from_bytes(&bytes).or_else(|| anydoc::Format::from_path(input));
+    anydoc::to_markdown_bytes(&bytes, format).map_err(|e| format!("anydoc markdown error: {e}"))
 }
 
 /// Prepared studio preview payload for an office document.
+#[cfg(any(test, feature = "office-preview"))]
 pub enum PreparedOfficePreview {
     /// Paginated PDF staged in a temporary workspace owned by this result.
     Pdf {
@@ -234,6 +238,7 @@ pub enum PreparedOfficePreview {
 
 /// Prepares a studio preview for an office document, preferring a cached paginated PDF
 /// in an isolated temporary workspace and falling back to Markdown conversion.
+#[cfg(any(test, feature = "office-preview"))]
 pub fn prepare_office_preview(input: &Path) -> Result<PreparedOfficePreview, String> {
     let store = crate::staging::ArtifactStore::new().map_err(|e| e.to_string())?;
     let workspace = store
@@ -378,6 +383,24 @@ mod tests {
         }
         let nested = format!("{{\\rtf1 {}text{}}}", "{".repeat(257), "}".repeat(257));
         assert!(extract_rtf_text(nested.as_bytes(), 1024).is_err());
+    }
+
+    #[test]
+    fn markdown_fallback_rejects_kernel_interfaces_and_oversized_inputs() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("preview.rtf");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(64 * 1024 * 1024 + 1)
+            .unwrap();
+        assert!(
+            render_to_markdown(&path)
+                .unwrap_err()
+                .contains("read limit")
+        );
+        let link = directory.path().join("protected.rtf");
+        std::os::unix::fs::symlink("/proc/self/status", &link).unwrap();
+        assert!(render_to_markdown(&link).is_err());
     }
 
     #[test]

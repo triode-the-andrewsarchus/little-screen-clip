@@ -19,7 +19,7 @@ rustix.workspace = true
 clip-search = { path = "../clip-search" }
 clip-studios = { path = "../clip-studios" }
 clip-ui = { path = "../clip-ui" }
-little-clip-core = { path = "../little-clip-core" }
+little-clip-core = { path = "../little-clip-core", features = ["office-preview"] }
 little-clip-render = { path = "../little-clip-render" }
 little-clip-scene = { path = "../little-clip-scene" }
 little-clip-ops = { path = "../little-clip-ops" }

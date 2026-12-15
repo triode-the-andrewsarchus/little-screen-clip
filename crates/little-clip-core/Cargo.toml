@@ -11,6 +11,7 @@ harness = false
 
 [features]
 test-support = []
+office-preview = ["dep:anydoc"]
 
 [dependencies]
 clip-kernels = { path = "../clip-kernels" }
@@ -81,7 +82,7 @@ tinypsd = "0.1.0"
 oxideav-embroidery = { version = "0.0.4", default-features = false }
 oxideav-pcx = { version = "0.1.2", default-features = false }
 zip.workspace = true
-anydoc = "0.2"
+anydoc = { version = "0.2", optional = true }
 rdocx = "0.17"
 proj4rs = { version = "0.3", default-features = false }
 brushkit = "0.14.1"
@@ -99,6 +100,9 @@ eda-view = { version = "0.1.0", default-features = false, features = ["schematic
 dune-netlist = "0.8.1"
 graphlay = { version = "=0.4.0", default-features = false }
 dune-raw = "0.8.1"
+
+[dev-dependencies]
+anydoc = "0.2"
 
 [lints]
 workspace = true
