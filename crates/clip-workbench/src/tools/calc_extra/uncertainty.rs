@@ -10,6 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+mod sensitivity;
 const SYNTAX: [&str; 5] = [
     "10~20",
     "(120~150 / 55~65) * 60",
@@ -23,9 +24,11 @@ struct Query {
     expression: String,
     radians: bool,
     seed: u64,
+    links: sensitivity::Links,
 }
 pub(super) struct Uncertainty {
     query: Query,
+    pair: [usize; 2],
     coverage: usize,
     data: Cache<Query, Distribution>,
     threshold: Option<f64>,
@@ -37,7 +40,9 @@ impl Default for Uncertainty {
                 expression: "(120~150 / 55~65) * 60 + 10~20".into(),
                 radians: false,
                 seed: 42,
+                links: Default::default(),
             },
+            pair: [0, 1],
             coverage: 2,
             data: Cache::default(),
             threshold: None,
@@ -156,35 +161,20 @@ struct Distribution {
     sorted: Vec<f64>,
     mean: f64,
     deviation: f64,
+    effects: Vec<(String, f64)>,
 }
 fn simulate(query: Query, cancel: &AtomicBool) -> Result<Distribution, String> {
     let mut ops = Vec::new();
     compile(&parse(&expand(&query.expression))?, query.radians, &mut ops)?;
     let mut rng = StdRng::seed_from_u64(query.seed);
     let mut sorted = Vec::with_capacity(SAMPLES);
-    let mut stack = Vec::<f64>::with_capacity(ops.len());
+    let mut program = sensitivity::Program::new(ops, &query.links)?;
     let (mut mean, mut m2) = (0., 0.);
     for i in 0..SAMPLES {
         if i % 256 == 0 && cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
-        stack.clear();
-        for op in &ops {
-            let value = match *op {
-                Op::Fixed(x) => x,
-                Op::Normal(mid, sd) => {
-                    let r = (-2. * (1. - rng.random::<f64>()).ln()).sqrt();
-                    mid + sd * r * (std::f64::consts::TAU * rng.random::<f64>()).cos()
-                }
-                Op::Unary(f) => f(stack.pop().unwrap()),
-                Op::Binary(f) => {
-                    let b = stack.pop().unwrap();
-                    f(stack.pop().unwrap(), b)
-                }
-            };
-            stack.push(value);
-        }
-        let x = stack[0];
+        let x = program.sample(&mut rng);
         if x.is_finite() {
             sorted.push(x);
             let delta = x - mean;
@@ -198,23 +188,32 @@ fn simulate(query: Query, cancel: &AtomicBool) -> Result<Distribution, String> {
     sorted.sort_unstable_by(f64::total_cmp);
     let deviation = (m2 / sorted.len() as f64).sqrt();
     let mut result = Distribution {
+        effects: if sorted.len() == SAMPLES && deviation > 0. {
+            program.effects(&query.links, &mut rng, cancel)?
+        } else {
+            vec![]
+        },
         sorted,
         mean,
         deviation,
         bins: [0; BINS],
     };
-    let (lo, hi) = (result.q(0.001), result.q(0.999));
-    if lo < hi && (hi - lo).is_finite() {
-        for &x in &result.sorted {
-            if (lo..=hi).contains(&x) {
-                let bin = (((x - lo) / (hi - lo) * BINS as f64) as usize).min(BINS - 1);
-                result.bins[bin] += 1;
-            }
-        }
-    }
+    result.fill_bins();
     Ok(result)
 }
 impl Distribution {
+    fn fill_bins(&mut self) {
+        let (lo, hi) = (self.q(0.001), self.q(0.999));
+        if lo < hi && (hi - lo).is_finite() {
+            for &x in &self.sorted {
+                if (lo..=hi).contains(&x) {
+                    let bin = (((x - lo) / (hi - lo) * BINS as f64) as usize).min(BINS - 1);
+                    self.bins[bin] += 1;
+                }
+            }
+        }
+    }
+
     fn q(&self, p: f64) -> f64 {
         self.sorted[((self.sorted.len() - 1) as f64 * p).round() as usize]
     }
@@ -336,6 +335,10 @@ impl Uncertainty {
                 self.query.seed = self.query.seed.wrapping_add(1);
             }
         });
+        if old.expression != self.query.expression {
+            self.query.links.clear();
+        }
+        self.query.correlations(ui, &mut self.pair);
         if old != self.query {
             self.threshold = None;
         }
@@ -345,7 +348,7 @@ impl Uncertainty {
             ui.strong("Ranges");
             ui.monospace(SYNTAX[0]);
             ui.label(
-                "A normal estimate centered on 15. About 95% falls in this range (±2σ). Each range is independent.",
+                "A normal estimate centered on 15. About 95% falls in this range (±2σ). Ranges are independent at 0 correlation. Editing the expression clears links.",
             );
         });
         ui.horizontal_wrapped(|ui| {
@@ -400,12 +403,30 @@ impl Uncertainty {
             ui.strong("Share of samples per bin");
             ui.weak("100,000 trials   ·   0.1 to 99.9 percentile   ·   Drag to set the threshold");
         });
-        d.chart(
-            ui,
-            (height - 345.).max(130.),
-            &mut self.threshold,
-            (d.q(tail), d.q(1. - tail)),
-        );
+        let mut draw = |ui: &mut Ui| {
+            d.chart(
+                ui,
+                (height - 405.).max(150.),
+                &mut self.threshold,
+                (d.q(tail), d.q(1. - tail)),
+            )
+        };
+        if d.effects.is_empty() {
+            draw(ui);
+        } else if ui.available_width() > 900. {
+            let w = ui.available_width() * 0.66;
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(w, 0.),
+                    egui::Layout::top_down(egui::Align::Min),
+                    &mut draw,
+                );
+                ui.vertical(|ui| sensitivity::chart(ui, &d.effects));
+            });
+        } else {
+            draw(ui);
+            sensitivity::chart(ui, &d.effects);
+        }
     }
 }
 #[cfg(test)]
@@ -419,6 +440,7 @@ mod tests {
                     expression: s.to_owned(),
                     radians: false,
                     seed: 42,
+                    links: Default::default(),
                 },
                 &AtomicBool::new(false),
             )
@@ -434,6 +456,29 @@ mod tests {
         assert_eq!(expand("2x3x4"), "2*3*4");
     }
     #[test]
+    fn correlated_inputs_and_shapley_shares() {
+        let mut q = Query {
+            expression: "0~4 + 0~8".into(),
+            seed: 42,
+            radians: true,
+            links: Default::default(),
+        };
+        let run = |q| simulate(q, &false.into());
+        let d = run(q.clone()).unwrap();
+        assert!((d.effects[0].1 - 0.8).abs() < 0.03);
+        q.links.insert((0, 1), 0.5);
+        assert!((run(q.clone()).unwrap().deviation - 7f64.sqrt()).abs() < 0.025);
+        q.links.insert((0, 1), 1.);
+        let d = run(q.clone()).unwrap();
+        assert!((d.effects[0].1 - 0.5).abs() < 0.03);
+        q.links.insert((0, 1), -1.);
+        assert!((run(q.clone()).unwrap().deviation - 1.).abs() < 0.02);
+        q.expression.push_str(" + 1~2");
+        q.links.insert((0, 2), 0.8);
+        q.links.insert((1, 2), 0.8);
+        assert!(run(q).is_err());
+    }
+    #[test]
     fn independent_normals() {
         let run = |s: &str| {
             simulate(
@@ -441,6 +486,7 @@ mod tests {
                     expression: s.into(),
                     radians: false,
                     seed: 42,
+                    links: Default::default(),
                 },
                 &AtomicBool::new(false),
             )
