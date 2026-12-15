@@ -1,8 +1,8 @@
 use super::{
-    Job,
     capture::{Band, Capture, Cutoff, Trace},
     plot, read_job,
 };
+use crate::file_manager::read_job::KeyedJob;
 use crate::{file_manager::signal_view::take_query_result, ui_appearance::WorkbenchColors};
 use egui::{Color32, Painter, Rect, Sense, Ui, pos2};
 use egui_extras::{Column, TableBuilder};
@@ -10,6 +10,7 @@ use little_clip_core::engineering::{
     touchstone::{BandEdge, BandSearch, Index, ThresholdBand},
     waveforms::{display_axis_value, display_value},
 };
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{fmt::Write, sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,7 +29,7 @@ pub(super) struct View {
     hovered: Option<Band>,
     at_pointer: Option<Band>,
     answer: Option<(Query, Result<BandSearch, String>)>,
-    pending: Option<(Query, Job<BandSearch>)>,
+    pending: KeyedJob<Query, BandSearch>,
     launch_after: f64,
 }
 
@@ -181,7 +182,11 @@ impl View {
     }
 
     fn update(&mut self, ui: &Ui, source: &Inputs<'_>, query: Query) {
-        if self.pending.as_ref().is_some_and(|(key, _)| *key != query) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|AsyncSlot { key, .. }| *key != query)
+        {
             self.pending = None;
         }
         if let Some(result) = take_query_result(&mut self.pending) {
@@ -203,7 +208,7 @@ impl View {
         let task = read_job(ui.ctx(), Duration::from_secs(100), move |cancel| {
             capture.search_bands(&index, query.region, query.trace, query.cutoff, cancel)
         });
-        self.pending = Some((query, task));
+        self.pending = Some(AsyncSlot::new(query, task));
     }
 
     pub(super) fn suspend(&mut self) {

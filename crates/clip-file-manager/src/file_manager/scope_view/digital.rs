@@ -1,3 +1,5 @@
+use crate::file_manager::read_job::KeyedJob;
+use little_clip_core::jobs::task::AsyncSlot;
 mod controls;
 mod input;
 pub(in crate::file_manager) use controls::Settings;
@@ -44,7 +46,7 @@ pub(super) struct Digital {
     sigrok: sigrok::Panel,
     sigrok_event: Option<Range<f64>>,
     sigrok_revision: u64,
-    pending: Option<(Window, Task<Result<Rows, String>>)>,
+    pending: KeyedJob<Window, Rows>,
     ready: Option<(Window, Result<Rows, String>)>,
     retry_at: f64,
     cursor: Option<f64>,
@@ -312,7 +314,7 @@ impl Digital {
             repaint.request_repaint();
             result
         });
-        self.pending = Some((key, task));
+        self.pending = Some(AsyncSlot::new(key, task));
     }
 
     fn lanes(

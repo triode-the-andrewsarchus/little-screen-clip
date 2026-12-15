@@ -1,4 +1,5 @@
-use super::{Band, Capture, Job, Trace, read_job};
+use super::{Band, Capture, Trace, read_job};
+use crate::file_manager::read_job::KeyedJob;
 use crate::{
     file_manager::{
         preview_copy::Copies,
@@ -16,6 +17,7 @@ use little_clip_core::engineering::{
     touchstone::{GateMode, ImpulseResponse, Index, TracePoint},
     waveforms::{Peak, display_value},
 };
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{ops::Range, sync::Arc, time::Duration};
 
 pub(super) const GATE_COLOR: Color32 = Color32::from_rgb(231, 168, 88);
@@ -34,7 +36,7 @@ pub(super) struct TimeDomain {
     band: Option<Band>,
     window: SpectrumWindow,
     result: Option<(Sweep, Result<Arc<Response>, String>)>,
-    read: Option<(Sweep, Job<Arc<Response>>)>,
+    read: KeyedJob<Sweep, Arc<Response>>,
     view: Option<Range<f64>>,
     anchor: Option<f64>,
     draft: Option<Range<f64>>,
@@ -43,7 +45,7 @@ pub(super) struct TimeDomain {
     echo: Option<usize>,
     gate: Option<Range<f64>>,
     gate_mode: GateMode,
-    gate_read: Option<(Gate, Job<GateResponse>)>,
+    gate_read: KeyedJob<Gate, GateResponse>,
     gated: Option<(Gate, Result<GateResponse, String>)>,
 }
 
@@ -265,7 +267,7 @@ impl TimeDomain {
             || self
                 .read
                 .as_ref()
-                .is_some_and(|(loading, _)| loading == key)
+                .is_some_and(|AsyncSlot { key: loading, .. }| loading == key)
         {
             return;
         }
@@ -277,7 +279,7 @@ impl TimeDomain {
         let requested = key.clone();
         let capture = capture.clone();
         let index = index.clone();
-        self.read = Some((
+        self.read = Some(AsyncSlot::new(
             key.clone(),
             read_job(ctx, Duration::from_secs(20), move |cancel| {
                 let input =
@@ -307,13 +309,13 @@ impl TimeDomain {
             || self
                 .gate_read
                 .as_ref()
-                .is_some_and(|(loading, _)| loading == &key)
+                .is_some_and(|AsyncSlot { key: loading, .. }| loading == &key)
         {
             return;
         }
         let response = response.clone();
         let requested = key.clone();
-        self.gate_read = Some((
+        self.gate_read = Some(AsyncSlot::new(
             key,
             read_job(ctx, Duration::from_secs(10), move |_| {
                 response

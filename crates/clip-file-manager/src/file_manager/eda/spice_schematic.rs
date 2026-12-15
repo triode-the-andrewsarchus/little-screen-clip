@@ -5,6 +5,7 @@ use super::{
 use crate::file_manager::read_job::{KeyedJob, RASTER_REPAINT, poll_current};
 use crate::{file_manager::preview_job::Task, file_source::FileSource, shell::StudioPanelLayout};
 use egui::{Color32, Rect, Stroke, Ui, Vec2};
+use little_clip_core::jobs::task::AsyncSlot;
 use little_clip_core::{
     BackgroundJobs,
     eda::{
@@ -251,7 +252,7 @@ impl View {
             let timeout = Duration::from_secs(SPICE_LAYOUT_SECONDS);
             Task::start(pool, timeout, work).with_response_deadline(timeout)
         };
-        self.pending = Some((key, task));
+        self.pending = Some(AsyncSlot::new(key, task));
         ctx.request_repaint_after(RASTER_REPAINT);
     }
 }

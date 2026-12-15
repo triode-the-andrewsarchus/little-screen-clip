@@ -1,4 +1,5 @@
 use super::{Job, Source, error, keyed_poll, launch, plot, poll};
+use crate::file_manager::read_job::KeyedJob;
 use crate::{
     file_manager::preview_copy::{self, Copies},
     ui_appearance::WorkbenchColors,
@@ -6,6 +7,7 @@ use crate::{
 use egui::{Align2, FontId, PointerButton, Rect, Sense, Ui, pos2, vec2};
 use egui_extras::{Column, TableBuilder};
 use little_clip_core::engineering::tags::{self, SampleBin, SignalIndex, SignalPreview};
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{fmt::Write as _, ops::Range, sync::Arc, time::Duration};
 
 const MAX_RAW: u64 = 4096;
@@ -28,7 +30,7 @@ pub(super) struct View {
     selection: Option<Range<u64>>,
     show_samples: bool,
     window: Option<Window>,
-    window_job: Option<(Range<u64>, Job<Window>)>,
+    window_job: KeyedJob<Range<u64>, Window>,
     window_failed: Option<Range<u64>>,
     error: Option<String>,
 }
@@ -441,7 +443,7 @@ impl View {
         let read_start = range.start.saturating_sub(padding);
         let read_end = (range.end + padding).min(index.samples());
         let source = source.clone();
-        self.window_job = Some((
+        self.window_job = Some(AsyncSlot::new(
             range,
             launch(ui.ctx(), Duration::from_secs(15), move |cancel| {
                 let values = source.read(cancel, |input| {

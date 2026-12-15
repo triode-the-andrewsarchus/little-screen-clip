@@ -1,4 +1,5 @@
 //! EDA / PCB fabrication, Excellon drill, centroid, HPGL, and KiCad strips and viewers.
+use little_clip_core::jobs::task::AsyncSlot;
 
 pub(super) mod detail;
 mod hpgl_canvas;
@@ -1045,7 +1046,7 @@ impl ViewerRaster {
 
         let document = Arc::clone(doc);
         let request = wanted.clone();
-        self.pending = Some((
+        self.pending = Some(AsyncSlot::new(
             wanted,
             Task::start_unbounded(BackgroundJobs::global(), move |cancelled| {
                 request.render(&document, cancelled)

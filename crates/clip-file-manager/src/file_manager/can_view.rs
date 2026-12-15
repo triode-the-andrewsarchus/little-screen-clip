@@ -1,4 +1,6 @@
 //! Link CAN activity, exact frame rows, and recorded payloads.
+use crate::file_manager::read_job::KeyedJob;
+use little_clip_core::jobs::task::AsyncSlot;
 
 mod activity;
 mod capture;
@@ -51,7 +53,7 @@ pub(super) struct Viewer {
     index_failed: bool,
     windows: RowWindows<Frame>,
     detail: Option<Frame>,
-    detail_job: Option<(u64, Job<Vec<Frame>>)>,
+    detail_job: KeyedJob<u64, Vec<Frame>>,
     detail_failed: Option<u64>,
     selected: Option<u64>,
     plot_selection: Option<PlotSelection>,
@@ -937,7 +939,7 @@ impl Viewer {
             return;
         }
         let capture = self.capture.clone();
-        self.detail_job = Some((
+        self.detail_job = Some(AsyncSlot::new(
             row,
             start(&JOBS, ctx, Duration::from_secs(30), move |cancel| {
                 capture.rows(&index, row..row + 1, cancel)

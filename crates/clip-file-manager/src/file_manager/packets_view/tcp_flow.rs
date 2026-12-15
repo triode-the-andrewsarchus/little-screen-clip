@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     file_manager::{
-        capture_browse::{Job, keyed_poll, start},
+        capture_browse::{KeyedJob, keyed_poll, start},
         preview_copy::Copies,
     },
     ui_appearance::WorkbenchColors,
@@ -15,6 +15,7 @@ use little_clip_core::engineering::{
     packets::{AckDelay, Index, SequencePosition, TcpPoint},
     waveforms::display_value,
 };
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{fmt::Write, sync::Arc, time::Duration};
 
 mod plot;
@@ -32,7 +33,7 @@ pub(super) struct View {
     acks: bool,
     connection: u32,
     selected: Option<u64>,
-    pending: Option<(TcpFlowQuery, Job<TcpFlow>)>,
+    pending: KeyedJob<TcpFlowQuery, TcpFlow>,
     ready: Option<(TcpFlowQuery, Result<Arc<TcpFlow>, String>)>,
 }
 
@@ -86,14 +87,14 @@ impl View {
         if self
             .pending
             .as_ref()
-            .is_some_and(|(pending, _)| *pending == query)
+            .is_some_and(|AsyncSlot { key: pending, .. }| *pending == query)
         {
             return;
         }
         let capture = capture.clone();
         let index = index.clone();
         let requested = query.clone();
-        self.pending = Some((
+        self.pending = Some(AsyncSlot::new(
             query,
             start(&JOBS, ctx, Duration::from_secs(45), move |cancel| {
                 capture.tcp_flow(&index, &requested, cancel)

@@ -5,6 +5,7 @@ use super::{
     lanes, plot, reads,
     spectrum_input::{Input, LaneKind},
 };
+use crate::file_manager::read_job::KeyedJob;
 use crate::file_manager::signal_view::{
     filter_editor::{StageFocus, StageList, add_buttons, filter_ink, reveal_frequency},
     frequency_plot::time_range,
@@ -16,6 +17,7 @@ use little_clip_core::engineering::{
     scope::{Channel, MAX_SAMPLES_PER_READ},
     waveforms::{Envelope, Peak, Recording, sample_span},
 };
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{
     collections::BTreeMap,
     ops::Range,
@@ -42,7 +44,7 @@ struct LaneSettings {
 #[derive(Default)]
 pub(super) struct Filters {
     lanes: BTreeMap<usize, Lane>,
-    task: Option<(Request, Task<Result<Output, String>>)>,
+    task: KeyedJob<Request, Output>,
     retry_at: f64,
     generation: u64,
     pub(super) reveal_spectrum: bool,
@@ -588,7 +590,7 @@ impl Filters {
 
     pub(super) fn update(&mut self, ui: &Ui, recording: &Arc<Recording>, active: usize) {
         self.poll();
-        if self.task.as_ref().is_some_and(|(key, _)| {
+        if self.task.as_ref().is_some_and(|AsyncSlot { key, .. }| {
             self.lanes
                 .get(&key.channel)
                 .is_some_and(|lane| lane.matches(key))
@@ -633,7 +635,7 @@ impl Filters {
             ctx.request_repaint();
             result
         });
-        self.task = Some((request, task));
+        self.task = Some(AsyncSlot::new(request, task));
         ui.ctx().request_repaint_after(Duration::from_millis(33));
     }
 

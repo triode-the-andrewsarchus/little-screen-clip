@@ -8,6 +8,7 @@ use crate::file_manager::{
 };
 use crate::file_source::FileSource;
 use egui::{Color32, Rect, TextureHandle, Ui, Vec2, pos2, vec2};
+use little_clip_core::jobs::task::AsyncSlot;
 use little_clip_core::{
     BackgroundJobs, ImageThumbnail,
     eda::{
@@ -399,7 +400,7 @@ impl View {
             Poll::Ready(None) => {}
         }
         let files = files.map(Clone::clone);
-        self.pending = Some((
+        self.pending = Some(AsyncSlot::new(
             wanted,
             Task::start_unbounded(&GEOMETRY_JOBS, move |cancel| {
                 let (comparison, roles) =
@@ -508,7 +509,7 @@ impl<K: Clone + PartialEq + Send + 'static> RasterCache<K> {
             }
             Poll::Ready(None) => {}
         }
-        self.pending = Some((
+        self.pending = Some(AsyncSlot::new(
             wanted.clone(),
             Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
                 render(wanted, cancel)

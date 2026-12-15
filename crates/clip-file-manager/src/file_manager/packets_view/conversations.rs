@@ -5,7 +5,7 @@ use super::{
 use crate::{
     file_manager::{
         capture_browse::{
-            Job, keyed_poll, start,
+            KeyedJob, keyed_poll, start,
             table::{Columns, Page, RowOrder, Sort, TableOptions},
         },
         preview_copy::Copies,
@@ -14,6 +14,7 @@ use crate::{
 };
 use egui::{Context, Rect, Ui, vec2};
 use little_clip_core::engineering::packets::{Conversation, ConversationKey, Direction, Index};
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{cmp::Ordering, fmt::Write, sync::Arc, time::Duration};
 
 const COLUMNS: Columns<6> = Columns {
@@ -36,7 +37,7 @@ pub(super) struct Selection {
 pub(super) struct Panel {
     pub open: bool,
     summary: Option<Arc<ConversationSummary>>,
-    job: Option<(ConversationScope, Job<ConversationSummary>)>,
+    job: KeyedJob<ConversationScope, ConversationSummary>,
     error: Option<String>,
     show_bytes: bool,
     order: RowOrder,
@@ -83,7 +84,7 @@ impl Panel {
         if self
             .job
             .as_ref()
-            .is_some_and(|(pending, _)| pending == &scope)
+            .is_some_and(|AsyncSlot { key: pending, .. }| pending == &scope)
         {
             return;
         }
@@ -91,7 +92,7 @@ impl Panel {
         let capture = capture.clone();
         let index = index.clone();
         let requested = scope.clone();
-        self.job = Some((
+        self.job = Some(AsyncSlot::new(
             scope,
             start(&JOBS, ctx, Duration::from_secs(60), move |cancel| {
                 capture.conversations(&index, &requested, cancel)

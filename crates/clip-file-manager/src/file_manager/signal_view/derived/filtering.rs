@@ -9,6 +9,7 @@ use crate::file_manager::{
     },
 };
 use egui::Context;
+use little_clip_core::jobs::task::AsyncSlot;
 use little_clip_core::{
     BackgroundJobs,
     engineering::{scope::Channel, waveforms::sample_span},
@@ -102,7 +103,7 @@ impl Filters {
         if self
             .task
             .as_ref()
-            .is_some_and(|(key, _)| key.as_ref() == &request)
+            .is_some_and(|AsyncSlot { key, .. }| key.as_ref() == &request)
         {
             ctx.request_repaint_after(Duration::from_millis(24));
             return;
@@ -130,7 +131,7 @@ impl Filters {
                 result
             },
         );
-        self.task = Some((request, task));
+        self.task = Some(AsyncSlot::new(request, task));
         ctx.request_repaint_after(Duration::from_millis(24));
     }
 

@@ -1,7 +1,9 @@
 use super::{Frame, Lane, plot, take_query_result};
 use crate::file_manager::preview_job::Task;
+use crate::file_manager::read_job::KeyedJob;
 use egui::{Color32, Painter, Rect, Sense, Ui, pos2};
 use egui_extras::{Column, TableBuilder};
+use little_clip_core::jobs::task::AsyncSlot;
 use little_clip_core::{
     BackgroundJobs,
     engineering::{
@@ -25,7 +27,7 @@ pub(super) struct View {
     selected: Option<usize>,
     reveal: bool,
     ready: bool,
-    pending: Option<(Query, Task<Result<Measurement, String>>)>,
+    pending: KeyedJob<Query, Measurement>,
     result: Option<(Query, Result<Measurement, String>)>,
 }
 
@@ -210,7 +212,7 @@ impl View {
                 result
             };
             let task = Task::start(BackgroundJobs::global(), Duration::from_secs(10), work);
-            self.pending = Some((current, task));
+            self.pending = Some(AsyncSlot::new(current, task));
         }
         ui.ctx().request_repaint_after(Duration::from_millis(32));
     }

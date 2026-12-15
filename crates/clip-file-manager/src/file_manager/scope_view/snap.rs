@@ -1,6 +1,8 @@
 use super::reads::{self, DETAIL_SAMPLES, RawChannel};
 use crate::file_manager::preview_job::Task;
+use crate::file_manager::read_job::KeyedJob;
 use egui::Context;
+use little_clip_core::jobs::task::AsyncSlot;
 use little_clip_core::{
     BackgroundJobs, JobError,
     engineering::{scope::Channel, waveforms::Recording},
@@ -45,7 +47,7 @@ impl Target {
 pub(super) struct CursorSnap {
     target: Option<Target>,
     window: Option<(usize, RawChannel)>,
-    job: Option<(Target, Task<Result<RawChannel, String>>)>,
+    job: KeyedJob<Target, RawChannel>,
 }
 
 impl CursorSnap {
@@ -103,7 +105,7 @@ impl CursorSnap {
         let last = recording.channels()[channel].sample_count;
         let rows = target.rows.start.saturating_sub(PREFETCH)
             ..target.rows.end.saturating_add(PREFETCH).min(last);
-        self.job = Some((
+        self.job = Some(AsyncSlot::new(
             target,
             Task::start(&JOBS, Duration::from_secs(4), move |cancel| {
                 let result = reads::snap_window(&recording, channel, rows, cancel);
@@ -114,8 +116,7 @@ impl CursorSnap {
     }
 
     pub fn poll(&mut self) -> Option<f64> {
-        let result = self.job.as_ref()?.1.poll()?;
-        let (requested, _) = self.job.take()?;
+        let (requested, result) = AsyncSlot::take_ready(&mut self.job)?;
         if let Ok(Ok(raw)) = result {
             return self.arrive(requested.channel, raw);
         }

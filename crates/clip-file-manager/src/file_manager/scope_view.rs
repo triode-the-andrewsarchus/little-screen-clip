@@ -1,4 +1,5 @@
 //! File-backed oscilloscope plots with one timeline shared by cursors and analysis.
+use little_clip_core::jobs::task::AsyncSlot;
 
 mod channels;
 mod comparison;
@@ -1785,7 +1786,7 @@ impl Viewer {
         if let Some((cover, result)) = self
             .detail_job
             .as_ref()
-            .and_then(|(cover, job)| job.poll().map(|result| (cover.clone(), result)))
+            .and_then(|slot| slot.task.poll().map(|result| (slot.key.clone(), result)))
         {
             self.detail_job = None;
             if let Ok(Ok(raw)) = result {
@@ -1867,7 +1868,7 @@ impl Viewer {
             ..(self.span.end + span).min(self.domain.end);
         let recording = self.recording.clone();
         let load = cover.clone();
-        self.detail_job = Some((
+        self.detail_job = Some(AsyncSlot::new(
             cover,
             Task::start(&JOBS, Duration::from_secs(10), move |cancel| {
                 if raw {

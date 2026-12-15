@@ -4,6 +4,7 @@ use egui::{
     Align2, Color32, Context, FontId, Galley, Painter, Rangef, Rect, Stroke, pos2, text::LayoutJob,
     vec2,
 };
+use little_clip_core::jobs::task::AsyncSlot;
 use little_clip_core::{
     BackgroundJobs,
     engineering::{
@@ -106,7 +107,7 @@ impl Hover {
             repaint.request_repaint();
             result
         });
-        self.job = Some((needed, task));
+        self.job = Some(AsyncSlot::new(needed, task));
     }
 }
 

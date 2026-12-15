@@ -1,11 +1,12 @@
 //! Clock calibration from matched landmarks and waveform correlation.
+use little_clip_core::jobs::task::AsyncSlot;
 mod landmarks;
 mod measure;
 mod waveform;
 
 use super::{Source, inputs::Input, timeline::LandmarkMarker};
 use crate::{
-    file_manager::capture_browse::{Job, keyed_poll, start},
+    file_manager::capture_browse::{KeyedJob, keyed_poll, start},
     file_source::FileSource,
 };
 use egui::{Context, Ui};
@@ -83,7 +84,7 @@ pub(super) struct Alignment {
     marks: Landmarks,
     waveform: waveform::Waveform,
     previewing: bool,
-    checking: Option<(Suggestion, Job<()>)>,
+    checking: KeyedJob<Suggestion, ()>,
     error: Option<String>,
 }
 
@@ -351,7 +352,7 @@ impl Alignment {
             return;
         };
         self.error = None;
-        self.checking = Some((
+        self.checking = Some(AsyncSlot::new(
             proposal,
             start(
                 BackgroundJobs::global(),

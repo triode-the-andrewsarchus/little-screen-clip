@@ -2,7 +2,7 @@ use super::{Capture, JOBS, activity, database};
 use crate::file_manager::engineering_plot::{self, Labels};
 use crate::{
     file_manager::{
-        capture_browse::{Job, keyed_poll, start},
+        capture_browse::{KeyedJob, keyed_poll, start},
         preview_copy::Copies,
     },
     ui_appearance::WorkbenchColors,
@@ -13,6 +13,7 @@ use little_clip_core::engineering::can::{
     dbc::Database,
     series::{Point, Series},
 };
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{fmt::Write, sync::Arc, time::Duration};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -49,7 +50,7 @@ pub(super) struct Plot {
 
 struct Lane {
     signal: Signal,
-    task: Option<(Query, Job<Arc<Series>>)>,
+    task: KeyedJob<Query, Arc<Series>>,
     accepted: Option<(Query, Result<Arc<Series>, String>)>,
 }
 
@@ -327,7 +328,7 @@ impl Lane {
             || self
                 .task
                 .as_ref()
-                .is_some_and(|(loading, _)| loading == key)
+                .is_some_and(|AsyncSlot { key: loading, .. }| loading == key)
         {
             return;
         }
@@ -335,7 +336,7 @@ impl Lane {
         let capture = capture.clone();
         let database = database.clone();
         let index = index.clone();
-        self.task = Some((
+        self.task = Some(AsyncSlot::new(
             key.clone(),
             start(&JOBS, ui.ctx(), Duration::from_secs(30), move |cancel| {
                 capture

@@ -1,4 +1,5 @@
 //! One native interval projected onto the clocks of the linked recordings.
+use little_clip_core::jobs::task::AsyncSlot;
 
 mod measure;
 mod power;
@@ -429,7 +430,7 @@ impl Query {
             let job = read_job::start(&JOBS, ctx, Duration::from_secs(20), move |cancel| {
                 load.input.read(load.native, load.power, cancel)
             });
-            self.pending = Some((request.clone(), job));
+            self.pending = Some(AsyncSlot::new(request.clone(), job));
         }
         if self.pending.is_some() {
             ctx.request_repaint_after(QUERY_REPAINT);

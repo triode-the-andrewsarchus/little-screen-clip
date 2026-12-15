@@ -1,4 +1,5 @@
 //! Bounded, world-aligned raster detail for the visible EDA viewport.
+use little_clip_core::jobs::task::AsyncSlot;
 
 use super::*;
 use crate::file_manager::read_job::{KeyedJob, poll_matching};
@@ -40,7 +41,7 @@ impl<K: Clone + PartialEq + Send + 'static, Image: Send + 'static, Texture>
                 .is_some_and(|wanted| compatible(key, wanted))
         });
 
-        if let Some((key, _)) = &self.pending {
+        if let Some(AsyncSlot { key, .. }) = &self.pending {
             let key = key.clone();
             match poll_matching(ctx, &mut self.pending, |key| self.visible.contains(key)) {
                 Poll::Pending => return,
@@ -66,7 +67,7 @@ impl<K: Clone + PartialEq + Send + 'static, Image: Send + 'static, Texture>
             .find(|wanted| !self.cache.iter().any(|(key, _)| key == *wanted))
         {
             let work = key.clone();
-            self.pending = Some((
+            self.pending = Some(AsyncSlot::new(
                 key.clone(),
                 Task::start_unbounded(BackgroundJobs::global(), move |cancelled| {
                     render(work, cancelled)

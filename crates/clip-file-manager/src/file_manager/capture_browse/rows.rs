@@ -1,6 +1,8 @@
-use super::{Job, keyed_poll, start};
+use super::{keyed_poll, start};
+use crate::file_manager::read_job::KeyedJob;
 use egui::Context;
 use little_clip_core::BackgroundJobs;
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{collections::VecDeque, ops::Range, sync::atomic::AtomicBool, time::Duration};
 
 const WINDOW_ROWS: u64 = 256;
@@ -18,7 +20,7 @@ pub(in crate::file_manager) fn needed_window(
 /// Accepted windows retain their source ordinals across page changes.
 pub(in crate::file_manager) struct RowWindows<T> {
     ready: VecDeque<Window<T>>,
-    load: Option<(Range<u64>, Job<Vec<T>>)>,
+    load: KeyedJob<Range<u64>, Vec<T>>,
     failed: Option<Range<u64>>,
     capacity: usize,
 }
@@ -66,13 +68,13 @@ impl<T: Send + 'static> RowWindows<T> {
         if self
             .load
             .as_ref()
-            .is_some_and(|(active, _)| *active == range)
+            .is_some_and(|AsyncSlot { key: active, .. }| *active == range)
             || self.failed.as_ref() == Some(&range)
         {
             return;
         }
         let requested = range.clone();
-        self.load = Some((
+        self.load = Some(AsyncSlot::new(
             range,
             start(jobs, ctx, timeout, move |cancel| read(requested, cancel)),
         ));

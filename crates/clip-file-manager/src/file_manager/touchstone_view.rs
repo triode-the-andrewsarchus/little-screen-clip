@@ -1,4 +1,6 @@
 //! Plots and exact source inspection for offline Touchstone sweeps.
+use crate::file_manager::read_job::KeyedJob;
+use little_clip_core::jobs::task::AsyncSlot;
 
 mod antenna;
 mod bandwidth;
@@ -60,10 +62,10 @@ pub(super) struct Viewer {
     viewport: Band,
     handoff: Option<Band>,
     indexed: Option<Indexed>,
-    index_job: Option<(Trace, Job<Indexed>)>,
+    index_job: KeyedJob<Trace, Indexed>,
     failed_trace: Option<Trace>,
     detail: Option<(Band, Vec<TracePoint>)>,
-    detail_job: Option<(Band, Job<Vec<TracePoint>>)>,
+    detail_job: KeyedJob<Band, Vec<TracePoint>>,
     detail_failed: Option<Band>,
     detail_at: f64,
     markers: Markers,
@@ -853,7 +855,7 @@ impl Viewer {
         {
             let capture = self.capture.clone();
             let trace = self.trace;
-            self.index_job = Some((
+            self.index_job = Some(AsyncSlot::new(
                 trace,
                 read_job(ctx, Duration::from_secs(120), move |cancel| {
                     let index = capture.index(trace, cancel)?;
@@ -884,7 +886,7 @@ impl Viewer {
             let index = indexed.index.clone();
             let band = self.viewport;
             let trace = self.trace;
-            self.detail_job = Some((
+            self.detail_job = Some(AsyncSlot::new(
                 band,
                 read_job(ctx, Duration::from_secs(10), move |cancel| {
                     capture.detail(&index, band, trace, cancel)

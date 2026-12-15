@@ -1,4 +1,6 @@
 //! Linked, read-only views of a packet capture and its source records.
+use crate::file_manager::read_job::KeyedJob;
+use little_clip_core::jobs::task::AsyncSlot;
 
 mod activity;
 mod capture;
@@ -60,14 +62,14 @@ pub(super) struct Viewer {
     anchor: Option<u64>,
     brushed: Option<activity::Bounds>,
     packet: Option<Packet>,
-    packet_job: Option<(u64, Job<Packet>)>,
+    packet_job: KeyedJob<u64, Packet>,
     packet_failed: Option<u64>,
     inspector: inspect::Inspector,
     display_filter: String,
     protocol_colors: bool,
     endpoint: String,
     filtered: Option<AppliedFilter>,
-    filter_job: Option<(FilterRequest, Job<Filtered>)>,
+    filter_job: KeyedJob<FilterRequest, Filtered>,
     previous_filter: Option<FilterCheckpoint>,
     conversation_visit: Option<ConversationVisit>,
     filter_error: Option<String>,
@@ -811,7 +813,7 @@ impl Viewer {
         }
         let capture = self.capture.clone();
         let index = self.index.clone();
-        self.packet_job = Some((
+        self.packet_job = Some(AsyncSlot::new(
             row,
             start(&JOBS, ctx, Duration::from_secs(75), move |cancel| {
                 capture.packet(index.as_deref(), row, cancel)

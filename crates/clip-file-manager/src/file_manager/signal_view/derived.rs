@@ -1,3 +1,4 @@
+use little_clip_core::jobs::task::AsyncSlot;
 mod compute;
 mod decoders;
 mod display;
@@ -307,7 +308,7 @@ impl Derived {
                 output
             },
         );
-        self.pending = Some((key, task));
+        self.pending = Some(AsyncSlot::new(key, task));
         ctx.request_repaint_after(Duration::from_millis(35));
     }
 

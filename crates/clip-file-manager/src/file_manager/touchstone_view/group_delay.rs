@@ -1,5 +1,6 @@
-use super::{Band, Capture, Job, Trace, plot, read_job, time_domain::GATE_COLOR};
+use super::{Band, Capture, Trace, plot, read_job, time_domain::GATE_COLOR};
 use crate::file_manager::engineering_plot::{self, Labels};
+use crate::file_manager::read_job::KeyedJob;
 use crate::{
     file_manager::{preview_copy::Copies, signal_view::take_query_result},
     ui_appearance::WorkbenchColors,
@@ -9,11 +10,12 @@ use little_clip_core::engineering::{
     touchstone::{GroupDelayPoint, Index, TracePoint, group_delay},
     waveforms::display_value,
 };
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{fmt::Write, sync::Arc, time::Duration};
 
 pub(super) struct DelayView {
     radius: usize,
-    task: Option<(Query, Job<Arc<Curves>>)>,
+    task: KeyedJob<Query, Arc<Curves>>,
     accepted: Option<(Query, Result<Arc<Curves>, String>)>,
     next_request: f64,
 }
@@ -184,7 +186,7 @@ impl DelayView {
         let requested = key.clone();
         let capture = capture.clone();
         let index = index.clone();
-        self.task = Some((
+        self.task = Some(AsyncSlot::new(
             key.clone(),
             read_job(ui.ctx(), Duration::from_secs(20), move |cancel| {
                 let points = capture.exact_band(

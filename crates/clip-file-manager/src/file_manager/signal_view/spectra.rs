@@ -8,6 +8,7 @@ use little_clip_core::engineering::{
     scope::Channel,
     waveforms::{Recording, sample_span},
 };
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{
     ops::Range,
     sync::{Arc, LazyLock, atomic::AtomicBool},
@@ -323,7 +324,7 @@ impl Spectra {
         let current = query.clone();
         let worker = current.clone();
         let repaint = ctx.clone();
-        self.task = Some((
+        self.task = Some(AsyncSlot::new(
             current,
             Task::start(&JOBS, Duration::from_secs(20), move |cancel| {
                 let result = worker.input.measure(worker.rows, worker.window, cancel);

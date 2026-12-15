@@ -2,6 +2,7 @@
 
 use super::preview_job::Task;
 use egui::Context;
+use little_clip_core::jobs::task::AsyncSlot;
 use little_clip_core::{BackgroundJobs, JobError};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -10,7 +11,7 @@ use std::{
 };
 
 pub(in crate::file_manager) type Job<T> = Task<Result<T, String>>;
-pub(in crate::file_manager) type KeyedJob<K, T> = Option<(K, Job<T>)>;
+pub(in crate::file_manager) type KeyedJob<K, T> = Option<AsyncSlot<K, Result<T, String>>>;
 type Completion<T> = Result<Result<T, String>, JobError>;
 pub(in crate::file_manager) const QUERY_REPAINT: Duration = Duration::from_millis(24);
 pub(in crate::file_manager) const RASTER_REPAINT: Duration = Duration::from_millis(20);
@@ -53,14 +54,14 @@ pub(in crate::file_manager) fn poll_waiting<T: Send + 'static>(
 pub(in crate::file_manager) fn keyed_poll<K, T: Send + 'static>(
     job: &mut KeyedJob<K, T>,
 ) -> Option<(K, Result<T, String>)> {
-    take_result(job).map(|(key, result)| (key, flatten(result)))
+    AsyncSlot::take_ready(job).map(|(key, result)| (key, flatten(result)))
 }
 
 /// Leave a rejected query eligible for admission on the next update.
 pub(in crate::file_manager) fn poll_query<K, T: Send + 'static>(
     job: &mut KeyedJob<K, T>,
 ) -> Option<(K, Result<T, String>)> {
-    let (key, result) = take_result(job)?;
+    let (key, result) = AsyncSlot::take_ready(job)?;
     if matches!(result, Err(JobError::QueueFull)) {
         return None;
     }
@@ -71,7 +72,7 @@ pub(in crate::file_manager) fn cancel_unless<K: PartialEq, T>(
     job: &mut KeyedJob<K, T>,
     wanted: Option<&K>,
 ) {
-    job.take_if(|(key, _)| Some(&*key) != wanted);
+    job.take_if(|slot| Some(&slot.key) != wanted);
 }
 
 pub(in crate::file_manager) fn poll_current<K: PartialEq, T: Send + 'static>(
@@ -88,14 +89,14 @@ pub(in crate::file_manager) fn poll_matching<K, T: Send + 'static>(
     job: &mut KeyedJob<K, T>,
     matches: impl FnOnce(&K) -> bool,
 ) -> Poll<Option<Result<T, String>>> {
-    let Some((key, task)) = job else {
+    let Some(AsyncSlot { key, task }) = job else {
         return Poll::Ready(None);
     };
     let current = matches(key) && !task.token.load(Ordering::Relaxed);
     if !current {
         task.token.store(true, Ordering::Relaxed);
     }
-    let Some((_, result)) = take_result(job) else {
+    let Some((_, result)) = AsyncSlot::take_ready(job) else {
         ctx.request_repaint_after(RASTER_REPAINT);
         return Poll::Pending;
     };
@@ -107,12 +108,6 @@ pub(in crate::file_manager) fn poll_matching<K, T: Send + 'static>(
         return Poll::Pending;
     }
     Poll::Ready(Some(flatten(result)))
-}
-
-fn take_result<K, T: Send + 'static>(job: &mut KeyedJob<K, T>) -> Option<(K, Completion<T>)> {
-    let result = job.as_ref()?.1.poll()?;
-    let (key, _) = job.take()?;
-    Some((key, result))
 }
 
 fn flatten<T>(result: Completion<T>) -> Result<T, String> {
@@ -129,7 +124,7 @@ mod tests {
         let ctx = egui::Context::default();
         let pool = BackgroundJobs::new(1, 1);
         let task = Task::start_unbounded(&pool, |_| Ok(())).with_response_deadline(Duration::ZERO);
-        let mut pending = Some((0, task));
+        let mut pending = Some(AsyncSlot::new(0, task));
         let result = poll_current(&ctx, &mut pending, &0);
         assert!(
             matches!(result, Poll::Ready(Some(Err(message))) if message == JobError::TimedOut.to_string())
@@ -142,7 +137,7 @@ mod tests {
         let pool = BackgroundJobs::new(1, 1);
         let task = Task::start_unbounded(&pool, |_| Ok(()));
         let token = task.token.clone();
-        let mut pending = Some((5, task));
+        let mut pending = Some(AsyncSlot::new(5, task));
 
         cancel_unless(&mut pending, Some(&5));
         assert!(pending.is_some());
@@ -165,11 +160,11 @@ mod tests {
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let _queued = Task::start_unbounded(&pool, |_| {});
 
-        let mut query = Some((12, Task::start_unbounded(&pool, |_| Ok(42))));
+        let mut query = Some(AsyncSlot::new(12, Task::start_unbounded(&pool, |_| Ok(42))));
         assert_eq!(poll_query(&mut query), None);
         assert!(query.is_none());
 
-        let mut ordinary_read = Some((12, Task::start_unbounded(&pool, |_| Ok(42))));
+        let mut ordinary_read = Some(AsyncSlot::new(12, Task::start_unbounded(&pool, |_| Ok(42))));
         assert_eq!(
             keyed_poll(&mut ordinary_read),
             Some((12, Err(JobError::QueueFull.to_string())))

@@ -41,9 +41,34 @@ impl<T: Send + 'static> AcceptedWrite<T> {
     }
 }
 
+/// A keyed read with its own cancellation and generation. Replacing the slot
+/// drops the old task, so a late result cannot be published for a newer key.
+pub struct AsyncSlot<K, T> {
+    pub key: K,
+    pub task: Task<T>,
+}
+
+impl<K, T: Send + 'static> AsyncSlot<K, T> {
+    pub fn new(key: K, task: Task<T>) -> Self {
+        Self { key, task }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.task.ticket.revision()
+    }
+
+    /// Takes the matching key and completion together, once.
+    pub fn take_ready(slot: &mut Option<Self>) -> Option<(K, Result<T, JobError>)> {
+        let result = slot.as_ref()?.task.poll()?;
+        Some((slot.take()?.key, result))
+    }
+}
+
 /// Owns cancellation and delivery for one job on an existing bounded executor.
 pub struct Task<T> {
     ticket: JobTicket,
+    /// Time of submission, including any wait in the bounded queue.
+    pub started_at: Instant,
     /// Cooperative cancellation shared with the worker; not proof it has exited.
     pub token: Arc<AtomicBool>,
     receiver: mpsc::Receiver<Result<T, JobError>>,
@@ -58,9 +83,11 @@ impl<T: Send + 'static> Task<T> {
     ) -> Self {
         let token = Arc::new(AtomicBool::new(false));
         let worker = token.clone();
+        let started_at = Instant::now();
         let (ticket, receiver) = pool.submit(timeout, move || work(&worker));
         Self {
             ticket,
+            started_at,
             token,
             receiver,
             response_deadline: None,
@@ -116,6 +143,40 @@ impl<T> Drop for Task<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_key_replacement_retires_the_prior_generation() {
+        let pool = BackgroundJobs::new(1, 4);
+        let (started, waiting) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let first = AsyncSlot::new(
+            "key",
+            Task::start_unbounded(&pool, move |_| {
+                started.send(()).unwrap();
+                blocked.recv().unwrap();
+                1
+            }),
+        );
+        waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+        let token = first.task.token.clone();
+        let second = AsyncSlot::new("key", Task::start_unbounded(&pool, |_| 2));
+        assert_ne!(first.generation(), second.generation());
+        let mut slot = Some(first);
+        assert!(AsyncSlot::take_ready(&mut slot).is_none());
+        slot = Some(second);
+        assert!(token.load(Ordering::Relaxed));
+        release.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some((key, result)) = AsyncSlot::take_ready(&mut slot) {
+                assert_eq!((key, result), ("key", Ok(2)));
+                break;
+            }
+            assert!(Instant::now() < until);
+            std::thread::yield_now();
+        }
+        assert!(slot.is_none());
+    }
 
     #[test]
     fn dropping_write_delivery_cannot_revoke_an_admitted_operation() {

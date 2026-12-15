@@ -1,6 +1,7 @@
 use super::read_job;
 use crate::file_manager::read_job::{KeyedJob, QUERY_REPAINT, cancel_unless, poll_query};
 use egui::Context;
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{sync::atomic::AtomicBool, time::Duration};
 
 pub(super) struct Read<K, T> {
@@ -48,7 +49,10 @@ impl<K: Copy + PartialEq, T: Send + 'static> Read<K, T> {
         let now = ctx.input(|input| input.time);
         if self.pending.is_none() && now >= self.next {
             self.next = now + interval;
-            self.pending = Some((key, read_job(ctx, timeout, move |cancel| Ok(work(cancel)))));
+            self.pending = Some(AsyncSlot::new(
+                key,
+                read_job(ctx, timeout, move |cancel| Ok(work(cancel))),
+            ));
         }
         if self.pending.is_some() {
             ctx.request_repaint_after(QUERY_REPAINT);

@@ -14,6 +14,7 @@ use crate::{
     ui_ext::PlotAxis,
 };
 use egui::{Color32, Rect, Stroke, Ui, Vec2, pos2, vec2};
+use little_clip_core::jobs::task::AsyncSlot;
 use little_clip_core::{
     BackgroundJobs,
     eda::spice::{
@@ -151,7 +152,7 @@ impl View {
             Poll::Pending => {}
             Poll::Ready(None) => {
                 let files = files.map(FileSource::clone);
-                self.pending = Some((
+                self.pending = Some(AsyncSlot::new(
                     key,
                     Task::start_unbounded(&JOBS, move |cancel| {
                         RawComparison::load(files.each_ref(), cancel)

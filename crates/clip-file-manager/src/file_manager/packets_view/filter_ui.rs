@@ -1,4 +1,5 @@
 //! Draft criteria, bounded filter requests, and the query that produced the table.
+use little_clip_core::jobs::task::AsyncSlot;
 
 use super::{
     ConversationKey, ConversationScope, ConversationSelection, Filter, Filtered, JOBS, Protocol,
@@ -399,7 +400,7 @@ impl Viewer {
     fn current_filter(&self) -> Option<&Filter> {
         self.filter_job
             .as_ref()
-            .map(|(request, _)| &request.query)
+            .map(|slot| &slot.key.query)
             .or_else(|| self.filtered.as_ref().map(|applied| &applied.query))
     }
 
@@ -590,7 +591,7 @@ impl Viewer {
         if self
             .filter_job
             .as_ref()
-            .is_some_and(|(pending, _)| pending.query == query)
+            .is_some_and(|slot| slot.key.query == query)
         {
             return;
         }
@@ -605,7 +606,7 @@ impl Viewer {
         }
         let capture = self.capture.clone();
         let requested = query.clone();
-        self.filter_job = Some((
+        self.filter_job = Some(AsyncSlot::new(
             FilterRequest {
                 query,
                 location: FilterLocation::capture(self),

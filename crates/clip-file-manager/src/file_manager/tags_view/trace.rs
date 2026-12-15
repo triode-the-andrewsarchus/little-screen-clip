@@ -1,4 +1,5 @@
 use super::{Job, Source, error, keyed_poll, launch, plot, poll};
+use crate::file_manager::read_job::KeyedJob;
 use crate::{
     file_manager::{
         capture_browse::table::{Columns, Page},
@@ -10,6 +11,7 @@ use egui::{PointerButton, Sense, Ui, vec2};
 use little_clip_core::engineering::tags::{
     self, Direction, Frame, FrameInfo, TraceBin, TraceIndex, TracePreview,
 };
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{fmt::Write as _, ops::Range, sync::Arc, time::Duration};
 
 const PAGE: u64 = 4096;
@@ -36,10 +38,10 @@ pub(super) struct View {
     index_job: Option<Job<TraceIndex>>,
     index_failed: bool,
     frame: Option<Frame>,
-    frame_job: Option<(u64, Job<Frame>)>,
+    frame_job: KeyedJob<u64, Frame>,
     frame_failed: Option<u64>,
     window: Option<(Range<u64>, Vec<FrameInfo>)>,
-    window_job: Option<(Range<u64>, Job<Vec<FrameInfo>>)>,
+    window_job: KeyedJob<Range<u64>, Vec<FrameInfo>>,
     window_failed: Option<Range<u64>>,
     selected: u64,
     page: u64,
@@ -343,7 +345,7 @@ impl View {
             return;
         }
         let source = source.clone();
-        self.frame_job = Some((
+        self.frame_job = Some(AsyncSlot::new(
             row,
             launch(ui.ctx(), Duration::from_secs(15), move |cancel| {
                 source.read(cancel, |input| {
@@ -366,7 +368,7 @@ impl View {
         }
         let source = source.clone();
         let rows = range.clone();
-        self.window_job = Some((
+        self.window_job = Some(AsyncSlot::new(
             range,
             launch(ui.ctx(), Duration::from_secs(15), move |cancel| {
                 source.read(cancel, |input| {
