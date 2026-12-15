@@ -347,6 +347,7 @@ impl Viewer {
             .frame(clip_ui::ui_ext::modal_window_frame(ctx, palette))
             .show(ctx, |ui| {
                 let used_gb = self.downloader.disk_usage_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                let pack_gb = self.downloader.pack_limit_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
                 let budget_gb = self.downloader.all_limit_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
 
                 ui.horizontal(|ui| {
@@ -392,9 +393,11 @@ impl Viewer {
                     .on_hover_text("Configurable in config.toml [geography]");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            egui::RichText::new(format!("Batch limit: {budget_gb:.1} GiB"))
-                                .size(SMALL_FONT_SIZE)
-                                .color(colors.text_muted),
+                            egui::RichText::new(format!(
+                                "Batch {budget_gb:.1} GiB · Pack {pack_gb:.1} GiB"
+                            ))
+                            .size(SMALL_FONT_SIZE)
+                            .color(colors.text_muted),
                         );
                     });
                 });

@@ -94,7 +94,7 @@ fn limit_pages(db: &Connection, max_final_bytes: u64) -> Result<(), String> {
         })
         .map_err(error)?;
     if accepted > limit || limit == 0 {
-        return Err("Transportation index exceeds geography.max_assets_bytes".into());
+        return Err("Transportation index exceeds geography.max_pack_bytes".into());
     }
     Ok(())
 }

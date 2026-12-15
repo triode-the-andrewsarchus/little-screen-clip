@@ -257,7 +257,7 @@ struct DownloadSession<'a> {
     cancelled: &'a AtomicBool,
     progress: &'a Mutex<DownloadProgress>,
     viewfinder: Option<&'a viewfinder::Plan>,
-    all_ceiling: Option<u64>,
+    disk_ceiling: u64,
 }
 struct DownloadOutcome {
     assets: Arc<BasemapAssets>,
@@ -358,9 +358,11 @@ impl DownloadSession<'_> {
 
     fn remaining_at(&self, directory: &AssetDirectory) -> Result<u64, String> {
         let available = free_space(directory)?;
-        Ok(self.all_ceiling.map_or(available, |ceiling| {
-            available.min(ceiling.saturating_sub(dir_size(&self.root.path())))
-        }))
+        let installed = dir_size(&self.root.path());
+        if installed == u64::MAX {
+            return Err("Could not measure installed geography assets".into());
+        }
+        Ok(available.min(self.disk_ceiling.saturating_sub(installed)))
     }
     fn run(&self, pack: DownloadPack, base: f32, span: f32) -> Result<(), String> {
         if self.cancelled.load(Ordering::Relaxed) {
@@ -472,7 +474,7 @@ impl DownloadSession<'_> {
             })
             .collect();
         let required: u64 = files.iter().map(|(_, _, sizes)| *sizes.end()).sum();
-        require_space(self.root, required)?;
+        require_space(self.remaining()?, required)?;
         let count = files.len().max(1) as f32;
         let mut failures = Vec::new();
         for (i, (name, url, sizes)) in files.into_iter().enumerate() {
@@ -514,7 +516,7 @@ impl DownloadSession<'_> {
         if plan.source.is_some() {
             return Ok(());
         }
-        require_space(root, detail::free_space_for_import(plan.bytes))?;
+        require_space(self.remaining()?, detail::free_space_for_import(plan.bytes))?;
         let mut db = detail::import::open(root)?;
         let manifest = detail::manifest();
         let mut processed = 0;
@@ -524,7 +526,8 @@ impl DownloadSession<'_> {
                 continue;
             }
             let already = detail::database_bytes(root);
-            let available = require_space(root, detail::free_space_for_import(already))?;
+            let available =
+                require_space(self.remaining()?, detail::free_space_for_import(already))?;
             let index_limit = already.saturating_add(available - detail::STAGING_BYTES);
             let url = format!("{}{}", manifest.base_url, object.key);
             let start = processed as f64 / detail::DOWNLOAD_BYTES as f64;
@@ -664,6 +667,7 @@ pub struct AssetDownloader {
     pub assets_dir: PathBuf,
     pub terrain_override_dir: Option<PathBuf>,
     pub all_limit_bytes: u64,
+    pub pack_limit_bytes: u64,
     pub disk_usage_bytes: u64,
     pub transport: detail::Status,
     pub status: AssetStatus,
@@ -685,6 +689,7 @@ impl AssetDownloader {
             assets_dir,
             terrain_override_dir,
             all_limit_bytes: config.geography.max_assets_bytes,
+            pack_limit_bytes: config.geography.max_pack_bytes,
             disk_usage_bytes,
             transport: detail::Status::default(),
             status,
@@ -753,16 +758,19 @@ impl AssetDownloader {
         let job = Task::start_unbounded(&DOWNLOAD_WORKERS, move |cancelled| {
             let root = AssetDirectory::create(&assets_dir).map_err(|e| e.to_string())?;
             let _owner = download_owner(&root)?;
-            let all_ceiling = (pack == DownloadPack::All)
-                .then(|| all_ceiling(&root, config.geography.max_assets_bytes))
-                .transpose()?;
+            let limit = if pack == DownloadPack::All {
+                config.geography.max_assets_bytes
+            } else {
+                config.geography.max_pack_bytes
+            };
+            let disk_ceiling = disk_ceiling(&root, limit)?;
             let session = DownloadSession {
                 root: &root,
                 config: &config,
                 cancelled,
                 progress: &progress,
                 viewfinder: plan.as_ref(),
-                all_ceiling,
+                disk_ceiling,
             };
             if pack == DownloadPack::SolarSystem {
                 return session.solar();
@@ -935,10 +943,10 @@ fn download_to_stage(
     )
 }
 
-fn all_ceiling(root: &AssetDirectory, limit: u64) -> Result<u64, String> {
+fn disk_ceiling(root: &AssetDirectory, limit: u64) -> Result<u64, String> {
     let installed = dir_size(&root.path());
     if installed == u64::MAX {
-        return Err("Could not measure installed assets for the Get all budget".into());
+        return Err("Could not measure installed assets for the download budget".into());
     }
     Ok(installed.saturating_add(limit))
 }
@@ -949,11 +957,10 @@ fn free_space(root: &AssetDirectory) -> Result<u64, String> {
     Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
 }
 
-fn require_space(root: &AssetDirectory, required: u64) -> Result<u64, String> {
-    let available = free_space(root)?;
+fn require_space(available: u64, required: u64) -> Result<u64, String> {
     if available < required {
         return Err(format!(
-            "The geography filesystem needs {:.2} GiB more free space",
+            "Insufficient geography disk budget or free space. Another {:.2} GiB is required",
             (required - available) as f64 / (1u64 << 30) as f64,
         ));
     }
@@ -1380,7 +1387,7 @@ mod tests {
                 message: String::new(),
             }),
             viewfinder: None,
-            all_ceiling: None,
+            disk_ceiling: u64::MAX,
         };
         let url = format!("file://{}", source.display());
         for previous in [None, Some(b"previous asset".as_slice())] {
@@ -1398,7 +1405,7 @@ mod tests {
     }
 
     #[test]
-    fn get_all_caps_additional_space_and_individual_packs_use_available_space() {
+    fn batch_and_individual_packs_have_independent_additional_space_budgets() {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("line.geojson");
         let payload = br#"{"type":"FeatureCollection","features":[]}"#;
@@ -1406,6 +1413,7 @@ mod tests {
 
         let mut config = AppConfig::default();
         config.geography.max_assets_bytes = payload.len() as u64;
+        config.geography.max_pack_bytes = 2 * payload.len() as u64;
         let url = format!("file://{}", source.display());
         config.geography.countries_url = Some(url.clone());
         config.geography.states_url = Some(url);
@@ -1413,7 +1421,7 @@ mod tests {
         root.write(OsStr::new("existing-optional-pack"), &[0; 1024])
             .unwrap();
 
-        let ceiling = all_ceiling(&root, config.geography.max_assets_bytes).unwrap();
+        let ceiling = disk_ceiling(&root, config.geography.max_assets_bytes).unwrap();
         let cancelled = AtomicBool::new(false);
         let progress = Mutex::new(DownloadProgress {
             fraction: 0.0,
@@ -1425,7 +1433,7 @@ mod tests {
             cancelled: &cancelled,
             progress: &progress,
             viewfinder: None,
-            all_ceiling: Some(ceiling),
+            disk_ceiling: ceiling,
         };
         let countries = OsStr::new("ne_10m_admin_0_boundary_lines_land.geojson");
         let states = OsStr::new("ne_10m_admin_1_states_provinces_lines.geojson");
@@ -1451,7 +1459,14 @@ mod tests {
         assert!(checked(&session).unwrap_err().contains("disk budget"));
         assert!(!root.path().join("checked").exists());
 
-        session.all_ceiling = None;
+        session.disk_ceiling = disk_ceiling(&root, config.geography.max_pack_bytes).unwrap();
+        assert_eq!(
+            session.remaining().unwrap(),
+            config
+                .geography
+                .max_pack_bytes
+                .min(free_space(&root).unwrap())
+        );
         checked(&session).unwrap();
         assert_eq!(
             fs::read(root.path().join("checked/asset")).unwrap(),
@@ -1503,7 +1518,7 @@ mod tests {
             cancelled: &cancelled,
             progress: &progress,
             viewfinder: None,
-            all_ceiling: None,
+            disk_ceiling: u64::MAX,
         };
         let first = temp.path().join("first-source");
         let second = temp.path().join("second-source");
@@ -1547,7 +1562,7 @@ mod tests {
             cancelled: &cancelled,
             progress: &progress,
             viewfinder: None,
-            all_ceiling: None,
+            disk_ceiling: u64::MAX,
         };
         let mut files = DownloadPack::Sky.files(&config);
         let urls: Vec<_> = files
@@ -1599,7 +1614,7 @@ mod tests {
             cancelled: &cancelled,
             progress: &progress,
             viewfinder: None,
-            all_ceiling: None,
+            disk_ceiling: u64::MAX,
         }
         .download(queue, None)
         .unwrap()

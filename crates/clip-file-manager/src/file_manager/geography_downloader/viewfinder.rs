@@ -466,7 +466,7 @@ mod tests {
                 message: String::new(),
             }),
             viewfinder: Some(&p),
-            all_ceiling: Some(all_ceiling(&root, p.peak_bytes - 1).unwrap()),
+            disk_ceiling: disk_ceiling(&root, p.peak_bytes - 1).unwrap(),
         };
         assert!(download(&session, &p).unwrap_err().contains("disk budget"));
         let terrain = AssetDirectory::create(&root.path().join("terrain")).unwrap();

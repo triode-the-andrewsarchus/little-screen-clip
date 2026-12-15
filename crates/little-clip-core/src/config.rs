@@ -447,6 +447,8 @@ pub struct GeographyConfig {
     pub prompt_on_open: bool,
     /// Maximum additional on-disk bytes per Get all base maps run (default: 18 GiB).
     pub max_assets_bytes: u64,
+    /// Maximum additional on-disk bytes per individual pack, including staging.
+    pub max_pack_bytes: u64,
     /// Optional URL override for the Natural Earth II global texture archive.
     pub ne2_texture_url: Option<String>,
     /// Optional URL override for Natural Earth Populated Places GeoJSON.
@@ -482,6 +484,7 @@ impl Default for GeographyConfig {
             terrain_override_dir: None,
             prompt_on_open: true,
             max_assets_bytes: DEFAULT_GEO_MAX_ASSETS_BYTES,
+            max_pack_bytes: DEFAULT_GEO_MAX_ASSETS_BYTES,
             ne2_texture_url: None,
             cities_url: None,
             countries_url: None,

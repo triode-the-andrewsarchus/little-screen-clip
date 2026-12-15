@@ -179,7 +179,8 @@ units = "metric"
 # Ask to download offline basemap assets the first time a geography file is opened.
 prompt_on_open = true
 # Additional disk budget per Get all base maps run in bytes (default: 18 GiB).
-# Individual downloads use available disk space.
+# Additional disk budget per individual pack, also limited by free space.
+# max_pack_bytes = 19327352832
 # In Offline Assets, estimate/download the current 2D region before adding it.
 # The review shows compressed, unpacked and temporary space requirements.
 # Tiles are saved in assets_dir/terrain; Get all excludes these regional packs.
