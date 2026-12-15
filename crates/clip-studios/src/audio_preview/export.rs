@@ -677,10 +677,11 @@ impl AudioPreviewState {
             open_folder: self.open_folder_after_save,
         };
         let destination_name = plan_destination_name(&plan.destination.to_string_lossy());
-        let (ticket, receiver) =
-            BackgroundJobs::global().submit(Duration::MAX, move || run_audio_save(plan));
+        let receiver = little_clip_core::jobs::task::AcceptedWrite::start(
+            BackgroundJobs::global(),
+            move || run_audio_save(plan),
+        );
         self.save_job = Some(AudioSaveJob {
-            ticket,
             receiver,
             destination_name,
             stem_export: false,
@@ -702,7 +703,7 @@ impl AudioPreviewState {
         let destination_name = job.destination_name.clone();
         let stem_export = job.stem_export;
         ctx.request_repaint_after(Duration::from_millis(80));
-        let result = match job.receiver.try_recv() {
+        let result = match job.receiver.completion().try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err(JobError::Cancelled),

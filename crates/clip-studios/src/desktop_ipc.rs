@@ -23,8 +23,7 @@ pub fn mutation_jobs() -> &'static little_clip_core::BackgroundJobs {
 /// An accepted daemon request whose result survives view changes and has no
 /// post-write deadline. The owning UI must retain it until completion.
 pub struct PendingRequest {
-    receiver:
-        std::sync::mpsc::Receiver<Result<Result<IpcResponse, String>, little_clip_core::JobError>>,
+    receiver: little_clip_core::jobs::task::AcceptedWrite<Result<IpcResponse, String>>,
 }
 
 impl PendingRequest {
@@ -49,7 +48,7 @@ impl PendingRequest {
         jobs: &little_clip_core::BackgroundJobs,
         operation: impl FnOnce() -> Result<IpcResponse, String> + Send + 'static,
     ) -> Self {
-        let (_, receiver) = jobs.submit(Duration::MAX, operation);
+        let receiver = little_clip_core::jobs::task::AcceptedWrite::start(jobs, operation);
         Self { receiver }
     }
 
@@ -65,7 +64,7 @@ impl PendingRequest {
 
     /// Takes an available completion without blocking or changing window state.
     pub fn try_result(&self) -> Option<Result<IpcResponse, String>> {
-        match self.receiver.try_recv() {
+        match self.receiver.completion().try_recv() {
             Ok(result) => Some(
                 result
                     .map_err(|error| error.to_string())
@@ -163,7 +162,10 @@ mod tests {
             Err("must never run".into())
         });
         assert!(matches!(
-            rejected.receiver.recv_timeout(Duration::from_secs(5)),
+            rejected
+                .receiver
+                .completion()
+                .recv_timeout(Duration::from_secs(5)),
             Ok(Err(JobError::QueueFull))
         ));
         let (_, preview) = BackgroundJobs::global().submit(Duration::from_secs(5), || 42);
@@ -177,7 +179,10 @@ mod tests {
         }
         for request in pending {
             assert!(matches!(
-                request.receiver.recv_timeout(Duration::from_secs(5)),
+                request
+                    .receiver
+                    .completion()
+                    .recv_timeout(Duration::from_secs(5)),
                 Ok(Ok(Ok(IpcResponse::Success { .. })))
             ));
         }

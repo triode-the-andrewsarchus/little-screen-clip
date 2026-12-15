@@ -5,10 +5,13 @@ use crate::{
     ui_tabs::{Tab, TabBar},
 };
 use clip_ui::buttons::ButtonRole;
-use little_clip_core::{BackgroundJobs, JobError, diagram::Format, palette::AppPalette};
+use little_clip_core::{
+    BackgroundJobs, diagram::Format, jobs::task::AcceptedWrite, palette::AppPalette,
+};
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::mpsc;
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc,
     time::Duration,
 };
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,7 +78,7 @@ struct Editor {
     directory: String,
     error: Option<String>,
     config: little_clip_core::AppConfig,
-    pending: Option<mpsc::Receiver<Result<Result<Delivery, String>, JobError>>>,
+    pending: Option<AcceptedWrite<Result<Delivery, String>>>,
 }
 impl TextSession {
     pub fn load(path: &Path, config: &little_clip_core::AppConfig) -> Result<Self, String> {
@@ -633,7 +636,7 @@ impl Editor {
             }
         }
         let receiver = self.pending.as_ref()?;
-        let Some(result) = little_clip_core::jobs::task::poll(receiver, None).map(|result| {
+        let Some(result) = receiver.poll().map(|result| {
             result
                 .map_err(|error| error.to_string())
                 .and_then(|result| result)
@@ -671,7 +674,7 @@ impl Editor {
         let clipboard = self.source.is_none();
         let path = self.path.clone();
         let config = self.config.clone();
-        let (_, receiver) = BackgroundJobs::global().submit(Duration::MAX, move || {
+        let receiver = AcceptedWrite::start(BackgroundJobs::global(), move || {
             copy(&text)?;
             let preview = clipboard.then(|| {
                 Box::new(TextPreviewState::from_data(
@@ -737,7 +740,7 @@ impl Editor {
         let text = self.text.clone();
         let source = self.source.clone();
         let config = self.config.clone();
-        let (_, receiver) = BackgroundJobs::global().submit(Duration::MAX, move || {
+        let receiver = AcceptedWrite::start(BackgroundJobs::global(), move || {
             let source = if let Some(source) = source {
                 source.write(&path, text.as_bytes())?
             } else {
@@ -1084,6 +1087,7 @@ mod tests {
             .pending
             .take()
             .unwrap()
+            .completion()
             .recv_timeout(Duration::from_secs(10))
             .unwrap()
             .unwrap()

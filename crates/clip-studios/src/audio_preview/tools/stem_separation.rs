@@ -1019,7 +1019,7 @@ wait
         let output = destination.clone();
         let jobs = BackgroundJobs::new(2, 2);
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let (ticket, receiver) = jobs.submit(Duration::MAX, move || {
+        let receiver = little_clip_core::jobs::task::AcceptedWrite::start(&jobs, move || {
             release_rx.recv().unwrap();
             std::fs::write(&output, b"accepted stem export").unwrap();
             Ok(super::super::super::AudioSaveOutcome {
@@ -1029,7 +1029,6 @@ wait
             })
         });
         stem.save_job = Some(super::super::super::AudioSaveJob {
-            ticket,
             receiver,
             destination_name: "output".to_owned(),
             stem_export: false,

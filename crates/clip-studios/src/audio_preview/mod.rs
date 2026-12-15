@@ -767,16 +767,9 @@ pub struct AudioPreviewState {
 }
 
 struct AudioSaveJob {
-    ticket: JobTicket,
-    receiver: little_clip_core::jobs::JobReceiver<Result<AudioSaveOutcome, String>>,
+    receiver: little_clip_core::jobs::task::AcceptedWrite<Result<AudioSaveOutcome, String>>,
     destination_name: String,
     stem_export: bool,
-}
-
-impl Drop for AudioSaveJob {
-    fn drop(&mut self) {
-        self.ticket.cancel();
-    }
 }
 
 struct AudioSaveRegion {

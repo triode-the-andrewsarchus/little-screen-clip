@@ -41,7 +41,7 @@ impl MidiViewerState {
         let data = Arc::clone(&self.data);
         let solo_track = self.solo_track;
         let job_cancelled = Arc::new(AtomicBool::new(false));
-        let (_, receiver) = jobs.submit(Duration::MAX, move || {
+        let receiver = little_clip_core::jobs::task::AcceptedWrite::start(jobs, move || {
             let started = Instant::now();
             let artifact = write_midi_export(
                 &data,
@@ -64,7 +64,7 @@ impl MidiViewerState {
         let Some(job) = self.export_job.as_ref() else {
             return;
         };
-        match job.receiver.try_recv() {
+        match job.receiver.completion().try_recv() {
             Ok(Ok(Ok(mut artifact))) => {
                 match artifact.delivery {
                     MidiExportDelivery::PushedToWorkbench => {}
@@ -320,7 +320,9 @@ pub(super) fn handoff_midi_export_with(
 #[doc(hidden)]
 pub fn hold_export_for_test(state: &mut MidiViewerState) -> impl FnOnce(String) + use<> {
     let (sender, receiver) = std::sync::mpsc::channel();
-    state.export_job = Some(MidiExportJob { receiver });
+    state.export_job = Some(MidiExportJob {
+        receiver: little_clip_core::jobs::task::AcceptedWrite::controlled(receiver),
+    });
     move |error| {
         sender
             .send(Ok(Err(error)))

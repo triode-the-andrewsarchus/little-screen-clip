@@ -95,10 +95,11 @@ impl AudioPreviewState {
             })
             .collect();
         let destination_name = destination.display().to_string();
-        let (ticket, receiver) = BackgroundJobs::global()
-            .submit(Duration::MAX, move || save_stems(inputs, &destination));
+        let receiver = little_clip_core::jobs::task::AcceptedWrite::start(
+            BackgroundJobs::global(),
+            move || save_stems(inputs, &destination),
+        );
         self.save_job = Some(AudioSaveJob {
-            ticket,
             receiver,
             destination_name,
             stem_export: true,

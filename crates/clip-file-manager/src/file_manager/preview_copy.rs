@@ -1,6 +1,7 @@
 //! Clipboard exports outlive the preview that requested them.
-use super::{preview_job::Task, search::PreviewContext};
+use super::search::PreviewContext;
 use crate::file_source::{FileSource, ReadCheck};
+use little_clip_core::jobs::task::AcceptedWrite;
 use little_clip_core::{HandSide, clipboard::ClipboardError, ipc::IpcRequest};
 use std::{
     fs::File,
@@ -12,7 +13,7 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Copies {
-    job: Option<Task<Result<String, String>>>,
+    job: Option<AcceptedWrite<Result<String, String>>>,
 }
 
 impl Copies {
@@ -29,10 +30,10 @@ impl Copies {
             return;
         }
         let ctx = ctx.clone();
-        self.job = Some(Task::start_unbounded(
+        self.job = Some(AcceptedWrite::start(
             crate::desktop_ipc::mutation_jobs(),
-            move |cancel| {
-                let result = work(cancel);
+            move || {
+                let result = work(&AtomicBool::new(false));
                 ctx.request_repaint();
                 result
             },

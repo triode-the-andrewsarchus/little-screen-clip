@@ -1382,7 +1382,9 @@ fn midi_export_failure_uses_the_studios_display_clock() {
     sender
         .send(Ok(Err("controlled export failure".into())))
         .unwrap();
-    state.export_job = Some(MidiExportJob { receiver });
+    state.export_job = Some(MidiExportJob {
+        receiver: little_clip_core::jobs::task::AcceptedWrite::controlled(receiver),
+    });
     let ctx = egui::Context::default();
     let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| state.tick(ctx));
     let now = crate::ui_ext::feedback_time();

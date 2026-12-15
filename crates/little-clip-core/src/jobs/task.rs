@@ -2,7 +2,7 @@
 //!
 //! A response deadline retires a read result independently from worker exit.
 //! Accepted writes must keep their task owner alive until terminal completion;
-//! use the existing unbounded lifetime where cancellation cannot discard effects.
+//! use [AcceptedWrite] to avoid cancelling queued work on drop.
 use super::{BackgroundJobs, JobError, JobTicket};
 use std::{
     sync::{
@@ -12,6 +12,34 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+/// Delivery for an admitted mutation. Queue rejection is returned through the
+/// same channel. There is no cancellation handle or execution deadline.
+#[must_use = "retain the write until its completion has been handled"]
+pub struct AcceptedWrite<T>(super::JobReceiver<T>);
+
+impl<T: Send + 'static> AcceptedWrite<T> {
+    pub fn start(pool: &BackgroundJobs, work: impl FnOnce() -> T + Send + 'static) -> Self {
+        let (_, receiver) = pool.submit(Duration::MAX, work);
+        Self(receiver)
+    }
+
+    /// Polls the completion without imposing a read deadline.
+    pub fn poll(&self) -> Option<Result<T, JobError>> {
+        poll(&self.0, None)
+    }
+
+    /// Preserves transport errors for callers with specific disconnect handling.
+    pub fn completion(&self) -> &super::JobReceiver<T> {
+        &self.0
+    }
+
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn controlled(receiver: super::JobReceiver<T>) -> Self {
+        Self(receiver)
+    }
+}
 
 /// Owns cancellation and delivery for one job on an existing bounded executor.
 pub struct Task<T> {
@@ -88,6 +116,25 @@ impl<T> Drop for Task<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_write_delivery_cannot_revoke_an_admitted_operation() {
+        let pool = BackgroundJobs::new(1, 2);
+        let (started, waiting) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let (written, committed) = mpsc::channel();
+        let first = AcceptedWrite::start(&pool, move || {
+            started.send(()).unwrap();
+            blocked.recv().unwrap();
+        });
+        waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+        drop(AcceptedWrite::start(&pool, move || {
+            written.send(42).unwrap()
+        }));
+        release.send(()).unwrap();
+        assert_eq!(committed.recv_timeout(Duration::from_secs(3)).unwrap(), 42);
+        assert_eq!(first.poll(), Some(Ok(())));
+    }
 
     #[test]
     fn response_deadline_cancels_waiting_without_waiting_for_blocked_work() {

@@ -235,7 +235,7 @@ pub struct MidiViewerState {
 }
 
 struct MidiExportJob {
-    receiver: little_clip_core::jobs::JobReceiver<Result<MidiExportArtifact, String>>,
+    receiver: little_clip_core::jobs::task::AcceptedWrite<Result<MidiExportArtifact, String>>,
 }
 
 #[derive(Debug)]
