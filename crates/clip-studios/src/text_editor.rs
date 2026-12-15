@@ -864,7 +864,7 @@ impl Editor {
                         }
                         ui.separator();
                     }
-                    preview.show(ui, format, &self.text);
+                    preview.show(ui, format, &self.text, palette);
                 });
         });
     }

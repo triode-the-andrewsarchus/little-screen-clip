@@ -303,9 +303,15 @@ impl Model3dViewerState {
         let b_low = crate::hex_to_c32(&palette.colors.surface_recessed);
         let f_high = crate::hex_to_c32(&palette.colors.text_primary);
 
+        let show_busy = crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("model_loading"),
+            matches!(self.status, ModelLoadingStatus::Loading),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         match &self.status {
             ModelLoadingStatus::Loading => {
-                self.render_loading(ui, palette, close, bg, b_low, f_high);
+                self.render_loading(ui, palette, close, bg, b_low, show_busy);
             }
             ModelLoadingStatus::Error(err) => {
                 let err_msg = err.clone();
@@ -463,7 +469,7 @@ impl Model3dViewerState {
         close: &mut bool,
         bg: Color32,
         b_low: Color32,
-        f_high: Color32,
+        show_busy: bool,
     ) {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
         let b_med = crate::hex_to_c32(&palette.colors.surface_panel);
@@ -471,9 +477,7 @@ impl Model3dViewerState {
         egui::Frame::NONE.fill(bg).show(ui, |ui| {
             let controls_in_header = ui.available_width() >= 900.0;
             let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
-                .with_badge("Parsing 3D Model...".to_string(), None)
-                .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close")
-                .with_footer_readout("Loading mesh geometry…");
+                .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close");
             let _ = shell.render_header(ui, |ui| {
                 if controls_in_header {
                     let _ = Self::render_control_buttons(
@@ -518,15 +522,20 @@ impl Model3dViewerState {
                     b_low,
                 );
 
-                let center = rect.center();
-                let text = "Parsing 3D mesh geometry with Scenix...";
-                painter.text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    text,
-                    egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
-                    f_high,
-                );
+                if show_busy {
+                    let size =
+                        egui::vec2(180.0_f32.min(rect.width()), crate::ui_ext::CONTROL_HEIGHT);
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(egui::Rect::from_center_size(rect.center(), size)),
+                        |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Loading 3D model…");
+                            });
+                        },
+                    );
+                }
             });
         });
     }
@@ -1207,22 +1216,27 @@ endsolid test_cache
         crate::ui_ext::configure_workbench_style(&ctx);
         let palette = AppPalette::default();
         let host = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
-        let output = clip_ui::test_support::run_frame(
-            &ctx,
-            egui::RawInput {
-                screen_rect: Some(host),
-                ..Default::default()
-            },
-            |ctx| {
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        let mut close = false;
-                        viewer.render_ui(ui, &palette, &mut close);
-                    })
-                });
-            },
-        );
-
+        let mut frame = |time| {
+            clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(host),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            let mut close = false;
+                            viewer.render_ui(ui, &palette, &mut close);
+                        })
+                    });
+                },
+            )
+        };
+        let first = frame(0.0);
+        assert!(!first.shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Text(t) if t.galley.text().contains("Loading 3D model…"))));
+        let output = frame(0.3);
         output
             .shapes
             .iter()
@@ -1587,7 +1601,7 @@ endsolid test_cache
             let loading_text = render_text_at_width(&mut loading, width);
             let (_, loading_bounds, loading_elided, _) = loading_text
                 .iter()
-                .find(|(text, _, _, _)| text.contains("Parsing 3D mesh geometry with Scenix"))
+                .find(|(text, _, _, _)| text.contains("Loading 3D model…"))
                 .unwrap_or_else(|| panic!("loading copy missing at {size_name} width {width}"));
             assert!(
                 !loading_elided,

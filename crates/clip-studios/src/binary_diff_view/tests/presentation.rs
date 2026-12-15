@@ -238,7 +238,7 @@ fn binary_diff_ordinary_chrome_renders_within_compact_and_wide_hosts() {
             "right-source.bin",
             "Swap [S]",
             "Summary",
-            "Diffs (Hide)",
+            "Diffs",
             "Aligned [Tab]",
             "Raw",
             "Width:",

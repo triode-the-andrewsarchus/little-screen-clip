@@ -115,7 +115,14 @@ impl DrawingEditor {
                 self.camera.scale = (self.camera.scale / 1.25).clamp(0.001, 16.0);
             }
             if ui
-                .button(format!("{:.0}%", self.camera.zoom_percent()))
+                .add_sized(
+                    [
+                        crate::ui_ext::equal_button_width(ui, &["1600%"], false),
+                        crate::ui_ext::CONTROL_HEIGHT,
+                    ],
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button(format!("{:.0}%", self.camera.zoom_percent()), palette),
+                )
                 .on_hover_text("Actual size")
                 .clicked()
             {

@@ -103,8 +103,16 @@ impl WireEditor {
     }
 
     pub(super) fn inspector(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> Option<Edit> {
+        let preparing = crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("terminal_map"),
+            self.model.is_none(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         let Some(model) = self.model.clone() else {
-            ui.label("Preparing terminal map…");
+            if preparing {
+                ui.label("Preparing terminal map…");
+            }
             return None;
         };
         let harness = model.editable.harness();

@@ -254,7 +254,12 @@ impl WireEditor {
                 self.busy() || self.pending.is_some(),
                 "Updating harness…",
             );
-            ui.small(format!("{:.0}%", self.camera.zoom_percent()));
+            ui.add_sized(
+                [56.0, crate::ui_ext::CONTROL_HEIGHT],
+                egui::Label::new(
+                    egui::RichText::new(format!("{:.0}%", self.camera.zoom_percent())).monospace(),
+                ),
+            );
             ui.small("Select to trace · drag a pin to a conductor to connect · middle-drag to pan");
         });
         self.show_source
@@ -278,12 +283,12 @@ impl WireEditor {
             || self.parse_error.is_some()
             || self.canvas_notice.is_some()
             || preview.has_status();
-        let reserved_h = if has_notices { 102.0 } else { 38.0 };
+        let reserved_h = 38.0;
         let height = (ui.available_height() - reserved_h).max(100.0);
         let sidebar = (ui.available_width() * 0.28)
             .clamp(160.0, 260.0)
             .min((ui.available_width() - 92.0).max(0.0));
-        ui.horizontal_top(|ui| {
+        let viewport = ui.horizontal_top(|ui| {
             let width = (ui.available_width() - sidebar - 12.0).max(1.0);
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(width, height), Sense::click_and_drag());
@@ -308,19 +313,15 @@ impl WireEditor {
             );
         });
         if has_notices {
-            egui::ScrollArea::vertical()
-                .id_salt("harness_notices")
-                .min_scrolled_height(0.0)
-                .max_height(64.0)
-                .show(ui, |ui| {
-                    if let Some(error) = self.edit_error.as_ref().or(self.parse_error.as_ref()) {
-                        ui.colored_label(ui.visuals().error_fg_color, error);
-                    }
-                    if let Some(notice) = &self.canvas_notice {
-                        ui.small(notice);
-                    }
-                    preview.status_ui(ui, Format::Wireviz)
-                });
+            crate::diagram_preview::show_notices(ui, viewport.response.rect, |ui| {
+                if let Some(error) = self.edit_error.as_ref().or(self.parse_error.as_ref()) {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                if let Some(notice) = &self.canvas_notice {
+                    ui.small(notice);
+                }
+                preview.status_ui(ui)
+            });
         }
     }
 

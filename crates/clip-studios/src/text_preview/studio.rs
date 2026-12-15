@@ -281,37 +281,25 @@ impl TextPreviewState {
                     self.view_mode = mode;
                 }
             }
-            if self.view_mode == TextViewMode::SubtitleTimeline {
-                return;
-            }
         }
 
-        let wrap_label = if self.wrap_lines {
-            "Wrap: ON"
-        } else {
-            "Wrap: OFF"
-        };
-        let wrap_fg = if self.wrap_lines {
-            ui.visuals().selection.stroke.color
-        } else {
-            ui.visuals().text_color()
-        };
-        clip_ui::buttons::toggle(
-            ui,
-            &mut self.wrap_lines,
-            (
-                Icon::Wrap.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, wrap_fg),
-                wrap_label,
-            ),
-        )
-        .on_hover_text("Toggle line-wrapping on/off");
-
-        if self.view_mode == TextViewMode::Raw {
-            let num_label = if self.show_line_numbers {
-                "Lines: ON"
+        ui.add_enabled_ui(self.view_mode != TextViewMode::SubtitleTimeline, |ui| {
+            let wrap_fg = if self.wrap_lines {
+                ui.visuals().selection.stroke.color
             } else {
-                "Lines: OFF"
+                ui.visuals().text_color()
             };
+            clip_ui::buttons::toggle(
+                ui,
+                &mut self.wrap_lines,
+                (
+                    Icon::Wrap.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, wrap_fg),
+                    "Wrap",
+                ),
+            )
+            .on_hover_text("Toggle line-wrapping on/off");
+        });
+        ui.add_enabled_ui(self.view_mode == TextViewMode::Raw, |ui| {
             let num_fg = if self.show_line_numbers {
                 ui.visuals().selection.stroke.color
             } else {
@@ -322,11 +310,11 @@ impl TextPreviewState {
                 &mut self.show_line_numbers,
                 (
                     Icon::Code.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, num_fg),
-                    num_label,
+                    "Lines",
                 ),
             )
             .on_hover_text("Toggle line numbers gutter");
-        }
+        });
 
         if self.is_markdown {
             let tabs = [

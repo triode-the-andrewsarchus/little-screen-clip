@@ -245,9 +245,9 @@ impl DrawingEditor {
         self.prepare_model(source);
         self.toolbar(ui, palette);
         let has_notices = self.has_footer_notice(preview);
-        let reserved_h = if has_notices { 116.0 } else { 52.0 };
+        let reserved_h = 52.0;
         let height = (ui.available_height() - reserved_h).max(80.0);
-        ui.horizontal_top(|ui| {
+        let viewport = ui.horizontal_top(|ui| {
             let sidebar = (ui.available_width() * 0.28).clamp(180.0, 216.0);
             ui.allocate_ui_with_layout(
                 Vec2::new(sidebar, height),
@@ -279,14 +279,10 @@ impl DrawingEditor {
         });
         self.navigation(ui, palette);
         if has_notices {
-            egui::ScrollArea::vertical()
-                .id_salt("drawing_notices")
-                .min_scrolled_height(0.0)
-                .max_height(64.0)
-                .show(ui, |ui| {
-                    self.footer(ui);
-                    preview.status_ui(ui, Format::Excalidraw);
-                });
+            crate::diagram_preview::show_notices(ui, viewport.response.rect, |ui| {
+                self.footer(ui);
+                preview.status_ui(ui);
+            });
         }
     }
 
@@ -463,7 +459,12 @@ impl DrawingEditor {
                 );
             }
         }
-        if self.busy() {
+        if crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("applying_gesture"),
+            self.busy(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        ) {
             ui.small("Applying gesture…");
         } else {
             ui.small("Wheel zooms · middle-drag pans · Shift selects more · Delete removes");

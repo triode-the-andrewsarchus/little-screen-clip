@@ -99,7 +99,7 @@ fn render_blocks(
                     previews
                         .entry(PreviewKey::Block(index))
                         .or_default()
-                        .show(ui, format, text);
+                        .show(ui, format, text, palette);
                     egui::CollapsingHeader::new("Diagram source")
                         .id_salt(index)
                         .show(ui, |ui| {

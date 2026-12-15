@@ -239,15 +239,13 @@ impl SplatViewerState {
         egui::Frame::NONE
             .fill(crate::hex_to_c32(&palette.colors.canvas))
             .show(ui, |ui| {
-                let badge = if self.error.is_some() {
-                    "Preview unavailable".into()
-                } else if self.points == 0 {
-                    "Loading 3D scene…".into()
-                } else {
-                    format!("{} Gaussians", self.points)
-                };
-                let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
-                    .with_badge(badge, None)
+                let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close);
+                if self.error.is_some() {
+                    shell = shell.with_badge("Preview unavailable", None);
+                } else if self.points != 0 {
+                    shell = shell.with_badge(format!("{} Gaussians", self.points), None);
+                }
+                let mut shell = shell
                     .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close")
                     .with_footer_readout(format!("Zoom {:.1}×", self.desired.camera.zoom));
                 shell.render_header(ui, |ui| {
@@ -313,6 +311,12 @@ impl SplatViewerState {
                 egui::Color32::WHITE,
             );
         }
+        let loading = crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            response.id.with("splat_load"),
+            self.texture.is_none() && self.error.is_none(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         if let Some(error) = &self.error {
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(16.0)), |ui| {
                 ui.colored_label(
@@ -320,7 +324,7 @@ impl SplatViewerState {
                     format!("Unable to display 3D scene:\n{error}"),
                 );
             });
-        } else if self.texture.is_none() {
+        } else if loading {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,

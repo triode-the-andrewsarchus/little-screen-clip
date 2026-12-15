@@ -87,27 +87,20 @@ impl BinaryDiffViewState {
                 res.diff_blocks.len()
             ));
         }
-        if crate::ui_ext::debounced_busy(
-            ctx,
-            ui.scope_id().with("binary_diff_computing_badge"),
-            self.is_computing,
-            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
-        ) {
-            shell = shell.with_badge("Computing...", Some(hex_to_c32(&palette.harmonies.base)));
-        }
 
         egui::Frame::NONE
             .fill(hex_to_c32(&palette.colors.canvas))
             .show(ui, |ui| {
                 // Zone 1: Header
                 let clicked_hatch = shell.render_header(ui, |ui| {
+crate::ui_ext::loading_icon_slot(ui, ui.scope_id().with("binary_diff_computing_badge"), self.is_computing, "Computing differences…");
                     let swap_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(Icon::Swap), "Swap [S]", palette);
                     if ui.add(swap_btn).on_hover_text("Swap operands (S)").clicked() {
                         self.swap_operands();
                     }
 
                     let copy_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(Icon::Copy), "Summary", palette);
-                    if ui.add(copy_btn).clicked()
+if ui.add_enabled(self.result.is_some(), copy_btn).clicked()
                         && let Some(ref res) = self.result {
                             let mode_label = match res.mode {
                                 little_clip_ops::binary_diff::BinaryDiffMode::Aligned => "Aligned",
@@ -129,13 +122,8 @@ impl BinaryDiffViewState {
                             self.status_toast.set("Summary copied to clipboard!", now);
                         }
 
-                    let diff_panel_label = if self.panel_state.right_collapsed {
-                        "Diffs (Show)"
-                    } else {
-                        "Diffs (Hide)"
-                    };
                     let mut show_diffs = !self.panel_state.right_collapsed;
-                    if clip_ui::buttons::toggle(ui, &mut show_diffs, diff_panel_label)
+if clip_ui::buttons::toggle(ui, &mut show_diffs, "Diffs")
                         .on_hover_text("Toggle Differences Panel")
                         .changed()
                     {

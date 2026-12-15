@@ -41,7 +41,9 @@ fn midi_playback_reports_synthesis_budget_errors() {
     }
     assert!(state.wav_cache.is_none());
     assert!(!state.pending_play && !state.is_playing);
-    let (status, _) = state.feedback(crate::ui_ext::feedback_time()).unwrap();
+    let (status, _) = state
+        .feedback(crate::ui_ext::feedback_time(), false)
+        .unwrap();
     assert!(status.text.contains("audio preview length limit"));
 }
 
@@ -75,7 +77,10 @@ fn stopping_midi_playback_preserves_export_failure_feedback() {
         .set(crate::ui_ext::StatusMessage::error("export failure"), 0.0);
     state.stop();
     assert!(!state.playback_status.is_active(100.0));
-    assert_eq!(state.feedback(100.0).unwrap().0.text, "export failure");
+    assert_eq!(
+        state.feedback(100.0, false).unwrap().0.text,
+        "export failure"
+    );
 }
 
 fn render_inline_midi_pair(
@@ -1255,8 +1260,8 @@ fn test_midi_viewer_render_ui_tracks_and_legend() {
         );
 
         let required_labels = [
-            "Copy Solo Slice (Melody)",
-            "Sel: 0.50s - 1.50s",
+            "Copy MIDI [Ctrl+C]",
+            "Selection: 0.50s - 1.50s",
             "All Tracks",
             "Tracks:",
         ];
@@ -1328,7 +1333,7 @@ fn accepted_midi_export_survives_repeat_copy_stop_and_viewer_drop() {
     );
     state.stop();
     assert_eq!(
-        state.feedback(100.0).unwrap().0.text,
+        state.feedback(100.0, true).unwrap().0.text,
         "Preparing MIDI export…"
     );
     let ctx = egui::Context::default();

@@ -343,7 +343,11 @@ impl MidiViewerState {
         }
     }
 
-    fn feedback(&self, now: f64) -> Option<(crate::ui_ext::StatusMessage, f64)> {
+    fn feedback(
+        &self,
+        now: f64,
+        show_progress: bool,
+    ) -> Option<(crate::ui_ext::StatusMessage, f64)> {
         self.status_toast
             .active(now)
             .into_iter()
@@ -351,6 +355,9 @@ impl MidiViewerState {
             .max_by(|left, right| left.1.total_cmp(&right.1))
             .cloned()
             .or_else(|| {
+                if !show_progress {
+                    return None;
+                }
                 let message = if self.export_pending() {
                     "Preparing MIDI export…"
                 } else if self.is_synthesizing {

@@ -351,12 +351,12 @@ impl MermaidEditor {
             || self.parse_error.is_some()
             || self.paint_notice.is_some()
             || preview.has_status();
-        let reserved_h = if has_notices { 110.0 } else { 40.0 };
+        let reserved_h = 40.0;
         let height = (ui.available_height() - reserved_h).max(100.0);
         let sidebar = (ui.available_width() * 0.32)
             .clamp(150.0, 250.0)
             .min((ui.available_width() - 100.0).max(0.0));
-        ui.horizontal_top(|ui| {
+        let viewport = ui.horizontal_top(|ui| {
             let (rect, response) = ui.allocate_exact_size(
                 egui::vec2((ui.available_width() - sidebar - 10.0).max(1.0), height),
                 Sense::click_and_drag(),
@@ -378,23 +378,19 @@ impl MermaidEditor {
             );
         });
         if has_notices {
-            egui::ScrollArea::vertical()
-                .id_salt("mermaid_notices")
-                .min_scrolled_height(0.0)
-                .max_height(70.0)
-                .show(ui, |ui| {
-                    if let Some(error) = self.error.as_ref().or(self.parse_error.as_ref()) {
-                        if error.starts_with("Graphical editing currently supports") {
-                            ui.small(error);
-                        } else {
-                            ui.colored_label(ui.visuals().error_fg_color, error);
-                        }
+            crate::diagram_preview::show_notices(ui, viewport.response.rect, |ui| {
+                if let Some(error) = self.error.as_ref().or(self.parse_error.as_ref()) {
+                    if error.starts_with("Graphical editing currently supports") {
+                        ui.small(error);
+                    } else {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
                     }
-                    if let Some(notice) = &self.paint_notice {
-                        ui.small(notice);
-                    }
-                    preview.status_ui(ui, Format::Mermaid);
-                });
+                }
+                if let Some(notice) = &self.paint_notice {
+                    ui.small(notice);
+                }
+                preview.status_ui(ui);
+            });
         }
     }
 

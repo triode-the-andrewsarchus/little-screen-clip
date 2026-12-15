@@ -175,7 +175,7 @@ impl MidiViewerState {
                         ui.horizontal_wrapped(|ui| {
                             let play_width = crate::ui_ext::equal_button_width(
                                 ui,
-                                &["Play [Space]", "Pause [Space]", "Synthesizing…"],
+&["Play [Space]", "Pause [Space]"],
                                 true,
                             );
                             // Transport controls
@@ -190,26 +190,16 @@ impl MidiViewerState {
                                     pause_clicked = true;
                                 }
                             } else {
-                                let play_label = if self.is_synthesizing {
-                                    "Synthesizing…"
-                                } else {
-                                    "Play [Space]"
-                                };
                                 let play_btn = clip_ui::buttons::ButtonRole::Primary
                                     .button_with_icon(
-                                        Some(if self.is_synthesizing {
-                                            Icon::Hourglass
-                                        } else {
-                                            Icon::Play
-                                        }),
-                                        play_label,
+Some(Icon::Play), "Play [Space]",
                                         palette,
                                     )
                                     .min_size(egui::Vec2::new(
                                         play_width,
                                         crate::ui_ext::CONTROL_HEIGHT,
                                     ));
-                                if ui.add(play_btn).clicked() {
+if ui.add_enabled(!self.is_synthesizing,play_btn).clicked() {
                                     play_clicked = true;
                                 }
                             }
@@ -253,45 +243,13 @@ impl MidiViewerState {
                                 Some((s, e)) => (e - s).abs() > 0.05,
                                 None => false,
                             };
-                            let copy_label = match (has_sel, self.solo_track) {
-                                (true, Some(st)) => {
-                                    let tname = self
-                                        .data
-                                        .track_names
-                                        .get(st)
-                                        .map(|s| s.as_str())
-                                        .unwrap_or("Track");
-                                    format!("Copy Solo Slice ({tname}) [Ctrl+C]")
-                                }
-                                (true, None) => "Copy Slice [Ctrl+C]".to_string(),
-                                (false, Some(st)) => {
-                                    let tname = self
-                                        .data
-                                        .track_names
-                                        .get(st)
-                                        .map(|s| s.as_str())
-                                        .unwrap_or("Track");
-                                    format!("Copy Solo ({tname}) [Ctrl+C]")
-                                }
-                                (false, None) => "Copy MIDI [Ctrl+C]".to_string(),
-                            };
-                            let copy_min_width = if self.solo_track.is_some() {
-                                crate::ui_ext::equal_button_width(
-                                    ui,
-                                    &[
-                                        "Copy MIDI [Ctrl+C]",
-                                        "Copy Slice [Ctrl+C]",
-                                        copy_label.as_str(),
-                                    ],
-                                    true,
-                                )
-                            } else {
-                                crate::ui_ext::equal_button_width(
-                                    ui,
-                                    &["Copy MIDI [Ctrl+C]", "Copy Slice [Ctrl+C]"],
-                                    true,
-                                )
-                            };
+let copy_label = "Copy MIDI [Ctrl+C]";
+let copy_min_width = crate::ui_ext::equal_button_width(ui, &[copy_label], true);
+let range = if has_sel { "selection" } else { "full score" };
+let hint = match self.solo_track.and_then(|i| self.data.track_names.get(i)) {
+Some(name) => format!("Copy {range} from solo track {name} as MIDI"),
+None => format!("Copy {range} as MIDI"),
+};
                             let copy_btn = clip_ui::buttons::ButtonRole::Secondary
                                 .button_with_icon(Some(Icon::Copy), copy_label, palette)
                                 .min_size(egui::Vec2::new(
@@ -299,32 +257,18 @@ impl MidiViewerState {
                                     crate::ui_ext::CONTROL_HEIGHT,
                                 ));
                             if ui
-                                .add(copy_btn)
-                                .on_hover_text(
-                                    "Export selected region (or full score) as .mid to Left Hand & clipboard",
-                                )
+.add_enabled(!self.export_pending(),copy_btn).on_hover_text(hint)
                                 .clicked()
                             {
                                 copy_clicked = true;
                             }
 
-                            if let Some((s, e)) = self.selected_region
-                                && (e - s).abs() > 0.05 {
-                                    ui.add_space(crate::ui_ext::SPACE_XS);
-                                    let min_s = s.min(e);
-                                    let max_s = s.max(e);
-                                    ui.label(
-                                        egui::RichText::new(format!("Sel: {:.2}s - {:.2}s", min_s, max_s))
-                                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                                            .strong()
-                                            .color(accent),
-                                    );
+ui.add_space(crate::ui_ext::SPACE_XS);
                                     let x_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(Icon::Close), "", palette)
                                         .min_size(egui::Vec2::splat(crate::ui_ext::CONTROL_HEIGHT));
-                                    if ui.add(x_btn).on_hover_text("Clear selection [Esc]").clicked() {
+if ui.add_enabled(has_sel, x_btn).on_hover_text("Clear selection [Esc]").clicked() {
                                         clear_sel_clicked = true;
                                     }
-                                }
 
                             if !zoom_in_header {
                                 ui.with_layout(
@@ -846,7 +790,8 @@ impl MidiViewerState {
                 }
 
                 // 4. Footer
-                let toast_tuple = self.feedback(now);
+let show_progress = crate::ui_ext::debounced_busy(ui.ctx(), ui.scope_id().with("midi_progress"), self.export_pending() || self.is_synthesizing, crate::ui_ext::LOADING_SHOW_DELAY_SECS);
+let toast_tuple = self.feedback(now, show_progress);
                 shell.render_footer(ui, &toast_tuple, now);
             });
         if self.export_pending() {

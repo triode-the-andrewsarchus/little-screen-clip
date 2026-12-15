@@ -419,7 +419,13 @@ impl Preview {
     }
 
     /// Shows a live preview without parsing, decoding or waiting on the UI thread.
-    pub fn show(&mut self, ui: &mut egui::Ui, format: Format, source: &str) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        format: Format,
+        source: &str,
+        palette: &little_clip_core::palette::AppPalette,
+    ) {
         let width = ui.available_width().clamp(1.0, 1536.0);
         let height = self
             .aspect
@@ -449,7 +455,20 @@ impl Preview {
         if format == Format::Mermaid && self.texture.is_some() {
             ui.ctx().request_repaint_after(Duration::from_secs(60));
         }
-        self.status_ui(ui, format);
+        let busy = self.pending.is_some() || self.due.is_some();
+        if busy {
+            ui.ctx().request_repaint_after(Duration::from_millis(30));
+        }
+        paint_updating_badge(
+            &ui.painter_at(rect),
+            ui,
+            rect,
+            busy,
+            &format!("Rendering {}…", format.name()),
+            "diagram_preview_status_busy",
+            palette,
+        );
+        self.status_ui(ui);
     }
 
     fn paint_artwork(&self, ui: &egui::Ui, rect: egui::Rect, image: egui::Rect) {
@@ -467,19 +486,7 @@ impl Preview {
         self.error.is_some() || !self.warnings.is_empty()
     }
 
-    pub(crate) fn status_ui(&self, ui: &mut egui::Ui, format: Format) {
-        let busy = self.pending.is_some() || self.due.is_some();
-        if busy {
-            ui.ctx().request_repaint_after(Duration::from_millis(30));
-        }
-        if crate::ui_ext::debounced_busy(
-            ui.ctx(),
-            ui.scope_id().with("diagram_preview_status_busy"),
-            busy,
-            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
-        ) {
-            ui.label(format!("Rendering {}…", format.name()));
-        }
+    pub(crate) fn status_ui(&self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
             if self.stale && self.texture.is_some() {
@@ -490,6 +497,36 @@ impl Preview {
             ui.colored_label(ui.visuals().warn_fg_color, warning);
         }
     }
+}
+
+/// Float diagnostics over the editor viewport without moving the canvas or its controls.
+pub(crate) fn show_notices(
+    ui: &egui::Ui,
+    viewport: egui::Rect,
+    content: impl FnOnce(&mut egui::Ui),
+) {
+    let bounds = viewport
+        .intersect(ui.clip_rect())
+        .shrink(crate::ui_ext::SPACE_SM);
+    if !bounds.is_positive() {
+        return;
+    }
+    egui::Area::new(ui.scope_id().with("diagram_notices"))
+        .order(egui::Order::Foreground)
+        .movable(false)
+        .fade_in(false)
+        .constrain_to(bounds)
+        .pivot(egui::Align2::LEFT_BOTTOM)
+        .fixed_pos(bounds.left_bottom())
+        .show(ui.ctx(), |ui| {
+            ui.set_max_width((bounds.width() - 24.0).clamp(1.0, 620.0));
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .min_scrolled_height(0.0)
+                    .max_height((bounds.height() - 24.0).clamp(1.0, 76.0))
+                    .show(ui, content);
+            });
+        });
 }
 
 /// Paints a non-disruptive debounced corner pill while retained canvas artwork refreshes.

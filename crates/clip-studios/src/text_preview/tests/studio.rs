@@ -315,8 +315,8 @@ fn text_viewer_chrome_stays_inside_compact_and_wide_hosts() {
         for required in [
             "Copy All",
             "Find (Ctrl+F)",
-            "Wrap: ON",
-            "Lines: ON",
+            "Wrap",
+            "Lines",
             "3 lines",
             "Ctrl+F: Find",
         ] {
