@@ -1074,23 +1074,6 @@ fn render_pack_row(
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                let text_width = (ui.available_width() - 190.0).max(120.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(text_width, 0.0),
-                    egui::Layout::top_down(egui::Align::LEFT),
-                    |ui| {
-                        ui.label(
-                            egui::RichText::new(title)
-                                .strong()
-                                .color(colors.text_primary),
-                        );
-                        ui.label(
-                            egui::RichText::new(description)
-                                .size(SMALL_FONT_SIZE)
-                                .color(colors.text_muted),
-                        );
-                    },
-                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     match state {
                         PackRowState::Installed(status) => {
@@ -1128,6 +1111,23 @@ fn render_pack_row(
                             .monospace()
                             .color(colors.text_muted),
                     );
+                    let text_width = ui.available_width().max(80.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(text_width, 0.0),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            ui.label(
+                                egui::RichText::new(title)
+                                    .strong()
+                                    .color(colors.text_primary),
+                            );
+                            ui.label(
+                                egui::RichText::new(description)
+                                    .size(SMALL_FONT_SIZE)
+                                    .color(colors.text_muted),
+                            );
+                        },
+                    );
                 });
             });
         })
@@ -1162,28 +1162,28 @@ fn render_license_row(
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                let text_width = (ui.available_width() - 180.0).max(120.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(text_width, 0.0),
-                    egui::Layout::top_down(egui::Align::LEFT),
-                    |ui| {
-                        ui.label(
-                            egui::RichText::new(title)
-                                .strong()
-                                .color(colors.text_primary),
-                        );
-                        ui.label(
-                            egui::RichText::new(credit)
-                                .size(SMALL_FONT_SIZE)
-                                .color(colors.text_muted),
-                        );
-                    },
-                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.hyperlink_to("Source ↗", url);
                     if let Some(license) = license {
                         badge_pill(ui, license, None, palette);
                     }
+                    let text_width = ui.available_width().max(80.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(text_width, 0.0),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            ui.label(
+                                egui::RichText::new(title)
+                                    .strong()
+                                    .color(colors.text_primary),
+                            );
+                            ui.label(
+                                egui::RichText::new(credit)
+                                    .size(SMALL_FONT_SIZE)
+                                    .color(colors.text_muted),
+                            );
+                        },
+                    );
                 });
             });
         });

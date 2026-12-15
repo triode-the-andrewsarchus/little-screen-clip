@@ -301,7 +301,7 @@ fn earth_toolbar_renders_cleanly_in_both_appearances() {
             |ctx| {
                 ctx.root_ui(|ui| {
                     egui::CentralPanel::default().show(ui, |ui| {
-                        viewer.earth_toolbar(ui, &palette);
+                        viewer.earth_toolbar(ui, &palette, true);
                     });
                 });
             },
@@ -317,5 +317,6 @@ fn earth_toolbar_renders_cleanly_in_both_appearances() {
         assert!(texts.iter().any(|t| t == "Auto 3D→2D"), "{texts:?}");
         assert!(texts.iter().any(|t| t.starts_with("Layers (")), "{texts:?}");
         assert!(texts.iter().any(|t| t == "Assets & Licenses…"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Fit map"), "{texts:?}");
     }
 }

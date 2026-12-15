@@ -92,9 +92,9 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
 - [x] **C4 — Reclaim File Manager browser & preview space**:
   - Gate `"Clear held files"` on active clipboard; compact icon-only `Hidden` toggle; move Shelf `"Add selected"` / `"Capture clipboard"` to header and narrow row label; hide single-photo viewer filmstrip; right-dock `search/ui.rs` buttons (remove `- 320.0`); anchor `similarity_status_hud`; pin `Search settings` Save/Cancel footer; remove duplicate `"Close"` buttons and Masonry double-filename tooltip.
 
-- [ ] **C5 — Reclaim Studio & Specialized Viewer space**:
+- [x] **C5 — Reclaim Studio & Specialized Viewer space**:
   - [x] C5a (`clip-studios`): condense Audio Inspect/Stems/HF/Digital Decode, Binary Diff header/Blocks pill & 68 px cards, MIDI single-button track solo, Text Preview triple stats, PDF duplicate page counter & inline close button, Subtitle chrome, Image View deduplicated EXIF & Markup no-op Reset removal, Mermaid `show_source: false` & conditional notice boxes.
-  - [ ] C5b (`clip-file-manager`): `multisample` 145 px bottom void; non-resizable 56%/32% sidebars in `pulse_view`/`flowgraph_view`; Earth empty left sidebar; remaining `- N` layout hacks.
+  - [x] C5b (`clip-file-manager`): `multisample` 145 px bottom void; non-resizable 56%/32% sidebars in `pulse_view`/`flowgraph_view`; Earth empty left sidebar; remaining `- N` layout hacks.
 
 ---
 

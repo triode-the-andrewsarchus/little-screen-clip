@@ -12,7 +12,12 @@ use little_clip_core::{
 use std::sync::Arc;
 
 impl Viewer {
-    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+    pub(super) fn toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        show_zoom_controls: bool,
+    ) {
         if let Some(sight) = self.sight.as_ref() {
             self.sky_toolbar(ui, palette, sight.title.clone());
         } else if let Some(center) = self.solar_system.as_ref().map(|view| view.center) {
@@ -22,7 +27,7 @@ impl Viewer {
         } else if self.world.is_some() {
             self.world_toolbar(ui, palette);
         } else {
-            self.earth_toolbar(ui, palette);
+            self.earth_toolbar(ui, palette, show_zoom_controls);
         }
     }
 
@@ -73,7 +78,12 @@ impl Viewer {
         }
     }
 
-    pub(super) fn earth_toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+    pub(super) fn earth_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        show_zoom_controls: bool,
+    ) {
         let terrain_available =
             self.downloader.status.has_gebco || self.downloader.status.local_hgt_count > 0;
         let active_layers = [
@@ -187,6 +197,10 @@ impl Viewer {
                 .clicked()
             {
                 self.show_assets_panel = !self.show_assets_panel;
+            }
+            if show_zoom_controls {
+                ui.separator();
+                self.zoom_controls(ui, palette);
             }
         });
     }

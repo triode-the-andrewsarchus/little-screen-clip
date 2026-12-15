@@ -123,9 +123,13 @@ impl Viewer {
         }
         shell.render_header(ui, |_| {});
         if self.capture.signals.len() > 1 {
-            let width = (ui.available_width() * 0.56).clamp(120.0, 640.0);
+            let avail = ui.available_width();
+            let default_w = (avail * 0.42).clamp(180.0, 520.0);
+            let max_w = (avail * 0.70).max(200.0);
             egui::Panel::left("ir_signal_bank")
-                .exact_size(width)
+                .resizable(true)
+                .default_size(default_w)
+                .size_range(160.0..=max_w)
                 .show(ui, |ui| self.signal_list(ui));
             egui::Frame::new()
                 .inner_margin(egui::Margin {

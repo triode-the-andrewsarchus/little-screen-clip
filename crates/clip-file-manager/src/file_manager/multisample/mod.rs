@@ -632,10 +632,17 @@ impl Viewer {
             explorer::Mode::Mapping => "Keys → · velocity ↑ · click / drag to hear the mapping",
         };
         ui.small(hint);
+        let bottom_reserve = if self.audio.is_some() {
+            112.0
+        } else if self.error.is_some() {
+            64.0
+        } else {
+            38.0
+        };
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(
                 ui.available_width(),
-                (ui.available_height() - 145.0).max(60.0),
+                (ui.available_height() - bottom_reserve).max(60.0),
             ),
             egui::Sense::hover(),
         );
@@ -827,7 +834,7 @@ impl Viewer {
         ui.label(format!("{} instruments", self.document.instruments.len()));
         let mut instrument = self.instrument;
         egui::ComboBox::from_id_salt("multisample-instrument")
-            .width(ui.available_width() - 10.0)
+            .width(ui.available_width().max(40.0))
             .selected_text(
                 self.document
                     .instruments

@@ -118,25 +118,27 @@ impl ConstellationState {
         ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
         self.render_history_controls(ui, palette);
         ui.horizontal(|ui| {
-            let width = (ui.available_width() - 120.0).max(40.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.pack_bank.name)
-                    .desired_width(width)
-                    .hint_text("Pack name"),
-            );
-            if ui
-                .add_enabled(
-                    !self.writing_pack(),
-                    ButtonRole::Primary.button("Save pack", palette).compact(),
-                )
-                .clicked()
-            {
-                let root = self
-                    .current_indexed_folder
-                    .as_deref()
-                    .unwrap_or(current_folder);
-                self.save_bank(root.to_path_buf(), self.pack_bank.clone());
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        !self.writing_pack(),
+                        ButtonRole::Primary.button("Save pack", palette).compact(),
+                    )
+                    .clicked()
+                {
+                    let root = self
+                        .current_indexed_folder
+                        .as_deref()
+                        .unwrap_or(current_folder);
+                    self.save_bank(root.to_path_buf(), self.pack_bank.clone());
+                }
+                let width = ui.available_width().max(40.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.pack_bank.name)
+                        .desired_width(width)
+                        .hint_text("Pack name"),
+                );
+            });
         });
         ui.add_space(4.0);
         self.render_pad_grid(ui);

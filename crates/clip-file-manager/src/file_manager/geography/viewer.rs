@@ -332,6 +332,9 @@ impl Viewer {
         let colors = WorkbenchColors::from_palette(palette);
         let showing_earth =
             self.solar_system.is_none() && self.world.is_none() && self.sight.is_none();
+        let has_left_sidebar =
+            showing_earth && (photos.is_some() || !self.document.features.is_empty());
+        let show_zoom_in_toolbar = showing_earth && !has_left_sidebar;
         self.download_prompt_banner(ui, palette, colors, showing_earth);
         if self.show_assets_panel {
             self.assets_modal(ui.ctx(), palette, colors, showing_earth);
@@ -341,7 +344,7 @@ impl Viewer {
             world.poll(ui.ctx(), &self.downloader.assets_dir, &self.world_maps);
         }
         let layout = StudioPanelLayout {
-            left: showing_earth,
+            left: has_left_sidebar,
             right: self.finder.open,
             bottom: true,
             bottom_height: timeline::HEIGHT,
@@ -372,7 +375,7 @@ impl Viewer {
         }
         ui.scope_builder(egui::UiBuilder::new().max_rect(layout.center), |ui| {
             ui.set_clip_rect(layout.center.intersect(ui.clip_rect()));
-            self.toolbar(ui, palette);
+            self.toolbar(ui, palette, show_zoom_in_toolbar);
 
             if !self.paint_astronomy(ui, colors) {
                 self.paint_map(ui, colors, photos);

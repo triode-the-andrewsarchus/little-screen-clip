@@ -7,7 +7,7 @@ pub(super) mod strip;
 use crate::file_manager::navigation::{self, Wheel};
 use crate::{file_source::ReadCheck, ui_appearance::WorkbenchColors};
 use canvas::{Camera, Highlights, Scene};
-use egui::{Layout as UiLayout, PointerButton, ScrollArea, Sense, Ui, Vec2, vec2};
+use egui::{PointerButton, ScrollArea, Sense, Ui, Vec2, vec2};
 use little_clip_core::{
     engineering::flowgraph::{self, Direction, Endpoint, Graph, Layout, Preview, Setting, Step},
     palette::AppPalette,
@@ -129,19 +129,18 @@ impl Viewer {
         self.toolbar(ui);
         let size = ui.available_size_before_wrap();
         if size.x >= 680.0 {
-            let panel = (size.x * 0.32).clamp(250.0, 440.0);
-            ui.horizontal(|ui| {
-                self.canvas(
-                    ui,
-                    vec2((size.x - panel - 11.0).max(100.0), size.y.max(120.0)),
-                    colors,
-                );
-                ui.allocate_ui_with_layout(
-                    vec2(panel, size.y),
-                    UiLayout::top_down(egui::Align::Min),
-                    |ui| self.inspector(ui, size.y),
-                );
-            });
+            let default_w = (size.x * 0.28).clamp(220.0, 380.0);
+            let max_w = (size.x * 0.55).max(240.0);
+            egui::Panel::right("flowgraph_inspector")
+                .resizable(true)
+                .default_size(default_w)
+                .size_range(180.0..=max_w)
+                .show(ui, |ui| {
+                    let h = ui.available_height().max(120.0);
+                    self.inspector(ui, h);
+                });
+            let canvas_size = ui.available_size().max(vec2(100.0, 120.0));
+            self.canvas(ui, canvas_size, colors);
         } else {
             let canvas_height = (size.y * 0.57).max(100.0);
             self.canvas(ui, vec2(size.x, canvas_height), colors);

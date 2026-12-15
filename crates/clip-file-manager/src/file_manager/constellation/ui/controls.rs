@@ -49,20 +49,27 @@ impl ConstellationState {
                                 |progress| format!("{:.0}% · {elapsed:.1}s", progress * 100.0),
                             );
                             ui.horizontal(|ui| {
-                                let width = (ui.available_width() - 85.0).max(20.0);
-                                ui.add(
-                                    egui::ProgressBar::new(self.indexing_progress.unwrap_or(0.0))
-                                        .fill(ui.visuals().widgets.active.fg_stroke.color)
-                                        .animate(true)
-                                        .desired_width(width)
-                                        .text(text),
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add(ButtonRole::Secondary.button("Cancel", palette))
+                                            .clicked()
+                                        {
+                                            self.cancel_indexing();
+                                        }
+                                        let width = ui.available_width().max(20.0);
+                                        ui.add(
+                                            egui::ProgressBar::new(
+                                                self.indexing_progress.unwrap_or(0.0),
+                                            )
+                                            .fill(ui.visuals().widgets.active.fg_stroke.color)
+                                            .animate(true)
+                                            .desired_width(width)
+                                            .text(text),
+                                        );
+                                    },
                                 );
-                                if ui
-                                    .add(ButtonRole::Secondary.button("Cancel", palette))
-                                    .clicked()
-                                {
-                                    self.cancel_indexing();
-                                }
                             });
                             ui.label(
                                 egui::RichText::new(status)

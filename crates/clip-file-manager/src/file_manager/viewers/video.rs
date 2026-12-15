@@ -400,12 +400,38 @@ fn controls(
         {
             player.set_playing(!player.playing());
         }
-        let seconds = transport.seek_ui(ui, player, copies);
-        ui.label(format!(
+        let displayed_seconds = transport
+            .seek_preview
+            .unwrap_or(player.position_ms as f64 / 1000.0);
+        let max_clock = format!(
             "{} / {}",
-            clock((seconds * 1000.0) as u64),
+            clock(player.duration_ms),
             clock(player.duration_ms)
-        ));
+        );
+        let clock_font = egui::TextStyle::Body.resolve(ui.style());
+        let clock_width = ui
+            .fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(max_clock, clock_font, egui::Color32::WHITE)
+                    .size()
+                    .x
+            })
+            .ceil()
+            + 4.0;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(clock_width, crate::ui_ext::CONTROL_HEIGHT),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    ui.label(format!(
+                        "{} / {}",
+                        clock((displayed_seconds * 1000.0) as u64),
+                        clock(player.duration_ms)
+                    ));
+                },
+            );
+            transport.seek_ui(ui, player, copies);
+        });
     });
 }
 
@@ -422,7 +448,7 @@ impl Transport {
             .seek_preview
             .unwrap_or(player.position_ms as f64 / 1000.0);
         let duration = (player.duration_ms as f64 / 1000.0).max(0.001);
-        let width = (ui.available_width() - 125.0).max(40.0);
+        let width = ui.available_width().max(40.0);
         let seek = if let Some(timeline) = &self.timeline {
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click_and_drag());
