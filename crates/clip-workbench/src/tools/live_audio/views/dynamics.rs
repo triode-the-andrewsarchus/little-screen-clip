@@ -49,7 +49,13 @@ pub(super) fn popover(
         });
 }
 
-fn slider(ui: &mut Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, unit: &str) {
+fn slider(
+    ui: &mut Ui,
+    label: &str,
+    v: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    unit: &str,
+) -> bool {
     ui.horizontal(|ui| {
         let name = ui.add_sized(
             [83., 23.],
@@ -62,24 +68,78 @@ fn slider(ui: &mut Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive
                 .suffix(unit)
                 .max_decimals(1),
         )
-        .labelled_by(name.id);
-    });
+        .labelled_by(name.id)
+        .changed()
+    })
+    .inner
 }
 
-pub(super) fn amp_eq(ui: &mut Ui, s: &mut Signal, active: bool) {
+fn mini_knob(ui: &mut Ui, name: &str, position: f32, ink: Color32) -> egui::Response {
+    let (r, response) = ui.allocate_exact_size(vec2(29., 29.), Sense::click_and_drag());
+    draw_knob(ui, r.center(), 12., position, ink);
+    response
+        .accessible_name(name)
+        .on_hover_cursor(egui::CursorIcon::ResizeVertical)
+}
+
+fn adjusted(response: &egui::Response, position: f32) -> f32 {
+    if response.double_clicked() {
+        return 0.5;
+    }
+    let delta = response.drag_delta();
+    (position + (delta.x - delta.y) / 150.).clamp(0., 1.)
+}
+
+// A manual input or output edit establishes a new center. Stop both gains
+// at the first limit so sweeping back to zero restores that exact pair.
+fn set_drive(s: &mut Signal, drive: &mut f32, requested: f32) {
+    let delta = (requested - *drive).clamp(
+        (-24. - s.amp_in).max(s.amp_out - 24.),
+        (24. - s.amp_in).min(s.amp_out + 24.),
+    );
+    s.amp_in += delta;
+    s.amp_out -= delta;
+    *drive += delta;
+}
+
+pub(super) fn amp_eq(ui: &mut Ui, s: &mut Signal, drive: &mut f32, active: bool) {
+    ui.add_enabled_ui(active, |ui| {
+        ui.spacing_mut().item_spacing.x = 4.;
+        ui.label("Drive");
+        let position = (*drive + 24.) / 48.;
+        let response = mini_knob(ui, "Amp drive", position, trace_color(ui, rig::VIOLET));
+        if response.dragged() || response.double_clicked() {
+            set_drive(s, drive, 48. * adjusted(&response, position) - 24.);
+        }
+        response
+            .on_hover_text(format!(
+                "Drive {:+.1} dB\nInput {:+.1} dB · Output {:+.1} dB\n\
+            Drag up for more drive. Double-click to restore manual gains.",
+                *drive, s.amp_in, s.amp_out
+            ))
+            .on_disabled_hover_text("Choose an amp or pedal first");
+    });
     let response = ui
         .add_enabled(active, egui::Button::new("EQ ▾"))
         .on_disabled_hover_text("Choose an amp or pedal first")
         .on_hover_text("Adjust drive, three-band EQ and output");
     popover(&response, "Amp & pedal", 327., |ui| {
-        slider(ui, "Input", &mut s.amp_in, -24.0..=24., " dB");
+        let mut requested = *drive;
+        if slider(ui, "Drive", &mut requested, -24.0..=24., " dB") {
+            set_drive(s, drive, requested);
+        }
+        let input_changed = slider(ui, "Input", &mut s.amp_in, -24.0..=24., " dB");
         ui.separator();
         for (band, label) in s.eq.iter_mut().zip(["Low", "Mid", "High"]) {
             slider(ui, label, band, -12.0..=12., " dB");
         }
         ui.separator();
-        slider(ui, "Output", &mut s.amp_out, -24.0..=24., " dB");
+        let output_changed = slider(ui, "Output", &mut s.amp_out, -24.0..=24., " dB");
+        if input_changed || output_changed {
+            *drive = 0.;
+        }
         if ui.button("Reset amp controls").clicked() {
+            *drive = 0.;
             s.eq = [0.; 3];
             s.amp_in = 0.;
             s.amp_out = 0.;
@@ -92,30 +152,26 @@ pub(super) fn controls(ui: &mut Ui, c: &mut Settings) {
         ui.spacing_mut().item_spacing.x = 5.;
         ui.toggle_value(&mut c.enabled, "Comp")
             .on_hover_text("Compression before the amp · stereo linked");
-        let (r, response) = ui.allocate_exact_size(vec2(29., 29.), Sense::click_and_drag());
-        if response.dragged() {
-            let delta = response.drag_delta();
-            c.threshold = (c.threshold - (delta.x - delta.y) * 0.36).clamp(-54., 0.);
-            c.enabled = true;
-        }
-        if response.double_clicked() {
-            c.threshold = Settings::default().threshold;
-        }
-        let amount = -c.threshold / 54.;
         let color = if c.enabled {
             trace_color(ui, AQUA)
         } else {
             ui.visuals().weak_text_color()
         };
-        draw_knob(ui, r.center(), 12., amount, color);
-        response
-            .accessible_name("Compression amount")
-            .on_hover_cursor(egui::CursorIcon::ResizeVertical)
-            .on_hover_text(format!(
-                "Compression {:.0}% · {:.1} dBFS\nDrag up for more. Double-click to reset.",
-                amount * 100.,
-                c.threshold
-            ));
+        let response = mini_knob(ui, "Compression amount", c.amount, color);
+        if response.dragged() || response.double_clicked() {
+            c.amount = adjusted(&response, c.amount);
+            c.enabled = true;
+        }
+        let curve = c.curve();
+        response.on_hover_text(format!(
+            "Compression {:.0}% · {:.1} dBFS · {:.1}:1\nAttack {:.1} ms · Release {:.0} ms\n\
+                 Drag up for more. Double-click for 50%.",
+            c.amount * 100.,
+            curve.threshold,
+            curve.ratio,
+            curve.attack,
+            curve.release
+        ));
         let settings = ui
             .button("▾")
             .accessible_name("Compressor settings")
@@ -125,15 +181,57 @@ pub(super) fn controls(ui: &mut Ui, c: &mut Settings) {
 }
 
 fn settings_panel(ui: &mut Ui, c: &mut Settings) {
-    slider(ui, "Threshold", &mut c.threshold, -54.0..=0., " dBFS");
-    slider(ui, "Ratio", &mut c.ratio, 1.0..=20., ":1");
-    slider(ui, "Attack", &mut c.attack, 0.2..=100., " ms");
-    slider(ui, "Release", &mut c.release, 15.0..=1500., " ms");
+    let mut percent = c.amount * 100.;
+    if slider(ui, "Amount", &mut percent, 0.0..=100., " %") {
+        c.amount = percent / 100.;
+    }
+    ui.separator();
+    let curve = c.curve();
+    let base = c.nominal();
+    for (name, value, nominal, trim, range, unit) in [
+        (
+            "Threshold",
+            curve.threshold,
+            base.threshold,
+            &mut c.trim.threshold,
+            -54.0..=0.,
+            " dBFS",
+        ),
+        (
+            "Ratio",
+            curve.ratio,
+            base.ratio,
+            &mut c.trim.ratio,
+            1.0..=20.,
+            ":1",
+        ),
+        (
+            "Attack",
+            curve.attack,
+            base.attack,
+            &mut c.trim.attack,
+            0.2..=100.,
+            " ms",
+        ),
+        (
+            "Release",
+            curve.release,
+            base.release,
+            &mut c.trim.release,
+            15.0..=1500.,
+            " ms",
+        ),
+    ] {
+        let mut edited = value;
+        if slider(ui, name, &mut edited, range, unit) {
+            *trim = edited - nominal;
+        }
+    }
     ui.checkbox(&mut c.high_pass, "80 Hz high-pass on detector")
         .on_hover_text("Reduce pumping on low notes. The audio keeps its full bass response.");
     ui.separator();
     if c.auto {
-        c.makeup = c.makeup_gain();
+        c.makeup = c.makeup_gain(c.curve());
     }
     ui.checkbox(&mut c.auto, "Auto makeup");
     ui.add_enabled_ui(!c.auto, |ui| {
@@ -151,4 +249,28 @@ fn settings_panel(ui: &mut Ui, c: &mut Settings) {
             };
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drive_stops_at_either_limit_and_restores_the_manual_pair() {
+        let mut signal = Signal {
+            amp_in: 8.,
+            amp_out: 3.,
+            ..Default::default()
+        };
+        let mut drive = 0.;
+        for (requested, expected) in [
+            (6., (14., -3.)),
+            (24., (24., -13.)),
+            (-24., (-13., 24.)),
+            (0., (8., 3.)),
+        ] {
+            set_drive(&mut signal, &mut drive, requested);
+            assert_eq!((signal.amp_in, signal.amp_out), expected);
+        }
+    }
 }

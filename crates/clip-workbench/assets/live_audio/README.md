@@ -51,8 +51,11 @@ Assign both monitor outputs or neither. The generator requires both.
 The instrument chain processes the DI or pedal returns in this order.
 
 1. **Comp** applies linked stereo compression before the amp. It starts off
-   in the live rig. Drag up on the knob to lower the threshold. The arrow
-   opens attack, release, ratio and threshold controls. **Auto makeup**
+   in the live rig. Drag up for a lower threshold, higher ratio, quicker
+   attack and longer release. Short accents recover quickly. Sustained
+   playing adds a slower release tail. The arrow shows the linked values
+   and lets you fine-tune them. Your adjustments follow the knob.
+   **Auto makeup**
    compensates for part of the gain reduction. **Makeup** drives the wet
    path into gentle saturation, **Blend** mixes it with the dry signal and
    **Level** adjusts the result. The 80 Hz high-pass affects detection only.

@@ -2,12 +2,18 @@
 //! filter never touches the audio path.
 use super::engine::{Sample, blend, mix::Fader::*};
 
-pub(super) struct Settings {
-    pub enabled: bool,
+#[derive(Clone, Copy, Default)]
+pub(super) struct Curve {
     pub threshold: f32,
     pub ratio: f32,
     pub attack: f32,
     pub release: f32,
+}
+
+pub(super) struct Settings {
+    pub enabled: bool,
+    pub amount: f32,
+    pub trim: Curve,
     pub auto: bool,
     pub makeup: f32,
     pub blend: f32,
@@ -19,10 +25,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: false,
-            threshold: -24.,
-            ratio: 4.,
-            attack: 12.,
-            release: 140.,
+            amount: 0.5,
+            trim: Curve::default(),
             auto: true,
             makeup: 0.,
             blend: 85.,
@@ -33,10 +37,32 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn makeup_gain(&self) -> f32 {
+    // Keep the user's edits relative to the knob, even if a sweep hits
+    // a slider limit. A round trip must recover the exact original setting.
+    pub fn nominal(&self) -> Curve {
+        let a = self.amount;
+        Curve {
+            threshold: -16. - 24. * a,
+            ratio: 1. + a * (2. + 4. * a),
+            attack: 24. * 0.25_f32.powf(a),
+            release: 90. + 100. * a,
+        }
+    }
+
+    pub fn curve(&self) -> Curve {
+        let base = self.nominal();
+        Curve {
+            threshold: (base.threshold + self.trim.threshold).clamp(-54., 0.),
+            ratio: (base.ratio + self.trim.ratio).clamp(1., 20.),
+            attack: (base.attack + self.trim.attack).clamp(0.2, 100.),
+            release: (base.release + self.trim.release).clamp(15., 1500.),
+        }
+    }
+
+    pub fn makeup_gain(&self, curve: Curve) -> f32 {
         if self.auto {
-            // Recover half the gain reduction at a nominal -12 dBFS peak.
-            ((-12. - self.threshold).max(0.) * (1. - self.ratio.recip()) * 0.5).min(15.)
+            // Recover half the reduction at a nominal -18 dBFS pick peak.
+            ((-18. - curve.threshold).max(0.) * (1. - curve.ratio.recip()) * 0.5).min(9.)
         } else {
             self.makeup
         }
@@ -49,6 +75,7 @@ pub(super) struct Compressor {
     pole: f32,
     peak: f32,
     reduction: f32,
+    sustained: f32,
 }
 
 impl Compressor {
@@ -59,6 +86,7 @@ impl Compressor {
             pole: 1. - (-std::f32::consts::TAU * 80. / rate as f32).exp(),
             peak: 0.,
             reduction: 0.,
+            sustained: 0.,
         }
     }
 
@@ -87,6 +115,16 @@ impl Compressor {
                 m[Release]
             };
             self.reduction += (target - self.reduction) / (1. + ms * self.samples_per_ms);
+            // A sustained phrase builds a second, slower release tail.
+            // Brief picks barely charge it and recover at the dialed rate.
+            let memory_ms = if self.reduction > self.sustained {
+                250.
+            } else {
+                2. * m[Release]
+            };
+            self.sustained +=
+                (self.reduction - self.sustained) / (1. + memory_ms * self.samples_per_ms);
+            self.reduction = self.reduction.max(0.4 * self.sustained);
             if m[CompBlend] == 0. && m[CompLevel] == 1. {
                 continue;
             }
@@ -165,5 +203,73 @@ mod tests {
             ..Default::default()
         };
         assert!((run(c, 40.).1 - 0.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn amount_increases_reduction_and_retains_manual_offsets_at_the_limits() {
+        let mut c = Settings {
+            enabled: true,
+            ..Default::default()
+        };
+        let mut previous = 0.;
+        for amount in [0., 0.25, 0.5, 0.75, 1.] {
+            let (reduction, peak) = run(
+                Settings {
+                    amount,
+                    enabled: true,
+                    ..Default::default()
+                },
+                440.,
+            );
+            if amount == 0. {
+                assert_eq!(peak, 0.4);
+            } else {
+                assert!(reduction > previous + 1.);
+            }
+            previous = reduction;
+        }
+        c.trim.attack = -9.;
+        c.trim.ratio = 15.;
+        c.amount = 1.;
+        assert_eq!(c.curve().attack, 0.2);
+        assert_eq!(c.curve().ratio, 20.);
+        c.amount = 0.5;
+        assert_eq!(c.curve().attack, 3.);
+        assert_eq!(c.curve().ratio, 18.);
+    }
+
+    #[test]
+    fn a_short_accent_recovers_faster_than_a_held_note() {
+        let mix = Mix::from(&Signal {
+            comp: Settings {
+                enabled: true,
+                high_pass: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let remaining = |duration| {
+            let mut c = Compressor::new(48000);
+            let mut s = Sample {
+                mix,
+                ..Default::default()
+            };
+            for i in 0..duration {
+                s.frame.audio = [0.4; 2];
+                c.process(std::slice::from_mut(&mut s));
+                if i == 239 {
+                    assert!(c.reduction > 2. && c.reduction < 6.);
+                }
+            }
+            let initial = c.reduction;
+            for _ in 0..48 * 350 {
+                s.frame.audio = [0.; 2];
+                c.process(std::slice::from_mut(&mut s));
+            }
+            c.reduction / initial
+        };
+        let short = remaining(48 * 80);
+        let long = remaining(48 * 1500);
+        assert!(short < 0.13 && long > 1.5 * short, "{short} {long}");
     }
 }
