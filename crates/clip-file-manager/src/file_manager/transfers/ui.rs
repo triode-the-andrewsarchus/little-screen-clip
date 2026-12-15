@@ -112,11 +112,11 @@ impl Transfers {
                 ui.spinner();
                 ui.add(
                     egui::Label::new(format!(
-                        "{}: {}/{} · {} bytes · {}",
+                        "{}: {}/{} · {} · {}",
                         progress.title,
                         progress.done,
                         progress.total,
-                        progress.bytes,
+                        little_clip_core::file_inventory::format_size(progress.bytes),
                         display_path(&progress.current)
                     ))
                     .truncate(),

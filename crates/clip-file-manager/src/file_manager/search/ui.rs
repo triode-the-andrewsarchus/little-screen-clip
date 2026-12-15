@@ -427,14 +427,18 @@ if self.search.automatic { label.clone().on_hover_text("Search as you type in th
         let color = clip_ui::ui_ext::contrast_text_c32(colors.raised, Some(semantic), &palette);
         let tooltip = blocked.map(str::to_owned).unwrap_or_else(|| match root {
             None => "Not indexed. Click to enroll this folder and its eligible subfolders.".into(),
-            Some(root) => format!(
-                "{} · {} files · {} vectors\n{}\n{}",
-                root.state,
-                root.files,
-                root.vectors,
-                root.error.as_deref().unwrap_or_default(),
-                message
-            ),
+            Some(root) => [
+                format!(
+                    "{} · {} files · {} indexed items",
+                    root.state, root.files, root.vectors
+                ),
+                root.error.clone().unwrap_or_default(),
+                message.clone(),
+            ]
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
         });
         let response = ui
             .add_enabled(
@@ -509,7 +513,7 @@ fn index_menu(
     ui.set_max_width(380.0);
     ui.label("Local semantic search");
     if let Some(backend) = backend {
-        ui.small(format!("Inference: {backend}"));
+        ui.small(format!("Processing on {backend}"));
     }
     if !message.is_empty() {
         ui.small(message);
@@ -519,7 +523,10 @@ fn index_menu(
     }
     ui.separator();
     if let Some(root) = root {
-        ui.label(format!("{} files · {} vectors", root.files, root.vectors));
+        ui.label(format!(
+            "{} files · {} indexed items",
+            root.files, root.vectors
+        ));
         if ui.button("Rebuild index").clicked() {
             command = Some(Command::Rebuild(root.path.clone()));
             ui.close();
@@ -529,11 +536,23 @@ fn index_menu(
             ui.close();
         }
     }
-    if ui.button("Install embedding model and runtime").on_hover_text("Downloads checksum-verified model weights (about 865 MB) and builds the pinned local inference runtime.").clicked() {
-                command = Some(Command::Setup); ui.close();
-            }
-    if ui.button("Install answer model").on_hover_text("Downloads the pinned local Qwen3.5-9B Q8 model and vision projector (about 10.7 GB) for temporary question/answer columns. Missing embedding weights add about 865 MB; the local runtime is also built if needed.").clicked() {
-        command = Some(Command::SetupAnswer); ui.close();
+    if ui
+        .button("Install semantic search")
+        .on_hover_text("Downloads about 865 MB and sets up local search.")
+        .clicked()
+    {
+        command = Some(Command::Setup);
+        ui.close();
+    }
+    if ui
+        .button("Install answer model")
+        .on_hover_text(
+            "Downloads about 10.7 GB for local answers, plus 865 MB if semantic search is missing.",
+        )
+        .clicked()
+    {
+        command = Some(Command::SetupAnswer);
+        ui.close();
     }
     command
 }

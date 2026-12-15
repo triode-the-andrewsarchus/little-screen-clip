@@ -630,10 +630,12 @@ impl Viewer {
         }
         let hint = match self.explorer.mode {
             explorer::Mode::Harmony => {
-                "Fifths → · major thirds ↘ · click / drag chords · wheel: zoom · right-drag: pan"
+                "Fifths across · Major thirds diagonally · Drag to play · Wheel to zoom · Right-drag to pan"
             }
             explorer::Mode::Pads => "Click a named recording to audition its original pitch",
-            explorer::Mode::Mapping => "Keys → · velocity ↑ · click / drag to hear the mapping",
+            explorer::Mode::Mapping => {
+                "Keys across · Velocity increases upward · Click or drag to listen"
+            }
         };
         ui.small(hint);
         let bottom_reserve = 112.0;

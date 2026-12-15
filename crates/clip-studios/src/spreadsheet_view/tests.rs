@@ -1348,7 +1348,7 @@ fn spreadsheet_header_controls_fit_compact_and_wide_hosts() {
         let required_labels = [
             "Sheet overview",
             "Copy Table",
-            "Filter cells...",
+            "Filter cells…",
             "Calc",
             "Overview",
             "Archive",
@@ -1379,7 +1379,7 @@ fn spreadsheet_header_controls_fit_compact_and_wide_hosts() {
             );
             if matches!(
                 label,
-                "Sheet overview" | "Copy Table" | "Filter cells..." | "Calc"
+                "Sheet overview" | "Copy Table" | "Filter cells…" | "Calc"
             ) {
                 header_text_rects.push((label, text_rect));
             }

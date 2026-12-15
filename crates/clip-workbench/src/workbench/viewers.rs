@@ -339,7 +339,7 @@ impl WorkbenchApp {
                     let edit_resp = ui.add_sized(
                         [ui.available_width(), ui_ext::CONTROL_HEIGHT],
                         egui::TextEdit::singleline(&mut prompt.input_text)
-                            .hint_text("Type input text here..."),
+                            .hint_text("Type input text here…"),
                     );
 
                     if prompt.first_frame {
@@ -353,10 +353,8 @@ impl WorkbenchApp {
                     ui.add_space(crate::ui_ext::SPACE_MD);
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let submit_btn = ui.add(
-                                ButtonRole::Primary
-                                    .button("Execute & Run [Enter]", &self.ui_palette),
-                            );
+                            let submit_btn =
+                                ui.add(ButtonRole::Primary.button("Run [Enter]", &self.ui_palette));
                             let cancel_btn = ui.add(
                                 ButtonRole::Secondary.button("Cancel [Esc]", &self.ui_palette),
                             );

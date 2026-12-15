@@ -75,11 +75,11 @@ pub(super) fn read_with(
         .run_cancellable(token)
         .map_err(|e| format!("Native sample-map reader: {e}"))?;
     if !result.status.success() || result.stdout_truncated {
-        return Err("Native sample-map reader rejected this instrument or exceeded its resource budget. Protected containers, unsupported monoliths and missing native helper/Bubblewrap dependencies cannot be opened.".into());
+        return Err("Cannot open this instrument. It may be protected, too large, or require a sample reader that is unavailable.".into());
     }
     let instruments: Vec<Instrument> = serde_json::from_slice(&result.stdout)
         .map_err(|e| format!("Invalid native sample-map response: {e}"))?;
-    let doc=Document {instruments,notes:vec!["Sampler mapping metadata from the separate native reader. Instrument scripts, effects, modulators, group conditions and pitch processing are not executed. Audition plays only a chosen external raw sample; embedded/library samples and NCW extraction are unavailable.".into()],pcm:None};
+    let doc=Document {instruments,notes:vec!["Preview plays external samples only. Instrument scripts, effects and embedded samples are unavailable.".into()],pcm:None};
     doc.validate()?;
     Ok(doc)
 }

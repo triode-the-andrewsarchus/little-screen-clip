@@ -202,7 +202,7 @@ fn render_eject_button(
 
     if !super::popup_open(ui.ctx()) {
         let label = if kind == MountKind::FuseBinwalk {
-            "Unmount fuse-binwalk"
+            "Unmount archive"
         } else {
             "Eject / Unmount"
         };
@@ -246,7 +246,7 @@ fn mount_context_menu(
         }
         if entry.is_removable {
             let label = if entry.kind == MountKind::FuseBinwalk {
-                "Unmount fuse-binwalk"
+                "Unmount archive"
             } else {
                 "Eject / Unmount"
             };

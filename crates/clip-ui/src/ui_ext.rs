@@ -1391,6 +1391,14 @@ pub fn badge_pill(ui: &mut egui::Ui, label: &str, accent: Option<Color32>, palet
         });
 }
 
+/// Pair a chart color with a readable label that uses the current theme.
+pub fn legend_item(ui: &mut Ui, color: Color32, label: &str) {
+    let side = ui.text_style_height(&TextStyle::Small) * 0.8;
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 2., color);
+    ui.small(label);
+}
+
 /// Quiet uppercase section header with a subtle bottom hairline for sidebars and panels.
 pub fn section_header(ui: &mut egui::Ui, title: &str, palette: &AppPalette) {
     let colors = WorkbenchColors::from_palette(palette);

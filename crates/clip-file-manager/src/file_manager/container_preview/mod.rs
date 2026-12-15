@@ -133,7 +133,7 @@ impl Previews {
                     .text("Maximum items"),
             );
             ui.label("Open folders with the square folder icon.");
-            ui.small("Direct contents come first. Spare space can show smaller nested contents, up to three layers. At most 32 container observations are retained.");
+            ui.small("Direct contents come first. Spare space can show smaller nested contents, up to three layers.");
         });
         self.configure(options.automatic, options.small_items);
     }

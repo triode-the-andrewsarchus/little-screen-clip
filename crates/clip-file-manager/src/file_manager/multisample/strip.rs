@@ -128,10 +128,10 @@ impl Preview {
         if active && self.focused {
             ui.colored_label(
                 colors.accent,
-                egui::RichText::new("MIDI · soft ↓ · loud ↑").small(),
+                egui::RichText::new("MIDI · louder at the top").small(),
             );
         } else {
-            ui.small("Soft ↓ · loud ↑");
+            ui.small("Louder at the top");
         }
     }
     pub fn show(

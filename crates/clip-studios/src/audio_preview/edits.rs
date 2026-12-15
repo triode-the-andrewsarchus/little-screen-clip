@@ -846,7 +846,7 @@ impl AudioPreviewState {
             self.status_toast = Some((
                 crate::ui_ext::StatusMessage::new(
                     crate::icons::Icon::Alert,
-                    "Audio analysis still loading...".to_string(),
+                    "Audio analysis still loading…".to_string(),
                 ),
                 now,
             ));

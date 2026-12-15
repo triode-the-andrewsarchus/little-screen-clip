@@ -21,8 +21,8 @@ impl DeskewMethod {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Manual => "Manual · 4 points",
-            Self::UvDoc => "UVDoc",
-            Self::SyntheticDoc => "SyntheticDoc",
+            Self::UvDoc => "Automatic",
+            Self::SyntheticDoc => "Alternative",
         }
     }
 
@@ -217,7 +217,6 @@ impl ImagePreviewState {
             ui.colored_label(hex_to_c32(&palette.diff_del), error);
         }
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label("Runs locally · model included");
     }
 
     pub(crate) fn render_document_unwarp_preview(

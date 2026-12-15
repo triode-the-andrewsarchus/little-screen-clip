@@ -473,7 +473,7 @@ impl ConstellationState {
 
         self.indexing_started = Some(Instant::now());
         self.indexing_progress = None;
-        self.indexing_status = Some("Scanning directory tree for audio samples...".to_string());
+        self.indexing_status = Some("Scanning directory tree for audio samples…".to_string());
     }
 
     /// Cancels any currently active indexing job.
@@ -819,7 +819,7 @@ impl ConstellationState {
                 match msg {
                     IndexProgress::Scanning { files_found } => {
                         self.indexing_status =
-                            Some(format!("Discovered {} audio files...", files_found));
+                            Some(format!("Discovered {} audio files…", files_found));
                     }
                     IndexProgress::Indexing {
                         processed,

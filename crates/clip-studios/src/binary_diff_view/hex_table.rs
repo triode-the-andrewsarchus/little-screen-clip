@@ -24,18 +24,14 @@ impl BinaryDiffViewState {
                         ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
                         ui.add_space(crate::ui_ext::SPACE_SM);
                         ui.label(
-                            egui::RichText::new(
-                                "Aligning binary sequences using Myers LCS diff...",
-                            )
-                            .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
-                            .color(
-                                crate::ui_ext::contrast_text_c32_on(
+                            egui::RichText::new("Aligning binary sequences…")
+                                .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
+                                .color(crate::ui_ext::contrast_text_c32_on(
                                     hex_to_c32(&palette.colors.canvas),
                                     hex_to_c32(&palette.colors.canvas),
                                     Some(hex_to_c32(&palette.harmonies.base)),
                                     palette,
-                                ),
-                            ),
+                                )),
                         );
                     } else if !self.is_computing {
                         crate::ui_ext::empty_state(

@@ -122,7 +122,7 @@ impl Viewer {
         if let Some(left) = layout.left {
             ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                 ui.set_clip_rect(left.intersect(ui.clip_rect()));
-                self.details(ui);
+                self.details(ui, WorkbenchColors::from_palette(palette));
             });
         }
         ui.scope_builder(egui::UiBuilder::new().max_rect(layout.center), |ui| {
@@ -201,7 +201,7 @@ impl Viewer {
             .checked_sub(1)
             .and_then(|index| self.document.moves.get(index))
     }
-    fn details(&mut self, ui: &mut egui::Ui) {
+    fn details(&mut self, ui: &mut egui::Ui, colors: WorkbenchColors) {
         if ui
             .add(
                 egui::Slider::new(&mut self.progress, 0..=self.document.moves.len())
@@ -211,7 +211,15 @@ impl Viewer {
         {
             self.source_scroll = true;
         }
-        ui.label("Accent: feed / cutting\nGreen: extrusion\nMuted: rapid travel");
+        ui.horizontal_wrapped(|ui| {
+            for (color, label) in [
+                (colors.accent, "Feed / cutting"),
+                (colors.success, "Extrusion"),
+                (colors.text_muted, "Rapid travel"),
+            ] {
+                clip_ui::ui_ext::legend_item(ui, color, label);
+            }
+        });
         egui::ScrollArea::vertical().id_salt("toolpath-details").auto_shrink([false,false]).min_scrolled_height(0.0).show(ui,|ui|{
             if let Some(movement)=self.current(){
                 ui.strong(format!("Source line {}",movement.line));
@@ -220,7 +228,7 @@ impl Viewer {
                 ui.label(if movement.rapid {"Rapid travel"} else if movement.extruding {"Extruding"} else {"Feed / cutting move"});
             }
             for note in &self.document.notes {ui.add(egui::Label::new(note).wrap());}
-            ui.label("Arc drawing uses intervals of at most 2 degrees. Length is the sampled path, not a machine cycle estimate. G90/G91 also reset extrusion mode; M82/M83 can override it.");
+            ui.label("Length estimates the sampled path. Arcs use steps up to 2°. G90/G91 reset extrusion mode. M82/M83 override it.");
         });
     }
 }

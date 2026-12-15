@@ -83,16 +83,8 @@ impl Viewer {
                     .small()
                     .color(colors.text_muted),
             );
-            ui.label(
-                egui::RichText::new("· Cue coverage")
-                    .small()
-                    .color(colors.accent),
-            );
-            ui.label(
-                egui::RichText::new("· Simultaneous")
-                    .small()
-                    .color(colors.danger),
-            );
+            clip_ui::ui_ext::legend_item(ui, colors.accent, "Cue coverage");
+            clip_ui::ui_ext::legend_item(ui, colors.danger, "Simultaneous");
         });
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), 36.0), egui::Sense::click());

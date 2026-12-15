@@ -261,7 +261,7 @@ impl Settings {
                     ui.small("One absolute folder address per line. These locations are searched after local matching fails; saving them does not index them.");
                     ui.add(egui::TextEdit::multiline(&mut self.locations).desired_rows(3).desired_width(f32::INFINITY));
                     ui.collapsing("Semantic relevance thresholds", |ui| {
-                        ui.small("Higher values omit weaker meaning matches. Filename and keyword matches remain available. Changing thresholds does not rebuild vectors.");
+                        ui.small("Higher values omit weaker meaning matches. Filename and keyword matches remain available. The index stays unchanged.");
                         for modality in ["text", "image", "audio"] {
                             let default = FileSearchConfig::default_semantic_floor(modality);
                             let value = self.draft.semantic_floors.entry(modality.into()).or_insert(default);
@@ -277,7 +277,7 @@ impl Settings {
                     ui.separator();
                     ui.collapsing("Offline results", |ui| {
                         ui.checkbox(&mut self.draft.show_offline_results, "Show offline results");
-                        ui.small("Embedding queries can include last-known matches from unavailable indexed folders. Results use a metadata list; reconnect and refresh before opening, copying or collecting them. Save preferences to apply.");
+                        ui.small("Search can show saved matches from offline folders. Reconnect and refresh before opening or copying a match.");
                     });
                     clip_ui::ui_ext::section_header(ui, "Indexed folders", palette);
                     if roots.is_empty() { ui.small("No enrolled folders"); }
@@ -293,7 +293,7 @@ impl Settings {
                         });
                     }
                     ui.collapsing("Index storage limits", |ui| {
-                        ui.small("Soft limits for the database, WAL and pending writes. Model weights are separate. Reaching a limit pauses indexing and preserves existing data.");
+                        ui.small("Indexing pauses at the storage limit and keeps existing data. Models use separate storage.");
                         ui.horizontal(|ui| { ui.label("MiB"); ui.add(egui::DragValue::new(&mut self.draft.limits.max_mib).range(16..=1_048_576)); });
                         ui.horizontal(|ui| { ui.label("Vectors"); ui.add(egui::DragValue::new(&mut self.draft.limits.max_vectors).range(1..=100_000_000)); });
                     });

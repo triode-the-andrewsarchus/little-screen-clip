@@ -823,7 +823,7 @@ impl AudioPreviewState {
                             .strong()
                             .color(hex_to_c32(&palette.colors.text_primary))));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(clip_ui::buttons::ButtonRole::Secondary.button("Browse...", palette))
+                        if ui.add(clip_ui::buttons::ButtonRole::Secondary.button("Browse…", palette))
                             .on_hover_text("Choose destination folder via file manager dialog").clicked() {
                             self.start_browse_directory(now);
                         }

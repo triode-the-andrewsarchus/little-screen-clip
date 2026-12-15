@@ -648,7 +648,7 @@ impl ConstellationState {
             painter.text(
                 wave_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Loading waveform...",
+                "Loading waveform…",
                 egui::FontId::proportional(10.0),
                 ui.visuals().weak_text_color(),
             );
@@ -879,14 +879,14 @@ impl ConstellationState {
     }
 }
 
-/// Shortens a label at Unicode scalar boundaries, including room for an ASCII ellipsis.
+/// Shortens a label at Unicode scalar boundaries, including room for an ellipsis.
 pub(in crate::file_manager::constellation) fn short_label(value: &str, limit: usize) -> String {
     if value.chars().nth(limit).is_some() {
         format!(
-            "{}...",
+            "{}…",
             value
                 .chars()
-                .take(limit.saturating_sub(3))
+                .take(limit.saturating_sub(1))
                 .collect::<String>()
         )
     } else {

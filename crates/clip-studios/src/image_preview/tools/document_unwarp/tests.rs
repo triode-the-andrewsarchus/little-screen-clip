@@ -341,7 +341,7 @@ fn document_controls_expose_all_methods_and_only_syntheticdoc_illumination() {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(
-            text.contains("Manual") && text.contains("UVDoc") && text.contains("SyntheticDoc"),
+            text.contains("Manual") && text.contains("Automatic") && text.contains("Alternative"),
             "{text}"
         );
         assert_eq!(

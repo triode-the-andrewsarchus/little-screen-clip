@@ -119,12 +119,12 @@ ui.add_enabled_ui(selected.is_some(), |ui| {
                             .color(hex_to_c32(&palette.harmonies.base)),
                     );
 
-                    // Selection Mode Toggle: Block Select | Paint | Point (SAM)
+                    // Selection Mode Toggle: Block Select | Paint | Point
                     ui.horizontal(|ui| {
                         let modes = [
                             (InpaintSelectionMode::Rectangle, "Block Select"),
                             (InpaintSelectionMode::Brush, "Paint"),
-                            (InpaintSelectionMode::PointSam, "Point (SAM)"),
+                            (InpaintSelectionMode::PointSam, "Point"),
                         ];
                         for (mode, label) in modes {
                             let is_active = self.redaction_state.inpaint_mode == mode;

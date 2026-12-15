@@ -321,7 +321,14 @@ impl Viewer {
             .with_badge(format!("{unit} {} / {count}", selected + 1), None);
         if matches!(&*self.book, Publication::Epub(_)) {
             shell = shell.with_badge(
-                format!("{} · {}", self.book.title(), self.book.authors().join(", ")),
+                [
+                    self.book.title().to_string(),
+                    self.book.authors().join(", "),
+                ]
+                .into_iter()
+                .filter(|s| !s.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join(" · "),
                 None,
             );
         }

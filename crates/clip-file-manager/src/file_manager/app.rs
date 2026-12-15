@@ -728,9 +728,9 @@ impl FileManagerApp {
         let state = &self.browser.constellation;
         let busy = state.active_job.is_some();
         let label = if state.is_indexing_folder(&folder) {
-            "Indexing this folder in background..."
+            "Indexing this folder in background…"
         } else if busy {
-            "Indexing another folder in background..."
+            "Indexing another folder in background…"
         } else if state.is_folder_already_indexed(&folder) {
             "Re-index folder into sample constellation (recursive)"
         } else {

@@ -1332,7 +1332,7 @@ fn overlay_mode_retains_previous_texture_during_tolerance_recompute() {
     );
     assert!(!ready.shapes.iter().any(|clipped| matches!(
         &clipped.shape,
-        egui::Shape::Text(t) if t.galley.text() == "Comparing Images..."
+        egui::Shape::Text(t) if t.galley.text() == "Comparing images…"
     )));
 
     // Simulate tolerance adjustment starting a new background overlay job without clearing texture.
@@ -1357,7 +1357,7 @@ fn overlay_mode_retains_previous_texture_during_tolerance_recompute() {
     assert!(
         !recomputing.shapes.iter().any(|clipped| matches!(
             &clipped.shape,
-            egui::Shape::Text(t) if t.galley.text() == "Comparing Images..."
+            egui::Shape::Text(t) if t.galley.text() == "Comparing images…"
         )),
         "tolerance recompute must not blank the viewport with a modal card"
     );

@@ -588,7 +588,7 @@ fn binary_diff_keeps_chrome_footer_and_search_positions_invariant() {
     let pending_inspect_y = text_pos(&pending, "INSPECT:")
         .expect("footer inspect prompt")
         .y;
-    let pending_search_x = text_pos(&pending, "Search Hex / ASCII...")
+    let pending_search_x = text_pos(&pending, "Search hex or ASCII…")
         .expect("search field hint")
         .x;
 
@@ -611,7 +611,7 @@ fn binary_diff_keeps_chrome_footer_and_search_positions_invariant() {
         (pending_inspect_y - ready_inspect_y).abs() < 1.0,
         "footer inspect Y jumped after result loaded: {pending_inspect_y} -> {ready_inspect_y}"
     );
-    let ready_search_x = text_pos(&ready, "Search Hex / ASCII...")
+    let ready_search_x = text_pos(&ready, "Search hex or ASCII…")
         .expect("ready search hint")
         .x;
     assert!(

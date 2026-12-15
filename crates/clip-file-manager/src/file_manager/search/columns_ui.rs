@@ -49,11 +49,14 @@ impl FileManager {
                             folder.focused == column.id,
                             format!("{} / {}", column.finished, column.total),
                         )
-                        .on_hover_text(format!(
-                            "{}\n{}",
-                            column.title,
-                            column.query.date_summary().unwrap_or_default()
-                        ))
+                        .on_hover_text(
+                            format!(
+                                "{}\n{}",
+                                column.title,
+                                column.query.date_summary().unwrap_or_default()
+                            )
+                            .trim_end(),
+                        )
                         .clicked()
                     {
                         folder.focused = column.id;
@@ -238,7 +241,7 @@ impl Columns {
                             }
                         });
                 } else {
-                    ui.label("Waiting for bounded source extraction and local answering.");
+                    ui.label("Reading the source and preparing an answer…");
                 }
             });
         }

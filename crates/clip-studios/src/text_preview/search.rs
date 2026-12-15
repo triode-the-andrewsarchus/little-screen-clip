@@ -293,7 +293,7 @@ impl TextPreviewState {
                     Icon::Search.ui(ui, 15.0, hex_to_c32(&palette.colors.text_secondary));
 
                     let search_edit = egui::TextEdit::singleline(&mut self.find_query)
-                        .hint_text("Find in text (Enter for next, Shift+Enter for prev)...");
+                        .hint_text("Find in text (Enter for next, Shift+Enter for prev)…");
 
                     let search_width = ui.available_width().clamp(120.0, 280.0);
                     let response =

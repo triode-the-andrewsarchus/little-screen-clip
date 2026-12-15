@@ -89,7 +89,7 @@ impl ImagePreviewState {
                     ui.add_sized(
                         [left_w - 24.0, crate::ui_ext::CONTROL_HEIGHT],
                         egui::TextEdit::singleline(&mut self.film_sim_state.search_query)
-                            .hint_text("Filter stocks...")
+                            .hint_text("Filter stocks…")
                             .desired_width(left_w - 24.0),
                     );
                     ui.add_space(crate::ui_ext::SPACE_XS);

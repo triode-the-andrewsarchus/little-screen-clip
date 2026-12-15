@@ -736,7 +736,7 @@ impl ImagePreviewState {
 
             // Save As button
             let save_btn = clip_ui::buttons::ButtonRole::Primary
-                .button_with_icon(Some(Icon::Save), "Save As...", palette)
+                .button_with_icon(Some(Icon::Save), "Save As…", palette)
                 .stroke(Stroke::new(1.0_f32, hex_to_c32(&palette.diff_add)));
             if ui
                 .add(save_btn)

@@ -197,7 +197,7 @@ fn run_inpaint_helper(
         .map_err(|error| error.to_string())?;
     if !result.status.success() {
         return Err(format!(
-            "LaMa process exited with {}: {}",
+            "Object removal stopped with {}: {}",
             result.status,
             result.stderr_lossy()
         ));
@@ -277,20 +277,20 @@ pub fn run_native_lama_inpaint(
     }
 
     let mut session = crate::onnx_runtime::load_session(model_path)
-        .map_err(|e| format!("ORT model load failed: {e}"))?;
+        .map_err(|e| format!("Could not load image processing tools: {e}"))?;
 
     let img_tensor = ort::value::Tensor::from_array(img_arr)
-        .map_err(|e| format!("ORT image tensor conversion failed: {e}"))?;
+        .map_err(|e| format!("Could not prepare the image: {e}"))?;
     let mask_tensor = ort::value::Tensor::from_array(mask_arr)
-        .map_err(|e| format!("ORT mask tensor conversion failed: {e}"))?;
+        .map_err(|e| format!("Could not prepare the selection: {e}"))?;
 
     let outputs = session
         .run(ort::inputs![img_tensor, mask_tensor])
-        .map_err(|e| format!("ORT inference failed: {e}"))?;
+        .map_err(|e| format!("Image processing failed: {e}"))?;
 
     let out_tensor = outputs[0]
         .try_extract_array::<f32>()
-        .map_err(|e| format!("Failed to extract output tensor: {e}"))?;
+        .map_err(|e| format!("Could not read the repaired image: {e}"))?;
 
     if out_tensor.shape() != [1, 3, padded_h as usize, padded_w as usize] {
         return Err(format!(

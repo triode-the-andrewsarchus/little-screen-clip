@@ -167,16 +167,16 @@ fn program_path() -> PathBuf {
 }
 
 fn invoke(request: CommandRequest, cancel: &AtomicBool) -> Result<String, String> {
-    let result = request
-        .run_cancellable(cancel)
-        .map_err(|error| match error {
+    let result = request.run_cancellable(cancel).map_err(|error| {
+        match error {
             CommandError::Spawn { source, .. }
                 if matches!(source.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) =>
             {
-                "Could not start the Sigrok helper. Install pkg-config, the libsigrokdecode development package, and its decoder catalog, then run ./launch.sh files. For a separate installation, set LITTLE_CLIP_SIGROK_DECODER to the executable path.".into()
+ "Could not start the signal decoder. Check that the decoder and its catalog are installed.".into()
             }
             error => error.to_string(),
-        })?;
+        }
+    })?;
     if !result.status.success() {
         let stderr = result.stderr_lossy();
         let detail = stderr.lines().rev().find(|line| !line.trim().is_empty());

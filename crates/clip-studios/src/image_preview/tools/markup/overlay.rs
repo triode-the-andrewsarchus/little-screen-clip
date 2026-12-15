@@ -366,7 +366,7 @@ impl ImagePreviewState {
                     let is_editing = self.markup_state.editing_text_idx == Some(i);
 
                     let display_str = if text.is_empty() {
-                        "Type text here..."
+                        "Type text here…"
                     } else {
                         text.as_str()
                     };

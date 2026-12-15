@@ -10,8 +10,8 @@ pub enum OcrEngine {
 impl OcrEngine {
     pub fn label(&self) -> &'static str {
         match self {
-            OcrEngine::GlmOcr => "GLM-OCR (Default • 0.9B VLM)",
-            OcrEngine::Tesseract => "Tesseract (Quick Local)",
+            OcrEngine::GlmOcr => "Detailed",
+            OcrEngine::Tesseract => "Quick",
         }
     }
 
@@ -113,7 +113,7 @@ impl ImagePreviewState {
         self.ocr_input_stamp = Some(snapshot.input_stamp);
         self.ocr_state.in_progress = true;
         self.ocr_state.error = None;
-        self.ocr_state.status_text = Some(format!("Starting {}...", engine.label()));
+        self.ocr_state.status_text = Some(format!("Starting {} recognition…", engine.label()));
         self.submit_ocr_attempt(jobs);
     }
 
@@ -341,24 +341,24 @@ impl ImagePreviewState {
 
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.label(
-            egui::RichText::new("OCR ENGINE")
+            egui::RichText::new("Recognition mode")
                 .size(crate::ui_ext::BODY_FONT_SIZE)
                 .strong()
                 .color(text),
         );
         ui.add_space(crate::ui_ext::SPACE_XS);
         let engine_width =
-            crate::ui_ext::wrapped_equal_button_width(ui, &["GLM-OCR", "Tesseract"], false, 2);
+            crate::ui_ext::wrapped_equal_button_width(ui, &["Detailed", "Quick"], false, 2);
         ui.horizontal_wrapped(|ui| {
             for (engine, label, tooltip) in [
                 (
                     OcrEngine::GlmOcr,
-                    "GLM-OCR",
-                    "Vision-language OCR for structured and difficult images",
+                    "Detailed",
+                    "For complex images and tables",
                 ),
                 (
                     OcrEngine::Tesseract,
-                    "Tesseract",
+                    "Quick",
                     "Fast local OCR for clean printed text",
                 ),
             ] {
@@ -476,8 +476,8 @@ impl ImagePreviewState {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
                                 egui::RichText::new(match self.ocr_state.engine {
-                                    OcrEngine::GlmOcr => "GLM-OCR 0.9B",
-                                    OcrEngine::Tesseract => "Tesseract",
+                                    OcrEngine::GlmOcr => "Detailed",
+                                    OcrEngine::Tesseract => "Quick",
                                 })
                                 .size(crate::ui_ext::BODY_FONT_SIZE)
                                 .strong()
@@ -749,7 +749,7 @@ pub(crate) fn run_png_ocr(
     let start = std::time::Instant::now();
     let (python_bin, script_path) = command;
     let _ = tx.send(OcrMsg::Progress(format!(
-        "Launching OCR engine ({})...",
+        "Starting text recognition ({})…",
         engine_arg
     )));
 

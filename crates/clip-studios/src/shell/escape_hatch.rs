@@ -98,7 +98,7 @@ impl EscapeHatchLauncher {
                     .launch_handoff()
                     .is_ok()
                 {
-                    Ok("Opened in default application via xdg-open".to_string())
+                    Ok("Opened in default application".to_string())
                 } else {
                     Err(format!(
                         "Failed to launch '{}' (tool not installed)",
@@ -174,10 +174,7 @@ mod tests {
             "/bin/true",
         );
 
-        assert_eq!(
-            result,
-            Ok("Opened in default application via xdg-open".into())
-        );
+        assert_eq!(result, Ok("Opened in default application".into()));
     }
 
     #[test]

@@ -134,7 +134,12 @@ impl FileManager {
                                 .sum();
                             let noun = if target_grids == 1 { "grid" } else { "grids" };
                             ui.label(format!(
-                                "{target_grids} target {noun} ({target_photos} photos)"
+                                "{target_grids} target {noun} ({target_photos} {})",
+                                if target_photos == 1 {
+                                    "photo"
+                                } else {
+                                    "photos"
+                                }
                             ));
                         }
                     });

@@ -439,7 +439,7 @@ fn test_ocr_cancellation_and_cleanup() {
     let mut state = ImagePreviewState::from_item(&item, &config).unwrap();
 
     state.ocr_state.in_progress = true;
-    state.ocr_state.status_text = Some("Processing image with GLM-OCR...".into());
+    state.ocr_state.status_text = Some("Recognizing text…".into());
     let control = std::sync::Arc::new(ImageToolProcessControl::new());
     state.ocr_process_control = Some(control.clone());
 

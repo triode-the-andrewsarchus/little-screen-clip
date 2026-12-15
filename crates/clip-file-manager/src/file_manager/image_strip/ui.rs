@@ -318,9 +318,9 @@ fn hash_ui(
                 ui.ctx().copy_text(hash.to_owned());
             }
             let explanation = if half == 0 {
-                "If these are the exact same for two images, it means the images are pixel-for-pixel identical.\nSHA-256 hashes the entire file, including encoding and metadata. Images with identical pixels can still have different file hashes."
+                "SHA-256 covers the entire file. Identical pixels can still have different hashes when encoding or metadata differs."
             } else {
-                "Use this to spot visually similar images, including resized or recompressed copies. The colors summarize the image's coarse color; the 8×8 grid describes its light/dark structure. Similar colors and patterns suggest similarity, but do not prove the images are identical."
+                "Compare colors and light patterns to spot resized or recompressed copies. A close match suggests similar images."
             };
             if !super::super::ui::popup_open(ui.ctx()) {
                 response.on_hover_text(format!(

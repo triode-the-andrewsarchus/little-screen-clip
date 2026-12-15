@@ -106,7 +106,7 @@ pub fn run_native_background_removal_with_progress(
     }
 
     if let Some(ref cb) = on_progress {
-        cb(0.15, "Resizing and normalizing image (1024x1024)...");
+        cb(0.15, "Preparing image…");
     }
 
     let resized = image::imageops::resize(image, 1024, 1024, image::imageops::FilterType::Triangle);
@@ -126,10 +126,10 @@ pub fn run_native_background_removal_with_progress(
     }
 
     let mut session = crate::onnx_runtime::load_session(model_path)
-        .map_err(|e| format!("ORT model load failed: {e}"))?;
+        .map_err(|e| format!("Could not load image processing tools: {e}"))?;
 
     let img_tensor = ort::value::Tensor::from_array(img_arr)
-        .map_err(|e| format!("ORT image tensor conversion failed: {e}"))?;
+        .map_err(|e| format!("Could not prepare the image: {e}"))?;
 
     if let Some(ref cb) = on_progress {
         cb(0.35, "Removing background…");
@@ -137,10 +137,10 @@ pub fn run_native_background_removal_with_progress(
 
     let outputs = session
         .run(ort::inputs![img_tensor])
-        .map_err(|e| format!("ORT inference failed: {e}"))?;
+        .map_err(|e| format!("Image processing failed: {e}"))?;
 
     if let Some(ref cb) = on_progress {
-        cb(0.95, "Extracting alpha matte and compositing...");
+        cb(0.95, "Applying transparency…");
     }
 
     let out_tensor = outputs[0]
@@ -211,7 +211,7 @@ pub fn run_native_depth_map_with_progress(
     }
 
     if let Some(ref cb) = on_progress {
-        cb(0.15, "Resizing and normalizing image (518x518)...");
+        cb(0.15, "Preparing image…");
     }
 
     let resized = image::imageops::resize(image, 518, 518, image::imageops::FilterType::Triangle);
@@ -231,10 +231,10 @@ pub fn run_native_depth_map_with_progress(
     }
 
     let mut session = crate::onnx_runtime::load_session(model_path)
-        .map_err(|e| format!("ORT model load failed: {e}"))?;
+        .map_err(|e| format!("Could not load image processing tools: {e}"))?;
 
     let img_tensor = ort::value::Tensor::from_array(img_arr)
-        .map_err(|e| format!("ORT image tensor conversion failed: {e}"))?;
+        .map_err(|e| format!("Could not prepare the image: {e}"))?;
 
     if let Some(ref cb) = on_progress {
         cb(0.35, "Estimating depth map…");
@@ -242,10 +242,10 @@ pub fn run_native_depth_map_with_progress(
 
     let outputs = session
         .run(ort::inputs![img_tensor])
-        .map_err(|e| format!("ORT inference failed: {e}"))?;
+        .map_err(|e| format!("Image processing failed: {e}"))?;
 
     if let Some(ref cb) = on_progress {
-        cb(0.95, "Normalizing depth map values...");
+        cb(0.95, "Finishing depth map…");
     }
 
     let out_tensor = outputs[0]
@@ -1400,7 +1400,7 @@ mod bounded_job_tests {
 
         tx.send(BgRemovalMsg::ProgressFraction {
             fraction: 0.35,
-            status: "Running FeyNoBg neural network inference...".into(),
+            status: "Removing background…".into(),
         })
         .unwrap();
 
@@ -1408,7 +1408,7 @@ mod bounded_job_tests {
         assert_eq!(state.bg_removal_progress, Some(0.35));
         assert_eq!(
             state.bg_removal_status.as_deref(),
-            Some("Running FeyNoBg neural network inference...")
+            Some("Removing background…")
         );
 
         let res_img = RgbaImage::new(16, 16);

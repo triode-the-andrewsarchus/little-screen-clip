@@ -612,7 +612,7 @@ fn transfer_model(
         expected_model_size(model_name)
     };
     let total_mb = expected.map_or(100.0, |bytes| bytes as f32 / 1_000_000.0);
-    on_progress(0.01, &format!("Connecting to download {model_name}..."));
+    on_progress(0.01, &format!("Connecting to download {model_name}…"));
     let mut last_progress = Instant::now();
     let output = request
         .arg("--output")

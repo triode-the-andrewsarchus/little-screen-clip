@@ -245,11 +245,7 @@ impl Controls {
         ui.horizontal(|ui| {
             ui.label("Sort");
             egui::ComboBox::from_id_salt("search_control_sort")
-                .selected_text(if self.sort.is_empty() {
-                    "Relevance / existing order"
-                } else {
-                    &self.sort
-                })
+                .selected_text(sort_label(&self.sort))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
                         &mut self.sort,
@@ -267,7 +263,7 @@ impl Controls {
                     ] {
                         for direction in ["asc", "desc"] {
                             let value = format!("{field}:{direction}");
-                            ui.selectable_value(&mut self.sort, value.clone(), value);
+                            ui.selectable_value(&mut self.sort, value.clone(), sort_label(&value));
                         }
                     }
                 });
@@ -276,6 +272,29 @@ impl Controls {
             ui.small("Uses the selected reference image; current folder only.");
         }
     }
+}
+fn sort_label(sort: &str) -> String {
+    let Some((field, dir)) = sort.split_once(':') else {
+        return "Relevance / existing order".into();
+    };
+    let name = match field {
+        "dhash" => "Image fingerprint",
+        "modified" => "Modified",
+        "created" => "Created",
+        "name" => "Name",
+        "type" => "Type",
+        "size" => "Size",
+        "similarity" => "Similarity",
+        _ => field,
+    };
+    format!(
+        "{name} · {}",
+        if dir == "asc" {
+            "ascending"
+        } else {
+            "descending"
+        }
+    )
 }
 fn mode_name(mode: Mode) -> &'static str {
     match mode {

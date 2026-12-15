@@ -1018,7 +1018,7 @@ fn paint_tile_hover_preview(
 fn photo_mode_label(mode: PhotoMode) -> &'static str {
     match mode {
         PhotoMode::Masonry => "Masonry Grid",
-        PhotoMode::Similarity => "Similarity Canvas (1x1)",
+        PhotoMode::Similarity => "Similarity canvas",
         PhotoMode::Globe => "Globe",
     }
 }

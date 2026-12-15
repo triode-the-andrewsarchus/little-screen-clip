@@ -897,7 +897,7 @@ fn render_auto_actions(
                 layout.behavior = ui
                     .label(
                         egui::RichText::new(
-                            "↳ Behavior: Cleaned link is placed directly into the active hand; original untracked URL is preserved in Undo [Z] for instant bypass.",
+                            "The active hand gets the cleaned link. Press Z to restore the original.",
                         )
                         .small()
                         .color(colors.text_muted),
@@ -1057,7 +1057,7 @@ impl eframe::App for PromptApp {
                     [ui.available_width(), ui_ext::CONTROL_HEIGHT],
                     egui::TextEdit::singleline(&mut self.input_text)
                         .font(egui::TextStyle::Body)
-                        .hint_text("Enter input text..."),
+                        .hint_text("Enter input text…"),
                 );
 
                 if self.first_frame {
@@ -1078,7 +1078,7 @@ impl eframe::App for PromptApp {
                         ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                         if pending_visible {
                             ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
-                            ui.label("Waiting for daemon operation to finish…");
+                            ui.label("Finishing the current action…");
                         } else if let Some(error) = &self.error {
                             Icon::Alert.ui(
                                 ui,
@@ -1105,7 +1105,7 @@ impl eframe::App for PromptApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let submit_btn = ui.add(
                             clip_ui::buttons::ButtonRole::Primary
-                                .button("Execute & Run [Enter]", &self.palette),
+                                .button("Run [Enter]", &self.palette),
                         );
                         let cancel_btn = ui.add(
                             clip_ui::buttons::ButtonRole::Secondary

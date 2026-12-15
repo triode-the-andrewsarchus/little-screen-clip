@@ -236,7 +236,7 @@ impl NodeCanvasState {
                     let resp = ui.add_sized(
                         [ui.available_width(), CONTROL_HEIGHT],
                         egui::TextEdit::singleline(&mut self.catalog_search).hint_text(
-                            "Search nodes or tags (e.g. caption, frame, normalize, python)...",
+                            "Search nodes or tags (e.g. caption, frame, normalize, python)…",
                         ),
                     );
                     if !ui.is_sizing_pass() && std::mem::take(&mut self.catalog_focus_pending) {
@@ -307,7 +307,7 @@ impl NodeCanvasState {
                                                 |ui| {
                                                     let add_btn =
                                                         clip_ui::buttons::ButtonRole::Primary
-                                                            .button("+ Add", palette);
+                                                            .button("Add", palette);
                                                     if ui.add(add_btn).clicked() {
                                                         let spawn_pos = self
                                                             .spawn_node_pos
@@ -389,7 +389,7 @@ impl NodeCanvasState {
         recipes_dir: &Path,
     ) {
         let title = if self.save_is_save_as {
-            "Save Recipe As..."
+            "Save Recipe As…"
         } else {
             "Save Pipeline Recipe"
         };

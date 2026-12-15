@@ -92,7 +92,7 @@ impl SpreadsheetViewerState {
                     ui.add_sized(
                         [search_width, crate::ui_ext::CONTROL_HEIGHT],
                         egui::TextEdit::singleline(&mut self.search_query)
-                            .hint_text("Filter cells..."),
+                            .hint_text("Filter cells…"),
                     );
                 });
 

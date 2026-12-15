@@ -406,8 +406,9 @@ fn entry_card_meta(entry: &Entry, color: egui::Color32) -> Card {
                 })
                 .unwrap_or_default(),
             format!(
-                "{} files · {}",
+                "{} {} · {}",
                 paths.len(),
+                if paths.len() == 1 { "file" } else { "files" },
                 if *cut { "Move" } else { "Copy" }
             ),
         ),

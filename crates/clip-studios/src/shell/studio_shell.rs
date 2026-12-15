@@ -802,7 +802,7 @@ impl<'a> StudioShell<'a> {
                         })
                     })
                     .unwrap_or(&self.title);
-                let title_tooltip = if show_badges {
+                let title_tooltip = if show_badges || self.badges.is_empty() {
                     self.title.clone()
                 } else {
                     format!(
@@ -1253,7 +1253,7 @@ mod tests {
                                 );
                                 action_rects.push(
                                     ui.add(crate::ui_ext::action_button(
-                                        "Save As...",
+                                        "Save As…",
                                         Color32::GREEN,
                                         &palette,
                                     ))
@@ -1294,7 +1294,7 @@ mod tests {
                 "6000×6000 (1:1)",
                 "WEBP",
                 "554.4 KB",
-                "Save As...",
+                "Save As…",
                 "Copy",
                 "Open in…",
             ];

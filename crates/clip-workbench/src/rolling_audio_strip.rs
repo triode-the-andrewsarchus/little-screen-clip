@@ -419,7 +419,7 @@ impl RollingAudioStripState {
                         .size(crate::ui_ext::BODY_FONT_SIZE),
                 );
 
-                ui.checkbox(&mut self.use_dadaspec, "Dadaspec")
+                ui.checkbox(&mut self.use_dadaspec, "Stereo spectrum")
                     .on_hover_text("Mirrored stereo mel spectrogram");
 
                 // Refresh Snapshot button
@@ -439,7 +439,7 @@ impl RollingAudioStripState {
                 if refresh_btn.clicked() {
                     self.load_snapshot();
                 }
-                refresh_btn.on_hover_text("Reload latest rolling audio buffer from daemon (F5)");
+                refresh_btn.on_hover_text("Refresh recent audio (F5)");
 
                 if self.render_feedback(ui, palette, now)
                     || (self.snapshot_job.is_some() && !self.is_loaded)
@@ -801,7 +801,7 @@ fn fetch_snapshot(cancel: &AtomicBool) -> Result<RollingSnapshot, String> {
             channels,
         }) => (path, duration_secs, sample_rate, channels),
         Ok(IpcResponse::Error { error }) => return Err(error),
-        Ok(_) => return Err("Unexpected response from daemon".to_string()),
+        Ok(_) => return Err("Could not load recent audio".to_string()),
         Err(error) => return Err(format!("IPC connection error: {error}")),
     };
     info!(

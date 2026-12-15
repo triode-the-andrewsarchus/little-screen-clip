@@ -2079,6 +2079,6 @@ fn unicode_sample_names_are_shortened_without_splitting_utf8() {
     let name = "打楽器のサンプル🎵_café_very_long_sample.wav";
     let short = short_label(name, 22);
     assert_eq!(short.chars().count(), 22);
-    assert!(short.ends_with("..."));
+    assert!(short.ends_with("…"));
     assert_eq!(short_label("短い.wav", 22), "短い.wav");
 }

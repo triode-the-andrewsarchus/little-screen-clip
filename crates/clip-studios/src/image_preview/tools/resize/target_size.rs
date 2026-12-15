@@ -95,7 +95,7 @@ impl TargetSizeSearch<'_> {
 
     fn optimize_jpeg(&self) -> SearchResult<FileSizeOptimizationResult> {
         self.notify(format!(
-            "Testing full resolution ({}×{}) at JPEG quality 95%...",
+            "Testing full resolution ({}×{}) at JPEG quality 95%…",
             self.image.width(),
             self.image.height()
         ));
@@ -103,9 +103,7 @@ impl TargetSizeSearch<'_> {
             return Ok(self.finish(candidate, TargetFormat::Jpeg));
         }
 
-        self.notify(
-            "Exceeds budget at 100% resolution. Scaling down with Lanczos3 filter...".into(),
-        );
+        self.notify("Exceeds budget at 100% resolution. Scaling down with Lanczos3 filter…".into());
         let mut best = self.jpeg_scale_search()?;
         if best.bytes.is_empty() {
             self.jpeg_minimal_fallback(&mut best)?;
@@ -140,7 +138,7 @@ impl TargetSizeSearch<'_> {
                 }));
             }
             self.notify(format!(
-                "Quality 95% is {} (budget: {}). Searching JPEG quality [60..95]...",
+                "Quality 95% is {} (budget: {}). Searching JPEG quality [60..95]…",
                 format_bytes_size(bytes.len()),
                 self.target_str
             ));
@@ -171,7 +169,7 @@ impl TargetSizeSearch<'_> {
             self.check()?;
             let mid_q = low_q + (high_q - low_q) / 2;
             self.notify(format!(
-                "Trying quality {}% at 100% resolution ({}×{})...",
+                "Trying quality {}% at 100% resolution ({}×{})…",
                 mid_q,
                 self.image.width(),
                 self.image.height()
@@ -221,7 +219,7 @@ impl TargetSizeSearch<'_> {
             let width = ((self.image.width() as f32) * mid_s).round().max(16.0) as u32;
             let height = ((self.image.height() as f32) * mid_s).round().max(16.0) as u32;
             self.notify(format!(
-                "[Step {}/10] Resampling to {:.1}% ({}×{}) with Lanczos3...",
+                "[Step {}/10] Resampling to {:.1}% ({}×{}) with Lanczos3…",
                 iter,
                 mid_s * 100.0,
                 width,
@@ -272,7 +270,7 @@ impl TargetSizeSearch<'_> {
 
     fn jpeg_tune_quality(&self, best: &mut OptimizedCandidate) -> SearchResult<()> {
         self.notify(format!(
-            "Fine-tuning JPEG quality on {}×{}...",
+            "Fine-tuning JPEG quality on {}×{}…",
             best.image.width(),
             best.image.height()
         ));
@@ -296,7 +294,7 @@ impl TargetSizeSearch<'_> {
     }
 
     fn jpeg_minimal_fallback(&self, best: &mut OptimizedCandidate) -> SearchResult<()> {
-        self.notify("Applying minimal scale fallback...".into());
+        self.notify("Applying minimal scale fallback…".into());
         let width = ((self.image.width() as f32) * 0.1).round().max(16.0) as u32;
         let height = ((self.image.height() as f32) * 0.1).round().max(16.0) as u32;
         best.image = image::imageops::resize(
@@ -316,7 +314,7 @@ impl TargetSizeSearch<'_> {
 
     fn optimize_png(&self) -> SearchResult<FileSizeOptimizationResult> {
         self.notify(format!(
-            "Testing full resolution ({}×{}) as lossless PNG...",
+            "Testing full resolution ({}×{}) as lossless PNG…",
             self.image.width(),
             self.image.height()
         ));
@@ -357,7 +355,7 @@ impl TargetSizeSearch<'_> {
                 }));
             }
             self.notify(format!(
-                "PNG at 100% is {} > {}. Searching resolution scale...",
+                "PNG at 100% is {} > {}. Searching resolution scale…",
                 format_bytes_size(bytes.len()),
                 self.target_str
             ));
@@ -380,7 +378,7 @@ impl TargetSizeSearch<'_> {
             let width = ((self.image.width() as f32) * mid_s).round().max(16.0) as u32;
             let height = ((self.image.height() as f32) * mid_s).round().max(16.0) as u32;
             self.notify(format!(
-                "[Step {}/10] Resampling to {:.1}% ({}×{})...",
+                "[Step {}/10] Resampling to {:.1}% ({}×{})…",
                 iter,
                 mid_s * 100.0,
                 width,

@@ -1012,11 +1012,7 @@ impl FileManager {
                 .file_name()
                 .map(|name| name.to_string_lossy())
                 .unwrap_or_default();
-            self.set_status(
-                Icon::Hourglass,
-                format!("Mounting '{label}' via fuse-binwalk…"),
-                false,
-            );
+            self.set_status(Icon::Hourglass, format!("Mounting '{label}'…"), false);
             self.fuse_mounts
                 .request_mount(binary_path, writable, super::BackgroundJobs::global());
         }

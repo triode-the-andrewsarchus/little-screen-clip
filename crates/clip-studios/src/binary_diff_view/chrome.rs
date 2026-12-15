@@ -77,7 +77,7 @@ impl BinaryDiffViewState {
             .with_badge(format!("Left: {} ({})", self.left_label, l_size_str), None)
             .with_badge(format!("Right: {} ({})", self.right_label, r_size_str), None)
             .with_escape_hatch(hatch)
-            .with_footer_hints("Navigation: [Esc] Close • [Tab] Mode • [S] Swap • [J/K/←/↑/→/↓] Diff Nav • [0/1/2] Width • [Search] Hex/ASCII");
+            .with_footer_hints("Navigation: [Esc] Close • [Tab] Mode • [S] Swap • [J/K/←/↑/→/↓] Diff Nav • [0/1/2] Width");
 
         if let Some(ref res) = self.result {
             shell = shell.with_footer_readout(format!(
@@ -341,7 +341,7 @@ if clip_ui::buttons::toggle(ui, &mut show_diffs, "Diffs")
                         [180.0, crate::ui_ext::CONTROL_HEIGHT],
                         egui::TextEdit::singleline(&mut self.search_query)
                             .id(egui::Id::unique("binary_diff_search_field"))
-                            .hint_text("Search Hex / ASCII..."),
+                            .hint_text("Search hex or ASCII…"),
                     );
                     if search_edit.changed() {
                         do_search = true;

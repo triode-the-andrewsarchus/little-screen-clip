@@ -232,10 +232,9 @@ impl DiffViewerState {
             )
         };
         shell
-            .with_badge(self.result.engine_name.clone(), Some(accent))
             .with_badge(status.0, status.1)
             .with_footer_readout(format!(
-                "LHS: {} • RHS: {}",
+                "Left: {} • Right: {}",
                 self.lhs.label(),
                 self.rhs.label()
             ))
@@ -400,21 +399,17 @@ impl DiffViewerState {
         let (heading, engine, detail) = if self.is_svg() {
             (
                 "Comparing SVG…",
-                "Retained vector geometry",
+                "Vector changes",
                 "source geometry and paint",
             )
         } else if self.raster_preview.is_some() {
             (
-                "Comparing Images...",
-                "Parallel Perceptual Diff",
-                "multithreaded SIMD comparison",
+                "Comparing images…",
+                "Visual changes",
+                "color and brightness",
             )
         } else {
-            (
-                "Computing Diff...",
-                "Syntax-Highlighted Diff",
-                "background syntax diff engine",
-            )
+            ("Comparing text…", "Text changes", "lines and syntax")
         };
         let readout = format!("{elapsed:.2}s elapsed • {detail}");
 

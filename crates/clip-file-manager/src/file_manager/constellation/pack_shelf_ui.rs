@@ -284,13 +284,16 @@ impl ConstellationState {
                             .iter()
                             .take(visible)
                             .map(|sample| sample.filename.as_str())
-                            .chain((overflow && capacity > 1).then_some("..."));
+                            .chain((overflow && capacity > 1).then_some("…"));
                         for (line, title) in titles.enumerate() {
                             let limit = ((width - 12.0) / 5.0).max(3.0) as usize;
                             let label = if overflow && capacity == 1 {
                                 format!(
-                                    "{}...",
-                                    super::ui::short_label(title, limit.saturating_sub(3))
+                                    "{}…",
+                                    title
+                                        .chars()
+                                        .take(limit.saturating_sub(1))
+                                        .collect::<String>()
                                 )
                             } else {
                                 super::ui::short_label(title, limit)

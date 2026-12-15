@@ -510,7 +510,7 @@ impl AudioPreviewState {
                     crate::ui_ext::on_hover_text_with_disabled_reason(
                         ui.add_enabled(false, trans_btn),
                         "Toggle transient marks and magnetic snapping for selections. Press [T] to toggle.",
-                        "Calculating audio spectral flux transients...",
+                        "Calculating audio spectral flux transients…",
                     );
                 }
 
@@ -549,7 +549,7 @@ impl AudioPreviewState {
                         if transients_ready {
                             "Enable Transients [T] to adjust detection sensitivity"
                         } else {
-                            "Calculating audio spectral flux transients..."
+                            "Calculating audio spectral flux transients…"
                         },
                     )
                 };
@@ -804,7 +804,7 @@ impl AudioPreviewState {
                             footer_galley.clone(),
                             Color32::PLACEHOLDER,
                         );
-                        response.on_hover_text("N: Normalize hovered region / track • Shift+Wheel waveform: Gain • Shift+Wheel spectrum top/bottom: Low/High Pass • Ctrl+Wheel: Crossfade • Ctrl+Middle-Click: Clear Crossfade • Middle-Click: Reset Effect • Middle-Drag: Pan • Wheel / +/-: Zoom • Drag: Select • Ctrl+C: Copy • Ctrl+S: Save");
+                        response.on_hover_text("Drag to select · Wheel to zoom · Middle-drag to pan\nN to normalize · Shift+wheel for gain or filters · Middle-click to reset\nCtrl+wheel for crossfade · Ctrl+middle-click to clear");
                     });
 
                 let canvas_height = workspace.available_height();

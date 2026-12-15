@@ -62,7 +62,7 @@ impl ImagePreviewState {
         self.optimizer_retry_at = None;
         self.optimizer_retry_stamp = None;
         self.resize_state.is_optimizing = true;
-        self.optimizer_status = Some("Starting optimizer...".to_string());
+        self.optimizer_status = Some("Starting optimizer…".to_string());
 
         let (ticket, job_rx) = jobs.submit(std::time::Duration::MAX, move || {
             let tx_prog = progress_tx.clone();
