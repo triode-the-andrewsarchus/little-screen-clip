@@ -1,0 +1,16 @@
+[package]
+name = "clip-kernels"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+rustchord = "0.6.0"
+realfft = "3.5.1"
+fearless_simd = "1.2"
+fearless_simd_macros = "0.1"
+
+[lints]
+workspace = true

@@ -201,13 +201,13 @@ pub fn detect_transients_with_sensitivity(
 
 /// A mono view over decoded PCM. Pitch detection uses a small contiguous scratch window.
 #[derive(Clone, Copy)]
-pub(super) struct MonoSamples<'a> {
+pub struct MonoSamples<'a> {
     left: &'a [f32],
     right: Option<&'a [f32]>,
 }
 
 impl<'a> MonoSamples<'a> {
-    pub(super) fn new(left: &'a [f32], right: Option<&'a [f32]>) -> Self {
+    pub fn new(left: &'a [f32], right: Option<&'a [f32]>) -> Self {
         Self { left, right }
     }
 
@@ -216,12 +216,12 @@ impl<'a> MonoSamples<'a> {
             .map_or(self.left.len(), |right| self.left.len().min(right.len()))
     }
 
-    pub(super) fn at(self, frame: usize) -> f32 {
+    pub fn at(self, frame: usize) -> f32 {
         let left = self.left[frame];
         self.right.map_or(left, |right| 0.5 * (left + right[frame]))
     }
 
-    pub(super) fn window<'scratch>(
+    pub fn window<'scratch>(
         self,
         range: std::ops::Range<usize>,
         scratch: &'scratch mut Vec<f32>,
@@ -241,7 +241,7 @@ impl<'a> MonoSamples<'a> {
     }
 }
 
-pub(super) fn detect_transients_with_sensitivity_cancellable(
+pub fn detect_transients_with_sensitivity_cancellable(
     samples: MonoSamples<'_>,
     sample_rate: f32,
     sensitivity: f32,

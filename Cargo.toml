@@ -3,6 +3,7 @@ exclude = ["vendor/excalidraw-render", "vendor/spark/rust", "vendor/dbml-rs", "v
 resolver = "2"
 members = [
     "crates/clip-font-assets",
+    "crates/clip-kernels",
     "crates/little-clip-core",
     "crates/little-clip-driver",
     "crates/little-clip-render",
@@ -86,10 +87,9 @@ incremental = false
 [profile.dev.package."*"]
 opt-level = 3
 
-# DSP, image and terrain loops live in this workspace crate, so the dependency
-# wildcard above does not optimize them. Keep desktop previews responsive in
-# development builds too; line tables and debug assertions remain enabled.
-[profile.dev.package.little-clip-core]
+# Optimize the CPU loops used by live previews without applying -O3 to
+# parsers, IPC, configuration and the other shared application code.
+[profile.dev.package.clip-kernels]
 opt-level = 3
 
 [patch.crates-io]

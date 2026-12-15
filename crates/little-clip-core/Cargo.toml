@@ -13,6 +13,7 @@ harness = false
 test-support = []
 
 [dependencies]
+clip-kernels = { path = "../clip-kernels" }
 clip-font-assets = { path = "../clip-font-assets" }
 minedmap-render = { path = "../../vendor/minedmap" }
 rustix.workspace = true
@@ -46,8 +47,6 @@ rustchord = "0.6.0"
 rustfft = "6.4.1"
 realfft = "3.5.1"
 rayon.workspace = true
-fearless_simd = "1.2"
-fearless_simd_macros = "0.1"
 lopdf = "0.47"
 chrono = "0.4"
 hifitime = { version = "4.3.2", default-features = false, features = ["std"] }

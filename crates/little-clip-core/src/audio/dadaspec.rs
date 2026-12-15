@@ -7,8 +7,7 @@
 //! powers for unusually long inputs; PCM is never retained by the analyzer.
 
 use crate::ImageThumbnail;
-use fearless_simd::{Level, Simd, dispatch, prelude::*};
-use fearless_simd_macros::simd;
+use clip_kernels::spectrum::{FFT, MELS, MelFilter, mel_spectrum, window_samples};
 use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex32};
 use std::path::Path;
 use std::sync::{
@@ -16,8 +15,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-const FFT: usize = 2048;
-const MELS: usize = 30;
 const RATE: u32 = 32_000;
 const MAX_COLUMNS: usize = 65_536;
 
@@ -240,10 +237,6 @@ fn mel_to_hz(mel: f64) -> f64 {
     }
 }
 
-struct MelFilter {
-    first: usize,
-    weights: Vec<f32>,
-}
 // This immutable plan contains no source data or mutable decoder/FFT buffers.
 // All preview workers share its coefficients and existing SIMD FFT plan.
 struct AnalysisPlan {
@@ -367,12 +360,17 @@ impl Analyzer {
     }
     fn transform(&mut self) {
         for channel in 0..2 {
-            dispatch!(Level::new(), simd => window_samples(simd, &self.samples[channel], &self.plan.window, &mut self.input));
+            window_samples(&self.samples[channel], &self.plan.window, &mut self.input);
             self.plan
                 .fft
                 .process_with_scratch(&mut self.input, &mut self.output, &mut self.scratch)
                 .expect("fixed FFT buffers");
-            dispatch!(Level::new(), simd => mel_spectrum(simd, &self.output, &self.plan.filters, &mut self.pending[channel], self.merge));
+            mel_spectrum(
+                &self.output,
+                &self.plan.filters,
+                &mut self.pending[channel],
+                self.merge,
+            );
         }
         self.pending_count += 1;
         if self.pending_count == self.merge {
@@ -509,62 +507,6 @@ pub fn surface_tint(background: [u8; 3]) -> u8 {
         112
     } else {
         255
-    }
-}
-
-#[simd]
-fn mel_spectrum<S: Simd>(
-    simd: S,
-    spectrum: &[Complex32],
-    filters: &[MelFilter],
-    pending: &mut [f32; MELS],
-    merge: usize,
-) {
-    let mut powers = [0.0; FFT / 2 + 1];
-    // Compute each bin's magnitude once, shared by neighboring mel triangles.
-    for (power, bin) in powers.iter_mut().zip(spectrum) {
-        *power = bin.norm_sqr();
-    }
-    let lanes = S::f32s::LEN;
-    for (mel, filter) in filters.iter().enumerate() {
-        let values = &powers[filter.first..filter.first + filter.weights.len()];
-        let mut values = values.chunks_exact(lanes);
-        let mut weights = filter.weights.chunks_exact(lanes);
-        let mut sum = S::f32s::splat(simd, 0.0);
-        for (values, weights) in values.by_ref().zip(weights.by_ref()) {
-            sum += S::f32s::from_slice(simd, values) * S::f32s::from_slice(simd, weights);
-        }
-        let tail: f32 = values
-            .remainder()
-            .iter()
-            .zip(weights.remainder())
-            .map(|(value, weight)| value * weight)
-            .sum();
-        pending[mel] += (sum.reduce_sum() + tail) / merge as f32;
-    }
-}
-
-#[simd]
-fn window_samples<S: Simd>(simd: S, samples: &[f32], window: &[f32], output: &mut [f32]) {
-    let lanes = S::f32s::LEN;
-    let first = output.len() / lanes * lanes;
-    let mut chunks = output.chunks_exact_mut(lanes);
-    for ((out, samples), window) in chunks
-        .by_ref()
-        .zip(samples.chunks_exact(lanes))
-        .zip(window.chunks_exact(lanes))
-    {
-        let values = S::f32s::from_slice(simd, samples);
-        let finite = values.is_finite().select(values, S::f32s::splat(simd, 0.0));
-        (finite * S::f32s::from_slice(simd, window)).store_slice(out);
-    }
-    for (index, out) in chunks.into_remainder().iter_mut().enumerate() {
-        let value = samples[first + index];
-        *out = if value.is_finite() {
-            value * window[first + index]
-        } else {
-            0.0
-        };
     }
 }
 
@@ -1003,7 +945,7 @@ mod tests {
             };
         }
         let mut native = vec![0.0; FFT];
-        dispatch!(Level::new(), simd => window_samples(simd, &samples, &plan.window, &mut native));
+        window_samples(&samples, &plan.window, &mut native);
         assert_eq!(native, scalar);
         let mut spectrum = plan.fft.make_output_vec();
         plan.fft.process(&mut scalar, &mut spectrum).unwrap();
@@ -1017,7 +959,7 @@ mod tests {
                 .map(|(index, weight)| spectrum[filter.first + index].norm_sqr() * weight)
                 .sum();
         }
-        dispatch!(Level::new(), simd => mel_spectrum(simd, &spectrum, &plan.filters, &mut actual, 1));
+        mel_spectrum(&spectrum, &plan.filters, &mut actual, 1);
         for (actual, expected) in actual.into_iter().zip(expected) {
             assert!((actual - expected).abs() <= 1e-5 * expected.max(1.0));
         }

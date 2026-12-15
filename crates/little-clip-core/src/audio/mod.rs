@@ -7,7 +7,7 @@
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
-pub mod analysis;
+pub use clip_kernels::analysis;
 mod cover;
 pub mod dadaspec;
 pub use cover::{AudioHeader, read_audio_cover};

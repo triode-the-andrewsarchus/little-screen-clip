@@ -106,11 +106,7 @@ impl ImageThumbnail {
     pub fn from_rgba(image: image::RgbaImage) -> Self {
         let (width, height) = image.dimensions();
         let mut pixels = image.into_raw();
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            for channel in 0..3 {
-                pixel[channel] = (u16::from(pixel[channel]) * u16::from(pixel[3]) / 255) as u8;
-            }
-        }
+        clip_kernels::pixels::premultiply(&mut pixels);
         Self {
             width,
             height,

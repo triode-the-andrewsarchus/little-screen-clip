@@ -1,0 +1,6 @@
+//! CPU-intensive preview algorithms over in-memory samples and pixels.
+pub mod analysis;
+pub mod pixels;
+pub mod spectrum;
+pub mod types;
+pub mod waveform;
