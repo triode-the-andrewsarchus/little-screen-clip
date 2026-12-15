@@ -741,7 +741,6 @@ impl ImagePreviewState {
         full_w: f32,
     ) {
         let f_high = hex_to_c32(&palette.colors.text_primary);
-        let base_c = hex_to_c32(&palette.harmonies.base);
         let diff_del = hex_to_c32(&palette.diff_del);
         let config = *self.creative_fx_state.depth_mask_for_active_fx();
         let depth_active = config.enabled && config.source == CreativeFxMaskSource::DepthMap;
@@ -761,40 +760,6 @@ impl ImagePreviewState {
                 .color(f_high),
         );
         ui.add_space(crate::ui_ext::SPACE_XS);
-
-        if depth_loading {
-            render_creative_fx_mask_loading(
-                ui,
-                self.creative_fx_state
-                    .depth_queue_status
-                    .as_deref()
-                    .unwrap_or("Estimating depth map with Depth-Anything..."),
-                base_c,
-            );
-            if let Some(retry_at) = self.creative_fx_state.depth_retry_at {
-                ctx.request_repaint_after(
-                    retry_at.saturating_duration_since(std::time::Instant::now()),
-                );
-            } else {
-                ctx.request_repaint();
-            }
-        } else if alpha_loading {
-            render_creative_fx_mask_loading(
-                ui,
-                self.creative_fx_state
-                    .alpha_queue_status
-                    .as_deref()
-                    .unwrap_or("Removing background with FeyNoBg..."),
-                base_c,
-            );
-            if let Some(retry_at) = self.creative_fx_state.alpha_retry_at {
-                ctx.request_repaint_after(
-                    retry_at.saturating_duration_since(std::time::Instant::now()),
-                );
-            } else {
-                ctx.request_repaint();
-            }
-        }
 
         let depth_label = if depth_active {
             "Depth Mask: ON"
@@ -841,24 +806,67 @@ impl ImagePreviewState {
             self.toggle_creative_fx_mask_source(CreativeFxMaskSource::BackgroundRemovalAlpha);
         }
 
-        if let Some(error) = &self.creative_fx_state.depth_estimation_error {
-            ui.add_space(2.0);
-            ui.add(
-                crate::icons::Icon::Alert.label(
-                    egui::RichText::new(error.to_string())
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .color(diff_del),
-                ),
-            );
+        // Reserve a constant status slot below both mask buttons so loading/errors never shift them.
+        if depth_loading {
+            if let Some(retry_at) = self.creative_fx_state.depth_retry_at {
+                ctx.request_repaint_after(
+                    retry_at.saturating_duration_since(std::time::Instant::now()),
+                );
+            } else {
+                ctx.request_repaint();
+            }
+        } else if alpha_loading {
+            if let Some(retry_at) = self.creative_fx_state.alpha_retry_at {
+                ctx.request_repaint_after(
+                    retry_at.saturating_duration_since(std::time::Instant::now()),
+                );
+            } else {
+                ctx.request_repaint();
+            }
         }
-        if let Some(error) = &self.creative_fx_state.alpha_mask_error {
-            ui.add_space(2.0);
-            ui.add(
-                crate::icons::Icon::Alert.label(
-                    egui::RichText::new(error.to_string())
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .color(diff_del),
-                ),
+
+        ui.add_space(crate::ui_ext::SPACE_XS);
+        let mask_error = self
+            .creative_fx_state
+            .depth_estimation_error
+            .as_deref()
+            .or(self.creative_fx_state.alpha_mask_error.as_deref());
+        let mask_loading_label = if depth_loading {
+            self.creative_fx_state
+                .depth_queue_status
+                .as_deref()
+                .or(Some("Estimating depth map with Depth-Anything..."))
+        } else if alpha_loading {
+            self.creative_fx_state
+                .alpha_queue_status
+                .as_deref()
+                .or(Some("Removing background with FeyNoBg..."))
+        } else {
+            None
+        };
+        if let Some(error) = mask_error {
+            ui.allocate_ui_with_layout(
+                Vec2::new(full_w, crate::ui_ext::CONTROL_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
+                    ui.add(
+                        crate::icons::Icon::Alert.label(
+                            egui::RichText::new(error)
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .color(diff_del),
+                        ),
+                    );
+                },
+            );
+        } else {
+            crate::ui_ext::loading_slot(
+                ui,
+                ui.scope_id().with("creative_fx_mask_busy"),
+                mask_loading,
+                mask_loading_label,
+                full_w,
+                palette,
             );
         }
     }

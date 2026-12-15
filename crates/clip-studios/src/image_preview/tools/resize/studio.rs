@@ -314,50 +314,63 @@ impl ImagePreviewState {
                 // Settings can change during this frame, after the top-level poll.
 
                 ui.add_space(14.0);
-                if self.resize_state.is_optimizing {
-                    ui.add_enabled(
-                        false,
-                        clip_ui::buttons::ButtonRole::Primary
-                            .button("Optimizing…", palette)
-                            .min_size(Vec2::new(
-                                ui.available_width(),
-                                crate::ui_ext::CONTROL_HEIGHT,
-                            )),
-                    );
-                } else {
-                    let run =
-                        clip_ui::buttons::ButtonRole::Primary.button("Run optimizer", palette);
-                    if ui
-                        .add_sized([ui.available_width(), crate::ui_ext::CONTROL_HEIGHT], run)
-                        .on_hover_text("Fit quality and resolution to the target file size")
-                        .clicked()
-                    {
-                        self.run_target_file_size_optimizer();
-                    }
+                let run = clip_ui::buttons::ButtonRole::Primary.button(
+                    if self.resize_state.is_optimizing {
+                        "Optimizing…"
+                    } else {
+                        "Run optimizer"
+                    },
+                    palette,
+                );
+                let clicked_optimize = ui
+                    .add_enabled_ui(!self.resize_state.is_optimizing, |ui| {
+                        ui.add_sized([ui.available_width(), crate::ui_ext::CONTROL_HEIGHT], run)
+                            .on_hover_text("Fit quality and resolution to the target file size")
+                    })
+                    .inner
+                    .clicked();
+                if clicked_optimize && !self.resize_state.is_optimizing {
+                    self.run_target_file_size_optimizer();
                 }
 
+                ui.add_space(crate::ui_ext::SPACE_SM);
+                let status_width = ui.available_width().max(80.0);
                 if self.resize_state.is_optimizing {
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(14.0).color(accent));
-                        ui.label(
-                            egui::RichText::new(
-                                self.optimizer_status
-                                    .as_deref()
-                                    .unwrap_or("Optimizing image file size…"),
-                            )
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .color(accent),
-                        );
-                    });
-                } else if let Some(status) = self.optimizer_status.as_deref() {
-                    ui.add_space(crate::ui_ext::SPACE_SM);
-                    ui.label(
-                        egui::RichText::new(status)
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .color(accent),
+                    let st = self
+                        .optimizer_status
+                        .as_deref()
+                        .unwrap_or("Optimizing image file size…");
+                    crate::ui_ext::loading_slot(
+                        ui,
+                        ui.scope_id().with("resize_optimize_busy"),
+                        true,
+                        Some(st),
+                        status_width,
+                        palette,
                     );
-                } else if self.optimized_result_is_current()
+                } else {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(status_width, crate::ui_ext::CONTROL_HEIGHT),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
+                            if let Some(status) = self.optimizer_status.as_deref() {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(status)
+                                            .size(crate::ui_ext::BODY_FONT_SIZE)
+                                            .color(accent),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(status);
+                            }
+                        },
+                    );
+                }
+                if !self.resize_state.is_optimizing
+                    && self.optimizer_status.is_none()
+                    && self.optimized_result_is_current()
                     && let Some(result) = self.resize_state.last_result.clone()
                 {
                     ui.add_space(crate::ui_ext::SPACE_MD);

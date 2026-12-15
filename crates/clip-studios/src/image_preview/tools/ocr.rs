@@ -446,51 +446,71 @@ impl ImagePreviewState {
                 .color(text),
         );
         ui.add_space(crate::ui_ext::SPACE_XS);
-        if self.ocr_state.in_progress {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0).color(accent));
-                ui.label(
-                    egui::RichText::new("Recognizing text…")
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .strong()
-                        .color(accent),
-                );
-            });
-            ui.label(
-                egui::RichText::new(
-                    self.ocr_state
-                        .status_text
-                        .as_deref()
-                        .unwrap_or("Preparing the OCR model…"),
-                )
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .color(muted),
-            );
-        } else {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Selected")
+        let processing_size = Vec2::new(ui.available_width(), 74.0);
+        ui.allocate_ui_with_layout(
+            processing_size,
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_min_size(processing_size);
+                if self.ocr_state.in_progress {
+                    ui.horizontal(|ui| {
+                        let show_spinner = crate::ui_ext::debounced_busy(
+                            ui.ctx(),
+                            ui.scope_id().with("ocr_processing_spinner"),
+                            true,
+                            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+                        );
+                        if show_spinner {
+                            ui.add(
+                                egui::Spinner::new()
+                                    .size(crate::ui_ext::CONTROL_ICON_SIZE)
+                                    .color(accent),
+                            );
+                        }
+                        ui.label(
+                            egui::RichText::new("Recognizing text…")
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .strong()
+                                .color(accent),
+                        );
+                    });
+                    ui.label(
+                        egui::RichText::new(
+                            self.ocr_state
+                                .status_text
+                                .as_deref()
+                                .unwrap_or("Preparing the OCR model…"),
+                        )
                         .size(crate::ui_ext::BODY_FONT_SIZE)
                         .color(muted),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(match self.ocr_state.engine {
-                            OcrEngine::GlmOcr => "GLM-OCR 0.9B",
-                            OcrEngine::Tesseract => "Tesseract",
-                        })
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .strong()
-                        .color(text),
                     );
-                });
-            });
-            ui.label(
-                egui::RichText::new("The recognized text will appear in the output pane.")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(muted),
-            );
-        }
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Selected")
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .color(muted),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(match self.ocr_state.engine {
+                                    OcrEngine::GlmOcr => "GLM-OCR 0.9B",
+                                    OcrEngine::Tesseract => "Tesseract",
+                                })
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .strong()
+                                .color(text),
+                            );
+                        });
+                    });
+                    ui.label(
+                        egui::RichText::new("The recognized text will appear in the output pane.")
+                            .size(crate::ui_ext::BODY_FONT_SIZE)
+                            .color(muted),
+                    );
+                }
+            },
+        );
 
         if let Some(error) = &self.ocr_state.error {
             ui.add_space(10.0);

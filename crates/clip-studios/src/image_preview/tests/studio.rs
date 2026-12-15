@@ -433,3 +433,83 @@ fn save_dialogs_use_the_in_workbench_modal_and_keep_default_extensions() {
     assert!(state.show_fallback_save_modal);
     assert_eq!(state.fallback_save_path, "/tmp/source_converted.webp");
 }
+
+#[test]
+fn image_sidebar_loading_slots_keep_headings_and_sections_invariant() {
+    let mut state = image_state_from_png((64, 64), "Sidebar slot stability");
+    let ctx = egui::Context::default();
+    crate::ui_ext::configure_workbench_style(&ctx);
+    let palette = AppPalette::default();
+    let host = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 1100.0));
+    let mut close = false;
+    let mut time = 0.0;
+
+    let mut render = |state: &mut ImagePreviewState, time: &mut f64| {
+        *time += 0.25;
+        clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(host),
+                time: Some(*time),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        state.render_ui(ui, ctx, &palette, &mut close);
+                    })
+                });
+            },
+        )
+    };
+
+    let text_y = |output: &egui::FullOutput, needle: &str| -> f32 {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == needle => {
+                    Some(text.visual_bounding_rect().min.y)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{needle:?} missing from rendered frame"))
+    };
+
+    // Palette extraction in progress vs idle must keep DOMINANT COLORS at the exact same Y.
+    state.active_mode = ImageToolMode::PickColor;
+    let idle_palette = render(&mut state, &mut time);
+    let idle_dom_y = text_y(&idle_palette, "DOMINANT COLORS");
+    state.palette_state.is_extracting = true;
+    let busy_palette = render(&mut state, &mut time);
+    let busy_dom_y = text_y(&busy_palette, "DOMINANT COLORS");
+    assert!(
+        (idle_dom_y - busy_dom_y).abs() < 1.0,
+        "DOMINANT COLORS shifted Y during palette extraction: {idle_dom_y} -> {busy_dom_y}"
+    );
+
+    // OCR processing vs idle with an error present must keep OCR FAILED at the exact same Y.
+    state.active_mode = ImageToolMode::Ocr;
+    state.ocr_state.error = Some("Sample error".to_owned());
+    let idle_ocr = render(&mut state, &mut time);
+    let idle_ocr_err_y = text_y(&idle_ocr, "OCR FAILED");
+    state.ocr_state.in_progress = true;
+    let busy_ocr = render(&mut state, &mut time);
+    let busy_ocr_err_y = text_y(&busy_ocr, "OCR FAILED");
+    assert!(
+        (idle_ocr_err_y - busy_ocr_err_y).abs() < 1.0,
+        "OCR FAILED shifted Y during processing: {idle_ocr_err_y} -> {busy_ocr_err_y}"
+    );
+
+    // Decorrelation Stretch computing vs idle must keep PRESET at the exact same Y.
+    state.active_mode = ImageToolMode::DecorrelationStretch;
+    let idle_dcs = render(&mut state, &mut time);
+    let idle_preset_y = text_y(&idle_dcs, "PRESET");
+    state.dcs_state.is_computing = true;
+    let busy_dcs = render(&mut state, &mut time);
+    let busy_preset_y = text_y(&busy_dcs, "PRESET");
+    assert!(
+        (idle_preset_y - busy_preset_y).abs() < 1.0,
+        "PRESET shifted Y during DCS compute: {idle_preset_y} -> {busy_preset_y}"
+    );
+}

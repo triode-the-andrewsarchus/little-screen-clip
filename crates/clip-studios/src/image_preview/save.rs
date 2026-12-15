@@ -666,23 +666,64 @@ impl ImagePreviewState {
             return;
         };
         let blocked = !job.restored;
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(if blocked {
-                "Preparing clipboard image snapshot…"
+        let restored = job.restored;
+        let show_overlay = !blocked
+            || crate::ui_ext::debounced_busy(
+                ctx,
+                ui.scope_id().with("image_copy_snapshot_busy"),
+                true,
+                crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
+        let mut cancel_clicked = false;
+        if show_overlay {
+            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+            let offset_y = if blocked {
+                crate::ui_ext::SPACE_MD
             } else {
-                "Copying image to clipboard…"
-            });
-            if ui
-                .add_enabled(
-                    !job.restored,
-                    clip_ui::buttons::ButtonRole::Secondary.button("Cancel copy", palette),
-                )
-                .clicked()
-            {
-                job.cancel();
-            }
-        });
+                56.0
+            };
+            egui::Area::new(ui.scope_id().with("image_copy_progress_overlay"))
+                .order(egui::Order::Foreground)
+                .fade_in(false)
+                .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, offset_y))
+                .show(ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(colors.panel)
+                        .stroke(Stroke::new(1.0_f32, colors.border_subtle))
+                        .corner_radius(CornerRadius::from(crate::ui_ext::CONTROL_CORNER_RADIUS))
+                        .inner_margin(egui::Margin::from(egui::vec2(
+                            crate::ui_ext::BUTTON_PADDING_X,
+                            crate::ui_ext::SPACE_XS,
+                        )))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::Spinner::new()
+                                        .size(crate::ui_ext::CONTROL_ICON_SIZE)
+                                        .color(colors.accent),
+                                );
+                                ui.label(if blocked {
+                                    "Preparing clipboard image snapshot…"
+                                } else {
+                                    "Copying image to clipboard…"
+                                });
+                                if ui
+                                    .add_enabled(
+                                        !restored,
+                                        clip_ui::buttons::ButtonRole::Secondary
+                                            .button("Cancel copy", palette),
+                                    )
+                                    .clicked()
+                                {
+                                    cancel_clicked = true;
+                                }
+                            });
+                        });
+                });
+        }
+        if cancel_clicked {
+            job.cancel();
+        }
         if blocked && let Some(texture) = &self.texture {
             let size = texture.size_vec2();
             let available = ui.available_size();
@@ -927,27 +968,67 @@ impl ImagePreviewState {
         let phase = job.phase.load(Ordering::Acquire);
         let cancelled = phase == CANCELLED;
         let writing = phase == WRITING;
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(if writing {
-                "Finishing save…"
-            } else if cancelled {
-                "Cancelling image save…"
-            } else if blocked {
-                "Preparing image snapshot…"
+        let show_overlay = !blocked
+            || crate::ui_ext::debounced_busy(
+                ctx,
+                ui.scope_id().with("image_save_snapshot_busy"),
+                true,
+                crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
+        let mut cancel_clicked = false;
+        if show_overlay {
+            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+            let offset_y = if blocked {
+                crate::ui_ext::SPACE_MD
             } else {
-                "Saving image…"
-            });
-            if ui
-                .add_enabled(
-                    !cancelled && !writing,
-                    clip_ui::buttons::ButtonRole::Secondary.button("Cancel save", palette),
-                )
-                .clicked()
-            {
-                job.cancel();
-            }
-        });
+                56.0
+            };
+            egui::Area::new(ui.scope_id().with("image_save_progress_overlay"))
+                .order(egui::Order::Foreground)
+                .fade_in(false)
+                .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, offset_y))
+                .show(ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(colors.panel)
+                        .stroke(Stroke::new(1.0_f32, colors.border_subtle))
+                        .corner_radius(CornerRadius::from(crate::ui_ext::CONTROL_CORNER_RADIUS))
+                        .inner_margin(egui::Margin::from(egui::vec2(
+                            crate::ui_ext::BUTTON_PADDING_X,
+                            crate::ui_ext::SPACE_XS,
+                        )))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::Spinner::new()
+                                        .size(crate::ui_ext::CONTROL_ICON_SIZE)
+                                        .color(colors.accent),
+                                );
+                                ui.label(if writing {
+                                    "Finishing save…"
+                                } else if cancelled {
+                                    "Cancelling image save…"
+                                } else if blocked {
+                                    "Preparing image snapshot…"
+                                } else {
+                                    "Saving image…"
+                                });
+                                if ui
+                                    .add_enabled(
+                                        !cancelled && !writing,
+                                        clip_ui::buttons::ButtonRole::Secondary
+                                            .button("Cancel save", palette),
+                                    )
+                                    .clicked()
+                                {
+                                    cancel_clicked = true;
+                                }
+                            });
+                        });
+                });
+        }
+        if cancel_clicked {
+            job.cancel();
+        }
         if blocked && let Some(texture) = &self.texture {
             let size = texture.size_vec2();
             let available = ui.available_size();

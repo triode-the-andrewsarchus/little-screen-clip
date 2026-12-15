@@ -374,71 +374,119 @@ impl ImagePreviewState {
         let f_low = hex_to_c32(&palette.colors.text_muted);
 
         ui.vertical(|ui| {
-            if self.bg_removal_in_progress {
-                let progress = self.effective_bg_removal_progress();
-                let pct = (progress * 100.0).round() as u32;
-                let elapsed_sec = self
-                    .bg_removal_started_at
-                    .map(|t| t.elapsed().as_secs_f32())
-                    .unwrap_or(0.0);
-
-                let bar_text = format!("{pct}% • {elapsed_sec:.1}s");
-                ui.add(
-                    egui::ProgressBar::new(progress)
-                        .fill(base_c)
-                        .animate(true)
-                        .desired_width(ui.available_width())
-                        .text(bar_text),
-                );
-                ui.add_space(crate::ui_ext::SPACE_XS);
-                let st = self
-                    .bg_removal_status
-                    .as_deref()
-                    .unwrap_or("Estimating depth map with Depth-Anything...");
-                ui.label(
-                    egui::RichText::new(st)
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .monospace()
-                        .color(f_low),
-                );
-            } else {
-                let depth_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(Some(crate::icons::Icon::Waves), "Generate Depth Map (Enter)", palette);
-                if ui.add(depth_btn).on_hover_text("Generate AI metric depth map with Depth-Anything V2 neural network (Enter)").clicked() {
-                    self.run_depth_estimation();
-                }
-
-                ui.add_space(crate::ui_ext::SPACE_SM);
-                ui.label(
-                    egui::RichText::new("Depth-Anything V2 • Metric Monocular Depth Estimation • CUDA")
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .color(f_low),
-                );
+            let depth_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(
+                Some(crate::icons::Icon::Waves),
+                if self.bg_removal_in_progress {
+                    "Generating Depth Map…"
+                } else {
+                    "Generate Depth Map (Enter)"
+                },
+                palette,
+            );
+            if ui
+                .add_enabled(!self.bg_removal_in_progress, depth_btn)
+                .on_hover_text(
+                    "Generate AI metric depth map with Depth-Anything V2 neural network (Enter)",
+                )
+                .clicked()
+            {
+                self.run_depth_estimation();
             }
 
-            if let Some(err) = &self.bg_removal_error {
-                ui.add_space(crate::ui_ext::SPACE_SM);
-                ui.add(crate::icons::Icon::Alert.label(egui::RichText::new(err.to_string())
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .strong()
-                        .color(diff_del)));
-            }
+            ui.add_space(crate::ui_ext::SPACE_XS);
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), 44.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_min_height(44.0);
+                    if self.bg_removal_in_progress {
+                        let progress = self.effective_bg_removal_progress();
+                        let pct = (progress * 100.0).round() as u32;
+                        let elapsed_sec = self
+                            .bg_removal_started_at
+                            .map(|t| t.elapsed().as_secs_f32())
+                            .unwrap_or(0.0);
+
+                        let bar_text = format!("{pct}% • {elapsed_sec:.1}s");
+                        ui.add(
+                            egui::ProgressBar::new(progress)
+                                .fill(base_c)
+                                .animate(true)
+                                .desired_width(ui.available_width())
+                                .text(bar_text),
+                        );
+                        ui.add_space(crate::ui_ext::SPACE_XS);
+                        let st = self
+                            .bg_removal_status
+                            .as_deref()
+                            .unwrap_or("Estimating depth map with Depth-Anything...");
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(st)
+                                    .size(crate::ui_ext::BODY_FONT_SIZE)
+                                    .monospace()
+                                    .color(f_low),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(st);
+                    } else if let Some(err) = &self.bg_removal_error {
+                        ui.add(
+                            crate::icons::Icon::Alert.label(
+                                egui::RichText::new(err.to_string())
+                                    .size(crate::ui_ext::BODY_FONT_SIZE)
+                                    .strong()
+                                    .color(diff_del),
+                            ),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new(
+                                "Depth-Anything V2 • Metric Monocular Depth Estimation • CUDA",
+                            )
+                            .size(crate::ui_ext::BODY_FONT_SIZE)
+                            .color(f_low),
+                        );
+                    }
+                },
+            );
 
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 if !self.undo_stack.is_empty() {
-                    let undo_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(crate::icons::Icon::Undo), "Undo (Ctrl+Z)", palette);
-                if ui.add(undo_btn).clicked() {
+                    let undo_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+                        Some(crate::icons::Icon::Undo),
+                        "Undo (Ctrl+Z)",
+                        palette,
+                    );
+                    if ui.add(undo_btn).clicked() {
                         self.undo();
                     }
                 }
 
                 // Direct Slot Push buttons
-                let push_rh = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(crate::icons::Icon::Copy), "Slot: Right Hand", palette);
-                if ui.add(push_rh).on_hover_text("Push current depth map directly to Right Hand slot").clicked() {
+                let push_rh = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+                    Some(crate::icons::Icon::Copy),
+                    "Slot: Right Hand",
+                    palette,
+                );
+                if ui
+                    .add(push_rh)
+                    .on_hover_text("Push current depth map directly to Right Hand slot")
+                    .clicked()
+                {
                     self.copy_to_hand_slot(HandSide::Right);
                 }
 
-                let push_lh = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(crate::icons::Icon::Copy), "Slot: Left Hand", palette);
-                if ui.add(push_lh).on_hover_text("Push current depth map directly to Left Hand slot").clicked() {
+                let push_lh = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+                    Some(crate::icons::Icon::Copy),
+                    "Slot: Left Hand",
+                    palette,
+                );
+                if ui
+                    .add(push_lh)
+                    .on_hover_text("Push current depth map directly to Left Hand slot")
+                    .clicked()
+                {
                     self.copy_to_hand_slot(HandSide::Left);
                 }
             });

@@ -54,7 +54,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-studios/src/audio_preview/{layout,selection}.rs`, `tools/inspect/studio.rs`, `tools/{stem_separation,hf_analysis,channel_tools,digital_decode}.rs`.
   - Move inline toast row out from between header and tabs (`StatusToast` overlay); stabilize Inspect transient slider, multi-slice bar, and tool conditional rows / dynamic label widths.
 
-- [ ] **B10 — Image Studio loading & sidebar stability**:
+- [x] **B10 — Image Studio loading & sidebar stability**:
   - `crates/clip-studios/src/image_preview/{studio,save}.rs`, `tools/{palette,decorrelation_stretch,document_unwarp/mod,depth_map,redact/ui,resize/studio,ocr,creative_fx/masks,convert/studio}.rs`.
   - Move text-copy spinner above header to debounced header/overlay slot; avoid blanking image during save snapshots; reserve debounced `loading_slot` geometry in sidebar tools.
 

@@ -287,11 +287,45 @@ impl ImagePreviewState {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
             ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         }
-        if self.text_copy_job.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Copying recognized text…");
-            });
+        if crate::ui_ext::debounced_busy(
+            ctx,
+            ui.scope_id().with("image_text_copy_busy"),
+            self.text_copy_job.is_some(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        ) {
+            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+            egui::Area::new(ui.scope_id().with("image_text_copy_overlay"))
+                .order(egui::Order::Foreground)
+                .interactable(false)
+                .fade_in(false)
+                .anchor(
+                    egui::Align2::RIGHT_TOP,
+                    Vec2::new(-crate::ui_ext::SPACE_MD, 56.0),
+                )
+                .show(ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(colors.panel)
+                        .stroke(Stroke::new(1.0_f32, colors.border_subtle))
+                        .corner_radius(CornerRadius::from(crate::ui_ext::CONTROL_CORNER_RADIUS))
+                        .inner_margin(egui::Margin::from(egui::vec2(
+                            crate::ui_ext::BUTTON_PADDING_X,
+                            crate::ui_ext::SPACE_XS,
+                        )))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::Spinner::new()
+                                        .size(crate::ui_ext::CONTROL_ICON_SIZE)
+                                        .color(colors.accent),
+                                );
+                                ui.label(
+                                    egui::RichText::new("Copying recognized text…")
+                                        .size(crate::ui_ext::BODY_FONT_SIZE)
+                                        .color(colors.text_primary),
+                                );
+                            });
+                        });
+                });
         }
         if self.save_snapshot_pending() && self.render_save_progress(ui, ctx, palette) {
             return true;

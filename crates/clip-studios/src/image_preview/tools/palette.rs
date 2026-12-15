@@ -331,15 +331,38 @@ impl ImagePreviewState {
         });
 
         ui.add_space(10.0);
-        if self.palette_state.is_extracting {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Extracting palette…");
-            });
-        }
-        if let Some(error) = &self.palette_state.error {
-            ui.colored_label(hex_to_c32(&palette.colors.text_primary), error);
-        }
+        // Reserve a constant status row height so DOMINANT COLORS never shifts when extracting finishes.
+        let status_size = Vec2::new(ui.available_width(), crate::ui_ext::CONTROL_HEIGHT);
+        ui.allocate_ui_with_layout(
+            status_size,
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_size(status_size);
+                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                if self.palette_state.is_extracting {
+                    let show_spinner = crate::ui_ext::debounced_busy(
+                        ui.ctx(),
+                        ui.scope_id().with("palette_extract_spinner"),
+                        true,
+                        crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+                    );
+                    if show_spinner {
+                        ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
+                    }
+                    ui.label("Extracting palette…");
+                } else if let Some(error) = &self.palette_state.error {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(error)
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .color(hex_to_c32(&palette.colors.text_primary)),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(error);
+                }
+            },
+        );
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
         ui.horizontal(|ui| {

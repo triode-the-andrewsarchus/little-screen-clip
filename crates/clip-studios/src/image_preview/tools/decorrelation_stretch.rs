@@ -347,14 +347,51 @@ impl ImagePreviewState {
                 .color(accent),
         );
 
-        if self.dcs_state.is_computing {
-            ui.label(egui::RichText::new("Computing decorrelation stretch…").color(muted));
-        }
-        if let Some(status) = &self.dcs_state.queue_status {
-            ui.label(egui::RichText::new(status).color(muted));
-        }
+        // Reserve a single compact status slot so compute, queue, and error messages never shift controls below.
+        let status_width = ui.available_width().max(80.0);
         if let Some(error) = &self.dcs_state.error {
-            ui.label(egui::RichText::new(error).color(hex_to_c32(&palette.diff_del)));
+            ui.allocate_ui_with_layout(
+                Vec2::new(status_width, crate::ui_ext::CONTROL_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(error)
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .color(hex_to_c32(&palette.diff_del)),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(error);
+                },
+            );
+        } else if let Some(status) = &self.dcs_state.queue_status {
+            ui.allocate_ui_with_layout(
+                Vec2::new(status_width, crate::ui_ext::CONTROL_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(status)
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .color(muted),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(status);
+                },
+            );
+        } else {
+            crate::ui_ext::loading_slot(
+                ui,
+                ui.scope_id().with("dcs_computing_busy"),
+                self.dcs_state.is_computing,
+                Some("Computing decorrelation stretch…"),
+                status_width,
+                palette,
+            );
         }
         ui.label(
             egui::RichText::new("Separate correlated color channels to reveal subtle variation.")

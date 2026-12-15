@@ -178,24 +178,37 @@ impl ImagePreviewState {
                         );
                     } else if self.redaction_state.inpaint_mode == InpaintSelectionMode::PointSam {
                         ui.add_space(crate::ui_ext::SPACE_XS);
-                        if self.sam_state.is_loading {
-                            ui.label(
-                                egui::RichText::new("Loading Segment Anything neural network...")
-                                    .italics()
-                                    .size(crate::ui_ext::BODY_FONT_SIZE - 2.0)
-                                    .color(hex_to_c32(&palette.colors.text_secondary)),
-                            );
-                        } else if let Some(ref err) = self.sam_state.error_text {
-                            ui.colored_label(hex_to_c32(&palette.diff_del), format!("SAM: {err}"));
-                        } else {
-                            ui.label(
-                                egui::RichText::new(
-                                    "Tip: Hover to preview object (blue)\nClick to add to inpaint mask; Right-click to erase",
-                                )
-                                .size(crate::ui_ext::BODY_FONT_SIZE - 2.0)
-                                .color(hex_to_c32(&palette.colors.text_secondary)),
-                            );
-                        }
+                        let sam_hint_size = Vec2::new(ui.available_width(), 38.0);
+                        ui.allocate_ui_with_layout(
+                            sam_hint_size,
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_min_size(sam_hint_size);
+                                if self.sam_state.is_loading {
+                                    crate::ui_ext::loading_slot_sized(
+                                        ui,
+                                        ui.scope_id().with("redact_sam_loading"),
+                                        true,
+                                        Some("Loading Segment Anything neural network..."),
+                                        sam_hint_size,
+                                        palette,
+                                    );
+                                } else if let Some(ref err) = self.sam_state.error_text {
+                                    ui.colored_label(
+                                        hex_to_c32(&palette.diff_del),
+                                        format!("SAM: {err}"),
+                                    );
+                                } else {
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Tip: Hover to preview object (blue)\nClick to add to inpaint mask; Right-click to erase",
+                                        )
+                                        .size(crate::ui_ext::BODY_FONT_SIZE - 2.0)
+                                        .color(hex_to_c32(&palette.colors.text_secondary)),
+                                    );
+                                }
+                            },
+                        );
                     }
 
                     ui.add_space(crate::ui_ext::SPACE_XS);
@@ -260,24 +273,39 @@ impl ImagePreviewState {
                         }
                     });
 
-                    if let Some(ref st) = self.redaction_state.inpaint_status {
-                        ui.add_space(crate::ui_ext::SPACE_XS);
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label(
-                                egui::RichText::new(st)
-                                    .size(crate::ui_ext::BODY_FONT_SIZE - 2.0)
-                                    .color(hex_to_c32(&palette.colors.text_secondary)),
-                            );
-                        });
-                    }
-
+                    ui.add_space(crate::ui_ext::SPACE_XS);
+                    let inpaint_slot_w = ui.available_width().max(80.0);
                     if let Some(ref err) = self.redaction_state.inpaint_error {
-                        ui.add_space(crate::ui_ext::SPACE_XS);
-                        ui.label(
-                            egui::RichText::new(err)
-                                .size(crate::ui_ext::BODY_FONT_SIZE - 2.0)
-                                .color(hex_to_c32(&palette.diff_del)),
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(inpaint_slot_w, crate::ui_ext::CONTROL_HEIGHT),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(err)
+                                            .size(crate::ui_ext::BODY_FONT_SIZE - 2.0)
+                                            .color(hex_to_c32(&palette.diff_del)),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(err);
+                            },
+                        );
+                    } else {
+                        let st = self
+                            .redaction_state
+                            .inpaint_status
+                            .as_deref()
+                            .unwrap_or("Inpainting…");
+                        crate::ui_ext::loading_slot(
+                            ui,
+                            ui.scope_id().with("redact_inpaint_busy"),
+                            self.redaction_state.inpaint_in_progress
+                                || self.redaction_state.inpaint_status.is_some(),
+                            Some(st),
+                            inpaint_slot_w,
+                            palette,
                         );
                     }
                 }

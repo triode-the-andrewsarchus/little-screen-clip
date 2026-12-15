@@ -33,6 +33,12 @@ impl ImagePreviewState {
             Vec2::new(ui.available_width(), crate::ui_ext::CONTROL_HEIGHT),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
+                let show_busy = crate::ui_ext::debounced_busy(
+                    ctx,
+                    ui.scope_id().with("convert_preview_busy"),
+                    self.convert_state.is_running_optipng || self.convert_state.is_pending(),
+                    crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+                );
                 if self.convert_state.render_error_input_stamp.as_ref() == Some(&self.input_stamp())
                     && let Some(error) = &self.convert_state.render_error
                 {
@@ -62,21 +68,17 @@ impl ImagePreviewState {
                         )
                         .truncate(),
                     );
-                } else if self.convert_state.is_running_optipng {
-                    ui.add(egui::Spinner::new().size(13.0).color(accent));
+                } else if show_busy {
                     ui.add(
-                        egui::Label::new(
-                            egui::RichText::new("Optimizing PNG…")
-                                .size(crate::ui_ext::BODY_FONT_SIZE)
-                                .color(accent),
-                        )
-                        .truncate(),
+                        egui::Spinner::new()
+                            .size(crate::ui_ext::CONTROL_ICON_SIZE)
+                            .color(accent),
                     );
-                } else if self.convert_state.is_pending() {
-                    ui.add(egui::Spinner::new().size(13.0).color(accent));
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(if self.convert_state.is_encoding {
+                            egui::RichText::new(if self.convert_state.is_running_optipng {
+                                "Optimizing PNG…"
+                            } else if self.convert_state.is_encoding {
                                 "Encoding preview…"
                             } else {
                                 "Waiting for changes…"

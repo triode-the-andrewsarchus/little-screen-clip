@@ -152,15 +152,33 @@ impl ImagePreviewState {
         {
             self.start_document_unwarp(BackgroundJobs::global());
         }
-        if pending {
-            ui.horizontal_wrapped(|ui| {
-                ui.spinner();
-                ui.label(format!("Flattening with {}…", method.label()));
-            });
-            if ui.button("Cancel").clicked() {
-                self.cancel_document_unwarp();
-            }
-        }
+        let status_row_size = Vec2::new(ui.available_width(), crate::ui_ext::CONTROL_HEIGHT);
+        ui.allocate_ui_with_layout(
+            status_row_size,
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_size(status_row_size);
+                let label = format!("Flattening with {}…", method.label());
+                let slot_w = (ui.available_width() - 78.0).max(80.0);
+                crate::ui_ext::loading_slot(
+                    ui,
+                    ui.scope_id().with("document_unwarp_busy"),
+                    pending,
+                    Some(&label),
+                    slot_w,
+                    palette,
+                );
+                if ui
+                    .add_enabled(
+                        pending,
+                        clip_ui::buttons::ButtonRole::Secondary.button("Cancel", palette),
+                    )
+                    .clicked()
+                {
+                    self.cancel_document_unwarp();
+                }
+            },
+        );
         if self.document_unwarp.preview.is_some() {
             if ui
                 .checkbox(&mut self.document_unwarp.show_original, "Show original")

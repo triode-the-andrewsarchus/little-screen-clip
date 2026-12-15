@@ -101,23 +101,6 @@ fn creative_fx_icon(effect: CreativeFxType) -> crate::icons::Icon {
     }
 }
 
-fn render_creative_fx_mask_loading(ui: &mut egui::Ui, label: &str, color: Color32) {
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::Spinner::new()
-                .size(crate::ui_ext::CONTROL_ICON_SIZE)
-                .color(color),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
-        ui.label(
-            egui::RichText::new(label)
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .monospace()
-                .color(color),
-        );
-    });
-}
-
 #[allow(clippy::too_many_arguments)]
 fn render_creative_fx_mask_button(
     ui: &mut egui::Ui,
