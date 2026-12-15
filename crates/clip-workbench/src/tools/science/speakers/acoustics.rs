@@ -1,5 +1,6 @@
 //! Linear lumped-parameter model. Matched, in-phase pistons load one chamber.
 //! Phasors are RMS. Only the displayed travel and vent speed are peak values.
+mod field;
 use super::design::{Project, Size};
 use num_complex::Complex64 as C;
 use std::f64::consts::{SQRT_2, TAU};
@@ -143,6 +144,7 @@ impl Model {
         };
         (point, pressure)
     }
+    #[cfg(test)]
     pub fn response(&self, hz: f64) -> Point {
         let (mut p, _) = self.solve(hz);
         let delta = hz * 1e-4;
@@ -152,11 +154,15 @@ impl Model {
         p
     }
     pub fn curve(&self) -> Curve {
+        self.sweep(|hz| Ok::<_, std::convert::Infallible>(self.solve(hz)))
+            .unwrap_or_else(|never| match never {})
+    }
+    fn sweep<E>(&self, mut sample: impl FnMut(f64) -> Result<(Point, C), E>) -> Result<Curve, E> {
         let mut points = Vec::with_capacity(N + 1);
         let mut pressure = Vec::with_capacity(N + 1);
         let hz = |i: usize| freq(i as f64 / N as f64);
         for i in 0..=N {
-            let (p, z) = self.solve(hz(i));
+            let (p, z) = sample(hz(i))?;
             points.push(p);
             pressure.push(z);
         }
@@ -172,7 +178,8 @@ impl Model {
             speed = speed.max(point.velocity);
             minimum = minimum.min(point.impedance);
         }
-        Curve {
+        Ok(Curve {
+            modes: Vec::new(),
             model: *self,
             f3: crossing(&points, -3.),
             f10: crossing(&points, -10.),
@@ -180,7 +187,7 @@ impl Model {
             peak,
             speed,
             minimum,
-        }
+        })
     }
 }
 fn delay(a: C, b: C, delta: f64) -> f64 {
@@ -188,13 +195,19 @@ fn delay(a: C, b: C, delta: f64) -> f64 {
     -1000. * (b * a.conj()).arg() / (TAU * delta)
 }
 fn crossing(points: &[Point], db: f64) -> Option<f64> {
+    // A diffraction or cavity null can cross the line again at the
+    // top of the sweep. Report the low-frequency edge.
+    if points.first()?.db >= db {
+        return None;
+    }
     let i = points
         .windows(2)
-        .rposition(|p| p[0].db < db && p[1].db >= db)?;
+        .position(|p| p[0].db < db && p[1].db >= db)?;
     let fraction = (db - points[i].db) / (points[i + 1].db - points[i].db);
     Some(freq((i as f64 + fraction) / N as f64))
 }
 pub struct Curve {
+    pub modes: Vec<f64>,
     pub model: Model,
     pub points: Vec<Point>,
     pub f3: Option<f64>,

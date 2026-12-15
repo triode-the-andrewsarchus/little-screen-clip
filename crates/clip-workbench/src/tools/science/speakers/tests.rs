@@ -328,7 +328,7 @@ fn profiles_and_braces_preserve_the_selected_air_volume() {
 }
 
 #[test]
-fn opposed_pairs_share_one_airspace_and_mirror_rear_cutouts() {
+fn opposed_pairs_share_one_airspace_and_mirror_side_cutouts() {
     use super::design::Shape;
     let mut p = Project {
         opposed: true,
@@ -339,14 +339,14 @@ fn opposed_pairs_share_one_airspace_and_mirror_rear_cutouts() {
     p.offsets[0][0] = 3.;
     let g = Geometry::new(&p, p.size().unwrap());
     assert!(g.faults(&p).is_empty());
-    near(g.rear_gap(true), g.depth - 2. * g.basket);
+    near(g.rear_gap(true), g.width - 2. * g.basket);
     assert_eq!(g.svg().matches("<circle ").count(), 4);
-    assert!(
-        g.svg()
-            .contains(&format!("cx=\"{}\"", g.width - g.openings[0].center[0]))
-    );
+    assert!(g.svg().contains(&format!(
+        "cx=\"{}\"",
+        g.depth - g.wall - g.openings[0].center[0]
+    )));
     p.fixed = true;
-    p.depth = p.driver.depth * 2.;
+    p.width = p.driver.depth * 2.;
     assert!(
         Geometry::new(&p, p.size().unwrap())
             .faults(&p)
@@ -354,7 +354,7 @@ fn opposed_pairs_share_one_airspace_and_mirror_rear_cutouts() {
             .any(|s| s.contains("Opposed"))
     );
     p.set_shape(Shape::Wedge);
-    assert!(!p.opposed);
+    assert!(p.opposed);
 }
 
 #[test]
@@ -391,4 +391,220 @@ fn hex_fit_clears_slopes_for_multidriver_arrays_and_slots() {
             }
         }
     }
+}
+
+fn field(p: &Project, angle: f64) -> super::acoustics::Curve {
+    let g = Geometry::new(p, p.size().unwrap());
+    resolved(p)
+        .spatial(p, &g, angle, 15., &false.into())
+        .unwrap()
+}
+#[test]
+fn cavity_modes_and_low_frequency_compliance_match_a_sealed_cube() {
+    let p = Project {
+        vented: false,
+        fixed: true,
+        width: 536.,
+        height: 536.,
+        depth: 536.,
+        ..Project::default()
+    };
+    let c = field(&p, 0.);
+    for f in c.modes {
+        assert!(
+            (f - SPEED).abs() < 1.,
+            "first axial modes of a 500 mm cube: {f}"
+        );
+    }
+    let reference = resolved(&p).response(5.);
+    let a = c.points[0];
+    assert!((a.db - reference.db).abs() < 0.05);
+    assert!((a.spl - reference.spl + 6.0206).abs() < 0.05);
+    assert!((a.impedance - reference.impedance).abs() < 0.001);
+}
+#[test]
+fn shapes_braces_and_position_change_the_equal_volume_solution() {
+    use super::design::{Brace, Shape};
+    let mut p = Project {
+        net: 95.,
+        vented: false,
+        ..Default::default()
+    };
+    let initial = field(&p, 0.);
+    let last = initial.points.last().unwrap();
+    for shape in [Shape::Wedge, Shape::Wedge2, Shape::Hexagon] {
+        p.set_shape(shape);
+        if shape == Shape::Hexagon {
+            p.fit();
+        }
+        let c = field(&p, 0.);
+        near(c.model.volume, 95.);
+        assert!((c.points.last().unwrap().db - last.db).abs() > 0.01);
+        assert!((c.modes[0] - initial.modes[0]).abs() > 0.1);
+    }
+    p = Project {
+        net: 95.,
+        vented: false,
+        ..Default::default()
+    };
+    p.offsets[0][1] = 60.;
+    let moved = field(&p, 0.);
+    assert!((moved.points.last().unwrap().impedance - last.impedance).abs() > 1e-5);
+    p.brace = Brace::Window;
+    let braced = field(&p, 0.);
+    assert!((braced.modes[0] - moved.modes[0]).abs() > 1.);
+    near(braced.model.volume, 95.);
+}
+#[test]
+fn opposed_pair_radiates_symmetrically_to_sides_and_interferes_off_axis() {
+    let mut p = Project {
+        opposed: true,
+        vented: false,
+        ..Default::default()
+    };
+    p.set_count(2, true);
+    p.width = 500.;
+    let front = field(&p, 0.);
+    let left = field(&p, -90.);
+    let right = field(&p, 90.);
+    let at = |c: &super::acoustics::Curve| *c.points.last().unwrap();
+    assert!((at(&left).db - at(&right).db).abs() < 0.05);
+    assert!((at(&left).db - at(&front).db).abs() > 0.5);
+    near(at(&left).excursion, at(&front).excursion);
+}
+#[test]
+fn front_port_position_changes_response_and_long_ducts_are_rejected() {
+    let mut p = Project::default();
+    let c = field(&p, 0.);
+    p.offsets[super::MAX_DRIVERS][0] = 85.;
+    let moved = field(&p, 0.);
+    assert!(
+        (c.points.last().unwrap().velocity - moved.points.last().unwrap().velocity).abs() > 1e-5
+    );
+    for fixed in [false, true] {
+        p.fb = 22.;
+        p.fixed = fixed;
+        p.length = 560.;
+        let g = Geometry::new(&p, p.size().unwrap());
+        assert!(g.rear_gap(false) < 0.);
+        assert!(
+            resolved(&p)
+                .spatial(&p, &g, 0., 15., &false.into())
+                .is_err()
+        );
+        let next = Geometry::fit_depth(&p).unwrap();
+        let better = Geometry::new(&next, next.size().unwrap());
+        assert!(better.rear_gap(false) >= p.vent.diameter);
+        if fixed {
+            near(next.length, p.length);
+        } else {
+            near(next.fb, p.fb);
+        }
+    }
+    assert!(
+        resolved(&p)
+            .spatial(
+                &p,
+                &Geometry::new(&p, p.size().unwrap()),
+                0.,
+                15.,
+                &true.into()
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn side_layout_fits_all_profiles_and_front_ports_stay_on_the_front() {
+    use super::design::{Brace, Shape};
+    for shape in [
+        Shape::Rectangle,
+        Shape::Wedge,
+        Shape::Wedge2,
+        Shape::Hexagon,
+    ] {
+        let mut p = Project {
+            opposed: true,
+            brace: Brace::Window,
+            ..Project::default()
+        };
+        p.set_shape(shape);
+        p.set_count(2, true);
+        let g = Geometry::new(&p, p.size().unwrap());
+        assert!(g.faults(&p).is_empty(), "{shape:?} {:?}", g.faults(&p));
+        let svg = g.svg();
+        let (front, sides) = svg.split_once("Right side").unwrap();
+        assert_eq!(front.matches("<circle ").count(), 2);
+        assert_eq!(sides.matches("<circle ").count(), 2);
+        assert!(sides.contains("Left side"));
+        let c = field(&p, 0.);
+        assert!(
+            c.points
+                .iter()
+                .all(|v| v.db.is_finite() && v.delay.is_finite())
+        );
+    }
+}
+
+#[test]
+fn preview_limits_both_duct_shapes_at_the_inside_of_the_slope() {
+    use super::{
+        design::Shape,
+        render::{Camera, Finish, render},
+    };
+    for slot in [true, false] {
+        let mut p = Project {
+            fixed: true,
+            depth: 425.,
+            length: 640.,
+            shape: Shape::Wedge,
+            ..Default::default()
+        };
+        p.vent.slot = slot;
+        let g = Geometry::new(&p, p.size().unwrap());
+        let o = *g.openings.last().unwrap();
+        let mut clipped = g.clone();
+        clipped.length = g.limit(o);
+        assert!(clipped.length > p.wall && clipped.length < p.depth - p.wall);
+        let view = Camera {
+            open: true,
+            yaw: 1.4,
+            ..Camera::default()
+        };
+        let draw = |body| render(body, view, Finish::Walnut, [360, 300], &false.into()).unwrap();
+        assert_eq!(draw(&g).pixels, draw(&clipped).pixels);
+    }
+}
+
+#[test]
+fn low_cutoff_ignores_the_upper_duct_notch() {
+    let p = Project {
+        fixed: true,
+        depth: 685.,
+        length: 587.,
+        ..Default::default()
+    };
+    let curve = field(&p, 0.);
+    let f3 = curve.f3.unwrap();
+    assert!((10.0..60.).contains(&f3), "{f3}");
+    assert!(curve.f10.unwrap() < f3);
+}
+
+#[test]
+fn opposed_hex_import_rotates_older_front_and_back_projects() {
+    let old = Project {
+        opposed: true,
+        shape: super::design::Shape::Hexagon,
+        count: 2,
+        width: 600.,
+        height: 600. * super::cabinet::COS30,
+        ..Default::default()
+    };
+    let p = Project::read(&serde_json::to_string(&old).unwrap()).unwrap();
+    near(p.width, old.height);
+    near(p.height, old.width);
+    assert_eq!(
+        Project::read(&serde_json::to_string(&p).unwrap()).unwrap(),
+        p
+    );
 }

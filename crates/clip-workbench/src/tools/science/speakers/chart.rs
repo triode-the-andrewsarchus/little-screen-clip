@@ -50,6 +50,12 @@ impl Metric {
             Delay => p.delay,
         }
     }
+    fn probe(self, curve: &Curve, hz: f64) -> f64 {
+        let t = acoustics::fraction(hz).clamp(0., 1.) * (curve.points.len() - 1) as f64;
+        let i = (t as usize).min(curve.points.len() - 2);
+        let a = self.value(&curve.points[i]);
+        a + (self.value(&curve.points[i + 1]) - a) * (t - i as f64)
+    }
     fn reference(self, c: &Curve) -> Option<(f64, &'static str)> {
         match self {
             Response => Some((-3., "−3 dB")),
@@ -87,6 +93,7 @@ impl Metric {
 }
 pub(super) struct Curves<'a> {
     pub current: &'a Curve,
+    pub complete: bool,
     pub pinned: Option<&'a Curve>,
 }
 impl Curves<'_> {
@@ -176,7 +183,7 @@ impl Charts {
                     .fixed_decimals(1),
             );
             if !overview {
-                view::copy_action(ui, "Copy CSV", true, || curves.current.csv());
+                view::copy_action(ui, "Copy CSV", curves.complete, || curves.current.csv());
             }
             if curves.pinned.is_some() {
                 let [primary, pinned] = colors(ui);
@@ -387,7 +394,7 @@ impl Plot {
         } else {
             p.add(Shape::line(points, (2.2, ink)));
         }
-        let y = self.y(self.m.value(&curve.model.response(self.cursor)));
+        let y = self.y(self.m.probe(curve, self.cursor));
         p.circle_filled(
             pos2(self.x(self.cursor), y),
             if pinned { 4.8 } else { 3.5 },
@@ -401,7 +408,7 @@ impl Plot {
         let name = format!("{} · {}", m.name(), m.unit());
         let font = FontId::monospace(13.);
         let ink = ui.visuals().strong_text_color();
-        let v = |curve: &Curve| m.value(&curve.model.response(self.cursor));
+        let v = |curve: &Curve| m.probe(curve, self.cursor);
         let y = r.top() + 15.;
         self.p.text(
             pos2(r.left() + 10., y),

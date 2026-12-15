@@ -75,12 +75,14 @@ pub fn render(
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
-        canvas.part(opening, gap);
-    }
-    if body.opposed {
-        canvas.frame = canvas.frame.mirrored_depth(body.depth as f32);
-        canvas.rear = true;
-        for &opening in body.openings.iter().filter(|o| o.driver()) {
+        if body.side(opening) {
+            let frame = canvas.frame;
+            for right in [false, true] {
+                canvas.frame = frame.side(body.width as f32, right);
+                canvas.part(opening, gap);
+            }
+            canvas.frame = frame;
+        } else {
             canvas.part(opening, gap);
         }
     }
@@ -118,11 +120,11 @@ impl Canvas<'_> {
         if g.shape != Shape::Rectangle {
             return self.wedge(gap, &sides, &ends);
         }
-        self.rear = true;
-        self.board(V::new(0., 0., d - t + gap), V::new(w, h, t), g.opposed, 2);
-        self.rear = false;
+
+        self.board(V::new(0., 0., d - t + gap), V::new(w, h, t), false, 2);
+        self.side = true;
         for x in sides {
-            self.board(V::new(x, 0., t), V::new(t, h, d - 2. * t), false, 0);
+            self.board(V::new(x, 0., t), V::new(t, h, d - 2. * t), g.opposed, 0);
         }
         for (y, offset) in ends {
             self.board(
@@ -160,7 +162,7 @@ impl Canvas<'_> {
                 < 0.;
             let ambient = if internal { 0.72 } else { 1. };
             let shade = ambient * (0.66 + 0.44 * (light[i] * sign).max(0.) + 0.12 * view[i].abs());
-            let cut = baffle && i == 2;
+            let cut = baffle && i == normal;
             let edge = if normal == i { 1. } else { 1.09 };
             let verts = [origin, origin + du, origin + du + dv, origin + dv].map(|p| {
                 let attr = V::new(p[u], p[v], shade * edge);
