@@ -23,11 +23,11 @@ use std::{
 type Point = [f64; 2];
 const MEMORY: usize = 24 << 20;
 
-pub(crate) fn open(directory: &AssetDirectory) -> Result<Connection, String> {
+pub fn open(directory: &AssetDirectory) -> Result<Connection, String> {
     store::writer(directory)
 }
 
-pub(crate) fn imported(db: &Connection, shard: usize) -> Result<bool, String> {
+pub fn imported(db: &Connection, shard: usize) -> Result<bool, String> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM imported WHERE shard=?1)",
         [shard],
@@ -36,7 +36,7 @@ pub(crate) fn imported(db: &Connection, shard: usize) -> Result<bool, String> {
     .map_err(error)
 }
 
-pub(crate) fn finish(db: &Connection) -> Result<(), String> {
+pub fn finish(db: &Connection) -> Result<(), String> {
     let count: usize = db
         .query_row("SELECT COUNT(*) FROM imported", [], |row| row.get(0))
         .map_err(error)?;
@@ -46,7 +46,7 @@ pub(crate) fn finish(db: &Connection) -> Result<(), String> {
     store::finish(db)
 }
 
-pub(crate) fn file(
+pub fn file(
     db: &mut Connection,
     file: File,
     kind: Kind,

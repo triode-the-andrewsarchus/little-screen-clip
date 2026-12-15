@@ -26,7 +26,7 @@ struct Record {
 pub(super) struct Orientation(Vec<Record>);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in super::super) enum RotationSource {
+pub enum RotationSource {
     Observed,
     Predicted,
     Modeled,

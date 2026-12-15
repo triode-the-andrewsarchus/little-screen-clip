@@ -1,0 +1,27 @@
+[package]
+name = "clip-geography"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+little-clip-core = { path = "../little-clip-core" }
+serde.workspace = true
+serde_json.workspace = true
+image = { workspace = true }
+zstd.workspace = true
+lyon_tessellation = "=1.0.22"
+tempfile = "3.27"
+chrono = "0.4"
+csv = "1.4"
+anise = { version = "0.9.6", default-features = false }
+erfa = "0.2.1"
+geographiclib-rs = { version = "0.2", default-features = false }
+parquet = { version = "60.1", default-features = false, features = ["zstd"] }
+bytes = "1"
+sha2 = "0.10"
+rusqlite = { version = "0.43", features = ["bundled", "fallible_uint", "backup", "limits", "hooks", "functions", "serialize"] }
+
+[lints]
+workspace = true

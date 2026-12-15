@@ -1666,13 +1666,13 @@ dependencies = [
 name = "clip-file-manager"
 version = "0.1.0"
 dependencies = [
- "anise",
  "base64 0.23.1",
  "bytes",
  "bzip2 0.6.1",
  "chrono",
  "clip-constellation",
  "clip-file-formats",
+ "clip-geography",
  "clip-search",
  "clip-similarity",
  "clip-studios",
@@ -1684,10 +1684,8 @@ dependencies = [
  "egui-winit",
  "egui_extras",
  "egui_kittest",
- "erfa",
  "flate2",
  "fuse-binwalk",
- "geographiclib-rs",
  "gif 0.14.2",
  "hound",
  "image 0.25.10",
@@ -1700,7 +1698,6 @@ dependencies = [
  "lyon_tessellation",
  "midir",
  "object 0.40.0",
- "parquet",
  "raw-cpuid",
  "raw-window-handle",
  "realfft",
@@ -1736,6 +1733,28 @@ dependencies = [
 [[package]]
 name = "clip-font-assets"
 version = "0.1.0"
+
+[[package]]
+name = "clip-geography"
+version = "0.1.0"
+dependencies = [
+ "anise",
+ "bytes",
+ "chrono",
+ "csv",
+ "erfa",
+ "geographiclib-rs",
+ "image 0.25.10",
+ "little-clip-core",
+ "lyon_tessellation",
+ "parquet",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "zstd",
+]
 
 [[package]]
 name = "clip-inference"

@@ -2,15 +2,15 @@
 
 pub(super) mod detail;
 mod finder;
-mod geometry;
+use clip_geography::geometry;
 pub(super) mod gpu;
 mod labels;
 pub(super) mod lunar_terrain;
 mod map_camera;
 mod overlay;
 mod radiation;
-mod river_coverage;
-pub(super) mod sky;
+
+pub(super) use clip_geography::sky;
 mod sky_state;
 pub(super) mod solar;
 mod strip_preview;

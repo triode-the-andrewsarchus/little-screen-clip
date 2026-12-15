@@ -11,7 +11,7 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Layer {
+pub enum Layer {
     Grid30,
     Grid10,
     Grid2,
@@ -31,7 +31,7 @@ pub(super) enum Layer {
     Country,
     CountryDisputed,
 }
-pub(super) struct Batch {
+pub struct Batch {
     pub tile: TileId,
     pub layer: Layer,
     pub data: Vec<f32>,
@@ -45,12 +45,12 @@ impl Batch {
     }
 }
 
-pub(super) struct Scene {
+pub struct Scene {
     pub batches: Vec<Batch>,
     pub index: BTreeMap<TileId, Vec<usize>>,
 }
 #[derive(Clone, Copy, Default)]
-pub(super) struct Layers {
+pub struct Layers {
     pub countries: bool,
     pub states: bool,
     pub rivers: bool,
@@ -336,7 +336,7 @@ impl Builder {
 }
 /// A river tile is reusable throughout one detail band and one geographic region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct RiverKey {
+pub struct RiverKey {
     pub tile: TileId,
     detail: u8,
     mask_level: u8,

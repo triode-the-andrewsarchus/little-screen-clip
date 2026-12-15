@@ -1,7 +1,7 @@
 //! The globe's local ephemeris and inertial sky assets.
-pub(crate) mod catalog;
+pub mod catalog;
 mod orientation;
-pub(super) use orientation::RotationSource;
+pub use orientation::RotationSource;
 
 use super::solar;
 use anise::{
@@ -17,21 +17,21 @@ use little_clip_core::file_source::read_file_snapshot;
 use orientation::Orientation;
 use std::{io::Cursor, path::Path, sync::Arc};
 
-pub(crate) const DIRECTORY: &str = "sky-v1";
-pub(crate) const KERNEL: &str = "de440.bsp";
-pub(crate) const EOP: &str = "finals2000A.all";
-pub(crate) const STARS: &str = "starmap_2020_4k.exr";
-pub(crate) const MOON: &str = "lroc_color_poles_2k.tif";
-pub(crate) const NIGHT: &str = "BlackMarble_2016_01deg.jpg";
-pub(crate) const KERNEL_BYTES: usize = 119_799_808;
+pub const DIRECTORY: &str = "sky-v1";
+pub const KERNEL: &str = "de440.bsp";
+pub const EOP: &str = "finals2000A.all";
+pub const STARS: &str = "starmap_2020_4k.exr";
+pub const MOON: &str = "lroc_color_poles_2k.tif";
+pub const NIGHT: &str = "BlackMarble_2016_01deg.jpg";
+pub const KERNEL_BYTES: usize = 119_799_808;
 const STARS_BYTES: usize = 35_997_085;
 const MOON_BYTES: usize = 3_339_438;
-pub(crate) const NIGHT_BYTES: usize = 779_638;
+pub const NIGHT_BYTES: usize = 779_638;
 const EOP_LIMIT: usize = 5_000_000;
-pub(crate) const PACK_BYTES: u64 =
+pub const PACK_BYTES: u64 =
     (KERNEL_BYTES + STARS_BYTES + MOON_BYTES + EOP_LIMIT + NIGHT_BYTES) as u64;
 
-pub(crate) fn asset_size(name: &str) -> Option<std::ops::RangeInclusive<u64>> {
+pub fn asset_size(name: &str) -> Option<std::ops::RangeInclusive<u64>> {
     let exact = match name {
         KERNEL => KERNEL_BYTES,
         STARS => STARS_BYTES,
@@ -59,15 +59,15 @@ const PLANETS: [(&str, Frame); 7] = [
 ];
 
 // Same order as the DE440 positions and the sky shader's apparent disks.
-pub(super) const PLANET_IDS: [super::solar::Id; 7] = [199, 299, 499, 599, 699, 799, 899];
+pub const PLANET_IDS: [super::solar::Id; 7] = [199, 299, 499, 599, 699, 799, 899];
 
 #[derive(Clone)]
-pub(super) struct Texture {
+pub struct Texture {
     pub size: [i32; 2],
     pub pixels: Arc<[u8]>,
 }
 
-pub(super) struct Assets {
+pub struct Assets {
     almanac: Almanac,
     domain: (Epoch, Epoch),
     orientation: Orientation,
@@ -78,7 +78,7 @@ pub(super) struct Assets {
 }
 
 #[derive(Clone)]
-pub(super) struct Scene {
+pub struct Scene {
     // Rows of ICRF → ITRF, also columns of the inverse used by the sky shader.
     pub inertial_rows: [[f32; 3]; 3],
     pub sun: [f32; 3],
@@ -94,7 +94,7 @@ pub(super) struct Scene {
 }
 
 impl Scene {
-    pub(super) fn bodies(&self) -> impl Iterator<Item = (&'static str, [f32; 3])> {
+    pub fn bodies(&self) -> impl Iterator<Item = (&'static str, [f32; 3])> {
         [("Sun", self.sun), ("Moon", self.moon)]
             .into_iter()
             .chain(PLANETS.into_iter().map(|(name, _)| name).zip(self.planets))
@@ -102,7 +102,7 @@ impl Scene {
 }
 
 impl Assets {
-    pub(super) fn star_catalog(&self) -> Option<&catalog::Catalog> {
+    pub fn star_catalog(&self) -> Option<&catalog::Catalog> {
         self.catalog.as_ref().ok()?.as_ref()
     }
 

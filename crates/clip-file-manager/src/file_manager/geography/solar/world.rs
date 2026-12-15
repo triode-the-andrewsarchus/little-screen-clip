@@ -1,4 +1,4 @@
-use super::{Body, Id, SUN, assets, body, clock, satellites, scene_day, sunlight};
+use super::{Body, BodyColor, Id, SUN, assets, body, clock, satellites, scene_day, sunlight};
 use crate::file_manager::geography::{gpu, map_camera, sky, timeline};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect};
 use little_clip_core::{

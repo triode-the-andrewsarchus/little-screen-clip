@@ -1,4 +1,4 @@
-use super::solar;
+use super::solar::{self, BodyColor};
 use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
 use egui::Color32;
 use std::f64::consts::TAU;

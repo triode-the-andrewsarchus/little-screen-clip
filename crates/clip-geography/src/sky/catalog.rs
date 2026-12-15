@@ -8,9 +8,9 @@ use std::{
     path::Path,
 };
 
-pub(crate) const FIGURES: &str = "stellarium-modern-v25.4.json";
-pub(crate) const HYG: &str = "hygdata_v41.csv";
-pub(crate) const SOURCES: [(&str, &str, usize); 2] = [
+pub const FIGURES: &str = "stellarium-modern-v25.4.json";
+pub const HYG: &str = "hygdata_v41.csv";
+pub const SOURCES: [(&str, &str, usize); 2] = [
     (
         FIGURES,
         "https://raw.githubusercontent.com/Stellarium/stellarium/e12516c74886c7c7c46260eebba4ef34bf4cb05f/skycultures/modern/index.json",
@@ -22,14 +22,14 @@ pub(crate) const SOURCES: [(&str, &str, usize); 2] = [
         33_932_548,
     ),
 ];
-pub(crate) const DOWNLOAD_BYTES: usize = SOURCES[0].2 + SOURCES[1].2;
-pub(in crate::file_manager::geography) const STELLARIUM_CREDIT: &str = "https://github.com/Stellarium/stellarium/blob/e12516c74886c7c7c46260eebba4ef34bf4cb05f/skycultures/modern/description.md#license";
-pub(in crate::file_manager::geography) const HYG_CREDIT: &str = "https://github.com/astronexus/HYG-Database/tree/c7f7f883fe678cc7680169a50ccd7dcc49b060ce/hyg/CURRENT";
+pub const DOWNLOAD_BYTES: usize = SOURCES[0].2 + SOURCES[1].2;
+pub const STELLARIUM_CREDIT: &str = "https://github.com/Stellarium/stellarium/blob/e12516c74886c7c7c46260eebba4ef34bf4cb05f/skycultures/modern/description.md#license";
+pub const HYG_CREDIT: &str = "https://github.com/astronexus/HYG-Database/tree/c7f7f883fe678cc7680169a50ccd7dcc49b060ce/hyg/CURRENT";
 
 type Direction = [f32; 3];
 type Cell = [i8; 3];
 
-pub(crate) fn verified(name: &str, data: impl Read) -> bool {
+pub fn verified(name: &str, data: impl Read) -> bool {
     let expected = match name {
         FIGURES => "9ed2143eb38767e9e6f19ed06a330ee2e164dfe5d350b2a5bd917b7d68b78374",
         HYG => "d9f69fd86bbf90a4e4d52b4c5c53eacfa6dfc0bfdef85bfd94f095e0bebe4ebd",
@@ -44,7 +44,7 @@ pub(crate) fn verified(name: &str, data: impl Read) -> bool {
 }
 
 #[derive(Debug)]
-pub(in crate::file_manager::geography) struct Star {
+pub struct Star {
     pub direction: Direction,
     pub name: Box<str>,
     pub hip: Option<u32>,
@@ -56,7 +56,7 @@ fn cell(direction: Direction) -> Cell {
     direction.map(|v| (v * 32.0).floor() as i8)
 }
 
-pub(in crate::file_manager::geography) struct Catalog {
+pub struct Catalog {
     pub figures: Vec<Direction>,
     stars: HashMap<Cell, Vec<Star>>,
 }
@@ -113,7 +113,7 @@ impl Record<'_> {
 }
 
 impl Catalog {
-    pub(in crate::file_manager::geography) fn stars(&self) -> impl Iterator<Item = &Star> {
+    pub fn stars(&self) -> impl Iterator<Item = &Star> {
         self.stars.values().flatten()
     }
 
@@ -178,11 +178,7 @@ impl Catalog {
         Ok(Self { figures, stars })
     }
 
-    pub(in crate::file_manager::geography) fn nearby(
-        &self,
-        ray: Direction,
-        radius: f32,
-    ) -> impl Iterator<Item = &Star> {
+    pub fn nearby(&self, ray: Direction, radius: f32) -> impl Iterator<Item = &Star> {
         let [x0, y0, z0] = cell(ray.map(|v| (v - radius).max(-1.0)));
         let [x1, y1, z1] = cell(ray.map(|v| (v + radius).min(1.0)));
         (x0..=x1)

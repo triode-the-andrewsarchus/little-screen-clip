@@ -1,6 +1,6 @@
 use super::{
-    AU_KM, Body, Id, Kind, SUN, assets, body, clock, position_au, satellites, scene_day, sunlight,
-    trajectory::Trajectory, world,
+    AU_KM, Body, BodyColor, Id, Kind, SUN, assets, body, clock, position_au, satellites, scene_day,
+    sunlight, trajectory::Trajectory, world,
 };
 use crate::file_manager::geography::{gpu, map_camera, sky, timeline};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2, pos2, vec2};
