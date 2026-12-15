@@ -83,6 +83,10 @@ The [routing guide](../crates/clip-workbench/assets/live_audio/README.md) explai
 
 In **Audio → Spectrum**, hover a note in the color key to highlight that note across octaves. For example, A2 at 110 Hz, A3 at 220 Hz and A4 at 440 Hz all appear violet. Changing **A4** shifts the bands in both plots and shares the tuning reference with the tuner. Hover either plot to read the nearest note, frequency and level.
 
+Each plot has its own FFT size and window. At 48 kHz, **Live** starts at 4,096 samples (85 ms, 11.72 Hz per bin) and **Waterfall** at 16,384 samples (341 ms, 2.93 Hz per bin). Try 1,024 for attacks or 32,768 for closely spaced bass notes. The size menu shows the duration and bin spacing at the selected sample rate. The waterfall labels show elapsed time from the newest displayed row.
+
+Hann works well for general listening. Blackman–Harris reduces spectral leakage at the cost of wider peaks. Rectangular works best when a whole number of cycles fits in the window. The plots combine stereo channel power so opposite-polarity signals remain visible. Short FFTs overlap and keep the loudest level in each bin per meter update. Changing the live transform clears peak hold. Changing the waterfall transform starts fresh rows. Either change resumes a frozen display.
+
 ![The A key highlights the A peaks across the spectrum and spectrogram](assets/spectrum-octaves.png)
 
 The [ColorChord display](https://github.com/cnlohr/colorchord/blob/949eddff626cc44b5e1cc21167d0c91fa2fe9145/ecc3/test/test.c#L194) inspired the repeating colors. Each semitone has a distinct hue. Height shows level in the live trace, and stronger colors show louder sounds in the spectrogram. The top reading identifies the strongest spectral peak, which can be a harmonic. A curve fitted to the neighboring FFT bins improves the frequency estimate for isolated bass tones. Closely spaced tones can still merge.

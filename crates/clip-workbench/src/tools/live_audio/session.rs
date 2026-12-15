@@ -4,7 +4,7 @@ use super::{
     backend::{Graph, Ports},
     effects::Chain,
     engine::{Controls, Engine, Frame},
-    meter::{Analyzer, Meter},
+    meter::{Analysis, Analyzer, Meter},
 };
 use std::{
     fs::File,
@@ -22,6 +22,7 @@ pub enum Command {
     Take(PathBuf),
     Finish,
     Reset,
+    Analysis(Analysis),
 }
 pub enum Event {
     Ports(Ports),
@@ -133,6 +134,7 @@ fn run(
                 Command::Take(path) => recorder.start(path),
                 Command::Finish => recorder.finish(),
                 Command::Reset => meter.reset(),
+                Command::Analysis(settings) => meter.configure(settings),
             }
         }
         for _ in 0..data.slots() {
