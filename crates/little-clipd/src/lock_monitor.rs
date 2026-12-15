@@ -42,17 +42,12 @@ trait Login1Session {
     fn locked_hint(&self) -> zbus::Result<bool>;
 }
 
-/// Spawns background tasks monitoring systemd-logind D-Bus signals and Noctalia shell lock states.
+/// Keep both monitors owned by the daemon shutdown task.
 pub async fn run_lock_monitor(ctx: Arc<DaemonContext>) {
-    let dbus_ctx = Arc::clone(&ctx);
-    tokio::spawn(async move {
-        run_dbus_monitor(dbus_ctx).await;
-    });
-
-    let noctalia_ctx = Arc::clone(&ctx);
-    tokio::spawn(async move {
-        run_noctalia_watchdog(noctalia_ctx).await;
-    });
+    tokio::join!(
+        run_dbus_monitor(Arc::clone(&ctx)),
+        run_noctalia_watchdog(ctx)
+    );
 }
 
 async fn run_dbus_monitor(ctx: Arc<DaemonContext>) {

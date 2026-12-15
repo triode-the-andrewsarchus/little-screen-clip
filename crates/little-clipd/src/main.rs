@@ -14,8 +14,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+#[cfg(test)]
+use tokio::net::UnixListener;
+use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{RwLock, watch};
 use tracing::{error, info, warn};
 
@@ -26,6 +28,8 @@ mod lock_monitor;
 mod pipeline;
 mod rolling_capture;
 mod rolling_snapshots;
+mod server;
+use server::bind_ipc_listener;
 
 const IPC_IO_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -150,7 +154,10 @@ impl DaemonContext {
 
     /// Returns `true` if the display is currently blanked due to system lock or sleep.
     pub async fn is_locked(&self) -> bool {
-        self.display_lock.lock().unwrap().locked
+        self.display_lock
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .locked
     }
 
     /// Updates manual blanking without overriding active session/sleep locks.
@@ -184,7 +191,10 @@ impl DaemonContext {
 
     async fn apply_lock_state(&self, locked: bool) {
         let generation = {
-            let mut state = self.display_lock.lock().unwrap();
+            let mut state = self
+                .display_lock
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             if state.locked == locked {
                 return;
             }
@@ -244,7 +254,10 @@ impl DaemonContext {
 
     fn publish_display_frame(&self, generation: u64, frame: Vec<u8>) {
         // Serialize the final check and publication with lock transitions.
-        let state = self.display_lock.lock().unwrap();
+        let state = self
+            .display_lock
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if state.generation == generation {
             let _ = self.display_tx.send(Some(frame.into()));
         }
@@ -257,7 +270,10 @@ impl DaemonContext {
         }
         let permit = self.display_render.clone().lock_owned().await;
         let generation = {
-            let state = self.display_lock.lock().unwrap();
+            let state = self
+                .display_lock
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             if state.locked {
                 return;
             }
@@ -399,61 +415,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     run_daemon()
 }
 
-async fn bind_ipc_listener(
-    runtime: &RuntimeDirectory,
-) -> std::io::Result<(UnixListener, std::fs::File)> {
-    use std::io::{Error, ErrorKind};
-    use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-
-    // Keep the lock for the listener's lifetime. Only its owner may retire a
-    // stale socket. An earlier daemon without the lock is detected by connect.
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(runtime.anchor().join("little-screen-clip.lock"))?;
-    if !lock.metadata()?.is_file() {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "IPC lock must be a regular file",
-        ));
-    }
-    lock.try_lock()?;
-    let path = runtime.socket_path();
-    match std::fs::symlink_metadata(&path) {
-        Ok(metadata) => {
-            if !metadata.file_type().is_socket()
-                || metadata.uid() != rustix::process::geteuid().as_raw()
-            {
-                return Err(Error::new(
-                    ErrorKind::PermissionDenied,
-                    "Refusing to replace a foreign IPC entry",
-                ));
-            }
-            match UnixStream::connect(&path).await {
-                Ok(_) => {
-                    return Err(Error::new(
-                        ErrorKind::AddrInUse,
-                        "Daemon IPC socket is active",
-                    ));
-                }
-                Err(error) if error.kind() == ErrorKind::ConnectionRefused => {
-                    std::fs::remove_file(&path)?
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    let listener = UnixListener::bind(&path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok((listener, lock))
-}
-
 #[tokio::main]
 async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -464,6 +425,9 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     info!("Starting Little Screen Clip Daemon (little-clipd)...");
+    use tokio::signal::unix::{SignalKind, signal};
+    let terminate = signal(SignalKind::terminate())?;
+    let interrupt = signal(SignalKind::interrupt())?;
     let runtime = RuntimeDirectory::create()?;
     let (listener, _ipc_lock) = bind_ipc_listener(&runtime).await?;
 
@@ -521,20 +485,21 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     // Push initial blank state to screen
     ctx.refresh_display().await;
 
+    let mut workers = tokio::task::JoinSet::new();
     // Spawn background lock and sleep monitor
     let lock_ctx = Arc::clone(&ctx);
-    tokio::spawn(async move {
+    workers.spawn(async move {
         lock_monitor::run_lock_monitor(lock_ctx).await;
     });
 
     let clipboard_ctx = Arc::clone(&ctx);
-    tokio::spawn(async move {
+    workers.spawn(async move {
         watch_clipboard_events(clipboard_ctx, selections).await;
     });
 
     // Start animation ticker loop (paced to protect embedded MCU from hardware watchdog/overrun)
     let anim_ctx = Arc::clone(&ctx);
-    tokio::spawn(async move {
+    workers.spawn(async move {
         loop {
             if anim_ctx.is_locked().await {
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -558,30 +523,19 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let sock_path = get_socket_path();
-    info!("IPC server listening on {}", sock_path.display());
-
-    loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
-                if !rustix::net::sockopt::socket_peercred(&stream)
-                    .is_ok_and(|peer| peer.uid == rustix::process::geteuid())
-                {
-                    warn!(
-                        "Rejected IPC connection from another user or with unavailable credentials"
-                    );
-                    continue;
-                }
-                let client_ctx = Arc::clone(&ctx);
-                tokio::spawn(async move {
-                    handle_client(stream, client_ctx).await;
-                });
-            }
-            Err(e) => {
-                error!("Socket accept error: {}", e);
-            }
+    server::serve(listener, Arc::clone(&ctx), terminate, interrupt).await;
+    workers.shutdown().await;
+    drop(ctx);
+    drop(_capture_worker);
+    // Allow the display owner to release the interface after its last send.
+    // A stalled native call must never block the executor or daemon exit.
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        while !_display_worker.is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }
+    })
+    .await;
+    Ok(())
 }
 
 fn evaluate_op(
@@ -2886,7 +2840,7 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
         );
         drop(legacy);
 
-        let (listener, _lock) = bind_ipc_listener(&runtime).await.unwrap();
+        let (listener, owner) = bind_ipc_listener(&runtime).await.unwrap();
         assert_eq!(
             std::fs::symlink_metadata(path)
                 .unwrap()
@@ -2904,6 +2858,17 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
         assert_eq!(
             rustix::net::sockopt::socket_peercred(&server).unwrap().uid,
             rustix::process::geteuid()
+        );
+        drop(listener);
+        drop(owner);
+        assert!(!runtime.socket_path().exists());
+        let (_listener, owner) = bind_ipc_listener(&runtime).await.unwrap();
+        std::fs::remove_file(runtime.socket_path()).unwrap();
+        std::fs::write(runtime.socket_path(), "replacement").unwrap();
+        drop(owner);
+        assert_eq!(
+            std::fs::read(runtime.socket_path()).unwrap(),
+            b"replacement"
         );
     }
 
