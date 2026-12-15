@@ -238,7 +238,6 @@ impl SplatViewerState {
         }
         egui::Frame::NONE
             .fill(crate::hex_to_c32(&palette.colors.canvas))
-            .inner_margin(egui::Margin::from(crate::ui_ext::SPACE_MD))
             .show(ui, |ui| {
                 let badge = if self.error.is_some() {
                     "Preview unavailable".into()

@@ -86,7 +86,6 @@ impl MidiViewerState {
 
         egui::Frame::NONE
             .fill(bg)
-            .inner_margin(egui::Margin::from(crate::ui_ext::SPACE_MD))
             .show(ui, |ui| {
                 let total_notes = self.data.total_notes;
                 let duration_sec = self.data.duration_sec;

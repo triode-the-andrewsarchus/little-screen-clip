@@ -78,7 +78,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
 
 ## Pass 4C — Wasted Space & Chrome Consolidation
 
-- [ ] **C1 — Remove outer `SPACE_MD` margin wrappers around `StudioShell`**:
+- [x] **C1 — Remove outer `SPACE_MD` margin wrappers around `StudioShell`**:
   - `crates/clip-studios/src/{model3d_view,splat_view,diff_view/studio,binary_diff_view/chrome,midi_view/studio}.rs`.
 
 - [ ] **C2 — Populate empty `StudioShell::render_header` bars & fold stacked toolbars**:

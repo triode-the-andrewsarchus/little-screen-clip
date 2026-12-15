@@ -426,55 +426,52 @@ impl Model3dViewerState {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
         let b_med = crate::hex_to_c32(&palette.colors.surface_panel);
         let now = crate::ui_ext::feedback_time();
-        egui::Frame::NONE
-            .fill(bg)
-            .inner_margin(egui::Margin::from(crate::ui_ext::SPACE_MD))
-            .show(ui, |ui| {
-                let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
-                    .with_badge("Parsing 3D Model...".to_string(), None)
-                    .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close")
-                    .with_footer_readout("Loading mesh geometry…");
-                let _ = shell.render_header(ui, |_ui| {});
+        egui::Frame::NONE.fill(bg).show(ui, |ui| {
+            let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
+                .with_badge("Parsing 3D Model...".to_string(), None)
+                .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close")
+                .with_footer_readout("Loading mesh geometry…");
+            let _ = shell.render_header(ui, |_ui| {});
 
-                ui.add_space(crate::ui_ext::SPACE_XS);
-                let _ = Self::render_toolbar(
-                    ui,
-                    palette,
+            ui.add_space(crate::ui_ext::SPACE_XS);
+            let _ = Self::render_toolbar(
+                ui,
+                palette,
+                b_low,
+                b_med,
+                false,
+                self.auto_rotate,
+                self.wireframe,
+                self.up_axis,
+            );
+            ui.add_space(crate::ui_ext::SPACE_XS);
+            ui.separator();
+            ui.add_space(crate::ui_ext::SPACE_XS);
+
+            let toast_tuple = self.status_toast.active(now).cloned();
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                shell.render_footer(ui, &toast_tuple, now);
+
+                let available_size = ui.available_size();
+                let (rect, _) = ui.allocate_exact_size(available_size, egui::Sense::hover());
+                let painter = ui.painter_at(rect);
+                painter.rect_filled(
+                    rect,
+                    CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),
                     b_low,
-                    b_med,
-                    false,
-                    self.auto_rotate,
-                    self.wireframe,
-                    self.up_axis,
                 );
-                ui.add_space(crate::ui_ext::SPACE_XS);
-                ui.separator();
-                ui.add_space(crate::ui_ext::SPACE_XS);
 
-                let toast_tuple = self.status_toast.active(now).cloned();
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    shell.render_footer(ui, &toast_tuple, now);
-
-                    let available_size = ui.available_size();
-                    let (rect, _) = ui.allocate_exact_size(available_size, egui::Sense::hover());
-                    let painter = ui.painter_at(rect);
-                    painter.rect_filled(
-                        rect,
-                        CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),
-                        b_low,
-                    );
-
-                    let center = rect.center();
-                    let text = "Parsing 3D mesh geometry with Scenix...";
-                    painter.text(
-                        center,
-                        egui::Align2::CENTER_CENTER,
-                        text,
-                        egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
-                        f_high,
-                    );
-                });
+                let center = rect.center();
+                let text = "Parsing 3D mesh geometry with Scenix...";
+                painter.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
+                    f_high,
+                );
             });
+        });
     }
 
     #[expect(
@@ -492,58 +489,55 @@ impl Model3dViewerState {
         b_low: Color32,
         f_high: Color32,
     ) {
-        egui::Frame::NONE
-            .fill(bg)
-            .inner_margin(egui::Margin::from(crate::ui_ext::SPACE_MD))
-            .show(ui, |ui| {
-                let mut shell = StudioShell::new(&self.title, Icon::Alert, palette, close)
-                    .with_badge("Failed to load".to_string(), None)
-                    .with_escape_hatch(
-                        EscapeHatch::primary(
-                            "Blender",
-                            "blender",
-                            "Open 3D model in Blender / FreeCAD",
-                        )
-                        .with_icon(Icon::Model3d),
-                    )
-                    .with_footer_hints("Press Esc to close");
-
-                let clicked_hatch = shell.render_header(ui, |_ui| {});
-                if let Some(0) = clicked_hatch
-                    && let Some(ref p) = self.path
-                {
-                    EscapeHatchLauncher::launch(
-                        "3D Model Viewer",
+        egui::Frame::NONE.fill(bg).show(ui, |ui| {
+            let mut shell = StudioShell::new(&self.title, Icon::Alert, palette, close)
+                .with_badge("Failed to load".to_string(), None)
+                .with_escape_hatch(
+                    EscapeHatch::primary(
+                        "Blender",
                         "blender",
-                        p,
-                        &mut self.status_toast,
-                        now,
-                    );
-                }
+                        "Open 3D model in Blender / FreeCAD",
+                    )
+                    .with_icon(Icon::Model3d),
+                )
+                .with_footer_hints("Press Esc to close");
 
-                ui.add_space(20.0);
-                let toast = self.status_toast.active(now).cloned();
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    shell.render_footer(ui, &toast, now);
-                    let available_size = ui.available_size();
-                    let (rect, _) = ui.allocate_exact_size(available_size, egui::Sense::hover());
-                    let painter = ui.painter_at(rect);
-                    painter.rect_filled(
-                        rect,
-                        CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),
-                        b_low,
-                    );
+            let clicked_hatch = shell.render_header(ui, |_ui| {});
+            if let Some(0) = clicked_hatch
+                && let Some(ref p) = self.path
+            {
+                EscapeHatchLauncher::launch(
+                    "3D Model Viewer",
+                    "blender",
+                    p,
+                    &mut self.status_toast,
+                    now,
+                );
+            }
 
-                    let text = format!("Unable to load 3D model:\n\n{}", err);
-                    painter.text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        text,
-                        egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
-                        f_high,
-                    );
-                });
+            ui.add_space(20.0);
+            let toast = self.status_toast.active(now).cloned();
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                shell.render_footer(ui, &toast, now);
+                let available_size = ui.available_size();
+                let (rect, _) = ui.allocate_exact_size(available_size, egui::Sense::hover());
+                let painter = ui.painter_at(rect);
+                painter.rect_filled(
+                    rect,
+                    CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),
+                    b_low,
+                );
+
+                let text = format!("Unable to load 3D model:\n\n{}", err);
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
+                    f_high,
+                );
             });
+        });
     }
 
     fn render_ready(
@@ -581,157 +575,154 @@ impl Model3dViewerState {
         let mut wire_clicked = false;
         let mut reset_clicked = false;
 
-        egui::Frame::NONE
-            .fill(bg)
-            .inner_margin(egui::Margin::from(crate::ui_ext::SPACE_MD))
-            .show(ui, |ui| {
-                let info_badge = format!(
-                    "{} • {} triangles • {:.1}×{:.1}×{:.1} mm",
-                    format_badge, tri_count, size_x, size_y, size_z
-                );
+        egui::Frame::NONE.fill(bg).show(ui, |ui| {
+            let info_badge = format!(
+                "{} • {} triangles • {:.1}×{:.1}×{:.1} mm",
+                format_badge, tri_count, size_x, size_y, size_z
+            );
 
-                let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
-                    .with_badge(info_badge, None)
-                    .with_escape_hatch(
-                        EscapeHatch::primary(
-                            "Blender",
-                            "blender",
-                            "Open 3D model in Blender / FreeCAD",
-                        )
-                        .with_icon(Icon::Model3d),
+            let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
+                .with_badge(info_badge, None)
+                .with_escape_hatch(
+                    EscapeHatch::primary(
+                        "Blender",
+                        "blender",
+                        "Open 3D model in Blender / FreeCAD",
                     )
-                    .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close")
-                    .with_footer_readout(format!(
-                        "Pitch {:.1}° • Yaw {:.1}° • Zoom {:.1}×",
-                        self.pitch.to_degrees(),
-                        self.yaw.to_degrees(),
-                        self.zoom
-                    ));
+                    .with_icon(Icon::Model3d),
+                )
+                .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close")
+                .with_footer_readout(format!(
+                    "Pitch {:.1}° • Yaw {:.1}° • Zoom {:.1}×",
+                    self.pitch.to_degrees(),
+                    self.yaw.to_degrees(),
+                    self.zoom
+                ));
 
-                let clicked_hatch = shell.render_header(ui, |_ui| {});
-                if let Some(0) = clicked_hatch {
-                    if let Some(ref p) = self.path {
-                        EscapeHatchLauncher::launch(
-                            "3D Model Viewer",
-                            "blender",
-                            p,
-                            &mut self.status_toast,
-                            now,
-                        );
-                    } else {
-                        self.status_toast
-                            .set("No on-disk file path for this 3D model", now);
-                    }
-                }
-
-                ui.add_space(crate::ui_ext::SPACE_XS);
-
-                let (rot, wire, axis_clicked, reset) = Self::render_toolbar(
-                    ui,
-                    palette,
-                    b_low,
-                    b_med,
-                    true,
-                    auto_rotate,
-                    wireframe,
-                    up_axis,
-                );
-                auto_rot_clicked = rot;
-                wire_clicked = wire;
-                reset_clicked = reset;
-
-                if axis_clicked {
-                    self.up_axis = match self.up_axis {
-                        UpAxis::ZUp => UpAxis::YUp,
-                        UpAxis::YUp => UpAxis::ZUp,
-                    };
-                    self.status_toast.set(
-                        match self.up_axis {
-                            UpAxis::ZUp => "Orientation set to Z-Up (CAD / 3D printing)",
-                            UpAxis::YUp => "Orientation set to Y-Up (3D Graphics)",
-                        },
+            let clicked_hatch = shell.render_header(ui, |_ui| {});
+            if let Some(0) = clicked_hatch {
+                if let Some(ref p) = self.path {
+                    EscapeHatchLauncher::launch(
+                        "3D Model Viewer",
+                        "blender",
+                        p,
+                        &mut self.status_toast,
                         now,
                     );
+                } else {
+                    self.status_toast
+                        .set("No on-disk file path for this 3D model", now);
+                }
+            }
+
+            ui.add_space(crate::ui_ext::SPACE_XS);
+
+            let (rot, wire, axis_clicked, reset) = Self::render_toolbar(
+                ui,
+                palette,
+                b_low,
+                b_med,
+                true,
+                auto_rotate,
+                wireframe,
+                up_axis,
+            );
+            auto_rot_clicked = rot;
+            wire_clicked = wire;
+            reset_clicked = reset;
+
+            if axis_clicked {
+                self.up_axis = match self.up_axis {
+                    UpAxis::ZUp => UpAxis::YUp,
+                    UpAxis::YUp => UpAxis::ZUp,
+                };
+                self.status_toast.set(
+                    match self.up_axis {
+                        UpAxis::ZUp => "Orientation set to Z-Up (CAD / 3D printing)",
+                        UpAxis::YUp => "Orientation set to Y-Up (3D Graphics)",
+                    },
+                    now,
+                );
+            }
+
+            if auto_rot_clicked {
+                self.auto_rotate = !self.auto_rotate;
+            }
+            if wire_clicked {
+                self.wireframe = !self.wireframe;
+            }
+            if reset_clicked {
+                self.pitch = 0.4;
+                self.yaw = 0.6;
+                self.zoom = 1.0;
+                self.pan_offset = Vec2::ZERO;
+            }
+
+            ui.add_space(crate::ui_ext::SPACE_XS);
+            ui.separator();
+            ui.add_space(crate::ui_ext::SPACE_XS);
+
+            let toast_tuple = self.status_toast.active(now).cloned();
+            // Place the footer first in a bottom-up region. Its actual wrapped height is
+            // reserved before allocating the canvas, so narrow hosts do not clip it and
+            // wide hosts keep the extra height for the model.
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                shell.render_footer(ui, &toast_tuple, now);
+
+                // Interactive 3D Canvas
+                let available_size = ui.available_size();
+                let (canvas_rect, response) =
+                    ui.allocate_exact_size(available_size, egui::Sense::click_and_drag());
+                let painter = ui.painter_at(canvas_rect);
+
+                // Background dark canvas
+                painter.rect_filled(
+                    canvas_rect,
+                    CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),
+                    b_low,
+                );
+
+                // Mouse interaction
+                if response.dragged_by(egui::PointerButton::Primary) {
+                    let delta = response.drag_delta();
+                    self.yaw += delta.x * 0.01;
+                    self.pitch = (self.pitch + delta.y * 0.01).clamp(-1.5, 1.5);
+                    self.auto_rotate = false;
                 }
 
-                if auto_rot_clicked {
-                    self.auto_rotate = !self.auto_rotate;
-                }
-                if wire_clicked {
-                    self.wireframe = !self.wireframe;
-                }
-                if reset_clicked {
-                    self.pitch = 0.4;
-                    self.yaw = 0.6;
-                    self.zoom = 1.0;
-                    self.pan_offset = Vec2::ZERO;
+                if response.dragged_by(egui::PointerButton::Secondary)
+                    || response.dragged_by(egui::PointerButton::Middle)
+                {
+                    self.pan_offset += response.drag_delta();
                 }
 
-                ui.add_space(crate::ui_ext::SPACE_XS);
-                ui.separator();
-                ui.add_space(crate::ui_ext::SPACE_XS);
+                let scroll = clip_ui::ui_ext::wheel_delta(ui.ctx()).y;
+                if scroll.abs() > 0.1 && response.hovered() {
+                    let zoom_factor = if scroll > 0.0 { 1.15 } else { 0.85 };
+                    self.zoom = (self.zoom * zoom_factor).clamp(0.1, 20.0);
+                }
 
-                let toast_tuple = self.status_toast.active(now).cloned();
-                // Place the footer first in a bottom-up region. Its actual wrapped height is
-                // reserved before allocating the canvas, so narrow hosts do not clip it and
-                // wide hosts keep the extra height for the model.
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    shell.render_footer(ui, &toast_tuple, now);
+                let budget = self
+                    .config
+                    .as_ref()
+                    .map(|c| c.workbench_triangle_limit)
+                    .unwrap_or(150_000);
 
-                    // Interactive 3D Canvas
-                    let available_size = ui.available_size();
-                    let (canvas_rect, response) =
-                        ui.allocate_exact_size(available_size, egui::Sense::click_and_drag());
-                    let painter = ui.painter_at(canvas_rect);
-
-                    // Background dark canvas
-                    painter.rect_filled(
-                        canvas_rect,
-                        CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),
-                        b_low,
-                    );
-
-                    // Mouse interaction
-                    if response.dragged_by(egui::PointerButton::Primary) {
-                        let delta = response.drag_delta();
-                        self.yaw += delta.x * 0.01;
-                        self.pitch = (self.pitch + delta.y * 0.01).clamp(-1.5, 1.5);
-                        self.auto_rotate = false;
-                    }
-
-                    if response.dragged_by(egui::PointerButton::Secondary)
-                        || response.dragged_by(egui::PointerButton::Middle)
-                    {
-                        self.pan_offset += response.drag_delta();
-                    }
-
-                    let scroll = clip_ui::ui_ext::wheel_delta(ui.ctx()).y;
-                    if scroll.abs() > 0.1 && response.hovered() {
-                        let zoom_factor = if scroll > 0.0 { 1.15 } else { 0.85 };
-                        self.zoom = (self.zoom * zoom_factor).clamp(0.1, 20.0);
-                    }
-
-                    let budget = self
-                        .config
-                        .as_ref()
-                        .map(|c| c.workbench_triangle_limit)
-                        .unwrap_or(150_000);
-
-                    render_mesh_projection(
-                        mesh,
-                        &painter,
-                        canvas_rect,
-                        self.pan_offset,
-                        self.zoom,
-                        self.yaw,
-                        self.pitch,
-                        self.wireframe,
-                        self.up_axis,
-                        accent,
-                        budget,
-                    );
-                });
+                render_mesh_projection(
+                    mesh,
+                    &painter,
+                    canvas_rect,
+                    self.pan_offset,
+                    self.zoom,
+                    self.yaw,
+                    self.pitch,
+                    self.wireframe,
+                    self.up_axis,
+                    accent,
+                    budget,
+                );
             });
+        });
     }
 }
 

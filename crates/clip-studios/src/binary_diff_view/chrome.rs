@@ -114,7 +114,6 @@ impl BinaryDiffViewState {
 
         egui::Frame::NONE
             .fill(hex_to_c32(&palette.colors.canvas))
-            .inner_margin(egui::Margin::from(crate::ui_ext::SPACE_MD))
             .show(ui, |ui| {
                 // Zone 1: Header
                 let clicked_hatch = shell.render_header(ui, |ui| {
