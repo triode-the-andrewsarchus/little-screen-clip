@@ -18,7 +18,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 1));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::External, 1, 1));
 
 #[derive(Default)]
 pub(super) struct View {

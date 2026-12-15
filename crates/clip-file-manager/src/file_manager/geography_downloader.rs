@@ -23,7 +23,8 @@ use std::{
 };
 
 pub(super) fn asset_workers() -> &'static BackgroundJobs {
-    static WORKERS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
+    static WORKERS: LazyLock<BackgroundJobs> =
+        LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Io, 1, 2));
     &WORKERS
 }
 
@@ -754,7 +755,7 @@ impl AssetDownloader {
         let override_dir = self.terrain_override_dir.clone();
         // Asset readers can show already installed globes during a long download.
         static DOWNLOAD_WORKERS: LazyLock<BackgroundJobs> =
-            LazyLock::new(|| BackgroundJobs::new(1, 2));
+            LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Storage, 1, 2));
         let job = Task::start_unbounded(&DOWNLOAD_WORKERS, move |cancelled| {
             let root = AssetDirectory::create(&assets_dir).map_err(|e| e.to_string())?;
             let _owner = download_owner(&root)?;

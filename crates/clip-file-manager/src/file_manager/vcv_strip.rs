@@ -38,8 +38,9 @@ const VIEWER_MIN_ZOOM: f32 = 0.15;
 const VIEWER_MAX_ZOOM: f32 = 3.0;
 const STRIP_RASTER_SCALE: f32 = 2.0;
 pub(super) static PREVIEW_JOBS: LazyLock<BackgroundJobs> =
-    LazyLock::new(|| BackgroundJobs::new(2, 8));
-static PANEL_JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Render, 2, 8));
+static PANEL_JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Storage, 1, 2));
 
 pub(in crate::file_manager) struct Document {
     pub summary: Arc<PatchSummary>,

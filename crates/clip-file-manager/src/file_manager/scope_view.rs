@@ -57,7 +57,8 @@ use std::{
     time::Duration,
 };
 
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(3, 4));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Compute, 3, 4));
 
 const MATH_COLOR: Color32 = Color32::from_rgb(215, 153, 246);
 

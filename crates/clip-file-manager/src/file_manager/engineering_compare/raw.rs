@@ -23,7 +23,8 @@ use little_clip_core::{
 };
 use std::{sync::LazyLock, task::Poll};
 
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Compute, 1, 2));
 const COLORS: [Color32; 3] = [
     Color32::from_rgb(248, 165, 100),
     Color32::from_rgb(109, 216, 251),

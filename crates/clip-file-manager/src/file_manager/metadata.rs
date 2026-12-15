@@ -227,7 +227,9 @@ fn key(entry: &Entry) -> Key {
 }
 fn jobs() -> &'static little_clip_core::BackgroundJobs {
     static JOBS: OnceLock<little_clip_core::BackgroundJobs> = OnceLock::new();
-    JOBS.get_or_init(|| little_clip_core::BackgroundJobs::new(2, 4))
+    JOBS.get_or_init(|| {
+        little_clip_core::BackgroundJobs::shared(little_clip_core::jobs::Pool::Io, 2, 4)
+    })
 }
 impl Metadata {
     pub fn retire(&mut self) {

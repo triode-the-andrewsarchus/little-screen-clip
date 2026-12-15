@@ -360,8 +360,9 @@ impl Default for SimilarityCanvas {
 }
 
 fn worker_pool() -> &'static BackgroundJobs {
-    static JOBS: std::sync::LazyLock<BackgroundJobs> =
-        std::sync::LazyLock::new(|| BackgroundJobs::new(4, 16));
+    static JOBS: std::sync::LazyLock<BackgroundJobs> = std::sync::LazyLock::new(|| {
+        BackgroundJobs::shared(little_clip_core::jobs::Pool::Compute, 4, 16)
+    });
     &JOBS
 }
 

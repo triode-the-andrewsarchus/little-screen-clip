@@ -414,7 +414,9 @@ let response=            ui.add(
         let entry = entry.clone();
         node.task = Some(
             Task::start(
-                INVENTORY_JOBS.get_or_init(|| BackgroundJobs::new(READS, READS)),
+                INVENTORY_JOBS.get_or_init(|| {
+                    BackgroundJobs::shared(little_clip_core::jobs::Pool::Io, READS, READS)
+                }),
                 Duration::from_secs(10),
                 move |cancel| inventory::load(&entry, cancel),
             )

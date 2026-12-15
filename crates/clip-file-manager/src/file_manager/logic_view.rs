@@ -41,7 +41,8 @@ const LANES_PER_PAGE: usize = 8;
 const DISPLAY_BINS: usize = 1024;
 const DISPLAY_EDGES: usize = 4096;
 const MAX_COPY_EDGES: usize = 100_000;
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 3));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Compute, 2, 3));
 
 pub(super) struct Viewer {
     recording: Arc<Recording>,

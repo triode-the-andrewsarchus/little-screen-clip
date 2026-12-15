@@ -8,7 +8,8 @@ use super::BrowserView;
 
 // State may live on a slow mount. A stalled read/write owns this one worker
 // through actual completion without consuming browser/navigation workers.
-pub(super) static IO: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
+pub(super) static IO: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Storage, 1, 2));
 use little_clip_core::{BackgroundJobs, JobError, jobs::task::Task};
 use serde::{Deserialize, Serialize};
 use std::{

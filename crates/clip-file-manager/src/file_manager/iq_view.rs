@@ -29,7 +29,8 @@ use std::{
 const MAX_EXPORT_SAMPLES: u64 = 262_144;
 const WATERFALL_ROWS: usize = 192;
 const FFT_SIZES: [usize; 5] = [128, 256, 512, 1024, 4096];
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(3, 5));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Compute, 3, 5));
 
 struct Loaded {
     recording: Arc<Recording>,

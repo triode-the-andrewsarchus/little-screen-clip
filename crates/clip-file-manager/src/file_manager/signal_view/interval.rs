@@ -16,8 +16,9 @@ use little_clip_core::{
 use measure::{Figures, Input, Measurement, Report, SampleReport};
 use std::{collections::BTreeMap, ops::Range, sync::LazyLock, time::Duration};
 
-static JOBS: LazyLock<BackgroundJobs> =
-    LazyLock::new(|| BackgroundJobs::new(2, super::MAX_SOURCES));
+static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| {
+    BackgroundJobs::shared(little_clip_core::jobs::Pool::Compute, 2, super::MAX_SOURCES)
+});
 
 pub(super) struct WorkspaceView<'a> {
     pub span: &'a mut Range<f64>,

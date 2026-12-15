@@ -578,7 +578,9 @@ impl AudioPreviewState {
             return;
         }
         static PICKER_WORKERS: std::sync::LazyLock<BackgroundJobs> =
-            std::sync::LazyLock::new(|| BackgroundJobs::new(1, 2));
+            std::sync::LazyLock::new(|| {
+                BackgroundJobs::shared(little_clip_core::jobs::Pool::Storage, 1, 2)
+            });
         self.browse_job = Some(directory_picker_job(
             PathBuf::from("zenity"),
             self.save_destination_dir.clone(),

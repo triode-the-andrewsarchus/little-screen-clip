@@ -364,7 +364,9 @@ fn decode_installed(
 // foreground slot needed by the selected world or the Earth map.
 pub(super) fn preview_workers() -> &'static little_clip_core::BackgroundJobs {
     static POOL: std::sync::LazyLock<little_clip_core::BackgroundJobs> =
-        std::sync::LazyLock::new(|| little_clip_core::BackgroundJobs::new(1, 2));
+        std::sync::LazyLock::new(|| {
+            little_clip_core::BackgroundJobs::shared(little_clip_core::jobs::Pool::Render, 1, 2)
+        });
     &POOL
 }
 pub(super) fn overview_maps(

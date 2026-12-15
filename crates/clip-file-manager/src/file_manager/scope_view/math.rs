@@ -29,7 +29,8 @@ const READ_ROWS: u64 = 8192;
 const SAMPLED_ROWS: u64 = 48;
 const HIGHLIGHT: Color32 = Color32::from_rgb(235, 242, 125);
 
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Compute, 1, 2));
 
 #[derive(Default)]
 pub(super) struct Math {

@@ -357,7 +357,8 @@ fn download(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let directory = Arc::new(directory);
-    let workers = BackgroundJobs::new(4, 8);
+    static WORKERS: LazyLock<BackgroundJobs> =
+        LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::External, 4, 8));
     let auth = (0..4)
         .map(|_| Auth::new(&config.geography.earthdata).map(Arc::new))
         .collect::<Result<Vec<_>, _>>()?;
@@ -413,7 +414,7 @@ fn download(
                 let source = tile.clone();
                 let directory = directory.clone();
                 let auth = auth[lane].clone();
-                let job = Task::start_unbounded(&workers, move |cancel| {
+                let job = Task::start_unbounded(&WORKERS, move |cancel| {
                     download_retry(&directory, &source, &auth, reserved, cancel)
                 });
                 *slot = Some(Pending {

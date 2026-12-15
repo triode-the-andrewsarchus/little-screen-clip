@@ -17,7 +17,8 @@ use std::{
     time::Duration,
 };
 
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 1));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Io, 1, 1));
 type Address = (usize, u64);
 type Samples = BTreeMap<Address, Option<f32>>;
 

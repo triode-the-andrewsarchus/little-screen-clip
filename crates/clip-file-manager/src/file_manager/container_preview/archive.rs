@@ -19,7 +19,7 @@ use std::{
 };
 
 pub(in crate::file_manager) static JOBS: LazyLock<BackgroundJobs> =
-    LazyLock::new(|| BackgroundJobs::new(2, 4));
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Io, 2, 4));
 
 #[derive(Clone)]
 pub(in crate::file_manager) struct Request {

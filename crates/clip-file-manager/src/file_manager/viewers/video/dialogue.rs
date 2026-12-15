@@ -19,7 +19,8 @@ use std::{
     time::Duration,
 };
 
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 2));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::External, 2, 2));
 const RESULT_LIMIT: usize = 100;
 
 #[derive(Default)]

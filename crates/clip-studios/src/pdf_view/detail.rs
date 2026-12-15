@@ -7,7 +7,8 @@ use std::time::Instant;
 
 const SETTLE: Duration = Duration::from_millis(75);
 const MARGIN_PX: f32 = 64.0;
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 4));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Render, 1, 4));
 
 enum DetailOutput {
     Notebook(Arc<RetainedPage>),

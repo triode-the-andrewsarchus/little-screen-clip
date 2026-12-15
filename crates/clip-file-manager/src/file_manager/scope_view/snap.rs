@@ -11,7 +11,8 @@ use std::{
     time::Duration,
 };
 
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 2));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Compute, 2, 2));
 const PREFETCH: u64 = DETAIL_SAMPLES / 2;
 
 #[derive(Clone, PartialEq)]

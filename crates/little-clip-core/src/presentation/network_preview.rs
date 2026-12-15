@@ -103,6 +103,16 @@ fn store_ping_result(ip: IpAddr, status: String) {
     }
 }
 
+// The guard also releases admission if a queued operation is rejected or unwinds.
+struct PendingPing(IpAddr);
+impl Drop for PendingPing {
+    fn drop(&mut self) {
+        if let Ok(mut active) = PINGS_IN_FLIGHT.lock() {
+            active.remove(&self.0);
+        }
+    }
+}
+
 /// Asynchronously initiates a 1-second ICMP ping and returns cached result if available.
 pub fn check_bounded_ping(ip: IpAddr) -> Option<String> {
     let now = Instant::now();
@@ -121,15 +131,18 @@ pub fn check_bounded_ping(ip: IpAddr) -> Option<String> {
     in_flight.insert(ip);
     drop(in_flight);
 
-    // 2. Spawn background single-shot ping
-    let ip_clone = ip;
-    std::thread::spawn(move || {
+    static PINGS: LazyLock<crate::BackgroundJobs> = LazyLock::new(|| {
+        crate::BackgroundJobs::shared(crate::jobs::Pool::External, 2, MAX_CONCURRENT_PINGS - 2)
+    });
+    let pending = PendingPing(ip);
+    PINGS.submit(Duration::MAX, move || {
+        let _pending = pending;
         let cmd_res = CommandRequest::new("ping")
             .arg("-c")
             .arg("1")
             .arg("-W")
             .arg("1")
-            .arg(ip_clone.to_string())
+            .arg(ip.to_string())
             .timeout(Duration::from_secs(2))
             .run();
 
@@ -148,10 +161,7 @@ pub fn check_bounded_ping(ip: IpAddr) -> Option<String> {
             _ => "Unreachable / No Reply".to_string(),
         };
 
-        store_ping_result(ip_clone, status);
-        if let Ok(mut in_flight) = PINGS_IN_FLIGHT.lock() {
-            in_flight.remove(&ip_clone);
-        }
+        store_ping_result(ip, status);
     });
 
     if let Ok(cache) = PING_CACHE.read() {

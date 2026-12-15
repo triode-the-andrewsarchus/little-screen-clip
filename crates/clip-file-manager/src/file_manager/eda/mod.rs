@@ -43,7 +43,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 pub(super) static LARGE_SPICE_JOBS: LazyLock<BackgroundJobs> =
-    LazyLock::new(|| BackgroundJobs::new(1, 1));
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Render, 1, 1));
 pub(super) const SPICE_LAYOUT_SECONDS: u64 = 10;
 
 pub(super) fn is_gerber_gbr_file(path: &Path) -> bool {

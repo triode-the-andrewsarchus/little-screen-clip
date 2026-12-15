@@ -23,7 +23,8 @@ use std::{
     time::Duration,
 };
 
-static PICKERS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 1));
+static PICKERS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::External, 1, 1));
 const PICKER_TIMEOUT: Duration = Duration::from_secs(600);
 
 const FIELDS: Columns<4> = Columns {

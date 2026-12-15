@@ -20,8 +20,9 @@ use std::{
 };
 
 pub(super) static PREVIEW_JOBS: LazyLock<BackgroundJobs> =
-    LazyLock::new(|| BackgroundJobs::new(2, 4));
-static TILE_JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 4));
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Render, 2, 4));
+static TILE_JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Render, 2, 4));
 
 const MAX_VISIBLE_TILES: usize = 36;
 const MAX_CACHED_TILES: usize = 72;

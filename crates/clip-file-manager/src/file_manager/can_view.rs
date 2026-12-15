@@ -36,7 +36,8 @@ use std::{
     time::Duration,
 };
 
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(3, 5));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Compute, 3, 5));
 struct PlotSelection {
     point: little_clip_core::engineering::can::series::Point,
     return_field: Option<database::FieldSelection>,

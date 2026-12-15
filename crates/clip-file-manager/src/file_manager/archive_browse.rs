@@ -3,7 +3,8 @@ use super::*;
 use container_preview::inventory::extract::Snapshot;
 use std::sync::LazyLock;
 
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 1));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Io, 1, 1));
 const CACHE_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Default)]

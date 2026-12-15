@@ -15,7 +15,8 @@ use little_clip_core::{
 use provider::{Catalog, Decoder, Output, Pin, Request};
 use std::{collections::BTreeMap, ops::Range, sync::LazyLock, time::Duration};
 
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::External, 1, 2));
 const DEADLINE: Duration = Duration::from_secs(24);
 
 type Pending<T> = Option<Job<T>>;

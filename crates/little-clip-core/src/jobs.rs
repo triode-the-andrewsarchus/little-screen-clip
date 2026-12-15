@@ -1,6 +1,8 @@
 //! Bounded background work with revision-aware cancellation and timeouts.
 
+mod pool;
 pub mod task;
+pub use pool::Pool;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -58,11 +60,24 @@ impl JobTicket {
 
 /// Bounded executor shared by daemon and workbench background operations.
 pub struct BackgroundJobs {
-    sender: mpsc::SyncSender<Job>,
+    dispatch: Dispatch,
     next_revision: AtomicU64,
 }
 
+enum Dispatch {
+    Dedicated(mpsc::SyncSender<Job>),
+    Shared(Arc<pool::Lane>),
+}
+
 impl BackgroundJobs {
+    /// Independent admission and parallelism limits on a named shared pool.
+    pub fn shared(pool: Pool, workers: usize, queue: usize) -> Self {
+        Self {
+            dispatch: Dispatch::Shared(pool::Lane::new(pool, workers, queue)),
+            next_revision: AtomicU64::new(1),
+        }
+    }
+
     /// Returns the application-wide bounded executor.
     pub fn global() -> &'static Self {
         static JOBS: LazyLock<BackgroundJobs> =
@@ -71,23 +86,35 @@ impl BackgroundJobs {
     }
 
     /// Creates a bounded executor with a fixed worker count and queue length.
+    #[track_caller]
     pub fn new(workers: usize, queue: usize) -> Self {
         let (sender, receiver) = mpsc::sync_channel::<Job>(queue);
         let receiver = Arc::new(Mutex::new(receiver));
-        for _ in 0..workers.max(1) {
+        let name = std::path::Path::new(std::panic::Location::caller().file())
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("job");
+        for index in 0..workers.max(1) {
             let receiver = Arc::clone(&receiver);
-            std::thread::spawn(move || {
-                loop {
-                    let job = match receiver.lock().expect("job queue mutex poisoned").recv() {
-                        Ok(job) => job,
-                        Err(_) => return,
-                    };
-                    job();
-                }
-            });
+            std::thread::Builder::new()
+                .name(format!("clip-{name}-{index}"))
+                .spawn(move || {
+                    loop {
+                        let job = match receiver
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .recv()
+                        {
+                            Ok(job) => job,
+                            Err(_) => return,
+                        };
+                        job();
+                    }
+                })
+                .expect("start dedicated job worker");
         }
         Self {
-            sender,
+            dispatch: Dispatch::Dedicated(sender),
             next_revision: AtomicU64::new(1),
         }
     }
@@ -135,7 +162,11 @@ impl BackgroundJobs {
                 });
             let _ = worker_sender.send(result);
         });
-        if self.sender.try_send(job).is_err() {
+        let admitted = match &self.dispatch {
+            Dispatch::Dedicated(sender) => sender.try_send(job).is_ok(),
+            Dispatch::Shared(lane) => lane.admit(job),
+        };
+        if !admitted {
             let _ = result_sender.send(Err(JobError::QueueFull));
         }
         (ticket, result_receiver)
@@ -203,6 +234,33 @@ mod tests {
         );
         assert_eq!(queued_runs.load(Ordering::SeqCst), 0);
         drop(running_ticket);
+    }
+
+    #[test]
+    fn shared_lanes_keep_serial_order_and_independent_admission() {
+        let lane = BackgroundJobs::shared(super::Pool::Io, 1, 1);
+        let other = BackgroundJobs::shared(super::Pool::Io, 1, 1);
+        let (release, wait) = mpsc::channel();
+        let (_, first) = lane.submit(Duration::MAX, move || {
+            wait.recv_timeout(Duration::from_secs(5)).unwrap()
+        });
+        let (_, second) = lane.submit(Duration::MAX, || 2);
+        let (_, full) = lane.submit(Duration::MAX, || 3);
+        assert_eq!(full.try_recv().unwrap(), Err(JobError::QueueFull));
+        let (_, independent) = other.submit(Duration::MAX, || {
+            std::thread::current().name().unwrap().to_owned()
+        });
+        assert!(
+            independent
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .unwrap()
+                .starts_with("clip-io-")
+        );
+        assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
+        release.send(()).unwrap();
+        assert_eq!(first.recv_timeout(Duration::from_secs(3)).unwrap(), Ok(()));
+        assert_eq!(second.recv_timeout(Duration::from_secs(3)).unwrap(), Ok(2));
     }
 
     #[test]

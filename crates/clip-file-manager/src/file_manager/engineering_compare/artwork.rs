@@ -22,7 +22,8 @@ use std::{
     task::Poll,
 };
 
-static GEOMETRY_JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
+static GEOMETRY_JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Render, 1, 2));
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Mode {

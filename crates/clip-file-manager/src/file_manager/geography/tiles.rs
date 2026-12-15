@@ -27,7 +27,8 @@ const DETAIL_BUDGET: usize = 64 * 1024 * 1024;
 const RIVER_BUDGET: usize = 64 * 1024 * 1024;
 static NEXT_SOURCE: AtomicU64 = AtomicU64::new(1);
 fn workers() -> &'static BackgroundJobs {
-    static WORKERS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 8));
+    static WORKERS: LazyLock<BackgroundJobs> =
+        LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Render, 2, 8));
     &WORKERS
 }
 

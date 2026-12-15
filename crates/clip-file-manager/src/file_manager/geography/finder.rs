@@ -423,7 +423,8 @@ impl Finder {
     }
 
     fn update_query(&mut self, doc: &Document, sky: Option<&Arc<sky::Assets>>) -> bool {
-        static WORKER: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
+        static WORKER: LazyLock<BackgroundJobs> =
+            LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Io, 1, 2));
         let query = self.query.trim().to_lowercase();
         let pointer = sky.map_or(0, |assets| Arc::as_ptr(assets) as usize);
         if self
