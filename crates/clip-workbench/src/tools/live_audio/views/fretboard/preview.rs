@@ -1,4 +1,4 @@
-//! One plucked string on the shared desktop output. Signed partials are
+//! Plucked strings on the shared desktop output. Signed partials are
 //! shared with the plot and can change while the note rings.
 use super::*;
 use std::sync::{
@@ -16,7 +16,8 @@ pub(super) struct Preview {
 struct Playing {
     player: rodio::Player,
     gains: Arc<[AtomicU32]>,
-    selection: (Layout, Position, f32),
+    selection: Vec<(Position, StringModel)>,
+    rig: pickup::Rig,
 }
 
 impl Preview {
@@ -27,10 +28,15 @@ impl Preview {
         }
     }
 
-    pub fn controls(&mut self, ui: &mut Ui, clicked: bool) -> bool {
+    pub fn controls(&mut self, ui: &mut Ui, clicked: bool, count: usize) -> bool {
+        let label = if count == 1 {
+            "Pluck  ·  Space".to_owned()
+        } else {
+            format!("Pluck {count} strings  ·  Space")
+        };
         let pluck = ui
-            .button("Pluck")
-            .on_hover_text("Play the selected string through the desktop output")
+            .button(label)
+            .on_hover_text("Shift-click to build a chord. Space plays the selection through the desktop output.")
             .clicked();
         ui.checkbox(&mut self.on_click, "Play on click");
         if let Some(note) = &self.playing {
@@ -46,93 +52,166 @@ impl Preview {
         pluck || clicked && self.on_click
     }
 
-    pub fn update(&mut self, trigger: bool, selection: (Layout, Position, f32), levels: &[f32]) {
-        if trigger
-            || self
-                .playing
-                .as_ref()
-                .is_some_and(|p| p.selection != selection)
-        {
-            self.stop();
+    pub fn update(
+        &mut self,
+        trigger: bool,
+        board: &Board,
+        instrument: &Instrument,
+        reference: f32,
+    ) {
+        if !trigger && self.playing.is_none() {
+            return;
         }
-        if trigger && !levels.is_empty() {
+        let neck = &instrument.neck;
+        let rig = &instrument.pickups;
+        let selection: Vec<_> = board
+            .notes(neck.layout)
+            .map(|pos| (pos, StringModel::new(neck, pos, reference)))
+            .collect();
+        if trigger {
+            self.stop();
             let Some(player) = clip_studios::new_shared_audio_player() else {
                 self.unavailable = true;
                 return;
             };
             self.unavailable = false;
-            let gains: Arc<[_]> = levels.iter().map(|g| AtomicU32::new(g.to_bits())).collect();
             let rate = clip_studios::shared_output_sample_rate().unwrap_or(48000);
-            player.append(Pluck::new(selection.2, gains.clone(), rate));
+            let modes = attack(&selection, rig, || rand::random_range(-1.5..=1.5));
+            let gains: Arc<[_]> = modes
+                .iter()
+                .map(|m| AtomicU32::new(m.level.to_bits()))
+                .collect();
+            player.append(Pluck::new(&modes, gains.clone(), rate, selection.len()));
             self.playing = Some(Playing {
                 player,
                 gains,
                 selection,
+                rig: rig.clone(),
             });
-        } else if let Some(note) = &self.playing {
-            for (gain, level) in note.gains.iter().zip(levels) {
-                gain.store(level.to_bits(), Relaxed);
+        } else if let Some(note) = &mut self.playing {
+            if note.selection != selection {
+                self.stop();
+            } else if note.rig != *rig {
+                let modes = selection
+                    .iter()
+                    .flat_map(|(_, string)| rig.partials(*string));
+                for (gain, mode) in note.gains.iter().zip(modes) {
+                    gain.store(mode.level.to_bits(), Relaxed);
+                }
+                note.rig = rig.clone();
             }
         }
     }
 }
 
+// Draw once per physical string. Keep all of its modes in the same tuning
+// while the note rings, even if the pickup mix changes during playback.
+fn attack(
+    selection: &[(Position, StringModel)],
+    rig: &pickup::Rig,
+    mut cents: impl FnMut() -> f32,
+) -> Vec<Mode> {
+    let mut modes = Vec::new();
+    for (_, string) in selection {
+        let ratio = 2f32.powf(cents() / 1200.);
+        modes.extend(rig.partials(*string).map(|mut mode| {
+            mode.hz *= ratio;
+            mode
+        }));
+    }
+    modes
+}
+
 struct Partial {
+    index: usize,
     phase: (f32, f32),
     step: (f32, f32),
     level: f32,
+    angle: f32,
+    decay: f32,
+    glide: f32,
 }
 struct Pluck {
     waves: Vec<Partial>,
     gains: Arc<[AtomicU32]>,
     rate: u32,
     remaining: u32,
-    fade: u32,
+    release: u32,
+    tail: u32,
+    mix: f32,
+    glide: f32,
+    energy_loss: f32,
 }
 
 impl Pluck {
-    fn new(hz: f32, gains: Arc<[AtomicU32]>, rate: u32) -> Self {
-        let waves = (1..=gains.len().min((rate as f32 * 0.49 / hz) as usize))
-            .map(|n| {
-                let freq = n as f32 * hz;
-                let (sin, cos) = (std::f32::consts::TAU * freq / rate as f32).sin_cos();
-                // Embed damping in the rotation so upper harmonics fade first.
-                let decay = (-(1.25 + freq * 0.001) / rate as f32).exp();
-                Partial {
-                    phase: (0., 1.),
-                    step: (sin * decay, cos * decay),
-                    level: 0.,
-                }
+    fn new(modes: &[Mode], gains: Arc<[AtomicU32]>, rate: u32, strings: usize) -> Self {
+        let waves = modes
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.hz * (1. + m.glide) < rate as f32 * 0.49)
+            .map(|(index, m)| Partial {
+                index,
+                phase: (0., 1.),
+                step: (0., 1.),
+                angle: std::f32::consts::TAU * m.hz / rate as f32,
+                decay: (-m.decay / rate as f32).exp(),
+                glide: m.glide,
+                level: 0.,
             })
             .collect();
-        Self {
+        // Leave room for the longer sustain of the bass. The final fade
+        // is separate from the short release on stop or a new attack.
+        let slowest = modes.iter().map(|m| m.decay).fold(1.7, f32::min);
+        let seconds = (5. / slowest).clamp(3., 10.);
+        let mut pluck = Self {
             waves,
             gains,
             rate,
-            remaining: rate * 3,
-            fade: (rate / 200).max(1),
+            remaining: (rate as f32 * seconds) as u32,
+            tail: rate / 4,
+            release: (rate / 200).max(1),
+            mix: 0.12 / (strings as f32).sqrt(),
+            glide: 1.,
+            energy_loss: (-2. * slowest * 128. / rate as f32).exp(),
+        };
+        pluck.retune();
+        pluck
+    }
+
+    // Update pitch at control rate without resetting oscillator phase.
+    // Average excess tension falls with the energy of the ringing string.
+    fn retune(&mut self) {
+        for part in &mut self.waves {
+            let (sin, cos) = (part.angle * (1. + part.glide * self.glide)).sin_cos();
+            part.step = (sin * part.decay, cos * part.decay);
         }
+        self.glide *= self.energy_loss;
     }
 }
 
 impl Iterator for Pluck {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
+        if self.remaining.is_multiple_of(128) && self.glide > 0.0001 {
+            self.retune();
+        }
         if Arc::strong_count(&self.gains) == 1 {
-            self.remaining = self.remaining.min(self.fade);
+            self.release = self.release.checked_sub(1)?;
         }
         self.remaining = self.remaining.checked_sub(1)?;
         let mut sample = 0.;
         let smooth = 1. / (self.rate as f32 * 0.001);
-        for (part, gain) in self.waves.iter_mut().zip(self.gains.iter()) {
+        for part in &mut self.waves {
+            let gain = &self.gains[part.index];
             part.level += (f32::from_bits(gain.load(Relaxed)) - part.level) * smooth;
             let (s, c) = part.phase;
             let (ds, dc) = part.step;
             sample += s * part.level;
             part.phase = (s * dc + c * ds, c * dc - s * ds);
         }
-        let fade = self.remaining.min(self.fade) as f32 / self.fade as f32;
-        Some((sample * 0.12).clamp(-0.85, 0.85) * fade)
+        let fade = self.remaining.min(self.tail) as f32 / self.tail as f32;
+        let release = self.release as f32 / (self.rate / 200).max(1) as f32;
+        Some((sample * self.mix).clamp(-0.85, 0.85) * fade * release)
     }
 }
 
@@ -155,10 +234,19 @@ impl rodio::Source for Pluck {
 mod tests {
     use super::*;
 
+    fn sine(hz: f32) -> Mode {
+        Mode {
+            hz,
+            level: 1.,
+            decay: 1.7,
+            glide: 0.,
+        }
+    }
+
     #[test]
     fn pluck_tracks_pitch_damps_and_stops_at_silence() {
         let gains: Arc<[_]> = Arc::from([AtomicU32::new(1f32.to_bits())]);
-        let audio: Vec<_> = Pluck::new(440., gains.clone(), 48000).collect();
+        let audio: Vec<_> = Pluck::new(&[sine(440.)], gains.clone(), 48000, 1).collect();
         assert_eq!(audio.len(), 144000);
         let crossings = audio[..48000]
             .windows(2)
@@ -175,7 +263,8 @@ mod tests {
     #[test]
     fn ring_out_responds_to_controls_and_releases_on_replacement() {
         let gains: Arc<[_]> = (0..48).map(|_| AtomicU32::new(1f32.to_bits())).collect();
-        let mut pluck = Pluck::new(1000., gains.clone(), 32000);
+        let modes: Vec<_> = (1..=48).map(|n| sine(n as f32 * 1000.)).collect();
+        let mut pluck = Pluck::new(&modes, gains.clone(), 32000, 1);
         assert_eq!(pluck.waves.len(), 15);
         let attack: Vec<_> = pluck.by_ref().take(500).collect();
         assert!(attack.iter().all(|x| x.abs() <= 0.85));
@@ -186,5 +275,43 @@ mod tests {
         assert!(pluck.by_ref().skip(700).take(200).all(|x| x.abs() < 1e-6));
         drop(gains);
         assert_eq!(pluck.count(), 160);
+    }
+
+    #[test]
+    fn course_members_share_a_fret_but_detune_independently() {
+        for (bass, count, partners) in [(false, 12, 2), (true, 8, 2), (true, 12, 3)] {
+            let layout = Layout { bass, count };
+            let neck = Neck::new(layout);
+            let mut board = Board::default();
+            let pick = |wire, fret| Position { wire, fret };
+            board.select(pick(1, 4), false, layout);
+            board.select(pick(partners, 3), true, layout);
+            let selected: Vec<_> = board
+                .notes(layout)
+                .map(|p| (p, StringModel::new(&neck, p, 440.)))
+                .collect();
+            assert_eq!(selected.len(), partners * 2);
+            let rig = pickup::Rig::default();
+            let mut draws = 0;
+            let modes = attack(&selected, &rig, || {
+                draws += 1;
+                if draws % 2 == 1 { 1.5 } else { -1.5 }
+            });
+            assert_eq!(draws, selected.len());
+            let mut it = modes.iter();
+            for (i, (pos, string)) in selected.iter().enumerate() {
+                assert_eq!(pos.fret, if i < partners { 3 } else { 4 });
+                for reference in rig.partials(*string) {
+                    let actual = it.next().unwrap();
+                    let cents = 1200. * (actual.hz / reference.hz).log2();
+                    let expected = if i % 2 == 0 { 1.5 } else { -1.5 };
+                    assert!((cents - expected).abs() < 0.001);
+                }
+            }
+            assert!(it.next().is_none());
+            board.link_courses = false;
+            board.select(pick(1, 4), false, layout);
+            assert_eq!(board.notes(layout).count(), 1);
+        }
     }
 }

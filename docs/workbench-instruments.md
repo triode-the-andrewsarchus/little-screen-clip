@@ -9,7 +9,7 @@ Use **Ctrl+K** to find a tool by name. The [full workbench review](workbench-ui-
 | [Live rig](#live-rig-and-noise) | Follow signal levels, link and unlink hardware returns, bypass effects | Recorded a stereo take on virtual ports |
 | [Noise](#live-rig-and-noise) | Tune the filter and change Q while watching the preview | Compared the running filter with the plotted response |
 | [Spectrum](#spectrum) | Hover a note to locate its octaves in both plots | Checked A1 through A9 at four sample rates |
-| [Fretboard](#fretboard) | Retune a course partner and move a pickup | Checked note positions, string loads and harmonic nulls |
+| [Fretboard](#fretboard) | Retune a course partner and move a pickup | Checked chords, course playback, winding, string loads and partials |
 | [Charts](#charts-and-meters) | Read axes, labels and overlays in both appearances | Reviewed desktop and compact layouts |
 | [Elements](#elements) | Change layouts and find the same element | Checked all 118 targets in every layout |
 | [Optics](#optics) | Load, distort, compare and save a photo | Checked folded and off-center images |
@@ -110,17 +110,27 @@ Use **Open** to drag by semitones or type a pitch such as F#2 or Bb1. Enter 46 o
 
 Choose a key and pattern, then toggle intervals to customize the notes. Each interval keeps its color across strings, octaves and key changes. Coral marks the root (**R**). Hover a note to find the same pitch elsewhere, right-click to set the root, or click to inspect a string at that fret. The layout takes inspiration from [Grunfy Scaler](https://www.grunfy.com/scaler.html).
 
-The open-string loads use the [D’Addario string tension reference](https://device.report/m/ea91805d4f5c447cae5692fbbbbd79a09aa73e602d19d68a1aa8ac541b24c20f). In inches and pounds, tension is unit weight × (2 × scale length × frequency)² / 386.4. The calculator uses steel for plain strings and interpolates XL nickel roundwound weights by cross-sectional area. Outside the table it scales the nearest weight by area. Different constructions can give different loads at the same gauge.
+The open-string loads use the [D’Addario string tension reference](https://device.report/m/ea91805d4f5c447cae5692fbbbbd79a09aa73e602d19d68a1aa8ac541b24c20f). In inches and pounds, tension is unit weight × (2 × scale length × frequency)² / 386.4. The **Wrap** menu selects **Plain** steel, **Round** nickel roundwounds or **Flats** stainless flatwounds. The wound-string tables interpolate the XL and Chromes unit weights separately for guitar and bass by cross-sectional area. Older saved instruments with Wound selected load as Round. Outside the table it scales the nearest weight by area. Different constructions can give different loads at the same gauge.
 
-![The selected fret shortens the string and changes the harmonic spectrum](assets/fretboard-harmonics.png)
+![A G major chord with the spectrum focused on the high G](assets/fretboard-harmonics.png)
 
-The spectrum isolates the selected physical string, including just one member of a double or triple course. **Pluck** plays that string through the desktop audio output. Enable **Play on click** to hear each fret as you select it. Drag the volume or tone dial vertically and listen while the note rings. Double-click a dial to reset it.
+Click a position and press **Space** or **Pluck** to hear it. **Shift-click** adds or removes notes. Picking a different fret on the same string replaces its previous fret. A plain click returns to one position. **Play whole course** starts enabled for paired and triple strings. Turn it off to play partners individually. The blue outline marks the string shown in the spectrum. Gold outlines mark the other strings that will sound.
+
+Enable **Play on click** to hear each selection immediately. Each pluck gives every physical string its own random offset within ±1.5 cents. The offset stays constant while the note rings and leaves the stored tuning, tension and plotted frequencies unchanged. The pickup mix, tone and volume respond while the strings ring. Drag either dial vertically to adjust it and double-click to reset.
 
 Under **Pickups & harmonics**, the strip on the left marks the open nut and a finger shows a fretted stop. The saddle on the right marks the bridge. Drag **N** (neck), **M** (middle), **B** (bridge) and **P** (pluck) along the vibrating string. Choose a pickup type in the Middle row to change the three-way switch to five positions. The center position then selects the middle pickup alone, and the adjacent positions combine it with the neck or bridge. Set Middle to Off to restore the neck and bridge combination. The instrument saves the pickup selection and both dials.
 
 Pickup positions stay in millimeters from the bridge as you fret higher. The pluck position stays at the chosen fraction of vibrating length. Try a 50% pluck to suppress even harmonics. Hover a bar to read the harmonic number, note, frequency and level relative to the strongest partial.
 
-This is a single-string estimate based on an ideal [plucked string](https://www.phys.unsw.edu.au/music/people/publications/Fletcher1976d.pdf) and [pickup placement and aperture](https://till.com/articles/PickupResponse/). The model samples string velocity over a 6 mm single coil, a 13 mm P-90 or two 7 mm apertures 18 mm apart for a humbucker. These illustrative dimensions show spatial cancellation. The preview uses the same signed amplitudes as the chart, with up to 48 partials below the output Nyquist limit and a 20 kHz ceiling. Higher harmonics decay faster. The tone control rolls off the highs. The graph shows the initial balance relative to its strongest harmonic, so turning down volume alone leaves the shape unchanged. This simplified model omits string stiffness, detailed coil electronics, body resonances and amplification.
+### How the preview works
+
+**Force** sets the pick load in newtons. At a fixed force a tighter string moves less. The model projects a 1.2 mm wide pluck onto the string’s vibration modes, then samples their velocity at each [pickup aperture](https://till.com/articles/PickupResponse/). The illustrative widths are 6 mm for a single coil, 13 mm for a P-90 and two 7 mm apertures 18 mm apart for a humbucker. Level is relative to the strongest partial. The chart shows settled frequencies and the estimated pitch rise at the attack. Hover a bar for its offset from an exact harmonic.
+
+![The low B on a five-string bass with a .130-inch flatwound at 34.8 lb](assets/fretboard-low-b.png)
+
+The string keeps its open tension as the fret shortens the vibrating length. Bending stiffness raises upper partials above exact multiples of the tuned frequency. The model uses the [stiff-string relation and bass measurements from Kemp](https://doi.org/10.1007/s42452-020-2391-2), estimating steel core diameter separately for wound guitar and bass strings. Bass uses a longer decay calibrated to the paper’s simulation targets at 600 Hz and 8 kHz. It allows up to 192 partials to cover the attack on a low B. Guitar uses up to 128. Both stop at 20 kHz and playback excludes modes too close to the output Nyquist frequency.
+
+The initial pull stretches the string. Its extra tension falls as the note loses energy, following the [energy-based approach to pitch glide](https://doi.org/10.1121/1.3651097). The [frequency-dependent losses](https://euphonics.org/wp-content/uploads/2022/03/Guitar_II.pdf) use illustrative coefficients for each construction. Core geometry, magnetic coupling and damping vary by set. The preview omits body resonances, fret buzz, electrical loading and amplification. Use it to compare settings rather than predict an exact instrument recording.
 
 ## Elements
 

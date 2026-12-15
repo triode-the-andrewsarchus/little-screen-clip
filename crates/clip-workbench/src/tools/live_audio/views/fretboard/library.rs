@@ -130,7 +130,8 @@ impl Fretboard {
         self.board.lefty = preset.left_handed;
         self.board.physical = preset.true_spacing;
         self.board.frets = preset.frets;
-        self.board.selection = Position { wire: 0, fret: 0 };
+        self.board
+            .select(Position { wire: 0, fret: 0 }, false, layout);
         music.reference_hz = preset.reference_hz;
         self.library.clear_selection();
         self.library.selected = name;

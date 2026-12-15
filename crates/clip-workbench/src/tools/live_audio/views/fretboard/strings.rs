@@ -11,7 +11,7 @@ impl Units {
     fn length(&self, inches: f32) -> f32 {
         if self.mm { inches * 25.4 } else { inches }
     }
-    fn force(&self, pounds: f32) -> String {
+    pub(super) fn force(&self, pounds: f32) -> String {
         if self.newtons {
             format!("{:.1} N", pounds * 4.44822)
         } else {
@@ -57,13 +57,13 @@ impl Units {
             .enumerate()
             .map(|(i, s)| s.pounds(n.layout.bass, n.length(i), reference))
             .sum();
-        ui.strong(format!("≈ {} total",self.force(total))).on_hover_text("Estimated from plain steel and nickel roundwound unit weights. Winding and core construction vary by set.");
+        ui.strong(format!("≈ {} total",self.force(total))).on_hover_text("Estimated from plain steel, nickel roundwound and stainless flatwound unit weights. Winding and core construction vary by set.");
         ui.selectable_value(&mut self.newtons, false, "lb");
         ui.selectable_value(&mut self.newtons, true, "N");
     }
     pub fn table(&self, ui: &mut Ui, n: &mut Neck, board: &mut Board, reference: f32) {
         let width = ui.available_width();
-        let bar_width = (width - 640.).max(90.);
+        let bar_width = (width - 670.).max(90.);
         let lengths: Vec<_> = (0..n.wires.len()).map(|i| n.length(i)).collect();
         let max = n
             .wires
@@ -97,16 +97,23 @@ impl Units {
                 for (i, s) in n.wires.iter_mut().enumerate().rev() {
                     let label = n.layout.id(i);
                     if ui
-                        .selectable_label(board.selection.wire == i, label)
+                        .selectable_label(board.notes(n.layout).any(|p| p.wire == i), label)
                         .on_hover_text("Inspect this string at the selected fret")
                         .clicked()
                     {
-                        board.selection.wire = i;
+                        board.select(
+                            Position {
+                                wire: i,
+                                fret: board.selection.fret,
+                            },
+                            ui.input(|i| i.modifiers.shift),
+                            n.layout,
+                        );
                     }
                     let before = *s;
-                    wire_controls(ui, s);
+                    wire_controls(ui, s, i);
                     if before != *s {
-                        board.selection = Position { wire: i, fret: 0 };
+                        board.select(Position { wire: i, fret: 0 }, false, n.layout);
                     }
                     ui.monospace(format!("{:6.1} Hz", s.hz(0, reference)));
                     ui.monospace(format!(
@@ -135,7 +142,7 @@ impl Units {
     }
 }
 
-fn wire_controls(ui: &mut Ui, s: &mut Wire) {
+fn wire_controls(ui: &mut Ui, s: &mut Wire, index: usize) {
     ui.add(
         DragValue::new(&mut s.note)
             .range(0..=100)
@@ -159,14 +166,17 @@ fn wire_controls(ui: &mut Ui, s: &mut Wire) {
             }),
     )
     .on_hover_text("Diameter in inches. Enter 0.046 or 46 for a .046 string");
-    let wrap = if s.wound { "Wound" } else { "Plain" };
-    if ui
-        .button(wrap)
-        .on_hover_text("Toggle nickel roundwound or plain steel")
-        .clicked()
-    {
-        s.wound = !s.wound;
-    }
+    use model::Wrap::*;
+    egui::ComboBox::from_id_salt(("wrap", index))
+        .width(90.)
+        .selected_text(format!("{:?}", s.wrap))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut s.wrap, Plain, "Plain");
+            ui.selectable_value(&mut s.wrap, Round, "Round");
+            ui.selectable_value(&mut s.wrap, Flats, "Flats");
+        })
+        .response
+        .on_hover_text("Plain steel, nickel roundwound or stainless flatwound");
 }
 
 pub fn tuning(ui: &mut Ui, n: &mut Neck) {

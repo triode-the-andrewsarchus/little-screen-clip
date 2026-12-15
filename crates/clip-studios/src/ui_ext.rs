@@ -14,7 +14,15 @@ pub fn is_zenity_available() -> bool {
 
 static SHARED_AUDIO_SINK: std::sync::LazyLock<Option<rodio::stream::MixerDeviceSink>> =
     std::sync::LazyLock::new(|| {
-        rodio::stream::DeviceSinkBuilder::open_default_sink()
+        // Interactive instrument previews share this mixer with desktop
+        // playback. The default double buffer can exceed 100 ms on ALSA.
+        rodio::DeviceSinkBuilder::from_default_device()
+            .and_then(|builder| {
+                builder
+                    .with_buffer_size(rodio::cpal::BufferSize::Fixed(512))
+                    .open_stream()
+            })
+            .or_else(|_| rodio::DeviceSinkBuilder::open_default_sink())
             .ok()
             .map(|mut s| {
                 s.log_on_drop(false);

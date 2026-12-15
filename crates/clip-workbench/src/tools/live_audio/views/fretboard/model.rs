@@ -92,12 +92,39 @@ impl Layout {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Wrap {
+    Plain,
+    Round,
+    Flats,
+}
+
+impl Wrap {
+    fn legacy(wound: bool) -> Self {
+        if wound { Self::Round } else { Self::Plain }
+    }
+}
+
+fn read_wrap<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Wrap, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Name(Wrap),
+        Wound(bool),
+    }
+    Ok(match serde::Deserialize::deserialize(de)? {
+        Saved::Name(w) => w,
+        Saved::Wound(wound) => Wrap::legacy(wound),
+    })
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq)]
 pub struct Wire {
     pub note: i32,
     pub cents: i32,
     pub gauge: f32,
-    pub wound: bool,
+    #[serde(alias = "wound", deserialize_with = "read_wrap")]
+    pub wrap: Wrap,
 }
 
 impl Wire {
@@ -106,7 +133,7 @@ impl Wire {
             note,
             cents: 0,
             gauge,
-            wound: gauge >= 20.,
+            wrap: Wrap::legacy(gauge >= 20.),
         }
     }
 
@@ -118,20 +145,53 @@ impl Wire {
     }
 
     pub fn pounds(self, bass: bool, inches: f32, reference: f32) -> f32 {
-        let weight = if self.wound {
-            wound_weight(self.gauge, bass)
-        } else {
-            22.15 * (self.gauge / 10.).powi(2)
+        let weight = match self.wrap {
+            Wrap::Plain => 22.15 * (self.gauge / 10.).powi(2),
+            Wrap::Round | Wrap::Flats => wound_weight(self.gauge, bass, self.wrap == Wrap::Flats),
         };
         weight * 1e-6 * (2. * inches * self.hz(0, reference)).powi(2) / 386.4
     }
 }
 
-// D'Addario XL roundwound reference points, in millionths of a lb/in.
+// D'Addario XL roundwound and Chromes flatwound reference points, in millionths of a lb/in.
 // Interpolate linear density by cross-section between catalog gauges.
-fn wound_weight(gauge: f32, bass: bool) -> f32 {
-    let table: &[(f32, f32)] = if bass {
-        &[
+fn wound_weight(gauge: f32, bass: bool, flats: bool) -> f32 {
+    let table: &[(f32, f32)] = match (flats, bass) {
+        (true, true) => &[
+            (40., 327.16),
+            (45., 397.63),
+            (50., 478.55),
+            (55., 567.69),
+            (60., 701.08),
+            (65., 806.55),
+            (70., 933.74),
+            (75., 1005.53),
+            (80., 1207.19),
+            (85., 1386.75),
+            (90., 1488.96),
+            (95., 1732.88),
+            (100., 1890.41),
+            (105., 2043.02),
+            (110., 2264.55),
+            (132., 3141.93),
+        ],
+        (true, false) => &[
+            (20., 78.12),
+            (22., 97.84),
+            (24., 116.01),
+            (26., 135.74),
+            (28., 146.83),
+            (30., 169.58),
+            (32., 192.33),
+            (35., 241.97),
+            (38., 265.20),
+            (40., 316.76),
+            (42., 343.77),
+            (45., 403.93),
+            (48., 435.41),
+            (50., 470.42),
+        ],
+        (false, true) => &[
             (32., 190.),
             (35., 223.62),
             (40., 293.22),
@@ -154,9 +214,8 @@ fn wound_weight(gauge: f32, bass: bool) -> f32 {
             (130., 3019.41),
             (135., 3159.44),
             (145., 3632.04),
-        ]
-    } else {
-        &[
+        ],
+        (false, false) => &[
             (20., 74.95),
             (24., 108.57),
             (26., 126.71),
@@ -181,7 +240,7 @@ fn wound_weight(gauge: f32, bass: bool) -> f32 {
             (72., 941.24),
             (74., 988.69),
             (80., 1150.11),
-        ]
+        ],
     };
     let i = table.partition_point(|(g, _)| *g < gauge);
     if i == 0 || i == table.len() {
@@ -303,5 +362,17 @@ mod tests {
         }
         assert_eq!(parse_note("E2"), Some(40.));
         assert_eq!(parse_note("E"), None);
+    }
+
+    #[test]
+    fn legacy_winding_flags_and_flatwound_presets_load() {
+        for (flag, wrap) in [(true, Wrap::Round), (false, Wrap::Plain)] {
+            let text = format!("note=40\ngauge=46.0\ncents=0\nwound={flag}");
+            let mut wire: Wire = toml::from_str(&text).unwrap();
+            assert_eq!(wire.wrap, wrap);
+            wire.wrap = Wrap::Flats;
+            let saved = toml::to_string(&wire).unwrap();
+            assert_eq!(toml::from_str::<Wire>(&saved).unwrap().wrap, Wrap::Flats);
+        }
     }
 }

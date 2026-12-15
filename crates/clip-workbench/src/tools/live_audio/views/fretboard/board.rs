@@ -12,6 +12,8 @@ pub struct Board {
     pub lefty: bool,
     pub physical: bool,
     pub selection: Position,
+    others: Vec<Position>,
+    pub link_courses: bool,
     pub key: Key,
 }
 
@@ -22,6 +24,8 @@ impl Default for Board {
             lefty: false,
             physical: false,
             selection: Position { wire: 0, fret: 0 },
+            others: Vec::new(),
+            link_courses: true,
             key: Key::default(),
         }
     }
@@ -210,6 +214,72 @@ impl<'a> Geometry<'a> {
 }
 
 impl Board {
+    // Keep the most recently picked string in focus for the single-string graph.
+    fn group(&self, layout: Layout) -> usize {
+        if self.link_courses {
+            layout.partners()
+        } else {
+            1
+        }
+    }
+
+    pub fn select(&mut self, pos: Position, add: bool, layout: Layout) {
+        let group = self.group(layout);
+        let same = |p: Position| p.wire / group == pos.wire / group;
+        if !add {
+            self.others.clear();
+        } else if same(self.selection) && self.selection.fret == pos.fret {
+            if let Some(prev) = self.others.pop() {
+                self.selection = prev;
+            }
+            return;
+        } else {
+            let remove = self.others.iter().any(|p| same(*p) && p.fret == pos.fret);
+            self.others.retain(|p| !same(*p));
+            if remove {
+                return;
+            }
+            if !same(self.selection) {
+                self.others.push(self.selection);
+            }
+        }
+        self.selection = pos;
+    }
+
+    pub fn notes(&self, layout: Layout) -> impl Iterator<Item = Position> + '_ {
+        let group = self.group(layout);
+        std::iter::once(self.selection)
+            .chain(self.others.iter().copied())
+            .flat_map(move |pos| {
+                let first = pos.wire / group * group;
+                (first..first + group).map(move |wire| Position { wire, ..pos })
+            })
+    }
+
+    pub fn controls(&mut self, ui: &mut Ui, layout: Layout) {
+        ui.label("Frets");
+        ui.add(egui::DragValue::new(&mut self.frets).range(5..=30));
+        self.limit_frets();
+        ui.checkbox(&mut self.physical, "True spacing")
+            .on_hover_text("Use actual fret distances instead of even columns");
+        ui.checkbox(&mut self.lefty, "Left-handed");
+        if layout.partners() > 1
+            && ui
+                .checkbox(&mut self.link_courses, "Play whole course")
+                .on_hover_text(
+                    "Play all partners at the same fret. Turn off to select individual strings.",
+                )
+                .changed()
+        {
+            self.select(self.selection, false, layout);
+        }
+    }
+
+    fn limit_frets(&mut self) {
+        self.selection.fret = self.selection.fret.min(self.frets);
+        self.others.retain(|p| p.fret <= self.frets);
+    }
+
     pub fn show(&mut self, ui: &mut Ui, neck: &Neck, reference: f32) -> bool {
         let rows = neck.wires.len() as f32;
         let pitch = ((ui.available_height() - 315.).min(ui.available_height() * 0.51) / rows)
@@ -228,12 +298,12 @@ impl Board {
             let wire = neck.wires[pos.wire];
             let midi = wire.note + pos.fret;
             if response.clicked() || response.dragged() {
-                self.selection = pos;
+                self.select(pos, clicked && ui.input(|i| i.modifiers.shift), neck.layout);
             }
             if response.secondary_clicked() {
                 self.key.root = midi.rem_euclid(12) as usize;
             }
-            response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{}   ·   {:.2} Hz   ·   fret {}\nClick to inspect harmonics, right-click to set key",tuner::label(midi),wire.hz(pos.fret,reference),pos.fret));
+            response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{}   ·   {:.2} Hz   ·   fret {}\nShift-click to add or remove a note · Space to pluck\nRight-click to set key",tuner::label(midi),wire.hz(pos.fret,reference),pos.fret));
         }
         let highlight = hovered.map(|p| neck.wires[p.wire].note + p.fret);
         for (wire, s) in neck.wires.iter().enumerate() {
@@ -248,10 +318,11 @@ impl Board {
     fn dot(&self, ui: &Ui, g: &Geometry, pos: Position, note: i32, highlight: Option<i32>) {
         let Position { wire, fret } = pos;
         let degree = self.key.degree(note);
-        let selected = wire == self.selection.wire && fret == self.selection.fret;
-        let lit = highlight == Some(note);
+        let selected = self.selection == pos;
+        let member = self.notes(g.neck.layout).any(|p| p == pos);
+        let lit = highlight == Some(note) || member;
         let in_key = self.key.degrees[degree];
-        if !(in_key || selected || lit || fret == 0) {
+        if !(in_key || lit || fret == 0) {
             return;
         }
         let width = if fret == 0 {
@@ -268,7 +339,7 @@ impl Board {
             (scales::interval_color(degree), Color32::BLACK)
         };
         p.circle_filled(center, radius, fill);
-        if lit || selected {
+        if lit {
             p.circle_stroke(
                 center,
                 radius + 1.5,
@@ -276,6 +347,8 @@ impl Board {
                     2.,
                     if selected {
                         trace_color(ui, BLUE)
+                    } else if member {
+                        trace_color(ui, GOLD)
                     } else {
                         ui.visuals().text_color()
                     },
@@ -305,6 +378,33 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chord_tracks_focus_and_allows_only_one_fret_per_physical_string() {
+        let mut board = Board::default();
+        let layout = Layout {
+            bass: false,
+            count: 6,
+        };
+        let pos = |wire, fret| Position { wire, fret };
+        board.select(pos(0, 3), false, layout);
+        board.select(pos(1, 2), true, layout);
+        board.select(pos(2, 0), true, layout);
+        board.select(pos(1, 7), true, layout);
+        assert_eq!(board.notes(layout).count(), 3);
+        assert!(!board.notes(layout).any(|p| p == pos(1, 2)));
+        board.select(pos(2, 0), true, layout);
+        assert!(board.selection == pos(1, 7));
+        board.select(pos(1, 7), true, layout);
+        assert!(board.selection == pos(0, 3));
+        board.select(pos(1, 12), true, layout);
+        board.select(pos(2, 8), true, layout);
+        board.frets = 5;
+        board.limit_frets();
+        assert!(board.notes(layout).all(|p| p.fret <= 5));
+        board.select(pos(4, 4), false, layout);
+        assert_eq!(board.notes(layout).count(), 1);
+    }
+
     #[test]
     fn fanned_frets_align_at_neutral_and_all_notes_hit_their_own_targets() {
         let mut neck = Neck::new(Layout {
