@@ -51,7 +51,12 @@ pub fn send_ipc_request_with_timeout(
     req: &IpcRequest,
     timeout: Option<Duration>,
 ) -> Result<IpcResponse, Box<dyn std::error::Error>> {
-    desktop_ipc::request(req, timeout, u64::MAX, usize::MAX)
+    desktop_ipc::request(
+        req,
+        timeout,
+        crate::desktop_ipc::MAX_REPLY_BYTES,
+        little_clip_core::ipc::MAX_IPC_REQUEST_BYTES,
+    )
 }
 
 pub mod diagram_preview;

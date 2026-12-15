@@ -240,8 +240,14 @@ pub(super) fn handoff_midi_export(
         cancelled,
         started,
         |request, on_send| {
-            crate::desktop_ipc::request_on_send(request, None, u64::MAX, usize::MAX, on_send)
-                .map_err(|error| error.to_string())
+            crate::desktop_ipc::request_on_send(
+                request,
+                None,
+                crate::desktop_ipc::MAX_REPLY_BYTES,
+                little_clip_core::ipc::MAX_IPC_REQUEST_BYTES,
+                on_send,
+            )
+            .map_err(|error| error.to_string())
         },
         |path| little_clip_core::copy_file_uris_to_system_clipboard(&[path]),
     )
