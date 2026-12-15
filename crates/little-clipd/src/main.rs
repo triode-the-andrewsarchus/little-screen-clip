@@ -95,6 +95,8 @@ struct DisplayLock {
 pub struct DaemonContext {
     /// Active application configuration.
     pub config: RwLock<little_clip_core::AppConfig>,
+    // Serialize disk operations and publication without locking out config readers.
+    config_update: tokio::sync::Mutex<()>,
     /// Multi-slot clipboard inventory state.
     pub manager: RwLock<SlotManager>,
     /// Frame rasterizer for secondary screen hardware.
@@ -211,7 +213,7 @@ impl DaemonContext {
         }
         // Keep reload and other setters behind the same guard through disk and
         // renderer publication, so an acknowledged preference cannot be rolled back.
-        let mut config = self.config.write().await;
+        let _update = self.config_update.lock().await;
         let saved = tokio::task::spawn_blocking(move || {
             little_clip_core::AppConfig::save_trim_link_tracking_to_file(enabled)
                 .map_err(|error| error.to_string())
@@ -219,8 +221,12 @@ impl DaemonContext {
         .await;
         match saved {
             Ok(Ok(())) => {
-                config.auto_actions.trim_link_tracking = enabled;
-                self.renderer.write().await.set_config(config.clone());
+                let updated = {
+                    let mut config = self.config.write().await;
+                    config.auto_actions.trim_link_tracking = enabled;
+                    config.clone()
+                };
+                self.renderer.write().await.set_config(updated);
                 IpcResponse::Success {
                     message: format!("Auto-action '{key}' set to {enabled}"),
                 }
@@ -475,6 +481,7 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     manager.apply_config(&config.slots);
     let ctx = Arc::new(DaemonContext {
         config: RwLock::new(config.clone()),
+        config_update: Default::default(),
         manager: RwLock::new(manager),
         renderer: RwLock::new(renderer),
         display_tx,
@@ -517,15 +524,16 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 continue;
             }
-            let (interval_ms, has_anim) = {
-                let r = anim_ctx.renderer.read().await;
-                let mgr = anim_ctx.manager.read().await;
-                (
-                    r.config.display.animation_interval_ms.max(50),
-                    mgr.has_active_animation(),
-                )
-            };
+            let has_anim = anim_ctx.manager.read().await.has_active_animation();
             if has_anim {
+                let interval_ms = anim_ctx
+                    .renderer
+                    .read()
+                    .await
+                    .config
+                    .display
+                    .animation_interval_ms
+                    .max(50);
                 anim_ctx.refresh_display().await;
                 tokio::time::sleep(Duration::from_millis(interval_ms)).await;
             } else {
@@ -751,6 +759,59 @@ async fn push_file_items(
     publish_pushed_clipboard(&item, hand, ctx).await;
     ctx.refresh_display().await;
     IpcResponse::Success { message }
+}
+
+async fn reload_config(ctx: &Arc<DaemonContext>) -> IpcResponse {
+    let update = ctx.config_update.lock().await;
+    let new_config = match tokio::task::spawn_blocking(little_clip_core::AppConfig::load).await {
+        Ok(config) => config,
+        Err(error) => {
+            return IpcResponse::Error {
+                error: format!("Configuration reload failed: {error}"),
+            };
+        }
+    };
+    let new_audio_config = new_config.audio.clone();
+    *ctx.config.write().await = new_config.clone();
+    ctx.manager.write().await.apply_config(&new_config.slots);
+    match ctx.rolling_capture_config.write() {
+        Ok(mut config) => *config = new_audio_config.clone(),
+        Err(_) => warn!("Rolling audio configuration lock was poisoned during reload"),
+    }
+    match ctx.rolling_audio.write() {
+        Ok(mut buffer) => {
+            buffer.reconfigure(new_audio_config.rolling_capture_duration_sec, 48_000, 2);
+        }
+        Err(_) => warn!("Rolling audio buffer lock was poisoned during reload"),
+    }
+    {
+        let mut r = ctx.renderer.write().await;
+        r.set_config(new_config);
+    }
+    drop(update);
+    if new_audio_config.dadaspec {
+        let items: std::collections::BTreeMap<_, _> = {
+            let manager = ctx.manager.read().await;
+            little_clip_core::SlotId::all()
+                .into_iter()
+                .filter_map(|slot| manager.get(slot))
+                .filter(|item| {
+                    matches!(
+                        &item.payload,
+                        little_clip_core::ClipPayload::AudioRef { .. }
+                    )
+                })
+                .map(|item| (item.id, item.clone()))
+                .collect()
+        };
+        for item in items.into_values() {
+            schedule_audio_waveform_generation(&item, Arc::clone(&ctx));
+        }
+    }
+    ctx.refresh_display().await;
+    IpcResponse::Success {
+        message: "Configuration reloaded and applied".to_string(),
+    }
 }
 
 async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
@@ -1008,55 +1069,7 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                 }
             }
 
-            Ok(IpcRequest::ReloadConfig) => {
-                let mut config = ctx.config.write().await;
-                let new_config = little_clip_core::config::AppConfig::load();
-                let new_audio_config = new_config.audio.clone();
-                *config = new_config.clone();
-                ctx.manager.write().await.apply_config(&new_config.slots);
-                match ctx.rolling_capture_config.write() {
-                    Ok(mut config) => *config = new_audio_config.clone(),
-                    Err(_) => warn!("Rolling audio configuration lock was poisoned during reload"),
-                }
-                match ctx.rolling_audio.write() {
-                    Ok(mut buffer) => {
-                        buffer.reconfigure(
-                            new_audio_config.rolling_capture_duration_sec,
-                            48_000,
-                            2,
-                        );
-                    }
-                    Err(_) => warn!("Rolling audio buffer lock was poisoned during reload"),
-                }
-                {
-                    let mut r = ctx.renderer.write().await;
-                    r.set_config(new_config);
-                }
-                drop(config);
-                if new_audio_config.dadaspec {
-                    let items: std::collections::BTreeMap<_, _> = {
-                        let manager = ctx.manager.read().await;
-                        little_clip_core::SlotId::all()
-                            .into_iter()
-                            .filter_map(|slot| manager.get(slot))
-                            .filter(|item| {
-                                matches!(
-                                    &item.payload,
-                                    little_clip_core::ClipPayload::AudioRef { .. }
-                                )
-                            })
-                            .map(|item| (item.id, item.clone()))
-                            .collect()
-                    };
-                    for item in items.into_values() {
-                        schedule_audio_waveform_generation(&item, Arc::clone(&ctx));
-                    }
-                }
-                ctx.refresh_display().await;
-                IpcResponse::Success {
-                    message: "Configuration reloaded and applied".to_string(),
-                }
-            }
+            Ok(IpcRequest::ReloadConfig) => reload_config(&ctx).await,
             Ok(request @ (IpcRequest::Lock | IpcRequest::Unlock | IpcRequest::SetLocked(_))) => {
                 let requested = matches!(request, IpcRequest::Lock | IpcRequest::SetLocked(true));
                 ctx.set_locked(requested).await;
@@ -1276,12 +1289,8 @@ fn schedule_audio_waveform_generation(item: &ClipItem, ctx: Arc<DaemonContext>) 
         let ctx_p1 = Arc::clone(&ctx);
         let ctx_p2 = Arc::clone(&ctx);
 
-        let audio_cfg = match ctx.renderer.try_read() {
-            Ok(r) => r.config.audio.clone(),
-            Err(_) => little_clip_core::AppConfig::load().audio,
-        };
-
         tokio::task::spawn_blocking(move || {
+            let audio_cfg = ctx.config.blocking_read().audio.clone();
             // Phase 1: Fast plain waveform generation (200 bars)
             // If duration exceeds audio_cfg.max_full_waveform_sec, extracts a 30s snippet
             let audio_cfg_p2 = audio_cfg.clone();
@@ -1975,6 +1984,7 @@ mod tests {
         // external clipboard process or user's socket is involved.
         Arc::new(DaemonContext {
             config: RwLock::new(config.clone()),
+            config_update: Default::default(),
             manager: RwLock::new(manager),
             renderer: RwLock::new(ScreenRenderer::fallback(config.clone())),
             display_tx,
@@ -2140,6 +2150,29 @@ printf '%s' "$2" > "$CLIPD_TEST_CLIPBOARD/mime"
             }
         }
         handler.abort();
+    }
+
+    #[tokio::test]
+    async fn reload_waiting_for_renderer_leaves_config_readable() {
+        if isolated_clipboard_test("tests::reload_waiting_for_renderer_leaves_config_readable") {
+            return;
+        }
+        let ctx = test_context(SlotManager::default());
+        let renderer = ctx.renderer.read().await;
+        let reload_ctx = Arc::clone(&ctx);
+        let reload = tokio::spawn(async move { reload_config(&reload_ctx).await });
+        // Tokio queues new readers behind a pending writer.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while ctx.renderer.try_read().is_ok() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("reload should reach renderer publication");
+        assert!(ctx.config.try_read().is_ok());
+        assert!(ctx.config_update.try_lock().is_err());
+        drop(renderer);
+        assert!(matches!(reload.await.unwrap(), IpcResponse::Success { .. }));
     }
 
     #[tokio::test]
