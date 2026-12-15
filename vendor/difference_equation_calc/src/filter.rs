@@ -800,164 +800,58 @@ pub fn biquad_document(
     });
     initial_conditions.insert("x".to_string(), 0.0);
 
-    if num_stages == 1 {
-        let c = &cascade.stages[0];
-        let eq_src = match placement {
-            NonLinearPlacement::FeedbackLoop if non_linear != NonLinearityKind::Clean => {
-                let fb = non_linear.wrap_expr("a1 * y[n] + a2 * y[n-1]");
-                format!(
-                    "y[n+1] = clamp(b0 * x[n+1] + b1 * x[n] + b2 * x[n-1] - {}, -1.5, 1.5)",
-                    fb
-                )
-            }
-            _ => {
-                let rhs_inner = "b0 * x[n+1] + b1 * x[n] + b2 * x[n-1] - a1 * y[n] - a2 * y[n-1]";
-                let wrapped = non_linear.wrap_expr(rhs_inner);
-                format!("y[n+1] = {wrapped}")
-            }
+    let mut prev = String::from("x");
+    for (k, c) in cascade.stages.iter().enumerate() {
+        let last = k + 1 == num_stages;
+        let current = if last {
+            String::from("y")
+        } else {
+            format!("y{}", k + 1)
         };
-
+        let suffix = if num_stages == 1 {
+            String::new()
+        } else {
+            format!("_{}", k + 1)
+        };
+        let forward =
+            format!("b0{suffix} * {prev}[n+1] + b1{suffix} * {prev}[n] + b2{suffix} * {prev}[n-1]");
+        let a = format!("a1{suffix} * {current}[n]");
+        let b = format!("a2{suffix} * {current}[n-1]");
+        let core = format!("{forward} - {a} - {b}");
+        let rhs = match placement {
+            NonLinearPlacement::FeedbackLoop if non_linear != NonLinearityKind::Clean => {
+                let feedback = non_linear.wrap_expr(&format!("{a} + {b}"));
+                format!("clamp({forward} - {feedback}, -1.5, 1.5)")
+            }
+            _ if num_stages == 1 || (placement == NonLinearPlacement::Output) == last => {
+                non_linear.wrap_expr(&core)
+            }
+            _ => core,
+        };
         equations.push(EquationDoc {
-            id: 2,
-            source: eq_src,
-            color_idx: 1,
+            id: (k + 2) as u64,
+            source: format!("{current}[n+1] = {rhs}"),
+            color_idx: (k + 1) % 6,
         });
-        initial_conditions.insert("y".to_string(), 0.0);
-
-        parameters.push(ParameterDoc {
-            name: "b0".to_string(),
-            value: c.b0,
-            min: -2.0,
-            max: 2.0,
-            step: 0.001,
-        });
-        parameters.push(ParameterDoc {
-            name: "b1".to_string(),
-            value: c.b1,
-            min: -2.0,
-            max: 2.0,
-            step: 0.001,
-        });
-        parameters.push(ParameterDoc {
-            name: "b2".to_string(),
-            value: c.b2,
-            min: -2.0,
-            max: 2.0,
-            step: 0.001,
-        });
-        parameters.push(ParameterDoc {
-            name: "a1".to_string(),
-            value: c.a1,
-            min: -2.5,
-            max: 2.5,
-            step: 0.001,
-        });
-        parameters.push(ParameterDoc {
-            name: "a2".to_string(),
-            value: c.a2,
-            min: -2.0,
-            max: 2.0,
-            step: 0.001,
-        });
-    } else {
-        let mut prev_var = "x".to_string();
-        for k in 0..num_stages {
-            let is_final = k == num_stages - 1;
-            let stage_num = k + 1;
-            let curr_var = if is_final {
-                "y".to_string()
-            } else {
-                format!("y{}", stage_num)
-            };
-            let c = &cascade.stages[k];
-
-            let b0_name = format!("b0_{}", stage_num);
-            let b1_name = format!("b1_{}", stage_num);
-            let b2_name = format!("b2_{}", stage_num);
-            let a1_name = format!("a1_{}", stage_num);
-            let a2_name = format!("a2_{}", stage_num);
-
-            let eq_src = match placement {
-                NonLinearPlacement::FeedbackLoop if non_linear != NonLinearityKind::Clean => {
-                    let fb = non_linear.wrap_expr(&format!(
-                        "{} * {}[n] + {} * {}[n-1]",
-                        a1_name, curr_var, a2_name, curr_var
-                    ));
-                    format!(
-                        "{}[n+1] = clamp({} * {}[n+1] + {} * {}[n] + {} * {}[n-1] - {}, -1.5, 1.5)",
-                        curr_var, b0_name, prev_var, b1_name, prev_var, b2_name, prev_var, fb
-                    )
-                }
-                _ => {
-                    let rhs_core = format!(
-                        "{} * {}[n+1] + {} * {}[n] + {} * {}[n-1] - {} * {}[n] - {} * {}[n-1]",
-                        b0_name,
-                        prev_var,
-                        b1_name,
-                        prev_var,
-                        b2_name,
-                        prev_var,
-                        a1_name,
-                        curr_var,
-                        a2_name,
-                        curr_var
-                    );
-                    let wrapped = if (placement == NonLinearPlacement::Output) == is_final {
-                        non_linear.wrap_expr(&rhs_core)
-                    } else {
-                        rhs_core
-                    };
-                    format!("{}[n+1] = {wrapped}", curr_var)
-                }
-            };
-
-            equations.push(EquationDoc {
-                id: (k + 2) as u64,
-                source: eq_src,
-                color_idx: ((k + 1) % 6),
-            });
-            initial_conditions.insert(curr_var.clone(), 0.0);
-
+        initial_conditions.insert(current.clone(), 0.);
+        for (name, value, range) in [
+            ("b0", c.b0, 2_f64),
+            ("b1", c.b1, 2.),
+            ("b2", c.b2, 2.),
+            ("a1", c.a1, 2.5),
+            ("a2", c.a2, 2.),
+        ] {
+            // Manually placed zeros can exceed the preset slider ranges.
             parameters.push(ParameterDoc {
-                name: b0_name,
-                value: c.b0,
-                min: -2.0,
-                max: 2.0,
+                name: format!("{name}{suffix}"),
+                value,
+                min: (-range).min(value),
+                max: range.max(value),
                 step: 0.001,
             });
-            parameters.push(ParameterDoc {
-                name: b1_name,
-                value: c.b1,
-                min: -2.0,
-                max: 2.0,
-                step: 0.001,
-            });
-            parameters.push(ParameterDoc {
-                name: b2_name,
-                value: c.b2,
-                min: -2.0,
-                max: 2.0,
-                step: 0.001,
-            });
-            parameters.push(ParameterDoc {
-                name: a1_name,
-                value: c.a1,
-                min: -2.5,
-                max: 2.5,
-                step: 0.001,
-            });
-            parameters.push(ParameterDoc {
-                name: a2_name,
-                value: c.a2,
-                min: -2.0,
-                max: 2.0,
-                step: 0.001,
-            });
-
-            prev_var = curr_var;
         }
+        prev = current;
     }
-
     if non_linear != NonLinearityKind::Clean {
         parameters.push(ParameterDoc {
             name: "drive".to_string(),
@@ -968,11 +862,6 @@ pub fn biquad_document(
         });
     }
 
-    // Custom zeros may place a numerator coefficient outside the preset range.
-    for p in &mut parameters {
-        p.min = p.min.min(p.value);
-        p.max = p.max.max(p.value);
-    }
     DocumentState {
         equations,
         initial_conditions,
