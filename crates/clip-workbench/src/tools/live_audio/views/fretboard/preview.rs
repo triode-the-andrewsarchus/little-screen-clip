@@ -8,7 +8,7 @@ use std::sync::{
 
 #[derive(Default)]
 pub(super) struct Preview {
-    on_click: bool,
+    pub(super) on_click: bool,
     playing: Option<Playing>,
     pub(super) unavailable: bool,
 }

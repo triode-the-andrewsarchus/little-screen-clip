@@ -163,7 +163,7 @@ impl Tools {
             self.midi.suspend();
         }
         if index < midi {
-            self.audio.configure(config);
+            self.audio.configure(config, index);
             self.audio.show(ui, index);
             return;
         }

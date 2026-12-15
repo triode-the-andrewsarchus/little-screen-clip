@@ -50,7 +50,7 @@ pub(in crate::tools::live_audio) struct Fretboard {
     units: strings::Units,
     pickups: bool,
     preview: preview::Preview,
-    audition: audition::Audition,
+    audition: [audition::Audition; 2],
     midi: midi::Midi,
     library: library::Library,
 }
@@ -58,7 +58,7 @@ pub(in crate::tools::live_audio) struct Fretboard {
 impl Fretboard {
     pub(in crate::tools::live_audio) fn stop_preview(&mut self) {
         self.preview.stop();
-        self.audition.stop();
+        self.audition[self.bass as usize].stop();
         self.midi = Default::default();
     }
 
@@ -93,6 +93,10 @@ impl Fretboard {
                     ui.selectable_value(&mut self.variant[self.bass as usize], i, *name);
                 }
                 let layout = self.layout();
+                if layout.bass != old.bass {
+                    self.preview.stop();
+                    self.audition[old.bass as usize].stop();
+                }
                 if layout != old {
                     self.library.switch_layout(old, layout, &mut self.board);
                     self.board.select(
@@ -128,7 +132,7 @@ impl Fretboard {
                 self.saved_controls(ui, music);
                 let room = ui.available_size_before_wrap().x >= audition::Audition::WIDTH;
                 if room {
-                    self.audition.controls(ui);
+                    self.audition[self.bass as usize].controls(ui);
                 }
                 room
             })
@@ -150,6 +154,7 @@ impl Fretboard {
         }
         let audition_in_header = self.instrument(ui, music);
         let layout = self.layout();
+        let audition = &mut self.audition[self.bass as usize];
         let instrument = &mut self.banks.get_mut(&layout).unwrap().instrument;
         let neck = &mut instrument.neck;
         ui.horizontal_wrapped(|ui| {
@@ -158,15 +163,15 @@ impl Fretboard {
             self.board.controls(ui, layout);
             self.midi.control(ui);
             if !audition_in_header {
-                self.audition.controls(ui);
+                audition.controls(ui);
             }
         });
-        self.audition.update(ui);
+        audition.update(ui);
         ui.separator();
         self.board.key.controls(ui);
         let reference = music.reference_hz;
         self.midi
-            .poll(ui, &mut self.board, instrument, reference, &self.audition);
+            .poll(ui, &mut self.board, instrument, reference, audition);
         let neck = &mut instrument.neck;
         let clicked = self.board.show(ui, neck, reference);
         let pos = self.board.selection;
@@ -232,8 +237,9 @@ impl Fretboard {
             &self.board,
             instrument,
             reference,
-            &self.audition,
+            audition,
         );
+        self.remember(ui.ctx(), music);
         if trigger || space {
             ui.ctx().request_repaint();
         }

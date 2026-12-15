@@ -258,8 +258,14 @@ pub(super) struct State {
     last_input: Option<Route>,
 }
 impl State {
-    pub(super) fn configure(&mut self, config: &little_clip_core::config::WorkbenchConfig) {
-        self.neck.configure(config);
+    pub(super) fn configure(
+        &mut self,
+        config: &little_clip_core::config::WorkbenchConfig,
+        index: usize,
+    ) {
+        if index == 6 {
+            self.neck.configure(config, &mut self.music);
+        }
         self.configure_routing(&config.live_audio);
     }
     fn configure_routing(&mut self, config: &BTreeMap<String, String>) {
