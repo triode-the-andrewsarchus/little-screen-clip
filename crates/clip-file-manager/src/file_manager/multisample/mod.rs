@@ -541,7 +541,39 @@ impl Viewer {
         }
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
-        StudioShell::new("Multisample", Icon::Midi, palette, close).render_header(ui, |_| {});
+        let mut mode_changed = false;
+        StudioShell::new("Multisample", Icon::Midi, palette, close)
+            .with_badge(self.explorer.kind.label(), None)
+            .render_header(ui, |ui| {
+                mode_changed |= clip_ui::buttons::choice(
+                    ui,
+                    &mut self.explorer.mode,
+                    explorer::Mode::Mapping,
+                    "Mapping",
+                )
+                .changed();
+                mode_changed |= clip_ui::buttons::choice(
+                    ui,
+                    &mut self.explorer.mode,
+                    explorer::Mode::Pads,
+                    "Pads",
+                )
+                .changed();
+                mode_changed |= clip_ui::buttons::choice(
+                    ui,
+                    &mut self.explorer.mode,
+                    explorer::Mode::Harmony,
+                    "Harmony",
+                )
+                .changed();
+            });
+        if mode_changed {
+            self.stop();
+            self.audio = None;
+            self.chord.clear();
+            self.chord_regions.clear();
+            self.strike = None;
+        }
         let layout = StudioPanelLayout::default().with_left().allocate(ui);
         if let Some(left) = layout.left {
             ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
@@ -557,13 +589,6 @@ impl Viewer {
         });
     }
     fn explorer_ui(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
-        if self.explorer.tabs(ui, palette) {
-            self.stop();
-            self.audio = None;
-            self.chord.clear();
-            self.chord_regions.clear();
-            self.strike = None;
-        }
         let document = self.document.clone();
         let Some(instrument) = document.instruments.get(self.instrument) else {
             ui.label("No instruments in this file");

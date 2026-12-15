@@ -5,7 +5,6 @@ use crate::{
     shell::{StudioPanelLayout, StudioShell},
     text_preview::{InlineTextPreview, TextPreviewData},
     ui_appearance::WorkbenchColors,
-    ui_tabs::{Tab, TabBar},
 };
 use little_clip_core::{
     calendar::{Basis, Document, MAX_BYTES, Plan, tick_label},
@@ -111,15 +110,20 @@ impl Viewer {
         }
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
-        StudioShell::new("Calendar", Icon::Text, palette, close).render_header(ui, |_| {});
-        let tabs = [
-            Tab::new(Mode::Agenda, "Agenda"),
-            Tab::new(Mode::Timeline, "Timeline"),
-            Tab::new(Mode::Source, "Source"),
-        ];
-        if let Some(mode) = TabBar::new("calendar-mode", self.mode, &tabs, palette).show(ui) {
-            self.mode = mode;
-        }
+        StudioShell::new("Calendar", Icon::Text, palette, close)
+            .with_badge(
+                format!(
+                    "{} events · {} time bases",
+                    self.document.events.len(),
+                    self.document.plans.len()
+                ),
+                None,
+            )
+            .render_header(ui, |ui| {
+                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Source, "Source");
+                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Timeline, "Timeline");
+                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Agenda, "Agenda");
+            });
         if self.mode == Mode::Source {
             if self.document.source_truncated {
                 ui.label("Source preview is truncated after 1 MiB.");
@@ -149,11 +153,6 @@ impl Viewer {
         if !self.document.names.is_empty() {
             ui.heading(self.document.names.join(" · "));
         }
-        ui.label(format!(
-            "{} events · {} time bases",
-            self.document.events.len(),
-            self.document.plans.len()
-        ));
         let height = crate::ui_ext::selectable_text_row_height(ui, 28.0);
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("calendar-agenda")

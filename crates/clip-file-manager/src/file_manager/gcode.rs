@@ -91,12 +91,36 @@ impl Viewer {
         }
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
-        StudioShell::new("Toolpath", Icon::Code, palette, close).render_header(ui, |_| {});
+        let badge = format!(
+            "{} moves · {:.1} mm",
+            self.document.moves.len(),
+            self.document.length_mm
+        );
+        StudioShell::new("Toolpath", Icon::Code, palette, close)
+            .with_badge(badge, None)
+            .render_header(ui, |ui| {
+                if ui
+                    .add(ButtonRole::Secondary.button("Fit path", palette))
+                    .clicked()
+                {
+                    self.pan = egui::Vec2::ZERO;
+                    self.zoom = 1.0;
+                }
+                clip_ui::buttons::toggle(ui, &mut self.travel, "Travel")
+                    .on_hover_text("Show rapid travel");
+                ui.separator();
+                for (label, axes) in [("YZ", [1, 2]), ("XZ", [0, 2]), ("XY", [0, 1])] {
+                    if clip_ui::buttons::choice(ui, &mut self.axes, axes, label).changed() {
+                        self.pan = egui::Vec2::ZERO;
+                        self.zoom = 1.0;
+                    }
+                }
+            });
         let layout = StudioPanelLayout::default().with_left().allocate(ui);
         if let Some(left) = layout.left {
             ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                 ui.set_clip_rect(left.intersect(ui.clip_rect()));
-                self.details(ui, palette);
+                self.details(ui);
             });
         }
         ui.scope_builder(egui::UiBuilder::new().max_rect(layout.center), |ui| {
@@ -172,9 +196,7 @@ impl Viewer {
             .checked_sub(1)
             .and_then(|index| self.document.moves.get(index))
     }
-    fn details(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
-        ui.label(format!("{} moves", self.document.moves.len()));
-        ui.label(format!("Path length {:.1} mm", self.document.length_mm));
+    fn details(&mut self, ui: &mut egui::Ui) {
         if ui
             .add(
                 egui::Slider::new(&mut self.progress, 0..=self.document.moves.len())
@@ -183,23 +205,6 @@ impl Viewer {
             .changed()
         {
             self.source_scroll = true;
-        }
-        ui.checkbox(&mut self.travel, "Show rapid travel");
-        ui.horizontal(|ui| {
-            for (label, axes) in [("XY", [0, 1]), ("XZ", [0, 2]), ("YZ", [1, 2])] {
-                if ui.selectable_label(self.axes == axes, label).clicked() {
-                    self.axes = axes;
-                    self.pan = egui::Vec2::ZERO;
-                    self.zoom = 1.0;
-                }
-            }
-        });
-        if ui
-            .add(ButtonRole::Secondary.button("Fit path", palette))
-            .clicked()
-        {
-            self.pan = egui::Vec2::ZERO;
-            self.zoom = 1.0;
         }
         ui.label("Accent: feed / cutting\nGreen: extrusion\nMuted: rapid travel");
         egui::ScrollArea::vertical().id_salt("toolpath-details").auto_shrink([false,false]).min_scrolled_height(0.0).show(ui,|ui|{

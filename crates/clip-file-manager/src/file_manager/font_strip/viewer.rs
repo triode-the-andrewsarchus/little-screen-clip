@@ -126,11 +126,31 @@ impl Viewer {
         }
     }
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
+        let controls_in_header = ui.available_width() >= 680.0;
+        let faces = ttf_parser::fonts_in_collection(&self.document.bytes).unwrap_or(1);
+        let task_active = self.task.is_some();
         let mut shell = StudioShell::new("Font specimen", Icon::Text, palette, close);
-        shell.render_header(ui, |_| {});
+        shell.render_header(ui, |ui| {
+            if controls_in_header {
+                clip_ui::ui_ext::loading_icon_slot(
+                    ui,
+                    ui.scope_id().with("font-render-busy"),
+                    task_active,
+                    "Rendering font…",
+                );
+                if faces > 1 {
+                    let mut selected = self.request.face + 1;
+                    ui.add(egui::DragValue::new(&mut selected).range(1..=faces));
+                    self.request.face = selected.saturating_sub(1);
+                    ui.label("Face");
+                }
+                ui.add(egui::Slider::new(&mut self.request.height, 90..=360).suffix(" px"));
+                ui.label("Specimen");
+            }
+        });
         let colors = WorkbenchColors::from_palette(palette);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            self.specimen_controls(ui);
+            self.specimen_controls(ui, !controls_in_header);
             self.block_controls(ui, palette);
             self.request.width = (ui.available_width().round() as u32).clamp(160, 4096);
             if let Some(error) = &self.error {
@@ -187,24 +207,26 @@ impl Viewer {
             ui.label(&self.description);
         });
     }
-    fn specimen_controls(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Specimen size");
-            ui.add(egui::Slider::new(&mut self.request.height, 90..=360).suffix(" px"));
-            let faces = ttf_parser::fonts_in_collection(&self.document.bytes).unwrap_or(1);
-            if faces > 1 {
-                ui.label("Collection face");
-                let mut selected = self.request.face + 1;
-                ui.add(egui::DragValue::new(&mut selected).range(1..=faces));
-                self.request.face = selected.saturating_sub(1);
-            }
-            clip_ui::ui_ext::loading_icon_slot(
-                ui,
-                ui.scope_id().with("font-render-busy"),
-                self.task.is_some(),
-                "Rendering font…",
-            );
-        });
+    fn specimen_controls(&mut self, ui: &mut Ui, show_bar: bool) {
+        if show_bar {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Specimen size");
+                ui.add(egui::Slider::new(&mut self.request.height, 90..=360).suffix(" px"));
+                let faces = ttf_parser::fonts_in_collection(&self.document.bytes).unwrap_or(1);
+                if faces > 1 {
+                    ui.label("Collection face");
+                    let mut selected = self.request.face + 1;
+                    ui.add(egui::DragValue::new(&mut selected).range(1..=faces));
+                    self.request.face = selected.saturating_sub(1);
+                }
+                clip_ui::ui_ext::loading_icon_slot(
+                    ui,
+                    ui.scope_id().with("font-render-busy"),
+                    self.task.is_some(),
+                    "Rendering font…",
+                );
+            });
+        }
         ui.add(
             egui::TextEdit::multiline(&mut self.request.text)
                 .desired_rows(3)

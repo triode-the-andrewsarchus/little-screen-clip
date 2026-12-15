@@ -288,8 +288,9 @@ impl Viewer {
     }
 
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
-        StudioShell::new(&self.title, Icon::Image, palette, close).render_header(ui, |_| {});
-        ui.label(&self.detail);
+        StudioShell::new(&self.title, Icon::Image, palette, close)
+            .with_badge(&self.detail, None)
+            .render_header(ui, |_| {});
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
         if rect.width() >= 40.0 && rect.height() >= 40.0 {
             let painter = ui.painter_at(rect);

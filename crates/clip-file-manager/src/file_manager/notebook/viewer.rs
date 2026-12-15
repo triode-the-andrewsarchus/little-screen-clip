@@ -128,13 +128,61 @@ impl Viewer {
         }
     }
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
-        let mut shell = StudioShell::new("Notebook", Icon::Text, palette, close);
-        shell.render_header(ui, |_| {});
+        let controls_in_header = ui.available_width() >= 720.0;
+        let badge = format!("{} · {}", self.summary.detail, self.document.kernel);
+        let mut shell =
+            StudioShell::new("Notebook", Icon::Text, palette, close).with_badge(badge, None);
+        let mut next_cell = None;
+        let selected = self.selected;
+        let total = self.document.cells.len();
+        let total_summary = self.summary.cells;
+        let pending = self.pending.is_some();
+        shell.render_header(ui, |ui| {
+            if controls_in_header {
+                clip_ui::ui_ext::loading_icon_slot(
+                    ui,
+                    ui.scope_id().with("notebook-cell-load"),
+                    pending,
+                    "Preparing cell…",
+                );
+                if total > 0 {
+                    ui.label(format!("of {total_summary}"));
+                    let mut index = selected + 1;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut index)
+                                .range(1..=total)
+                                .prefix("Cell "),
+                        )
+                        .changed()
+                    {
+                        next_cell = Some(index - 1);
+                    }
+                }
+                if ui
+                    .add_enabled(
+                        selected + 1 < total,
+                        ButtonRole::Secondary.button("Next cell", palette),
+                    )
+                    .clicked()
+                {
+                    next_cell = Some(selected + 1);
+                }
+                if ui
+                    .add_enabled(
+                        selected > 0,
+                        ButtonRole::Secondary.button("Previous cell", palette),
+                    )
+                    .clicked()
+                {
+                    next_cell = Some(selected - 1);
+                }
+            }
+        });
+        if let Some(cell) = next_cell {
+            self.select(cell);
+        }
         let colors = WorkbenchColors::from_palette(palette);
-        ui.label(format!(
-            "{} · {}",
-            self.summary.detail, self.document.kernel
-        ));
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(colors.accent, "Code");
             ui.colored_label(colors.success, "Markdown");
@@ -148,7 +196,9 @@ impl Viewer {
         {
             self.select(index);
         }
-        self.controls(ui, palette);
+        if !controls_in_header {
+            self.controls(ui, palette);
+        }
         let layout = StudioPanelLayout::default().with_left().allocate(ui);
         if let Some(left) = layout.left {
             ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {

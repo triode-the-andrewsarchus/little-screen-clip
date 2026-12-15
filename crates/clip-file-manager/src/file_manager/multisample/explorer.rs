@@ -3,10 +3,7 @@ use super::{
     Region,
     surface::{self, Strike},
 };
-use crate::{
-    ui_appearance::WorkbenchColors,
-    ui_tabs::{Tab, TabBar},
-};
+use crate::ui_appearance::WorkbenchColors;
 use egui::{Align2, FontId, Rect, Stroke, pos2, vec2};
 use little_clip_core::palette::AppPalette;
 
@@ -99,19 +96,6 @@ impl Explorer {
             seventh: false,
             lower: false,
             upper: false,
-        }
-    }
-    pub fn tabs(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> bool {
-        let tabs = [
-            Tab::new(Mode::Harmony, "Harmony"),
-            Tab::new(Mode::Pads, "Pads"),
-            Tab::new(Mode::Mapping, "Mapping"),
-        ];
-        if let Some(mode) = TabBar::new("sampler-view", self.mode, &tabs, palette).show(ui) {
-            self.mode = mode;
-            true
-        } else {
-            false
         }
     }
     pub fn controls(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {

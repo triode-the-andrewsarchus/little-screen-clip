@@ -6,7 +6,6 @@ use crate::{
     shell::{StudioPanelLayout, StudioShell},
     spreadsheet_view::InlineSpreadsheetPreview,
     ui_appearance::WorkbenchColors,
-    ui_tabs::{Tab, TabBar},
 };
 use clip_ui::buttons::ButtonRole;
 use little_clip_core::{BackgroundJobs, palette::AppPalette};
@@ -150,23 +149,22 @@ impl Viewer {
         }
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
-        StudioShell::new("Database", Icon::Text, palette, close).render_header(ui, |_| {});
-        let tabs = [
-            Tab::new(Mode::Rows, "Rows"),
-            Tab::new(Mode::Schema, "Schema"),
-        ];
-        if let Some(mode) = TabBar::new("database-mode", self.mode, &tabs, palette).show(ui) {
-            self.mode = mode;
-        }
-        ui.label(if self.document.wal {
-            "Checkpointed main file only · WAL changes are not included · read only"
+        let mode_badge = if self.document.wal {
+            "Read-only · main file (WAL excluded)"
         } else {
-            "Main file snapshot · external journals are not read · read only"
-        });
-        ui.label(format!(
-            "User version {} · application ID {}",
+            "Read-only · main file"
+        };
+        let version_badge = format!(
+            "v{} · app {}",
             self.document.user_version, self.document.application_id
-        ));
+        );
+        StudioShell::new("Database", Icon::Text, palette, close)
+            .with_badge(mode_badge, None)
+            .with_badge(version_badge, None)
+            .render_header(ui, |ui| {
+                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Schema, "Schema");
+                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Rows, "Rows");
+            });
         if self.document.truncated {
             ui.label("Object list is limited to the first 512 names.");
         }

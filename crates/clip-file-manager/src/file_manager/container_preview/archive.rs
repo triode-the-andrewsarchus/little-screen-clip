@@ -228,31 +228,58 @@ impl Viewer {
         self.previews.tick(ctx);
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
-        StudioShell::new("Archive", Icon::Folder, palette, close).render_header(ui, |_| {});
-        self.previews.keep.clear();
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Archive root").clicked() {
-                self.folder.clear();
-                self.selected = None;
-            }
-            if !self.folder.is_empty() && ui.button("Up").clicked() {
-                self.folder = self
-                    .folder
-                    .rsplit_once('/')
-                    .map_or(String::new(), |(parent, _)| parent.into());
-                self.selected = None;
-            }
-            ui.label(if self.folder.is_empty() {
-                "/"
-            } else {
-                &self.folder
+        let nav_in_header = ui.available_width() >= 640.0;
+        let members_badge = format!(
+            "{}{} members · read-only",
+            self.inventory.observed,
+            if self.inventory.verified { "" } else { "+" }
+        );
+        StudioShell::new("Archive", Icon::Folder, palette, close)
+            .with_badge(members_badge, None)
+            .render_header(ui, |ui| {
+                if nav_in_header {
+                    if ui
+                        .add_enabled(!self.folder.is_empty(), egui::Button::new("Up"))
+                        .clicked()
+                    {
+                        self.folder = self
+                            .folder
+                            .rsplit_once('/')
+                            .map_or(String::new(), |(parent, _)| parent.into());
+                        self.selected = None;
+                    }
+                    if ui.button("Archive root").clicked() {
+                        self.folder.clear();
+                        self.selected = None;
+                    }
+                    ui.label(if self.folder.is_empty() {
+                        "/"
+                    } else {
+                        &self.folder
+                    });
+                }
             });
-            ui.weak(format!(
-                "{}{} members · read-only",
-                self.inventory.observed,
-                if self.inventory.verified { "" } else { "+" }
-            ));
-        });
+        self.previews.keep.clear();
+        if !nav_in_header {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Archive root").clicked() {
+                    self.folder.clear();
+                    self.selected = None;
+                }
+                if !self.folder.is_empty() && ui.button("Up").clicked() {
+                    self.folder = self
+                        .folder
+                        .rsplit_once('/')
+                        .map_or(String::new(), |(parent, _)| parent.into());
+                    self.selected = None;
+                }
+                ui.label(if self.folder.is_empty() {
+                    "/"
+                } else {
+                    &self.folder
+                });
+            });
+        }
         if !self.inventory.verified {
             ui.label(
                 self.inventory

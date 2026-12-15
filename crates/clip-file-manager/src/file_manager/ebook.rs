@@ -311,22 +311,50 @@ impl Viewer {
         }
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
-        let mut shell = StudioShell::new("Book", Icon::Text, palette, close);
-        shell.render_header(ui, |_| {});
+        let unit = self.book.unit();
+        let unit_lower = unit.to_ascii_lowercase();
+        let selected = self.selected;
+        let count = self.book.chapters().len();
+        let task_active = self.task.is_some();
+        let mut nav_target = None;
+        let mut shell = StudioShell::new("Book", Icon::Text, palette, close)
+            .with_badge(format!("{unit} {} / {count}", selected + 1), None);
         if matches!(&*self.book, Publication::Epub(_)) {
-            ui.label(format!(
-                "{} · {}",
-                self.book.title(),
-                self.book.authors().join(", ")
-            ));
+            shell = shell.with_badge(
+                format!("{} · {}", self.book.title(), self.book.authors().join(", ")),
+                None,
+            );
+        }
+        shell.render_header(ui, |ui| {
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("ebook-chapter-load"),
+                task_active,
+                "Loading…",
+            );
+            if ui
+                .add_enabled(
+                    selected + 1 < count,
+                    ButtonRole::Secondary.button(format!("Next {unit_lower}"), palette),
+                )
+                .clicked()
+            {
+                nav_target = Some(selected + 1);
+            }
+            if ui
+                .add_enabled(
+                    selected > 0,
+                    ButtonRole::Secondary.button(format!("Previous {unit_lower}"), palette),
+                )
+                .clicked()
+            {
+                nav_target = Some(selected - 1);
+            }
+        });
+        if let Some(target) = nav_target {
+            self.select(target);
         }
         ui.horizontal_wrapped(|ui| {
-            ui.label(format!(
-                "{} {} / {}",
-                self.book.unit(),
-                self.selected + 1,
-                self.book.chapters().len()
-            ));
             egui::ComboBox::from_id_salt("book-chapters")
                 .selected_text(
                     self.book.chapters()[self.selected]
@@ -343,30 +371,6 @@ impl Viewer {
                     }
                     self.select(selected);
                 });
-            if ui
-                .add_enabled(
-                    self.selected > 0,
-                    ButtonRole::Secondary.button(
-                        format!("Previous {}", self.book.unit().to_ascii_lowercase()),
-                        palette,
-                    ),
-                )
-                .clicked()
-            {
-                self.select(self.selected - 1);
-            }
-            if ui
-                .add_enabled(
-                    self.selected + 1 < self.book.chapters().len(),
-                    ButtonRole::Secondary.button(
-                        format!("Next {}", self.book.unit().to_ascii_lowercase()),
-                        palette,
-                    ),
-                )
-                .clicked()
-            {
-                self.select(self.selected + 1);
-            }
             if matches!(&*self.book, Publication::Comic(_)) {
                 if ui
                     .add(ButtonRole::Secondary.button("Fit width", palette))
@@ -383,12 +387,6 @@ impl Viewer {
             } else {
                 ui.add(egui::Slider::new(&mut self.font_size, 14.0..=30.0).text("Text size"));
             }
-            clip_ui::ui_ext::loading_icon_slot(
-                ui,
-                ui.scope_id().with("ebook-chapter-load"),
-                self.task.is_some(),
-                "Loading…",
-            );
         });
         if let Some(error) = &self.error {
             ui.colored_label(

@@ -5,7 +5,6 @@ use crate::{
     shell::{StudioPanelLayout, StudioShell},
     text_preview::{InlineTextPreview, TextPreviewData},
     ui_appearance::WorkbenchColors,
-    ui_tabs::{Tab, TabBar},
 };
 use little_clip_core::{
     email::{Attachment, Document, MAX_BYTES},
@@ -87,14 +86,16 @@ impl Viewer {
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
         let mut shell = StudioShell::new("Message", Icon::Text, palette, close);
-        shell.render_header(ui, |_| {});
-        let tabs = [
-            Tab::new(Mode::Message, "Message"),
-            Tab::new(Mode::Source, "Source"),
-        ];
-        if let Some(mode) = TabBar::new("mail-mode", self.mode, &tabs, palette).show(ui) {
-            self.mode = mode;
+        if !self.document.attachments.is_empty() {
+            shell = shell.with_badge(
+                format!("{} attachments", self.document.attachments.len()),
+                None,
+            );
         }
+        shell.render_header(ui, |ui| {
+            clip_ui::buttons::choice(ui, &mut self.mode, Mode::Source, "Source");
+            clip_ui::buttons::choice(ui, &mut self.mode, Mode::Message, "Message");
+        });
         if self.mode == Mode::Source {
             if self.document.source_truncated {
                 ui.label("Source preview is truncated after 524,288 characters.");
