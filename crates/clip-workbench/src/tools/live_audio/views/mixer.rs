@@ -229,6 +229,9 @@ impl<'a> Strip<'a> {
                         .vertical()
                         .show_value(false)
                         .trailing_fill(false)
+                        // A measured mic trim can sit between ticks. Snap only
+                        // on interaction, never merely by showing this view.
+                        .clamping(egui::SliderClamping::Edits)
                         .step_by(0.1)
                         .smart_aim(false)
                         .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: 0.6 }),

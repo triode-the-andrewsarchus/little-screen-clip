@@ -501,7 +501,7 @@ mod tests {
         let ctx = egui::Context::default();
         for visuals in [egui::Visuals::dark(), egui::Visuals::light()] {
             ctx.set_visuals(visuals);
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 for reference in [415., 432., 440., 466.] {
                     let scale = Scale::new(ui, reference);
                     for (key, &ink) in scale.notes.iter().enumerate() {
@@ -515,6 +515,7 @@ mod tests {
                     }
                 }
             });
+            output.textures_delta.clear();
         }
     }
 

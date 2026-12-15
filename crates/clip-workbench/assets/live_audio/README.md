@@ -26,6 +26,12 @@ MONITOR_R = "Interface:playback_2"
 # IR = "/path/to/cabinet.wav"
 ```
 
+## Microphone checks
+
+With both mics connected and running, play the same source into both and press **Match once**. During the three-second measurement keep the source steady. The louder side is attenuated. **Undo** restores the previous gains. These input faders also feed the other live analysis pages, including **Stereo & loudness**. **Auto trim** is the separate continuous option.
+
+The feedback guard watches monitored mic levels for persistent, dominant ringing. A trip mutes both software monitor outputs while recording and metering continue. Lower the gain or correct the routing, then reset the guard and re-enable monitoring. Detection is approximate. It can mistake a sustained note for feedback or miss a feedback event. Direct monitoring in an interface or another application is unaffected.
+
 ## Routing and level controls
 
 **Microphones** accepts either mic or both. One input uses its own gain and

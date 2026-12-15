@@ -197,7 +197,7 @@ impl State {
             self.patch_row(ui, [0, 1]);
             ui.horizontal_wrapped(|ui| {
                 match (self.setup.assigned(0), self.setup.assigned(1)) {
-                    (true, true) => ui.strong("Stereo  ·  Mic 1 left, Mic 2 right"),
+                    (true, true) => ui.strong("Stereo  ·  1 L / 2 R"),
                     (true, false) => ui.strong("Mono  ·  Mic 1 to both channels"),
                     (false, true) => ui.strong("Mono  ·  Mic 2 to both channels"),
                     _ => ui.weak("One mic for mono, both for stereo"),
@@ -205,6 +205,7 @@ impl State {
                 self.mic_matching(ui);
             });
         });
+        let editable = self.can_adjust_mics();
         let [l, r] = &mut self.signal.mic;
         let levels = &self.meter.stages.mic;
         group.strips(
@@ -212,11 +213,11 @@ impl State {
             BLUE,
             [
                 Strip {
-                    active: !self.started || self.setup.assigned(0),
+                    active: editable && (!self.started || self.setup.assigned(0)),
                     ..Strip::new("Mic 1", l, &levels[..1])
                 },
                 Strip {
-                    active: !self.started || self.setup.assigned(1),
+                    active: editable && (!self.started || self.setup.assigned(1)),
                     ..Strip::new("Mic 2", r, &levels[1..])
                 },
             ],
@@ -402,9 +403,12 @@ impl State {
             }
             ui.horizontal_wrapped(|ui| {
                 let monitor = egui::Checkbox::new(&mut self.signal.monitor, "Monitor");
-                ui.add_enabled(patched, monitor)
-                    .on_hover_text("Listen without changing the WAV or pedal send.")
-                    .on_disabled_hover_text("Assign both monitor outputs to listen.");
+                ui.add_enabled(
+                    patched && self.controls.feedback_hz.load(Relaxed) == 0,
+                    monitor,
+                )
+                .on_hover_text("Listen without changing the WAV or pedal send.")
+                .on_disabled_hover_text("Assign both monitor outputs to listen.");
                 ui.weak(if self.signal.monitor {
                     "Stereo"
                 } else if patched {
@@ -459,16 +463,17 @@ impl State {
     pub(super) fn mic_matching(&mut self, ui: &mut Ui) {
         let stereo = self.setup.stereo_mics();
         ui.add_enabled(
-            stereo,
-            egui::Checkbox::new(&mut self.signal.matching, "Match mic levels"),
+            stereo && self.can_adjust_mics(),
+            egui::Checkbox::new(&mut self.signal.matching, "Auto trim"),
         )
         .on_hover_text(
             "Attenuates the louder microphone by up to 12 dB. Matching pauses below −60 dBFS.",
         )
         .on_disabled_hover_text("Assign both microphones for automatic matching.");
+        self.listen_button(ui);
         if self.signal.matching && self.started && stereo && self.meter.seconds > 0. {
             let [l, r] = self.meter.trim.map(db);
-            ui.monospace(format!("Trim   L {l:.1} dB    R {r:.1} dB"));
+            ui.monospace(format!("L {l:.1}  R {r:.1} dB"));
         }
     }
 

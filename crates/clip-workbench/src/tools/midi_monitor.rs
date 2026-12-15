@@ -1,4 +1,5 @@
 //! Receive-only multi-device MIDI diagnostics. Listen on entry until disconnected.
+mod chord;
 mod decoder;
 mod example;
 pub(super) mod input;
@@ -733,6 +734,7 @@ impl State {
             }
         });
         self.keyboard(ui);
+        self.voice_chords(ui);
         ui.add_space(8.);
         let width = (ui.available_width() - 798.).clamp(158., 350.);
         ScrollArea::both().id_salt("midi-voices").show(ui, |ui| {

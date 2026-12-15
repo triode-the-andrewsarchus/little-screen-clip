@@ -256,3 +256,95 @@ fn generator_routes_each_noise_color_through_the_selected_filter_and_restarts_cl
         }
     }
 }
+
+#[test]
+fn feedback_latches_both_monitors_without_silencing_recording_or_reopening_on_reset() {
+    let mut signal = Signal {
+        monitor: true,
+        ..Signal::default()
+    };
+    let mut rig = Rig::new(Route::Mic, ["L", "R", "", "a", "b", ""], 48000, &signal);
+    let controls = rig.engine.controls.clone();
+    let mut heard = false;
+    for block in 0..30 {
+        let mut r = [0.; 256];
+        let mut l = [0.; 256];
+        let wave: [f32; 256] = std::array::from_fn(|i| {
+            let t = (i + block * 256) as f32 / 48000.;
+            0.014 * 2f32.powf(t * 28.) * (std::f32::consts::TAU * 975. * t).sin()
+        });
+        rig.engine
+            .process([&[0.01; 256], &wave, &[]], [&mut l, &mut r, &mut []], 256);
+        for i in 0..256 {
+            let frame = rig.rx.pop().unwrap();
+            assert_eq!(frame.stages.monitor, [l[i], r[i]]);
+            assert_eq!(frame.audio, [0.01, wave[i]]);
+            heard |= l[i] > 0.;
+        }
+        if controls.feedback_hz.load(Relaxed) != 0 {
+            assert_eq!([l[255], r[255]], [0.; 2]);
+            break;
+        }
+    }
+    assert!(heard);
+    assert!(controls.feedback_hz.load(Relaxed).abs_diff(975) < 24);
+    signal.publish(&controls);
+    assert!(
+        rig.run([0.4, 0.5, 0.], 32)
+            .iter()
+            .all(|(f, o)| f.audio == [0.4, 0.5] && o[..2] == [0., 0.])
+    );
+    signal.monitor = false;
+    signal.publish(&controls);
+    controls
+        .feedback_hz
+        .store(0, std::sync::atomic::Ordering::Release);
+    assert!(
+        rig.run([0.4, 0.5, 0.], 64)
+            .iter()
+            .all(|(_, o)| o[..2] == [0., 0.])
+    );
+    signal.monitor = true;
+    signal.publish(&controls);
+    assert!(rig.run([0.4, 0.5, 0.], 512)[511].1[1] > 0.);
+}
+
+#[test]
+fn guard_detects_growth_on_either_channel_and_a_sustained_full_scale_tone() {
+    for rate in [44100, 48000, 88200, 96000] {
+        let mut guard = feedback::Guard::new(rate);
+        for (channel, hz) in [(0, 175.), (1, 997.5), (0, 3891.), (1, 7950.)] {
+            guard.reset();
+            let detected = (0..rate * 16 / 100).find_map(|i| {
+                let t = i as f32 / rate as f32;
+                let mut frame = [0.; 2];
+                frame[channel] =
+                    0.014 * 2f32.powf(t * 28.) * (std::f32::consts::TAU * t * hz).sin();
+                guard.sample(frame)
+            });
+            assert!(
+                detected.is_some_and(|f| (f as f32 - hz).abs() < 25.),
+                "{rate} Hz, {hz} tone: {detected:?}"
+            );
+        }
+        guard.reset();
+        assert!((0..rate / 5).any(|i| guard.sample([(i as f32 * 0.25).sin(), 0.]).is_some()));
+    }
+}
+
+#[test]
+fn guard_leaves_steady_notes_noise_short_bursts_and_sweeps_alone() {
+    let mut guard = feedback::Guard::new(48000);
+    let mut random = 1u32;
+    for i in 0..96000 {
+        let t = i as f32 / 48000.;
+        random = random.wrapping_mul(1664525).wrapping_add(1013904223);
+        let right = match i {
+            0..=1023 => (i as f32 * 0.3).sin(),
+            1024..=48000 => random as i32 as f32 / i32::MAX as f32 * 0.8,
+            _ => 0.5 * (std::f32::consts::TAU * 2400. * t * t).sin(),
+        };
+        let steady = 0.5 * (std::f32::consts::TAU * 440. * t).sin();
+        assert_eq!(guard.sample([steady, right]), None);
+    }
+}

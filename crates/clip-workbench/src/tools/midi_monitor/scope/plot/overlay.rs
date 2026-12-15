@@ -24,7 +24,12 @@ impl Graph<'_> {
 
     pub(super) fn caption(&self, p: &Painter, inner: Rect, r: Rect, cursor: Option<f64>) {
         let kind = self.lane.kind;
-        let display = self.readout(cursor);
+        let readout = self.readout(cursor);
+        let (chord, display) = readout
+            .split_once('\n')
+            .map_or((None, readout.as_str()), |(symbol, notes)| {
+                (Some(symbol), notes)
+            });
         if self.compact {
             let left = inner.with_max_x(r.left() - 3.);
             let right = inner.with_min_x(r.right() + 3.);
@@ -41,8 +46,20 @@ impl Graph<'_> {
             p.with_clip_rect(left)
                 .galley(pos, label, self.inks.trace(kind));
             let size = (right.width() / (0.62 * display.chars().count() as f32)).min(11.5);
-            p.with_clip_rect(right).text(
-                right.right_center(),
+            let mut anchor = right.right_center();
+            let p = p.with_clip_rect(right);
+            if let Some(symbol) = chord {
+                p.text(
+                    anchor - vec2(0., 9.),
+                    Align2::RIGHT_CENTER,
+                    symbol,
+                    FontId::proportional(15.),
+                    self.inks.trace(kind),
+                );
+                anchor.y += 9.;
+            }
+            p.text(
+                anchor,
                 Align2::RIGHT_CENTER,
                 display,
                 FontId::monospace(size),
@@ -63,8 +80,19 @@ impl Graph<'_> {
                     FontId::proportional(14.),
                     self.inks.trace(kind),
                 );
+            let mut anchor = inner.right_top();
+            if let Some(symbol) = chord {
+                p.text(
+                    anchor,
+                    Align2::RIGHT_TOP,
+                    symbol,
+                    FontId::proportional(15.),
+                    self.inks.trace(kind),
+                );
+                anchor.y += 16.;
+            }
             p.text(
-                inner.right_top(),
+                anchor,
                 Align2::RIGHT_TOP,
                 display,
                 FontId::monospace(14.),
@@ -83,6 +111,9 @@ impl Graph<'_> {
     pub(super) fn details(&self, ui: &mut Ui, t: f64) {
         ui.strong(format!("{}   ·   {t:.3} s", self.lane.kind.name()));
         if self.lane.kind == Kind::Keys {
+            if let Some((symbol, _)) = self.readout(Some(t)).split_once('\n') {
+                ui.strong(format!("Chord · {symbol}"));
+            }
             for note in self
                 .notes()
                 .filter(|n| n.start <= t && n.stop.is_none_or(|end| end > t))
