@@ -280,7 +280,10 @@ fn group(
                 node.bounding_box(),
                 node.abs_bounding_box(),
                 node.stroke_bounding_box(),
-            ] {
+            ]
+            .into_iter()
+            .flatten()
+            {
                 range
                     .rect(
                         f64::from(bounds.x()),
@@ -290,21 +293,24 @@ fn group(
                     )
                     .map_err(failure)?;
             }
-            let bounds = node.bounding_box();
-            for (x, y) in [
-                (bounds.left(), bounds.top()),
-                (bounds.right(), bounds.top()),
-                (bounds.right(), bounds.bottom()),
-                (bounds.left(), bounds.bottom()),
-            ] {
-                let x = f64::from(x);
-                let y = f64::from(y);
-                range
-                    .values([
-                        f64::from(t.sx) * x + f64::from(t.kx) * y + f64::from(t.tx),
-                        f64::from(t.ky) * x + f64::from(t.sy) * y + f64::from(t.ty),
-                    ])
-                    .map_err(failure)?;
+            // Empty groups have no geometry in usvg 0.50. Their descendants
+            // and paint servers still need the independent checks below.
+            if let Some(bounds) = node.bounding_box() {
+                for (x, y) in [
+                    (bounds.left(), bounds.top()),
+                    (bounds.right(), bounds.top()),
+                    (bounds.right(), bounds.bottom()),
+                    (bounds.left(), bounds.bottom()),
+                ] {
+                    let x = f64::from(x);
+                    let y = f64::from(y);
+                    range
+                        .values([
+                            f64::from(t.sx) * x + f64::from(t.kx) * y + f64::from(t.tx),
+                            f64::from(t.ky) * x + f64::from(t.sy) * y + f64::from(t.ty),
+                        ])
+                        .map_err(failure)?;
+                }
             }
             if let usvg::Node::Path(path) = node {
                 for paint in path

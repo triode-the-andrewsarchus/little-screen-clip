@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/citizen-stig/remarkable-tablet-cli-rs"
 
 [dependencies]
-resvg = "0.47"
+resvg = "0.50"
 thiserror = "2"
 tiny-skia = "0.12"
 
