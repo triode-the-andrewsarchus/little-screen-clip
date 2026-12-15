@@ -1,5 +1,8 @@
 use image::RgbaImage;
-use std::sync::{Arc, OnceLock};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 use wgpu_3dgs_viewer::{
     self as gs, CameraTrait,
@@ -11,15 +14,25 @@ use crate::{ORBIT_FRAME_COUNT, OrbitLoop, SceneError, SplatScene};
 struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    lost: Arc<AtomicBool>,
 }
 
-static GPU: OnceLock<Result<Arc<Gpu>, String>> = OnceLock::new();
+static GPU: Mutex<Option<Arc<Gpu>>> = Mutex::new(None);
 
 impl Gpu {
     fn shared() -> Result<Arc<Self>, SceneError> {
-        GPU.get_or_init(|| pollster::block_on(Self::create()).map(Arc::new))
-            .clone()
-            .map_err(SceneError::Gpu)
+        let mut cached = GPU.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(gpu) = cached
+            .as_ref()
+            .filter(|gpu| !gpu.lost.load(Ordering::Acquire))
+        {
+            return Ok(Arc::clone(gpu));
+        }
+        // Serialize adapter creation, but never cache initialization errors.
+        *cached = None;
+        let gpu = Arc::new(pollster::block_on(Self::create()).map_err(SceneError::Gpu)?);
+        *cached = Some(Arc::clone(&gpu));
+        Ok(gpu)
     }
 
     async fn create() -> Result<Self, String> {
@@ -40,7 +53,15 @@ impl Gpu {
             })
             .await
             .map_err(|e| e.to_string())?;
-        Ok(Self { device, queue })
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&lost);
+        // A stale callback belongs only to the device that installed it.
+        device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Release));
+        Ok(Self {
+            device,
+            queue,
+            lost,
+        })
     }
 }
 
@@ -203,6 +224,9 @@ impl SplatRenderer {
         width: u32,
         height: u32,
     ) -> Result<RgbaImage, SceneError> {
+        if self.gpu.lost.load(Ordering::Acquire) {
+            *self = Self::new(Arc::clone(&self.scene))?;
+        }
         let limits = self.gpu.device.limits();
         if width == 0
             || height == 0
@@ -383,6 +407,11 @@ mod tests {
         let replacement = renderer.target.as_ref().unwrap();
         assert_ne!(replacement.texture, original_texture);
         assert_ne!(replacement.staging, original_staging);
+        let previous = Arc::clone(&renderer.gpu);
+        previous.lost.store(true, Ordering::Release);
+        renderer.render(OrbitCamera::default(), 97, 64).unwrap();
+        assert!(!Arc::ptr_eq(&previous, &renderer.gpu));
+        drop(previous);
         let orbit = renderer.bake_orbit(97, 64, || false).unwrap();
         drop(renderer);
         assert_eq!(orbit.frames().len(), ORBIT_FRAME_COUNT);
