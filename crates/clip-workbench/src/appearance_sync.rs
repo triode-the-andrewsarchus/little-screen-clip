@@ -60,31 +60,34 @@ impl AppearanceSync {
         ctx.request_repaint();
     }
 
-    pub(crate) fn render(&mut self, ctx: &egui::Context, palette: &AppPalette) {
+    pub(crate) fn render(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         let Some(error) = self.local_error.as_deref().or(self.error.as_deref()) else {
             return;
         };
         let colors = WorkbenchColors::from_palette(palette);
         let mut dismiss = false;
-        egui::Area::new(egui::Id::unique("appearance_reload_error"))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0])
-            .show(ctx, |ui| {
-                egui::Frame::NONE
-                    .fill(colors.panel)
-                    .stroke(egui::Stroke::new(1.0_f32, colors.danger))
-                    .inner_margin(egui::Margin::from(egui::vec2(
-                        crate::ui_ext::SPACE_MD,
-                        crate::ui_ext::SPACE_SM,
-                    )))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(error).color(colors.text_primary));
-                            dismiss = ui
-                                .add(ButtonRole::Secondary.button("Dismiss", palette))
-                                .clicked();
-                        });
-                    });
+        egui::Frame::popup(ui.style())
+            .corner_radius(egui::CornerRadius::from(
+                crate::ui_ext::CONTROL_CORNER_RADIUS,
+            ))
+            .fill(colors.panel)
+            .stroke(egui::Stroke::new(1.0_f32, colors.danger))
+            .inner_margin(egui::Margin::from(egui::vec2(
+                crate::ui_ext::SPACE_MD,
+                crate::ui_ext::SPACE_SM,
+            )))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    crate::icons::Icon::Alert.ui(
+                        ui,
+                        crate::ui_ext::CONTROL_ICON_SIZE,
+                        colors.danger,
+                    );
+                    ui.label(egui::RichText::new(error).color(colors.text_primary));
+                    dismiss = ui
+                        .add(ButtonRole::Secondary.button("Dismiss", palette))
+                        .clicked();
+                });
             });
         if dismiss {
             self.clear();
@@ -96,7 +99,7 @@ fn reload_result(response: IpcResponse) -> Result<(), String> {
     match response {
         IpcResponse::Success { .. } => Ok(()),
         IpcResponse::Error { error } => Err(error),
-        other => Err(format!("unexpected daemon response: {other:?}")),
+        _ => Err("The display did not confirm the appearance change".into()),
     }
 }
 

@@ -78,42 +78,24 @@ impl eframe::App for WorkbenchApp {
             self.daemon_mutation.is_some(),
             ui_ext::LOADING_SHOW_DELAY_SECS,
         );
-        if daemon_busy_visible {
-            let colors = crate::ui_appearance::WorkbenchColors::from_palette(&self.ui_palette);
-            let shadow = ctx
-                .style_of(if self.ui_palette.is_dark {
-                    egui::Theme::Dark
-                } else {
-                    egui::Theme::Light
-                })
-                .visuals
-                .popup_shadow;
-            egui::Area::new(egui::Id::unique("wb_daemon_mutation_overlay"))
-                .order(egui::Order::Foreground)
-                .interactable(false)
-                .fade_in(false)
-                .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -38.0))
-                .show(ctx, |ui| {
-                    egui::Frame::NONE
-                        .fill(colors.panel)
-                        .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
-                        .corner_radius(egui::CornerRadius::from(ui_ext::CONTROL_CORNER_RADIUS))
-                        .shadow(shadow)
-                        .inner_margin(egui::Margin::from(egui::vec2(
-                            ui_ext::BUTTON_PADDING_X,
-                            ui_ext::SPACE_XS,
-                        )))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(egui::Spinner::new().size(ui_ext::CONTROL_ICON_SIZE));
-                                ui.label("Waiting for daemon operation to finish…");
-                            });
+        egui::Area::new(egui::Id::unique("workbench_notices"))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .fade_in(false)
+            .anchor(egui::Align2::RIGHT_CENTER, [-ui_ext::SPACE_MD, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width((ctx.content_rect().width() * 0.45).min(420.0));
+                if daemon_busy_visible {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new().size(ui_ext::CONTROL_ICON_SIZE));
+                            ui.label("Finishing clipboard operation…");
                         });
-                });
-        }
-
-        self.appearance_sync.render(ctx, &self.ui_palette);
-        self.render_rolling_editor_status(ctx);
+                    });
+                }
+                self.appearance_sync.render(ui, &self.ui_palette);
+                self.render_rolling_editor_status(ui);
+            });
         if self.render_modal_viewers(root) {
             self.palette_search_needs_focus = true;
             return;
@@ -376,7 +358,7 @@ impl eframe::App for WorkbenchApp {
                         // Smart text previews: Unit conversions, Network (IP/MAC), and Timestamps
                         self.render_text_smart_preview_actions(ui);
 
-                        if self.palette_ops_job.is_none() && let Some((slot, file_p, is_md)) = text_preview_action {
+                        if let Some((slot, file_p, is_md)) = text_preview_action {
                             ui.add_space(crate::ui_ext::SPACE_SM);
                             let (label, txt_icon) = if is_md {
                                 ("Preview Markdown", Icon::Book)
@@ -388,7 +370,7 @@ impl eframe::App for WorkbenchApp {
                                 label,
                                 &self.ui_palette,
                             );
-                            if ui.add(txt_btn).on_hover_text("Open text or Markdown preview (syntax highlighting, line wrapping, search, and editor export)").clicked() {
+                            if ui.add_enabled(self.palette_ops_job.is_none() && self.text_load_job.is_none(), txt_btn).on_hover_text("Open text or Markdown preview (syntax highlighting, line wrapping, search, and editor export)").clicked() {
                                 if let Some(p) = file_p {
                                     self.start_text_file_load(p);
                                 } else if let Some(txt) = self.state.get(slot).and_then(ClipItem::to_clipboard_text) {

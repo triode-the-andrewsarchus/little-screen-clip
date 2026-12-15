@@ -32,7 +32,7 @@ Each task item below is scoped as its own verified commit.
 
 ## Pass 3B — Loading Stability, Blankout Elimination & Overlay Alignment
 
-- [ ] **P3-B1 — Workbench preview blankouts, overlay collisions, header tab-switch jump, and strip/editor stability (`clip-workbench`)**:
+- [x] **P3-B1 — Workbench preview blankouts, overlay collisions, header tab-switch jump, and strip/editor stability (`clip-workbench`)**:
   - `crates/clip-workbench/src/workbench/viewers.rs:104-148, 173-196, 258-305`: Debounce full-screen loading takeover and `image_load_status` spinner with `debounced_busy` so fast local previews don't flash blank screens and `"Opening …"` buttons remain visible.
   - `crates/clip-workbench/src/workbench/rolling_editor.rs:116-172`, `appearance_sync.rs:69-88`, `workbench/update.rs:91-95, 379-398`: Debounce rolling-editor spinner; eliminate `RIGHT_TOP` (header-covering) and `RIGHT_BOTTOM` overlay collisions; keep `"View Text / Code"` mounted-but-disabled during `palette_ops_job`; style `appearance_sync` error banner cleanly with rounded corners, shadow, and `Icon::Alert`.
   - `crates/clip-workbench/src/workbench/header.rs:221-296`: Keep the 1-row/2-row header breakpoint independent of the active tab so clicking tabs at 700–900 px doesn't jump the tab bar vertically.

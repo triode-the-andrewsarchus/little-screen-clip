@@ -113,12 +113,21 @@ impl WorkbenchApp {
         ctx.request_repaint();
     }
 
-    pub(crate) fn render_rolling_editor_status(&mut self, ctx: &egui::Context) {
+    pub(crate) fn render_rolling_editor_status(&mut self, ui: &mut egui::Ui) {
         let active = self.rolling_editor_job.is_some();
         let pending = self
             .rolling_editor_job
             .as_ref()
             .is_some_and(|job| job.ready.is_none());
+        let show_busy = ui_ext::debounced_busy(
+            ui.ctx(),
+            egui::Id::unique("rolling_editor_busy"),
+            pending,
+            ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        if pending && !show_busy {
+            return;
+        }
         let message = if let Some(job) = &self.rolling_editor_job {
             match job.ready.as_ref() {
                 Some(Err(error)) => format!("Could not open rolling audio selection: {error}"),
@@ -136,38 +145,32 @@ impl WorkbenchApp {
             }
         };
         let mut dismiss = false;
-        egui::Area::new(egui::Id::unique("rolling_audio_editor_handoff"))
-            .order(egui::Order::Foreground)
-            .fade_in(false)
-            .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if pending {
-                            ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
-                        }
-                        ui.label(&message);
-                        if active {
-                            if ui
-                                .add(ButtonRole::Secondary.button("Cancel", &self.ui_palette))
-                                .clicked()
-                            {
-                                self.rolling_editor_job = None;
-                                self.status_msg.clear();
-                            }
-                        } else {
-                            dismiss = ui
-                                .add(ButtonRole::Secondary.button("Dismiss", &self.ui_palette))
-                                .clicked();
-                        }
-                    });
-                });
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if pending {
+                    ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
+                }
+                ui.label(&message);
+                if active {
+                    if ui
+                        .add(ButtonRole::Secondary.button("Cancel", &self.ui_palette))
+                        .clicked()
+                    {
+                        self.rolling_editor_job = None;
+                        self.status_msg.clear();
+                    }
+                } else {
+                    dismiss = ui
+                        .add(ButtonRole::Secondary.button("Dismiss", &self.ui_palette))
+                        .clicked();
+                }
             });
+        });
         if dismiss {
             self.status_msg.clear();
         }
         if active {
-            ctx.request_repaint_after(Duration::from_millis(40));
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
     }
 }

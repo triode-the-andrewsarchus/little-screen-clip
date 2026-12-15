@@ -338,16 +338,21 @@ impl ScriptEditor {
             self.text.clone(),
         );
         let mut commands = Vec::new();
+        let save_width = crate::ui_ext::equal_button_width(ui, &["Save", "Save*"], true);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(
-                    ButtonRole::Primary
+                    ButtonRole::Secondary
                         .button_with_icon(
                             Some(Icon::Save),
                             if self.dirty() { "Save*" } else { "Save" },
                             palette,
                         )
-                        .compact(),
+                        .compact()
+                        .min_size(egui::vec2(
+                            save_width,
+                            crate::ui_ext::COMPACT_CONTROL_HEIGHT,
+                        )),
                 )
                 .clicked()
             {
@@ -509,14 +514,27 @@ impl ScriptEditor {
                 {
                     action = SearchAction::Next;
                 }
-                if !find_empty {
-                    ui.label(
-                        egui::RichText::new(self.text.matches(&self.find).count().to_string())
-                            .size(crate::ui_ext::SMALL_FONT_SIZE)
+                let count = if find_empty {
+                    String::new()
+                } else {
+                    self.text.matches(&self.find).count().to_string()
+                };
+                let font = egui::FontId::monospace(crate::ui_ext::SMALL_FONT_SIZE);
+                let width = ui
+                    .painter()
+                    .layout_no_wrap("00000000".into(), font.clone(), colors.text_muted)
+                    .size()
+                    .x;
+                ui.add_sized(
+                    [width, crate::ui_ext::COMPACT_CONTROL_HEIGHT],
+                    egui::Label::new(
+                        egui::RichText::new(count)
+                            .font(font)
                             .color(colors.text_muted),
                     )
-                    .on_hover_text("Case-sensitive matches");
-                }
+                    .truncate(),
+                )
+                .on_hover_text("Case-sensitive matches");
                 let field = ui.add_sized(
                     [
                         ui.available_width().max(60.0),

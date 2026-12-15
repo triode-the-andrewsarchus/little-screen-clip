@@ -905,3 +905,28 @@ fn palette_selection_keeps_action_label_x_invariant() {
     assert_eq!(second_unselected_x, second_selected_x);
     assert_eq!(first_selected_x, second_selected_x);
 }
+
+#[test]
+fn preview_takeover_waits_for_slow_jobs_and_resets_between_requests() {
+    let ctx = egui::Context::default();
+    let mut app = test_workbench_app(None, VecDeque::new());
+    for (time, expected) in [(1.0, false), (1.3, true), (1.4, false), (1.5, false)] {
+        if time == 1.4 {
+            app.cancel_preview_loads();
+        } else if app.text_load_job.is_none() {
+            app.start_shared_text_preview_load(std::sync::Arc::new("hello".into()), "Test".into());
+        }
+        let mut took_over = false;
+        let _ = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|root| took_over = app.render_modal_viewers(root));
+            },
+        );
+        assert_eq!(took_over, expected, "frame at {time}");
+    }
+}

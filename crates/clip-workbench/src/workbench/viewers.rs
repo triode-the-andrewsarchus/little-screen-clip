@@ -100,52 +100,57 @@ impl WorkbenchApp {
             return true;
         }
 
-        let Some(viewer) = self.viewer.as_mut() else {
-            if self.image_load_job.is_some()
-                || self.text_load_job.is_some()
-                || self.office_load_job.is_some()
-                || self.spreadsheet_load_job.is_some()
-                || self.midi_load_job.is_some()
-            {
-                let mut cancel = false;
-                show_viewer_panel(root, |ui| {
-                    let message = if self.image_load_job.is_some() {
-                        "Loading image…"
-                    } else if self.office_load_job.is_some() {
-                        "Converting document…"
-                    } else if self.spreadsheet_load_job.is_some() {
-                        "Loading spreadsheet…"
-                    } else if self.midi_load_job.is_some() {
-                        "Loading MIDI…"
-                    } else {
-                        "Loading text…"
-                    };
-                    ui.allocate_ui_with_layout(
-                        ui.available_size().max(egui::vec2(1.0, 120.0)),
-                        egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                        |ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.add(egui::Spinner::new().size(20.0));
-                                ui.add_space(ui_ext::SPACE_XS);
-                                ui.label(message);
-                                ui.add_space(ui_ext::SPACE_SM);
-                                cancel = ui
-                                    .add(
-                                        ButtonRole::Secondary
-                                            .button("Cancel [Esc]", &self.ui_palette),
-                                    )
-                                    .clicked();
-                            });
-                        },
-                    );
-                });
-                if cancel || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-                    self.cancel_preview_loads();
-                    self.advance_startup();
-                }
-                ctx.request_repaint_after(Duration::from_millis(40));
+        let startup_image = matches!(self.viewer, Some(ViewerSession::ImageLoading(_)));
+        let loading = if startup_image || self.image_load_job.is_some() {
+            Some("Loading image…")
+        } else if self.office_load_job.is_some() {
+            Some("Converting document…")
+        } else if self.text_load_job.is_some() {
+            Some("Loading text…")
+        } else if self.viewer.is_some() {
+            // Spreadsheet and MIDI requests wait behind the active viewer.
+            None
+        } else if self.spreadsheet_load_job.is_some() {
+            Some("Loading spreadsheet…")
+        } else {
+            self.midi_load_job.as_ref().map(|_| "Loading MIDI…")
+        };
+        let show_loading = ui_ext::debounced_busy(
+            ctx,
+            root.scope_id().with("preview_loading"),
+            loading.is_some(),
+            ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        if let Some(message) = loading
+            && (startup_image || self.viewer.is_none())
+        {
+            ctx.request_repaint_after(Duration::from_millis(40));
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                self.cancel_preview_loads();
+                self.advance_startup();
                 return true;
             }
+            if !show_loading {
+                return false;
+            }
+            show_viewer_panel(root, |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add(egui::Spinner::new().size(20.0));
+                        ui.label(message);
+                        if ui
+                            .add(ButtonRole::Secondary.button("Cancel [Esc]", &self.ui_palette))
+                            .clicked()
+                        {
+                            self.cancel_preview_loads();
+                            self.advance_startup();
+                        }
+                    });
+                });
+            });
+            return true;
+        }
+        let Some(viewer) = self.viewer.as_mut() else {
             return false;
         };
         let mut close = self.pending_image_close;
@@ -170,30 +175,7 @@ impl WorkbenchApp {
                     state.stop();
                 }
             }
-            ViewerSession::ImageLoading(_) => {
-                show_viewer_panel(root, |ui| {
-                    ui.allocate_ui_with_layout(
-                        ui.available_size().max(egui::vec2(1.0, 120.0)),
-                        egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                        |ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.add(egui::Spinner::new().size(20.0));
-                                ui.add_space(ui_ext::SPACE_XS);
-                                ui.label("Loading image…");
-                                ui.add_space(ui_ext::SPACE_SM);
-                                close = ui
-                                    .add(
-                                        ButtonRole::Secondary
-                                            .button("Cancel [Esc]", &self.ui_palette),
-                                    )
-                                    .clicked();
-                            });
-                        },
-                    );
-                });
-                close |= ctx.input(|input| input.key_pressed(egui::Key::Escape));
-                ctx.request_repaint_after(Duration::from_millis(40));
-            }
+            ViewerSession::ImageLoading(_) => return false, // Handled with standalone loads above.
             ViewerSession::Image(state) => {
                 show_viewer_panel(root, |ui| {
                     state.render_ui(ui, ctx, &self.ui_palette, &mut close);
@@ -253,40 +235,24 @@ impl WorkbenchApp {
             return true;
         }
 
-        let image_loading = self.image_load_job.is_some();
-        let text_loading = self.text_load_job.is_some();
-        if image_loading
-            || text_loading
-            || self
-                .status_msg
-                .message(ui_ext::feedback_time())
-                .is_some_and(|message| {
-                    message.starts_with("Image preview failed:")
-                        || message.starts_with("Text preview failed:")
-                })
-        {
-            let rolling_banner_visible = self.rolling_editor_job.is_some()
-                || self
-                    .status_msg
-                    .message(ui_ext::feedback_time())
-                    .is_some_and(|message| {
-                        message.starts_with("Could not open rolling audio selection:")
-                    });
-            let overlay_y = if rolling_banner_visible { 56.0 } else { 12.0 };
+        let failed = self
+            .status_msg
+            .message(ui_ext::feedback_time())
+            .is_some_and(|message| {
+                message.starts_with("Image preview failed:")
+                    || message.starts_with("Text preview failed:")
+            });
+        if show_loading || (loading.is_none() && failed) {
             egui::Area::new(egui::Id::unique("image_load_status"))
                 .order(egui::Order::Foreground)
                 .fade_in(false)
-                .anchor(egui::Align2::RIGHT_TOP, [-12.0, overlay_y])
+                .anchor(egui::Align2::LEFT_CENTER, [ui_ext::SPACE_MD, 0.0])
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if image_loading || text_loading {
+                            if let Some(message) = loading {
                                 ui.add(egui::Spinner::new().size(ui_ext::CONTROL_ICON_SIZE));
-                                ui.label(if image_loading {
-                                    "Loading image…"
-                                } else {
-                                    "Loading text…"
-                                });
+                                ui.label(message);
                                 if ui
                                     .add(ButtonRole::Secondary.button("Cancel", &self.ui_palette))
                                     .clicked()
@@ -307,7 +273,7 @@ impl WorkbenchApp {
                         });
                     });
                 });
-            if image_loading || text_loading {
+            if loading.is_some() {
                 ctx.request_repaint_after(Duration::from_millis(40));
             }
         }

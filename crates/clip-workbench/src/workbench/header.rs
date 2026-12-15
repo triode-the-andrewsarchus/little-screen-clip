@@ -236,12 +236,11 @@ impl WorkbenchApp {
                     "Loading clipboard…"
                 };
 
-                let single_row_min_w =
-                    if self.view == WorkbenchView::Palette && self.native_mirror_mode.is_some() {
-                        900.0
-                    } else {
-                        700.0
-                    };
+                let single_row_min_w = if self.native_mirror_mode.is_some() {
+                    900.0
+                } else {
+                    700.0
+                };
 
                 if ui.available_width() >= single_row_min_w {
                     ui.horizontal(|ui| {

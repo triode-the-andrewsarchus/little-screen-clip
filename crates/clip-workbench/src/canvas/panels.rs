@@ -443,8 +443,13 @@ impl NodeCanvasState {
                         }
                     });
                 });
-                if let Some(error) = &self.save_error {
-                    ui.colored_label(hex_to_c32(&palette.diff_del), error);
+                let error = self.save_error.as_deref().unwrap_or_default();
+                let label =
+                    egui::Label::new(egui::RichText::new(error).color(ui.visuals().error_fg_color))
+                        .truncate();
+                let response = ui.add_sized([ui.available_width(), CONTROL_HEIGHT], label);
+                if !error.is_empty() {
+                    response.on_hover_text(error);
                 }
             });
         if close_dialog {

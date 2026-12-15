@@ -340,6 +340,57 @@ impl RollingAudioStripState {
         ))
     }
 
+    // Feedback temporarily occupies the hint slot. Long messages must not
+    // grow the dock or displace the waveform while dragging a selection.
+    fn render_feedback(&self, ui: &mut egui::Ui, palette: &AppPalette, now: f64) -> bool {
+        let busy = [
+            (
+                "playback",
+                self.playback_job.is_some(),
+                "Preparing playback…",
+            ),
+            ("copy", self.copy_pending(), "Preparing audio slice…"),
+        ]
+        .map(|(key, pending, label)| {
+            crate::ui_ext::debounced_busy(
+                ui.ctx(),
+                ui.scope_id().with(key),
+                pending,
+                crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+            )
+            .then_some(label)
+        });
+        let notices =
+            [&self.copy_notice, &self.playback_notice].map(|notice| notice.active(now).cloned());
+        let count = busy.iter().flatten().count() + notices.iter().flatten().count();
+        if count == 0 {
+            return false;
+        }
+        let width = ui.available_width().max(220.0).min(ui.max_rect().width());
+        let height = crate::ui_ext::CONTROL_HEIGHT;
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                let slot = (width + ui.spacing().item_spacing.x) / count as f32
+                    - ui.spacing().item_spacing.x;
+                for label in busy.into_iter().flatten() {
+                    ui.allocate_ui(egui::vec2(slot, height), |ui| {
+                        ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
+                        ui.add(egui::Label::new(label).truncate())
+                            .on_hover_text(label);
+                    });
+                }
+                for notice in notices.into_iter().flatten() {
+                    ui.allocate_ui(egui::vec2(slot, height), |ui| {
+                        StatusToast::render_opt(&Some(notice), 4.0, ui, palette, now);
+                    });
+                }
+            },
+        );
+        true
+    }
+
     fn render_header(&mut self, ui: &mut egui::Ui, palette: &AppPalette, total_dur: f32, now: f64) {
         // Header Row: Badge & Status / Selection info
         let canvas = hex_to_c32(&palette.colors.canvas);
@@ -390,13 +441,12 @@ impl RollingAudioStripState {
                 }
                 refresh_btn.on_hover_text("Reload latest rolling audio buffer from daemon (F5)");
 
-                if self.snapshot_job.is_some() && !self.is_loaded {
-                    ui.label(
-                        egui::RichText::new("Loading audio snapshot…")
-                            .color(hex_to_c32(&palette.colors.text_secondary))
-                            .size(crate::ui_ext::BODY_FONT_SIZE),
-                    );
-                } else if let Some(error) = &self.error_msg {
+                if self.render_feedback(ui, palette, now)
+                    || (self.snapshot_job.is_some() && !self.is_loaded)
+                {
+                    return;
+                }
+                if let Some(error) = &self.error_msg {
                     ui.label(
                         egui::RichText::new("Refresh failed — retry")
                             .color(crate::ui_ext::contrast_text_c32_on(
@@ -447,23 +497,6 @@ impl RollingAudioStripState {
                         .size(crate::ui_ext::BODY_FONT_SIZE),
                     );
                 }
-
-                if crate::ui_ext::debounced_busy(
-                    ui.ctx(),
-                    egui::Id::unique("wb_rolling_playback_busy"),
-                    self.playback_job.is_some(),
-                    crate::ui_ext::LOADING_SHOW_DELAY_SECS,
-                ) {
-                    ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
-                    ui.label("Preparing playback…");
-                }
-                if self.copy_pending() {
-                    ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
-                    ui.label("Preparing audio slice…");
-                }
-                for notice in [&self.copy_notice, &self.playback_notice] {
-                    StatusToast::render_opt(&notice.active(now).cloned(), 4.0, ui, palette, now);
-                }
             });
         });
         ui.add_space(2.0);
@@ -493,15 +526,17 @@ impl RollingAudioStripState {
 
             // Waveform Canvas
             let canvas_h = 44.0;
-            let (rect, response) = ui.allocate_exact_size(
-                Vec2::new(total_w, canvas_h),
-                egui::Sense::click_and_drag(),
-            );
+            let (rect, response) =
+                ui.allocate_exact_size(Vec2::new(total_w, canvas_h), egui::Sense::click_and_drag());
 
             let painter = ui.painter_at(rect);
 
             // Background & Border (glow border when selection is active and focused)
-            painter.rect_filled(rect, CornerRadius::same(4), hex_to_c32(&palette.colors.surface_recessed));
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(4),
+                hex_to_c32(&palette.colors.surface_recessed),
+            );
             let border_stroke = if self.selected_region.is_some() {
                 Stroke::new(1.5_f32, hex_to_c32(&palette.harmonies.base))
             } else {
@@ -519,27 +554,31 @@ impl RollingAudioStripState {
 
             // Center zero-baseline
             painter.line_segment(
-                [Pos2::new(rect.min.x, center_y), Pos2::new(rect.max.x, center_y)],
+                [
+                    Pos2::new(rect.min.x, center_y),
+                    Pos2::new(rect.max.x, center_y),
+                ],
                 Stroke::new(1.0_f32, hex_to_c32_alpha(&palette.colors.text_muted, 30)),
             );
 
             // Draw the frozen stereo mel image with the same selection/transport geometry.
-            if self.use_dadaspec && let Some(texture) = &self.dadaspec_texture {
+            if self.use_dadaspec
+                && let Some(texture) = &self.dadaspec_texture
+            {
                 let background = hex_to_c32(&palette.colors.surface_recessed);
-                let tint = little_clip_core::audio::dadaspec::surface_tint(
-                    [background.r(), background.g(), background.b()],
+                let tint = little_clip_core::audio::dadaspec::surface_tint([
+                    background.r(),
+                    background.g(),
+                    background.b(),
+                ]);
+                painter.image(
+                    texture.id(),
+                    rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::from_gray(tint),
                 );
-                painter.image(texture.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0,1.0)), Color32::from_gray(tint));
             } else if !self.peaks_lvl0.is_empty() {
-                if self.is_silent() {
-                    painter.text(
-                        Pos2::new(rect.center().x, center_y),
-                        egui::Align2::CENTER_CENTER,
-                        "Capture buffer is currently silence — play audio and click Refresh (or press F5)",
-                        egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
-                        hex_to_c32(&palette.colors.text_secondary),
-                    );
-                } else {
+                if !self.is_silent() {
                     let num_bars = (rect.width() as usize).clamp(50, 1000);
                     let bar_w = rect.width() / num_bars as f32;
                     let duration_per_bar = total_dur / num_bars as f32;
@@ -554,7 +593,8 @@ impl RollingAudioStripState {
                         let t_mid = (t_start + t_end) * 0.5;
 
                         let f_s = ((t_start * self.sample_rate as f32) as usize).min(total_frames);
-                        let f_e = (((t_end * self.sample_rate as f32) as usize) + 1).min(total_frames);
+                        let f_e =
+                            (((t_end * self.sample_rate as f32) as usize) + 1).min(total_frames);
 
                         let (min_s, max_s, block_col) = self.query_peaks(f_s, f_e);
 
@@ -568,7 +608,10 @@ impl RollingAudioStripState {
                                 hex_to_c32_alpha(&palette.colors.text_muted, 30)
                             };
                             mesh.add_colored_rect(
-                                Rect::from_min_size(Pos2::new(bar_x, center_y - 0.5), Vec2::new(bar_w.max(1.0), 1.0)),
+                                Rect::from_min_size(
+                                    Pos2::new(bar_x, center_y - 0.5),
+                                    Vec2::new(bar_w.max(1.0), 1.0),
+                                ),
                                 dot_col,
                             );
                         } else {
@@ -583,21 +626,16 @@ impl RollingAudioStripState {
                             let h = (y_bot - y_top).max(2.0);
 
                             mesh.add_colored_rect(
-                                Rect::from_min_size(Pos2::new(bar_x, y_top), Vec2::new(bar_w.max(1.0), h)),
+                                Rect::from_min_size(
+                                    Pos2::new(bar_x, y_top),
+                                    Vec2::new(bar_w.max(1.0), h),
+                                ),
                                 bar_col,
                             );
                         }
                     }
                     painter.add(egui::Shape::mesh(mesh));
                 }
-            } else if self.snapshot_job.is_some() {
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "Loading rolling audio…",
-                    egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
-                    hex_to_c32(&palette.colors.text_secondary),
-                );
             } else if let Some(ref err) = self.error_msg {
                 painter.text(
                     rect.center(),
@@ -611,7 +649,7 @@ impl RollingAudioStripState {
                         palette,
                     ),
                 );
-            } else {
+            } else if self.snapshot_job.is_none() {
                 painter.text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
@@ -631,12 +669,22 @@ impl RollingAudioStripState {
                 let (tick_label, label_x, align) = if rel_sec.abs() < 0.1 {
                     ("NOW".to_owned(), rect.max.x - 3.0, egui::Align2::RIGHT_TOP)
                 } else {
-                    (format!("{rel_sec:.0}s"), tick_x + 2.0, egui::Align2::LEFT_TOP)
+                    (
+                        format!("{rel_sec:.0}s"),
+                        tick_x + 2.0,
+                        egui::Align2::LEFT_TOP,
+                    )
                 };
 
                 painter.line_segment(
-                    [Pos2::new(tick_x, rect.min.y), Pos2::new(tick_x, rect.min.y + 4.0)],
-                    Stroke::new(1.0_f32, hex_to_c32_alpha(&palette.colors.text_secondary, 60)),
+                    [
+                        Pos2::new(tick_x, rect.min.y),
+                        Pos2::new(tick_x, rect.min.y + 4.0),
+                    ],
+                    Stroke::new(
+                        1.0_f32,
+                        hex_to_c32_alpha(&palette.colors.text_secondary, 60),
+                    ),
                 );
                 painter.text(
                     Pos2::new(label_x, rect.min.y + 3.0),
@@ -655,10 +703,8 @@ impl RollingAudioStripState {
                 let sel_e = s.max(e).clamp(0.0, total_dur);
                 let x_s = rect.min.x + (sel_s / total_dur) * rect.width();
                 let x_e = rect.min.x + (sel_e / total_dur) * rect.width();
-                let sel_rect = Rect::from_min_max(
-                    Pos2::new(x_s, rect.min.y),
-                    Pos2::new(x_e, rect.max.y),
-                );
+                let sel_rect =
+                    Rect::from_min_max(Pos2::new(x_s, rect.min.y), Pos2::new(x_e, rect.max.y));
 
                 painter.rect_filled(
                     sel_rect,
@@ -677,12 +723,17 @@ impl RollingAudioStripState {
 
             // Draw Playhead Line
             if self.is_playing {
-                let px = rect.min.x + (self.playhead_sec.clamp(0.0, total_dur) / total_dur) * rect.width();
+                let px = rect.min.x
+                    + (self.playhead_sec.clamp(0.0, total_dur) / total_dur) * rect.width();
                 painter.line_segment(
                     [Pos2::new(px, rect.min.y), Pos2::new(px, rect.max.y)],
                     Stroke::new(2.0_f32, hex_to_c32(&palette.harmonies.complementary)),
                 );
-                painter.circle_filled(Pos2::new(px, rect.min.y + 3.0), 3.0, hex_to_c32(&palette.harmonies.complementary));
+                painter.circle_filled(
+                    Pos2::new(px, rect.min.y + 3.0),
+                    3.0,
+                    hex_to_c32(&palette.harmonies.complementary),
+                );
             }
 
             // --- Mouse / Pointer Interaction ---
@@ -702,32 +753,35 @@ impl RollingAudioStripState {
                 }
             } else if response.dragged() {
                 if let Some(pos) = response.interact_pointer_pos()
-                    && let Some(t0) = self.drag_start_time {
-                        let t_cur = x_to_time(pos.x);
-                        self.selected_region = Some((t0.min(t_cur), t0.max(t_cur)));
-                    }
+                    && let Some(t0) = self.drag_start_time
+                {
+                    let t_cur = x_to_time(pos.x);
+                    self.selected_region = Some((t0.min(t_cur), t0.max(t_cur)));
+                }
             } else if response.drag_stopped() {
                 self.is_dragging = false;
                 if let Some((s, e)) = self.selected_region
-                    && (e - s).abs() < 0.05 {
-                        // Clicked without dragging: clear selection
-                        self.selected_region = None;
-                        if self.is_silent() {
-                            self.load_snapshot();
-                        }
+                    && (e - s).abs() < 0.05
+                {
+                    // Clicked without dragging: clear selection
+                    self.selected_region = None;
+                    if self.is_silent() {
+                        self.load_snapshot();
                     }
+                }
             }
 
             // Right-click opens the existing full audio editor
             if response.secondary_clicked()
-                && let Some(source) = &self.source {
-                    *host_action = Some(RollingAudioAction::OpenEditor {
-                        source: source.clone(),
-                        snapshot_lease: self.snapshot_lease.clone(),
-                        duration_sec: self.duration_sec,
-                        selected_region: self.selected_region,
-                    });
-                }
+                && let Some(source) = &self.source
+            {
+                *host_action = Some(RollingAudioAction::OpenEditor {
+                    source: source.clone(),
+                    snapshot_lease: self.snapshot_lease.clone(),
+                    duration_sec: self.duration_sec,
+                    selected_region: self.selected_region,
+                });
+            }
         });
     }
 }
@@ -1473,20 +1527,30 @@ mod tests {
             let artifact = artifact_rx.recv_timeout(Duration::from_secs(10)).unwrap();
             let palette =
                 crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
-            let output = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        strip.render_header(ui, &palette, 2.0, feedback_time() + 60.0);
-                    })
-                });
-            });
-            assert!(
-            output.shapes.iter().any(|shape| matches!(
-                &shape.shape,
-                egui::epaint::Shape::Text(text) if text.galley.job.text == "Preparing audio slice…"
-            )),
-            "accepted work owns progress even after a transient notice would expire"
-        );
+            for (time, visible) in [(1.0, false), (1.3, true)] {
+                let output = clip_ui::test_support::run_frame(
+                    &ctx,
+                    egui::RawInput {
+                        time: Some(time),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        ctx.root_ui(|ui| {
+                            egui::CentralPanel::default().show(ui, |ui| {
+                                strip.render_header(ui, &palette, 2.0, feedback_time() + 60.0);
+                            })
+                        });
+                    },
+                );
+                assert_eq!(
+                    output.shapes.iter().any(|shape| matches!(
+                        &shape.shape,
+                        egui::epaint::Shape::Text(text) if text.galley.job.text == "Preparing audio slice…"
+                    )),
+                    visible,
+                    "accepted work owns progress after the debounce delay"
+                );
+            }
             release.send(()).unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
             while strip.copy_pending() {
