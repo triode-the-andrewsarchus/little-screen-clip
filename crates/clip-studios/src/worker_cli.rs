@@ -2,7 +2,37 @@
 
 use little_clip_core::process::CommandRequest;
 use rustix::process::Resource;
-use std::{path::Path, time::Duration};
+use std::{
+    io::{BufWriter, Write},
+    path::Path,
+    time::Duration,
+};
+
+/// Publish only a complete worker reply. The staging file is private and is
+/// removed on any serialization, limit, flush or installation error.
+pub(crate) fn publish(
+    output: &Path,
+    encode: impl FnOnce(&mut dyn Write) -> Result<(), String>,
+) -> Result<(), String> {
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = output.file_name().ok_or("Missing reply name")?;
+    let directory = little_clip_core::kernel_interface::pin_content_directory(parent)
+        .map_err(|e| e.to_string())?;
+    let mut staged =
+        tempfile::NamedTempFile::new_in(directory.anchor()).map_err(|e| e.to_string())?;
+    {
+        let mut writer = BufWriter::new(&mut staged);
+        encode(&mut writer)?;
+        writer.flush().map_err(|e| e.to_string())?;
+    }
+    staged
+        .persist_noclobber(directory.anchor().join(name))
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
 
 pub(crate) fn image_worker_request(
     program: &Path,
@@ -64,7 +94,9 @@ pub fn run() -> bool {
             "--internal-barcode-worker" | "--internal-png-optimize-worker"
         ) && let Some(output) = args.get(2)
         {
-            let _ = std::fs::write(std::path::Path::new(output).with_extension("error"), &error);
+            let _ = publish(&Path::new(output).with_extension("error"), |write| {
+                write.write_all(error.as_bytes()).map_err(|e| e.to_string())
+            });
         }
         eprintln!("Internal worker: {error}");
         std::process::exit(2);

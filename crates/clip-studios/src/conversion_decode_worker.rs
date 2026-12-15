@@ -3,7 +3,7 @@
 use crate::image_preview::ImageToolProcessControl;
 use image::RgbaImage;
 use little_clip_core::process::CommandError;
-use std::io::{BufWriter, Read, Write};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -13,25 +13,24 @@ const COPY_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Runs only in the hidden helper process. Status 0 is the existing decode-failure fallback.
 pub fn run_helper(input: &Path, output: &Path) -> Result<(), String> {
-    let encoded = std::fs::read(input).map_err(|error| error.to_string())?;
-    let decoded = image::load_from_memory(&encoded).map(|image| image.to_rgba8());
-    let partial = output.with_extension("partial");
-    let mut writer =
-        BufWriter::new(std::fs::File::create(&partial).map_err(|error| error.to_string())?);
-    match decoded {
-        Ok(image) => {
-            writer.write_all(&[1]).map_err(|error| error.to_string())?;
-            writer
-                .write_all(&image.width().to_le_bytes())
+    let input =
+        little_clip_core::kernel_interface::open_content(input, true).map_err(|e| e.to_string())?;
+    let mut reader = image::ImageReader::new(std::io::BufReader::new(input))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    reader.limits(little_clip_core::item::raster_preview_limits());
+    let decoded = reader.decode().map(|image| image.to_rgba8());
+    crate::worker_cli::publish(output, |writer| {
+        match decoded {
+            Ok(image) => writer
+                .write_all(&[1])
+                .and_then(|()| writer.write_all(&image.width().to_le_bytes()))
                 .and_then(|()| writer.write_all(&image.height().to_le_bytes()))
-                .and_then(|()| writer.write_all(image.as_raw()))
-                .map_err(|error| error.to_string())?;
+                .and_then(|()| writer.write_all(image.as_raw())),
+            Err(_) => writer.write_all(&[0]),
         }
-        Err(_) => writer.write_all(&[0]).map_err(|error| error.to_string())?,
-    }
-    writer.flush().map_err(|error| error.to_string())?;
-    drop(writer);
-    std::fs::rename(partial, output).map_err(|error| error.to_string())
+        .map_err(|e| e.to_string())
+    })
 }
 
 /// Optimizes PNG bytes in an isolated host process, retaining metadata and pixels.

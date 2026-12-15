@@ -4,7 +4,7 @@ use crate::image_preview::ImageToolProcessControl;
 use image::RgbaImage;
 use little_clip_core::process::CommandError;
 use little_clip_ops::barcode::BarcodeDetection;
-use std::io::{BufWriter, Read, Write};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -46,21 +46,18 @@ fn write_bounded_json<T: serde::Serialize>(
     value: &T,
     limit: u64,
 ) -> Result<(), String> {
-    let partial = output.with_extension("partial");
-    let file = std::fs::File::create(&partial).map_err(|error| error.to_string())?;
-    let mut writer = LimitedWriter {
-        inner: BufWriter::new(file),
-        remaining: limit,
-        overflowed: false,
-    };
-    let result = serde_json::to_writer(&mut writer, value);
-    if writer.overflowed {
-        return Err("barcode scan output exceeds limit".into());
-    }
-    result.map_err(|error| error.to_string())?;
-    writer.flush().map_err(|error| error.to_string())?;
-    drop(writer);
-    std::fs::rename(partial, output).map_err(|error| error.to_string())
+    crate::worker_cli::publish(output, |inner| {
+        let mut writer = LimitedWriter {
+            inner,
+            remaining: limit,
+            overflowed: false,
+        };
+        let result = serde_json::to_writer(&mut writer, value);
+        if writer.overflowed {
+            return Err("barcode scan output exceeds limit".into());
+        }
+        result.map_err(|e| e.to_string())
+    })
 }
 
 fn write_input(image: &RgbaImage, path: &Path, cancelled: &AtomicBool) -> Result<(), String> {
@@ -87,11 +84,12 @@ fn write_input(image: &RgbaImage, path: &Path, cancelled: &AtomicBool) -> Result
 
 /// Runs only in the hidden helper process. Errors never enter the scan result protocol.
 pub fn run_helper(input: &Path, output: &Path) -> Result<(), String> {
-    let metadata = std::fs::metadata(input).map_err(|error| error.to_string())?;
+    let mut file = little_clip_core::kernel_interface::open_content(input, true)
+        .map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
     if metadata.len() < 8 {
         return Err("invalid barcode scan input size".into());
     }
-    let mut file = std::fs::File::open(input).map_err(|error| error.to_string())?;
     let mut header = [0_u8; 8];
     file.read_exact(&mut header)
         .map_err(|error| error.to_string())?;
@@ -309,9 +307,19 @@ mod tests {
         let error = write_bounded_json(&output, &vec![detection], 128).unwrap_err();
         assert_eq!(error, "barcode scan output exceeds limit");
         assert!(!output.exists());
-        let partial_size = std::fs::metadata(output.with_extension("partial"))
-            .unwrap()
-            .len();
-        assert!(partial_size <= 128);
+        assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn replies_never_overwrite_existing_files_or_follow_partial_links() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("output.json");
+        let other = directory.path().join("other");
+        std::fs::write(&other, b"original").unwrap();
+        std::os::unix::fs::symlink(&other, output.with_extension("partial")).unwrap();
+        write_bounded_json(&output, &true, 4).unwrap();
+        assert!(write_bounded_json(&output, &false, 5).is_err());
+        assert_eq!(std::fs::read(&output).unwrap(), b"true");
+        assert_eq!(std::fs::read(&other).unwrap(), b"original");
     }
 }
