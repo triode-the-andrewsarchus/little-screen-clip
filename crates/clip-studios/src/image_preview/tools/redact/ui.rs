@@ -8,7 +8,7 @@ impl ImagePreviewState {
                 let modes = [
                     (RedactToolType::BlackBar, "Black Bar"),
                     (RedactToolType::AverageColor, "Average Color"),
-                    (RedactToolType::LamaInpaint, "LaMa Inpaint"),
+                    (RedactToolType::LamaInpaint, "Object Removal"),
                 ];
 
                 for (mode, label) in modes {
@@ -131,7 +131,7 @@ impl ImagePreviewState {
                 }
                 RedactToolType::LamaInpaint => {
                     ui.label(
-                        egui::RichText::new("LaMa AI Inpainting:")
+                        egui::RichText::new("Object Removal")
                             .strong()
                             .size(crate::ui_ext::BODY_FONT_SIZE)
                             .color(hex_to_c32(&palette.harmonies.base)),
@@ -189,14 +189,14 @@ impl ImagePreviewState {
                                         ui,
                                         ui.scope_id().with("redact_sam_loading"),
                                         true,
-                                        Some("Loading Segment Anything neural network..."),
+                                        Some("Loading object selection model…"),
                                         sam_hint_size,
                                         palette,
                                     );
                                 } else if let Some(ref err) = self.sam_state.error_text {
                                     ui.colored_label(
                                         hex_to_c32(&palette.diff_del),
-                                        format!("SAM: {err}"),
+                                        format!("Selection model: {err}"),
                                     );
                                 } else {
                                     ui.label(
@@ -238,16 +238,16 @@ impl ImagePreviewState {
 
                     // Inpaint Run Button
                     let run_label = if in_progress {
-                        "Inpainting... (Running LaMa)"
+                        "Removing object…"
                     } else {
-                        "Inpaint with LaMa (Enter)"
+                        "Remove object (Enter)"
                     };
                     let inpaint_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(Some(Icon::Wand), run_label, palette);
 
                     if ui
                         .add_enabled(has_mask && !in_progress, inpaint_btn)
                         .on_hover_text(
-                            "Remove covered objects and fill background using LaMa AI (Enter)",
+                            "Remove covered objects and fill the background (Enter)",
                         )
                         .clicked()
                     {

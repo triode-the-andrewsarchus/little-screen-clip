@@ -109,8 +109,12 @@ impl BinaryDiffViewState {
                     let copy_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(Icon::Copy), "Summary", palette);
                     if ui.add(copy_btn).clicked()
                         && let Some(ref res) = self.result {
+                            let mode_label = match res.mode {
+                                little_clip_ops::binary_diff::BinaryDiffMode::Aligned => "Aligned",
+                                little_clip_ops::binary_diff::BinaryDiffMode::Raw => "Raw",
+                            };
                             let summary = format!(
-                                "Binary Diff Summary:\nLeft: {} ({} bytes)\nRight: {} ({} bytes)\nSimilarity: {:.2}%\nMatches: {} B | Mismatches: {} B | Insertions: {} B | Deletions: {} B\nMode: {:?}{}",
+                                "Binary Diff Summary:\nLeft: {} ({} bytes)\nRight: {} ({} bytes)\nSimilarity: {:.2}%\nMatches: {} B | Mismatches: {} B | Insertions: {} B | Deletions: {} B\nMode: {}{}",
                                 res.left_label, res.stats.left_total_bytes,
                                 res.right_label, res.stats.right_total_bytes,
                                 res.stats.similarity_pct,
@@ -118,7 +122,7 @@ impl BinaryDiffViewState {
                                 res.stats.mismatch_count,
                                 res.stats.right_only_count,
                                 res.stats.left_only_count,
-                                res.mode,
+                                mode_label,
                                 alignment_note
                             );
                             ctx.copy_text(summary);

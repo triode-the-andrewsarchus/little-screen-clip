@@ -101,7 +101,7 @@ pub(super) fn run_stem_worker(
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(if message.is_empty() {
-            "HTDemucs separation failed".into()
+            "Stem separation failed".into()
         } else {
             message
         });

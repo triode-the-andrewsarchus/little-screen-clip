@@ -197,7 +197,7 @@ impl AudioPreviewState {
             run_stem_worker(command, source, filter, &workspace, &worker_control)
         });
         self.stem_separation.in_progress = true;
-        self.stem_separation.status = Some("Starting local HTDemucs v4 separation…".to_string());
+        self.stem_separation.status = Some("Separating audio stems…".to_string());
         self.stem_separation.error = None;
         self.stem_separation.result_rx = Some(rx);
         self.stem_separation.job_ticket = Some(ticket);
@@ -293,7 +293,7 @@ impl AudioPreviewState {
                     self.stem_separation.selected_stem = 0;
                     self.stem_separation.editor_playhead_active = false;
                     self.stem_separation.status =
-                        Some("HTDemucs created four temporary stereo stems.".to_string());
+                        Some("Separated into four stereo stems.".to_string());
                 }
                 Ok(Err(error)) => {
                     self.stem_separation.status = None;
@@ -313,7 +313,7 @@ impl AudioPreviewState {
                 }
                 Err(error) => {
                     self.stem_separation.status = None;
-                    self.stem_separation.error = Some(format!("HTDemucs worker failed: {error}"))
+                    self.stem_separation.error = Some(format!("Stem separation failed: {error}"))
                 }
             }
         }

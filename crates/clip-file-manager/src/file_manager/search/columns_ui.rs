@@ -125,7 +125,24 @@ impl FileManager {
                         colors.accent,
                     );
                 }
-                let response = ui.interact(cell, Id::unique(("answer_header", column.id)), Sense::click()).on_hover_text(format!("{}\n{:?} · {} / {} rows complete\nClick to sort; right-click for column actions. Dates group by precision; numbers group by exact currency/unit.\n{}", column.title, column.query.answer_type, column.finished, column.total, column.query.date_summary().unwrap_or_default()));
+                let mut hover = format!(
+                    "{}\n{} · {} / {} rows complete\nClick to sort; right-click for column actions. Dates group by precision; numbers group by exact currency/unit.",
+                    column.title,
+                    column.query.answer_type.name(),
+                    column.finished,
+                    column.total,
+                );
+                if let Some(summary) = column.query.date_summary().filter(|s| !s.is_empty()) {
+                    hover.push('\n');
+                    hover.push_str(&summary);
+                }
+                let response = ui
+                    .interact(
+                        cell,
+                        Id::unique(("answer_header", column.id)),
+                        Sense::click(),
+                    )
+                    .on_hover_text(hover);
                 if response.clicked() {
                     action = Some(Action::Sort(column.id));
                 }

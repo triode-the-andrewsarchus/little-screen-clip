@@ -122,10 +122,7 @@ pub fn run_native_background_removal_with_progress(
     }
 
     if let Some(ref cb) = on_progress {
-        cb(
-            0.25,
-            "Loading FeyNoBg neural network weights into ONNX session...",
-        );
+        cb(0.25, "Loading background removal model…");
     }
 
     let mut session = crate::onnx_runtime::load_session(model_path)
@@ -135,7 +132,7 @@ pub fn run_native_background_removal_with_progress(
         .map_err(|e| format!("ORT image tensor conversion failed: {e}"))?;
 
     if let Some(ref cb) = on_progress {
-        cb(0.35, "Running FeyNoBg neural network inference...");
+        cb(0.35, "Removing background…");
     }
 
     let outputs = session
@@ -230,10 +227,7 @@ pub fn run_native_depth_map_with_progress(
     }
 
     if let Some(ref cb) = on_progress {
-        cb(
-            0.25,
-            "Loading Depth-Anything V2 weights into ONNX session...",
-        );
+        cb(0.25, "Loading depth estimation model…");
     }
 
     let mut session = crate::onnx_runtime::load_session(model_path)
@@ -243,10 +237,7 @@ pub fn run_native_depth_map_with_progress(
         .map_err(|e| format!("ORT image tensor conversion failed: {e}"))?;
 
     if let Some(ref cb) = on_progress {
-        cb(
-            0.35,
-            "Running Depth-Anything V2 neural network inference...",
-        );
+        cb(0.35, "Estimating depth map…");
     }
 
     let outputs = session
@@ -382,9 +373,9 @@ impl ImagePreviewState {
             None
         };
         let status_desc = if let Some(ref p) = prompt_opt {
-            format!("Segmenting '{}' with MultiMatte...", p)
+            format!("Segmenting '{p}'…")
         } else {
-            "Starting FeyNoBg AI model...".to_string()
+            "Removing background…".to_string()
         };
         let (command, args) = background_removal_command(self.bg_removal_cmd.as_deref());
 
@@ -395,7 +386,7 @@ impl ImagePreviewState {
             command,
             args,
             operation: BgRemovalOperation::BackgroundRemoval,
-            initial_progress: "Invoking FeyNoBg neural network...".to_string(),
+            initial_progress: "Removing background…".to_string(),
             status: status_desc.clone(),
             model_url: self.rmbg_model_url.clone(),
         });
@@ -422,7 +413,7 @@ impl ImagePreviewState {
         let (ticket, job_rx) = jobs.submit(std::time::Duration::MAX, move || {
             let start = std::time::Instant::now();
             let init_msg = if let Some(ref p) = request.prompt {
-                format!("Invoking MultiMatte for '{}'...", p)
+                format!("Segmenting '{p}'…")
             } else {
                 request.initial_progress.clone()
             };
@@ -481,7 +472,7 @@ impl ImagePreviewState {
                         }
                         Err(err) => {
                             let _ = tx.send(BgRemovalMsg::Progress(format!(
-                                "Native FeyNoBg failed ({err}), trying fallback..."
+                                "Local inference failed ({err}), trying fallback…"
                             )));
                         }
                     }
@@ -522,7 +513,7 @@ impl ImagePreviewState {
                         }
                         Err(err) => {
                             let _ = tx.send(BgRemovalMsg::Progress(format!(
-                                "Native Depth-Anything failed ({err}), trying fallback..."
+                                "Local inference failed ({err}), trying fallback…"
                             )));
                         }
                     }
@@ -813,6 +804,7 @@ impl ImagePreviewState {
         self.bg_removal_started_at = None;
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn effective_bg_removal_progress(&self) -> f32 {
         if !self.bg_removal_in_progress {
             return 0.0;
@@ -923,9 +915,9 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_XS);
         ui.label(
             egui::RichText::new(if has_prompt {
-                "MultiMatte will isolate the described subject. Ctrl+Enter runs while editing."
+                "Describe a subject to isolate it. Press Ctrl+Enter to run."
             } else {
-                "Leave blank to detect the foreground automatically with FeyNoBg."
+                "Leave blank to detect the foreground automatically."
             })
             .size(crate::ui_ext::BODY_FONT_SIZE)
             .color(muted),
@@ -949,9 +941,9 @@ impl ImagePreviewState {
             })
             .inner
             .on_hover_text(if has_prompt {
-                "Run prompt-guided MultiMatte segmentation"
+                "Isolate the described subject"
             } else {
-                "Run automatic FeyNoBg foreground detection"
+                "Detect and remove the background automatically"
             })
             .clicked()
         {
@@ -970,45 +962,46 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_XS);
 
         if self.bg_removal_in_progress {
-            let progress = self.effective_bg_removal_progress();
-            let pct = (progress * 100.0).round() as u32;
             let elapsed_sec = self
                 .bg_removal_started_at
                 .map(|t| t.elapsed().as_secs_f32())
                 .unwrap_or(0.0);
-
-            ui.add_space(crate::ui_ext::SPACE_XS);
-            let bar_text = format!("{pct}% • {elapsed_sec:.1}s");
-            let progress_bar = egui::ProgressBar::new(progress)
-                .fill(action_color)
-                .animate(true)
-                .desired_width(ui.available_width())
-                .text(bar_text);
-            ui.add(progress_bar);
-            ui.add_space(crate::ui_ext::SPACE_XS);
-
             let status_text = self
                 .bg_removal_status
                 .as_deref()
-                .unwrap_or("Removing background with FeyNoBg…");
+                .unwrap_or("Removing background…");
+            let is_downloading = status_text.contains("Downloading")
+                || status_text.contains("Connecting to download");
+
+            ui.add_space(crate::ui_ext::SPACE_XS);
+            if is_downloading {
+                let progress = self.bg_removal_progress.unwrap_or(0.0).clamp(0.0, 1.0);
+                let pct = (progress * 100.0).round() as u32;
+                let bar_text = format!("{pct}% · {elapsed_sec:.1}s");
+                let progress_bar = egui::ProgressBar::new(progress)
+                    .fill(action_color)
+                    .desired_width(ui.available_width())
+                    .text(bar_text);
+                ui.add(progress_bar);
+            } else {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(14.0).color(action_color));
+                    ui.label(
+                        egui::RichText::new(format!("{elapsed_sec:.1}s"))
+                            .size(crate::ui_ext::BODY_FONT_SIZE)
+                            .monospace()
+                            .color(muted),
+                    );
+                });
+            }
+            ui.add_space(crate::ui_ext::SPACE_XS);
+
             ui.label(
                 egui::RichText::new(status_text)
                     .size(crate::ui_ext::BODY_FONT_SIZE)
                     .color(muted),
             );
         } else {
-            ui.label(
-                egui::RichText::new("Engine")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(muted),
-            );
-            ui.label(
-                egui::RichText::new(if has_prompt { "MultiMatte" } else { "FeyNoBg" })
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .strong()
-                    .color(text),
-            );
-            ui.add_space(crate::ui_ext::SPACE_XS);
             ui.label(
                 egui::RichText::new("Acceleration")
                     .size(crate::ui_ext::BODY_FONT_SIZE)

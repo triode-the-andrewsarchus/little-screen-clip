@@ -44,10 +44,6 @@ impl ConstellationState {
                             let elapsed = self
                                 .indexing_started
                                 .map_or(0.0, |started| started.elapsed().as_secs_f32());
-                            let text = self.indexing_progress.map_or_else(
-                                || format!("Discovering samples · {elapsed:.1}s"),
-                                |progress| format!("{:.0}% · {elapsed:.1}s", progress * 100.0),
-                            );
                             ui.horizontal(|ui| {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -58,16 +54,31 @@ impl ConstellationState {
                                         {
                                             self.cancel_indexing();
                                         }
-                                        let width = ui.available_width().max(20.0);
-                                        ui.add(
-                                            egui::ProgressBar::new(
-                                                self.indexing_progress.unwrap_or(0.0),
-                                            )
-                                            .fill(ui.visuals().widgets.active.fg_stroke.color)
-                                            .animate(true)
-                                            .desired_width(width)
-                                            .text(text),
-                                        );
+                                        if let Some(progress) = self.indexing_progress {
+                                            let clamped = progress.clamp(0.0, 1.0);
+                                            let width = ui.available_width().max(20.0);
+                                            ui.add(
+                                                egui::ProgressBar::new(clamped)
+                                                    .fill(
+                                                        ui.visuals().widgets.active.fg_stroke.color,
+                                                    )
+                                                    .desired_width(width)
+                                                    .text(format!(
+                                                        "{:.0}% · {elapsed:.1}s",
+                                                        clamped * 100.0
+                                                    )),
+                                            );
+                                        } else {
+                                            ui.with_layout(
+                                                egui::Layout::left_to_right(egui::Align::Center),
+                                                |ui| {
+                                                    ui.add(egui::Spinner::new().size(14.0));
+                                                    ui.label(format!(
+                                                        "Discovering samples · {elapsed:.1}s"
+                                                    ));
+                                                },
+                                            );
+                                        }
                                     },
                                 );
                             });

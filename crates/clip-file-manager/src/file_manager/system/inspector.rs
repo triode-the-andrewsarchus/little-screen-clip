@@ -233,11 +233,11 @@ impl Inspector {
             age
         ));
         ui.label(format!(
-            "Namespace view: mount {:?}, PID {:?}, network {:?}, cgroup {:?} · object generation {} · {}",
-            self.document.namespace.mount,
-            self.document.namespace.pid,
-            self.document.namespace.network,
-            self.document.namespace.cgroup,
+            "Namespace view: mount {}, PID {}, network {}, cgroup {} · object generation {} · {}",
+            fmt_ns_id(self.document.namespace.mount),
+            fmt_ns_id(self.document.namespace.pid),
+            fmt_ns_id(self.document.namespace.network),
+            fmt_ns_id(self.document.namespace.cgroup),
             self.document.generation,
             if super::events::available() {
                 "udev monitoring plus visible revalidation"
@@ -469,6 +469,10 @@ impl Inspector {
         }
         action
     }
+}
+
+fn fmt_ns_id(id: Option<u64>) -> String {
+    id.map_or_else(|| "—".into(), |value| value.to_string())
 }
 
 enum RelationAction {

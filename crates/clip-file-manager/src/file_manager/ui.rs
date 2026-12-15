@@ -1297,9 +1297,12 @@ impl FileManager {
                         ""
                     });
             if !popup_open(ui.ctx()) {
-                response
-                    .clone()
-                    .on_hover_text(format!("{}\n{detail}", display_path(&row.path)));
+                let tooltip = if detail.is_empty() {
+                    display_path(&row.path)
+                } else {
+                    format!("{}\n{detail}", display_path(&row.path))
+                };
+                response.clone().on_hover_text(tooltip);
             }
             if branch.error.is_some() {
                 Icon::Alert.paint(

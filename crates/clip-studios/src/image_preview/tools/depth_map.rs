@@ -350,7 +350,7 @@ impl ImagePreviewState {
         self.bg_removal_in_progress = true;
         self.bg_removal_started_at = Some(std::time::Instant::now());
         self.bg_removal_progress = Some(0.0);
-        let status = "Estimating depth map with Depth-Anything...".to_string();
+        let status = "Estimating depth map…".to_string();
         self.bg_removal_status = Some(status.clone());
         self.bg_removal_error = None;
         self.bg_removal_request = Some(BgRemovalRequest {
@@ -359,7 +359,7 @@ impl ImagePreviewState {
             command: cmd_bin,
             args: cmd_args,
             operation: BgRemovalOperation::DepthMap,
-            initial_progress: "Invoking depth estimation neural network...".to_string(),
+            initial_progress: "Estimating depth map…".to_string(),
             status,
             model_url: self.depth_model_url.clone(),
         });
@@ -385,9 +385,7 @@ impl ImagePreviewState {
             );
             if ui
                 .add_enabled(!self.bg_removal_in_progress, depth_btn)
-                .on_hover_text(
-                    "Generate AI metric depth map with Depth-Anything V2 neural network (Enter)",
-                )
+                .on_hover_text("Estimate depth map from this image (Enter)")
                 .clicked()
             {
                 self.run_depth_estimation();
@@ -400,26 +398,39 @@ impl ImagePreviewState {
                 |ui| {
                     ui.set_min_height(44.0);
                     if self.bg_removal_in_progress {
-                        let progress = self.effective_bg_removal_progress();
-                        let pct = (progress * 100.0).round() as u32;
                         let elapsed_sec = self
                             .bg_removal_started_at
                             .map(|t| t.elapsed().as_secs_f32())
                             .unwrap_or(0.0);
-
-                        let bar_text = format!("{pct}% • {elapsed_sec:.1}s");
-                        ui.add(
-                            egui::ProgressBar::new(progress)
-                                .fill(base_c)
-                                .animate(true)
-                                .desired_width(ui.available_width())
-                                .text(bar_text),
-                        );
-                        ui.add_space(crate::ui_ext::SPACE_XS);
                         let st = self
                             .bg_removal_status
                             .as_deref()
-                            .unwrap_or("Estimating depth map with Depth-Anything...");
+                            .unwrap_or("Estimating depth map…");
+                        let is_downloading =
+                            st.contains("Downloading") || st.contains("Connecting to download");
+
+                        if is_downloading {
+                            let progress = self.bg_removal_progress.unwrap_or(0.0).clamp(0.0, 1.0);
+                            let pct = (progress * 100.0).round() as u32;
+                            let bar_text = format!("{pct}% · {elapsed_sec:.1}s");
+                            ui.add(
+                                egui::ProgressBar::new(progress)
+                                    .fill(base_c)
+                                    .desired_width(ui.available_width())
+                                    .text(bar_text),
+                            );
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Spinner::new().size(14.0).color(base_c));
+                                ui.label(
+                                    egui::RichText::new(format!("{elapsed_sec:.1}s"))
+                                        .size(crate::ui_ext::BODY_FONT_SIZE)
+                                        .monospace()
+                                        .color(f_low),
+                                );
+                            });
+                        }
+                        ui.add_space(crate::ui_ext::SPACE_XS);
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(st)
@@ -441,11 +452,9 @@ impl ImagePreviewState {
                         );
                     } else {
                         ui.label(
-                            egui::RichText::new(
-                                "Depth-Anything V2 • Metric Monocular Depth Estimation • CUDA",
-                            )
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .color(f_low),
+                            egui::RichText::new("Estimates relative distance from the camera.")
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .color(f_low),
                         );
                     }
                 },

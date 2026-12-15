@@ -77,11 +77,13 @@ impl ImagePreviewState {
                 return Err("Inpainting cancelled".into());
             }
             if let Some(path) = &model_path {
-                let _ = tx.send("Running LaMa inpainting neural network…".to_owned());
+                let _ = tx.send("Removing object…".to_owned());
                 match run_native_lama_inpaint(&pixels, &mask, path) {
                     Ok(result) => return Ok((result, start.elapsed())),
                     Err(error) => {
-                        let _ = tx.send(format!("Native ORT failed ({error}), trying fallback…"));
+                        let _ = tx.send(format!(
+                            "Local inference failed ({error}), trying fallback…"
+                        ));
                     }
                 }
             }
@@ -104,7 +106,7 @@ impl ImagePreviewState {
             completion,
         });
         self.redaction_state.inpaint_in_progress = true;
-        self.redaction_state.inpaint_status = Some("Starting LaMa inpainting…".into());
+        self.redaction_state.inpaint_status = Some("Preparing object removal…".into());
         self.redaction_state.inpaint_error = None;
     }
 
@@ -140,7 +142,7 @@ impl ImagePreviewState {
                 self.clear_inpaint_mask();
                 self.redaction_state.inpaint_error = None;
                 self.show_toast(format!(
-                    "LaMa inpainting complete ({:.2}s)",
+                    "Object removal complete ({:.2}s)",
                     elapsed.as_secs_f64()
                 ));
             }

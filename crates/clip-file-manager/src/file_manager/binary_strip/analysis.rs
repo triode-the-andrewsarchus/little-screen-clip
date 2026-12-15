@@ -67,6 +67,49 @@ pub(super) fn word(bytes: &[u8], offset: usize) -> Option<u32> {
         bytes.get(offset..offset + 4)?.try_into().ok()?,
     ))
 }
+fn format_binary_format(format: object::BinaryFormat) -> String {
+    use object::BinaryFormat::*;
+    match format {
+        Coff => "COFF".into(),
+        Elf => "ELF".into(),
+        MachO => "Mach-O".into(),
+        Pe => "PE".into(),
+        Wasm => "Wasm".into(),
+        Xcoff => "XCOFF".into(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn format_architecture(arch: object::Architecture) -> String {
+    use object::Architecture::*;
+    match arch {
+        Aarch64 => "ARM64".into(),
+        Aarch64_Ilp32 => "ARM64 (ILP32)".into(),
+        Arm => "ARM".into(),
+        I386 => "x86".into(),
+        X86_64 => "x86_64".into(),
+        X86_64_X32 => "x86_64 (x32)".into(),
+        Riscv32 => "RISC-V 32".into(),
+        Riscv64 => "RISC-V 64".into(),
+        Wasm32 => "Wasm32".into(),
+        Wasm64 => "Wasm64".into(),
+        Unknown => "Unknown arch".into(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn format_object_kind(kind: object::ObjectKind) -> String {
+    use object::ObjectKind::*;
+    match kind {
+        Executable => "executable".into(),
+        Dynamic => "shared library".into(),
+        Relocatable => "relocatable object".into(),
+        Core => "core dump".into(),
+        Unknown => "unknown kind".into(),
+        other => format!("{other:?}"),
+    }
+}
+
 fn section_color(kind: object::SectionKind) -> [u8; 3] {
     use object::SectionKind::*;
     match kind {
@@ -132,11 +175,11 @@ fn metadata(
             }
         }
         format!(
-            "{:?} · {:?} {}-bit · {:?} · {} sections · entry 0x{:x}",
-            object.format(),
-            object.architecture(),
+            "{} · {} {}-bit · {} · {} sections · entry 0x{:x}",
+            format_binary_format(object.format()),
+            format_architecture(object.architecture()),
             if object.is_64() { 64 } else { 32 },
-            object.kind(),
+            format_object_kind(object.kind()),
             sections.len(),
             object.entry()
         )

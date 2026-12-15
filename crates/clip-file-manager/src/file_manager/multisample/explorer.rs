@@ -68,6 +68,16 @@ pub(super) enum Voicing {
     Second,
     Open,
 }
+impl Voicing {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Root => "Root",
+            Self::First => "1st",
+            Self::Second => "2nd",
+            Self::Open => "Open",
+        }
+    }
+}
 
 pub(super) struct Explorer {
     pub mode: Mode,
@@ -122,7 +132,7 @@ impl Explorer {
             if ui
                 .add(
                     clip_ui::buttons::ButtonRole::Secondary
-                        .button(format!("6 Inversion: {:?}", self.voicing), palette)
+                        .button(format!("6 Inversion: {}", self.voicing.label()), palette)
                         .small(),
                 )
                 .clicked()

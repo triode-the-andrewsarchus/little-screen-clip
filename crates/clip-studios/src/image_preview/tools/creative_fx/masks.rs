@@ -800,7 +800,7 @@ impl ImagePreviewState {
             full_w,
             palette,
         )
-        .on_hover_text("Use the previous Remove BG result, or run automatic FeyNoBg removal")
+        .on_hover_text("Use the previous Remove BG result, or detect the foreground automatically")
         .clicked()
         {
             self.toggle_creative_fx_mask_source(CreativeFxMaskSource::BackgroundRemovalAlpha);
@@ -835,12 +835,12 @@ impl ImagePreviewState {
             self.creative_fx_state
                 .depth_queue_status
                 .as_deref()
-                .or(Some("Estimating depth map with Depth-Anything..."))
+                .or(Some("Estimating depth map…"))
         } else if alpha_loading {
             self.creative_fx_state
                 .alpha_queue_status
                 .as_deref()
-                .or(Some("Removing background with FeyNoBg..."))
+                .or(Some("Removing background…"))
         } else {
             None
         };

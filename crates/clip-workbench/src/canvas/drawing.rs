@@ -37,6 +37,17 @@ pub(super) fn render_grid(
     }
 }
 
+fn port_type_label(port_type: PortType) -> &'static str {
+    match port_type {
+        PortType::Any => "Any",
+        PortType::Text => "Text",
+        PortType::Image => "Image",
+        PortType::Audio => "Audio",
+        PortType::FilePath => "File",
+        PortType::FileBatch => "Files",
+    }
+}
+
 pub(super) fn eval_cubic_bezier(p0: Pos2, p1: Pos2, p2: Pos2, p3: Pos2, t: f32) -> Pos2 {
     let u = 1.0 - t;
     let tt = t * t;
@@ -186,17 +197,19 @@ pub(super) fn draw_active_cable(
         // 7. Floating Connection HUD Badge
         let badge_text = if is_compat {
             format!(
-                "Connect to {}.{} [{:?}]",
-                target.node_title, target.pin_name, target.port_type
+                "Connect to {}.{} [{}]",
+                target.node_title,
+                target.pin_name,
+                port_type_label(target.port_type)
             )
         } else {
-            let from_t_str = target
-                .from_port_type
-                .map(|t| format!("{:?}", t))
-                .unwrap_or_else(|| "Any".into());
+            let from_t_str = target.from_port_type.map(port_type_label).unwrap_or("Any");
             format!(
-                "Connect: {} -> {:?} ({}.{})",
-                from_t_str, target.port_type, target.node_title, target.pin_name
+                "Connect: {} -> {} ({}.{})",
+                from_t_str,
+                port_type_label(target.port_type),
+                target.node_title,
+                target.pin_name
             )
         };
 

@@ -126,7 +126,7 @@ fn show_workbench_footer(
 ) -> egui::Rect {
     let hint = match view {
         WorkbenchView::Palette => {
-            "[Enter] Execute & Paste  |  [F2 / Tab] Big Node Machine  |  [Esc] Dismiss"
+            "[Enter] Execute & Paste  |  [F2 / Tab] Node Machine  |  [Esc] Dismiss"
         }
         WorkbenchView::NodeMachine => {
             "[Right/Mid Drag] Pan Canvas  |  [Scroll] Zoom  |  [F2] Quick Palette  |  [Esc] Dismiss"
@@ -1212,7 +1212,7 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
         println!("      --sheet <PATH>   Open spreadsheet viewer directly");
         println!("  -t, --text <PATH>    Open text preview directly");
         println!("      --component-gallery  Open the UI component styling page directly");
-        println!("      --nodes          Open the Big Node Machine directly");
+        println!("      --nodes          Open the Node Machine directly");
         println!("      --auto-actions   Open the Auto-Actions view directly");
         println!("  -l, --last           Re-execute last action (with modal prompt if needed)");
         println!("  -h, --help           Print help");

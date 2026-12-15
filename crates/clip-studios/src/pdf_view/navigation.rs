@@ -518,11 +518,11 @@ impl PdfEditorState {
         ui: &mut egui::Ui,
         palette: &little_clip_core::palette::AppPalette,
     ) {
-        ui.label("Tesseract · searchable PDF");
+        ui.label("Searchable PDF (OCR)");
         ui.label(
             "Adds invisible text beneath the page content. Native text and images are preserved.",
         );
-        ui.label("Language (installed Tesseract code)");
+        ui.label("OCR language code");
         ui.add(
             egui::TextEdit::singleline(&mut self.document_tools.ocr_language)
                 .hint_text("eng")
