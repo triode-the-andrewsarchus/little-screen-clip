@@ -37,13 +37,13 @@ impl Default for Trace {
         }
     }
 }
-fn midi(hz: f32, reference: f32) -> f32 {
+pub(super) fn midi(hz: f32, reference: f32) -> f32 {
     69. + 12. * (hz / reference).log2()
 }
 fn frequency(midi: f32, reference: f32) -> f32 {
     reference * 2f32.powf((midi - 69.) / 12.)
 }
-fn label(n: i32) -> String {
+pub(super) fn label(n: i32) -> String {
     format!(
         "{}{}",
         little_clip_core::audio::CHROMATIC_NOTE_NAMES[n.rem_euclid(12) as usize],
