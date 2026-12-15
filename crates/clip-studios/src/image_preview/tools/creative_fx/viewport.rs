@@ -338,8 +338,7 @@ impl ImagePreviewState {
                         .id_salt("creative_fx_controls_scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            let full_w = (controls_w - 32.0).max(120.0);
-                            let slider_w = (full_w - 68.0).max(80.0);
+                            let full_w = ui.available_width();
                             let cur_fx = self.creative_fx_state.selected_fx;
 
                             // Header
@@ -425,29 +424,29 @@ impl ImagePreviewState {
 
                             match cur_fx {
                                 CreativeFxType::BasicControls => {
-                                    self.render_basic_controls(ui, palette, slider_w)
+                                    self.render_basic_controls(ui, palette, full_w)
                                 }
                                 CreativeFxType::LensAberration => {
-                                    self.render_lens_aberration_controls(ui, palette, slider_w)
+                                    self.render_lens_aberration_controls(ui, palette, full_w)
                                 }
                                 CreativeFxType::Trichromatic => {
-                                    self.render_trichromatic_controls(ui, palette, slider_w)
+                                    self.render_trichromatic_controls(ui, palette, full_w)
                                 }
                                 CreativeFxType::PixelSort => {
-                                    self.render_pixel_sort_controls(ui, palette, slider_w)
+                                    self.render_pixel_sort_controls(ui, palette, full_w)
                                 }
                                 CreativeFxType::CmykHalftone => {
-                                    self.render_cmyk_halftone_controls(ui, palette, slider_w)
+                                    self.render_cmyk_halftone_controls(ui, palette, full_w)
                                 }
                                 CreativeFxType::DitherPalette => {
-                                    self.render_dither_palette_controls(ui, palette, slider_w)
+                                    self.render_dither_palette_controls(ui, palette, full_w)
                                 }
                                 CreativeFxType::Ntsc => {
-                                    self.render_ntsc_controls(ui, palette, slider_w)
+                                    self.render_ntsc_controls(ui, palette, full_w)
                                 }
                                 CreativeFxType::ByteBend => {}
                                 CreativeFxType::Structure => {
-                                    self.render_structure_controls(ui, palette, slider_w)
+                                    self.render_structure_controls(ui, palette, full_w)
                                 }
                             }
 
@@ -457,7 +456,7 @@ impl ImagePreviewState {
                             ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
                             self.render_creative_fx_mask_sources(ui, ctx, palette, full_w);
                             self.render_creative_fx_mask_options(
-                                ui, palette, cur_fx, full_w, slider_w,
+                                ui, palette, cur_fx, full_w, full_w,
                             );
 
                             ui.add_space(crate::ui_ext::SPACE_SM);

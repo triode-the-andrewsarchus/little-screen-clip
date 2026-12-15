@@ -429,8 +429,7 @@ impl ImagePreviewState {
                             );
                             ui.add_space(crate::ui_ext::SPACE_XS);
 
-                            let full_w = (right_w - 32.0).max(100.0);
-                            let opt_slider_w = (full_w - 68.0).max(60.0);
+                            let full_w = ui.available_width();
 
                             if render_context_slider(
                                 ui,
@@ -439,7 +438,7 @@ impl ImagePreviewState {
                                 0.0..=1.0,
                                 0.25,
                                 "%",
-                                opt_slider_w,
+                                full_w,
                                 palette,
                             ) {
                                 self.film_sim_state.mark_dirty();
@@ -453,7 +452,7 @@ impl ImagePreviewState {
                                 0.0..=1.0,
                                 0.35,
                                 "%",
-                                opt_slider_w,
+                                full_w,
                                 palette,
                             ) {
                                 self.film_sim_state.mark_dirty();
@@ -629,12 +628,14 @@ impl ImagePreviewState {
                                         .iter()
                                         .map(|label| crate::ui_ext::equal_button_width(ui, &[*label], false).max(36.0))
                                         .sum::<f32>()
-                                    + if self.undo_stack.is_empty() { 0.0 } else {
-                                        crate::ui_ext::equal_button_width(ui, &["Undo (Ctrl+Z)"], true)
-                                    };
-                                // Reserve buttons, value fields, the WB label, and inter-control spacing.
-                                let slider_w = ((ui.available_width() - button_width - 300.0) / 6.0 - 50.0)
-                                    .clamp(40.0, 115.0);
+                                    + crate::ui_ext::equal_button_width(ui, &["Undo (Ctrl+Z)"], true);
+                                // Each slider already contains its value field. Allow horizontal
+                                // scrolling when even the longest label and readout cannot fit.
+                                let gaps = ui.spacing().item_spacing.x * 17.0 + crate::ui_ext::SPACE_XS * 7.0;
+                                let wb_label = crate::ui_ext::equal_button_width(ui, &["WB:"], false);
+                                let min_width = crate::ui_ext::equal_button_width(ui, &["Brightness 4.00×"], false);
+                                let slider_w = ((ui.available_width() - button_width - wb_label - gaps) / 6.0)
+                                    .clamp(min_width, min_width.max(180.0));
 
                                 // Auto Levels
                                 let al_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(Icon::Wand), "Auto Levels", palette);
@@ -856,11 +857,11 @@ impl ImagePreviewState {
 
                                         ui.add_space(crate::ui_ext::SPACE_XS);
 
-                                        if !self.undo_stack.is_empty() {
+                                        {
                                             let undo_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
                                                 Some(crate::icons::Icon::Undo), "Undo (Ctrl+Z)", palette,
                                             );
-                                            if ui.add(undo_btn).clicked() {
+                                            if ui.add_enabled(!self.undo_stack.is_empty(), undo_btn).clicked() {
                                                 self.undo();
                                                 self.film_sim_state.preview_rgba = None;
                                                 self.film_sim_state.preview_texture = None;

@@ -375,12 +375,13 @@ impl MidiViewerState {
                                 .strong()
                                 .color(f_low),
                         );
+                        let selected_fg = crate::ui_ext::contrast_text_c32(pause_color, Some(f_high), palette);
                         let all_tracks_selected = self.solo_track.is_none();
                         let all_btn = egui::Button::new(
                             egui::RichText::new("All Tracks")
                                 .size(crate::ui_ext::BODY_FONT_SIZE)
                                 .strong()
-                                .color(if all_tracks_selected { bg } else { f_high }),
+                                .color(if all_tracks_selected { selected_fg } else { f_high }),
                         )
                         .fill(if all_tracks_selected { pause_color } else { b_med })
                         .min_size(egui::Vec2::new(0.0, crate::ui_ext::CONTROL_HEIGHT));
@@ -403,7 +404,7 @@ impl MidiViewerState {
                                 egui::RichText::new(format!("{t_name} ({note_count})"))
                                     .size(crate::ui_ext::BODY_FONT_SIZE)
                                     .strong()
-                                    .color(if is_solo { bg } else { f_high }),
+                                    .color(if is_solo { selected_fg } else { f_high }),
                             )
                             .fill(if is_solo { pause_color } else { b_med })
                             .stroke(Stroke::new(
@@ -412,7 +413,7 @@ impl MidiViewerState {
                             ))
                             .min_size(egui::Vec2::new(
                                 0.0,
-                                crate::ui_ext::COMPACT_CONTROL_HEIGHT,
+                                crate::ui_ext::CONTROL_HEIGHT,
                             ));
                             if ui
                                 .add(track_btn)
@@ -476,6 +477,12 @@ impl MidiViewerState {
                     m == 1 || m == 3 || m == 6 || m == 8 || m == 10
                 };
 
+                // Preserve the physical key polarity in both themes.
+                let (ivory, charcoal) = if ui.visuals().dark_mode {
+                    (Color32::from_rgb(218, 217, 210), Color32::from_gray(37))
+                } else {
+                    (Color32::from_rgb(253, 251, 242), Color32::from_gray(49))
+                };
                 for k_int in (min_k as u8)..=(max_k as u8) {
                     let norm_y = 1.0 - (k_int as f32 - min_k) / key_range;
                     let y_top = grid_rect.min.y + norm_y * (grid_rect.height() - row_height);
@@ -494,22 +501,7 @@ impl MidiViewerState {
 
                     // Left keyboard key
                     let key_rect = Rect::from_min_size(Pos2::new(canvas_rect.min.x, y_top), Vec2::new(kb_width, row_height));
-                    let key_color = if black {
-                        b_med
-                    } else {
-                        f_high
-                    };
-                    let key_text_color = if black {
-                        f_low
-                    } else {
-                        bg
-                    };
-                    let key_text_color = crate::ui_ext::contrast_text_c32_on(
-                        key_color,
-                        b_low,
-                        Some(key_text_color),
-                        palette,
-                    );
+                    let (key_color, key_text_color) = if black { (charcoal, ivory) } else { (ivory, charcoal) };
                     painter.rect_filled(key_rect, CornerRadius::same(2), key_color);
                     painter.rect_stroke(key_rect, CornerRadius::same(2), Stroke::new(0.5_f32, b_low), egui::StrokeKind::Middle);
 

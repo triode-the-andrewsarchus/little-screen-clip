@@ -347,7 +347,8 @@ impl ImagePreviewState {
                 .color(text),
         );
         ui.add_space(crate::ui_ext::SPACE_XS);
-        let engine_width = ((ui.available_width() - 6.0) * 0.5).max(76.0);
+        let engine_width =
+            crate::ui_ext::wrapped_equal_button_width(ui, &["GLM-OCR", "Tesseract"], false, 2);
         ui.horizontal_wrapped(|ui| {
             for (engine, label, tooltip) in [
                 (
@@ -625,7 +626,8 @@ impl ImagePreviewState {
         }
 
         ui.add_space(crate::ui_ext::SPACE_XS);
-        let slot_width = ((ui.available_width() - 6.0) * 0.5).max(82.0);
+        let slot_width =
+            crate::ui_ext::wrapped_equal_button_width(ui, &["Left hand", "Right hand"], false, 2);
         let output_for_slots = self.ocr_state.extracted_text.clone();
         ui.horizontal_wrapped(|ui| {
             let left = clip_ui::buttons::ButtonRole::Secondary.button("Left hand", palette);

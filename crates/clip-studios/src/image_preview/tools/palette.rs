@@ -300,8 +300,9 @@ impl ImagePreviewState {
         );
         ui.add_space(10.0);
 
-        let action_width = ((ui.available_width() - 6.0) * 0.5).max(72.0);
-        ui.horizontal(|ui| {
+        let action_width =
+            crate::ui_ext::wrapped_equal_button_width(ui, &["Refresh", "Copy CSV"], false, 2);
+        ui.horizontal_wrapped(|ui| {
             let refresh = clip_ui::buttons::ButtonRole::Secondary.button("Refresh", palette);
             if ui
                 .add_sized([action_width, crate::ui_ext::CONTROL_HEIGHT], refresh)

@@ -171,7 +171,7 @@ impl ImagePreviewState {
                     1.0..=32.0,
                     MarkupState::DEFAULT_STROKE_WIDTH,
                     " px",
-                    (ui.available_width() - 90.0).max(48.0),
+                    ui.available_width(),
                     palette,
                 ) {
                     self.markup_state.active_stroke_width = stroke_w;
@@ -193,7 +193,7 @@ impl ImagePreviewState {
                     10.0..=200.0,
                     MarkupState::DEFAULT_FONT_SIZE,
                     " px",
-                    (ui.available_width() - 90.0).max(48.0),
+                    ui.available_width(),
                     palette,
                 ) {
                     self.markup_state.active_font_size = font_sz;
@@ -251,7 +251,7 @@ impl ImagePreviewState {
                     12.0..=300.0,
                     MarkupState::DEFAULT_BADGE_RADIUS,
                     " px",
-                    (ui.available_width() - 90.0).max(48.0),
+                    ui.available_width(),
                     palette,
                 ) {
                     self.markup_state.active_badge_radius = badge_r;
