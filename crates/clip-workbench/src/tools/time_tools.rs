@@ -10,6 +10,7 @@ mod timers;
 use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Utc};
 use chrono_tz::Tz;
 use egui::{DragValue, TextEdit, Ui};
+pub(crate) use timers::run_countdown_worker;
 pub(super) const TABS: &[&str] = &[
     "Date math",
     "World clocks",
@@ -26,6 +27,9 @@ pub(super) struct State {
     frames: frames::Frames,
 }
 impl State {
+    pub(super) fn saving(&mut self, ctx: &egui::Context) -> bool {
+        self.timers.saving(ctx)
+    }
     pub(super) fn tick(&mut self, root: &mut Ui) {
         self.timers.tick(root);
     }

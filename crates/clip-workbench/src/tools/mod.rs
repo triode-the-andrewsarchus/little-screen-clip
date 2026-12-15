@@ -10,6 +10,7 @@ mod difference;
 mod file_input;
 mod finder;
 mod history;
+pub(crate) use time_tools::run_countdown_worker;
 mod image_view;
 mod index;
 mod keyboard;
@@ -127,6 +128,7 @@ impl Tools {
     }
     pub(super) fn closing(&mut self, ctx: &egui::Context) -> bool {
         self.sampler.poll(ctx);
+        let saving_timers = self.time.saving(ctx);
         let saving_modes = self.midi.modes.poll(ctx);
         let saving_audio = self.audio.poll_settings(ctx);
         let requested = ctx.input(|i| i.viewport().close_requested());
@@ -138,6 +140,7 @@ impl Tools {
             || self.sampler.busy()
             || saving_audio
             || saving_modes
+            || saving_timers
             || self.science.saving();
         if self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

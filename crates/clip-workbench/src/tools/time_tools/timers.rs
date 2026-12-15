@@ -1,6 +1,8 @@
 mod dial;
+mod schedule;
 use super::*;
 use crate::tools::view::number_size;
+pub(crate) use schedule::run_countdown_worker;
 use std::time::{Duration, Instant};
 #[derive(Default)]
 pub(super) struct Watch {
@@ -39,26 +41,54 @@ impl Watch {
             self.since = Some(Instant::now());
         }
     }
-    fn controls(&mut self, ui: &mut Ui) -> bool {
-        self.play_pause(ui);
-        if ui.button("Reset").clicked() {
-            *self = Self::default();
-            return true;
-        }
-        false
-    }
 }
+fn now() -> i64 {
+    Utc::now().timestamp_millis()
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Timer {
+    id: u64,
     label: String,
     length: u64,
-    watch: Watch,
-    finished: bool,
+    deadline: Option<i64>,
+    paused_ms: u64,
+    dismissed: bool,
+}
+impl Timer {
+    fn new(label: String, length: u64, at: i64) -> Self {
+        let mut timer = Self {
+            id: rand::random(),
+            label,
+            length,
+            deadline: None,
+            paused_ms: length * 1000,
+            dismissed: false,
+        };
+        timer.resume(at);
+        timer
+    }
+    fn left_ms(&self, at: i64) -> u64 {
+        self.deadline
+            .map_or(self.paused_ms, |d| d.saturating_sub(at).max(0) as u64)
+            .min(self.length.saturating_mul(1000))
+    }
+    fn pause(&mut self, at: i64) {
+        self.paused_ms = self.left_ms(at);
+        self.deadline = None;
+    }
+    fn resume(&mut self, at: i64) {
+        self.deadline = Some(at.saturating_add(self.paused_ms as i64));
+    }
+    fn finished(&self, at: i64) -> bool {
+        !self.dismissed && self.deadline.is_some_and(|d| d <= at)
+    }
 }
 #[derive(Default)]
 pub(super) struct Timers {
     watch: Watch,
     laps: Vec<Duration>,
     draft: Countdown,
+    persistence: schedule::Persistence,
     timers: Vec<Timer>,
     archived: Option<Timer>,
     saved_laps: Option<(Duration, Vec<Duration>)>,
@@ -129,30 +159,30 @@ pub(super) fn precise(d: Duration) -> String {
     )
 }
 impl Timers {
+    pub(super) fn saving(&mut self, ctx: &egui::Context) -> bool {
+        self.persistence.poll(ctx, &mut self.timers)
+    }
     pub(super) fn tick(&mut self, root: &mut Ui) {
-        let ctx = root.ctx();
-        for t in &mut self.timers {
-            if t.watch.since.is_none() {
-                continue;
-            }
-            let left = Duration::from_secs(t.length).saturating_sub(t.watch.elapsed());
-            if left.is_zero() {
-                t.finished = true;
-                t.watch.pause();
-            } else {
-                ctx.request_repaint_after(left);
+        self.saving(root.ctx());
+        let at = now();
+        let mut finished = 0;
+        for timer in &self.timers {
+            if timer.finished(at) {
+                finished += 1;
+            } else if timer.deadline.is_some_and(|d| d > at) {
+                root.ctx()
+                    .request_repaint_after(Duration::from_millis(timer.left_ms(at)));
             }
         }
-        let finished = self.timers.iter().filter(|t| t.finished).count();
         if finished > 0 {
-            egui::Panel::bottom("timer_alert").show(root, |ui| self.alert(ui, finished));
+            egui::Panel::bottom("timer_alert").show(root, |ui| self.alert(ui, finished, at));
         }
     }
-    fn alert(&mut self, ui: &mut Ui, finished: usize) {
+    fn alert(&mut self, ui: &mut Ui, finished: usize, at: i64) {
         let names = self
             .timers
             .iter()
-            .filter(|t| t.finished)
+            .filter(|t| t.finished(at))
             .map(|t| t.label.as_str())
             .collect::<Vec<_>>()
             .join(", ");
@@ -166,41 +196,52 @@ impl Timers {
         };
         ui.horizontal(|ui| {
             if ui.button(button).clicked() {
+                self.persistence.dirty = true;
                 for timer in &mut self.timers {
-                    timer.finished = false;
+                    if timer.finished(at) {
+                        timer.dismissed = true;
+                    }
                 }
             }
             ui.add(Label::new(RichText::new(title).heading()).truncate());
         });
     }
     fn add(&mut self, label: String, length: u64) {
-        self.timers.push(Timer {
-            label,
-            length,
-            watch: Watch::running(),
-            finished: false,
-        });
+        self.timers.push(Timer::new(label, length, now()));
+        self.persistence.dirty = true;
     }
     pub(super) fn show(&mut self, ui: &mut Ui) {
         ui.columns(2, |cols| {
             let [l, r] = cols else {
                 return;
             };
-            view::panel(l, |ui| self.new_timer(ui));
+            if let Some(e) = &self.persistence.error {
+                l.colored_label(l.visuals().warn_fg_color, format!("Timer storage · {e}"));
+                if l.button("Retry").clicked() {
+                    self.persistence.error = None;
+                    self.persistence.dirty = self.persistence.ready();
+                }
+            }
+            l.add_enabled_ui(self.persistence.ready(), |ui| {
+                view::panel(ui, |ui| self.new_timer(ui))
+            });
             l.add_space(6.);
             let mut archive = None;
             for (i, t) in self.timers.iter_mut().enumerate().rev() {
                 l.push_id(i, |ui| {
                     view::panel(ui, |ui| {
+                        let before = (t.deadline, t.paused_ms);
                         if t.card(ui) {
                             archive = Some(i);
                         }
+                        self.persistence.dirty |= before != (t.deadline, t.paused_ms);
                     })
                 });
             }
             if let Some(i) = archive {
                 let mut t = self.timers.remove(i);
-                t.watch.pause();
+                t.pause(now());
+                self.persistence.dirty = true;
                 self.archived = Some(t);
             }
             self.stopwatch(r);
@@ -213,6 +254,7 @@ impl Timers {
                 && let Some(timer) = self.archived.take()
             {
                 self.timers.push(timer);
+                self.persistence.dirty = true;
             }
         });
         if let Some((label, length)) = self.draft.edit(ui) {
@@ -226,7 +268,7 @@ impl Timers {
                 }
             }
         });
-        ui.weak("Timers run while the workbench stays open.");
+        ui.weak("Desktop alerts continue after you close the workbench.");
     }
     fn stopwatch(&mut self, ui: &mut Ui) {
         view::panel(ui, |ui| {
@@ -394,12 +436,16 @@ fn removed_countdown_returns_paused_and_watch_reset_can_restore_split_times() {
     assert!(h.state().timers.is_empty());
     h.get_by_label("Restore removed").click();
     h.run();
-    assert!(h.state().timers[0].watch.since.is_none());
+    assert!(h.state().timers[0].deadline.is_none());
 }
 
 impl Timer {
     fn card(&mut self, ui: &mut Ui) -> bool {
-        let left = (self.length as f64 - self.watch.elapsed().as_secs_f64()).max(0.);
+        let at = now();
+        let left = self.left_ms(at) as f64 / 1000.;
+        if left > 0. && self.deadline.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(125));
+        }
         ui.horizontal(|ui| {
             display(ui, &stamp(left.ceil() as i64), 30.);
             ui.add(Label::new(RichText::new(&self.label).strong()).truncate());
@@ -408,11 +454,29 @@ impl Timer {
         ui.horizontal_wrapped(|ui| {
             if left == 0. {
                 if view::primary(ui, "Restart", true) {
-                    self.watch = Watch::running();
-                    self.finished = false;
+                    *self = Self::new(self.label.clone(), self.length, at);
                 }
-            } else if self.watch.controls(ui) {
-                self.finished = false;
+            } else {
+                if self.deadline.is_some() {
+                    if ui.button("Pause").clicked() {
+                        self.pause(at);
+                    }
+                } else if view::primary(
+                    ui,
+                    if self.paused_ms == self.length * 1000 {
+                        "Start"
+                    } else {
+                        "Resume"
+                    },
+                    true,
+                ) {
+                    self.resume(at);
+                }
+                if ui.button("Reset").clicked() {
+                    self.deadline = None;
+                    self.paused_ms = self.length * 1000;
+                    self.dismissed = false;
+                }
             }
             let remove = ui.button("Remove").clicked();
             ui.weak(format!("of {}", stamp(self.length as i64)));
