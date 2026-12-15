@@ -162,7 +162,7 @@ impl eframe::App for WorkbenchApp {
             show_workbench_footer(
                 ui,
                 self.view,
-                self.status_msg.as_deref(),
+                &mut self.status_msg,
                 &self.ui_palette,
             );
 

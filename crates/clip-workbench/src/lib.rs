@@ -121,7 +121,7 @@ fn update_palette_search_focus(
 fn show_workbench_footer(
     ui: &mut egui::Ui,
     view: WorkbenchView,
-    status_msg: Option<&str>,
+    status_msg: &mut ui_ext::StatusToast,
     palette: &AppPalette,
 ) -> egui::Rect {
     let hint = match view {
@@ -142,27 +142,7 @@ fn show_workbench_footer(
             wrap_width,
         )
     });
-    let status_galley = status_msg.map(|message| {
-        ui.fonts_mut(|fonts| {
-            fonts.layout(
-                message.to_owned(),
-                egui::FontId::proportional(BODY_FONT_SIZE),
-                hex_to_c32(&palette.diff_del),
-                wrap_width,
-            )
-        })
-    });
-    let gap = if status_galley.is_some() {
-        ui.spacing().item_spacing.y
-    } else {
-        0.0
-    };
-    let footer_height = (hint_galley.size().y
-        + status_galley.as_ref().map_or(0.0, |galley| galley.size().y)
-        + gap
-        + 1.0
-        + 12.0)
-        .ceil();
+    let footer_height = (hint_galley.size().y + 1.0 + 2.0 * ui_ext::FOOTER_INSET_Y).ceil();
     let mut captions_rect = egui::Rect::NOTHING;
     egui::Panel::bottom("workbench_footer_panel")
         .show_separator_line(false)
@@ -174,21 +154,14 @@ fn show_workbench_footer(
             ))),
         )
         .show(ui, |ui| {
-            if let Some(galley) = &status_galley {
-                let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), galley.size().y),
-                    egui::Sense::hover(),
-                );
-                ui.painter()
-                    .galley(rect.min, galley.clone(), egui::Color32::PLACEHOLDER);
-                captions_rect = captions_rect.union(rect);
-                ui.add_space(gap);
-            }
             let separator_y = ui.cursor().min.y + 0.5;
             ui.painter().hline(
                 ui.min_rect().x_range(),
                 separator_y,
-                egui::Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel)),
+                egui::Stroke::new(
+                    1.0_f32,
+                    ui_appearance::WorkbenchColors::from_palette(palette).border_subtle,
+                ),
             );
             ui.add_space(1.0);
             let (rect, _) = ui.allocate_exact_size(
@@ -199,6 +172,17 @@ fn show_workbench_footer(
                 .galley(rect.min, hint_galley.clone(), egui::Color32::PLACEHOLDER);
             captions_rect = captions_rect.union(rect);
         });
+    status_msg.render_overlay(
+        ui.ctx(),
+        ui.scope_id().with("workbench_status"),
+        egui::Align2::CENTER_BOTTOM,
+        egui::vec2(
+            0.0,
+            captions_rect.top() - ui.ctx().content_rect().bottom() - ui_ext::SPACE_SM,
+        ),
+        ui_ext::feedback_time(),
+        palette,
+    );
     captions_rect
 }
 
@@ -716,7 +700,7 @@ struct WorkbenchApp {
     selected_action_index: usize,
     selected_slots: Vec<SlotId>,
     inspector_text_preview_cache: Option<InspectorTextPreviewCache>,
-    status_msg: Option<String>,
+    status_msg: ui_ext::StatusToast,
     appearance_sync: AppearanceSync,
     renderer: Option<ScreenRenderer>,
     mirror_job: Option<MirrorJob>,

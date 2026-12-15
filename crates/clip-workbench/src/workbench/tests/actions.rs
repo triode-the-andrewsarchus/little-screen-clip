@@ -294,7 +294,7 @@ fn quick_palette_operation_uses_injected_request_sender() {
         }) if op_name == "uppercase" && slots == vec![SlotId::LeftHand]
     ));
     assert_eq!(
-        app.status_msg.as_deref(),
+        app.status_msg.message(ui_ext::feedback_time()),
         Some("Error: controlled transport failure")
     );
 }
@@ -350,7 +350,7 @@ fn quick_palette_operation_error_keeps_popup_open_with_feedback() {
     assert_eq!(viewport_close_command_count(&output), 0);
     assert_eq!(app.view, WorkbenchView::Palette);
     assert_eq!(
-        app.status_msg.as_deref(),
+        app.status_msg.message(ui_ext::feedback_time()),
         Some("Error: fixture operation failure")
     );
 }
@@ -480,7 +480,7 @@ fn auto_action_success_sends_once_and_keeps_enabled_config() {
             if key == "trim_link_tracking"
     ));
     assert!(app.config.auto_actions.trim_link_tracking);
-    assert!(app.status_msg.is_none());
+    assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
 }
 
 #[test]
@@ -501,7 +501,7 @@ fn auto_action_failure_rolls_back_optimistic_toggle_with_feedback() {
     ));
     assert!(!app.config.auto_actions.trim_link_tracking);
     assert_eq!(
-        app.status_msg.as_deref(),
+        app.status_msg.message(ui_ext::feedback_time()),
         Some("Error: controlled daemon failure")
     );
 }
@@ -547,7 +547,10 @@ fn delayed_daemon_swap_retains_completion_without_speculative_state_or_duplicate
     app.view = WorkbenchView::NodeMachine;
     release.send(()).unwrap();
     finish_daemon_mutation(&mut app, &ctx);
-    assert_eq!(app.status_msg.as_deref(), Some("swap rejected"));
+    assert_eq!(
+        app.status_msg.message(ui_ext::feedback_time()),
+        Some("swap rejected")
+    );
     assert!(Arc::ptr_eq(&original, &app.state));
 }
 
@@ -659,7 +662,7 @@ fn retained_actions_close_only_on_success_and_settings_publish_only_on_confirmat
         assert_eq!(viewport_close_command_count(&output), 0);
         release.send(()).unwrap();
         assert_eq!(finish_daemon_mutation(&mut app, &ctx), usize::from(success));
-        assert_eq!(app.status_msg.is_some(), !success);
+        assert_eq!(app.status_msg.is_active(ui_ext::feedback_time()), !success);
 
         app.config.auto_actions.trim_link_tracking = false;
         app.submit_daemon_mutation_with(

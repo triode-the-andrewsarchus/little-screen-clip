@@ -154,9 +154,13 @@ fn malformed_image_preview_reports_cause_and_valid_preview_recovers() {
         app.viewer,
         Some(ViewerSession::ComponentGallery(_))
     ));
-    assert!(app.status_msg.as_deref().is_some_and(|message| {
-        message.starts_with("Image preview failed: Failed to decode image bytes:")
-    }));
+    assert!(
+        app.status_msg
+            .message(ui_ext::feedback_time())
+            .is_some_and(|message| {
+                message.starts_with("Image preview failed: Failed to decode image bytes:")
+            })
+    );
 
     app.open_slot_file_preview(&valid_path, true);
     assert!(matches!(
@@ -165,7 +169,7 @@ fn malformed_image_preview_reports_cause_and_valid_preview_recovers() {
     ));
     wait_for_image_load(&mut app);
     assert!(matches!(app.viewer, Some(ViewerSession::Image(_))));
-    assert!(app.status_msg.is_none());
+    assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
 }
 
 #[test]
@@ -231,7 +235,7 @@ fn mirror_context_preview_never_sends_pathless_pdf_bytes_to_image_decoder() {
     assert!(app.viewer.is_none());
     assert!(app.image_load_job.is_none());
     assert_eq!(
-        app.status_msg.as_deref(),
+        app.status_msg.message(ui_ext::feedback_time()),
         Some("PDF preview requires a local file path")
     );
 }

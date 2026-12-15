@@ -257,15 +257,21 @@ impl WorkbenchApp {
         let text_loading = self.text_load_job.is_some();
         if image_loading
             || text_loading
-            || self.status_msg.as_deref().is_some_and(|message| {
-                message.starts_with("Image preview failed:")
-                    || message.starts_with("Text preview failed:")
-            })
+            || self
+                .status_msg
+                .message(ui_ext::feedback_time())
+                .is_some_and(|message| {
+                    message.starts_with("Image preview failed:")
+                        || message.starts_with("Text preview failed:")
+                })
         {
             let rolling_banner_visible = self.rolling_editor_job.is_some()
-                || self.status_msg.as_deref().is_some_and(|message| {
-                    message.starts_with("Could not open rolling audio selection:")
-                });
+                || self
+                    .status_msg
+                    .message(ui_ext::feedback_time())
+                    .is_some_and(|message| {
+                        message.starts_with("Could not open rolling audio selection:")
+                    });
             let overlay_y = if rolling_banner_visible { 56.0 } else { 12.0 };
             egui::Area::new(egui::Id::unique("image_load_status"))
                 .order(egui::Order::Foreground)
@@ -287,13 +293,15 @@ impl WorkbenchApp {
                                 {
                                     self.cancel_preview_loads();
                                 }
-                            } else if let Some(message) = &self.status_msg {
+                            } else if let Some(message) =
+                                self.status_msg.message(ui_ext::feedback_time())
+                            {
                                 ui.label(message);
                                 if ui
                                     .add(ButtonRole::Secondary.button("Dismiss", &self.ui_palette))
                                     .clicked()
                                 {
-                                    self.status_msg = None;
+                                    self.status_msg.clear();
                                 }
                             }
                         });
@@ -591,14 +599,15 @@ impl WorkbenchApp {
             if let Some(path) = path {
                 self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(path).into())));
             } else {
-                self.status_msg = Some("PDF preview requires a local file path".to_owned());
+                self.set_status_message("PDF preview requires a local file path".to_owned());
             }
         } else if is_office_document_clip_item(item, path.as_deref()) {
             if let Some(path) = path {
                 self.start_office_document_load(path);
             } else {
-                self.status_msg =
-                    Some("Office document preview requires a local file path".to_owned());
+                self.set_status_message(
+                    "Office document preview requires a local file path".to_owned(),
+                );
             }
         } else if let Some(audio_path) = item.audio_path() {
             self.open_clipboard_audio(audio_path, item.title.clone());

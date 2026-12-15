@@ -63,15 +63,14 @@ impl Hover {
     ) {
         self.seen = true;
         self.segment_hovered = segment.is_some();
-        let screen = ui.ctx().content_rect().shrink(8.0);
-        let top = thumbnail.bottom() + 6.0;
-        let bounds = vec2(screen.width(), screen.bottom() - top);
+        let bounds = super::super::ui::preview_popup_bounds(ui, thumbnail);
         if bounds.y < 16.0 {
             return;
         }
         let original = vec2(analysis.dimensions.0 as f32, analysis.dimensions.1 as f32);
-        let scale = (bounds.x / original.x).min(bounds.y / original.y).min(1.0);
-        let size = original * scale;
+        let Some(size) = super::super::ui::fitted_preview_size(bounds, original, false) else {
+            return;
+        };
         let edge = (size.x.max(size.y) * ui.ctx().pixels_per_point())
             .ceil()
             .clamp(128.0, 4096.0) as u32;

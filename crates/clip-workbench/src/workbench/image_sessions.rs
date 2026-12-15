@@ -134,10 +134,10 @@ impl WorkbenchApp {
                     ImagePreviewState::from_decoded(*data, path, title, &self.config),
                 )));
                 self.active_image_key = key;
-                self.status_msg = None;
+                self.status_msg.clear();
             }
             failure => {
-                self.status_msg = Some(match failure {
+                self.set_status_message(match failure {
                     Ok(Err(error)) => format!("Image preview failed: {error}"),
                     Err(error) => format!("Image preview failed: {error}"),
                     Ok(Ok(_)) => unreachable!(),

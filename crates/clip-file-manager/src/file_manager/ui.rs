@@ -2433,7 +2433,17 @@ fn media_rows<R>(
     })
 }
 
-/// Paints a passive image below a row, with optional overlay, keeping file-list input available.
+const PREVIEW_GAP: f32 = 6.0;
+
+pub(super) fn preview_popup_bounds(ui: &Ui, anchor: Rect) -> egui::Vec2 {
+    let screen = ui.ctx().content_rect().shrink(ui_ext::SPACE_SM);
+    let above = anchor.top() - screen.top();
+    let below = screen.bottom() - anchor.bottom();
+    let margin = egui::Frame::popup(ui.style()).total_margin().sum();
+    (vec2(screen.width(), above.max(below) - PREVIEW_GAP) - margin).max(egui::Vec2::ZERO)
+}
+
+/// Paints a passive image beside a row without intercepting file-list input.
 pub(super) fn preview_popup_with_overlay(
     ui: &Ui,
     id: Id,
@@ -2446,39 +2456,74 @@ pub(super) fn preview_popup_with_overlay(
     if popup_open(ui.ctx()) {
         return;
     }
-    let screen = ui.ctx().content_rect().shrink(8.0);
-    let left = anchor
-        .left()
-        .clamp(screen.left(), (screen.right() - size.x).max(screen.left()));
+    let screen = ui.ctx().content_rect().shrink(ui_ext::SPACE_SM);
+    let frame = egui::Frame::popup(ui.style());
+    let bounds = preview_popup_bounds(ui, anchor);
+    let caption = message.map(|text| {
+        ui.painter().layout(
+            text.to_owned(),
+            egui::TextStyle::Body.resolve(ui.style()),
+            ui.visuals().text_color(),
+            bounds.x,
+        )
+    });
+    let caption_size = caption
+        .as_ref()
+        .map_or(egui::Vec2::ZERO, |text| text.size());
+    let gap = if caption.is_some() && texture.is_some() {
+        ui.spacing().item_spacing.y
+    } else {
+        0.0
+    };
+    let image_bounds = vec2(bounds.x, bounds.y - caption_size.y - gap);
+    let size = texture
+        .and_then(|_| fitted_preview_size(image_bounds, size, false))
+        .unwrap_or_default();
+    let inner = vec2(size.x.max(caption_size.x), size.y + gap + caption_size.y);
+    if inner.min_elem() <= 0.0 {
+        return;
+    }
+    let outer = inner + frame.total_margin().sum();
+    let below = anchor.bottom() + PREVIEW_GAP;
+    let top = if below + outer.y <= screen.bottom() {
+        below
+    } else {
+        anchor.top() - PREVIEW_GAP - outer.y
+    };
+    let popup = ui_ext::clamp_overlay_rect(pos2(anchor.left(), top), outer, screen);
     egui::Area::new(id)
         .order(egui::Order::Tooltip)
-        .fixed_pos(pos2(left, anchor.bottom() + 6.0))
+        .fixed_pos(popup.min)
         .interactable(false)
         .show(ui.ctx(), |ui| {
-            if let Some(texture) = texture {
-                let (rect, _response) = ui.allocate_exact_size(size, egui::Sense::hover());
-                ui.painter().image(
-                    texture.id(),
-                    rect,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-                if let Some((overlay, tint)) = overlay {
+            frame.show(ui, |ui| {
+                ui.set_width(inner.x);
+                if let Some(texture) = texture {
+                    let (rect, _response) = ui.allocate_exact_size(size, egui::Sense::hover());
                     ui.painter().image(
-                        overlay.id(),
+                        texture.id(),
                         rect,
                         Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                        tint,
+                        Color32::WHITE,
                     );
+                    if let Some((overlay, tint)) = overlay {
+                        ui.painter().image(
+                            overlay.id(),
+                            rect,
+                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                            tint,
+                        );
+                    }
                 }
-            }
-            if let Some(message) = message {
-                ui.label(message);
-            }
+                if let Some(caption) = caption {
+                    let (rect, _) = ui.allocate_exact_size(caption.size(), Sense::hover());
+                    ui.painter().galley(rect.min, caption, Color32::PLACEHOLDER);
+                }
+            });
         });
 }
 
-/// Paints a passive image below a row, keeping file-list input available.
+/// Shows a framed preview below the row when it fits, or above it otherwise.
 pub(super) fn preview_popup(
     ui: &Ui,
     id: Id,
@@ -2705,6 +2750,45 @@ mod tests {
             Some(&second),
             "mouse Forward (Extra2) should step forward in history"
         );
+    }
+
+    #[test]
+    fn hover_preview_flips_above_bottom_row_with_frame_inside_window() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 300.0));
+        let anchor = Rect::from_min_size(pos2(370.0, 268.0), vec2(42.0, 30.0));
+        let id = Id::unique("bottom_hover");
+        let texture = ctx.load_texture(
+            "sample",
+            egui::ColorImage::filled([8, 8], Color32::WHITE),
+            Default::default(),
+        );
+        for _ in 0..2 {
+            let _ = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        assert!(preview_popup_bounds(ui, anchor).y > 180.0);
+                        preview_popup(
+                            ui,
+                            id,
+                            anchor,
+                            vec2(300.0, 180.0),
+                            Some(&texture),
+                            Some("Scene preview"),
+                        );
+                    });
+                },
+            );
+        }
+        let popup = ctx.memory(|memory| memory.area_rect(id)).unwrap();
+        assert!(screen.contains_rect(popup));
+        assert!(popup.bottom() <= anchor.top());
+        assert!(popup.width() > 300.0 && popup.height() > 180.0);
     }
 
     #[test]

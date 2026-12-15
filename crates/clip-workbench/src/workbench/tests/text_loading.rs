@@ -20,14 +20,18 @@ fn text_file_preview_loads_on_worker_and_reports_read_errors() {
     assert_eq!(state.path.as_deref(), Some(path.as_path()));
     assert!(state.content.contains("fn sample()"));
     assert_eq!(state.language, "rs");
-    assert!(app.status_msg.is_none());
+    assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
 
     app.start_text_file_load(temp_dir.path().join("missing.rs"));
     wait_for_text_load(&mut app);
     assert!(matches!(app.viewer, Some(ViewerSession::Text(_))));
-    assert!(app.status_msg.as_deref().is_some_and(|message| {
-        message.starts_with("Text preview failed: Could not read or prepare text file")
-    }));
+    assert!(
+        app.status_msg
+            .message(ui_ext::feedback_time())
+            .is_some_and(|message| {
+                message.starts_with("Text preview failed: Could not read or prepare text file")
+            })
+    );
 }
 
 #[test]

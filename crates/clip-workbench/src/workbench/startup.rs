@@ -2,11 +2,14 @@ use super::*;
 
 impl WorkbenchApp {
     pub(crate) fn set_status_message(&mut self, message: impl Into<String>) {
-        self.status_msg = Some(message.into());
+        self.status_msg.set(
+            ui_ext::StatusMessage::error(message),
+            ui_ext::feedback_time(),
+        );
     }
 
     pub(crate) fn clear_status_message(&mut self) {
-        self.status_msg = None;
+        self.status_msg.clear();
     }
 
     #[expect(
@@ -96,7 +99,7 @@ impl WorkbenchApp {
             selected_action_index: 0,
             selected_slots: vec![SlotId::LeftHand],
             inspector_text_preview_cache: None,
-            status_msg: None,
+            status_msg: Default::default(),
             appearance_sync: AppearanceSync::default(),
             renderer: None,
             mirror_job: None,

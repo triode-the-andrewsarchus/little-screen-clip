@@ -14,7 +14,7 @@ fn image_load_queue_full_reports_status_and_accepts_later_completion() {
     assert!(app.image_load_job.is_none());
     assert!(
         app.status_msg
-            .as_deref()
+            .message(ui_ext::feedback_time())
             .is_some_and(|message| message.contains("background job queue is full"))
     );
 
@@ -30,7 +30,7 @@ fn image_load_queue_full_reports_status_and_accepts_later_completion() {
         panic!("image load should recover after queue saturation")
     };
     assert_eq!(state.current_rgba.dimensions(), (1, 1));
-    assert!(app.status_msg.is_none());
+    assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn text_load_queue_full_reports_status_and_accepts_later_completion() {
     assert!(app.text_load_job.is_none());
     assert!(
         app.status_msg
-            .as_deref()
+            .message(ui_ext::feedback_time())
             .is_some_and(|message| message.contains("background job queue is full"))
     );
 
@@ -58,7 +58,7 @@ fn text_load_queue_full_reports_status_and_accepts_later_completion() {
         panic!("text load should recover after queue saturation")
     };
     assert!(state.content.contains("synthetic text"));
-    assert!(app.status_msg.is_none());
+    assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn spreadsheet_load_queue_full_reports_status_and_accepts_later_completion() {
     assert!(app.spreadsheet_load_job.is_none());
     assert!(
         app.status_msg
-            .as_deref()
+            .message(ui_ext::feedback_time())
             .is_some_and(|message| message.contains("background job queue is full"))
     );
 
@@ -87,7 +87,7 @@ fn spreadsheet_load_queue_full_reports_status_and_accepts_later_completion() {
     wait_for_text_load(&mut app);
 
     assert!(matches!(app.viewer, Some(ViewerSession::Spreadsheet(_))));
-    assert!(app.status_msg.is_none());
+    assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn midi_load_queue_full_reports_status_and_accepts_later_completion() {
     assert!(app.midi_load_job.is_none());
     assert!(
         app.status_msg
-            .as_deref()
+            .message(ui_ext::feedback_time())
             .is_some_and(|message| message.contains("background job queue is full"))
     );
 
@@ -130,7 +130,7 @@ fn midi_load_queue_full_reports_status_and_accepts_later_completion() {
         panic!("MIDI load should recover after queue saturation")
     };
     assert_eq!(state.data.title, "synthetic");
-    assert!(app.status_msg.is_none());
+    assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
 }
 
 #[test]
@@ -171,9 +171,13 @@ fn replacing_startup_image_request_cancels_its_placeholder() {
     wait_for_image_load(&mut app);
     app.poll_image_load(&egui::Context::default());
     assert!(app.viewer.is_none());
-    assert!(app.status_msg.as_deref().is_some_and(|message| {
-        message.starts_with("Image preview failed: Failed to read file")
-    }));
+    assert!(
+        app.status_msg
+            .message(ui_ext::feedback_time())
+            .is_some_and(|message| {
+                message.starts_with("Image preview failed: Failed to read file")
+            })
+    );
 }
 
 #[test]
@@ -550,42 +554,41 @@ fn shared_workbench_status_is_visible_in_every_host_view() {
         WorkbenchView::AutoActions,
     ] {
         let ctx = egui::Context::default();
-        let mut status_height = 0.0;
-        let mut hint_height = 0.0;
-        let _ = clip_ui::test_support::run_frame(
-            &ctx,
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(900.0, 700.0),
-                )),
-                ..Default::default()
-            },
-            |ctx| {
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        status_height = show_workbench_footer(
-                            ui,
-                            view,
-                            Some("Image preview failed: invalid PNG header"),
-                            &palette,
-                        )
-                        .height();
-                    })
-                });
-            },
-        );
-        let _ = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
-            ctx.root_ui(|ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    hint_height = show_workbench_footer(ui, view, None, &palette).height();
-                })
-            });
-        });
-        assert!(
-            status_height > hint_height,
-            "status was not reserved in {view:?}"
-        );
+        let mut toast = ui_ext::StatusToast::new();
+        let render = |toast: &mut ui_ext::StatusToast| {
+            let mut rect = egui::Rect::NOTHING;
+            let output = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 700.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            rect = show_workbench_footer(ui, view, toast, &palette);
+                        })
+                    });
+                },
+            );
+            (rect, output)
+        };
+        let (idle, _) = render(&mut toast);
+        for message in [
+            ui_ext::StatusMessage::error("Image preview failed: invalid PNG header"),
+            ui_ext::StatusMessage::new(icons::Icon::Copy, "Copied network info"),
+        ] {
+            toast.set(message.clone(), ui_ext::feedback_time());
+            render(&mut toast);
+            let (rect, output) = render(&mut toast);
+            assert_eq!(idle, rect, "status shifted the footer in {view:?}");
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text() == message.as_str()
+                    && text.pos.y + text.galley.size().y <= rect.top())));
+        }
     }
 }
 
@@ -649,11 +652,16 @@ fn palette_search_focus_yields_to_audio_and_returns_on_activation() {
 }
 
 #[test]
-fn compact_palette_footer_reserves_wrapped_status_above_scrollable_results() {
+fn compact_palette_footer_keeps_scrollable_results_with_long_status() {
     let ctx = egui::Context::default();
     ui_ext::configure_workbench_style(&ctx);
     let palette = ui_appearance::palette(WorkbenchAppearance::Dark);
     let status = "Action failed: a long diagnostic message that wraps across the compact footer while preserving the palette hint and the full error status.";
+    let mut toast = ui_ext::StatusToast::new();
+    toast.set(
+        ui_ext::StatusMessage::error(status),
+        ui_ext::feedback_time(),
+    );
     let mut remaining_height = 0.0;
     let mut footer_rect = egui::Rect::NOTHING;
     let mut body_rect = egui::Rect::NOTHING;
@@ -675,7 +683,7 @@ fn compact_palette_footer_reserves_wrapped_status_above_scrollable_results() {
                     ui.allocate_space(egui::vec2(ui.available_width(), 480.0));
                     body_rect = ui.available_rect_before_wrap();
                     footer_rect =
-                        show_workbench_footer(ui, WorkbenchView::Palette, Some(status), &palette);
+                        show_workbench_footer(ui, WorkbenchView::Palette, &mut toast, &palette);
                     remaining_height = ui.available_height();
                     let results = egui::ScrollArea::vertical()
                         .max_height(ui.available_height().max(0.0))
@@ -731,7 +739,7 @@ fn startup_initial_text_file_opens_text_viewer() {
         panic!("expected Text viewer session");
     };
     assert_eq!(state.content.as_str(), "Hello from startup text");
-    assert!(app.status_msg.is_none());
+    assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
 }
 
 #[test]
@@ -769,7 +777,7 @@ fn startup_sheet_and_text_load_in_order_without_blocking_construction() {
     };
     assert_eq!(state.data.sheets.len(), 1);
     assert_eq!(state.data.sheets[0].rows.len(), 2);
-    assert!(app.status_msg.is_none());
+    assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
     assert!(app.text_load_job.is_none());
 
     app.advance_startup();

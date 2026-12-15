@@ -101,7 +101,13 @@ impl WorkbenchApp {
                     .clicked()
                 {
                     ui.ctx().copy_text(conv.primary_conversion.clone());
-                    self.status_msg = Some(format!("Copied: {}", conv.primary_conversion));
+                    self.status_msg.set(
+                        ui_ext::StatusMessage::new(
+                            icons::Icon::Copy,
+                            format!("Copied: {}", conv.primary_conversion),
+                        ),
+                        ui_ext::feedback_time(),
+                    );
                 }
             } else if let Some(net) = detect_network_preview(trimmed) {
                 ui.add_space(crate::ui_ext::SPACE_SM);
@@ -122,7 +128,13 @@ impl WorkbenchApp {
                 {
                     let lines = net.summary_lines().join("\n");
                     ui.ctx().copy_text(lines.clone());
-                    self.status_msg = Some("Copied network info".to_string());
+                    self.status_msg.set(
+                        ui_ext::StatusMessage::new(
+                            icons::Icon::Copy,
+                            "Copied network info".to_string(),
+                        ),
+                        ui_ext::feedback_time(),
+                    );
                 }
             } else if let Some(ts) = detect_timestamp(trimmed) {
                 ui.add_space(crate::ui_ext::SPACE_SM);
@@ -141,7 +153,13 @@ impl WorkbenchApp {
                     .clicked()
                 {
                     ui.ctx().copy_text(ts.utc_iso.clone());
-                    self.status_msg = Some(format!("Copied ISO 8601: {}", ts.utc_iso));
+                    self.status_msg.set(
+                        ui_ext::StatusMessage::new(
+                            icons::Icon::Copy,
+                            format!("Copied ISO 8601: {}", ts.utc_iso),
+                        ),
+                        ui_ext::feedback_time(),
+                    );
                 }
             }
         }

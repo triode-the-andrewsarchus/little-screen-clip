@@ -138,12 +138,12 @@ impl WorkbenchApp {
         match (lhs_target, rhs_target) {
             (Some(lhs), Some(rhs)) => {
                 if lhs.is_image() && !rhs.is_image() {
-                    self.status_msg = Some(
+                    self.set_status_message(
                         "Comparison target is not an image (both targets must be images or text)"
                             .to_string(),
                     );
                 } else if !lhs.is_image() && rhs.is_image() {
-                    self.status_msg = Some(
+                    self.set_status_message(
                         "Left target is not an image (both targets must be images or text)"
                             .to_string(),
                     );
@@ -154,13 +154,13 @@ impl WorkbenchApp {
                 }
             }
             (Some(_), None) => {
-                self.status_msg = Some(
+                self.set_status_message(
                     "Diff requires two items. Copy a second item to Right Hand or select 2 slots."
                         .to_string(),
                 );
             }
             (None, _) => {
-                self.status_msg = Some(
+                self.set_status_message(
                     "No item selected or slot is empty. Push or copy content first.".to_string(),
                 );
             }
@@ -176,8 +176,9 @@ impl WorkbenchApp {
                 l_lbl, l_bytes, r_lbl, r_bytes,
             ))));
         } else {
-            self.status_msg =
-                Some("Binary diff requires 2 slots or 1 slot with 2 files/paths.".to_string());
+            self.set_status_message(
+                "Binary diff requires 2 slots or 1 slot with 2 files/paths.".to_string(),
+            );
         }
     }
 

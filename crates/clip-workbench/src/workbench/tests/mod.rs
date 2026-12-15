@@ -34,7 +34,7 @@ pub(super) fn test_workbench_app(
         selected_action_index: 0,
         selected_slots: vec![SlotId::LeftHand],
         inspector_text_preview_cache: None,
-        status_msg: None,
+        status_msg: Default::default(),
         appearance_sync: AppearanceSync::default(),
         renderer: Some(ScreenRenderer::fallback(config.clone())),
         mirror_job: None,

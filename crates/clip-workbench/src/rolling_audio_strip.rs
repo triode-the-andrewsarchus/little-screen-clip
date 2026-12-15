@@ -628,10 +628,10 @@ impl RollingAudioStripState {
                 let rel_x = (t_tick / total_dur) * rect.width();
                 let tick_x = rect.min.x + rel_x;
                 let rel_sec = t_tick - total_dur;
-                let tick_label = if rel_sec.abs() < 0.1 {
-                    "NOW".to_string()
+                let (tick_label, label_x, align) = if rel_sec.abs() < 0.1 {
+                    ("NOW".to_owned(), rect.max.x - 3.0, egui::Align2::RIGHT_TOP)
                 } else {
-                    format!("{:.0}s", rel_sec)
+                    (format!("{rel_sec:.0}s"), tick_x + 2.0, egui::Align2::LEFT_TOP)
                 };
 
                 painter.line_segment(
@@ -639,8 +639,8 @@ impl RollingAudioStripState {
                     Stroke::new(1.0_f32, hex_to_c32_alpha(&palette.colors.text_secondary, 60)),
                 );
                 painter.text(
-                    Pos2::new(tick_x + 2.0, rect.min.y + 3.0),
-                    egui::Align2::LEFT_TOP,
+                    Pos2::new(label_x, rect.min.y + 3.0),
+                    align,
                     tick_label,
                     egui::FontId::proportional(9.0),
                     hex_to_c32(&palette.colors.text_secondary),
@@ -846,7 +846,7 @@ mod tests {
                                 header_found = true;
                             }
                             // All header labels must retain their complete glyphs.
-                            if text.pos.y < 610.0 {
+                            if text.pos.y < 610.0 || text.galley.job.text == "NOW" {
                                 let bounds = text.galley.mesh_bounds.translate(text.pos.to_vec2());
                                 assert!(
                                     shape.clip_rect.expand(0.5).contains_rect(bounds),

@@ -62,13 +62,13 @@ fn spreadsheet_completion_waits_until_modal_viewer_closes() {
     app.poll_spreadsheet_load(&ctx);
     assert!(app.spreadsheet_load_job.is_none());
     assert_eq!(
-        app.status_msg.as_deref(),
+        app.status_msg.message(ui_ext::feedback_time()),
         Some("Spreadsheet: fixture failure")
     );
     app.poll_spreadsheet_load(&ctx);
     assert!(app.viewer.is_none());
     assert_eq!(
-        app.status_msg.as_deref(),
+        app.status_msg.message(ui_ext::feedback_time()),
         Some("Spreadsheet: fixture failure")
     );
 
@@ -197,13 +197,13 @@ fn midi_completion_waits_for_foreground_and_startup_viewers() {
     assert!(app.midi_load_job.is_none());
     assert!(app.viewer.is_none());
     assert_eq!(
-        app.status_msg.as_deref(),
+        app.status_msg.message(ui_ext::feedback_time()),
         Some("MIDI load failed: fixture failure")
     );
     app.poll_midi_load(&ctx);
     assert!(app.viewer.is_none());
     assert_eq!(
-        app.status_msg.as_deref(),
+        app.status_msg.message(ui_ext::feedback_time()),
         Some("MIDI load failed: fixture failure")
     );
 }
@@ -250,7 +250,7 @@ fn failed_rolling_selection_action_keeps_the_current_viewer_open() {
     assert!(app.rolling_editor_job.is_some());
     assert!(
         app.status_msg
-            .as_deref()
+            .message(ui_ext::feedback_time())
             .unwrap()
             .starts_with("Could not open rolling audio selection:")
     );
@@ -264,7 +264,7 @@ fn failed_rolling_selection_action_keeps_the_current_viewer_open() {
     assert!(app.viewer.is_none());
     assert!(
         app.status_msg
-            .as_deref()
+            .message(ui_ext::feedback_time())
             .is_some_and(|message| message.starts_with("Could not open rolling audio selection:"))
     );
 }

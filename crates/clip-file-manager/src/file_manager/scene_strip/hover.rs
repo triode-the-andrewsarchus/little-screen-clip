@@ -89,9 +89,8 @@ impl Hover {
         fallback: Option<&TextureHandle>,
         palette: &AppPalette,
     ) {
-        let screen = ui.ctx().content_rect().shrink(8.0);
-        let top = anchor.bottom() + 6.0;
-        let height = (screen.bottom() - top).min(360.0);
+        let bounds = super::super::ui::preview_popup_bounds(ui, anchor);
+        let height = bounds.y.min(360.0);
         if height < 16.0 {
             return;
         }
@@ -107,7 +106,7 @@ impl Hover {
             self.key = Some((entry.path.clone(), entry.revision, palette.clone()));
             self.started = now;
         }
-        let width = screen.width().min(640.0).min(height * 16.0 / 9.0);
+        let width = bounds.x.min(640.0).min(height * 16.0 / 9.0);
         let size = vec2(width, width * 9.0 / 16.0);
         let pixels = size * ui.ctx().pixels_per_point();
         let resolution = [

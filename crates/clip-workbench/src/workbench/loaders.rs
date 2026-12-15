@@ -140,7 +140,7 @@ impl WorkbenchApp {
                 .ok_or_else(|| "Clipboard text is not a valid table".to_string()),
         });
         self.spreadsheet_load_job = Some((job.0, job.1, fallback));
-        self.status_msg = None;
+        self.status_msg.clear();
     }
 
     pub(crate) fn poll_spreadsheet_load(&mut self, ctx: &egui::Context) {
@@ -168,7 +168,7 @@ impl WorkbenchApp {
                 if let Some((content, title)) = fallback {
                     self.start_shared_text_preview_load(content, title);
                 } else {
-                    self.status_msg = Some(match failure {
+                    self.set_status_message(match failure {
                         Ok(Err(error)) => format!("Spreadsheet: {error}"),
                         Err(error) => format!("Spreadsheet load failed: {error}"),
                         Ok(Ok(_)) => unreachable!(),
@@ -189,7 +189,7 @@ impl WorkbenchApp {
                 MidiData::parse_file(&path).map(|data| (data, path))
             });
         self.midi_load_job = Some((ticket, receiver));
-        self.status_msg = None;
+        self.status_msg.clear();
     }
 
     pub(crate) fn poll_midi_load(&mut self, ctx: &egui::Context) {
@@ -212,8 +212,8 @@ impl WorkbenchApp {
                 )));
                 ctx.request_repaint();
             }
-            Ok(Err(error)) => self.status_msg = Some(format!("MIDI load failed: {error}")),
-            Err(error) => self.status_msg = Some(format!("MIDI load failed: {error}")),
+            Ok(Err(error)) => self.set_status_message(format!("MIDI load failed: {error}")),
+            Err(error) => self.set_status_message(format!("MIDI load failed: {error}")),
         }
     }
 
@@ -310,10 +310,10 @@ impl WorkbenchApp {
                 ctx.request_repaint();
             }
             Ok(Err(err)) => {
-                self.status_msg = Some(format!("Document preview: {err}"));
+                self.set_status_message(format!("Document preview: {err}"));
             }
             Err(err) => {
-                self.status_msg = Some(format!("Document preview failed: {err}"));
+                self.set_status_message(format!("Document preview failed: {err}"));
             }
         }
     }

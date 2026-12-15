@@ -129,7 +129,7 @@ fn palette_swap_prefix_stays_available_without_exactly_two_selected_slots() {
         assert_eq!(app.state, state_before);
         assert!(!app.dirty_mirror);
         assert_eq!(app.selected_action_index, 2);
-        assert!(app.status_msg.is_none());
+        assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
     }
 }
 
@@ -190,7 +190,7 @@ fn modified_palette_swap_keys_do_not_swap_slots() {
         );
         assert!(!app.dirty_mirror, "key {key:?}, modifiers {modifiers:?}");
         assert!(
-            app.status_msg.is_none(),
+            app.status_msg.message(ui_ext::feedback_time()).is_none(),
             "key {key:?}, modifiers {modifiers:?}"
         );
     }

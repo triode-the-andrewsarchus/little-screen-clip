@@ -46,19 +46,13 @@ pub(super) fn show(
     if super::ui::preview_hovered(ui, thumbnail)
         && let Some(texture) = texture
     {
-        let screen = ui.ctx().content_rect().shrink(8.0);
-        let bounds = vec2(
-            screen.width().min(640.0),
-            (screen.bottom() - thumbnail.bottom() - 6.0).min(480.0),
-        );
-        if bounds.y > 16.0 {
-            let size = texture.size_vec2();
-            let scale = (bounds.x / size.x).min(bounds.y / size.y).min(1.0);
+        let bounds = super::ui::preview_popup_bounds(ui, thumbnail).min(vec2(640.0, 480.0));
+        if let Some(size) = super::ui::fitted_preview_size(bounds, texture.size_vec2(), false) {
             super::ui::preview_popup(
                 ui,
                 egui::Id::unique(("blend-thumbnail-hover", &entry.path)),
                 thumbnail,
-                size * scale,
+                size,
                 Some(texture),
                 None,
             );

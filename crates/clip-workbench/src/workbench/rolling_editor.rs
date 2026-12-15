@@ -15,8 +15,9 @@ impl WorkbenchApp {
                 selected_region,
             } => {
                 if self.rolling_editor_job.is_some() {
-                    self.set_status_message(
+                    self.status_msg.set(
                         "A rolling audio editor handoff is already in progress",
+                        ui_ext::feedback_time(),
                     );
                     return;
                 }
@@ -54,7 +55,7 @@ impl WorkbenchApp {
                     title,
                     ready: None,
                 });
-                self.set_status_message("Preparing rolling audio for the editor…");
+                self.clear_status_message();
                 ctx.request_repaint();
             }
         }
@@ -89,11 +90,10 @@ impl WorkbenchApp {
             || self.spreadsheet_load_job.is_some()
             || self.midi_load_job.is_some()
         {
-            let message = match job.ready.as_ref() {
-                Some(Err(error)) => format!("Could not open rolling audio selection: {error}"),
-                _ => "Rolling audio is ready; waiting for the active viewer to close".into(),
-            };
-            self.set_status_message(message);
+            if let Some(Err(error)) = job.ready.as_ref() {
+                let message = format!("Could not open rolling audio selection: {error}");
+                self.set_status_message(message);
+            }
             ctx.request_repaint_after(Duration::from_millis(80));
             return;
         }
@@ -103,7 +103,7 @@ impl WorkbenchApp {
         match job.ready.take().expect("ready result checked above") {
             Ok(prepared) => {
                 let editor = prepared.into_preview(job.title).with_editor(job.editor);
-                self.status_msg = None;
+                self.status_msg.clear();
                 self.replace_viewer(Some(ViewerSession::Audio(Box::new(editor))));
             }
             Err(error) => {
@@ -128,7 +128,7 @@ impl WorkbenchApp {
                 None => "Preparing rolling audio for the editor…".into(),
             }
         } else {
-            match self.status_msg.as_deref() {
+            match self.status_msg.message(ui_ext::feedback_time()) {
                 Some(message) if message.starts_with("Could not open rolling audio selection:") => {
                     message.to_owned()
                 }
@@ -153,7 +153,7 @@ impl WorkbenchApp {
                                 .clicked()
                             {
                                 self.rolling_editor_job = None;
-                                self.status_msg = None;
+                                self.status_msg.clear();
                             }
                         } else {
                             dismiss = ui
@@ -164,7 +164,7 @@ impl WorkbenchApp {
                 });
             });
         if dismiss {
-            self.status_msg = None;
+            self.status_msg.clear();
         }
         if active {
             ctx.request_repaint_after(Duration::from_millis(40));

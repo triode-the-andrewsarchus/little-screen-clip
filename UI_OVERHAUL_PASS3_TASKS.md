@@ -23,7 +23,7 @@ Each task item below is scoped as its own verified commit.
   - `crates/clip-studios/src/image_preview/tools/{ocr.rs:350,634, palette.rs:303}`: Fix 2-button width math (`- 6.0` vs `item_spacing.x = 8.0`) using `wrapped_equal_button_width` / `ui.spacing().item_spacing.x` so 2-up button rows stop wrapping/overflowing.
   - `crates/clip-studios/src/image_preview/tools/{film_look/studio.rs:433,636, markup/panels.rs:174,196,254, creative_fx/viewport.rs:342}`: Remove unnecessary `- 68.0` / `- 90.0` / double `- 300.0 - 50.0` subtractions from `render_context_slider` widths so sidebar sliders fill their panel and Film Look bottom sliders are no longer crushed to 40–48 px.
 
-- [ ] **P3-A4 — Fix Workbench clipped `"NOW"` tick, shifting red-for-success footer, and File Manager unframed/clipped hover popups (`clip-workbench`, `clip-file-manager`)**:
+- [x] **P3-A4 — Fix Workbench clipped `"NOW"` tick, shifting red-for-success footer, and File Manager unframed/clipped hover popups (`clip-workbench`, `clip-file-manager`)**:
   - `crates/clip-workbench/src/rolling_audio_strip.rs:627-648`: Align the `"NOW"` tick label with `Align2::RIGHT_TOP` at `rect.max.x - 3.0` so it is no longer clipped off-screen past `rect.max.x`.
   - `crates/clip-workbench/src/lib.rs:145-169` (and callers `workbench/header.rs:104,125,144`, `workbench/rolling_editor.rs:57`): Render footer status messages via non-shifting `StatusToast::render_opt_overlay` with proper info/success vs error severity instead of resizing the footer and painting `"Copied: …"` in danger red.
   - `crates/clip-file-manager/src/file_manager/ui.rs:2450-2478`: Clamp hover preview popups vertically via `clamp_overlay_rect` (flipping above `anchor.top()` for bottom rows) and wrap in `egui::Frame::popup(ui.style())`.
