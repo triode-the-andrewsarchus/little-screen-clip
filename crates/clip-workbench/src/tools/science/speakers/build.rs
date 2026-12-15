@@ -78,7 +78,23 @@ impl Cabinet {
             stock(ui, g, u);
             self.front.schedule(ui, g, u);
         }
-        ui.weak("SVG at 1:1 in mm. Check cutouts against the manufacturer's drawing. Panels use butt joints without kerf allowance.");
+        if g.opposed {
+            ui.label("Rear woofers mirror the front. Wire both faces for outward travel together.");
+        }
+        if !g.ribs.is_empty() {
+            ui.label(format!(
+                "Brace front edge   {} from face · template in SVG",
+                u.length(g.brace_z)
+            ));
+        }
+        if matches!(
+            g.shape,
+            super::design::Shape::Wedge | super::design::Shape::Wedge2
+        ) {
+            let (rise, slope) = g.shape.slope(g.height);
+            ui.label(format!("Side profile   ·   top depth {}   ·   slope {:.2}° over {}   ·   trim blanks to fit",u.length(g.depth-rise*slope),slope.atan().to_degrees(),u.length(rise)));
+        }
+        ui.weak("SVG at 1:1 in mm. Verify mounting dimensions and bevels before cutting. Stock excludes kerf.");
     }
 }
 
@@ -162,14 +178,13 @@ impl Front {
         });
         ui.weak("Drag a rim or type its center. The dashed line marks the inside walls.");
         if study.faults.is_empty() {
-            let rear = g.depth - g.wall;
-            ui.label(format!("Behind magnet   {}", u.length(rear - g.basket)));
+            ui.label(format!("Basket clearance   {}", u.length(g.rear_gap(true))));
             if p.vented {
-                let gap = rear - g.length;
-                let text = format!("Behind port   {}", u.length(gap));
+                let gap = g.rear_gap(false);
+                let text = format!("Port clearance   {}", u.length(gap));
                 if gap < p.vent.equivalent_diameter() {
                     ui.colored_label(ui.visuals().warn_fg_color, text)
-                        .on_hover_text("Less than one port diameter to the back wall.");
+                        .on_hover_text("Less than one port diameter of free space.");
                 } else {
                     ui.label(text);
                 }
@@ -304,26 +319,20 @@ impl Plan {
         let ink = ui.visuals().text_color();
         let grid = view::plot_grid(ui);
         p.rect_filled(outer, 6., view::plot_bg(ui));
-        p.rect(
-            r,
-            0.,
+        let outline = |inset| {
+            g.profile(inset)
+                .into_iter()
+                .map(|[x, y]| r.min + vec2(x as f32, y as f32) * self.scale)
+                .collect::<Vec<_>>()
+        };
+        p.add(egui::Shape::convex_polygon(
+            outline(0.),
             ui.visuals().panel_fill,
             (1.4, ink),
-            StrokeKind::Middle,
-        );
-        let inside = r.shrink(self.scale * g.wall as f32);
-        p.extend(egui::Shape::dashed_line(
-            &[
-                inside.left_top(),
-                inside.right_top(),
-                inside.right_bottom(),
-                inside.left_bottom(),
-                inside.left_top(),
-            ],
-            (1., ink),
-            5.,
-            4.,
         ));
+        let mut inside = outline(g.wall);
+        inside.push(inside[0]);
+        p.extend(egui::Shape::dashed_line(&inside, (1., ink), 5., 4.));
         p.hline(r.x_range(), r.center().y, (1., grid));
         p.vline(r.center().x, r.y_range(), (1., grid));
         p.text(

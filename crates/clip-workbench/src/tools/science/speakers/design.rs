@@ -1,5 +1,8 @@
 //! Matched drivers share one chamber. Physical inputs are mm, cm² and litres.
-use super::acoustics::SPEED;
+use super::{
+    acoustics::SPEED,
+    cabinet::{area, outline},
+};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, TAU};
 
@@ -126,9 +129,32 @@ impl Vent {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Shape {
+    #[default]
+    Rectangle,
+    Wedge,
+    Wedge2,
+    Hexagon,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Brace {
+    #[default]
+    None,
+    Window,
+    Cross,
+    Shelf,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
+    #[serde(default)]
+    pub shape: Shape,
+    #[serde(default)]
+    pub brace: Brace,
+    #[serde(default)]
+    pub opposed: bool,
     pub driver: Driver,
     pub amp: Amplifier,
     pub vent: Vent,
@@ -150,6 +176,9 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
+            shape: Shape::Rectangle,
+            brace: Brace::None,
+            opposed: false,
             driver: Driver::default(),
             amp: Amplifier::default(),
             vent: Vent::default(),
@@ -182,6 +211,7 @@ pub struct Size {
     pub gross: f64,
     pub vents: f64,
     pub drivers: f64,
+    pub braces: f64,
 }
 impl Project {
     pub fn parallel(&self) -> usize {
@@ -209,9 +239,12 @@ impl Project {
             (true, false) => self.vent.length(self.net, self.fb),
         };
         let vents = (length - self.wall).max(0.) * self.vent.area(self.vent.outside(self.wall));
-        let solids = drivers + self.extra + vents;
+        let braces = self.ribs().iter().map(|r| area(r)).sum::<f64>() * self.wall * 1e-6;
+        let solids = drivers + self.extra + vents + braces;
+        let face = area(&outline(self.shape, self.width, self.height, self.wall));
+        let lost = self.wall + self.shape.mean_inset(self.height, self.wall);
         let gross = if self.fixed {
-            w * h * (self.depth - 2. * self.wall) * 1e-6
+            face * (self.depth - lost) * 1e-6
         } else {
             self.net + solids
         };
@@ -224,8 +257,11 @@ impl Project {
         let depth = if self.fixed {
             self.depth
         } else {
-            2. * self.wall + gross * 1e6 / (w * h)
+            lost + gross * 1e6 / face
         };
+        if depth <= self.wall + self.shape.inset(self.height, self.wall, self.wall) {
+            return Err("The sloped back reaches the front. Increase depth or net volume.");
+        }
         let fb = if !self.vented {
             0.
         } else if self.fixed {
@@ -241,6 +277,7 @@ impl Project {
             gross,
             vents,
             drivers,
+            braces,
         })
     }
 
@@ -277,10 +314,15 @@ impl Project {
     /// targets the same air depth by allocating as many baffle cells as needed.
     pub fn set_count(&mut self, n: usize, linked: bool) {
         let old = self.count;
+        let n = if self.opposed {
+            (n + usize::from(n >= old)).clamp(2, MAX_DRIVERS) & !1
+        } else {
+            n
+        };
         let all_series = self.series == old && old > 1;
         self.count = n;
         self.series = if all_series { n } else { 1 };
-        self.columns = (n as f64).sqrt().ceil() as usize;
+        self.columns = (self.face_count() as f64).sqrt().ceil() as usize;
         self.clear_offsets();
         if linked {
             let scale = n as f64 / old as f64;
@@ -297,7 +339,7 @@ impl Project {
         let [vw, vh] = self.vent.outside(self.wall);
         let rim = self.driver.rim;
         let driver_width = (rim + 34.) * self.columns as f64;
-        let driver_height = (rim + 28.) * self.count.div_ceil(self.columns) as f64;
+        let driver_height = (rim + 28.) * self.face_count().div_ceil(self.columns) as f64;
         let port_width = if self.vented {
             (vw + 16.) * self.vent.count as f64
         } else {
@@ -311,6 +353,9 @@ impl Project {
             .ceil()
             .clamp(50., 10000.);
         self.clear_offsets();
+        if self.shape == Shape::Hexagon {
+            self.fit_hex();
+        }
     }
 }
 
@@ -341,7 +386,7 @@ impl Project {
         if !(1..=MAX_DRIVERS).contains(&p.count)
             || !(1..=p.count).contains(&p.series)
             || !p.count.is_multiple_of(p.series)
-            || !(1..=p.count).contains(&p.columns)
+            || !(1..=p.face_count()).contains(&p.columns)
             || !(1..=MAX_PORTS).contains(&p.vent.count)
         {
             return Err("Check the driver count, column count, wiring and port count.".into());
@@ -356,6 +401,14 @@ impl Project {
     }
 
     fn numeric_bounds(&self) -> Result<(), String> {
+        if self.opposed
+            && (!self.count.is_multiple_of(2) || matches!(self.shape, Shape::Wedge | Shape::Wedge2))
+        {
+            return Err("Opposed drivers need pairs on parallel faces.".into());
+        }
+        if self.shape == Shape::Hexagon && (self.height - self.hex_height()).abs() > 1e-6 {
+            return Err("Hexagonal width and height must form a regular hexagon.".into());
+        }
         let (d, v, a) = (self.driver, self.vent, self.amp);
         for (name, value, min, max) in [
             ("Width", self.width, 50., 10000.),
