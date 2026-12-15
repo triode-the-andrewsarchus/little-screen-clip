@@ -270,10 +270,7 @@ pub(super) fn run_optipng_optimization(
                 String::from_utf8_lossy(&error)
             ));
         }
-        return Err(format!(
-            "PNG optimizer failed with exit status {:?}",
-            status.code()
-        ));
+        return Err(format!("PNG optimizer failed ({status})"));
     }
     std::fs::read(output).map_err(|error| format!("Failed to read optimized PNG: {error}"))
 }

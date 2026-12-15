@@ -220,8 +220,11 @@ fn decode_inpaint_output(
     let decoder = reader.into_decoder().map_err(|error| error.to_string())?;
     if decoder.dimensions() != expected {
         return Err(format!(
-            "Inpaint output dimensions {:?} do not match {expected:?}",
-            decoder.dimensions()
+            "Repaired image dimensions are {} × {} pixels. Expected {} × {}.",
+            decoder.dimensions().0,
+            decoder.dimensions().1,
+            expected.0,
+            expected.1
         ));
     }
     image::DynamicImage::from_decoder(decoder)
@@ -291,8 +294,13 @@ pub fn run_native_lama_inpaint(
 
     if out_tensor.shape() != [1, 3, padded_h as usize, padded_w as usize] {
         return Err(format!(
-            "Unexpected LaMa output tensor dimensions: {:?}",
-            out_tensor.shape()
+            "Unexpected repair result size {}. Expected 1 × 3 × {padded_h} × {padded_w}.",
+            out_tensor
+                .shape()
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(" × ")
         ));
     }
 

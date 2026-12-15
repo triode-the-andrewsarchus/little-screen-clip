@@ -40,6 +40,29 @@ pub enum Filesystem {
     FuseControl,
     Namespace,
 }
+impl std::fmt::Display for Filesystem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::DeviceNodes => "device nodes",
+            Self::Devpts => "devpts",
+            Self::Sysfs => "sysfs",
+            Self::Proc => "procfs",
+            Self::Cgroup => "control group",
+            Self::Trace => "tracefs",
+            Self::Debug => "debugfs",
+            Self::Efi => "EFI variables",
+            Self::Security => "securityfs",
+            Self::Config => "configfs",
+            Self::Bpf => "BPF",
+            Self::Pstore => "pstore",
+            Self::ResourceControl => "resctrl",
+            Self::Binder => "binderfs",
+            Self::FuseControl => "FUSE control",
+            Self::Namespace => "namespace",
+        })
+    }
+}
+
 impl Kind {
     pub fn protected(self) -> bool {
         !matches!(self, Self::Content)

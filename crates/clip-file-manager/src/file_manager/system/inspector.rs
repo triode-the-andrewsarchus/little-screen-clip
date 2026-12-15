@@ -167,8 +167,11 @@ impl Inspector {
     pub(in crate::file_manager) fn poll(&mut self, ctx: &egui::Context) {
         if let Some(result) = self.pending.as_ref().and_then(|task| task.poll()) {
             self.pending = None;
-            match result {
-                Ok(Ok(mut document)) => {
+            match result
+                .map_err(|error| error.to_string())
+                .and_then(std::convert::identity)
+            {
+                Ok(mut document) => {
                     document.inherit_retained_provenance(&self.document);
                     if document.path != self.document.path {
                         self.history
@@ -190,8 +193,8 @@ impl Inspector {
                         Duration::from_secs(1)
                     };
                 }
-                error => {
-                    self.error = Some(format!("{error:?}"));
+                Err(error) => {
+                    self.error = Some(error);
                     self.next_delay = (self.next_delay * 2).min(Duration::from_secs(30));
                 }
             }
@@ -200,7 +203,8 @@ impl Inspector {
             self.browsing = None;
             match result {
                 Ok(Ok(target)) => self.browser_target = Some(target),
-                error => self.error = Some(format!("{error:?}")),
+                Ok(Err(error)) => self.error = Some(error),
+                Err(error) => self.error = Some(error.to_string()),
             }
         }
         if self.pending.is_none()

@@ -89,7 +89,7 @@ Each task item below is scoped as its own verified commit.
 
 ## Pass 3D — Debug Leaks, Engine Jargon & Copy Polish
 
-- [ ] **P3-D1 — Eliminate all remaining Rust `Debug` (`{:?}`) leaks (`clip-workbench`, `clip-studios`, `clip-file-manager`)**:
+- [x] **P3-D1 — Eliminate all remaining Rust `Debug` (`{:?}`) leaks (`clip-workbench`, `clip-studios`, `clip-file-manager`)**:
   - `crates/clip-workbench/src/appearance_sync.rs:99` (`{other:?}`).
   - `crates/clip-studios/src/image_preview/tools/redact/inpaint.rs:223, 294` & `convert/optipng.rs:274`.
   - `crates/clip-file-manager/src/file_manager/system/{inspector.rs:194,203, console.rs:364, worker.rs:397, kernel_state.rs:231, connectors.rs:212, cpu/identification.rs:24-30}`.

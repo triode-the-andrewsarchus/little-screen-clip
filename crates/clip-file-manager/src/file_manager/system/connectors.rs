@@ -209,7 +209,17 @@ pub(super) fn collect(
         &mut topology,
         document,
         root.into(),
-        format!("{kind:?}"),
+        match kind {
+            Object::Port => "USB-C port",
+            Object::Partner => "Connected device",
+            Object::Cable => "Cable",
+            Object::Plug => "Plug",
+            Object::AltMode => "Alternate mode",
+            Object::Domain => "Thunderbolt domain",
+            Object::Router => "Router",
+            Object::Usb4Port => "USB4 port",
+        }
+        .into(),
         parent,
     );
     let (children, coverage) =

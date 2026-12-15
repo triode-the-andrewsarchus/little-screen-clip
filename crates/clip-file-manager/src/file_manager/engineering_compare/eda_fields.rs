@@ -75,14 +75,14 @@ pub(super) fn prepare(facts: &mut Facts, document: &Document) {
                 facts.add(
                     &format!("Stackup layer {}", index + 1),
                     format!(
-                        "{} · {} · {} · {} · {} · εr {:?} · loss {:?}",
+                        "{} · {} · {} · {} · {} · εr {} · loss {}",
                         layer.layer_type,
                         layer.name,
                         layer.color,
                         layer.material,
                         mm(layer.thickness_mm),
-                        layer.epsilon_r,
-                        layer.loss_tangent
+                        optional_number(layer.epsilon_r),
+                        optional_number(layer.loss_tangent)
                     ),
                 );
             }
@@ -115,11 +115,12 @@ pub(super) fn prepare(facts: &mut Facts, document: &Document) {
                     (
                         format!("Footprint {}", part.ref_des),
                         format!(
-                            "{} · {} · {} · {:?} mm · {}° · {} pads",
+                            "{} · {} · {} · ({}, {}) mm · {}° · {} pads",
                             part.value,
                             part.lib_id,
                             part.layer,
-                            part.pos_mm,
+                            part.pos_mm[0],
+                            part.pos_mm[1],
                             part.rot_deg,
                             part.pad_count
                         ),
@@ -140,13 +141,16 @@ pub(super) fn prepare(facts: &mut Facts, document: &Document) {
                     (
                         format!("Pad {}", pad.number),
                         format!(
-                            "{} · {} · {} · {:?} mm · size {:?} mm · drill {:?}",
+                            "{} · {} · {} · ({}, {}) mm · size {} × {} mm · drill {}",
                             pad.pad_type,
                             pad.shape,
                             pad.layers,
-                            pad.pos_mm,
-                            pad.size_mm,
+                            pad.pos_mm[0],
+                            pad.pos_mm[1],
+                            pad.size_mm[0],
+                            pad.size_mm[1],
                             pad.drill_mm
+                                .map_or_else(|| "—".to_owned(), |[x, y]| format!("{x} × {y} mm"))
                         ),
                     )
                 }),
@@ -162,11 +166,12 @@ pub(super) fn prepare(facts: &mut Facts, document: &Document) {
                     (
                         format!("Symbol {} · unit {}", symbol.reference, symbol.unit),
                         format!(
-                            "{} · {} · {} · {:?} mm · {}° · mirror {}",
+                            "{} · {} · {} · ({}, {}) mm · {}° · mirror {}",
                             symbol.value,
                             symbol.lib_id,
                             symbol.footprint,
-                            symbol.pos_mm,
+                            symbol.pos_mm[0],
+                            symbol.pos_mm[1],
                             symbol.rotation_deg,
                             symbol.mirror
                         ),
@@ -192,8 +197,16 @@ pub(super) fn prepare(facts: &mut Facts, document: &Document) {
                 facts.add(
                     &format!("Symbol {name}"),
                     format!(
-                        "{} · {} · {} · units {:?}",
-                        symbol.reference_prefix, symbol.value, symbol.footprint, symbol.units,
+                        "{} · {} · {} · units {}",
+                        symbol.reference_prefix,
+                        symbol.value,
+                        symbol.footprint,
+                        symbol
+                            .units
+                            .iter()
+                            .map(i64::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", "),
                     ),
                 );
                 grouped(
@@ -331,6 +344,10 @@ fn grouped(facts: &mut Facts, entries: impl Iterator<Item = (String, String)>) {
             }
         }
     }
+}
+
+fn optional_number(value: Option<f64>) -> String {
+    value.map_or_else(|| "—".into(), |n| n.to_string())
 }
 
 fn mm(value: Option<f64>) -> String {

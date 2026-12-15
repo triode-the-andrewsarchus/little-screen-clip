@@ -361,7 +361,7 @@ impl Capture {
                 }
                 Ok(Ok(_)) => self.error = Some("Console capture superseded".into()),
                 Ok(Err(error)) => self.error = Some(error),
-                Err(error) => self.error = Some(format!("Console capture unavailable: {error:?}")),
+                Err(error) => self.error = Some(format!("Console capture unavailable: {error}")),
             }
         }
         ui.horizontal(|ui| {

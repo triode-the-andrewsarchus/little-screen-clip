@@ -228,7 +228,7 @@ fn observe(reads: &mut Reads, root: &Path, filesystem: Filesystem, rule: &Rule) 
     Fact::attribute(
         &rule.label,
         source.clone(),
-        format!("documented {filesystem:?} attribute"),
+        format!("documented {filesystem} attribute"),
         reads.kernel_state(&source, filesystem),
         |raw| attributes::parse(rule, raw),
     )

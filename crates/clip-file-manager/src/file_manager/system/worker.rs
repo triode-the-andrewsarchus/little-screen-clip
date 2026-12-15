@@ -394,7 +394,7 @@ pub(super) fn interface(path: &Path) -> Result<Document, String> {
         Kind::Character { major, minor } => format!("Character device {major}:{minor}"),
         Kind::Block { major, minor } => format!("Block device {major}:{minor}"),
         Kind::Kernel { filesystem } => format!(
-            "{filesystem:?} {}",
+            "{filesystem} {}",
             if stat.is_dir() { "object" } else { "attribute" }
         ),
         Kind::Content => "File loop associations".into(),
