@@ -126,7 +126,20 @@ impl History {
             }
         }
     }
-    fn control(&mut self, source: Arc<str>, ch: usize, t: f64, cc: u8, c: &decoder::Channel) {
+    fn control(&mut self, source: Arc<str>, ch: usize, t: f64, cc: u8, port: &decoder::Port) {
+        let c = &port.channels[ch];
+        if matches!(cc, 6 | 64 | 120 | 121 | 123..=127) {
+            // Match the decoder's sounding keys, including notes held by CC64.
+            for n in self
+                .notes
+                .iter_mut()
+                .filter(|n| n.source == source && n.stop.is_none())
+            {
+                if port.channels[n.ch].keys[n.key as usize] == 0 {
+                    n.stop = Some(t);
+                }
+            }
+        }
         if cc == 121 {
             self.lanes.retain(|id, _| {
                 id.source != source
@@ -134,15 +147,6 @@ impl History {
                     || matches!(id.kind, Kind::Keys | Kind::Velocity | Kind::Program)
             });
             return;
-        }
-        if matches!(cc, 120 | 123..=127) {
-            for n in self
-                .notes
-                .iter_mut()
-                .filter(|n| n.source == source && n.ch == ch && n.stop.is_none())
-            {
-                n.stop = Some(t);
-            }
         }
         let mut record = |kind, v| {
             self.point(
@@ -236,10 +240,12 @@ impl Scope {
             )
         };
         match bytes[0] & 0xf0 {
-            0x80 => self.history.key(source.clone(), ch, t, bytes[1], 0),
-            0x90 => self.history.key(source.clone(), ch, t, bytes[1], bytes[2]),
+            0x90 if bytes[2] != 0 => self.history.key(source.clone(), ch, t, bytes[1], bytes[2]),
+            0x80 | 0x90 if c.keys[bytes[1] as usize] == 0 => {
+                self.history.key(source.clone(), ch, t, bytes[1], 0)
+            }
             0xa0 => push(Kind::Poly(bytes[1]), bytes[2] as f32),
-            0xb0 => self.history.control(source.clone(), ch, t, bytes[1], c),
+            0xb0 => self.history.control(source.clone(), ch, t, bytes[1], port),
             0xc0 => push(Kind::Program, bytes[1] as f32),
             0xd0 => push(Kind::Pressure, bytes[1] as f32),
             0xe0 => push(Kind::Bend, c.bend as f32),

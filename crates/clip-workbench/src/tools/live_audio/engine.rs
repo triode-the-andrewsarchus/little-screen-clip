@@ -1,4 +1,5 @@
-//! No file I/O, mutexes or analysis on the PipeWire data thread.
+//! No file I/O, locks or heap allocation on the PipeWire data thread.
+mod feedback;
 pub(super) mod mix;
 pub(super) mod noise;
 use super::{Route, Signal, effects::Chain};
@@ -18,6 +19,8 @@ pub struct Controls {
     pub stop: AtomicBool,
     mix: Parameters,
     pub matching: AtomicBool,
+    /// Nonzero until the user acknowledges a suspected feedback event.
+    pub feedback_hz: AtomicU32,
     pub frequency: AtomicU32,
     pub end: AtomicU32,
     pub seconds: AtomicU32,
@@ -232,6 +235,7 @@ pub struct Engine {
     wiring: Wiring,
     tone: Tone,
     matcher: Match,
+    guard: Option<feedback::Guard>,
     effects: Chain,
     queue: rtrb::Producer<Frame>,
     gains: Ramp,
@@ -262,13 +266,15 @@ impl Engine {
             controls,
             queue,
             matcher: Match::new(rate),
+            guard: (route == Route::Mic && wiring.monitors).then(|| feedback::Guard::new(rate)),
             tone: Tone::default(),
             block: Box::new([Sample::default(); BLOCK]),
         }
     }
     pub fn process(&mut self, inputs: [&[f32]; 3], mut outputs: [&mut [f32]; 3], count: usize) {
         let c = &*self.controls;
-        self.gains.set(c.mix.read(self.wiring));
+        let mut monitor =
+            feedback::Monitor::prepare(c, self.wiring, &mut self.guard, &mut self.gains);
         let matched = c.matching.load(Relaxed);
         let wave = c.wave.load(Relaxed);
         let (start, end, seconds) = (value(&c.frequency), value(&c.end), value(&c.seconds));
@@ -294,7 +300,7 @@ impl Engine {
             for (i, s) in block.iter_mut().enumerate() {
                 let f = &mut s.frame;
                 f.audio = f.audio.map(|x| finite(x * s.mix[Master]));
-                f.stages.monitor = f.audio.map(|x| x * s.mix[Monitor]);
+                f.stages.monitor = monitor.output(f, s.mix[Monitor]);
                 let [l, r] = f.stages.monitor;
                 for (out, v) in outputs.iter_mut().zip([l, r, f.stages.send]) {
                     if let Some(slot) = out.get_mut(offset + i) {
@@ -305,6 +311,9 @@ impl Engine {
                     c.dropped.fetch_add(1, Relaxed);
                 }
             }
+        }
+        if monitor.muted {
+            self.gains.mute_monitor();
         }
     }
 }

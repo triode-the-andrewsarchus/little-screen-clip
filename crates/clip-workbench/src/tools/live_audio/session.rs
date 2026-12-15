@@ -2,6 +2,7 @@
 use super::{
     Setup,
     backend::{Graph, Ports},
+    calibration::{Measurement, ResultDb},
     effects::Chain,
     engine::{Controls, Engine, Frame},
     meter::{Analysis, Analyzer, Meter},
@@ -23,10 +24,12 @@ pub enum Command {
     Finish,
     Reset,
     Analysis(Analysis),
+    Measure(Option<Instant>),
 }
 pub enum Event {
     Ports(Ports),
     Started,
+    Measured(Instant, ResultDb),
     Take(Option<String>),
     Error(String),
     Saved(PathBuf),
@@ -97,6 +100,22 @@ impl Session {
     }
 }
 
+fn check_stream(c: &Controls, rate: u32, last: Instant) -> Result<(), String> {
+    let actual = c.actual_rate.load(Relaxed);
+    if actual != 0 && actual != rate {
+        return Err(format!(
+            "PipeWire is running at {actual} Hz. Select this rate on Live rig."
+        ));
+    }
+    if c.failed.load(Relaxed) {
+        return Err("The effect processor stopped unexpectedly".into());
+    }
+    if last.elapsed() > Duration::from_secs(3) {
+        return Err("No audio frames. Check the selected PipeWire connections.".into());
+    }
+    Ok(())
+}
+
 fn run(
     graph: &Graph,
     c: &Controls,
@@ -108,20 +127,10 @@ fn run(
 ) -> Result<(), String> {
     let mut last = Instant::now();
     let mut started = false;
+    let mut measurement = None;
     while !c.stop.load(Relaxed) {
         graph.poll()?;
-        let rate = c.actual_rate.load(Relaxed);
-        if rate != 0 && rate != recorder.rate {
-            return Err(format!(
-                "PipeWire is running at {rate} Hz. Select this rate on Live rig."
-            ));
-        }
-        if c.failed.load(Relaxed) {
-            return Err("The effect processor stopped unexpectedly".into());
-        }
-        if last.elapsed() > Duration::from_secs(3) {
-            return Err("No audio frames. Check the selected PipeWire connections.".into());
-        }
+        check_stream(c, recorder.rate, last)?;
         if !data.is_empty() {
             last = Instant::now();
             if !started {
@@ -135,11 +144,22 @@ fn run(
                 Command::Finish => recorder.finish(),
                 Command::Reset => meter.reset(),
                 Command::Analysis(settings) => meter.configure(settings),
+                Command::Measure(token) => {
+                    measurement = token.map(|start| {
+                        Measurement::new(start, recorder.rate, c.dropped.load(Relaxed))
+                    })
+                }
             }
         }
         for _ in 0..data.slots() {
             let Ok(frame) = data.pop() else { break };
             recorder.write(frame.audio);
+            if let Some(pass) = &mut measurement
+                && let Some(result) = pass.push(frame.stages.mic, c.dropped.load(Relaxed))
+            {
+                let _ = recorder.events.send(Event::Measured(pass.start, result));
+                measurement = None;
+            }
             meter.push(frame);
             if meter.ready() {
                 let _ = tx.try_send(meter.read()?);

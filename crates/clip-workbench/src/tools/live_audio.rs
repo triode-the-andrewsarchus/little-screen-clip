@@ -1,5 +1,6 @@
 //! Live tools share a single explicitly started rig across views.
 mod backend;
+mod calibration;
 pub(super) mod capture;
 mod compressor;
 mod effects;
@@ -234,6 +235,7 @@ pub(super) struct State {
     last_saved: Option<BTreeMap<String, String>>,
     setup: Setup,
     signal: Signal,
+    calibration: calibration::Pass,
     ports: backend::Ports,
     controls: Arc<Controls>,
     session: Option<Session>,
@@ -305,6 +307,7 @@ impl State {
     pub(super) fn suspend(&mut self) {
         self.neck.stop_preview();
         self.controls.stop.store(true, Relaxed);
+        self.calibration = Default::default();
         self.signal.monitor = false;
         self.poll();
     }
@@ -318,6 +321,7 @@ impl State {
             return;
         }
         self.controls = Default::default();
+        self.calibration = Default::default();
         self.error.clear();
         self.scanning = scan;
         self.started = false;
@@ -350,6 +354,12 @@ impl State {
                     }
                 }
                 Event::Started => self.started = true,
+                Event::Measured(start, result)
+                    if self.controls.feedback_hz.load(Relaxed) == 0 && !done =>
+                {
+                    self.calibration.apply(start, result, &mut self.signal)
+                }
+                Event::Measured(..) => {}
                 Event::Take(path) => self.recording = path.map(|p| (p, Instant::now())),
                 Event::Saved(path) => {
                     self.saved = path.display().to_string();
@@ -376,6 +386,8 @@ impl State {
         }
         if done && let Some(session) = self.session.take() {
             self.started = false;
+            self.controls.feedback_hz.store(0, Relaxed);
+            self.calibration = Default::default();
             if !self.scanning {
                 self.signal.monitor = false;
                 self.meter = Default::default();
@@ -417,6 +429,7 @@ impl State {
         if index < 5 || self.session.is_some() {
             self.toolbar(ui, index);
         }
+        self.mic_status(ui);
         if !self.error.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.error);
         }
@@ -455,6 +468,7 @@ impl State {
             self.last_input = Some(self.setup.route);
         }
         self.setup.route = route;
+        self.calibration = Default::default();
         self.signal.monitor = false;
         self.meter = Default::default();
         self.trace.clear();
@@ -524,7 +538,7 @@ impl State {
             self.transport(ui, index);
             if index != 0 && self.setup.monitors() {
                 ui.separator();
-                ui.checkbox(&mut self.signal.monitor, "Monitor")
+                ui.add_enabled(self.controls.feedback_hz.load(Relaxed)==0,egui::Checkbox::new(&mut self.signal.monitor, "Monitor"))
                     .on_hover_text(
                         "Listen through the stereo outputs. Recording and the hardware send stay independent.",
                     );

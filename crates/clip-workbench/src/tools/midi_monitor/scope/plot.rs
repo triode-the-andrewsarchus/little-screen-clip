@@ -1,5 +1,5 @@
 use super::{History, Kind, Lane, Ui, decoder};
-use crate::tools::view;
+use crate::tools::{midi_monitor::chord, view};
 use egui::Color32;
 mod meter;
 mod overlay;
@@ -195,7 +195,10 @@ impl Graph<'_> {
         let p = ui.painter_at(outer);
         let kind = self.lane.kind;
         let inner = outer.shrink2(vec2(9., 5.));
-        let r = plot_rect(outer, self.compact);
+        let mut r = plot_rect(outer, self.compact);
+        if !self.compact && kind == Kind::Keys {
+            r.min.y += 15.;
+        }
         let cursor = self.hover(&response).or(self.window.cursor);
         self.caption(&p, inner, r, cursor);
         self.grid(&p, r, inner);
@@ -267,13 +270,18 @@ impl Graph<'_> {
                 .notes()
                 .rev()
                 .filter(|n| n.start <= t && n.stop.is_none_or(|end| end > t));
-            return match active.clone().count() {
+            let chord = chord::name(active.clone().map(|n| n.key));
+            let notes = match active.clone().count() {
                 0 => "—".into(),
-                1..=3 => active
+                count if count <= 3 || (count == 4 && chord.is_some()) => active
                     .map(|n| decoder::note(n.key))
                     .collect::<Vec<_>>()
                     .join(" "),
                 count => format!("{count} notes"),
+            };
+            return match chord {
+                Some(symbol) => format!("{symbol}\n{notes}"),
+                None => notes,
             };
         }
         let mut values = self
@@ -496,5 +504,51 @@ mod tests {
         assert_eq!(g.readout(Some(0.7)), "E4 C4");
         assert_eq!(g.readout(Some(1.)), "C4");
         assert_eq!(g.readout(Some(1.55)), "—");
+    }
+
+    #[test]
+    fn merged_chord_at_cursor_includes_member_notes_until_manager_releases_pedal() {
+        let mut scope = super::super::Scope::default();
+        let mut port = decoder::Port::default();
+        let source = "keyboard".into();
+        for (i, bytes) in [
+            [0xb0, 101, 0],
+            [0xb0, 100, 6],
+            [0xb0, 6, 3],
+            [0x91, 60, 95],
+            [0x92, 64, 90],
+            [0x93, 67, 80],
+            [0xb0, 64, 127],
+            [0x83, 67, 0],
+            [0xb0, 64, 0],
+        ]
+        .iter()
+        .enumerate()
+        {
+            let d = port.parse(bytes, i as u64);
+            scope.track(&source, i as f64, i as u64, bytes, d.channel, &port);
+        }
+        let h = &scope.history;
+        let lanes: Vec<_> = h
+            .lanes
+            .keys()
+            .filter(|lane| lane.kind == Kind::Keys)
+            .collect();
+        let graph = Graph {
+            inks: &Inks::default(),
+            history: h,
+            lane: lanes[0],
+            peers: &lanes[1..],
+            merged: true,
+            compact: true,
+            window: Window {
+                end: 9.,
+                span: 9.,
+                cursor: None,
+            },
+        };
+        assert_eq!(graph.readout(Some(4.5)), "E4 C4");
+        assert_eq!(graph.readout(Some(7.5)), "C\nG4 E4 C4");
+        assert_eq!(graph.readout(None), "E4 C4");
     }
 }

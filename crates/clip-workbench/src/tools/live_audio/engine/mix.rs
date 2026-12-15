@@ -159,6 +159,12 @@ impl Ramp {
             target: current,
         }
     }
+    // A feedback trip must not resume a partly completed fade on reset.
+    pub fn mute_monitor(&mut self) {
+        self.current[Monitor] = 0.;
+        self.target[Monitor] = 0.;
+        self.remaining[Monitor as usize] = 0;
+    }
     pub fn set(&mut self, target: Mix) {
         for i in 0..COUNT {
             if target.0[i] != self.target.0[i] {
