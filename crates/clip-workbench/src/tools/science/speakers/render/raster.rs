@@ -39,6 +39,13 @@ impl CameraFrame {
             half: V::new(w * (0.5 + camera.pan[0]), h * (0.5 + camera.pan[1]), 0.),
         }
     }
+    pub(super) fn mirrored_depth(mut self, depth: f32) -> Self {
+        self.focus.z = depth - self.focus.z;
+        self.right.z *= -1.;
+        self.down.z *= -1.;
+        self.eye.z *= -1.;
+        self
+    }
     pub(super) fn project(&self, v: V) -> V {
         let v = v - self.focus;
         self.half + V::new(v.dot(&self.right), v.dot(&self.down), v.dot(&self.eye)) * self.scale
@@ -67,6 +74,7 @@ pub(super) struct Canvas<'a> {
     depth: Vec<f32>,
     cancel: &'a AtomicBool,
     wood: V,
+    pub rear: bool,
 }
 
 impl<'a> Canvas<'a> {
@@ -85,6 +93,7 @@ impl<'a> Canvas<'a> {
             depth: vec![f32::NEG_INFINITY; size[0] * size[1]],
             cancel,
             wood: finish.wood(),
+            rear: false,
         }
     }
     pub(super) fn vertex(&self, position: V, attr: V) -> Vertex {
@@ -97,7 +106,7 @@ impl<'a> Canvas<'a> {
         self.triangle(a, b, c, surface);
         self.triangle(a, c, d, surface);
     }
-    fn triangle(&mut self, a: Vertex, b: Vertex, c: Vertex, surface: Surface) {
+    pub(super) fn triangle(&mut self, a: Vertex, b: Vertex, c: Vertex, surface: Surface) {
         let u = b.pos - a.pos;
         let v = c.pos - a.pos;
         let det = u.x * v.y - u.y * v.x;
@@ -148,6 +157,9 @@ impl<'a> Canvas<'a> {
         };
         if baffle
             && self.body.openings.iter().any(|a| {
+                if self.rear && !a.driver() {
+                    return false;
+                }
                 let x = (attr.x - a.center[0] as f32).abs();
                 let y = (attr.y - a.center[1] as f32).abs();
                 let r = a.cut[0] as f32 * 0.5;

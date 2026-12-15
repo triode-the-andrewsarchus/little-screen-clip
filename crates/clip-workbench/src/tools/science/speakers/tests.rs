@@ -283,3 +283,112 @@ fn log_sweep_is_invertible_and_equivalent_wiring_matches_with_series_parallel() 
         assert!((curve.points[i].delay - actual.delay).abs() < 0.07);
     }
 }
+
+#[test]
+fn profiles_and_braces_preserve_the_selected_air_volume() {
+    use super::design::{Brace, Shape};
+    for shape in [
+        Shape::Rectangle,
+        Shape::Wedge,
+        Shape::Wedge2,
+        Shape::Hexagon,
+    ] {
+        for brace in [Brace::None, Brace::Window, Brace::Cross, Brace::Shelf] {
+            let mut p = Project {
+                brace,
+                ..Default::default()
+            };
+            p.set_shape(shape);
+            p.fit();
+            let s = p.size().unwrap();
+            near(s.gross, s.net + s.drivers + s.vents + s.braces);
+            assert_eq!(s.braces > 0., brace != Brace::None);
+            let g = Geometry::new(&p, s);
+            let section = if shape == Shape::Hexagon {
+                (g.height - 2. * g.wall).powi(2) * 3f64.sqrt() / 2.
+            } else {
+                (g.width - 2. * g.wall) * (g.height - 2. * g.wall)
+            };
+            let mut sum = 0.;
+            for i in 0..1000 {
+                let y = g.wall + (g.height - 2. * g.wall) * (i as f64 + 0.5) / 1000.;
+                sum += g.depth - g.wall - shape.inset(g.height, y, g.wall);
+            }
+            assert!((s.gross - sum * section * 1e-9).abs() < 1e-4);
+            p.set_fixed(true).unwrap();
+            near(p.size().unwrap().net, s.net);
+            assert_eq!(
+                Project::read(&serde_json::to_string(&p).unwrap())
+                    .unwrap()
+                    .shape,
+                shape
+            );
+        }
+    }
+}
+
+#[test]
+fn opposed_pairs_share_one_airspace_and_mirror_rear_cutouts() {
+    use super::design::Shape;
+    let mut p = Project {
+        opposed: true,
+        ..Default::default()
+    };
+    p.set_count(1, true);
+    assert_eq!((p.count, p.face_count()), (2, 1));
+    p.offsets[0][0] = 3.;
+    let g = Geometry::new(&p, p.size().unwrap());
+    assert!(g.faults(&p).is_empty());
+    near(g.rear_gap(true), g.depth - 2. * g.basket);
+    assert_eq!(g.svg().matches("<circle ").count(), 4);
+    assert!(
+        g.svg()
+            .contains(&format!("cx=\"{}\"", g.width - g.openings[0].center[0]))
+    );
+    p.fixed = true;
+    p.depth = p.driver.depth * 2.;
+    assert!(
+        Geometry::new(&p, p.size().unwrap())
+            .faults(&p)
+            .iter()
+            .any(|s| s.contains("Opposed"))
+    );
+    p.set_shape(Shape::Wedge);
+    assert!(!p.opposed);
+}
+
+#[test]
+fn hexagon_checks_slanted_edges_and_has_six_equal_sides() {
+    use super::design::Shape;
+    let mut p = Project::default();
+    p.set_shape(Shape::Hexagon);
+    p.fit();
+    let g = Geometry::new(&p, p.size().unwrap());
+    let points = g.profile(0.);
+    for pair in points.windows(2) {
+        near(
+            (pair[0][0] - pair[1][0]).hypot(pair[0][1] - pair[1][1]),
+            g.width / 2.,
+        );
+    }
+    assert!(g.openings.iter().all(|o| o.inside(&p)));
+    let mut port = *g.openings.last().unwrap();
+    port.center[0] = p.wall + port.outer[0] / 2. + 3.;
+    assert!(!port.inside(&p));
+}
+
+#[test]
+fn hex_fit_clears_slopes_for_multidriver_arrays_and_slots() {
+    for n in 1..=8 {
+        for slot in [false, true] {
+            let mut p = Project::default();
+            p.set_shape(super::design::Shape::Hexagon);
+            p.vent.slot = slot;
+            p.set_count(n, true);
+            let g = Geometry::new(&p, p.size().unwrap());
+            for o in &g.openings {
+                assert!(o.inside(&p), "{n} {} {:?}", slot, o);
+            }
+        }
+    }
+}

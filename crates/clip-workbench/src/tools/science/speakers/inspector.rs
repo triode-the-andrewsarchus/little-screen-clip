@@ -1,6 +1,6 @@
 use super::{
     Cabinet,
-    design::{MAX_PORTS, Project},
+    design::{Brace, Driver, MAX_PORTS, Project, Shape},
     units::Units,
     view,
 };
@@ -33,7 +33,7 @@ impl Cabinet {
         let u = self.units;
         ui.push_id(self.section as usize, |ui| match self.section {
             Section::Box => self.enclosure(ui),
-            Section::Driver => driver(ui, &mut self.project, u),
+            Section::Driver => driver(ui, &mut self.project, u, !self.keep_box),
             Section::Drive => drive(ui, &mut self.project),
             Section::Project => self.transfer(ui),
         });
@@ -41,6 +41,8 @@ impl Cabinet {
     fn enclosure(&mut self, ui: &mut Ui) {
         let p = &mut self.project;
         let u = self.units;
+        geometry_options(ui, p, !self.keep_box);
+        ui.separator();
         ui.horizontal_wrapped(|ui| {
             for (fixed, title, hint) in [
                 (
@@ -85,28 +87,199 @@ impl Cabinet {
                 p.fit();
             }
         });
-        u.edit(ui, "Width", &mut p.width, 50.0..=10000., 1., "mm");
-        u.edit(ui, "Height", &mut p.height, 50.0..=10000., 1., "mm");
+        let min_width = if p.shape == Shape::Hexagon {
+            // The height of a regular hexagon is sqrt(3) / 2 of its width.
+            // Round up to the next editable micron.
+            (100_000.0 / 3.0_f64.sqrt()).ceil() / 1000.
+        } else {
+            50.
+        };
+        u.edit(ui, "Width", &mut p.width, min_width..=10000., 1., "mm");
+        if p.shape == Shape::Hexagon {
+            p.width = p.width.max(min_width);
+            p.height = p.hex_height();
+            ui.horizontal(|ui| {
+                let width = (ui.available_width() - 125.).clamp(108., 220.);
+                view::aligned(
+                    ui,
+                    width,
+                    ui.spacing().interact_size.y,
+                    egui::Label::new("Height · auto"),
+                );
+                ui.monospace(u.length(p.height))
+                    .on_hover_text("A regular hexagon derives its height from its width.");
+            });
+        } else {
+            u.edit(ui, "Height", &mut p.height, 50.0..=10000., 1., "mm");
+        }
         if p.fixed {
             u.edit(ui, "Depth", &mut p.depth, 5.0..=10000., 1., "mm");
         }
         u.edit(ui, "Panel thickness", &mut p.wall, 1.0..=150., 0.5, "mm");
-        u.edit(ui, "Braces & other", &mut p.extra, 0.0..=500., 0.05, "L");
-        if p.count > 1 {
-            ui.horizontal(|ui| {
-                ui.label("Woofer columns");
-                if ui
-                    .add(DragValue::new(&mut p.columns).range(1..=p.count))
-                    .changed()
-                {
-                    p.clear_offsets();
-                }
-            });
-        }
+        stock(ui, p, u);
+        ui.separator();
+        ui.strong("Bracing");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            for (brace, name, hint) in [
+                (Brace::None, "None", "No modeled brace"),
+                (
+                    Brace::Window,
+                    "Window",
+                    "Centered window opening at 76% of each inside span",
+                ),
+                (
+                    Brace::Cross,
+                    "Cross",
+                    "Shelf plus a vertical rib spanning 16% of the inside width",
+                ),
+                (
+                    Brace::Shelf,
+                    "Shelf",
+                    "Horizontal band spanning 16% of the inside height",
+                ),
+            ] {
+                ui.selectable_value(&mut p.brace, brace, name)
+                    .on_hover_text(hint);
+            }
+        });
+        u.edit(ui, "Other solids", &mut p.extra, 0.0..=500., 0.05, "L");
+        ui.weak("Extra volume displaced beyond the modeled brace.");
         if p.vented {
             vent(ui, p, u);
         }
     }
+}
+
+fn geometry_options(ui: &mut Ui, p: &mut Project, scale: bool) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.;
+        let width = (ui.available_width() - 12.) / 4.;
+        for (shape, label, description) in [
+            (Shape::Rectangle, "Box", "Rectangular enclosure"),
+            (
+                Shape::Wedge,
+                "Wedge",
+                "Back slopes 1:3 over the full height",
+            ),
+            (
+                Shape::Wedge2,
+                "Half",
+                "Only the upper half of the back slopes, at 2:3",
+            ),
+            (Shape::Hexagon, "Hex", "Regular hexagonal baffle"),
+        ] {
+            let selected = p.shape == shape;
+            let button = egui::Button::selectable(
+                selected,
+                egui::RichText::new(format!("\n{label}")).size(14.),
+            );
+            let response = ui
+                .add_sized([width, 50.], button)
+                .on_hover_text(description);
+            let ink = if selected {
+                ui.visuals().selection.stroke.color
+            } else {
+                ui.visuals().text_color()
+            };
+            let center = response.rect.center_top() + vec2(0., 14.);
+            let points = profile(shape)
+                .iter()
+                .map(|[x, y]| center + vec2(*x, *y))
+                .collect();
+            ui.painter()
+                .add(egui::Shape::closed_line(points, (1.5, ink)));
+            if response.clicked() && !selected {
+                p.set_shape(shape);
+                if scale && !p.fixed {
+                    p.fit();
+                }
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        let allowed = matches!(p.shape, Shape::Rectangle | Shape::Hexagon);
+        if ui
+            .add_enabled(
+                allowed,
+                egui::Checkbox::new(&mut p.opposed, "Opposed pairs"),
+            )
+            .on_hover_text(
+                "Match woofers on the front and back. Rounds up to pairs and refits both faces.",
+            )
+            .on_disabled_hover_text("Sloping backs cannot take opposed drivers.")
+            .changed()
+        {
+            p.set_count(p.count, scale && !p.fixed);
+            p.fit();
+        }
+        let n = p.face_count();
+        if n > 1 {
+            ui.label("Columns");
+            if ui
+                .add(DragValue::new(&mut p.columns).range(1..=n))
+                .accessible_name("Woofer columns per face")
+                .changed()
+            {
+                p.clear_offsets();
+            }
+        }
+    });
+}
+
+/// Side profiles for the two slopes. The hexagon is seen from the front.
+fn profile(shape: Shape) -> &'static [[f32; 2]] {
+    match shape {
+        Shape::Rectangle => &[[-12., -8.], [12., -8.], [12., 8.], [-12., 8.]],
+        Shape::Wedge => &[[-12., -8.], [6.67, -8.], [12., 8.], [-12., 8.]],
+        Shape::Wedge2 => &[[-12., -8.], [6.67, -8.], [12., 0.], [12., 8.], [-12., 8.]],
+        Shape::Hexagon => &[
+            [-10., 0.],
+            [-5., -8.66],
+            [5., -8.66],
+            [10., 0.],
+            [5., 8.66],
+            [-5., 8.66],
+        ],
+    }
+}
+fn stock(ui: &mut Ui, p: &mut Project, u: Units) {
+    let panels: &[(&str, f64)] = match u {
+        Units::Metric => &[
+            ("9", 9.),
+            ("12", 12.),
+            ("15", 15.),
+            ("18", 18.),
+            ("19", 19.),
+            ("21", 21.),
+            ("25", 25.),
+        ],
+        Units::Imperial => &[
+            ("3/8", 0.375),
+            ("1/2", 0.5),
+            ("5/8", 0.625),
+            ("3/4", 0.75),
+            ("1", 1.),
+        ],
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.;
+        ui.spacing_mut().button_padding.x = 5.;
+        let width = (ui.available_width() + 3.) / panels.len() as f32 - 3.;
+        for &(label, value) in panels {
+            let mm = value * u.factor("mm").0;
+            if ui
+                .add_sized(
+                    [width, 28.],
+                    egui::Button::selectable((p.wall - mm).abs() < 1e-6, label),
+                )
+                .on_hover_text(format!("Panel stock  ·  {}", u.length(mm)))
+                .clicked()
+            {
+                p.wall = mm;
+            }
+        }
+    });
 }
 
 fn sealed_target(ui: &mut Ui, p: &mut Project, u: Units) {
@@ -163,19 +336,74 @@ fn vent(ui: &mut Ui, p: &mut Project, u: Units) {
     });
 }
 
-fn driver(ui: &mut Ui, p: &mut Project, u: Units) {
+// Rounded planning estimates, in mm, cm² and litres per woofer. Basket
+// intrusion is an approximate solid volume, not acoustic displacement Vd.
+// A nominal diameter alone cannot determine electrical or suspension data.
+#[derive(Clone, Copy)]
+struct Nominal(&'static str, f64, f64, f64, f64, f64);
+const SIZES: [Nominal; 10] = [
+    Nominal("3", 80., 69., 32., 43., 0.10),
+    Nominal("4", 106., 93., 55., 56., 0.17),
+    Nominal("5¼", 145., 120., 92., 68., 0.35),
+    Nominal("6½", 170., 145., 132., 85., 0.65),
+    Nominal("8", 212., 185., 215., 108., 1.2),
+    Nominal("10", 262., 232., 330., 137., 2.5),
+    Nominal("12", 315., 282., 530., 155., 3.3),
+    Nominal("15", 387., 355., 855., 175., 4.8),
+    Nominal("18", 457., 421., 1160., 207., 6.6),
+    Nominal("21", 547., 504., 1640., 264., 10.5),
+];
+impl Nominal {
+    fn apply(self, d: &mut Driver) {
+        let Self(_, rim, cutout, sd, depth, displacement) = self;
+        d.rim = rim;
+        d.cutout = cutout;
+        d.sd = sd;
+        d.depth = depth;
+        d.displacement = displacement;
+    }
+}
+fn size_options(ui: &mut Ui, p: &mut Project, u: Units, scale: bool) {
+    ui.strong("Nominal woofer size · inches");
+    let fit = scale && !p.fixed;
+    for row in SIZES.chunks(5) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            let width = (ui.available_width() - 16.) / 5.;
+            for &size in row {
+                let mut preset = p.driver;
+                size.apply(&mut preset);
+                let button = egui::Button::selectable(preset == p.driver, size.0);
+                let info = format!(
+                    "Frame · cutout · depth\n{}\n{}",
+                    u.dimensions(&[preset.rim, preset.cutout, preset.depth]),
+                    if fit {
+                        "Refits the baffle"
+                    } else {
+                        "Keeps box dimensions"
+                    }
+                );
+                if ui
+                    .add_sized([width, 28.], button)
+                    .on_hover_text(info)
+                    .clicked()
+                {
+                    p.driver = preset;
+                    if fit {
+                        p.fit();
+                    }
+                }
+            }
+        });
+    }
+    ui.weak("Estimates mounting and Sd only. Check the actual driver before cutting.");
+}
+
+fn driver(ui: &mut Ui, p: &mut Project, u: Units, scale: bool) {
+    size_options(ui, p, u, scale);
     let d = &mut p.driver;
-    ui.strong("Per woofer · Thiele/Small");
-    u.edit(ui, "Fs · resonance", &mut d.fs, 1.0..=500., 0.1, "Hz");
-    u.edit(ui, "Vas · compliance", &mut d.vas, 0.001..=5000., 0.1, "L");
-    u.edit(ui, "Qts · total", &mut d.qts, 0.02..=5., 0.005, "");
-    u.edit(ui, "Qes · electrical", &mut d.qes, 0.02..=10., 0.005, "");
-    u.edit(ui, "Sd · piston area", &mut d.sd, 1.0..=5000., 0.5, "cm²");
-    u.edit(ui, "Xmax · one way", &mut d.xmax, 0.01..=120., 0.1, "mm");
-    u.edit(ui, "Re · DC resistance", &mut d.re, 0.05..=100., 0.05, "Ω");
-    u.edit(ui, "Le · inductance", &mut d.le, 0.0..=200., 0.01, "mH");
     ui.separator();
-    ui.strong("Mounting");
+    ui.strong("Mounting · one woofer");
     u.edit(ui, "Frame diameter", &mut d.rim, 5.0..=2000., 1., "mm");
     u.edit(ui, "Cutout diameter", &mut d.cutout, 3.0..=2000., 1., "mm");
     u.edit(ui, "Mounting depth", &mut d.depth, 1.0..=3000., 1., "mm");
@@ -187,7 +415,40 @@ fn driver(ui: &mut Ui, p: &mut Project, u: Units) {
         0.05,
         "L",
     );
-    ui.weak("Enter the manufacturer's values for one driver. The box uses matching, in-phase woofers in a shared chamber.");
+    u.edit(ui, "Sd · piston area", &mut d.sd, 1.0..=5000., 0.5, "cm²");
+    ui.separator();
+    ui.strong("Driver data · unchanged by size");
+    ui.weak("Use Thiele/Small data for one woofer.");
+    u.edit(ui, "Fs · resonance", &mut d.fs, 1.0..=500., 0.1, "Hz");
+    u.edit(ui, "Vas · compliance", &mut d.vas, 0.001..=5000., 0.1, "L");
+    u.edit(ui, "Qts · total", &mut d.qts, 0.02..=5., 0.005, "");
+    u.edit(ui, "Qes · electrical", &mut d.qes, 0.02..=10., 0.005, "");
+    u.edit(ui, "Xmax · one way", &mut d.xmax, 0.01..=120., 0.1, "mm");
+    u.edit(ui, "Re · DC resistance", &mut d.re, 0.05..=100., 0.05, "Ω");
+    u.edit(ui, "Le · inductance", &mut d.le, 0.0..=200., 0.01, "mH");
+    ui.weak("Matching, in-phase woofers share one chamber.");
+}
+#[test]
+fn nominal_sizes_keep_independent_driver_parameters() {
+    let mut d = Driver {
+        fs: 42.,
+        vas: 120.,
+        qes: 0.61,
+        qts: 0.42,
+        xmax: 8.,
+        le: 2.,
+        re: 3.3,
+        ..Driver::default()
+    };
+    for size in SIZES {
+        size.apply(&mut d);
+        assert_eq!(
+            [d.fs, d.vas, d.qes, d.qts, d.xmax, d.le, d.re],
+            [42., 120., 0.61, 0.42, 8., 2., 3.3]
+        );
+        assert!(d.rim > d.cutout && d.depth > 0. && d.displacement > 0.);
+        assert!(d.sd * 100. < std::f64::consts::PI * (d.cutout * 0.5).powi(2));
+    }
 }
 
 pub fn wiring_control(ui: &mut Ui, p: &mut Project) {

@@ -2,6 +2,7 @@
 //! fabrication templates consume the same resolved cabinet dimensions.
 mod acoustics;
 mod build;
+mod cabinet;
 mod chart;
 mod design;
 mod geometry;
@@ -112,8 +113,8 @@ impl Study {
         let warn = ui.visuals().warn_fg_color;
         if let Some(error) = self.faults.first() {
             ui.colored_label(warn, error);
-        } else if p.vented && g.depth - g.wall - g.length < p.vent.equivalent_diameter() {
-            ui.colored_label(warn, "Less than one port diameter to the back wall.");
+        } else if p.vented && g.rear_gap(false) < p.vent.equivalent_diameter() {
+            ui.colored_label(warn, "Less than one port diameter of free space.");
         }
         if c.peak > p.driver.xmax {
             ui.colored_label(warn, format!("Xmax limit ≈ {:.1} W", c.excursion_power()))
@@ -184,16 +185,17 @@ impl Cabinet {
             ui.separator();
             ui.label("Woofers");
             let mut n = p.count;
-            if ui.add_enabled(n > 1, egui::Button::new("−")).clicked() {
-                n -= 1;
+            let step = if p.opposed { 2 } else { 1 };
+            if ui.add_enabled(n > step, egui::Button::new("−")).clicked() {
+                n -= step;
             }
-            ui.add(DragValue::new(&mut n).range(1..=MAX_DRIVERS))
+            ui.add(DragValue::new(&mut n).range(step..=MAX_DRIVERS))
                 .accessible_name("Woofer count");
             if ui
                 .add_enabled(n < MAX_DRIVERS, egui::Button::new("+"))
                 .clicked()
             {
-                n += 1;
+                n += step;
             }
             if n != p.count {
                 p.set_count(n, !self.keep_box && !p.fixed);
@@ -350,6 +352,9 @@ impl Cabinet {
         read(ui, "Gross", u.volume(study.size.gross));
         read(ui, "Woofers", u.volume(study.size.drivers));
         read(ui, "Ducts", u.volume(study.size.vents));
+        if study.size.braces > 0. {
+            read(ui, "Bracing", u.volume(study.size.braces));
+        }
         read(ui, "Other", u.volume(self.project.extra));
         ui.separator();
         ui.strong("Array");

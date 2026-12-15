@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 mod explorer;
 mod formula;
 mod layouts;
+mod phase;
 
 struct Element {
     symbol: &'static str,
@@ -164,10 +165,36 @@ impl Chemistry {
                 } else {
                     format!("Group {group} · Period {row}")
                 };
-                ui.weak(format!("{} · {position}", e.family));
+                ui.label(
+                    RichText::new(format!("{} · {position}", e.family))
+                        .weak()
+                        .size(13.),
+                );
             });
         });
+        self.navigation(ui);
         ui.separator();
+        let id = ui.make_persistent_id("element-properties");
+        let changed = ui.data_mut(|d| {
+            let last = d.get_temp_mut_or_default::<usize>(id);
+            std::mem::replace(last, self.atom) != self.atom
+        });
+        let height = (ui.clip_rect().bottom() - ui.cursor().top() - 16.).max(240.);
+        let mut area = egui::ScrollArea::vertical()
+            .id_salt(id)
+            .auto_shrink([false, true])
+            .max_height(height);
+        if changed {
+            area = area.vertical_scroll_offset(0.);
+        }
+        area.show(ui, |ui| {
+            phase::show(ui, e);
+            ui.separator();
+            self.properties(ui, e);
+        });
+    }
+
+    fn properties(&self, ui: &mut Ui, e: &Element) {
         value(
             ui,
             if isotope(self.atom) {
@@ -178,34 +205,43 @@ impl Chemistry {
             format!("{} u", e.mass),
         );
         value(ui, "Standard state", e.state);
-        value(ui, "Configuration", e.orbitals);
+        if matches!(e.symbol, "C" | "As") {
+            value(ui, "Sublimation", format!("{} K", e.properties[5]));
+        } else {
+            for (i, label) in [(4, "Melting point"), (5, "Boiling point")] {
+                if !e.properties[i].is_empty() && !(e.symbol == "He" && i == 4) {
+                    value(ui, label, format!("{} K", e.properties[i]));
+                }
+            }
+        }
         ui.separator();
-        for (s, (label, unit)) in e.properties.iter().zip([
+        value(ui, "Configuration", e.orbitals);
+        for (s, (label, unit)) in e.properties[..4].iter().chain(&e.properties[6..]).zip([
             ("Electronegativity", ""),
             ("Radius", "pm"),
             ("Ionization", "eV"),
             ("Oxidation states", ""),
-            ("Melting point", "K"),
-            ("Boiling point", "K"),
             ("Density", "g/cm³"),
         ]) {
             if !s.is_empty() {
                 value(ui, label, format!("{s} {unit}").trim_end());
             }
         }
-        self.navigation(ui);
     }
 
     pub(super) fn formula(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::singleline(&mut self.input)
                     .font(egui::TextStyle::Monospace)
                     .desired_width(330.)
                     .char_limit(1024)
                     .hint_text("Chemical formula"),
             );
-            ui.weak("Neutral formulas · parentheses and brackets · use a middle dot for hydrates");
+            if response.changed() && self.input.contains('.') {
+                self.input = self.input.replace('.', "·");
+            }
+            ui.weak("Neutral formulas · parentheses and brackets · type . for a hydrate dot (·)");
         });
         ui.separator();
         let atoms = match formula::parse(&self.input) {

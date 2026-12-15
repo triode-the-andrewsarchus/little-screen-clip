@@ -15,7 +15,7 @@ pub(super) fn parse(text: &str) -> Result<Atoms, String> {
         .filter(|c| !c.is_whitespace())
         .map(|c| match c {
             '₀'..='₉' => char::from(b'0' + (c as u32 - '₀' as u32) as u8),
-            '⋅' => '·',
+            '.' | '⋅' => '·',
             c => c,
         })
         .collect();
@@ -69,7 +69,6 @@ impl Reader<'_> {
                     group
                 }
                 'A'..='Z' => self.element()?,
-                '.' => return Err("Use · for a hydrate, as in CuSO4·5H2O".into()),
                 _ => {
                     return Err(format!(
                         "Unexpected “{ch}”. Element symbols are case sensitive."
@@ -123,6 +122,7 @@ mod tests {
             Atoms::from([(19, 4), (26, 1), (6, 6), (7, 6)])
         );
         let ions = parse("CuSO4·5H2O").unwrap();
+        assert_eq!(ions, parse("CuSO4.5H2O").unwrap());
         assert_eq!(ions[&8], 9);
         assert_eq!(ions[&1], 10);
         let mass: f64 = ions
@@ -150,4 +150,25 @@ mod tests {
             assert!(parse(s).is_err(), "{s}");
         }
     }
+}
+
+#[test]
+fn formula_editor_replaces_period_and_keeps_the_insertion_point() {
+    use super::Chemistry;
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut h = Harness::builder().with_size([1050., 600.]).build_ui_state(
+        |ui, state: &mut Chemistry| state.formula(ui),
+        Chemistry {
+            input: String::new(),
+            ..Default::default()
+        },
+    );
+    h.get_by_role(egui::accesskit::Role::TextInput).click();
+    h.run();
+    for part in ["CuSO4", ".", "5H2O"] {
+        h.get_by_role(egui::accesskit::Role::TextInput)
+            .type_text(part);
+        h.run();
+    }
+    assert_eq!(h.state().input, "CuSO4·5H2O");
 }

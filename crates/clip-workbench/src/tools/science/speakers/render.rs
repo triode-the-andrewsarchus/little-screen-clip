@@ -1,8 +1,9 @@
 //! Physical panels, through-holes, turned drivers and open ducts, all in mm.
 //! X is right, Y is down, and Z increases from the front face into the box.
 mod hardware;
+mod panels;
 mod raster;
-use super::geometry::Geometry;
+use super::{design::Shape, geometry::Geometry};
 use egui::ColorImage;
 use nalgebra::Vector3;
 use raster::{Canvas, Surface};
@@ -76,6 +77,13 @@ pub fn render(
         }
         canvas.part(opening, gap);
     }
+    if body.opposed {
+        canvas.frame = canvas.frame.mirrored_depth(body.depth as f32);
+        canvas.rear = true;
+        for &opening in body.openings.iter().filter(|o| o.driver()) {
+            canvas.part(opening, gap);
+        }
+    }
     Ok(canvas.pixels)
 }
 
@@ -88,19 +96,42 @@ impl Canvas<'_> {
             g.depth as f32,
             g.wall as f32,
         );
-        self.board(V::new(0., 0., d - t + gap), V::new(w, h, t), false, 2);
-        let view = self.frame.normal();
-        for far in [false, true] {
-            if !cut || far != (view.x > 0.) {
-                let x = if far { w - t + gap } else { -gap };
-                self.board(V::new(x, 0., t), V::new(t, h, d - 2. * t), false, 0);
-            }
-            if !cut || far != (view.y > 0.) {
-                let y = if far { h - t + gap } else { -gap };
-                self.board(V::new(t, y, t), V::new(w - 2. * t, t, d - 2. * t), false, 1);
-            }
+        for rib in &g.ribs {
+            self.plank(rib, g.brace_z as f32, t, false);
+        }
+        if g.shape == Shape::Hexagon {
+            return self.hexagon(gap, cut);
         }
         self.board(V::new(0., 0., -gap), V::new(w, h, t), true, 2);
+        let view = self.frame.normal();
+        let visible = |axis: f32, far: bool| !cut || far != (axis > 0.);
+        let mut sides = Vec::new();
+        let mut ends = Vec::new();
+        for far in [false, true] {
+            if visible(view.x, far) {
+                sides.push(if far { w - t + gap } else { -gap });
+            }
+            if visible(view.y, far) {
+                ends.push(if far { (h - t, gap) } else { (0., -gap) });
+            }
+        }
+        if g.shape != Shape::Rectangle {
+            return self.wedge(gap, &sides, &ends);
+        }
+        self.rear = true;
+        self.board(V::new(0., 0., d - t + gap), V::new(w, h, t), g.opposed, 2);
+        self.rear = false;
+        for x in sides {
+            self.board(V::new(x, 0., t), V::new(t, h, d - 2. * t), false, 0);
+        }
+        for (y, offset) in ends {
+            self.board(
+                V::new(t, y + offset, t),
+                V::new(w - 2. * t, t, d - 2. * t),
+                false,
+                1,
+            );
+        }
     }
 
     /// Each plank has two broad faces and four end/edge faces. A narrow
