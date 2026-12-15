@@ -540,3 +540,44 @@ mod tests {
         assert!(Preset::decode(&toml::Value::try_from(&bad).unwrap()).is_err());
     }
 }
+
+#[test]
+#[ignore = "Writes dry reference WAVs for scripts/compare_fretboard_di.py"]
+fn render_fretboard_references() {
+    let root = std::path::PathBuf::from(
+        std::env::var_os("FRETBOARD_RENDER_DIR")
+            .expect("Set FRETBOARD_RENDER_DIR to a new directory"),
+    );
+    std::fs::create_dir(&root).unwrap();
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48000,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    std::thread::scope(|scope| {
+        for f in FACTORY.iter().flatten() {
+            let dir = root.join(f.name);
+            std::fs::create_dir(&dir).unwrap();
+            scope.spawn(move || {
+                let instrument = &f.preset.instrument;
+                let layout = instrument.neck.layout;
+                for wire in (0..layout.count).step_by(layout.partners()) {
+                    let string = layout.courses() - wire / layout.partners();
+                    for fret in 0..=f.preset.frets.min(22) {
+                        let audio = preview::reference_note(instrument, Position { wire, fret });
+                        let mut wav = hound::WavWriter::create(
+                            dir.join(format!("{string}-{fret}.wav")),
+                            spec,
+                        )
+                        .unwrap();
+                        for sample in audio {
+                            wav.write_sample(sample).unwrap();
+                        }
+                        wav.finalize().unwrap();
+                    }
+                }
+            });
+        }
+    });
+}

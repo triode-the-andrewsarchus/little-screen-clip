@@ -99,11 +99,12 @@ impl StringModel {
         x.max(0.)
     }
 
-    fn damping(self, hz: f32, flex: f32) -> f32 {
-        let loss = self.friction + self.bending_loss * flex / (1. + flex);
-        if !self.bass {
-            return 1.15 + PI * hz * loss;
-        }
+    fn loss(self, flex: f32) -> f32 {
+        self.friction + self.bending_loss * flex / (1. + flex)
+    }
+
+    fn bass_damping(self, hz: f32, flex: f32) -> f32 {
+        let loss = self.loss(flex);
         // Interpolate decay rate vs frequency squared through the 600 Hz
         // and 8 kHz T60 targets of Kemp's bass simulations. Scale the losses
         // for other wraps. Fade toward the shorter high-fret sustain.
@@ -123,6 +124,27 @@ impl StringModel {
         // The mean stretching energy is half the initial potential energy.
         // Limit extrapolation on unrealistically slack custom setups.
         let stretch = (0.5 * extra / self.tension).min(0.1);
+        // Fit to dry guitar recordings. The effective mode number grows
+        // with fret as the speaking length shortens. Normalize excitation
+        // to preserve the first mode even high up the neck.
+        let ratio = 2f32.powf(self.fret as f32 / 12.);
+        let scale = ratio.powi(3);
+        // Bass DIs support more harmonics at release, then roll off
+        // more steeply. Keep the frequency-based bass losses underneath.
+        let (knee, slope, damping, limit) = if self.bass {
+            (20_f32, 0.65, 0.009, 14_f32)
+        } else {
+            (9_f32, 0.35, 0.025, 12_f32)
+        };
+        let rolloff = move |x2: f32| 1. + (x2 / knee.powi(2)).powi(2);
+        // Open notes on the nut retain more high-frequency energy.
+        // Ease into the stopped-string response over the first few frets.
+        let contact = if self.bass {
+            1.
+        } else {
+            (0.2 + 0.27 * self.fret as f32).min(1.)
+        };
+        let first = rolloff(scale);
         (1..=if self.bass { 192 } else { 128 })
             .map(move |i| {
                 let n = i as f32;
@@ -136,11 +158,24 @@ impl StringModel {
                 let stiffness = 1. + flex * self.tension / load;
                 let level = velocity * hz * excitation / (n * n * stiffness);
 
+                // Approximate finite pick release and cap the additional
+                // damping for very short waves. See the dry DI comparisons
+                // in docs/workbench-instruments.md.
+                let x2 = scale * (1. + contact * (n * n - 1.));
+                let release = (first / rolloff(x2)).powf(slope);
+                let material = if self.bass {
+                    // The wrap-dependent term already shortens the ring
+                    // of flatwounds. Avoid counting that loss twice.
+                    self.bass_damping(hz, flex).max(0.58)
+                } else {
+                    0.58 + 0.06 * (ratio - 1.) + PI * hz * self.loss(flex)
+                };
+                let decay = material + damping * (x2 - 1.) / (1. + x2 / limit.powi(2));
                 Mode {
                     hz,
                     phase: 0.,
-                    level: 0.45 * self.sensitivity * level,
-                    decay: self.damping(hz, flex),
+                    level: 0.45 * self.sensitivity * level * release,
+                    decay,
                     glide: (1. + stretch / (1. + flex)).sqrt() - 1.,
                 }
             })
@@ -178,6 +213,42 @@ mod tests {
     }
 
     #[test]
+    fn guitar_preserves_the_fundamental_but_sheds_treble_faster_up_the_neck() {
+        let neck = Neck::new(Layout {
+            bass: false,
+            count: 6,
+        });
+        let pair = |fret| {
+            let model = StringModel::new(&neck, Position { wire: 0, fret }, 440.);
+            let mut modes = model.modes(0.19, 1.);
+            (modes.next().unwrap(), modes.nth(6).unwrap())
+        };
+        let (open, eighth) = pair(0);
+        let (high, upper) = pair(19);
+        assert!((high.level / open.level - 1.).abs() < 0.01);
+        assert!(open.decay < 1. && eighth.decay > 1.5 * open.decay);
+        assert!(upper.level.abs() < 0.35 * eighth.level.abs());
+        assert!(upper.decay > eighth.decay);
+        assert!(high.decay > open.decay && high.decay < upper.decay);
+    }
+
+    #[test]
+    fn bass_keeps_the_low_modes_and_damps_the_upper_partials() {
+        let neck = Neck::new(Layout {
+            bass: true,
+            count: 4,
+        });
+        let mut modes =
+            StringModel::new(&neck, Position { wire: 0, fret: 0 }, 440.).modes(0.19, 1.);
+        let first = modes.next().unwrap();
+        let eighth = modes.nth(6).unwrap();
+        let sixteenth = modes.nth(7).unwrap();
+        assert!(first.decay < 0.7 && eighth.decay > first.decay + 0.3);
+        assert!(sixteenth.decay > eighth.decay);
+        assert!(sixteenth.level.abs() > 0.001 * first.level.abs());
+    }
+
+    #[test]
     fn low_b_uses_bass_core_and_decay_targets_and_flats_use_their_own_mass() {
         let mut neck = Neck::new(Layout {
             bass: true,
@@ -188,13 +259,13 @@ mod tests {
         assert!((bass.tension / 4.44822 - 34.4).abs() < 0.1);
         assert!(bass.modes(0.19, 1.).count() > 128);
         for (hz, seconds) in [(600., 13.), (8000., 0.4)] {
-            assert!((1000f32.ln() / bass.damping(hz, 0.1) - seconds).abs() < 0.01);
+            assert!((1000f32.ln() / bass.bass_damping(hz, 0.1) - seconds).abs() < 0.01);
         }
         neck.wires[0].wrap = Wrap::Flats;
         let flat = StringModel::new(&neck, pos, 440.);
         assert_eq!(bass.hz, flat.hz);
         assert!(flat.tension > bass.tension);
-        assert!(flat.damping(2000., 0.1) > bass.damping(2000., 0.1));
+        assert!(flat.bass_damping(2000., 0.1) > bass.bass_damping(2000., 0.1));
         neck.wires[0].gauge = 100.;
         neck.wires[0].note = 28;
         assert!((neck.wires[0].pounds(true, 34., 440.) - 38.4).abs() < 0.1);

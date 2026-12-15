@@ -65,14 +65,19 @@ impl Coil {
     }
 
     // Norton current and admittance presented to the selector.
-    fn output(&self, jw: C, sample: f32) -> (C, C) {
+    fn output(&self, jw: C, sample: f32, bass: bool) -> (C, C) {
         let source = sample * self.coupling() * self.turns as f32 / 8000.;
         let series = (self.resistance * 1000. + jw * self.inductance).inv();
         let admittance = series + jw * (self.capacitance * 1e-12);
         let current = source * series;
         if self.active {
-            // High-impedance preamp drives the harness through 1 kΩ.
-            let voltage = current / (admittance + 1e-6) * 10f32.powf(self.boost / 20.);
+            // Effective preamp input loading broadens the coil resonance.
+            // The AC coupling corner is lower on bass to pass the low B.
+            // The buffered output still drives the harness through 1 kΩ.
+            let input = admittance + 1. / 135_000. + jw * 270e-12;
+            let corner = if bass { 12. } else { 80. };
+            let coupling = jw / (jw + std::f32::consts::TAU * corner);
+            let voltage = current / input * coupling * 10f32.powf(self.boost / 20.);
             (voltage * 0.001, C::new(0.001, 0.))
         } else {
             (current, admittance)
@@ -141,7 +146,7 @@ impl Rig {
         let mut current = C::default();
         for (i, p) in installed.iter().enumerate() {
             if active[i] && p.kind != 0 {
-                let (src, load) = p.coil.output(jw, samples[i]);
+                let (src, load) = p.coil.output(jw, samples[i], string.site.layout.bass);
                 current += src;
                 y += load;
             }
@@ -159,6 +164,49 @@ impl Rig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffered_bridge_has_a_broad_response_and_keeps_bass_fundamentals() {
+        // Relative to a passive hot bridge into the same cable and DI,
+        // referenced to the mean level at 125, 250 and 500 Hz. See the
+        // Kiiras comparison in docs/workbench-instruments.md.
+        let output = |hz, active, bass| {
+            let coil = Coil {
+                active,
+                resistance: 14.6,
+                inductance: 7.5,
+                ..Coil::default()
+            };
+            let jw = C::new(0., std::f32::consts::TAU * hz);
+            let (current, load) = coil.output(jw, 1., bass);
+            (current / (load + 1e-6 + jw * 470e-12)).norm()
+        };
+        let contrast = |hz| 20. * (output(hz, true, false) / output(hz, false, false)).log10();
+        let reference = (contrast(125.) + contrast(250.) + contrast(500.)) / 3.;
+        let hz = [
+            125., 250., 500., 1000., 1500., 2000., 2500., 3000., 3500., 4000., 5000., 6000., 8000.,
+            10000.,
+        ];
+        let emg = [
+            -2.69, 0.29, 2.40, 1.29, -1.33, -5.42, -6.36, -3.49, -1.99, -0.84, 1.43, 4.42, 8.06,
+            7.18,
+        ];
+        let fluence = [
+            -3.47, -0.69, 4.15, 0.64, -1.30, -4.78, -6.05, -2.63, -2.76, -1.16, 1.39, 4.38, 4.57,
+            4.80,
+        ];
+        for target in [emg, fluence] {
+            let mean_error = hz
+                .iter()
+                .zip(target)
+                .map(|(&f, db)| (contrast(f) - reference - db).abs())
+                .sum::<f32>()
+                / hz.len() as f32;
+            assert!(mean_error < 2.5, "{mean_error} dB");
+        }
+        assert!(output(31., true, true) > 0.9 * output(125., true, true));
+    }
+
     #[test]
     fn cable_loading_and_preamp_isolation_change_response() {
         let neck = Neck::new(Layout {
