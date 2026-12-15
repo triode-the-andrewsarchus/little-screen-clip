@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::view::number_size;
 pub(super) struct Units {
     name: String,
     desc: String,
@@ -141,6 +142,7 @@ impl Units {
                 ui.label("Random delay");
                 ui.add(
                     egui::DragValue::new(&mut self.delay)
+                        .min_size(number_size(ui, "88888 s"))
                         .suffix(" s")
                         .range(0..=86400),
                 );

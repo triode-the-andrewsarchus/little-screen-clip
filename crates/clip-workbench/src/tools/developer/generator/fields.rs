@@ -1,6 +1,7 @@
 //! Type selection takes place in the editor pane so the data preview stays
 //! visible. A field gets its identity only once its type has been chosen.
 use super::model::{Field, Kind, TimeFormat};
+use crate::tools::view::number_size;
 use crate::{Icon, tools::view};
 use egui::{Button, DragValue, TextEdit, Ui, vec2};
 
@@ -289,8 +290,12 @@ fn options(ui: &mut Ui, field: &mut Field) {
             Boolean { true_pct } => percent(ui, "True", true_pct),
             RandomString { length } => {
                 let label = ui.label("Length");
-                ui.add(DragValue::new(length).range(1..=1024))
-                    .labelled_by(label.id);
+                ui.add(
+                    DragValue::new(length)
+                        .min_size(number_size(ui, "8888"))
+                        .range(1..=1024),
+                )
+                .labelled_by(label.id);
             }
             _ => {}
         }
@@ -299,9 +304,14 @@ fn options(ui: &mut Ui, field: &mut Field) {
 }
 fn percent(ui: &mut Ui, title: &str, value: &mut u8) {
     let label = ui.label(title);
-    ui.add(DragValue::new(value).range(0..=100).suffix("%"))
-        .labelled_by(label.id)
-        .on_hover_text(format!("Probability per row · {title}"));
+    ui.add(
+        DragValue::new(value)
+            .min_size(number_size(ui, "888%"))
+            .range(0..=100)
+            .suffix("%"),
+    )
+    .labelled_by(label.id)
+    .on_hover_text(format!("Probability per row · {title}"));
 }
 fn value(ui: &mut Ui, title: &str, text: &mut String, hint: &str, multiline: bool) {
     ui.horizontal(|ui| {

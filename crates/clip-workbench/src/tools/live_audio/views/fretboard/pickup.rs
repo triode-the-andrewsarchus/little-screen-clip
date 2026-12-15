@@ -110,13 +110,16 @@ impl Pickup {
             );
             let old = self.kind;
             egui::ComboBox::from_id_salt(id)
-                .width(122.)
+                .width(145.)
+                .truncate()
                 .selected_text(KINDS[self.kind])
                 .show_ui(ui, |ui| {
                     for (i, name) in KINDS.iter().enumerate() {
                         ui.selectable_value(&mut self.kind, i, *name);
                     }
-                });
+                })
+                .response
+                .accessible_name(format!("{id} pickup type"));
             if old != self.kind && self.kind != 0 {
                 self.coil = Coil::typical(self.kind);
                 if self.kind == 4 && self.split_mm == 0. {
@@ -127,14 +130,18 @@ impl Pickup {
                 details::toggle(ui, id);
                 ui.add(
                     egui::DragValue::new(&mut self.distance)
+                        .min_size(number_size(ui, "888.8 mm"))
                         .range(5.0..=320.)
                         .suffix(" mm")
                         .fixed_decimals(1)
                         .speed(0.5),
                 )
+                .accessible_name(format!("{id} distance"))
                 .on_hover_text("Center distance from bridge");
 
-                ui.add(
+                value_slider(
+                    ui,
+                    "0.00",
                     egui::Slider::new(&mut self.gain, 0.0..=1.)
                         .text("Level")
                         .fixed_decimals(2),
@@ -263,58 +270,63 @@ impl Rig {
     }
 
     fn controls(&mut self, ui: &mut Ui) {
-        ui.horizontal_top(|ui| {
-            let wide = ui.available_width() >= 690.;
-            let width = if wide {
-                (ui.available_width() - 195.).min(980.)
-            } else {
-                455.
-            };
-            ui.vertical(|ui| {
-                ui.set_width(width);
-                ui.spacing_mut().slider_width = (width - 430.).max(50.);
-                self.selector(ui);
-                self.neck.edit(ui, "Neck", AQUA);
-                let old = self.middle.kind;
-                self.middle.edit(ui, "Middle", MIDDLE);
-                if old != self.middle.kind && (old == 0 || self.middle.kind == 0) {
-                    self.switch = Switch::Center;
-                }
-                self.bridge.edit(ui, "Bridge", GOLD);
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(trace_color(ui, BLUE), "Pluck");
-                    ui.spacing_mut().slider_width = (width - 421.).max(65.);
-                    ui.add(
-                        egui::Slider::new(&mut self.pluck, 0.01..=0.99)
-                            .custom_formatter(|v, _| format!("{:.1}%", v * 100.))
-                            .custom_parser(|s| {
-                                Some(s.trim_end_matches('%').parse::<f64>().ok()? / 100.)
-                            }),
-                    );
-                    ui.label("Force");
-                    ui.add(
-                        egui::DragValue::new(&mut self.force)
-                            .range(0.1..=3.)
-                            .speed(0.02)
-                            .fixed_decimals(2)
-                            .suffix(" N"),
-                    )
-                    .on_hover_text(
-                        "Transverse pick force. Pluck again to hear the change in attack pitch.",
-                    );
-                    ui.checkbox(&mut self.reverse, "Invert neck");
-                });
-            });
-            ui.add_space(8.);
-            let knobs = |ui: &mut Ui| {
-                dial(ui, &mut self.harness, "Volume", &mut self.volume, 0.8, wide);
-                dial(ui, &mut self.harness, "Tone", &mut self.tone, 1., wide);
-            };
-            if wide {
-                ui.horizontal(knobs);
-            } else {
-                ui.vertical(knobs);
+        let width = ui.available_width().min(980.);
+        ui.scope(|ui| {
+            ui.set_width(width);
+            let fixed = 59.
+                + 145.
+                + 36.
+                + number_size(ui, "888.8 mm").x
+                + number_size(ui, "0.00").x
+                + 50.
+                + ui.spacing().item_spacing.x * 6.;
+            ui.spacing_mut().slider_width = (width - fixed).max(55.);
+            self.selector(ui);
+            self.neck.edit(ui, "Neck", AQUA);
+            let old = self.middle.kind;
+            self.middle.edit(ui, "Middle", MIDDLE);
+            if old != self.middle.kind && (old == 0 || self.middle.kind == 0) {
+                self.switch = Switch::Center;
             }
+            self.bridge.edit(ui, "Bridge", GOLD);
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.add_sized(
+                    [59., ui.spacing().interact_size.y],
+                    egui::Label::new(RichText::new("Pluck").color(trace_color(ui, BLUE)))
+                        .halign(egui::Align::Min),
+                );
+                ui.spacing_mut().slider_width = (width - 421.).max(65.);
+                value_slider(
+                    ui,
+                    "88.8%",
+                    egui::Slider::new(&mut self.pluck, 0.01..=0.99)
+                        .custom_formatter(|v, _| format!("{:.1}%", v * 100.))
+                        .custom_parser(|s| {
+                            Some(s.trim_end_matches('%').parse::<f64>().ok()? / 100.)
+                        }),
+                )
+                .labelled_by(label.id);
+                let force = ui.label("Force");
+                ui.add(
+                    egui::DragValue::new(&mut self.force)
+                        .min_size(number_size(ui, "8.88 N"))
+                        .range(0.1..=3.)
+                        .speed(0.02)
+                        .fixed_decimals(2)
+                        .suffix(" N"),
+                )
+                .labelled_by(force.id)
+                .on_hover_text(
+                    "Transverse pick force. Pluck again to hear the change in attack pitch.",
+                );
+                ui.checkbox(&mut self.reverse, "Invert neck");
+            });
+            ui.add_space(4.);
+            ui.horizontal(|ui| {
+                dial(ui, &mut self.harness, "Volume", &mut self.volume, 0.8);
+                ui.separator();
+                dial(ui, &mut self.harness, "Tone", &mut self.tone, 1.);
+            });
         });
     }
 
@@ -395,16 +407,12 @@ impl Rig {
     }
 }
 
-fn dial(ui: &mut Ui, harness: &mut Harness, name: &str, value: &mut f32, reset: f32, wide: bool) {
-    let radius = if wide { 30. } else { 19. };
-    let (r, _) = ui.allocate_exact_size(vec2(82., radius * 2. + 27.), Sense::hover());
-    let gear = Rect::from_center_size(r.right_top() + vec2(-7., 8.), vec2(21., 21.));
-    let res = ui.interact(
-        r.shrink2(vec2(11., 0.)),
-        ui.scope_id().with(name),
-        Sense::click_and_drag(),
+fn dial(ui: &mut Ui, harness: &mut Harness, name: &str, value: &mut f32, reset: f32) {
+    let label = ui.add_sized(
+        [59., ui.spacing().interact_size.y],
+        egui::Label::new(name).halign(egui::Align::Min),
     );
-    harness.gear(ui, name, gear);
+    let (r, res) = ui.allocate_exact_size(vec2(44., 44.), Sense::click_and_drag());
     if res.double_clicked() {
         *value = reset;
     }
@@ -412,24 +420,67 @@ fn dial(ui: &mut Ui, harness: &mut Harness, name: &str, value: &mut f32, reset: 
         let d = res.drag_delta();
         *value = (*value + (d.x - d.y) / 140.).clamp(0., 1.);
     }
-    res.on_hover_cursor(egui::CursorIcon::ResizeVertical)
+    res.accessible_name(format!("{name} knob"))
+        .on_hover_cursor(egui::CursorIcon::ResizeVertical)
         .on_hover_text(format!("Drag to adjust {name}. Double-click to reset."));
-    let p = ui.painter();
-    let c = r.center_top() + vec2(0., radius + 3.);
-    let ink = ui.visuals().text_color();
-    dynamics::draw_knob(ui, c, radius, *value, trace_color(ui, BLUE));
-    p.text(
-        r.center_bottom(),
-        Align2::CENTER_BOTTOM,
-        format!("{name} {:.1}", *value * 10.),
-        FontId::proportional(13.),
-        ink,
-    );
+    dynamics::draw_knob(ui, r.center(), 19., *value, trace_color(ui, BLUE));
+    let mut scaled = *value * 10.;
+    if ui
+        .add(
+            egui::DragValue::new(&mut scaled)
+                .min_size(number_size(ui, "10.0"))
+                .range(0.0..=10.)
+                .speed(0.05)
+                .fixed_decimals(1),
+        )
+        .labelled_by(label.id)
+        .changed()
+    {
+        *value = scaled / 10.;
+    }
+    harness.gear(ui, name);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pickup_rows_stay_aligned_and_circuit_menus_follow_pluck() {
+        use egui_kittest::{Harness as UiHarness, kittest::Queryable};
+        let mut rig = Rig::default();
+        rig.neck.distance = 320.;
+        rig.middle.kind = 5;
+        rig.middle.distance = 88.;
+        rig.bridge.distance = 5.;
+        let mut h = UiHarness::builder()
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .with_size([590., 540.])
+            .build_ui_state(|ui, r: &mut Rig| r.controls(ui), rig);
+        h.run();
+        let distance = h.get_by_label("Neck distance").rect().x_range();
+        for id in ["Middle distance", "Bridge distance"] {
+            assert_eq!(h.get_by_label(id).rect().x_range(), distance);
+        }
+        let levels = h
+            .get_all_by_role_and_label(egui::Role::Slider, "Level")
+            .map(|s| s.rect().x_range())
+            .collect::<Vec<_>>();
+        assert_eq!(levels.len(), 3);
+        assert!(levels.iter().all(|r| *r == levels[0]));
+        let volume = h.get_by_label("Volume circuit").rect();
+        let tone = h.get_by_label("Tone circuit").rect();
+        assert!(volume.top() > h.get_by_label("Invert neck").rect().bottom());
+        assert_eq!(volume.top(), tone.top());
+        h.state_mut().neck.distance = 5.;
+        h.state_mut().volume = 1.;
+        h.run();
+        assert_eq!(distance, h.get_by_label("Neck distance").rect().x_range());
+        assert_eq!(tone, h.get_by_label("Tone circuit").rect());
+        h.get_by_label("Tone circuit").click();
+        h.run();
+        h.get_by_label("Tone capacitor");
+    }
+
     fn test_string() -> StringModel {
         let neck = Neck::new(Layout {
             bass: false,

@@ -23,6 +23,7 @@ impl Units {
         if ui
             .add(
                 DragValue::new(&mut scaled)
+                    .min_size(number_size(ui, "8888.8"))
                     .range(self.length(12.)..=self.length(48.))
                     .speed(self.length(0.025))
                     .fixed_decimals(if self.mm { 1 } else { 2 }),
@@ -47,7 +48,11 @@ impl Units {
         if n.fan {
             ui.label("Neutral fret")
                 .on_hover_text("The fret perpendicular to the centerline");
-            ui.add(DragValue::new(&mut n.neutral).range(0..=24));
+            ui.add(
+                DragValue::new(&mut n.neutral)
+                    .min_size(number_size(ui, "88"))
+                    .range(0..=24),
+            );
         }
     }
     pub fn summary(&mut self, ui: &mut Ui, n: &Neck, reference: f32) {
@@ -63,7 +68,7 @@ impl Units {
     }
     pub fn table(&self, ui: &mut Ui, n: &mut Neck, board: &mut Board, reference: f32) {
         let width = ui.available_width();
-        let bar_width = (width - 670.).max(90.);
+        let bar_width = (width - 710.).max(90.);
         let lengths: Vec<_> = (0..n.wires.len()).map(|i| n.length(i)).collect();
         let max = n
             .wires
@@ -117,12 +122,12 @@ impl Units {
                     }
                     ui.monospace(format!("{:6.1} Hz", s.hz(0, reference)));
                     ui.monospace(format!(
-                        "{:.2} {}",
+                        "{:7.2} {}",
                         self.length(lengths[i]),
                         if self.mm { "mm" } else { "in" }
                     ));
                     let force = s.pounds(n.layout.bass, lengths[i], reference);
-                    ui.monospace(self.force(force));
+                    ui.monospace(format!("{:>9}", self.force(force)));
                     let (r, _) = ui.allocate_exact_size(
                         vec2(bar_width, (row * 0.32).clamp(9., 18.)),
                         Sense::hover(),
@@ -145,15 +150,22 @@ impl Units {
 fn wire_controls(ui: &mut Ui, s: &mut Wire, index: usize) {
     ui.add(
         DragValue::new(&mut s.note)
+            .min_size(number_size(ui, "C♯−1"))
             .range(0..=100)
             .speed(0.12)
             .custom_formatter(|n, _| tuner::label(n as i32))
             .custom_parser(model::parse_note),
     )
     .on_hover_text("Drag by semitones or enter a note with octave (F#2, Bb1) or MIDI number");
-    ui.add(DragValue::new(&mut s.cents).range(-99..=99).speed(0.5));
+    ui.add(
+        DragValue::new(&mut s.cents)
+            .min_size(number_size(ui, "−88"))
+            .range(-99..=99)
+            .speed(0.5),
+    );
     ui.add(
         DragValue::new(&mut s.gauge)
+            .min_size(number_size(ui, "0.8888"))
             .range(5.0..=200.)
             .speed(0.2)
             .custom_formatter(|v, _| format!("{:.4}", v / 1000.))

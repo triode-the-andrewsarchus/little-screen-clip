@@ -1,5 +1,6 @@
 //! Time and ID inspectors. Numeric epochs retain their source precision.
 use super::*;
+use crate::tools::view::number_size;
 use chrono::{DateTime, Datelike, Local, Utc};
 use egui::{RichText, vec2};
 use std::time::Duration;
@@ -269,7 +270,11 @@ impl Ids {
         ui.horizontal_wrapped(|ui| {
             controls(ui, &mut self.kind, &["Random v4", "Time-ordered v7"]);
             ui.label("Count");
-            ui.add(egui::DragValue::new(&mut self.count).range(1..=1000));
+            ui.add(
+                egui::DragValue::new(&mut self.count)
+                    .min_size(number_size(ui, "8888"))
+                    .range(1..=1000),
+            );
             if primary(ui, "Generate", true) {
                 self.generate();
             }

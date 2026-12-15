@@ -307,7 +307,9 @@ impl State {
         } else {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().slider_width = (ui.available_width() * 0.45).clamp(170., 650.);
-                ui.add(
+                value_slider(
+                    ui,
+                    "88888.88 Hz",
                     egui::Slider::new(&mut s.start, 10.0..=20000.)
                         .logarithmic(true)
                         .suffix(" Hz"),
@@ -323,13 +325,19 @@ impl State {
         }
         if s.wave == 3 {
             ui.horizontal_wrapped(|ui| {
-                ui.add(
+                value_slider(
+                    ui,
+                    "88888.88 Hz",
                     egui::Slider::new(&mut s.end, 10.0..=20000.)
                         .logarithmic(true)
                         .text("End")
                         .suffix(" Hz"),
                 );
-                ui.add(egui::Slider::new(&mut s.seconds, 1.0..=60.).suffix(" s"));
+                value_slider(
+                    ui,
+                    "88.88 s",
+                    egui::Slider::new(&mut s.seconds, 1.0..=60.).suffix(" s"),
+                );
                 if ui.button("Restart sweep").clicked() {
                     self.controls.restart.store(true, Relaxed);
                 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::view::number_size;
 use little_clip_core::{
     config::get_user_config_path,
     file_source::{FileSource, create_file_in, read_file_snapshot_with_source},
@@ -259,6 +260,7 @@ impl Panel {
                     if self.format.style != Style::Auto {
                         ui.add(
                             egui::DragValue::new(&mut self.format.digits)
+                                .min_size(number_size(ui, "88 digits"))
                                 .range(1..=15)
                                 .suffix(" digits"),
                         );

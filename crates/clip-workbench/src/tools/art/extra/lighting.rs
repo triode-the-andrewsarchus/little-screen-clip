@@ -1,6 +1,7 @@
 //! Orthographic shading reference with a directional key and a broad rim.
 //! Surface normals are analytic and the contact shadow is illustrative, with no model weights.
 use super::*;
+use crate::tools::view::value_slider;
 use egui::{Context, Rect, Sense, TextureHandle, pos2};
 use image::{Rgba, RgbaImage};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -234,7 +235,11 @@ impl Studio {
                     ("Cool rim", &mut s.rim, 0.0..=1.0, ""),
                 ] {
                     ui.label(label);
-                    ui.add(egui::Slider::new(control, range).suffix(suffix));
+                    value_slider(
+                        ui,
+                        "−888.8°",
+                        egui::Slider::new(control, range).suffix(suffix),
+                    );
                     ui.end_row();
                 }
             });
@@ -249,7 +254,7 @@ impl Studio {
             });
             ui.horizontal(|ui| {
                 ui.label("Gloss");
-                ui.add(egui::Slider::new(&mut s.gloss, 0.0..=1.));
+                value_slider(ui, "8.88", egui::Slider::new(&mut s.gloss, 0.0..=1.));
             });
             ui.separator();
             let snapshot = s.clone();

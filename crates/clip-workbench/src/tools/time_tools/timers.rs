@@ -1,5 +1,6 @@
 mod dial;
 use super::*;
+use crate::tools::view::number_size;
 use std::time::{Duration, Instant};
 #[derive(Default)]
 pub(super) struct Watch {
@@ -91,10 +92,16 @@ impl Countdown {
                 ui.horizontal(|ui| {
                     ui.add(
                         DragValue::new(&mut self.minutes)
+                            .min_size(number_size(ui, "88888 min"))
                             .range(0..=10080)
                             .suffix(" min"),
                     );
-                    ui.add(DragValue::new(&mut self.seconds).range(0..=59).suffix(" s"));
+                    ui.add(
+                        DragValue::new(&mut self.seconds)
+                            .min_size(number_size(ui, "88 s"))
+                            .range(0..=59)
+                            .suffix(" s"),
+                    );
                 });
                 let length = u64::from(self.minutes * 60 + self.seconds);
                 let start = view::primary(ui, "Start timer", length > 0)

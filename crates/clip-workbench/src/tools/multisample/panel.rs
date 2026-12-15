@@ -19,14 +19,22 @@ impl Plan {
         ui.horizontal(|ui| {
             for (title, key) in [("From", &mut self.low), ("to", &mut self.high)] {
                 ui.label(title);
-                ui.add(DragValue::new(key).range(0..=127))
-                    .on_hover_text("MIDI note number");
+                ui.add(
+                    DragValue::new(key)
+                        .min_size(number_size(ui, "888"))
+                        .range(0..=127),
+                )
+                .on_hover_text("MIDI note number");
                 ui.monospace(note(*key));
             }
         });
         ui.horizontal(|ui| {
             ui.label("Every");
-            ui.add(DragValue::new(&mut self.step).range(1..=24));
+            ui.add(
+                DragValue::new(&mut self.step)
+                    .min_size(number_size(ui, "88"))
+                    .range(1..=24),
+            );
             ui.label(if self.step == 1 {
                 "semitone"
             } else {
@@ -63,6 +71,7 @@ impl Plan {
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 DragValue::new(&mut self.hold)
+                    .min_size(number_size(ui, "Hold 88.8 s"))
                     .prefix("Hold ")
                     .range(0.1..=30.)
                     .speed(0.1)
@@ -71,6 +80,7 @@ impl Plan {
             .on_hover_text("Time before the release cue or MIDI note-off");
             ui.add(
                 DragValue::new(&mut self.tail)
+                    .min_size(number_size(ui, "Tail 88.8 s"))
                     .prefix("Tail ")
                     .range(0.1..=15.)
                     .speed(0.1)
@@ -83,6 +93,7 @@ impl Plan {
                 ui.label("Trigger");
                 ui.add(
                     DragValue::new(&mut self.threshold)
+                        .min_size(number_size(ui, "−88 dBFS"))
                         .range(-85.0..=-6.)
                         .suffix(" dBFS"),
                 );
@@ -91,6 +102,7 @@ impl Plan {
                 ui.label("End after");
                 ui.add(
                     DragValue::new(&mut self.quiet)
+                        .min_size(number_size(ui, "8888 ms quiet"))
                         .range(80..=3000)
                         .speed(10.)
                         .suffix(" ms quiet"),
@@ -154,6 +166,7 @@ impl Plan {
                     });
                 ui.add(
                     DragValue::new(&mut self.channel)
+                        .min_size(number_size(ui, "Ch 88"))
                         .prefix("Ch ")
                         .range(1..=16),
                 );
@@ -232,10 +245,14 @@ impl State {
         });
         if self.training {
             ui.horizontal_wrapped(|ui| {
-                ui.add(egui::Slider::new(&mut self.plan.strength, 0.0..=1.).text("Reduction"))
-                    .on_hover_text(
-                        "Applies to future takes. Use original bypasses it on an existing take.",
-                    );
+                value_slider(
+                    ui,
+                    "0.888",
+                    egui::Slider::new(&mut self.plan.strength, 0.0..=1.).text("Reduction"),
+                )
+                .on_hover_text(
+                    "Applies to future takes. Use original bypasses it on an existing take.",
+                );
                 if !self.noise.is_empty() && ui.button("Relearn").clicked() {
                     self.noise = Arc::default();
                 }

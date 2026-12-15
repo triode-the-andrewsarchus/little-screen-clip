@@ -1,6 +1,7 @@
 mod inference;
 use super::*;
 use crate::BackgroundJobs;
+use crate::tools::view::value_slider;
 use inference::Lighting;
 use little_clip_core::jobs::task::Task;
 use std::time::{Duration, Instant};
@@ -211,7 +212,11 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.label("Strength");
             ui.spacing_mut().slider_width = (ui.available_width() - 70.).max(60.);
-            ui.add(egui::Slider::new(&mut self.mix.amount, 0..=100).suffix("%"));
+            value_slider(
+                ui,
+                "888%",
+                egui::Slider::new(&mut self.mix.amount, 0..=100).suffix("%"),
+            );
         });
         let source = art.full.clone();
         let mix = self.mix;

@@ -4,6 +4,7 @@ mod fields;
 mod model;
 
 use super::*;
+use crate::tools::view::number_size;
 use crate::tools::{history, layout};
 use fields::Builder;
 use model::{Format, Output, Schema};
@@ -166,10 +167,10 @@ impl Generator {
             counts(ui, &mut cfg.schema, cfg.mode == 3, cfg.mode != 1);
             if cfg.mode == 1 {
                 let label = ui.label("Start");
-                ui.add(egui::DragValue::new(&mut cfg.first))
+                ui.add(egui::DragValue::new(&mut cfg.first).min_size(number_size(ui, "−888888")))
                     .labelled_by(label.id);
                 let label = ui.label("Step");
-                ui.add(egui::DragValue::new(&mut cfg.step))
+                ui.add(egui::DragValue::new(&mut cfg.step).min_size(number_size(ui, "−888888")))
                     .labelled_by(label.id);
             }
         });
@@ -188,13 +189,21 @@ impl Generator {
 
 fn counts(ui: &mut Ui, schema: &mut Schema, paragraphs: bool, seed: bool) {
     let label = ui.label(if paragraphs { "Paragraphs" } else { "Rows" });
-    ui.add(egui::DragValue::new(&mut schema.rows).range(1..=5000))
-        .labelled_by(label.id);
+    ui.add(
+        egui::DragValue::new(&mut schema.rows)
+            .min_size(number_size(ui, "8888"))
+            .range(1..=5000),
+    )
+    .labelled_by(label.id);
     if seed {
         let label = ui.label("Seed");
-        ui.add(egui::DragValue::new(&mut schema.seed).range(0..=u32::MAX as u64))
-            .labelled_by(label.id)
-            .on_hover_text("Reuse a seed to reproduce the same output");
+        ui.add(
+            egui::DragValue::new(&mut schema.seed)
+                .min_size(number_size(ui, "8888888888"))
+                .range(0..=u32::MAX as u64),
+        )
+        .labelled_by(label.id)
+        .on_hover_text("Reuse a seed to reproduce the same output");
         if ui.button("Shuffle").clicked() {
             schema.seed = u64::from(rand::random::<u32>());
         }

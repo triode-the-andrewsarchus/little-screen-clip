@@ -458,14 +458,15 @@ mod tests {
         h.run();
         h.drag_at(drive);
         h.step();
-        let harder = drive + vec2(25., 0.);
+        let harder = drive + vec2(19., 0.);
         h.hover_at(harder);
         h.step();
         h.drop_at(harder);
         h.run();
         let s = &h.state().signal;
         assert!(s.amp_in > 0.);
-        assert_eq!(s.amp_in, -s.amp_out);
+        assert_eq!(s.amp_in, -2. * s.amp_out);
+        let gains = (s.amp_in, s.amp_out, h.state().drive);
 
         h.get_by_label("Compressor settings").click();
         h.run();
@@ -491,6 +492,12 @@ mod tests {
         h.get_by_label("EQ ▾").click();
         h.run();
         h.get_by_label("Reset amp controls");
+        let s = &h.state().signal;
+        assert_eq!(gains, (s.amp_in, s.amp_out, h.state().drive));
+        assert!(
+            h.query_by_role_and_label(egui::Role::Slider, "Drive")
+                .is_none()
+        );
         assert_eq!(initial, h.get_by_label("Fretboard below").rect());
     }
 }

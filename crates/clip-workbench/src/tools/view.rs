@@ -3,6 +3,31 @@ use egui::{
     Align, Button, Color32, Frame, Label, Layout, RichText, ScrollArea, Sense, TextEdit, Ui, vec2,
 };
 
+/// Reserve room for the widest formatted value, including its sign and units.
+/// Use the current theme's numeric font and padding in both drag and edit mode.
+pub(super) fn number_size(ui: &Ui, widest: &str) -> egui::Vec2 {
+    let font = ui.style().drag_value_text_style.resolve(ui.style());
+    let width = ui
+        .painter()
+        .layout_no_wrap(widest.into(), font, Color32::WHITE)
+        .size()
+        .x;
+    ui.spacing().interact_size.max(vec2(
+        width.ceil() + 2. * ui.spacing().button_padding.x + 3.,
+        0.,
+    ))
+}
+
+/// A slider's built-in number editor takes its minimum width from the UI.
+pub(super) fn value_slider(ui: &mut Ui, widest: &str, slider: egui::Slider<'_>) -> egui::Response {
+    let size = number_size(ui, widest);
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size = size;
+        ui.add(slider)
+    })
+    .inner
+}
+
 pub(super) fn hand_text(slots: Option<&crate::SlotManager>) -> Option<&str> {
     slots?.left_hand().and_then(|item| match &item.payload {
         crate::ClipPayload::Text(s) | crate::ClipPayload::Markdown(s) => Some(s.as_str()),

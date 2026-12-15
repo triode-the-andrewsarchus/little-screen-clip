@@ -126,7 +126,9 @@ impl Trace {
             ui.selectable_value(&mut self.piano, true, "Piano");
             ui.separator();
             ui.label("Average");
-            ui.add(
+            value_slider(
+                ui,
+                "8888 ms",
                 egui::Slider::new(&mut self.window_ms, 0..=1500)
                     .step_by(25.)
                     .suffix(" ms"),
@@ -144,6 +146,7 @@ impl Trace {
             ui.label("History");
             ui.add(
                 egui::DragValue::new(&mut self.span)
+                    .min_size(number_size(ui, "88 s"))
                     .range(2..=12)
                     .suffix(" s"),
             );
@@ -154,6 +157,7 @@ impl Trace {
                 ui.label("A0 flat");
                 ui.add(
                     egui::DragValue::new(&mut self.bass)
+                        .min_size(number_size(ui, "88.8 cents"))
                         .range(0.0..=80.)
                         .speed(0.2)
                         .suffix(" cents"),
@@ -161,6 +165,7 @@ impl Trace {
                 ui.label("C8 sharp");
                 ui.add(
                     egui::DragValue::new(&mut self.treble)
+                        .min_size(number_size(ui, "88.8 cents"))
                         .range(0.0..=80.)
                         .speed(0.2)
                         .suffix(" cents"),

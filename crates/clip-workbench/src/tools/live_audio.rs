@@ -10,6 +10,7 @@ mod session;
 mod settings;
 mod views;
 
+use super::view::{number_size, value_slider};
 use effects::Choice;
 use egui::{Color32, RichText, Ui};
 use engine::Controls;
@@ -521,7 +522,7 @@ impl State {
                     .on_hover_text(
                         "Listen through the stereo outputs. Recording and the hardware send stay independent.",
                     );
-                ui.add(egui::Slider::new(&mut self.signal.level, -60.0..=0.).suffix(" dB"))
+                value_slider(ui, "−88.8 dB", egui::Slider::new(&mut self.signal.level, -60.0..=0.).suffix(" dB"))
                     .on_hover_text("Monitor level in dB");
             }
             if index != 0 && let Some((_, start)) = &self.recording {

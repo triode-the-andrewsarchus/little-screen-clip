@@ -605,6 +605,7 @@ fn parameter(
         let response = ui
             .add(
                 egui::DragValue::new(value)
+                    .min_size(number_size(ui, "−88.8"))
                     .range(range.clone())
                     .speed(if suffix == "%" { 0.5 } else { 0.1 })
                     .max_decimals(usize::from(suffix != "%"))

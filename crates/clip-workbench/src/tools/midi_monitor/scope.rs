@@ -2,6 +2,7 @@
 mod desk;
 mod plot;
 use super::{State, View, decoder};
+use crate::tools::view::value_slider;
 use egui::Ui;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -274,7 +275,9 @@ impl Scope {
             ui.horizontal(|ui| {
                 let label = ui.label("Look back");
                 ui.spacing_mut().slider_width = (ui.available_width() - 130.).max(80.);
-                ui.add(
+                value_slider(
+                    ui,
+                    "88888.88 s",
                     egui::Slider::new(&mut self.offset, 0.0..=end - span)
                         .fixed_decimals(2)
                         .suffix(" s"),

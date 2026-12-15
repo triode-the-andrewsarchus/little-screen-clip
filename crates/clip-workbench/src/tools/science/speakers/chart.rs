@@ -4,6 +4,7 @@ use super::{
     acoustics::{self, Curve, HIGH, LOW, Point},
     view,
 };
+use crate::tools::view::number_size;
 use egui::{Align2, Color32, FontId, Painter, Rect, Sense, Shape, Ui, pos2, vec2};
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -168,6 +169,7 @@ impl Charts {
             ui.label("Probe");
             ui.add(
                 egui::DragValue::new(&mut self.cursor)
+                    .min_size(number_size(ui, "88888.8 Hz"))
                     .speed(0.1)
                     .range(LOW..=HIGH)
                     .suffix(" Hz")

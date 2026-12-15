@@ -1,5 +1,6 @@
 //! Solar coordinates from USNO, approximate lunar orbit, NASA eclipse catalog.
 use super::{accent, value};
+use crate::tools::view::number_size;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta, Timelike, Utc};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use std::sync::LazyLock;
@@ -252,10 +253,24 @@ impl Sky {
                 self.date -= TimeDelta::days(1);
             }
             let (mut y, mut m, mut d) = (self.date.year(), self.date.month(), self.date.day());
-            ui.add(egui::DragValue::new(&mut y).range(1900..=2100))
-                .on_hover_text("Year");
-            ui.add(egui::DragValue::new(&mut m).range(1..=12).suffix(" mo"));
-            ui.add(egui::DragValue::new(&mut d).range(1..=31).suffix(" d"));
+            ui.add(
+                egui::DragValue::new(&mut y)
+                    .min_size(number_size(ui, "8888"))
+                    .range(1900..=2100),
+            )
+            .on_hover_text("Year");
+            ui.add(
+                egui::DragValue::new(&mut m)
+                    .min_size(number_size(ui, "88 mo"))
+                    .range(1..=12)
+                    .suffix(" mo"),
+            );
+            ui.add(
+                egui::DragValue::new(&mut d)
+                    .min_size(number_size(ui, "88 d"))
+                    .range(1..=31)
+                    .suffix(" d"),
+            );
             self.date = (1..=d)
                 .rev()
                 .find_map(|day| NaiveDate::from_ymd_opt(y, m, day))
@@ -267,6 +282,7 @@ impl Sky {
             ui.label("Latitude");
             ui.add(
                 egui::DragValue::new(&mut self.latitude)
+                    .min_size(number_size(ui, "−888.8888°"))
                     .range(-90.0..=90.)
                     .speed(0.05)
                     .suffix("°"),
@@ -274,6 +290,7 @@ impl Sky {
             ui.label("Longitude");
             ui.add(
                 egui::DragValue::new(&mut self.longitude)
+                    .min_size(number_size(ui, "−888.8888°"))
                     .range(-180.0..=180.)
                     .speed(0.05)
                     .suffix("°"),
@@ -282,6 +299,7 @@ impl Sky {
             ui.label("UTC");
             ui.add(
                 egui::DragValue::new(&mut self.offset)
+                    .min_size(number_size(ui, "−88.88 h"))
                     .range(-12.0..=14.)
                     .speed(0.25)
                     .suffix(" h"),

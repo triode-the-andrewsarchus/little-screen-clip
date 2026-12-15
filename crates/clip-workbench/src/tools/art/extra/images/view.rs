@@ -34,7 +34,9 @@ impl View {
             if ui.button("Fit").clicked() {
                 self.viewport.fit();
             }
-            ui.add(
+            crate::tools::view::value_slider(
+                ui,
+                "88.88×",
                 egui::Slider::new(&mut self.viewport.zoom, 1.0..=64.)
                     .logarithmic(true)
                     .suffix("×"),

@@ -4,6 +4,7 @@ use super::{
     links::Links,
     rate,
 };
+use crate::tools::view::{number_size, value_slider};
 use egui::{ComboBox, DragValue, RichText, TextEdit, vec2};
 use ipnet::IpNet;
 
@@ -304,6 +305,7 @@ impl Calculators {
             ui.label("Round trip");
             ui.add(
                 DragValue::new(&mut self.latency)
+                    .min_size(number_size(ui, "88888 ms"))
                     .range(0.0..=60000.)
                     .suffix(" ms"),
             );
@@ -327,7 +329,11 @@ fn prefix_control(ui: &mut Ui, net: IpNet) -> u8 {
     ui.horizontal(|ui| {
         ui.label("Prefix");
         ui.spacing_mut().slider_width = (ui.available_width() - 85.).max(80.);
-        ui.add(egui::Slider::new(&mut prefix, 0..=bits).prefix("/"));
+        value_slider(
+            ui,
+            "/888",
+            egui::Slider::new(&mut prefix, 0..=bits).prefix("/"),
+        );
     });
     ui.horizontal_wrapped(|ui| {
         for &p in presets {

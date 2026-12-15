@@ -1,5 +1,6 @@
 //! Exact integer arithmetic. Primality and factoring are bounded to unsigned 64 bits.
 use super::{Cache, Ui, card, choice, copy, field, row};
+use crate::tools::view::number_size;
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -142,6 +143,7 @@ impl Programmer {
                     }
                     ui.add(
                         egui::DragValue::new(&mut self.base)
+                            .min_size(number_size(ui, "Base 88"))
                             .prefix("Base ")
                             .range(2..=36),
                     );
@@ -220,6 +222,7 @@ impl Programmer {
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     egui::DragValue::new(&mut self.out_base)
+                        .min_size(number_size(ui, "Base 88"))
                         .prefix("Base ")
                         .range(2..=36),
                 );
@@ -288,10 +291,18 @@ impl Programmer {
     fn combinations(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.label("Population n");
-            ui.add(egui::DragValue::new(&mut self.n).range(0..=5000));
+            ui.add(
+                egui::DragValue::new(&mut self.n)
+                    .min_size(number_size(ui, "8888"))
+                    .range(0..=5000),
+            );
             self.k = self.k.min(self.n);
             ui.label("Selection k");
-            ui.add(egui::DragValue::new(&mut self.k).range(0..=self.n));
+            ui.add(
+                egui::DragValue::new(&mut self.k)
+                    .min_size(number_size(ui, "8888"))
+                    .range(0..=self.n),
+            );
         });
         let Some(values) = self.counts.get(ui, false, (self.n, self.k), combinatorics) else {
             return;

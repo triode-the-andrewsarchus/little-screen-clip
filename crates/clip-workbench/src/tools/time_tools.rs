@@ -94,6 +94,7 @@ fn duration_fields(ui: &mut Ui, n: &mut i64) {
     for (i, (field, label)) in fields.iter_mut().zip([" h", " min", " s"]).enumerate() {
         ui.add(
             DragValue::new(field)
+                .min_size(view::number_size(ui, ["8888888 h", "88 min", "88 s"][i]))
                 .range(0..=if i == 0 { 1_000_000 } else { 59 })
                 .suffix(label),
         );

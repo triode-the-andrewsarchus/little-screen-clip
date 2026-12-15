@@ -37,6 +37,7 @@ impl Music {
         ui.label("A4");
         let r = ui.add(
             egui::DragValue::new(&mut self.reference_hz)
+                .min_size(number_size(ui, "488.888 Hz"))
                 .range(390.0..=490.)
                 .suffix(" Hz")
                 .speed(0.1),
@@ -109,6 +110,7 @@ impl Music {
             if ui
                 .add(
                     egui::DragValue::new(&mut self.midi)
+                        .min_size(number_size(ui, "888.88"))
                         .range(0.0..=127.)
                         .speed(0.1)
                         .fixed_decimals(2),
@@ -120,6 +122,7 @@ impl Music {
             if ui
                 .add(
                     egui::DragValue::new(&mut hz)
+                        .min_size(number_size(ui, "88888.888 Hz"))
                         .range(
                             self.reference_hz * 2f32.powf(-69. / 12.)
                                 ..=self.reference_hz * 2f32.powf(58. / 12.),
@@ -139,12 +142,17 @@ impl Music {
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
             ui.label("Equal divisions per octave");
-            ui.add(egui::DragValue::new(&mut self.division).range(1..=1200));
+            ui.add(
+                egui::DragValue::new(&mut self.division)
+                    .min_size(number_size(ui, "8888"))
+                    .range(1..=1200),
+            );
         });
         ui.horizontal_wrapped(|ui| {
             ui.label("Distance");
             ui.add(
                 egui::DragValue::new(&mut self.steps)
+                    .min_size(number_size(ui, "−8888 steps"))
                     .range(-2400..=2400)
                     .suffix(" steps"),
             );
@@ -202,6 +210,7 @@ impl Music {
             }
             ui.add(
                 egui::DragValue::new(&mut self.bpm)
+                    .min_size(number_size(ui, "888.88 BPM"))
                     .range(20.0..=400.)
                     .speed(0.1)
                     .fixed_decimals(2)
@@ -218,6 +227,7 @@ impl Music {
             }
             ui.add(
                 egui::DragValue::new(&mut self.custom_rate)
+                    .min_size(number_size(ui, "888888 Hz"))
                     .range(8000..=384000)
                     .suffix(" Hz"),
             );
@@ -257,6 +267,7 @@ impl Music {
             ui.strong("Buffer");
             ui.add(
                 egui::DragValue::new(&mut self.buffer)
+                    .min_size(number_size(ui, "888888 samples"))
                     .range(1..=131072)
                     .suffix(" samples"),
             );

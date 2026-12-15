@@ -17,6 +17,7 @@ pub(super) fn toggle(ui: &mut Ui, name: &str) {
     let open = selected(ui) == name;
     if ui
         .selectable_label(open, if open { "▴" } else { "▾" })
+        .accessible_name(format!("{name} pickup settings"))
         .on_hover_text(format!("{name} pickup · placement, magnets and winding"))
         .clicked()
     {
@@ -96,27 +97,32 @@ fn number(
     unit: &str,
 ) -> egui::Response {
     let speed = (*range.end() - *range.start()) / 500.;
+    let stacked = !ui.layout().main_dir().is_horizontal();
+    let digits = if stacked { "88888.888" } else { "−8888.888" };
     ui.horizontal(|ui| {
-        ui.label(name);
+        let label = if stacked {
+            ui.add_sized([120., 25.], egui::Label::new(name).halign(egui::Align::Min))
+        } else {
+            ui.label(name)
+        };
         ui.add(
             egui::DragValue::new(value)
+                .min_size(number_size(ui, &format!("{digits}{unit}")))
                 .range(range)
                 .speed(speed)
                 .suffix(unit)
                 .max_decimals(3),
         )
+        .labelled_by(label.id)
     })
     .inner
 }
 
 impl Harness {
-    pub(super) fn gear(&mut self, ui: &mut Ui, name: &str, r: Rect) {
+    pub(super) fn gear(&mut self, ui: &mut Ui, name: &str) {
         let title = format!("{name} circuit");
-        let button = ui
-            .place(r, egui::Button::new("▾"))
-            .accessible_name(&title)
-            .on_hover_text(&title);
-        dynamics::popover(&button, &title, 225., |ui| {
+        let button = ui.button("▾").accessible_name(&title).on_hover_text(&title);
+        dynamics::popover(&button, &title, 270., |ui| {
             if name == "Tone" {
                 number(ui, "Tone pot", &mut self.tone_k, 10.0..=2000., " kΩ");
                 number(ui, "Tone capacitor", &mut self.cap_nf, 1.0..=220., " nF");
@@ -151,7 +157,7 @@ impl Coil {
         ui.horizontal_wrapped(|ui|{
             let old=self.turns;
             ui.label("Turns");
-            if ui.add(egui::DragValue::new(&mut self.turns).range(500..=30000).speed(20)).on_hover_text("Total series turns. Changing turns estimates resistance and inductance. Enter measured values afterward.").changed(){
+            if ui.add(egui::DragValue::new(&mut self.turns).min_size(number_size(ui,"88888")).range(500..=30000).speed(20)).on_hover_text("Total series turns. Changing turns estimates resistance and inductance. Enter measured values afterward.").changed(){
                 let ratio=self.turns as f32/old as f32;
                 self.resistance=(self.resistance*ratio).clamp(0.1,40.);
                 self.inductance=(self.inductance*ratio*ratio).clamp(0.01,25.);

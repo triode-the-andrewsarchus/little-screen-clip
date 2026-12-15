@@ -63,6 +63,7 @@ impl Units {
             let response = ui
                 .add(
                     DragValue::new(&mut display)
+                        .min_size(view::number_size(ui, "8888.88 mm"))
                         .speed(step / factor)
                         .range(*range.start() / factor..=*range.end() / factor)
                         .max_decimals(if factor == 1. { 3 } else { 5 })

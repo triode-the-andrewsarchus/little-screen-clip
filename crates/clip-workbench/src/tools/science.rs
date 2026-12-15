@@ -136,6 +136,7 @@ fn field(
         }
         ui.add(
             egui::DragValue::new(number)
+                .min_size(view::number_size(ui, "−8888.8888"))
                 .range(range)
                 .speed(speed)
                 .max_decimals(6)
@@ -145,7 +146,11 @@ fn field(
 }
 
 fn ratio(ui: &mut Ui, label: &str, number: &mut f64, range: std::ops::RangeInclusive<f64>) {
-    ui.add(egui::Slider::new(number, range).text(label).max_decimals(4));
+    view::value_slider(
+        ui,
+        "−8.8888",
+        egui::Slider::new(number, range).text(label).max_decimals(4),
+    );
 }
 
 fn choices(ui: &mut Ui, selected: &mut usize, names: &[&str]) {

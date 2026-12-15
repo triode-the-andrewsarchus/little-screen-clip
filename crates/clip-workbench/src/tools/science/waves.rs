@@ -1,5 +1,6 @@
 //! Reciprocal period/frequency/wavelength conversion and wave interference.
 use super::{accent, choices, field, format_unit, value};
+use crate::tools::view::value_slider;
 use egui::{Align2, Color32, FontId, Sense, Stroke, Ui, pos2, vec2};
 use std::f64::consts::TAU;
 
@@ -188,10 +189,18 @@ impl Waves {
                     self.reflection = amplitude;
                 }
             }
-            ui.add(egui::Slider::new(&mut self.reflection, -1.0..=1.).text("Reflection"));
+            value_slider(
+                ui,
+                "−8.88",
+                egui::Slider::new(&mut self.reflection, -1.0..=1.).text("Reflection"),
+            );
             ui.toggle_value(&mut self.running, "Animate");
             if !self.running {
-                ui.add(egui::Slider::new(&mut self.phase, 0.0..=1.).text("Cycle"));
+                value_slider(
+                    ui,
+                    "8.88",
+                    egui::Slider::new(&mut self.phase, 0.0..=1.).text("Cycle"),
+                );
             }
         });
         self.plot(ui, lambda);
