@@ -2,7 +2,9 @@
 //! Each course contains one fundamental followed by its partners.
 use super::tuner;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
 pub struct Layout {
     pub bass: bool,
     pub count: usize,
@@ -90,7 +92,7 @@ impl Layout {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq)]
 pub struct Wire {
     pub note: i32,
     pub cents: i32,
@@ -191,7 +193,7 @@ fn wound_weight(gauge: f32, bass: bool) -> f32 {
     lo + (hi - lo) * (gauge * gauge - a * a) / (b * b - a * a)
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Neck {
     pub layout: Layout,
     pub wires: Vec<Wire>,

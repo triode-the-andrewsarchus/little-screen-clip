@@ -5,12 +5,15 @@ Install the PipeWire development headers before building. No server or interface
 is opened until **Scan ports** or **Start**. Stop the rig before repatching.
 Leaving the audio category stops audio and finalizes a pending WAV.
 
-Choose the exact PipeWire port aliases under **Live rig**, then use **Save routing
-in config.toml** to copy a section. Omit unused keys. Example for a fictional
-multichannel interface:
+Choose the PipeWire port aliases under **Live rig** or **Generator**, then click
+**Save routing** to write the shared patch to the active `config.toml`. This saves
+the sample rate, selected ports and the current NAM and cabinet choices. Unassigned
+ports are cleared. The workbench keeps other settings and leaves monitoring off
+on startup. Here is a fictional multichannel interface.
 
 ```toml
 [workbench.live_audio]
+RATE = "48000"
 MIC1 = "Interface:capture_1"
 MIC2 = "Interface:capture_2"
 INSTRUMENT_IN = "Interface:capture_3"

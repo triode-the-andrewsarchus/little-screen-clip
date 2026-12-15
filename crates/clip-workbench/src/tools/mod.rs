@@ -128,6 +128,7 @@ impl Tools {
     pub(super) fn closing(&mut self, ctx: &egui::Context) -> bool {
         self.sampler.poll(ctx);
         let saving_modes = self.midi.modes.poll(ctx);
+        let saving_audio = self.audio.poll_settings(ctx);
         let requested = ctx.input(|i| i.viewport().close_requested());
         if !self.closing && !requested {
             return false;
@@ -135,6 +136,7 @@ impl Tools {
         self.sampler.suspend();
         self.closing = self.audio.stop_for_close()
             || self.sampler.busy()
+            || saving_audio
             || saving_modes
             || self.science.saving();
         if self.closing {
@@ -151,7 +153,7 @@ impl Tools {
         &mut self,
         ui: &mut Ui,
         index: usize,
-        config: &std::collections::BTreeMap<String, String>,
+        config: &little_clip_core::config::WorkbenchConfig,
     ) {
         let midi = live_audio::TABS.len();
         if index != midi + 1 {
@@ -169,7 +171,7 @@ impl Tools {
         if index == midi {
             self.midi.show(ui);
         } else {
-            self.sampler.show(ui, config);
+            self.sampler.show(ui, &config.live_audio);
         }
     }
     fn labels(category: Category) -> Vec<&'static str> {
@@ -225,7 +227,7 @@ impl Tools {
             Category::Data => self.data.show(ui, i, slots),
             Category::Time => self.time.show(ui, i),
             Category::Science => self.science.show(ui, i, slots),
-            Category::Audio => self.audio_page(ui, i, &config.live_audio),
+            Category::Audio => self.audio_page(ui, i, config),
             Category::Art => self.art.show(ui, palette, slots),
             Category::Networking => self.network.show(ui, palette, config),
             Category::Calculator => match i {

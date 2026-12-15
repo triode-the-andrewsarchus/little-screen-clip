@@ -113,36 +113,8 @@ impl State {
             }
             self.port(ui, 5);
             self.port(ui, 6);
-            ui.collapsing("Save routing in config.toml", |ui| self.config_section(ui));
+            ui.horizontal_wrapped(|ui| self.save_routing(ui));
         });
-    }
-    fn config_section(&self, ui: &mut Ui) {
-        let mut data = self.config.clone();
-        for (key, v) in LABELS.iter().zip(&self.setup.ports) {
-            if v.is_empty() {
-                data.remove(*key);
-            } else {
-                data.insert(key.to_string(), v.clone());
-            }
-        }
-        for (key, c, labels) in [
-            ("NAM", &self.setup.amp, effects::AMPS),
-            ("IR", &self.setup.cab, effects::CABS),
-        ] {
-            data.remove(key);
-            if c.index == labels.len() - 1 && !c.file.is_empty() {
-                data.insert(key.into(), c.file.clone());
-            }
-        }
-        let Ok(section) = toml::to_string(&data) else {
-            ui.label("Cannot serialize these port aliases");
-            return;
-        };
-        let s = format!("[workbench.live_audio]\n{section}");
-        if ui.button("Copy config section").clicked() {
-            ui.ctx().copy_text(s.clone());
-        }
-        ui.monospace(s);
     }
     fn port(&mut self, ui: &mut Ui, i: usize) {
         ui.horizontal(|ui| {

@@ -6,6 +6,7 @@ mod engine;
 mod meter;
 mod music;
 mod session;
+mod settings;
 mod views;
 
 use effects::Choice;
@@ -225,6 +226,8 @@ impl Signal {
 #[derive(Default)]
 pub(super) struct State {
     config: BTreeMap<String, String>,
+    routing_save: settings::Writer<BTreeMap<String, String>>,
+    last_saved: Option<BTreeMap<String, String>>,
     setup: Setup,
     signal: Signal,
     ports: backend::Ports,
@@ -251,19 +254,35 @@ pub(super) struct State {
     last_input: Option<Route>,
 }
 impl State {
-    pub(super) fn configure(&mut self, config: &BTreeMap<String, String>) {
+    pub(super) fn configure(&mut self, config: &little_clip_core::config::WorkbenchConfig) {
+        self.neck.configure(&config.guitars);
+        self.configure_routing(&config.live_audio);
+    }
+    fn configure_routing(&mut self, config: &BTreeMap<String, String>) {
         if config == &self.config || self.session.is_some() {
             return;
         }
         self.config.clone_from(config);
         self.setup.ports = LABELS.map(|key| config.get(key).cloned().unwrap_or_default());
+        self.setup.rate = config
+            .get("RATE")
+            .and_then(|v| v.parse().ok())
+            .filter(|v| matches!(v, 44100 | 48000 | 88200 | 96000))
+            .unwrap_or(48000);
         let old_cab = self.setup.cab.index;
-        for (choice, key, count) in [
-            (&mut self.setup.amp, "NAM", effects::AMPS.len()),
-            (&mut self.setup.cab, "IR", effects::CABS.len()),
+        for (choice, key, labels) in [
+            (&mut self.setup.amp, "NAM", effects::AMPS),
+            (&mut self.setup.cab, "IR", effects::CABS),
         ] {
             choice.file = config.get(key).cloned().unwrap_or_default();
-            choice.index = if choice.file.is_empty() { 0 } else { count - 1 };
+            choice.index = if choice.file.is_empty() {
+                config
+                    .get(&format!("{key}_PRESET"))
+                    .and_then(|name| labels[..labels.len() - 1].iter().position(|v| *v == name))
+                    .unwrap_or_default()
+            } else {
+                labels.len() - 1
+            };
         }
         if old_cab != self.setup.cab.index {
             self.signal.cab_out = effects::cabinet_trim(self.setup.cab.index);
@@ -632,7 +651,7 @@ mod tests {
             .into_iter()
             .map(|s| (s.to_owned(), format!("interface:{s}")))
             .collect();
-        state.configure(&cfg);
+        state.configure_routing(&cfg);
         state.setup.route = Route::Instrument;
         let targets = state.setup.targets().unwrap();
         assert_eq!(

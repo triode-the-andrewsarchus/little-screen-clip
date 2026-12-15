@@ -1,6 +1,7 @@
 //! Interactive note map and string setup. Each instrument layout keeps its
 //! own edits and undo stack while the workbench is open.
 mod board;
+mod library;
 mod model;
 mod pickup;
 mod scales;
@@ -12,7 +13,7 @@ use egui::util::undoer::Undoer;
 use model::{Layout, Neck, Wire};
 use scales::Key;
 
-#[derive(Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 struct Instrument {
     neck: Neck,
     pickups: pickup::Rig,
@@ -43,19 +44,21 @@ pub(in crate::tools::live_audio) struct Fretboard {
     board: Board,
     units: strings::Units,
     pickups: bool,
+    library: library::Library,
 }
 
 impl Fretboard {
-    fn layout(&self) -> Layout {
-        let bass = self.bass;
-        let options = if bass {
+    fn choices(bass: bool) -> &'static [usize] {
+        if bass {
             &[4, 5, 6, 8, 12][..]
         } else {
             &[6, 7, 8, 12][..]
-        };
+        }
+    }
+    fn layout(&self) -> Layout {
         Layout {
-            bass,
-            count: options[self.variant[bass as usize]],
+            bass: self.bass,
+            count: Self::choices(self.bass)[self.variant[self.bass as usize]],
         }
     }
 
@@ -77,6 +80,7 @@ impl Fretboard {
             let layout = self.layout();
             if layout != old {
                 self.board.selection.wire = 0;
+                self.library.clear_selection();
             }
             let bank = self
                 .banks
@@ -94,7 +98,10 @@ impl Fretboard {
             {
                 bank.instrument = Bank::new(layout).instrument;
             }
+            ui.separator();
+            self.saved_controls(ui, music);
         });
+        self.edit_name(ui, music);
     }
 
     pub(in crate::tools::live_audio) fn show(&mut self, ui: &mut Ui, music: &mut music::Music) {

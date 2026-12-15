@@ -2,7 +2,7 @@
 use super::*;
 use std::f32::consts::PI;
 
-#[derive(Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 struct Pickup {
     kind: usize,
     distance: f32,
@@ -61,7 +61,7 @@ impl Pickup {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Rig {
     bridge: Pickup,
     neck: Pickup,
@@ -89,6 +89,15 @@ impl Default for Rig {
 }
 
 impl Rig {
+    pub(super) fn valid(&self) -> bool {
+        (0.01..=0.99).contains(&self.pluck)
+            && [&self.neck, &self.bridge].iter().all(|p| {
+                p.kind < KINDS.len()
+                    && (5.0..=320.).contains(&p.distance)
+                    && (0.0..=1.).contains(&p.gain)
+            })
+    }
+
     fn amplitude(&self, n: usize, length: f32) -> f32 {
         let h = n as f32 * PI;
         let velocity = (self.pluck * h).sin() / (h * self.pluck * (1. - self.pluck));
