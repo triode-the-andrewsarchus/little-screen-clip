@@ -417,37 +417,29 @@ impl NodeCanvasState {
                 node.id == id && matches!(node.kind, NodeKind::PythonScript | NodeKind::BashCommand)
             })
         });
-        let mut canvas_size = ui.available_size();
         if let Some(index) = editor_node {
-            let editor_width = (canvas_size.x * 0.46)
-                .clamp(300.0, 650.0)
-                .min(canvas_size.x * 0.6);
-            canvas_size.x -= editor_width + 8.0;
-            let full_rect = ui.available_rect_before_wrap();
-            let editor_rect = Rect::from_min_max(
-                Pos2::new(full_rect.min.x + canvas_size.x + 8.0, full_rect.min.y),
-                full_rect.max,
-            );
-            let mut editor_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(editor_rect)
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
-            );
-            editor_ui.set_clip_rect(editor_rect.intersect(ui.clip_rect()));
-            let node = &mut self.graph.nodes[index];
-            if self
-                .script_editors
-                .get(&node.id)
-                .is_some_and(|editor| !editor.matches_source(node))
-            {
-                self.script_editors.remove(&node.id);
-            }
-            let editor = self
-                .script_editors
-                .entry(node.id)
-                .or_insert_with(|| crate::script_editor::ScriptEditor::load(node));
-            editor.ui(&mut editor_ui, node, palette, config);
+            let width = ui.available_width();
+            let max_width = (width * 0.6).clamp(1.0, 720.0);
+            egui::Panel::right(ui.scope_id().with("script_editor"))
+                .resizable(true)
+                .default_size((width * 0.46).min(max_width))
+                .size_range(200.0_f32.min(max_width)..=max_width)
+                .show(ui, |editor_ui| {
+                    let node = &mut self.graph.nodes[index];
+                    if self
+                        .script_editors
+                        .get(&node.id)
+                        .is_some_and(|editor| !editor.matches_source(node))
+                    {
+                        self.script_editors.remove(&node.id);
+                    }
+                    let editor = self
+                        .script_editors
+                        .entry(node.id)
+                        .or_insert_with(|| crate::script_editor::ScriptEditor::load(node));
+                    editor.ui(editor_ui, node, palette, config);
+                });
         }
-        canvas_size
+        ui.available_size()
     }
 }

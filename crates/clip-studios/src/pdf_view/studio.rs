@@ -74,10 +74,11 @@ impl PdfEditorState {
                 if let Some(0) = hatch { EscapeHatchLauncher::launch("PDF Viewer", "okular", &self.path, &mut self.status_toast, now); }
                 if rotate { self.rotate_current_page(90, now); }
                 if delete { self.delete_current_page(now); }
-                ui.separator();
-                self.render_docked_body(ui, ctx, palette);
+ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 let toast = self.status_toast.active(now).cloned();
                 shell.render_footer(ui, &toast, now);
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min),|ui|self.render_docked_body(ui, ctx, palette));
+                });
             });
         if let Some(page) = self.selected_page {
             self.ensure_page_texture(page, ctx);
@@ -135,20 +136,15 @@ impl PdfEditorState {
         ctx: &egui::Context,
         palette: &little_clip_core::palette::AppPalette,
     ) {
-        let height = (ui.available_height() - 32.0).max(100.0);
-        let gaps = ui.spacing().item_spacing.x * 2.0 + 1.0;
-        let right_visible = self.navigation.right.is_some();
-        let content =
-            (ui.available_width() - gaps * if right_visible { 2.0 } else { 1.0 }).max(0.0);
-        let left = (content * 0.22).clamp(160.0, 260.0).min(content * 0.3);
-        let right = if right_visible {
-            (content * 0.25).clamp(210.0, 310.0).min(content * 0.3)
-        } else {
-            0.0
-        };
-        let center = (content - left - right).max(0.0);
-        ui.horizontal(|ui| {
-            self.render_pane(ui, Vec2::new(left, height), palette, |state, ui| {
+        let layout = crate::shell::StudioPanelLayout {
+            left: true,
+            right: self.navigation.right.is_some(),
+            left_width: 220.0,
+            ..Default::default()
+        }
+        .allocate_resizable(ui, palette, "pdf_navigation");
+        if let Some(left) = layout.left {
+            self.render_pane(ui, left, palette, |state, ui| {
                 if state.source.read_only() {
                     ui.label("Pages");
                 } else {
@@ -164,30 +160,26 @@ impl PdfEditorState {
                     }
                 }
             });
-            ui.separator();
-            self.render_pane(ui, Vec2::new(center, height), palette, |state, ui| {
-                state.render_page_canvas(ui, ctx, palette);
-            });
-            if right_visible {
-                ui.separator();
-                self.render_pane(ui, Vec2::new(right, height), palette, |state, ui| {
-                    state.render_right_bar(ui, ctx, palette)
-                });
-            }
+        }
+        self.render_pane(ui, layout.center, palette, |state, ui| {
+            state.render_page_canvas(ui, ctx, palette);
         });
+        if let Some(right) = layout.right {
+            self.render_pane(ui, right, palette, |state, ui| {
+                state.render_right_bar(ui, ctx, palette)
+            });
+        }
     }
 
     fn render_pane(
         &mut self,
         ui: &mut egui::Ui,
-        size: Vec2,
+        rect: egui::Rect,
         palette: &little_clip_core::palette::AppPalette,
         render: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
         let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
-        ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_width(size.x);
-            ui.set_height(size.y);
+        crate::shell::StudioPanelLayout::show_region(ui, rect, |ui| {
             egui::Frame::NONE
                 .fill(colors.recessed)
                 .stroke(Stroke::new(1.0_f32, colors.panel))

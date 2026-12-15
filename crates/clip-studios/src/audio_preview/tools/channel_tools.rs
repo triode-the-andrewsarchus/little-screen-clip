@@ -202,8 +202,9 @@ impl AudioPreviewState {
         });
         let available = ui.available_rect_before_wrap();
         egui::Panel::left(ui.make_persistent_id("channel_controls"))
-            .exact_size(276.0)
-            .resizable(false)
+            .default_size(276.0)
+            .size_range(200.0..=420.0)
+            .resizable(true)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .show(ui, |ui| self.render_channel_controls(ui, palette));

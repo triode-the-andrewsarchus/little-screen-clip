@@ -331,23 +331,16 @@ impl BinaryDiffViewState {
                                                     .color(badge_text),
                                             );
 
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(format!(
-                                                            "{} B",
-                                                            block.byte_count
-                                                        ))
-                                                        .font(FontId::monospace(
-                                                            crate::ui_ext::MONO_FONT_SIZE,
-                                                        ))
-                                                        .strong()
-                                                        .color(hex_to_c32(
-                                                            &palette.colors.text_secondary,
-                                                        )),
-                                                    );
-                                                },
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{} B",
+                                                    block.byte_count
+                                                ))
+                                                .font(FontId::monospace(
+                                                    crate::ui_ext::MONO_FONT_SIZE,
+                                                ))
+                                                .strong()
+                                                .color(hex_to_c32(&palette.colors.text_secondary)),
                                             );
                                         });
 

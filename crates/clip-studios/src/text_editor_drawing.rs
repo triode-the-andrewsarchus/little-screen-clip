@@ -245,41 +245,34 @@ impl DrawingEditor {
         self.prepare_model(source);
         self.toolbar(ui, palette);
         let has_notices = self.has_footer_notice(preview);
-        let reserved_h = 52.0;
-        let height = (ui.available_height() - reserved_h).max(80.0);
-        let viewport = ui.horizontal_top(|ui| {
-            let sidebar = (ui.available_width() * 0.28).clamp(180.0, 216.0);
-            ui.allocate_ui_with_layout(
-                Vec2::new(sidebar, height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    egui::Frame::group(ui.style())
-                        .corner_radius(8.0)
-                        .inner_margin(12.0)
-                        .show(ui, |ui| {
-                            ui.set_width((sidebar - 26.0).max(1.0));
-                            egui::ScrollArea::vertical()
-                                .id_salt("drawing_properties")
-                                .min_scrolled_height(0.0)
-                                .max_height(height - 26.0)
-                                .show(ui, |ui| {
-                                    self.text_controls(ui);
-                                    self.properties(ui, palette);
-                                });
-                        });
-                },
-            );
-            self.canvas_ui(
-                ui,
-                Vec2::new(ui.available_width().max(1.0), height),
-                source,
-                preview,
-                palette,
-            );
+        egui::Panel::bottom(ui.scope_id().with("drawing_nav"))
+            .resizable(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.navigation(ui, palette));
+        let layout = crate::shell::StudioPanelLayout::default()
+            .with_left()
+            .allocate_resizable(ui, palette, "drawing");
+        if let Some(left) = layout.left {
+            crate::shell::StudioPanelLayout::show_region(ui, left, |ui| {
+                egui::Frame::group(ui.style())
+                    .corner_radius(8.0)
+                    .inner_margin(12.0)
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("drawing_properties")
+                            .min_scrolled_height(0.0)
+                            .show(ui, |ui| {
+                                self.text_controls(ui);
+                                self.properties(ui, palette);
+                            });
+                    });
+            });
+        }
+        crate::shell::StudioPanelLayout::show_region(ui, layout.center, |ui| {
+            self.canvas_ui(ui, layout.center.size(), source, preview, palette)
         });
-        self.navigation(ui, palette);
         if has_notices {
-            crate::diagram_preview::show_notices(ui, viewport.response.rect, |ui| {
+            crate::diagram_preview::show_notices(ui, layout.center, |ui| {
                 self.footer(ui);
                 preview.status_ui(ui);
             });

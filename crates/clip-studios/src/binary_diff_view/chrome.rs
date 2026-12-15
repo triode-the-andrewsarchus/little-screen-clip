@@ -158,51 +158,54 @@ if clip_ui::buttons::toggle(ui, &mut show_diffs, "Diffs")
                         shell.render_footer(ui, &toast, now);
                     });
 
-                let avail_h = ui.available_height().max(100.0);
-
-                ui.horizontal(|ui| {
-                    let diff_panel_w = if self.panel_state.right_collapsed {
-                        0.0
-                    } else {
-                        self.panel_state.effective_right_width().min(280.0)
-                    };
-                    let minimap_w = 16.0;
-                    let table_w = if diff_panel_w > 0.0 {
-                        (ui.available_width() - diff_panel_w - minimap_w - 36.0).max(350.0)
-                    } else {
-                        (ui.available_width() - minimap_w - 16.0).max(400.0)
-                    };
-
-                    // 1. Hex Table
-                    ui.push_id("binary_hex_table_section", |ui| {
-                        let (table_rect, _) =
-                            ui.allocate_exact_size(Vec2::new(table_w, avail_h), egui::Sense::hover());
-                        let mut table = ui.new_child(
-                            egui::UiBuilder::new()
-                                .max_rect(table_rect)
-                                .layout(egui::Layout::top_down(egui::Align::LEFT)),
-                        );
-                        table.set_clip_rect(table_rect.intersect(ui.clip_rect()));
-                        self.render_hex_table(&mut table, palette, avail_h);
-                    });
-
-                    // 2. Minimap Track
-                    ui.push_id("binary_minimap_section", |ui| {
-                        self.render_minimap(ui, palette, avail_h);
-                    });
-
-                    // 3. Differences Table on the right
-                    if diff_panel_w > 0.0 {
-                        ui.separator();
-                        ui.push_id("binary_diff_panel_section", |ui| {
-                            self.render_differences_panel(ui, palette, avail_h, diff_panel_w);
-                        });
-                    }
-                });
-
+                self.render_comparison_panes(ui,palette);
             });
     }
 
+    fn render_comparison_panes(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let layout = crate::shell::StudioPanelLayout::default()
+            .with_right()
+            .with_panel_sizes(&self.panel_state)
+            .allocate(ui);
+        crate::shell::StudioPanelLayout::show_region(ui, layout.center, |ui| {
+            let avail_h = ui.available_height();
+            ui.horizontal(|ui| {
+                let minimap_w = 16.0;
+                let table_w =
+                    (ui.available_width() - minimap_w - ui.spacing().item_spacing.x).max(1.0);
+
+                // 1. Hex Table
+                ui.push_id("binary_hex_table_section", |ui| {
+                    let (table_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(table_w, avail_h), egui::Sense::hover());
+                    let mut table = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(table_rect)
+                            .layout(egui::Layout::top_down(egui::Align::LEFT)),
+                    );
+                    table.set_clip_rect(table_rect.intersect(ui.clip_rect()));
+                    self.render_hex_table(&mut table, palette, avail_h);
+                });
+
+                // 2. Minimap Track
+                ui.push_id("binary_minimap_section", |ui| {
+                    self.render_minimap(ui, palette, avail_h);
+                });
+            });
+        });
+        if let Some(right) = layout.right {
+            crate::shell::StudioPanelLayout::show_region(ui, right, |ui| {
+                self.render_differences_panel(ui, palette, right.height(), right.width())
+            });
+        }
+        crate::shell::StudioPanelLayout::show_resize_handles(
+            ui,
+            &layout,
+            &mut self.panel_state,
+            palette,
+            "binary_comparison",
+        );
+    }
     pub(super) fn render_mode_and_stats_bar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         let b_low = hex_to_c32(&palette.colors.surface_recessed);
         let b_med = hex_to_c32(&palette.colors.surface_panel);

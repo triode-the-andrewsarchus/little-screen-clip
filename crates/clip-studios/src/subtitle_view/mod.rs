@@ -114,7 +114,7 @@ impl Viewer {
         }
         let layout = crate::shell::StudioPanelLayout::default()
             .with_left()
-            .allocate(ui);
+            .allocate_resizable(ui, palette, "subtitle_cues");
         if let Some(left) = layout.left {
             ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                 ui.set_clip_rect(left.intersect(ui.clip_rect()));

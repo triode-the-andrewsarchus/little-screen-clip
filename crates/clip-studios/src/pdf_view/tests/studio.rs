@@ -173,7 +173,7 @@ fn pdf_sibling_panes_stay_inside_compact_and_wide_hosts() {
                         egui::CentralPanel::default().show(ui, |ui| {
                             pane_width_budget = ui.available_width()
                                 - 24.0
-                                - (ui.spacing().item_spacing.x * 2.0 + 1.0)
+                                - crate::shell::StudioPanelLayout::default().gap
                                     * if right.is_some() { 2.0 } else { 1.0 };
                             state.render_ui(ui, ctx, &palette, &mut false);
                         })
@@ -204,7 +204,7 @@ fn pdf_sibling_panes_stay_inside_compact_and_wide_hosts() {
             let pane_widths = panes.iter().map(|pane| pane.width()).sum::<f32>();
             assert!(
                 (pane_widths - pane_width_budget).abs() < 1.0,
-                "panes do not fill their divider and gap-adjusted budget: {pane_widths} vs {pane_width_budget}"
+                "panes do not fill their resize-gutter-adjusted budget: {pane_widths} vs {pane_width_budget}"
             );
         }
     }

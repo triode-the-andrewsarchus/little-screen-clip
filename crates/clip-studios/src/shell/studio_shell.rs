@@ -121,6 +121,29 @@ impl StudioPanelLayout {
         rects
     }
 
+    /// Allocate a split view whose sizes persist for this editor in the current UI session.
+    /// Each workspace keeps its own defaults even when another editor uses the same rail.
+    pub fn allocate_resizable(
+        self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        name: &'static str,
+    ) -> StudioPanelRects {
+        let id = ui.scope_id().with(("studio_split", name));
+        let mut state = ui
+            .data(|data| data.get_temp::<PanelState>(id))
+            .unwrap_or(PanelState {
+                left_width: self.left_width,
+                right_width: self.right_width,
+                bottom_height: self.bottom_height,
+                ..Default::default()
+            });
+        let regions = self.with_panel_sizes(&state).allocate(ui);
+        Self::show_resize_handles(ui, &regions, &mut state, palette, id);
+        ui.data_mut(|data| data.insert_temp(id, state));
+        regions
+    }
+
     /// Draw and handle split grips in the gutters of an allocated workspace.
     /// Compact rails sit below the canvas, so width grips are only shown when
     /// the corresponding rail actually borders the canvas horizontally.

@@ -68,7 +68,7 @@ Each task item below is scoped as its own verified commit.
 
 ## Pass 3C — Resizable Sidebars, Chrome Consolidation & Layout Math Cleanup
 
-- [ ] **P3-C1 — Make fixed sidebars resizable across Workbench & Studios (`clip-workbench`, `clip-studios`)**:
+- [x] **P3-C1 — Make fixed sidebars resizable across Workbench & Studios (`clip-workbench`, `clip-studios`)**:
   - `crates/clip-workbench/src/canvas/workspace.rs:421-451`: Replace fixed script-editor width carve-out with a resizable `egui::Panel::right`.
   - `crates/clip-studios/src/audio_preview/tools/channel_tools.rs:204-206`: Make the left `276.0` panel `.resizable(true)` with `size_range(200.0..=420.0)`.
   - `crates/clip-studios/src/{pdf_view/studio.rs:137-177, binary_diff_view/chrome.rs:175-213, subtitle_view/mod.rs:115-128, text_editor_drawing.rs:251-271, text_editor/mermaid.rs:356-378, text_editor_wireviz.rs:283-308}`: Wire `PanelState` + `StudioPanelLayout::show_resize_handles` (or resizable `egui::Panel::left`/`right`) and eliminate magic width subtractions.

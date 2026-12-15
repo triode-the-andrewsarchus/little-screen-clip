@@ -351,34 +351,31 @@ impl MermaidEditor {
             || self.parse_error.is_some()
             || self.paint_notice.is_some()
             || preview.has_status();
-        let reserved_h = 40.0;
-        let height = (ui.available_height() - reserved_h).max(100.0);
-        let sidebar = (ui.available_width() * 0.32)
-            .clamp(150.0, 250.0)
-            .min((ui.available_width() - 100.0).max(0.0));
-        let viewport = ui.horizontal_top(|ui| {
-            let (rect, response) = ui.allocate_exact_size(
-                egui::vec2((ui.available_width() - sidebar - 10.0).max(1.0), height),
-                Sense::click_and_drag(),
-            );
-            self.focus = Some(response.id);
-            self.canvas(ui, rect, &response, frame.as_ref(), fresh, palette);
-            ui.allocate_ui_with_layout(
-                egui::vec2(sidebar, height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("mermaid_inspector")
-                        .min_scrolled_height(0.0)
-                        .max_height(height)
-                        .show(ui, |ui| {
-                            ui.add_enabled_ui(current, |ui| self.inspector(ui, palette));
+        let layout = crate::shell::StudioPanelLayout::default()
+            .with_right()
+            .allocate_resizable(ui, palette, "mermaid");
+        let rect = layout.center;
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with("mermaid_canvas"),
+            Sense::click_and_drag(),
+        );
+        self.focus = Some(response.id);
+        self.canvas(ui, rect, &response, frame.as_ref(), fresh, palette);
+        if let Some(right) = layout.right {
+            crate::shell::StudioPanelLayout::show_region(ui, right, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("mermaid_inspector")
+                    .min_scrolled_height(0.0)
+                    .show(ui, |ui| {
+                        ui.add_enabled_ui(current, |ui| {
+                            self.inspector(ui, palette);
                         });
-                },
-            );
-        });
+                    });
+            });
+        }
         if has_notices {
-            crate::diagram_preview::show_notices(ui, viewport.response.rect, |ui| {
+            crate::diagram_preview::show_notices(ui, layout.center, |ui| {
                 if let Some(error) = self.error.as_ref().or(self.parse_error.as_ref()) {
                     if error.starts_with("Graphical editing currently supports") {
                         ui.small(error);

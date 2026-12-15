@@ -283,37 +283,34 @@ impl WireEditor {
             || self.parse_error.is_some()
             || self.canvas_notice.is_some()
             || preview.has_status();
-        let reserved_h = 38.0;
-        let height = (ui.available_height() - reserved_h).max(100.0);
-        let sidebar = (ui.available_width() * 0.28)
-            .clamp(160.0, 260.0)
-            .min((ui.available_width() - 92.0).max(0.0));
-        let viewport = ui.horizontal_top(|ui| {
-            let width = (ui.available_width() - sidebar - 12.0).max(1.0);
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(width, height), Sense::click_and_drag());
-            self.canvas(ui, rect, &response, frame.as_ref(), ready, palette);
-            ui.allocate_ui_with_layout(
-                egui::vec2(sidebar, height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("harness_inspector")
-                        .min_scrolled_height(0.0)
-                        .max_height(height)
-                        .show(ui, |ui| {
-                            ui.add_enabled_ui(ready, |ui| {
-                                if let Some(edit) = self.inspector(ui, palette) {
-                                    self.queue(edit);
-                                    response.request_focus();
-                                }
-                            });
+        let layout = crate::shell::StudioPanelLayout::default()
+            .with_right()
+            .allocate_resizable(ui, palette, "harness");
+        let rect = layout.center;
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with("harness_canvas"),
+            Sense::click_and_drag(),
+        );
+
+        self.canvas(ui, rect, &response, frame.as_ref(), ready, palette);
+        if let Some(right) = layout.right {
+            crate::shell::StudioPanelLayout::show_region(ui, right, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("harness_inspector")
+                    .min_scrolled_height(0.0)
+                    .show(ui, |ui| {
+                        ui.add_enabled_ui(ready, |ui| {
+                            if let Some(edit) = self.inspector(ui, palette) {
+                                self.queue(edit);
+                                response.request_focus();
+                            }
                         });
-                },
-            );
-        });
+                    });
+            });
+        }
         if has_notices {
-            crate::diagram_preview::show_notices(ui, viewport.response.rect, |ui| {
+            crate::diagram_preview::show_notices(ui, layout.center, |ui| {
                 if let Some(error) = self.edit_error.as_ref().or(self.parse_error.as_ref()) {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
