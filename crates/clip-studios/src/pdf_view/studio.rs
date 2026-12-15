@@ -74,11 +74,7 @@ impl PdfEditorState {
                 if let Some(0) = hatch { EscapeHatchLauncher::launch("PDF Viewer", "okular", &self.path, &mut self.status_toast, now); }
                 if rotate { self.rotate_current_page(90, now); }
                 if delete { self.delete_current_page(now); }
-ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                let toast = self.status_toast.active(now).cloned();
-                shell.render_footer(ui, &toast, now);
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min),|ui|self.render_docked_body(ui, ctx, palette));
-                });
+                shell.body_above_footer(ui,self.status_toast.active(now).cloned(),now,|ui|self.render_docked_body(ui,ctx,palette));
             });
         if let Some(page) = self.selected_page {
             self.ensure_page_texture(page, ctx);

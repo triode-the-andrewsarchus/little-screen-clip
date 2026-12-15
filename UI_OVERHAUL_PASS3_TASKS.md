@@ -73,7 +73,7 @@ Each task item below is scoped as its own verified commit.
   - `crates/clip-studios/src/audio_preview/tools/channel_tools.rs:204-206`: Make the left `276.0` panel `.resizable(true)` with `size_range(200.0..=420.0)`.
   - `crates/clip-studios/src/{pdf_view/studio.rs:137-177, binary_diff_view/chrome.rs:175-213, subtitle_view/mod.rs:115-128, text_editor_drawing.rs:251-271, text_editor/mermaid.rs:356-378, text_editor_wireviz.rs:283-308}`: Wire `PanelState` + `StudioPanelLayout::show_resize_handles` (or resizable `egui::Panel::left`/`right`) and eliminate magic width subtractions.
 
-- [ ] **P3-C2 — Condense redundant Studio chrome, oversized panels, and magic `- 32.0` footer math (`clip-studios`, `clip-workbench`)**:
+- [x] **P3-C2 — Condense redundant Studio chrome, oversized panels, and magic `- 32.0` footer math (`clip-studios`, `clip-workbench`)**:
   - `crates/clip-studios/src/text_editor.rs:378-444, 921-923`: Fold `file_text_modes` `TabBar` into `StudioShell` header/Zone 2 bar (eliminating double top chrome) and drop duplicate `"Unsaved changes"` label.
   - `crates/clip-studios/src/binary_diff_view/chrome.rs:161-171, 331-346` & `navigation.rs:171-200, 433-542`: Shrink oversized 110 px fixed bottom panel to ~72 px and remove duplicate Next/Prev Difference buttons.
   - `crates/clip-studios/src/{diff_view/studio.rs:103-106, text_preview/studio.rs:183-185, pdf_view/studio.rs:137, midi_view/studio.rs:446, spreadsheet_view/studio.rs:240}`: Replace hardcoded `- 32.0` / `- footer_h - 6.0` subtractions with `Layout::bottom_up` (matching `model3d_view` and `splat_view`).

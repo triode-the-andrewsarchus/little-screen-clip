@@ -9,12 +9,14 @@ impl ImagePreviewState {
         let base_accent = hex_to_c32(&palette.harmonies.base);
 
         ui.vertical(|ui| {
-            ui.add(crate::icons::Icon::Pencil.label(
-                egui::RichText::new("Markup Tools")
-                    .strong()
-                    .size(15.0)
-                    .color(f_high),
-            ));
+            ui.add(
+                crate::icons::Icon::Pencil.label(
+                    egui::RichText::new("Markup Tools")
+                        .strong()
+                        .size(15.0)
+                        .color(f_high),
+                ),
+            );
             ui.label(
                 egui::RichText::new("Vector screenshot markup tools")
                     .size(crate::ui_ext::BODY_FONT_SIZE)
@@ -42,10 +44,19 @@ impl ImagePreviewState {
                 MarkupToolType::Text,
             ];
 
-            let tabs: Vec<_> = tools.iter().map(|&tool| {
-                crate::ui_tabs::Tab::new(tool, tool.label()).icon(tool.icon())
-            }).collect();
-            if let Some(tool) = crate::ui_tabs::TabBar::new("markup_tools", self.markup_state.active_tool, &tabs, palette).vertical().show(ui) {
+            let tabs: Vec<_> = tools
+                .iter()
+                .map(|&tool| crate::ui_tabs::Tab::new(tool, tool.label()).icon(tool.icon()))
+                .collect();
+            if let Some(tool) = crate::ui_tabs::TabBar::new(
+                "markup_tools",
+                self.markup_state.active_tool,
+                &tabs,
+                palette,
+            )
+            .vertical()
+            .show(ui)
+            {
                 self.markup_state.active_tool = tool;
                 if tool != MarkupToolType::Text {
                     self.markup_state.editing_text_idx = None;
@@ -71,7 +82,8 @@ impl ImagePreviewState {
                 .show(ui, |ui| {
                     for (i, (name, col)) in MarkupState::PALETTE_SWATCHES.iter().enumerate() {
                         let is_active = self.markup_state.active_color == *col;
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::click());
+                        let (rect, resp) =
+                            ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::click());
 
                         // Swatch background
                         ui.painter().rect_filled(rect, CornerRadius::same(4), *col);
@@ -81,14 +93,20 @@ impl ImagePreviewState {
                         } else {
                             Stroke::new(1.0_f32, b_med)
                         };
-                        ui.painter().rect_stroke(rect, CornerRadius::same(4), border_stroke, egui::StrokeKind::Middle);
+                        ui.painter().rect_stroke(
+                            rect,
+                            CornerRadius::same(4),
+                            border_stroke,
+                            egui::StrokeKind::Middle,
+                        );
 
                         if resp.on_hover_text(*name).clicked() {
                             self.markup_state.active_color = *col;
                             if let Some(sel) = self.markup_state.selected_idx
-                                && sel < self.markup_state.items.len() {
-                                    self.markup_state.items[sel].set_color(*col);
-                                }
+                                && sel < self.markup_state.items.len()
+                            {
+                                self.markup_state.items[sel].set_color(*col);
+                            }
                         }
 
                         if (i + 1) % 3 == 0 {
@@ -99,7 +117,11 @@ impl ImagePreviewState {
 
             ui.add_space(crate::ui_ext::SPACE_SM);
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Custom:").size(crate::ui_ext::BODY_FONT_SIZE).color(f_med));
+                ui.label(
+                    egui::RichText::new("Custom:")
+                        .size(crate::ui_ext::BODY_FONT_SIZE)
+                        .color(f_med),
+                );
                 let mut custom_c = self.markup_state.active_color;
                 if egui::color_picker::color_edit_button_srgba(
                     ui,
@@ -110,28 +132,12 @@ impl ImagePreviewState {
                 {
                     self.markup_state.active_color = custom_c;
                     if let Some(sel) = self.markup_state.selected_idx
-                        && sel < self.markup_state.items.len() {
-                            self.markup_state.items[sel].set_color(custom_c);
-                        }
+                        && sel < self.markup_state.items.len()
+                    {
+                        self.markup_state.items[sel].set_color(custom_c);
+                    }
                 }
             });
-
-            ui.add_space(14.0);
-            ui.separator();
-            ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
-
-            ui.label(
-                egui::RichText::new("SHORTCUTS")
-                    .extra_letter_spacing(1.0)
-                    .strong()
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(f_med),
-            );
-            ui.label(
-                egui::RichText::new("• Del / Backspace: Delete item\n• Esc: Deselect / Exit edit\n• Enter: Flatten / Burn")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(hex_to_c32(&palette.colors.text_muted)),
-            );
         });
     }
 
@@ -288,9 +294,55 @@ impl ImagePreviewState {
             });
             ui.add_space(crate::ui_ext::SPACE_XS);
 
-            let list_h = (ui.available_height() - 90.0).max(60.0);
+            egui::Panel::bottom(ui.scope_id().with("markup_actions"))
+                .resizable(false)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    ui.add_space(crate::ui_ext::SPACE_SM);
+                    ui.separator();
+                    ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
+
+                    // ── Section 3: Global Actions (Clear All & Flatten) ──
+                    ui.vertical_centered_justified(|ui| {
+                        let has_items = !self.markup_state.items.is_empty();
+
+                        // Burn / Flatten button
+                        let burn_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(
+                            Some(Icon::Check),
+                            "Flatten / Burn Layers (Enter)",
+                            palette,
+                        );
+
+                        if ui
+                    .add_enabled(has_items, burn_btn)
+                    .on_hover_text(
+                        "Permanently rasterizes vector markup layers into image pixels (Enter)",
+                    )
+                    .clicked()
+                {
+                    self.apply_flatten_markup();
+                }
+
+                        ui.add_space(crate::ui_ext::SPACE_XS);
+
+                        // Clear All button
+                        let clear_btn = clip_ui::buttons::ButtonRole::Destructive.button_with_icon(
+                            Some(Icon::Close),
+                            "Clear All",
+                            palette,
+                        );
+
+                        if ui.add_enabled(has_items, clear_btn).clicked() {
+                            self.markup_state.items.clear();
+                            self.markup_state.selected_idx = None;
+                            self.markup_state.editing_text_idx = None;
+                            self.markup_state.sync_next_badge_number();
+                            self.show_toast("Cleared all markup items");
+                        }
+                    });
+                });
             egui::ScrollArea::vertical()
-                .max_height(list_h)
+                .min_scrolled_height(0.)
                 .show(ui, |ui| {
                     if self.markup_state.items.is_empty() {
                         crate::ui_ext::empty_state(
@@ -426,49 +478,6 @@ impl ImagePreviewState {
                         }
                     }
                 });
-
-            ui.add_space(crate::ui_ext::SPACE_SM);
-            ui.separator();
-            ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
-
-            // ── Section 3: Global Actions (Clear All & Flatten) ──
-            ui.vertical_centered_justified(|ui| {
-                let has_items = !self.markup_state.items.is_empty();
-
-                // Burn / Flatten button
-                let burn_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(
-                    Some(Icon::Check),
-                    "Flatten / Burn Layers (Enter)",
-                    palette,
-                );
-
-                if ui
-                    .add_enabled(has_items, burn_btn)
-                    .on_hover_text(
-                        "Permanently rasterizes vector markup layers into image pixels (Enter)",
-                    )
-                    .clicked()
-                {
-                    self.apply_flatten_markup();
-                }
-
-                ui.add_space(crate::ui_ext::SPACE_XS);
-
-                // Clear All button
-                let clear_btn = clip_ui::buttons::ButtonRole::Destructive.button_with_icon(
-                    Some(Icon::Close),
-                    "Clear All",
-                    palette,
-                );
-
-                if ui.add_enabled(has_items, clear_btn).clicked() {
-                    self.markup_state.items.clear();
-                    self.markup_state.selected_idx = None;
-                    self.markup_state.editing_text_idx = None;
-                    self.markup_state.sync_next_badge_number();
-                    self.show_toast("Cleared all markup items");
-                }
-            });
         });
     }
 }

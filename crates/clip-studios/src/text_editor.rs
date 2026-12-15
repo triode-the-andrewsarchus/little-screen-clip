@@ -383,16 +383,31 @@ impl TextSession {
             if self.diagram.is_some() {
                 tabs.insert(0, Tab::new(Mode::Diagram, "Diagram"));
             }
-            if let Some(mode) = TabBar::new("file_text_modes", self.mode, &tabs, palette).show(ui) {
-                self.mode = mode;
-            }
-            if self.mode != Mode::Diagram {
+            let current = self.mode;
+            let modes = |ui: &mut egui::Ui| {
+                if let Some(mode) = TabBar::new("file_text_modes", current, &tabs, palette).show(ui)
+                {
+                    self.mode = mode;
+                    ui.ctx().request_repaint();
+                }
+            };
+            if current != Mode::Diagram {
                 editor.suspend_graphics();
                 if let Some((_, preview)) = &mut self.diagram {
                     preview.suspend();
                 }
             }
-            if matches!(self.mode, Mode::Edit | Mode::Diagram) {
+            if current == Mode::Preview {
+                let notice = (editor.text != editor.saved).then_some(if editor.source.is_some() {
+                    "Preview shows the last saved version. Edit text shows your draft."
+                } else {
+                    "Preview shows the last copied version. Edit text shows your draft."
+                });
+                return self
+                    .preview
+                    .render_ui_with_modes(ui, &ctx, palette, close, modes, notice);
+            }
+            {
                 self.preview.cancel_diagram_previews();
                 let actions_in_header = ui.available_width() >= 680.0;
                 let mut shell = crate::shell::StudioShell::new(
@@ -413,12 +428,12 @@ impl TextSession {
                 }
                 let syntax_format = self.diagram.as_ref().map(|(format, _)| *format);
                 let source_id = editor.id;
-                shell.render_header(ui, |ui| {
+                shell.render_header_with_title_actions(ui, modes, |ui| {
                     if actions_in_header {
-                        editor.action_controls(ui, palette, syntax_format, source_id, false);
+                        editor.action_controls(ui, palette, syntax_format, source_id);
                     }
                 });
-                let diagram = if self.mode == Mode::Diagram {
+                let diagram = if current == Mode::Diagram {
                     self.diagram.as_mut()
                 } else {
                     None
@@ -426,19 +441,6 @@ impl TextSession {
                 editor.ui(ui, palette, syntax_format, diagram, !actions_in_header);
                 return;
             }
-        }
-        if self.dirty() {
-            ui.label(
-                if self
-                    .editor
-                    .as_ref()
-                    .is_some_and(|editor| editor.source.is_some())
-                {
-                    "Preview shows the last saved version. Edit text shows your draft."
-                } else {
-                    "Preview shows the last copied version. Edit text shows your draft."
-                },
-            );
         }
         self.preview.render_ui(ui, &ctx, palette, close);
     }
@@ -875,7 +877,6 @@ impl Editor {
         palette: &AppPalette,
         syntax_format: Option<little_clip_core::diagram::Format>,
         source_id: egui::Id,
-        show_unsaved_label: bool,
     ) {
         let save_enabled = self.pending.is_none() && !self.graphic_busy();
         let save_as_enabled = !self.graphic_busy();
@@ -918,9 +919,6 @@ impl Editor {
             self.pending.is_some(),
             "Saving…",
         );
-        if show_unsaved_label && self.text != self.saved {
-            ui.label("Unsaved changes");
-        }
     }
 
     fn ui(
@@ -937,7 +935,7 @@ impl Editor {
         let source_id = self.id;
         if show_action_bar {
             ui.horizontal(|ui| {
-                self.action_controls(ui, palette, syntax_format, source_id, true);
+                self.action_controls(ui, palette, syntax_format, source_id);
             });
         }
         if ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {

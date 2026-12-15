@@ -832,6 +832,28 @@ impl<'a> StudioShell<'a> {
     }
 
     /// Renders Zone 4 (Status & Shortcut Help Footer).
+    /// Lay out the footer first so the body receives the exact remaining viewport.
+    pub fn body_above_footer(
+        &self,
+        ui: &mut egui::Ui,
+        toast: Option<(crate::ui_ext::StatusMessage, f64)>,
+        now: f64,
+        body: impl FnOnce(&mut egui::Ui),
+    ) {
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            self.render_footer(ui, &toast, now);
+            let viewport = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+            ui.allocate_ui_with_layout(
+                viewport.size().max(Vec2::ZERO),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_clip_rect(viewport);
+                    body(ui);
+                },
+            );
+        });
+    }
+
     pub fn render_footer(
         &self,
         ui: &mut egui::Ui,

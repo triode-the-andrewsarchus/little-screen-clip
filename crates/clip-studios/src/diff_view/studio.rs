@@ -106,27 +106,13 @@ impl DiffViewerState {
                 }
 
                 // Zone 3: Main comparison viewport
-                let footer_h = 28.0;
-                let viewport = ui.available_rect_before_wrap().intersect(ui.clip_rect());
-                let avail = viewport.size().max(Vec2::ZERO);
-                let viewport_h = (avail.y - footer_h - 6.0).max(1.0);
-
-                ui.allocate_ui_with_layout(
-                    Vec2::new(avail.x, viewport_h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        if self.is_image() {
-                            self.render_graphical_viewport(ui, palette, show_busy);
-                        } else {
-                            self.render_text_viewport(ui, palette, show_busy);
-                        }
-                    },
-                );
-
-                ui.add_space(crate::ui_ext::SPACE_XS);
-
-                // Zone 5: Footer
-                shell.render_footer(ui, &self.status_toast, now);
+                shell.body_above_footer(ui, self.status_toast.clone(), now, |ui| {
+                    if self.is_image() {
+                        self.render_graphical_viewport(ui, palette, show_busy);
+                    } else {
+                        self.render_text_viewport(ui, palette, show_busy);
+                    }
+                });
             });
         if self.copy_pending() {
             *close_requested = false;

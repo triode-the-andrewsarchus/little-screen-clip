@@ -138,11 +138,6 @@ impl BinaryDiffViewState {
         panel_width: f32,
     ) {
         let diff_count = self.result.as_ref().map_or(0, |res| res.diff_blocks.len());
-        let has_result = self.result.is_some();
-
-        let mut do_next = false;
-        let mut do_prev = false;
-
         ui.allocate_ui_with_layout(
             Vec2::new(panel_width, avail_h),
             egui::Layout::top_down(egui::Align::LEFT),
@@ -163,42 +158,6 @@ impl BinaryDiffViewState {
                                         Some(hex_to_c32(&palette.diff_mod)),
                                         palette,
                                     )),
-                            );
-
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.add_enabled_ui(has_result && diff_count > 0, |ui| {
-                                        let next_btn = crate::ui_ext::icon_button(
-                                            Icon::ArrowDown,
-                                            14.0,
-                                            hex_to_c32(&palette.colors.surface_panel),
-                                            None,
-                                            palette,
-                                        );
-                                        if ui
-                                            .add(next_btn)
-                                            .on_hover_text("Next Difference [J]")
-                                            .clicked()
-                                        {
-                                            do_next = true;
-                                        }
-                                        let prev_btn = crate::ui_ext::icon_button(
-                                            Icon::ArrowUp,
-                                            14.0,
-                                            hex_to_c32(&palette.colors.surface_panel),
-                                            None,
-                                            palette,
-                                        );
-                                        if ui
-                                            .add(prev_btn)
-                                            .on_hover_text("Previous Difference [K]")
-                                            .clicked()
-                                        {
-                                            do_prev = true;
-                                        }
-                                    });
-                                },
                             );
                         });
                     });
@@ -400,13 +359,6 @@ impl BinaryDiffViewState {
                 );
             },
         );
-
-        if do_next {
-            self.next_diff();
-        }
-        if do_prev {
-            self.prev_diff();
-        }
     }
 
     pub(super) fn render_footer_inspection(&self, ui: &mut egui::Ui, palette: &AppPalette) {
@@ -429,14 +381,11 @@ impl BinaryDiffViewState {
         egui::Frame::NONE
             .fill(inspection_surface)
             .stroke(Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel)))
-            .inner_margin(egui::Margin::symmetric(14, 6))
+            .inner_margin(egui::Margin::symmetric(10, 2))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.set_min_height(40.0);
-                if let Some((row, col_idx)) = row {
-                    let l_cell = row.left_cells.get(col_idx);
-                    let r_cell = row.right_cells.get(col_idx);
-                    ui.horizontal_wrapped(|ui| {
+                ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
+egui::ScrollArea::horizontal().id_salt("byte_readout").auto_shrink([false,true]).show(ui,|ui| ui.horizontal(|ui| {
                         ui.label(
                             egui::RichText::new("INSPECT: ")
                                 .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
@@ -444,6 +393,9 @@ impl BinaryDiffViewState {
                                 .color(inspection_text(hex_to_c32(&palette.harmonies.base))),
                         );
 
+                        if let Some((row, col_idx)) = row {
+                    let l_cell = row.left_cells.get(col_idx);
+                    let r_cell = row.right_cells.get(col_idx);
                         // Left cell details
                         if let Some(c) = l_cell {
                             if let Some(b) = c.byte_val {
@@ -451,7 +403,7 @@ impl BinaryDiffViewState {
                                     .offset
                                     .map(|o| format!("0x{:08X}", o))
                                     .unwrap_or_else(|| "none".to_string());
-                                ui.label(
+                        ui.label(
                                     egui::RichText::new(format!(
                                         "LEFT: 0x{:02X} (Dec: {}, Bin: {:08b}, ASCII: '{}', Off: {})",
                                         b,
@@ -518,22 +470,13 @@ impl BinaryDiffViewState {
                                 );
                             }
                         }
-                    });
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            egui::RichText::new("INSPECT: ")
-                                .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
-                                .strong()
-                                .color(inspection_text(hex_to_c32(&palette.harmonies.base))),
-                        );
-                        ui.label(
+} else {                        ui.label(
                             egui::RichText::new("Hover a byte cell to inspect hex, decimal, binary, ASCII, and offset.")
                                 .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
                                 .color(hex_to_c32(&palette.colors.text_muted)),
                         );
-                    });
-                }
+ }
+}));
             });
     }
 }

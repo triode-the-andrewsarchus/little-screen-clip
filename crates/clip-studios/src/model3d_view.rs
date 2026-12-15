@@ -581,7 +581,6 @@ impl Model3dViewerState {
                 );
             }
 
-            ui.add_space(20.0);
             let toast = self.status_toast.active(now).cloned();
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 shell.render_footer(ui, &toast, now);

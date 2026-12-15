@@ -164,7 +164,8 @@ impl ImagePreviewState {
             |ui| {
                 ui.set_min_size(status_row_size);
                 let label = format!("Flattening with {}…", method.label());
-                let slot_w = (ui.available_width() - 78.0).max(80.0);
+                let cancel = crate::ui_ext::equal_button_width(ui, &["Cancel"], false);
+                let slot_w = (ui.available_width() - cancel - ui.spacing().item_spacing.x).max(1.);
                 crate::ui_ext::loading_slot(
                     ui,
                     ui.scope_id().with("document_unwarp_busy"),

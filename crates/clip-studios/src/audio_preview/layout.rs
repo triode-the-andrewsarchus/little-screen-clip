@@ -221,7 +221,9 @@ impl AudioPreviewState {
         ui.horizontal(|ui| {
             crate::icons::Icon::Volume.ui(ui, 16.0, colors.text_secondary);
             let mut volume_percent = self.volume * 100.0;
-            let slider_width = (ui.available_width() - 88.0).clamp(24.0, 124.0);
+            const READOUT_WIDTH: f32 = 48.;
+            let slider_width = (ui.available_width() - READOUT_WIDTH - ui.spacing().item_spacing.x)
+                .clamp(24., 124.);
             let changed = crate::shell::render_track_slider(
                 ui,
                 &mut volume_percent,
@@ -237,7 +239,7 @@ impl AudioPreviewState {
             AudioWorkspace::fixed_readout(
                 ui,
                 &format!("{:>3.0}%", self.volume * 100.0),
-                48.0,
+                READOUT_WIDTH,
                 colors.text_secondary,
             );
         });

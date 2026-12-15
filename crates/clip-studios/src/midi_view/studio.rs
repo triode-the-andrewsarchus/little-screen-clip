@@ -387,8 +387,9 @@ if ui.add_enabled(has_sel, x_btn).on_hover_text("Clear selection [Esc]").clicked
                 ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
 
                 // 3. Interactive Piano Roll Area
-                let mut available_size = ui.available_size();
-                available_size.y = (available_size.y - 32.0).max(100.0);
+let show_progress = crate::ui_ext::debounced_busy(ui.ctx(), ui.scope_id().with("midi_progress"), self.export_pending() || self.is_synthesizing, crate::ui_ext::LOADING_SHOW_DELAY_SECS);
+                shell.body_above_footer(ui, self.feedback(now, show_progress),now,|ui| {
+                let available_size = ui.available_size();
                 let (canvas_rect, response) = ui.allocate_exact_size(available_size, egui::Sense::click_and_drag());
                 let painter = ui.painter_at(canvas_rect);
 
@@ -789,10 +790,7 @@ if ui.add_enabled(has_sel, x_btn).on_hover_text("Clear selection [Esc]").clicked
                     response.on_hover_text(tip);
                 }
 
-                // 4. Footer
-let show_progress = crate::ui_ext::debounced_busy(ui.ctx(), ui.scope_id().with("midi_progress"), self.export_pending() || self.is_synthesizing, crate::ui_ext::LOADING_SHOW_DELAY_SECS);
-let toast_tuple = self.feedback(now, show_progress);
-                shell.render_footer(ui, &toast_tuple, now);
+                });
             });
         if self.export_pending() {
             *close = false;

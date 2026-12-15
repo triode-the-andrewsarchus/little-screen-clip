@@ -776,7 +776,6 @@ impl AudioPreviewState {
 
         // 3. Main Synchronized 3-View Representation Canvas
         let controls_spent = ui.cursor().min.y - editor_start_y;
-        let avail_w = ui.available_width() - 28.0;
         let footer_galley = inspect_footer_galley(ui, palette, ui.available_width());
         let footer_height = footer_galley.size().y + 12.0;
         // Embedded timelines compress their rows to fit the remaining viewport.
@@ -810,7 +809,7 @@ impl AudioPreviewState {
 
                 let canvas_height = workspace.available_height();
                 workspace.horizontal(|ui| {
-                    ui.add_space(14.0);
+ui.add_space(crate::ui_ext::SPACE_MD); let avail_w=(ui.available_width()-crate::ui_ext::SPACE_MD).max(1.);
                     self.render_waveform_canvas(
                         ui,
                         ctx,

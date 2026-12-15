@@ -563,11 +563,13 @@ impl PdfEditorState {
             ui,
             ui.scope_id().with("pdf_ocr_busy"),
             ocr_busy,
-            Some("Running OCR…"),
+            Some(&self.document_tools.ocr_status),
             ui.available_width().max(80.0),
             palette,
         );
-        ui.label(&self.document_tools.ocr_status);
+        if !ocr_busy {
+            ui.label(&self.document_tools.ocr_status);
+        }
         ui.label("The searchable copy is saved beside the source and opens here automatically.");
     }
 }

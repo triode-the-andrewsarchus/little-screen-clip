@@ -265,7 +265,7 @@ impl AudioPreviewState {
 
         let total_dur = self.duration_sec.max(0.01_f32);
 
-        self.render_hf_toolbar(ui, palette, sample_rate, nyquist, total_dur);
+        self.render_hf_toolbar(ui, palette, sample_rate, total_dur);
         ui.add_space(crate::ui_ext::SPACE_XS);
         self.render_hf_roi_bar(ui, palette, total_dur);
         ui.add_space(crate::ui_ext::SPACE_XS);
@@ -280,11 +280,9 @@ impl AudioPreviewState {
         ui: &mut egui::Ui,
         palette: &AppPalette,
         sample_rate: u32,
-        nyquist: f32,
         total_dur: f32,
     ) {
         let text_f_med = hex_to_c32(&palette.colors.text_secondary);
-        let text_f_high = hex_to_c32(&palette.colors.text_primary);
         let colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(palette);
         let accent_text = crate::ui_ext::contrast_text_c32_on(
             colors.panel,
@@ -537,16 +535,6 @@ impl AudioPreviewState {
                         .color(accent_text),
                 );
             });
-
-            ui.label(
-                egui::RichText::new(format!(
-                    "SR: {:.1} kHz | Nyquist: {:.1} kHz",
-                    sample_rate as f32 / 1000.0_f32,
-                    nyquist / 1000.0_f32
-                ))
-                .monospace()
-                .color(text_f_high),
-            );
         });
     }
 

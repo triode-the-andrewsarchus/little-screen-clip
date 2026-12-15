@@ -149,8 +149,7 @@ if clip_ui::buttons::toggle(ui, &mut show_diffs, "Diffs")
                 // Keep footer height constant whether a byte is hovered or not so the viewport never jumps.
                 egui::Panel::bottom(ui.scope_id().with("binary-diff-footer"))
                     .resizable(false)
-                    .min_size(110.0)
-                    .max_size(110.0)
+                    .exact_size(74.0)
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
                         self.render_footer_inspection(ui, palette);

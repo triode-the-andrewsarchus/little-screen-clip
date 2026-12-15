@@ -111,6 +111,18 @@ impl TextPreviewState {
         palette: &AppPalette,
         close: &mut bool,
     ) {
+        self.render_ui_with_modes(ui, ctx, palette, close, |_| {}, None)
+    }
+
+    pub(crate) fn render_ui_with_modes(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        palette: &AppPalette,
+        close: &mut bool,
+        modes: impl FnOnce(&mut egui::Ui),
+        notice: Option<&str>,
+    ) {
         if self.view_mode != TextViewMode::RenderedMarkdown {
             self.cancel_diagram_previews();
         }
@@ -154,9 +166,23 @@ impl TextPreviewState {
             .inner_margin(egui::Margin::from(crate::ui_ext::SPACE_MD))
             .show(ui, |ui| {
                 // Header (Zone 1)
-                let clicked_hatch = shell.render_header(ui, |ui| {
-                    self.render_header_actions(ui, ctx, palette);
-                });
+                let wide = ui.available_width() >= 900.;
+                let mut modes = Some(modes);
+                let clicked_hatch = shell.render_header_with_title_actions(
+                    ui,
+                    |ui| {
+                        if wide && let Some(show) = modes.take() {
+                            show(ui)
+                        }
+                    },
+                    |ui| self.render_header_actions(ui, ctx, palette),
+                );
+                if let Some(show) = modes {
+                    show(ui)
+                }
+                if let Some(text) = notice {
+                    ui.label(text);
+                }
 
                 if clicked_hatch.is_some() {
                     self.trigger_escape_hatch();
@@ -180,14 +206,8 @@ impl TextPreviewState {
                 ui.add_space(crate::ui_ext::SPACE_XS);
 
                 // Zone 3: Main text viewport
-                let footer_h = 28.0;
-                let avail = ui.available_size();
-                let viewport_h = (avail.y - footer_h - 6.0).max(100.0);
-
-                ui.allocate_ui_with_layout(
-                    Vec2::new(avail.x, viewport_h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| match self.view_mode {
+                shell.body_above_footer(ui, self.status_toast.active(now).cloned(), now, |ui| {
+                    match self.view_mode {
                         TextViewMode::RenderedMarkdown => {
                             self.render_markdown_view(ui, palette);
                         }
@@ -198,18 +218,15 @@ impl TextPreviewState {
                         }
                         TextViewMode::Raw => {
                             if let Some(error) = &self.subtitle_error {
-                                ui.label(format!("Cue timeline unavailable: {error}"));
+                                ui.colored_label(
+                                    ui.visuals().error_fg_color,
+                                    format!("Cue timeline unavailable: {error}"),
+                                );
                             }
                             self.render_raw_code_view(ui, palette);
                         }
-                    },
-                );
-
-                ui.add_space(crate::ui_ext::SPACE_XS);
-
-                // Zone 5: Footer
-                let toast_tuple = self.status_toast.active(now).cloned();
-                shell.render_footer(ui, &toast_tuple, now);
+                    }
+                });
             });
     }
 

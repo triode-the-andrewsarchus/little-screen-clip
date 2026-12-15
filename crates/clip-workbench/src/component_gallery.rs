@@ -357,7 +357,7 @@ impl ComponentGalleryState {
             ui.add_space(ui_ext::SPACE_MD);
             render_section(ui, "Inline preview hosts", palette, |ui| {
                 ui.label("Inline Image Preview • shared decoded pixels");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     self.image_previews[0].show(ui, Vec2::new(150.0, 64.0));
                     self.image_previews[1].show(ui, Vec2::new(150.0, 64.0));
                     if ui
@@ -369,7 +369,7 @@ impl ComponentGalleryState {
                 });
 
                 ui.label("Inline Text Preview • bounded source fragments");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     self.text_previews[0].show(ui, palette);
                     self.text_previews[1].show(ui, palette);
                     if ui
@@ -381,7 +381,7 @@ impl ComponentGalleryState {
                 });
 
                 ui.label("Inline Spreadsheet Preview • virtual rows and columns");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     self.spreadsheet_previews[0].show(ui, palette);
                     self.spreadsheet_previews[1].show(ui, palette);
                     if ui
@@ -393,7 +393,7 @@ impl ComponentGalleryState {
                 });
 
                 ui.label("Inline MIDI Preview • local seek and selection");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     self.midi_previews[0].show(ui, palette);
                     self.midi_previews[1].show(ui, palette);
                     if ui
@@ -405,7 +405,7 @@ impl ComponentGalleryState {
                 });
 
                 ui.label("Inline Model3D Preview • independent camera state");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     self.model3d_previews[0].show(ui, palette);
                     self.model3d_previews[1].show(ui, palette);
                     if ui
@@ -417,7 +417,7 @@ impl ComponentGalleryState {
                 });
 
                 ui.label("Inline Audio Waveform • completed shared analysis");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.allocate_ui(Vec2::new(260.0, 48.0), |ui| {
                         self.audio_preview.render(ui, palette);
                     });
@@ -430,7 +430,7 @@ impl ComponentGalleryState {
                 });
 
                 ui.label("Inline PDF Page • shared cached raster");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let ctx = ui.ctx().clone();
                     self.pdf_preview.show(ui, &ctx, Vec2::new(96.0, 128.0));
                     if ui

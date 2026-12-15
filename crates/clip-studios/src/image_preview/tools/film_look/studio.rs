@@ -582,21 +582,6 @@ impl ImagePreviewState {
                                     );
                                     ui.end_row();
                                 });
-
-                            if self.film_sim_state.last_render_duration_ms > 0 {
-                                ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
-                                ui.add(
-                                    crate::icons::Icon::Clock.label(
-                                        egui::RichText::new(format!(
-                                            "{:.2}s",
-                                            self.film_sim_state.last_render_duration_ms as f64
-                                                / 1000.0
-                                        ))
-                                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                                        .color(f_low),
-                                    ),
-                                );
-                            }
                         });
                 });
         });
