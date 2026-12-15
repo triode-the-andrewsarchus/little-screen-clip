@@ -67,7 +67,7 @@ x11rb.workspace = true
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
 sha2 = "0.10"
 fuse-binwalk = { git = "https://github.com/triode-the-andrewsarchus/fuse-binwalk" }
-rusqlite = { version = "0.43", features = ["bundled", "fallible_uint", "backup", "limits", "hooks", "functions", "serialize"] }
+rusqlite.workspace = true
 realfft = "3.5.1"
 midir = "0.11"
 

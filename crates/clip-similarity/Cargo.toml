@@ -15,7 +15,7 @@ tracing.workspace = true
 tempfile = "3.27"
 ort = { version = "2.0.0-rc.15", features = ["download-binaries", "cuda"] }
 ndarray = "0.17.2"
-rusqlite = { version = "0.43", features = ["bundled", "fallible_uint", "backup", "limits", "hooks", "functions", "serialize"] }
+rusqlite.workspace = true
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 clip-inference = { path = "../clip-inference" }
 

@@ -89,7 +89,7 @@ brushkit = "0.14.1"
 png = "0.18.1"
 hokusai-brush = "0.3.0"
 hokusai-core = "0.3.0"
-rusqlite = { version = "0.43", features = ["bundled", "fallible_uint", "hooks", "limits", "serialize"] }
+rusqlite.workspace = true
 x11rb = { workspace = true, features = ["xtest"] }
 can-dbc = "7.0.0"
 tiny-skia.workspace = true

@@ -21,7 +21,7 @@ geographiclib-rs = { version = "0.2", default-features = false }
 parquet = { version = "60.1", default-features = false, features = ["zstd"] }
 bytes = "1"
 sha2 = "0.10"
-rusqlite = { version = "0.43", features = ["bundled", "fallible_uint", "backup", "limits", "hooks", "functions", "serialize"] }
+rusqlite.workspace = true
 
 [lints]
 workspace = true
