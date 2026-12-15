@@ -504,7 +504,7 @@ impl ImagePreviewState {
             };
             recompute = true;
         }
-        if !preserve_mean {
+        ui.add_enabled_ui(!preserve_mean, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Target mean")
@@ -531,7 +531,7 @@ impl ImagePreviewState {
             if response.drag_stopped() && self.dcs_state.params_dirty {
                 recompute = true;
             }
-        }
+        });
 
         ui.add_space(crate::ui_ext::SPACE_SM);
         let mut preserve_sigma =
@@ -552,7 +552,7 @@ impl ImagePreviewState {
             };
             recompute = true;
         }
-        if !preserve_sigma {
+        ui.add_enabled_ui(!preserve_sigma, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Target spread")
@@ -580,7 +580,7 @@ impl ImagePreviewState {
             if response.drag_stopped() && self.dcs_state.params_dirty {
                 recompute = true;
             }
-        }
+        });
 
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.separator();

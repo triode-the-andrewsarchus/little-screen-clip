@@ -187,7 +187,7 @@ impl ImagePreviewState {
             // 1. Click 4 Points toggle button
             let is_placing = self.deskew_state.is_clicking_points;
             let click_lbl = if is_placing {
-                format!("Placing ({}/4)...", self.deskew_state.placed_points.len())
+format!("Placing ({}/4)…", self.deskew_state.placed_points.len())
             } else {
                 "Click 4 Points".to_string()
             };
@@ -197,7 +197,7 @@ impl ImagePreviewState {
                 is_placing,
                 palette,
             )
-            .min_size(Vec2::new(0.0, crate::ui_ext::CONTROL_HEIGHT));
+.min_size(Vec2::new(crate::ui_ext::equal_button_width(ui, &["Click 4 Points", "Placing (4/4)…"], true), crate::ui_ext::CONTROL_HEIGHT));
             if ui.add(click_btn)
                 .on_hover_text("Click 4 corners directly on the image: Top-Left → Top-Right → Bottom-Right → Bottom-Left")
                 .clicked()

@@ -87,25 +87,29 @@ impl ImagePreviewState {
                                 .size(crate::ui_ext::BODY_FONT_SIZE)
                                 .color(f_low),
                         );
-                        if self.creative_fx_state.is_generating_thumbnails {
-                            ui.add(
-                                crate::icons::Icon::Hourglass.label(
-                                    egui::RichText::new("")
-                                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                                        .color(f_low),
-                                ),
-                            )
-                            .on_hover_text("Generating preview thumbnails…");
-                        }
+                        crate::ui_ext::loading_icon_slot(
+                            ui,
+                            ui.scope_id().with("fx_thumbnails"),
+                            self.creative_fx_state.is_generating_thumbnails,
+                            "Generating preview thumbnails…",
+                        );
                     });
                     ui.add_space(crate::ui_ext::SPACE_XS);
-                    if let Some(status) = &self.creative_fx_state.thumbnail_queue_status {
-                        ui.label(
+                    let status = self
+                        .creative_fx_state
+                        .thumbnail_queue_status
+                        .as_deref()
+                        .unwrap_or_default();
+                    ui.add_sized(
+                        [ui.available_width(), crate::ui_ext::CONTROL_HEIGHT],
+                        egui::Label::new(
                             egui::RichText::new(status)
                                 .size(crate::ui_ext::BODY_FONT_SIZE)
                                 .color(f_low),
-                        );
-                    }
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(status);
                     ui.separator();
                     ui.add_space(crate::ui_ext::SPACE_XS);
 
@@ -197,9 +201,7 @@ impl ImagePreviewState {
                     ui.set_height(main_h);
 
                     // Reload preview texture if dirty
-                    let preview_is_current = self.creative_fx_state.preview_stamp.as_ref()
-                        == Some(&self.creative_fx_render_stamp());
-                    if !preview_is_current {
+                    if !self.creative_fx_preview_can_display() {
                         self.creative_fx_state.preview_texture = None;
                         self.creative_fx_state.dirty_preview_texture = false;
                     } else if self.creative_fx_state.dirty_preview_texture {
@@ -583,20 +585,7 @@ impl ImagePreviewState {
         palette: &AppPalette,
     ) {
         let base_c = hex_to_c32(&palette.harmonies.base);
-        let preview = self.creative_fx_state.preview_texture.as_ref().filter(|_| {
-            self.creative_fx_preview_is_current()
-                || self
-                    .creative_fx_state
-                    .preview_stamp
-                    .as_ref()
-                    .is_some_and(|stamp| {
-                        stamp.pixel_revision == self.pixel_revision
-                            && stamp.fx_type == CreativeFxType::ByteBend
-                            && self.creative_fx_state.selected_fx == CreativeFxType::ByteBend
-                            && (!self.creative_fx_state.byte_bend.params.edits.is_empty()
-                                || self.creative_fx_state.byte_bend.audition.is_some())
-                    })
-        });
+        let preview = self.creative_fx_state.preview_texture.as_ref();
         let full = self.creative_fx_state.show_full_effect();
         if full {
             painter.image(

@@ -76,14 +76,12 @@ impl ImagePreviewState {
                                 .size(crate::ui_ext::BODY_FONT_SIZE)
                                 .color(f_low),
                         );
-                        if self.film_sim_state.is_generating_thumbnails {
-                            ui.label(
-                                egui::RichText::new("...")
-                                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                                    .color(f_low),
-                            )
-                            .on_hover_text("Generating thumbnails in background…");
-                        }
+                        crate::ui_ext::loading_icon_slot(
+                            ui,
+                            ui.scope_id().with("film_thumbnails"),
+                            self.film_sim_state.is_generating_thumbnails,
+                            "Generating thumbnails…",
+                        );
                     });
                     ui.add_space(crate::ui_ext::SPACE_XS);
 

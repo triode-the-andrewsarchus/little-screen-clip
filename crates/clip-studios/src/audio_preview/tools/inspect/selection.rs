@@ -15,7 +15,7 @@ impl AudioPreviewState {
     ) {
         layout::AudioWorkspace::info_bar(ui, palette, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.set_min_height(crate::ui_ext::COMPACT_CONTROL_HEIGHT);
+                ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
                 self.render_track_gain_summary(ui, palette);
                 match self.selection_mode {
                     SelectionMode::Single => {
@@ -116,14 +116,16 @@ impl AudioPreviewState {
                         } else {
                             ui.label("Select a region to inspect or preview it.");
                         }
-                        if count > 0
-                            && ui
-                                .add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+                        if ui
+                            .add_enabled(
+                                count > 0,
+                                clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
                                     Some(crate::icons::Icon::Trash),
                                     "Clear All",
                                     palette,
-                                ))
-                                .clicked()
+                                ),
+                            )
+                            .clicked()
                         {
                             self.clear_multi_regions();
                         }

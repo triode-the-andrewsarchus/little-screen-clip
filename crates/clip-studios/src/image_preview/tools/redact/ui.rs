@@ -52,35 +52,17 @@ impl ImagePreviewState {
                     );
 
                     // Selected box style switcher
-                    if let Some(sel_idx) = self.redaction_state.selected_idx
-                        && sel_idx < self.redaction_state.boxes.len() {
-                            ui.add_space(crate::ui_ext::SPACE_XS);
-                            ui.label(
-                                egui::RichText::new("Selected Bar Style:")
-                                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                                    .color(hex_to_c32(&palette.colors.text_secondary)),
-                            );
-                            ui.horizontal(|ui| {
-                                let cur_style = self.redaction_state.boxes[sel_idx].style;
-                                if ui
-                                    .selectable_label(cur_style == RedactionStyle::Black, "Black")
-                                    .clicked()
-                                {
-                                    self.redaction_state.boxes[sel_idx].style =
-                                        RedactionStyle::Black;
-                                }
-                                if ui
-                                    .selectable_label(
-                                        cur_style == RedactionStyle::AverageColor,
-                                        "Average Color",
-                                    )
-                                    .clicked()
-                                {
-                                    self.redaction_state.boxes[sel_idx].style =
-                                        RedactionStyle::AverageColor;
-                                }
-                            });
-                        }
+let selected = self.redaction_state.selected_idx.and_then(|i| self.redaction_state.boxes.get_mut(i));
+ui.add_space(crate::ui_ext::SPACE_XS);
+ui.add_enabled_ui(selected.is_some(), |ui| {
+    ui.label(egui::RichText::new("Selected bar style").color(hex_to_c32(&palette.colors.text_secondary)));
+    ui.horizontal_wrapped(|ui| {
+        let mut fallback = RedactionStyle::Black;
+        let style = selected.map_or(&mut fallback, |item| &mut item.style);
+        clip_ui::buttons::choice(ui, style, RedactionStyle::Black, "Black");
+        clip_ui::buttons::choice(ui, style, RedactionStyle::AverageColor, "Average Color");
+    });
+});
 
                     ui.add_space(crate::ui_ext::SPACE_SM);
 

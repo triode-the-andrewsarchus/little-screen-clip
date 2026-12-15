@@ -289,7 +289,13 @@ impl ImagePreviewState {
 
             ui.add_space(crate::ui_ext::SPACE_SM);
             let count = self.barcode_state.detections.len();
-            let (badge_txt, fg, bg) = if self.barcode_state.is_scanning {
+            let scanning = crate::ui_ext::debounced_busy(
+                ui.ctx(),
+                ui.scope_id().with("barcode_scan"),
+                self.barcode_state.is_scanning,
+                crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
+            let (badge_txt, fg, bg) = if scanning {
                 ("Scanning image…".to_string(), base_c, b_low)
             } else if let Some(status) = self.barcode_queue_status.as_ref() {
                 (status.clone(), f_med, b_low)

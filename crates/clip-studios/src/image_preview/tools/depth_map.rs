@@ -397,50 +397,8 @@ impl ImagePreviewState {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_min_height(44.0);
-                    if self.bg_removal_in_progress {
-                        let elapsed_sec = self
-                            .bg_removal_started_at
-                            .map(|t| t.elapsed().as_secs_f32())
-                            .unwrap_or(0.0);
-                        let st = self
-                            .bg_removal_status
-                            .as_deref()
-                            .unwrap_or("Estimating depth map…");
-                        let is_downloading =
-                            st.contains("Downloading") || st.contains("Connecting to download");
-
-                        if is_downloading {
-                            let progress = self.bg_removal_progress.unwrap_or(0.0).clamp(0.0, 1.0);
-                            let pct = (progress * 100.0).round() as u32;
-                            let bar_text = format!("{pct}% · {elapsed_sec:.1}s");
-                            ui.add(
-                                egui::ProgressBar::new(progress)
-                                    .fill(base_c)
-                                    .desired_width(ui.available_width())
-                                    .text(bar_text),
-                            );
-                        } else {
-                            ui.horizontal(|ui| {
-                                ui.add(egui::Spinner::new().size(14.0).color(base_c));
-                                ui.label(
-                                    egui::RichText::new(format!("{elapsed_sec:.1}s"))
-                                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                                        .monospace()
-                                        .color(f_low),
-                                );
-                            });
-                        }
-                        ui.add_space(crate::ui_ext::SPACE_XS);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(st)
-                                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                                    .monospace()
-                                    .color(f_low),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(st);
+                    if self.show_processing_progress(ui, "Estimating depth map…", base_c, f_low) {
+                        return;
                     } else if let Some(err) = &self.bg_removal_error {
                         ui.add(
                             crate::icons::Icon::Alert.label(
@@ -461,15 +419,16 @@ impl ImagePreviewState {
             );
 
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                if !self.undo_stack.is_empty() {
-                    let undo_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                        Some(crate::icons::Icon::Undo),
-                        "Undo (Ctrl+Z)",
-                        palette,
-                    );
-                    if ui.add(undo_btn).clicked() {
-                        self.undo();
-                    }
+                let undo_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+                    Some(crate::icons::Icon::Undo),
+                    "Undo (Ctrl+Z)",
+                    palette,
+                );
+                if ui
+                    .add_enabled(!self.undo_stack.is_empty(), undo_btn)
+                    .clicked()
+                {
+                    self.undo();
                 }
 
                 // Direct Slot Push buttons

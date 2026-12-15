@@ -665,7 +665,7 @@ impl ImagePreviewState {
                     .strong()
                     .color(text),
             );
-            if has_output {
+            ui.add_enabled_ui(has_output, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add_sized(
@@ -679,7 +679,7 @@ impl ImagePreviewState {
                         self.ocr_results_stamp = None;
                     }
                 });
-            }
+            });
         });
         ui.add_space(crate::ui_ext::SPACE_XS);
 

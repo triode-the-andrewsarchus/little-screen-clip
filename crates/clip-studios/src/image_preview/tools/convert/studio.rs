@@ -194,7 +194,7 @@ impl ImagePreviewState {
             }
         }
 
-        if !self.convert_state.lossless {
+        ui.add_enabled_ui(!self.convert_state.lossless, |ui| {
             ui.add_space(10.0);
             ui.allocate_ui_with_layout(
                 Vec2::new(ui.available_width(), 20.0),
@@ -238,7 +238,7 @@ impl ImagePreviewState {
                     changed = true;
                 }
             }
-        }
+        });
 
         if changed {
             self.schedule_conversion();
@@ -324,42 +324,47 @@ impl ImagePreviewState {
             });
         });
 
-        if converted_size > 0 && original_size > 0 {
-            let delta =
-                (converted_size as f64 - original_size as f64) / original_size as f64 * 100.0;
-            let delta_color = if delta <= 0.0 { success } else { warning };
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Difference")
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .color(muted),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{:+.1}%", delta))
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .strong()
-                            .monospace()
-                            .color(delta_color),
-                    );
-                });
-            });
-        }
-
-        if self.convert_state.output_matches(&self.input_stamp())
-            && let Some((before, after)) = self.convert_state.optipng_savings
-        {
-            let saved = before.saturating_sub(after);
-            ui.label(
-                egui::RichText::new(format!(
-                    "PNG optimization saved {}",
-                    format_bytes_size(saved)
-                ))
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(success),
+        ui.scope(|ui| {
+            ui.set_min_height(
+                2.0 * ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y,
             );
-        }
+            if converted_size > 0 && original_size > 0 {
+                let delta =
+                    (converted_size as f64 - original_size as f64) / original_size as f64 * 100.0;
+                let delta_color = if delta <= 0.0 { success } else { warning };
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Difference")
+                            .size(crate::ui_ext::BODY_FONT_SIZE)
+                            .color(muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{:+.1}%", delta))
+                                .size(crate::ui_ext::BODY_FONT_SIZE)
+                                .strong()
+                                .monospace()
+                                .color(delta_color),
+                        );
+                    });
+                });
+            }
+
+            if self.convert_state.output_matches(&self.input_stamp())
+                && let Some((before, after)) = self.convert_state.optipng_savings
+            {
+                let saved = before.saturating_sub(after);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "PNG optimization saved {}",
+                        format_bytes_size(saved)
+                    ))
+                    .size(crate::ui_ext::BODY_FONT_SIZE)
+                    .strong()
+                    .color(success),
+                );
+            }
+        });
 
         ui.add_space(crate::ui_ext::SPACE_SM);
         ui.label(

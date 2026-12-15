@@ -443,6 +443,12 @@ impl AudioPreviewState {
             text_f_med,
         );
 
+        let show_placeholder = crate::ui_ext::debounced_busy(
+            painter.ctx(),
+            egui::Id::unique("note_strip"),
+            self.note_strip_texture.is_none(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         if let Some(ref tex) = self.note_strip_texture {
             let total_dur = self.duration_sec.max(0.01);
             let u_start = (v_start / total_dur).clamp(0.0, 1.0);
@@ -453,14 +459,16 @@ impl AudioPreviewState {
             painter.image(tex.id(), strip_rect, uv, Color32::WHITE);
         } else {
             painter.rect_filled(strip_rect, CornerRadius::ZERO, bg_frame);
-            crate::icons::Icon::Hourglass.paint_text(
-                painter,
-                strip_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "Analyzing Multi-Note Chords...",
-                egui::FontId::proportional(12.0),
-                text_f_low,
-            );
+            if show_placeholder {
+                crate::icons::Icon::Hourglass.paint_text(
+                    painter,
+                    strip_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Analyzing chords…",
+                    egui::FontId::proportional(12.0),
+                    text_f_low,
+                );
+            }
         }
         painter.rect_stroke(
             strip_rect,

@@ -852,18 +852,24 @@ impl AudioPreviewState {
 
         // 4. SPECTROGRAM HEATMAP
         painter.rect_filled(spec_rect, CornerRadius::ZERO, bg_frame);
+        let show_placeholder = crate::ui_ext::debounced_busy(
+            painter.ctx(),
+            egui::Id::unique("decode_spectrum"),
+            self.spectrogram_texture.is_none(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         if let Some(ref tex) = self.spectrogram_texture {
             let total_dur = self.duration_sec.max(0.01);
             let u_start = (v_start / total_dur).clamp(0.0, 1.0);
             let u_end = ((v_start + v_dur) / total_dur).clamp(0.0, 1.0);
             let uv = Rect::from_min_max(Pos2::new(u_start, 0.0), Pos2::new(u_end, 1.0));
             painter.image(tex.id(), spec_rect, uv, Color32::WHITE);
-        } else {
+        } else if show_placeholder {
             crate::icons::Icon::Hourglass.paint_text(
                 &painter,
                 spec_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Generating Spectrogram Heatmap...",
+                "Generating spectrogram…",
                 egui::FontId::proportional(12.0),
                 text_f_low,
             );

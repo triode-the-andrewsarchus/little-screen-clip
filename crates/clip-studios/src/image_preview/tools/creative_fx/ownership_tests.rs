@@ -1687,3 +1687,20 @@ fn creative_fx_parameter_debounce_requests_a_repaint_without_pointer_input() {
         "render remains debounced until the scheduled frame"
     );
 }
+
+#[test]
+fn pending_fx_can_display_only_same_effect_and_source_without_allowing_apply() {
+    let mut image = state();
+    image
+        .creative_fx_state
+        .select_fx(CreativeFxType::BasicControls);
+    image.creative_fx_state.preview_stamp = Some(image.creative_fx_render_stamp());
+    image.creative_fx_state.basic_params.masked_zoom = 2.0;
+    assert!(image.creative_fx_preview_can_display());
+    assert!(!image.creative_fx_preview_is_current());
+    image.creative_fx_state.selected_fx = CreativeFxType::ByteBend;
+    assert!(!image.creative_fx_preview_can_display());
+    image.creative_fx_state.selected_fx = CreativeFxType::BasicControls;
+    image.pixel_revision += 1;
+    assert!(!image.creative_fx_preview_can_display());
+}

@@ -661,7 +661,7 @@ impl AudioPreviewState {
                         };
                         let copy_width = crate::ui_ext::equal_button_width(
                             ui,
-                            &["Copy Track [Ctrl+C]", copy_label.as_str()],
+                            &["Copy Track [Ctrl+C]", "Copy All (99999) [Ctrl+C]"],
                             true,
                         );
 
@@ -715,7 +715,7 @@ impl AudioPreviewState {
                         };
                         let save_width = crate::ui_ext::equal_button_width(
                             ui,
-                            &["Save Track [Ctrl+S]", save_label.as_str()],
+                            &["Save Track [Ctrl+S]", "Save All (99999) [Ctrl+S]"],
                             true,
                         );
                         let save_btn = clip_ui::buttons::ButtonRole::Secondary

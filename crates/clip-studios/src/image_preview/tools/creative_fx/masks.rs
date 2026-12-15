@@ -944,7 +944,7 @@ impl ImagePreviewState {
             self.creative_fx_state.mark_dirty();
         }
 
-        if threshold > 0.001 {
+        ui.add_enabled_ui(threshold > 0.001, |ui| {
             let mut feather = config.feather;
             if render_context_slider(
                 ui,
@@ -961,6 +961,6 @@ impl ImagePreviewState {
                     .feather = feather;
                 self.creative_fx_state.mark_dirty();
             }
-        }
+        });
     }
 }

@@ -252,6 +252,7 @@ impl ViewportSpectrogramCache {
 #[allow(clippy::too_many_arguments)]
 pub fn paint_spectrogram_surface(
     painter: &egui::Painter,
+    loading_id: egui::Id,
     spec_rect: Rect,
     vp_texture: Option<&egui::TextureHandle>,
     overview_texture: Option<&egui::TextureHandle>,
@@ -261,6 +262,12 @@ pub fn paint_spectrogram_surface(
     bg_frame: Color32,
     placeholder_text_color: Color32,
 ) {
+    let show_placeholder = crate::ui_ext::debounced_busy(
+        painter.ctx(),
+        loading_id,
+        vp_texture.is_none() && overview_texture.is_none(),
+        crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+    );
     if let Some(vp_tex) = vp_texture {
         let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
         painter.image(vp_tex.id(), spec_rect, uv, Color32::WHITE);
@@ -272,14 +279,16 @@ pub fn paint_spectrogram_surface(
         painter.image(tex.id(), spec_rect, uv, Color32::WHITE);
     } else {
         painter.rect_filled(spec_rect, CornerRadius::ZERO, bg_frame);
-        crate::icons::Icon::Hourglass.paint_text(
-            painter,
-            spec_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "Generating Spectrogram Heatmap...",
-            egui::FontId::proportional(12.0),
-            placeholder_text_color,
-        );
+        if show_placeholder {
+            crate::icons::Icon::Hourglass.paint_text(
+                painter,
+                spec_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Generating spectrogram…",
+                egui::FontId::proportional(12.0),
+                placeholder_text_color,
+            );
+        }
     }
 }
 
@@ -351,6 +360,8 @@ pub fn render_and_paint_spectrogram(
     min_label_spacing: f32,
 ) {
     let track_width = (track_max_x - track_min_x).max(1.0);
+    let texture_id = texture_id.into();
+    let loading_id = egui::Id::unique(("spectrogram", &texture_id));
     let vp_tex = cache.get_or_update(
         ctx,
         texture_id,
@@ -364,6 +375,7 @@ pub fn render_and_paint_spectrogram(
 
     paint_spectrogram_surface(
         painter,
+        loading_id,
         spec_rect,
         vp_tex,
         overview_texture,

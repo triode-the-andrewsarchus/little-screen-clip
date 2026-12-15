@@ -9,6 +9,20 @@ impl ImagePreviewState {
         self.creative_fx_state.preview_stamp.as_ref() == Some(&self.creative_fx_render_stamp())
     }
 
+    // A same-effect frame can stay on screen while new parameters render.
+    // Apply and export still require the exact render stamp.
+    pub(super) fn creative_fx_preview_can_display(&self) -> bool {
+        let fx = &self.creative_fx_state;
+        fx.preview_stamp.as_ref().is_some_and(|stamp| {
+            stamp.pixel_revision == self.pixel_revision
+                && stamp.fx_type == fx.selected_fx
+                && (stamp.fx_type != CreativeFxType::ByteBend
+                    || !fx.byte_bend.params.edits.is_empty()
+                    || fx.byte_bend.audition.is_some()
+                    || self.creative_fx_preview_is_current())
+        })
+    }
+
     pub fn run_creative_fx_render(&mut self) {
         self.run_creative_fx_render_with_on(
             BackgroundJobs::global(),

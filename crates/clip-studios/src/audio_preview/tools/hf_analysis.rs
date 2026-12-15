@@ -810,6 +810,7 @@ impl AudioPreviewState {
         } else {
             paint_spectrogram_surface(
                 painter,
+                egui::Id::unique("hf_overview"),
                 spec_rect,
                 None,
                 self.spectrogram_texture.as_ref(),

@@ -359,6 +359,12 @@ impl AudioPreviewState {
             Stroke::new(1.0_f32, accent),
             egui::StrokeKind::Middle,
         );
+        let loading = crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            response.id.with("decoding"),
+            preview.is_some_and(|p| p.analysis.is_none()),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         let Some(preview) = preview else {
             painter.text(
                 rect.center(),
@@ -373,13 +379,15 @@ impl AudioPreviewState {
                 .map(|pos| waveform_scrub_time(pos.x, rect.min.x, rect.width(), duration_sec));
         };
         let Some(analysis) = preview.analysis.as_ref() else {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "Decoding waveform…",
-                egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
-                accent,
-            );
+            if loading {
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Decoding waveform…",
+                    egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
+                    accent,
+                );
+            }
             return None;
         };
         let mid = rect.center().y;

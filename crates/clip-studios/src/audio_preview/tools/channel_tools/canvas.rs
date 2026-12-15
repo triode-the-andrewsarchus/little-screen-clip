@@ -143,6 +143,12 @@ impl AudioPreviewState {
         } else {
             self.channel_tools.derived.as_ref()
         };
+        let show_placeholder = crate::ui_ext::debounced_busy(
+            painter.ctx(),
+            egui::Id::unique(("channel_signal", index)),
+            analysis.is_none(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         if let Some(analysis) = analysis {
             let channel = index % 2;
             let sign = if index == 3 && self.channel_tools.reverse_difference {
@@ -171,6 +177,7 @@ impl AudioPreviewState {
             }
             paint_spectrogram_surface(
                 painter,
+                egui::Id::unique(("channel_spectrum", index)),
                 spectrum,
                 self.channel_tools.spectra.textures[index].as_ref(),
                 None,
@@ -191,7 +198,7 @@ impl AudioPreviewState {
                 colors.text_secondary,
                 10.0,
             );
-        } else {
+        } else if show_placeholder {
             painter.text(
                 wave.center(),
                 egui::Align2::CENTER_CENTER,

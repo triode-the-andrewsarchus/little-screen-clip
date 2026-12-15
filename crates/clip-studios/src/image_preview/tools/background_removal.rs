@@ -352,6 +352,63 @@ pub(in crate::image_preview) fn wait_for_fixture_pid(script: &std::path::Path) -
 }
 
 impl ImagePreviewState {
+    pub(super) fn show_processing_progress(
+        &self,
+        ui: &mut egui::Ui,
+        fallback: &str,
+        accent: egui::Color32,
+        muted: egui::Color32,
+    ) -> bool {
+        if !crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with(fallback),
+            self.bg_removal_in_progress,
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        ) {
+            return false;
+        }
+        let elapsed_sec = self
+            .bg_removal_started_at
+            .map(|t| t.elapsed().as_secs_f32())
+            .unwrap_or(0.0);
+        let st = self.bg_removal_status.as_deref().unwrap_or(fallback);
+        let is_downloading = st.contains("Downloading") || st.contains("Connecting to download");
+
+        if is_downloading {
+            let progress = self.bg_removal_progress.unwrap_or(0.0).clamp(0.0, 1.0);
+            let pct = (progress * 100.0).round() as u32;
+            let bar_text = format!("{pct}% · {elapsed_sec:.1}s");
+            ui.add(
+                egui::ProgressBar::new(progress)
+                    .fill(accent)
+                    .desired_width(ui.available_width())
+                    .text(bar_text),
+            );
+        } else {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(14.0).color(accent));
+                ui.label(
+                    egui::RichText::new(format!("{elapsed_sec:.1}s"))
+                        .size(crate::ui_ext::BODY_FONT_SIZE)
+                        .monospace()
+                        .color(muted),
+                );
+            });
+        }
+        ui.add_space(crate::ui_ext::SPACE_XS);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(st)
+                    .size(crate::ui_ext::BODY_FONT_SIZE)
+                    .monospace()
+                    .color(muted),
+            )
+            .truncate(),
+        )
+        .on_hover_text(st);
+        true
+    }
+
     pub fn run_background_removal(&mut self) {
         self.run_background_removal_on(BackgroundJobs::global());
     }
@@ -961,58 +1018,20 @@ impl ImagePreviewState {
         );
         ui.add_space(crate::ui_ext::SPACE_XS);
 
-        if self.bg_removal_in_progress {
-            let elapsed_sec = self
-                .bg_removal_started_at
-                .map(|t| t.elapsed().as_secs_f32())
-                .unwrap_or(0.0);
-            let status_text = self
-                .bg_removal_status
-                .as_deref()
-                .unwrap_or("Removing background…");
-            let is_downloading = status_text.contains("Downloading")
-                || status_text.contains("Connecting to download");
-
-            ui.add_space(crate::ui_ext::SPACE_XS);
-            if is_downloading {
-                let progress = self.bg_removal_progress.unwrap_or(0.0).clamp(0.0, 1.0);
-                let pct = (progress * 100.0).round() as u32;
-                let bar_text = format!("{pct}% · {elapsed_sec:.1}s");
-                let progress_bar = egui::ProgressBar::new(progress)
-                    .fill(action_color)
-                    .desired_width(ui.available_width())
-                    .text(bar_text);
-                ui.add(progress_bar);
-            } else {
-                ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(14.0).color(action_color));
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 44.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_min_height(44.0);
+                if !self.show_processing_progress(ui, "Removing background…", action_color, muted)
+                {
                     ui.label(
-                        egui::RichText::new(format!("{elapsed_sec:.1}s"))
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .monospace()
+                        egui::RichText::new("Separates the subject from its background.")
                             .color(muted),
                     );
-                });
-            }
-            ui.add_space(crate::ui_ext::SPACE_XS);
-
-            ui.label(
-                egui::RichText::new(status_text)
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(muted),
-            );
-        } else {
-            ui.label(
-                egui::RichText::new("Acceleration")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(muted),
-            );
-            ui.label(
-                egui::RichText::new("CUDA when available")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(text),
-            );
-        }
+                }
+            },
+        );
 
         if let Some(error) = self.bg_removal_error.clone() {
             ui.add_space(10.0);

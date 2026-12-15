@@ -193,20 +193,22 @@ impl ImagePreviewState {
                     });
 
                 ui.add_space(14.0);
-                if let Some(status) = &self.pixel_resize_job.status {
-                    ui.label(
-                        egui::RichText::new(status)
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .color(muted),
-                    );
-                }
-                if let Some(error) = &self.pixel_resize_job.error {
-                    ui.label(
-                        egui::RichText::new(error)
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .color(hex_to_c32(&palette.diff_del)),
-                    );
-                }
+                let message = self
+                    .pixel_resize_job
+                    .error
+                    .as_deref()
+                    .or(self.pixel_resize_job.status.as_deref())
+                    .unwrap_or_default();
+                let color = if self.pixel_resize_job.error.is_some() {
+                    ui.visuals().error_fg_color
+                } else {
+                    muted
+                };
+                ui.add_sized(
+                    [ui.available_width(), crate::ui_ext::CONTROL_HEIGHT],
+                    egui::Label::new(egui::RichText::new(message).color(color)).truncate(),
+                )
+                .on_hover_text(message);
                 let apply =
                     clip_ui::buttons::ButtonRole::Primary.button("Apply resize (Enter)", palette);
                 if ui
