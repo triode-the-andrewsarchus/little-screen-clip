@@ -1,5 +1,6 @@
 //! HSLuv editing keeps the unquantized coordinates while the node stores sRGB.
 use super::graph::{Rgb, color};
+use crate::tools::view::number_size;
 use egui::{Color32, Mesh, Rect, Sense, Ui, Vec2, pos2, vec2};
 use palette::{FromColor, Hsluv, Srgb};
 use std::sync::Arc;
@@ -150,6 +151,7 @@ impl Picker {
                 changed |= ui
                     .add(
                         egui::DragValue::new(v)
+                            .min_size(number_size(ui, "888.8%"))
                             .range(0.0..=max)
                             .speed(0.25)
                             .max_decimals(1)

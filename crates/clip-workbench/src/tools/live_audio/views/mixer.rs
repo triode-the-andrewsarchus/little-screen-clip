@@ -200,6 +200,7 @@ impl<'a> Strip<'a> {
             self.fader(ui, fader, color, title.id);
             ui.add(
                 egui::DragValue::new(self.gain)
+                    .min_size(number_size(ui, "−88.8 dB"))
                     .range(-60.0..=self.max)
                     .speed(0.1)
                     .fixed_decimals(1)

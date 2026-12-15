@@ -9,6 +9,7 @@ mod views;
 
 use super::cache::Cache;
 use crate::AppPalette;
+use crate::tools::view::number_size;
 use compute::{Chart, Exploration, History, Model, Search, Table};
 use difference_equation_calc::{
     document::Document,
@@ -94,6 +95,7 @@ fn sample_rate(ui: &mut Ui, rate: &mut u32) {
     let edit = ui
         .add(
             DragValue::new(rate)
+                .min_size(number_size(ui, "888888 Hz"))
                 .range(8000..=384000)
                 .speed(100.)
                 .suffix(" Hz"),
@@ -322,6 +324,7 @@ impl Difference {
         if ui
             .add(
                 DragValue::new(&mut self.doc.state.sample_count)
+                    .min_size(number_size(ui, "88888"))
                     .range(10..=16384)
                     .speed(5),
             )

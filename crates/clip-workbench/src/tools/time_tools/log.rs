@@ -3,6 +3,7 @@ use super::{
     timers::{Watch, precise},
     *,
 };
+use crate::tools::view::number_size;
 use egui::{ScrollArea, util::undoer::Undoer};
 use std::time::Duration;
 
@@ -241,7 +242,12 @@ impl TaskLog {
                 let mut secs = edit.duration.as_secs() as i64;
                 let mut ms = edit.duration.subsec_millis();
                 duration_fields(ui, &mut secs);
-                ui.add(DragValue::new(&mut ms).range(0..=999).suffix(" ms"));
+                ui.add(
+                    DragValue::new(&mut ms)
+                        .min_size(number_size(ui, "888 ms"))
+                        .range(0..=999)
+                        .suffix(" ms"),
+                );
                 if secs as u64 != edit.duration.as_secs() || ms != edit.duration.subsec_millis() {
                     edit.duration =
                         Duration::from_secs(secs as u64) + Duration::from_millis(ms.into());

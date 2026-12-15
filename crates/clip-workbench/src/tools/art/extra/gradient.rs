@@ -2,6 +2,7 @@ use super::{
     color::{Editor, MIX, bytes, mix},
     *,
 };
+use crate::tools::view::number_size;
 use egui::{Pos2, Rect, Sense, StrokeKind, TextureHandle};
 use image::{Rgba, RgbaImage};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -137,6 +138,7 @@ impl Studio {
                 if ui
                     .add(
                         egui::DragValue::new(&mut v)
+                            .min_size(number_size(ui, "888.8%"))
                             .range((min * 100.)..=((max.max(min)) * 100.))
                             .speed(0.1)
                             .suffix("%"),
@@ -210,7 +212,12 @@ impl Studio {
         ui.horizontal_wrapped(|ui| {
             for (v, label) in self.dimensions.iter_mut().zip(["Width", "Height"]) {
                 ui.label(label);
-                ui.add(egui::DragValue::new(v).range(2..=4096).suffix(" px"));
+                ui.add(
+                    egui::DragValue::new(v)
+                        .min_size(number_size(ui, "8888 px"))
+                        .range(2..=4096)
+                        .suffix(" px"),
+                );
             }
         });
         let [w, h] = self.dimensions;

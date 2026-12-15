@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::view::number_size;
 const RATES: &[(u64, bool)] = &[
     (24, true),
     (24, false),
@@ -216,6 +217,7 @@ impl Frames {
             if ui
                 .add(
                     DragValue::new(&mut n)
+                        .min_size(number_size(ui, "8888888888 frames"))
                         .range(0..=rate.max())
                         .suffix(" frames"),
                 )
@@ -239,6 +241,7 @@ impl Frames {
             if ui
                 .add(
                     DragValue::new(&mut amount)
+                        .min_size(number_size(ui, "88888888888.888888"))
                         .speed(factor / rate.value())
                         .range(0.0..=rate.max() as f64 * factor / rate.value())
                         .fixed_decimals(6),
@@ -275,6 +278,7 @@ impl Frames {
             ui.selectable_value(&mut self.minus, true, "Subtract");
             ui.add(
                 DragValue::new(&mut self.delta)
+                    .min_size(number_size(ui, "8888888888 frames"))
                     .range(0..=rate.max())
                     .suffix(" frames"),
             );

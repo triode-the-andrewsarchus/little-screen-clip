@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::view::number_size;
 use openssl::{
     asn1::Asn1Time,
     ssl::{HandshakeError, SslConnector, SslMethod},
@@ -216,6 +217,7 @@ impl Web {
             if ui
                 .add(
                     egui::DragValue::new(&mut self.port)
+                        .min_size(number_size(ui, "Port 88888"))
                         .range(1..=65535)
                         .prefix("Port "),
                 )

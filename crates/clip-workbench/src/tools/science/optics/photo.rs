@@ -1,6 +1,7 @@
 //! Project the source texture and reference lines through the same radial map.
 //! Separate additive RGB passes preserve texture detail as the lens is dragged.
 use super::{CHANNELS, Optics};
+use crate::tools::view::{number_size, value_slider};
 use crate::tools::{
     art::{ImageInput, ImageReference},
     history,
@@ -119,7 +120,11 @@ impl Photo {
         ui.spacing_mut().slider_width = (ui.available_width() - 101.).max(80.);
         let mut slider = |name: &str, v: &mut f32, range| {
             ui.label(name);
-            ui.add(egui::Slider::new(v, range).fixed_decimals(3).step_by(0.001));
+            value_slider(
+                ui,
+                "−8.888",
+                egui::Slider::new(v, range).fixed_decimals(3).step_by(0.001),
+            );
         };
         slider("Radial k₁", &mut l.k1, -0.45..=0.45);
         slider("Radial k₂", &mut l.k2, -0.25..=0.25);
@@ -137,6 +142,7 @@ impl Photo {
                 if ui
                     .add(
                         egui::DragValue::new(&mut percent)
+                            .min_size(number_size(ui, "X  888.8%"))
                             .speed(0.1)
                             .range(0.0..=100.)
                             .prefix(format!("{axis}  "))

@@ -7,6 +7,7 @@ mod keymap;
 mod panel;
 mod record;
 mod wave;
+use super::view::{number_size, value_slider};
 use super::{BackgroundJobs, Task, Ui};
 use egui::{Color32, DragValue, RichText, TextEdit, util::undoer::Undoer};
 use std::{

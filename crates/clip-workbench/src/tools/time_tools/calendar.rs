@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::view::number_size;
 pub(super) struct Dates {
     start: String,
     end: String,
@@ -185,6 +186,7 @@ impl Dates {
             ui.strong("From start");
             ui.add(
                 DragValue::new(&mut self.offset)
+                    .min_size(number_size(ui, "−8888888 days"))
                     .range(-1000000..=1000000)
                     .suffix(" days"),
             );

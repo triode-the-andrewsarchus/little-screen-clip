@@ -7,6 +7,7 @@ use super::{
     chart::{BLUE, GREEN},
     links::{Lan, Links},
 };
+use crate::tools::view::number_size;
 use book::Book;
 use egui::{RichText, TextEdit, vec2};
 use serde::{Deserialize, Serialize};
@@ -563,7 +564,11 @@ fn editor_fields(ui: &mut Ui, h: &mut Host, lans: &[Lan]) -> bool {
             ui.end_row();
             let port = ui.label("UDP port");
             changed |= ui
-                .add(egui::DragValue::new(&mut h.port).range(1..=65535))
+                .add(
+                    egui::DragValue::new(&mut h.port)
+                        .min_size(number_size(ui, "88888"))
+                        .range(1..=65535),
+                )
                 .labelled_by(port.id)
                 .changed();
             ui.end_row();

@@ -61,9 +61,20 @@ fn slider(
             [83., 23.],
             egui::Label::new(label).halign(egui::Align::LEFT),
         );
-        ui.spacing_mut().slider_width = 135.;
-        ui.add(
+        let widest = match unit {
+            " dBFS" => "−88.8 dBFS",
+            " ms" => "8888.8 ms",
+            " dB" => "−88.8 dB",
+            " %" => "888.8 %",
+            _ => "88.8:1",
+        };
+        ui.spacing_mut().slider_width = 125.;
+        value_slider(
+            ui,
+            widest,
+            // Opening a panel must not round linked gains or create manual trims.
             egui::Slider::new(v, range)
+                .clamping(egui::SliderClamping::Edits)
                 .logarithmic(unit == " ms")
                 .suffix(unit)
                 .max_decimals(1),
@@ -93,12 +104,14 @@ fn adjusted(response: &egui::Response, position: f32) -> f32 {
 // A manual input or output edit establishes a new center. Stop both gains
 // at the first limit so sweeping back to zero restores that exact pair.
 fn set_drive(s: &mut Signal, drive: &mut f32, requested: f32) {
+    // Saturating stages compress the added input. Compensate half of it in dB.
+    const COMPENSATION: f32 = 0.5;
     let delta = (requested - *drive).clamp(
-        (-24. - s.amp_in).max(s.amp_out - 24.),
-        (24. - s.amp_in).min(s.amp_out + 24.),
+        (-24. - s.amp_in).max((s.amp_out - 24.) / COMPENSATION),
+        (24. - s.amp_in).min((s.amp_out + 24.) / COMPENSATION),
     );
     s.amp_in += delta;
-    s.amp_out -= delta;
+    s.amp_out -= delta * COMPENSATION;
     *drive += delta;
 }
 
@@ -114,7 +127,7 @@ pub(super) fn amp_eq(ui: &mut Ui, s: &mut Signal, drive: &mut f32, active: bool)
         response
             .on_hover_text(format!(
                 "Drive {:+.1} dB\nInput {:+.1} dB · Output {:+.1} dB\n\
-            Drag up for more drive. Double-click to restore manual gains.",
+            +6 dB input → −3 dB output\nDouble-click to restore manual gains.",
                 *drive, s.amp_in, s.amp_out
             ))
             .on_disabled_hover_text("Choose an amp or pedal first");
@@ -122,12 +135,8 @@ pub(super) fn amp_eq(ui: &mut Ui, s: &mut Signal, drive: &mut f32, active: bool)
     let response = ui
         .add_enabled(active, egui::Button::new("EQ ▾"))
         .on_disabled_hover_text("Choose an amp or pedal first")
-        .on_hover_text("Adjust drive, three-band EQ and output");
+        .on_hover_text("Adjust input, three-band EQ and output");
     popover(&response, "Amp & pedal", 327., |ui| {
-        let mut requested = *drive;
-        if slider(ui, "Drive", &mut requested, -24.0..=24., " dB") {
-            set_drive(s, drive, requested);
-        }
         let input_changed = slider(ui, "Input", &mut s.amp_in, -24.0..=24., " dB");
         ui.separator();
         for (band, label) in s.eq.iter_mut().zip(["Low", "Mid", "High"]) {
@@ -259,15 +268,15 @@ mod tests {
     fn drive_stops_at_either_limit_and_restores_the_manual_pair() {
         let mut signal = Signal {
             amp_in: 8.,
-            amp_out: 3.,
+            amp_out: 16.,
             ..Default::default()
         };
         let mut drive = 0.;
         for (requested, expected) in [
-            (6., (14., -3.)),
-            (24., (24., -13.)),
-            (-24., (-13., 24.)),
-            (0., (8., 3.)),
+            (6., (14., 13.)),
+            (24., (24., 8.)),
+            (-24., (-8., 24.)),
+            (0., (8., 16.)),
         ] {
             set_drive(&mut signal, &mut drive, requested);
             assert_eq!((signal.amp_in, signal.amp_out), expected);

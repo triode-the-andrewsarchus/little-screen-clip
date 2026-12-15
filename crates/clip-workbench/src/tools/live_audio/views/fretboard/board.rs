@@ -258,7 +258,11 @@ impl Board {
 
     pub fn controls(&mut self, ui: &mut Ui, layout: Layout) {
         ui.label("Frets");
-        ui.add(egui::DragValue::new(&mut self.frets).range(5..=30));
+        ui.add(
+            egui::DragValue::new(&mut self.frets)
+                .min_size(number_size(ui, "88"))
+                .range(5..=30),
+        );
         self.limit_frets();
         ui.checkbox(&mut self.physical, "True spacing")
             .on_hover_text("Use actual fret distances instead of even columns");

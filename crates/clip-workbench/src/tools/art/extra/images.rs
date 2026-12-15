@@ -1,4 +1,5 @@
 use super::super::input::Input;
+use crate::tools::view::value_slider;
 mod pixels;
 mod relight;
 mod view;
@@ -367,7 +368,7 @@ impl Vision {
         ui.horizontal(|ui| {
             ui.label("Strength");
             ui.spacing_mut().slider_width = (ui.available_width() - 70.).max(60.);
-            ui.add(egui::Slider::new(blend, 0..=100).suffix("%"));
+            value_slider(ui, "888%", egui::Slider::new(blend, 0..=100).suffix("%"));
         });
         ui.weak(if self.kind == 3 {
             "Linear-light luminance."

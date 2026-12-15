@@ -1,5 +1,6 @@
 mod rendering;
 use super::*;
+use crate::tools::view::{number_size, value_slider};
 use crate::tools::{layout, view};
 use egui::{Context, TextureHandle};
 use little_clip_core::{
@@ -212,9 +213,14 @@ impl Studio {
         ui.horizontal_wrapped(|ui| {
             ui.label("Size");
             ui.spacing_mut().slider_width = (ui.available_width() * 0.22).clamp(100., 355.);
-            ui.add(egui::Slider::new(&mut self.style.size, 10..=138).suffix(" px"));
+            value_slider(
+                ui,
+                "888 px",
+                egui::Slider::new(&mut self.style.size, 10..=138).suffix(" px"),
+            );
             ui.add(
                 egui::DragValue::new(&mut self.style.tracking)
+                    .min_size(number_size(ui, "Tracking −88 px"))
                     .range(-8..=30)
                     .prefix("Tracking ")
                     .suffix(" px"),

@@ -4,6 +4,7 @@ use super::{
     links::Links,
     probe::Stream,
 };
+use crate::tools::view::number_size;
 use egui::{DragValue, TextEdit};
 
 pub(super) struct Monitor {
@@ -138,6 +139,7 @@ impl Monitor {
         ui.label("History");
         ui.add(
             DragValue::new(&mut self.window)
+                .min_size(number_size(ui, "888 s"))
                 .range(5.0..=120.)
                 .suffix(" s"),
         );
@@ -148,6 +150,7 @@ impl Monitor {
             ui.add_enabled(
                 !running,
                 DragValue::new(&mut self.period)
+                    .min_size(number_size(ui, "8888 ms"))
                     .range(10..=2000)
                     .suffix(" ms"),
             );
@@ -156,6 +159,7 @@ impl Monitor {
                 ui.add_enabled(
                     !running,
                     DragValue::new(&mut self.payload)
+                        .min_size(number_size(ui, "8888 B"))
                         .range(0..=1400)
                         .suffix(" B"),
                 );
@@ -175,6 +179,7 @@ impl Monitor {
             if !auto {
                 ui.add(
                     DragValue::new(&mut self.ceiling)
+                        .min_size(number_size(ui, "8888.8 ms"))
                         .range(0.1..=5000.)
                         .suffix(" ms"),
                 );
@@ -300,6 +305,7 @@ impl Monitor {
                 ui.label("Loaded above");
                 ui.add(
                     DragValue::new(&mut self.threshold)
+                        .min_size(number_size(ui, "888888.8 Mbps"))
                         .range(0.1..=100000.)
                         .suffix(" Mbps"),
                 );

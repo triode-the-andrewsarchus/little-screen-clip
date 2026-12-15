@@ -70,11 +70,13 @@ impl Markers {
                 .on_hover_text("Drag markers or enter sample positions");
             ui.add(
                 DragValue::new(&mut self.start)
+                    .min_size(number_size(ui, "In 8888888"))
                     .prefix("In ")
                     .range(0..=self.end - 2),
             );
             ui.add(
                 DragValue::new(&mut self.end)
+                    .min_size(number_size(ui, "Out 8888888"))
                     .prefix("Out ")
                     .range(self.start + 2..=length),
             );
@@ -87,15 +89,22 @@ impl Markers {
             if let Some((a, b)) = &mut self.sustain {
                 ui.add(
                     DragValue::new(a)
+                        .min_size(number_size(ui, "Start 8888888"))
                         .prefix("Start ")
                         .range(self.start..=*b - 2),
                 );
-                ui.add(DragValue::new(b).prefix("End ").range(*a + 2..=self.end));
+                ui.add(
+                    DragValue::new(b)
+                        .min_size(number_size(ui, "End 8888888"))
+                        .prefix("End ")
+                        .range(*a + 2..=self.end),
+                );
                 let max = (*a - self.start).min((*b - *a) / 2);
                 let mut ms = self.crossfade as f32 * 1000. / rate as f32;
                 if ui
                     .add(
                         DragValue::new(&mut ms)
+                            .min_size(number_size(ui, "Blend 88888.8 ms"))
                             .speed(0.1)
                             .range(0.0..=max as f32 * 1000. / rate as f32)
                             .prefix("Blend ")

@@ -1,4 +1,5 @@
 use super::{Arc, Cache, Model, ScrollArea, Ui, dsp::*, files};
+use crate::tools::view::number_size;
 use crate::tools::view::trace_color;
 use difference_equation_calc::document::DocumentState;
 use egui_plot::{Legend, Line, Plot};
@@ -212,6 +213,7 @@ impl Lab {
             ui.label("Peak amplitude");
             ui.add(
                 egui::DragValue::new(&mut self.amplitude)
+                    .min_size(number_size(ui, "88.888"))
                     .range(0.001..=10.)
                     .speed(0.01),
             );
@@ -223,6 +225,7 @@ impl Lab {
             if ui
                 .add(
                     egui::DragValue::new(&mut hz)
+                        .min_size(number_size(ui, "888888.88 Hz"))
                         .speed(step / 3.)
                         .range(step..=step * 511.)
                         .fixed_decimals(2)
@@ -266,11 +269,13 @@ impl Lab {
             ui.label("Signed");
             ui.add(
                 egui::DragValue::new(&mut p.bits)
+                    .min_size(number_size(ui, "88 bits"))
                     .range(2..=32)
                     .suffix(" bits"),
             );
             ui.add(
                 egui::DragValue::new(&mut p.frac)
+                    .min_size(number_size(ui, "88 fractional"))
                     .range(0..=p.bits - 1)
                     .suffix(" fractional"),
             );

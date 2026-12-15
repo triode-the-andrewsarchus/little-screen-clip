@@ -1,5 +1,6 @@
 use super::super::super::palette::artwork::Mapping;
 use super::*;
+use crate::tools::view::{number_size, value_slider};
 use egui::{Rect, Sense, pos2};
 use image::imageops;
 use little_clip_ops::creative_fx::DitherMethod;
@@ -165,7 +166,9 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.label("Long edge");
             ui.spacing_mut().slider_width = (ui.available_width() - 90.).max(55.);
-            ui.add(
+            value_slider(
+                ui,
+                "888 px",
                 egui::Slider::new(&mut opt.edge, 4..=512)
                     .suffix(" px")
                     .logarithmic(true),
@@ -286,6 +289,7 @@ impl Studio {
                 ui.label(label);
                 ui.add(
                     egui::DragValue::new(v)
+                        .min_size(number_size(ui, "888 px"))
                         .range(1..=max.min(512))
                         .suffix(" px"),
                 );
@@ -308,6 +312,7 @@ impl Studio {
             if ui
                 .add(
                     egui::DragValue::new(&mut number)
+                        .min_size(number_size(ui, &format!("Frame {count}")))
                         .range(1..=count)
                         .prefix("Frame "),
                 )
@@ -328,6 +333,7 @@ impl Studio {
             ui.toggle_value(&mut self.play, action);
             ui.add(
                 egui::DragValue::new(&mut self.fps)
+                    .min_size(number_size(ui, "88.8 fps"))
                     .range(1.0..=30.)
                     .suffix(" fps"),
             );
