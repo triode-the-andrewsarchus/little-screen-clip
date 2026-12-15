@@ -1,4 +1,4 @@
-//! Live tools share a single explicitly started rig across all six views.
+//! Live tools share a single explicitly started rig across views.
 mod backend;
 pub(super) mod capture;
 mod effects;
@@ -25,6 +25,7 @@ pub(super) const TABS: &[&str] = &[
     "Stereo & loudness",
     "Generator",
     "Music & tempo",
+    "Fretboard",
 ];
 const LABELS: [&str; 8] = [
     "MIC1",
@@ -239,6 +240,7 @@ pub(super) struct State {
     saved: String,
     error: String,
     music: music::Music,
+    neck: views::fretboard::Fretboard,
     texture: Option<egui::TextureHandle>,
     history: VecDeque<(f32, Vec<f32>)>,
     freeze: bool,
@@ -377,7 +379,7 @@ impl State {
         if self.session.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(35));
         }
-        if index != 5 || self.session.is_some() {
+        if index < 5 || self.session.is_some() {
             self.toolbar(ui, index);
         }
         if !self.error.is_empty() {
@@ -404,6 +406,7 @@ impl State {
                     3 => self.stereo(ui),
                     4 => self.generator(ui),
                     5 => self.music.show(ui, self.setup.rate),
+                    6 => self.neck.show(ui, &mut self.music),
                     _ => self.rig(ui),
                 }
             });

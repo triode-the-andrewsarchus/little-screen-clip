@@ -1,4 +1,5 @@
 mod flow;
+pub(super) mod fretboard;
 mod mixer;
 mod noise;
 mod rig;

@@ -53,6 +53,7 @@ Each row tracks implementation, checks, and visual review separately. â€œPassedâ
 | Audio | Stereo NAM, post-amp EQ, IR mix, bypass and preset licenses | Implemented | Synthetic | Reviewed |
 | Audio | [Spectrum and waterfall](workbench-instruments.md#spectrum) with independent FFTs | Implemented | Synthetic | Reviewed |
 | Audio | [Generator](workbench-instruments.md#live-rig-and-noise), filtered noise and Q | Implemented | Synthetic | Reviewed |
+| Audio | [Fretboard](workbench-instruments.md#fretboard), tuning, tension and pickup simulation | Implemented | Passed | Reviewed |
 | Audio | Music and tempo | Implemented | Synthetic | Reviewed |
 | Audio | Loudness and stereo analysis | Implemented | Synthetic | Reviewed |
 | Audio | Compact MIDI graphs, controller meters, per-input MPE, CC, NRPN, RPN, clock and SysEx | Implemented | Synthetic | Reviewed |

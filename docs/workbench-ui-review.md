@@ -2,7 +2,7 @@
 
 For circuit calculators, instrument routing, the alternate periodic tables, lens projection and enclosure design, see the [instrument walkthrough, sources and screenshots](workbench-instruments.md).
 
-The review covers all 77 destinations after combining Sounds and Word explorer with Word lookup. The initial review and follow-up used the native workbench in a compact 1177 × 736 window. Separate passes checked the wider 1766 × 993 layout, the 960 × 540 fallback and the light theme. The notes below identify the important check for each page. Follow-ups include interaction tests with known inputs, offline helpers and synthetic fixtures. A visual check does not imply a hardware test.
+The review covers all 78 destinations after combining Sounds and Word explorer with Word lookup. The initial review and follow-up used the native workbench in a compact 1177 × 736 window. Separate passes checked the wider 1766 × 993 layout, the 960 × 540 fallback and the light theme. The notes below identify the important check for each page. Follow-ups include interaction tests with known inputs, offline helpers and synthetic fixtures. A visual check does not imply a hardware test.
 
 The workbench uses the same application controls for each category. **Ctrl+K** finds a destination by name or purpose. Try “piano tuning”, “checksum” or “speaker enclosure”. Hover over a shortened section name for the full label and shortcut. Checked keyboard selection, reopening at the first result, and using F1–F12 during search. Checked section widths up to 2355 × 1324. The Textures and Wi-Fi tabs remain visible by request. Both are placeholders.
 
@@ -88,6 +88,7 @@ The [multisampler guide](multisampler.md) walks through a capture with the test 
 | Live rig | Input and effects routing | Patched a private PipeWire graph with test signals. Checked either mic alone, matched stereo mics, direct instrument, pedal loop, and separate amp and cabinet bypass during a stereo WAV recording. |
 | Tuner | Pitch history and stretch | Checked raw and averaged pitch, sustained input and piano stretch with simulated tones. |
 | Spectrum | Frequency and time axes | Reviewed the spectrum, peak hold and waterfall with a synthetic signal and checked the scale under the pointer. |
+| Fretboard | Frets, courses and harmonics | Checked the 6-string multiscale view, both 12-string layouts and independent tuning of a triple-course partner. |
 | Stereo | Levels, field and balance | Checked the stereo field, channel balance and correlation display both at rest and with a generated signal. |
 | Generator | Source and output control | Checked white, pink and brown sources, the four filter options, Q, the response probe and the filtered waveform against a virtual output. No signal was sent to hardware. |
 | Music | Note selection and timing | Checked pitch selection on the keyboard, interval presets, delay subdivisions, samples and buffer time. |
