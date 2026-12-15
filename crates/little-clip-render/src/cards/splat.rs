@@ -15,7 +15,7 @@ impl ScreenRenderer {
             return false;
         }
         let [rx, ry, rw, rh] = bounds;
-        if little_clip_scene::is_splat_file(path) {
+        if little_clip_core::file_format::is_splat_file(path) {
             self.draw_splat_card(pixmap, path, bounds);
             return true;
         }

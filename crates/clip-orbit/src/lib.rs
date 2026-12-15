@@ -1,6 +1,22 @@
 //! Finite CPU playback with an owned temporary frame directory.
 
-use crate::SceneError;
+pub mod worker;
+
+/// Scene loading or rendering failure.
+#[derive(Debug, thiserror::Error)]
+pub enum SceneError {
+    #[error("Scene I/O: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("Invalid scene: {0}")]
+    Invalid(String),
+    #[error("3D rendering unavailable: {0}")]
+    Gpu(String),
+    #[error("GLB contains ordinary mesh data")]
+    MeshGlb,
+    #[error("Scene rendering cancelled")]
+    Cancelled,
+}
+
 use image::RgbaImage;
 use little_clip_core::ipc::{RuntimeDirectory, socket_path};
 use std::os::unix::fs::PermissionsExt;
@@ -57,6 +73,19 @@ impl OrbitLoop {
         )
     }
 
+    fn open_source(
+        runtime: &RuntimeDirectory,
+        source: &std::path::Path,
+    ) -> Result<RuntimeDirectory, SceneError> {
+        if !source
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("little-clip-orbit-"))
+        {
+            return Err(SceneError::Invalid("Invalid shared orbit directory".into()));
+        }
+        Ok(runtime.open_child(source)?)
+    }
+
     /// Acquires an independently owned loop by linking completed daemon PNGs.
     ///
     /// Links share the existing bytes without decoding or baking the scene again.
@@ -69,16 +98,10 @@ impl OrbitLoop {
         source: &std::path::Path,
         size: [u32; 2],
     ) -> Result<Self, SceneError> {
-        if !source
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("little-clip-orbit-"))
-        {
-            return Err(SceneError::Invalid("Invalid shared orbit directory".into()));
-        }
         validate_raster_budget(size)?;
         let runtime = RuntimeDirectory::create()?;
         let directory = Self::storage(&runtime)?;
-        let source = runtime.open_child(source)?;
+        let source = Self::open_source(&runtime, source)?;
         let mut frames = Vec::with_capacity(ORBIT_FRAME_COUNT);
         let mut disk_bytes = 0;
         for index in 0..ORBIT_FRAME_COUNT {
@@ -129,28 +152,46 @@ impl OrbitLoop {
         directory: tempfile::TempDir,
         width: u32,
         height: u32,
-        mut render: impl FnMut(usize) -> Result<RgbaImage, SceneError>,
+        render: impl FnMut(usize) -> Result<RgbaImage, SceneError>,
     ) -> Result<Self, SceneError> {
-        let mut orbit = Self {
+        let (frames, disk_bytes) = Self::write_frames(directory.path(), [width, height], render)?;
+        Ok(Self {
             directory,
             _runtime: runtime,
-            frames: Vec::with_capacity(ORBIT_FRAME_COUNT),
-            disk_bytes: 0,
+            frames,
+            disk_bytes,
             decoded: Mutex::new(None),
-        };
+        })
+    }
+
+    fn write_frames(
+        directory: &std::path::Path,
+        size: [u32; 2],
+        mut render: impl FnMut(usize) -> Result<RgbaImage, SceneError>,
+    ) -> Result<(Vec<PathBuf>, usize), SceneError> {
+        use std::io::{BufWriter, Write};
+        let mut frames = Vec::with_capacity(ORBIT_FRAME_COUNT);
+        let mut bytes = 0;
         for index in 0..ORBIT_FRAME_COUNT {
             let image = render(index)?;
-            if image.dimensions() != (width, height) {
+            if image.dimensions() != (size[0], size[1]) {
                 return Err(SceneError::Invalid("Orbit frame dimensions changed".into()));
             }
-            let path = orbit.directory.path().join(format!("{index:03}.png"));
+            let path = directory.join(format!("{index:03}.png"));
+            let mut file = BufWriter::new(std::fs::File::create_new(&path)?);
             image
-                .save(&path)
+                .write_to(&mut file, image::ImageFormat::Png)
                 .map_err(|error| SceneError::Invalid(error.to_string()))?;
-            orbit.disk_bytes += path.metadata()?.len() as usize;
-            orbit.frames.push(path);
+            file.flush()?;
+            bytes += file.get_ref().metadata()?.len() as usize;
+            if bytes > ORBIT_BYTE_BUDGET {
+                return Err(SceneError::Invalid(
+                    "Orbit files exceed the storage budget".into(),
+                ));
+            }
+            frames.push(path);
         }
-        Ok(orbit)
+        Ok((frames, bytes))
     }
 
     /// Retains a finite orbit produced by another renderer in temporary storage.

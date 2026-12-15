@@ -1727,6 +1727,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-orbit"
+version = "0.1.0"
+dependencies = [
+ "image 0.25.10",
+ "little-clip-core",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "clip-search"
 version = "0.1.0"
 dependencies = [
@@ -6844,6 +6854,7 @@ version = "0.1.0"
 dependencies = [
  "clip-diagram-protocol",
  "clip-diagrams",
+ "clip-orbit",
  "fontdue",
  "image 0.25.10",
  "little-clip-core",
@@ -6864,6 +6875,7 @@ name = "little-clip-scene"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "clip-orbit",
  "flate2",
  "image 0.25.10",
  "little-clip-core",
@@ -6874,7 +6886,6 @@ dependencies = [
  "serde_json",
  "spark-lib",
  "tempfile",
- "thiserror 2.0.21",
  "wgpu",
  "wgpu-3dgs-viewer",
  "zip 9.8.0",

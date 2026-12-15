@@ -14,7 +14,7 @@ test-support = ["clip-diagram-protocol/test-support"]
 
 [dependencies]
 little-clip-core = { path = "../little-clip-core" }
-little-clip-scene = { path = "../little-clip-scene" }
+clip-orbit = { path = "../clip-orbit" }
 tiny-skia.workspace = true
 resvg.workspace = true
 fontdue.workspace = true
@@ -27,6 +27,7 @@ clip-diagram-protocol = { path = "../clip-diagram-protocol" }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 
 [dev-dependencies]
+little-clip-scene = { path = "../little-clip-scene" }
 serde_json.workspace = true
 clip-diagrams = { path = "../clip-diagrams", features = ["test-support"] }
 tempfile = "3.27"

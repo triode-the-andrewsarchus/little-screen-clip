@@ -4,7 +4,6 @@
 //! `wgpu-3dgs-viewer`. Callers run loading and readback on background workers.
 
 mod glb;
-mod orbit;
 mod renderer;
 mod sh_rotation;
 mod sog;
@@ -12,7 +11,7 @@ mod spark;
 mod splat;
 mod spz;
 
-pub use orbit::{ORBIT_FRAME_COUNT, OrbitLoop};
+pub use clip_orbit::{ORBIT_FRAME_COUNT, OrbitLoop, SceneError};
 pub use renderer::{OrbitCamera, SplatRenderer};
 pub use splat::SplatScene;
 
@@ -34,18 +33,3 @@ pub(crate) fn read_bounded(
 }
 
 pub use little_clip_core::file_format::is_splat_file;
-
-/// Scene loading or rendering failure.
-#[derive(Debug, thiserror::Error)]
-pub enum SceneError {
-    #[error("Scene I/O: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("Invalid scene: {0}")]
-    Invalid(String),
-    #[error("3D rendering unavailable: {0}")]
-    Gpu(String),
-    #[error("GLB contains ordinary mesh data")]
-    MeshGlb,
-    #[error("Scene rendering cancelled")]
-    Cancelled,
-}

@@ -27,11 +27,14 @@ impl SplatScene {
     /// # Errors
     /// Returns an error for unreadable, empty, invalid or unsupported data.
     pub fn load(path: &Path) -> Result<Self, SceneError> {
-        let extension = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        Self::load_format(path, extension)
+    }
+
+    /// A pinned descriptor does not retain a filename extension. Only the
+    /// supplied format selects the parser, and each parser guards its input.
+    pub fn load_format(path: &Path, extension: &str) -> Result<Self, SceneError> {
+        let extension = extension.to_ascii_lowercase();
         if extension == "glb" {
             return crate::glb::load(path);
         }

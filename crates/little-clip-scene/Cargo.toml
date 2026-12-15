@@ -6,9 +6,9 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+clip-orbit = { path = "../clip-orbit" }
 little-clip-core = { path = "../little-clip-core" }
 image.workspace = true
-thiserror.workspace = true
 wgpu = "30.0"
 wgpu-3dgs-viewer = "=0.8.0"
 pollster = "1.0"
@@ -23,6 +23,7 @@ zip.workspace = true
 oxideav-gltf = { version = "=0.0.4", default-features = false }
 nalgebra = { version = "0.35", default-features = false, features = ["std"] }
 
+[dev-dependencies]
 tempfile = "3.27"
 
 [lints]

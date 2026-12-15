@@ -87,6 +87,14 @@ impl Default for OrbitCamera {
 }
 
 impl OrbitCamera {
+    /// Uniformly spaced yaw with no duplicated endpoint.
+    pub fn frame(index: usize) -> Self {
+        Self {
+            yaw: index as f32 * std::f32::consts::TAU / ORBIT_FRAME_COUNT as f32,
+            ..Default::default()
+        }
+    }
+
     fn camera(self, scene: &SplatScene, aspect: f32) -> Result<gs::Camera, SceneError> {
         if !self.yaw.is_finite()
             || !self.pitch.is_finite()
@@ -328,11 +336,7 @@ impl SplatRenderer {
             if cancelled() {
                 return Err(SceneError::Cancelled);
             }
-            let camera = OrbitCamera {
-                yaw: index as f32 * std::f32::consts::TAU / ORBIT_FRAME_COUNT as f32,
-                ..Default::default()
-            };
-            self.render(camera, width, height)
+            self.render(OrbitCamera::frame(index), width, height)
         })
     }
 }

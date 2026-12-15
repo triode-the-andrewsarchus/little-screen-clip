@@ -1,4 +1,5 @@
 use super::*;
+use little_clip_scene::{SplatRenderer, SplatScene};
 use std::sync::atomic::AtomicUsize;
 use std::time::SystemTime;
 

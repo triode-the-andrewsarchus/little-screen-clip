@@ -1,8 +1,8 @@
 //! Bounded finite orbit cache shared by the display and workbench mirror.
 
+use clip_orbit::OrbitLoop;
 use little_clip_core::ipc::{ScenePreview, ScenePreviewKey as Key};
 use little_clip_core::{BackgroundJobs, JobError, JobTicket};
-use little_clip_scene::{OrbitLoop, SplatRenderer, SplatScene};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -179,39 +179,48 @@ pub(crate) fn request(path: &Path, size: [u32; 2], renderer: &crate::ScreenRende
                 .and_then(|shared| {
                     OrbitLoop::from_shared_directory(&shared.directory, source.size).ok()
                 });
-            let orbit = shared
-                .map(Ok)
-                .unwrap_or_else(|| match SplatScene::load(&source.path) {
-                    Ok(scene) => {
-                        if cancelled.load(Ordering::Acquire) {
-                            return Err("Scene preview cancelled".into());
-                        }
-                        let mut renderer = SplatRenderer::new(Arc::new(scene))
-                            .map_err(|error| error.to_string())?;
-                        renderer
-                            .bake_orbit(source.size[0], source.size[1], || {
+            let orbit =
+                shared
+                    .map(Ok)
+                    .unwrap_or_else(|| match bake_scene(&source, &cancelled) {
+                        Ok(orbit) => Ok(orbit),
+                        Err(clip_orbit::SceneError::MeshGlb) => {
+                            let model =
+                                little_clip_core::model3d::Model3d::load_file(&source.path)?;
+                            let mut renderer = crate::ScreenRenderer::fallback(config);
+                            renderer.palette = palette;
+                            bake_mesh(&renderer, &model, source.size, || {
                                 cancelled.load(Ordering::Acquire)
                                     || started.elapsed() > Duration::from_secs(120)
                             })
-                            .map_err(|error| error.to_string())
-                    }
-                    Err(little_clip_scene::SceneError::MeshGlb) => {
-                        let model = little_clip_core::model3d::Model3d::load_file(&source.path)?;
-                        let mut renderer = crate::ScreenRenderer::fallback(config);
-                        renderer.palette = palette;
-                        bake_mesh(&renderer, &model, source.size, || {
-                            cancelled.load(Ordering::Acquire)
-                                || started.elapsed() > Duration::from_secs(120)
-                        })
-                    }
-                    Err(error) => Err(error.to_string()),
-                })?;
+                        }
+                        Err(error) => Err(error.to_string()),
+                    })?;
             let current = std::fs::metadata(&source.path).map_err(|error| error.to_string())?;
             if current.modified().ok() != source.modified || current.len() != source.file_bytes {
                 return Err("Scene file changed while preparing its preview".into());
             }
             Ok(orbit)
         })
+}
+
+fn bake_scene(source: &Key, cancelled: &AtomicBool) -> Result<OrbitLoop, clip_orbit::SceneError> {
+    let host = std::env::current_exe()?;
+    // Cargo puts unit-test hosts in deps/ beside the profile's binaries.
+    let directory = host
+        .parent()
+        .ok_or_else(|| std::io::Error::other("No host directory"))?;
+    let directory = if cfg!(test) && directory.ends_with("deps") {
+        directory.join("..")
+    } else {
+        directory.to_owned()
+    };
+    clip_orbit::worker::bake(
+        &directory.join("clip-scene-worker"),
+        &source.path,
+        source.size,
+        cancelled,
+    )
 }
 
 fn bake_mesh(
@@ -223,20 +232,19 @@ fn bake_mesh(
     let [width, height] = size;
     OrbitLoop::bake_frames(width, height, |index| {
         if cancelled() {
-            return Err(little_clip_scene::SceneError::Cancelled);
+            return Err(clip_orbit::SceneError::Cancelled);
         }
-        let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or_else(|| {
-            little_clip_scene::SceneError::Invalid("Invalid mesh viewport".into())
-        })?;
+        let mut pixmap = tiny_skia::Pixmap::new(width, height)
+            .ok_or_else(|| clip_orbit::SceneError::Invalid("Invalid mesh viewport".into()))?;
         pixmap.fill(renderer.color_from_hex(&renderer.palette.colors.surface_recessed));
         renderer.draw_model3d_viewport(
             &mut pixmap,
             model,
             [0.0, 0.0, width as f32, height as f32],
-            index as f32 * std::f32::consts::TAU / little_clip_scene::ORBIT_FRAME_COUNT as f32,
+            index as f32 * std::f32::consts::TAU / clip_orbit::ORBIT_FRAME_COUNT as f32,
         );
         image::RgbaImage::from_raw(width, height, pixmap.take())
-            .ok_or_else(|| little_clip_scene::SceneError::Invalid("Invalid mesh raster".into()))
+            .ok_or_else(|| clip_orbit::SceneError::Invalid("Invalid mesh raster".into()))
     })
     .map_err(|error| error.to_string())
 }
@@ -250,7 +258,7 @@ pub(crate) fn retain_visible(
         .iter()
         .filter_map(|slot| manager.get(slot.slot_id))
         .filter_map(little_clip_core::ClipItem::file_path)
-        .filter(|path| little_clip_scene::is_splat_file(path))
+        .filter(|path| little_clip_core::file_format::is_splat_file(path))
         .collect();
     renderer
         .scene_previews
