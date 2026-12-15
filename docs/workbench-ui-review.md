@@ -61,7 +61,7 @@ The countdown defaults to five minutes. Click the dial to set whole minutes, dra
 
 ## Audio
 
-Open **F9 → MIDI** and click a trace in **Offline performance** to try three instruments without connecting hardware. Each input has a mode selector, also available in **Inputs**. The workbench saves manual overrides for live inputs in `midi-modes.json` beside the user configuration. Each choice belongs to the reported port ID and instrument name together. A renumbered or renamed input starts on Auto. Returning to Auto removes the override. The file excludes raw MIDI and offline display choices.
+Opening **F9 → MIDI** starts listening to all available inputs. Use **Inputs** to narrow the selection or **Disconnect** to stop. Before any events arrive, choose **Offline performance** to try three instruments without connecting hardware. Each input has a mode selector, also available in **Inputs**. The workbench saves manual overrides for live inputs in `midi-modes.json` beside the user configuration. Each choice belongs to the reported port ID and instrument name together. A renumbered or renamed input starts on Auto. Returning to Auto removes the override. The file excludes raw MIDI and offline display choices.
 
 - **Auto** groups voices when the instrument reports an MPE zone via RPN 6.
 - **MPE** combines the note roll and overlays expression by voice, including for instruments that never announce a zone. The number range shows the lowest and highest values across voices. Hover for a per-channel reading.

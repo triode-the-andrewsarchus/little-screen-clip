@@ -106,6 +106,8 @@ Choose **Save as…**, type a name and press Enter. **Saved guitars** recalls bo
 
 Use **Open** to drag by semitones or type a pitch such as F#2 or Bb1. Enter 46 or 0.046 for a .046-inch string. **Multiscale** interpolates the two scale lengths across courses. The neutral fret stays straight. **True spacing** uses equal-tempered fret distances. The even view spreads the higher frets out for reading.
 
+The tuning menu lists open pitches from low to high. **All 4ths down** lowers E, A, D and G by one semitone. **All 4ths up** raises B and high E by one semitone. **All 5ths** spans C2 to B4 and **M3** spans E2 to C4. **Open major** offers one voicing per key. Seven- and eight-string guitars extend these voicings below the six standard courses. The 12-string guitar keeps its octave and unison pairs. Presets keep the current gauges, so check the calculated tension after large pitch changes.
+
 ![A 12-string bass with one partner of the highest course retuned independently](assets/fretboard-courses.png)
 
 Choose a key and pattern, then toggle intervals to customize the notes. Each interval keeps its color across strings, octaves and key changes. Coral marks the root (**R**). Hover a note to find the same pitch elsewhere, right-click to set the root, or click to inspect a string at that fret. The layout takes inspiration from [Grunfy Scaler](https://www.grunfy.com/scaler.html).
@@ -116,11 +118,23 @@ The open-string loads use the [D’Addario string tension reference](https://dev
 
 Click a position and press **Space** or **Pluck** to hear it. **Shift-click** adds or removes notes. Picking a different fret on the same string replaces its previous fret. A plain click returns to one position. **Play whole course** starts enabled for paired and triple strings. Turn it off to play partners individually. The blue outline marks the string shown in the spectrum. Gold outlines mark the other strings that will sound.
 
+**MIDI** listens to all inputs while the fretboard is open. The number shows connected inputs. Click it to mute MIDI and release the notes. MIDI velocity scales pluck force. The allocator favors the lowest playable fret on a free course, then a sustained note, then the oldest held note on a playable course. With **Play whole course** enabled, the main string determines the requested pitch. Out-of-range notes are ignored. Note releases and the sustain pedal are tracked separately for each port and channel.
+
 Enable **Play on click** to hear each selection immediately. Each pluck gives every physical string its own random offset within ±1.5 cents. The offset stays constant while the note rings and leaves the stored tuning, tension and plotted frequencies unchanged. The pickup mix, tone and volume respond while the strings ring. Drag either dial vertically to adjust it and double-click to reset.
 
 Under **Pickups & harmonics**, the strip on the left marks the open nut and a finger shows a fretted stop. The saddle on the right marks the bridge. Drag **N** (neck), **M** (middle), **B** (bridge) and **P** (pluck) along the vibrating string. Choose a pickup type in the Middle row to change the three-way switch to five positions. The center position then selects the middle pickup alone, and the adjacent positions combine it with the neck or bridge. Set Middle to Off to restore the neck and bridge combination. The instrument saves the pickup selection and both dials.
 
 Pickup positions stay in millimeters from the bridge as you fret higher. The pluck position stays at the chosen fraction of vibrating length. Try a 50% pluck to suppress even harmonics. Hover a bar to read the harmonic number, note, frequency and level relative to the strongest partial.
+
+### Pickup placement and wiring
+
+Open the arrow beside a pickup type and drag the colored ends in the diagram. Positive angles move the treble end toward the bridge. The main distance field measures from the middle of the bridge. The diagram and the string strip account for the individual saddle offsets of a multiscale bridge. **Split P** places the two halves over different groups of courses. Use negative stagger to reverse them. **Course spacing** is shared by all pickups.
+
+![Active split pickup with a 20 mm stagger and adjustable winding](assets/fretboard-split.png)
+
+Changing the type loads representative coil values. Set the winding count first, then enter measured DC resistance, inductance and capacitance. The winding estimate scales resistance with turns and inductance with turns squared. **Gap** is the pole-to-string clearance. Magnetic pull estimates the force gradient at a 2.5 mm gap. Even a pickup outside the selected signal path exerts a small pull. Pluck again to hear changes in pitch.
+
+The arrows by **Volume** and **Tone** expose the pot values, tone capacitor, cable capacitance and amplifier input resistance. The [pickup circuit](https://schematicsforfree.com/files/Audio/Circuits/Musician/Instruments/Guitars/The%20Secrets%20of%20Electric%20Guitar%20Pickups%20by%20Helmuth%20E.%20W.pdf) uses a voltage source with series winding resistance and inductance, shunted by coil capacitance. Selected pickups feed a parallel bus. Active mode adds an ideal buffer with 1 MΩ input and 1 kΩ output, with adjustable gain. The dial positions use linear resistance tapers.
 
 ### How the preview works
 
@@ -130,7 +144,7 @@ Pickup positions stay in millimeters from the bridge as you fret higher. The plu
 
 The string keeps its open tension as the fret shortens the vibrating length. Bending stiffness raises upper partials above exact multiples of the tuned frequency. The model uses the [stiff-string relation and bass measurements from Kemp](https://doi.org/10.1007/s42452-020-2391-2), estimating steel core diameter separately for wound guitar and bass strings. Bass uses a longer decay calibrated to the paper’s simulation targets at 600 Hz and 8 kHz. It allows up to 192 partials to cover the attack on a low B. Guitar uses up to 128. Both stop at 20 kHz and playback excludes modes too close to the output Nyquist frequency.
 
-The initial pull stretches the string. Its extra tension falls as the note loses energy, following the [energy-based approach to pitch glide](https://doi.org/10.1121/1.3651097). The [frequency-dependent losses](https://euphonics.org/wp-content/uploads/2022/03/Guitar_II.pdf) use illustrative coefficients for each construction. Core geometry, magnetic coupling and damping vary by set. The preview omits body resonances, fret buzz, electrical loading and amplification. Use it to compare settings rather than predict an exact instrument recording.
+The initial pull stretches the string. Its extra tension falls as the note loses energy, following the [energy-based approach to pitch glide](https://doi.org/10.1121/1.3651097). The [frequency-dependent losses](https://euphonics.org/wp-content/uploads/2022/03/Guitar_II.pdf) use illustrative coefficients for each construction. Core geometry, magnetic coupling and damping vary by set. The [magnetic effect of pickup height](https://pubs.aip.org/asa/poma/article/58/1/035035/3403020/The-influence-of-single-coil-pickup-height-on) is approximated as a local change in stiffness. The preview omits two-axis string motion, body resonances, fret buzz, preamp clipping and speaker response. Use it to compare settings rather than predict an exact instrument recording.
 
 ## Elements
 

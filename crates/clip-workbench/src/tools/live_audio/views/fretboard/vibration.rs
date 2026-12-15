@@ -4,7 +4,15 @@ use super::{Neck, Position, model::Wrap};
 use std::f32::consts::PI;
 
 #[derive(Clone, Copy, PartialEq)]
+pub(super) struct Site {
+    pub layout: super::Layout,
+    pub wire: usize,
+    pub fan: f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct StringModel {
+    pub site: Site,
     pub mm: f32,
     pub hz: f32,
     pub tension: f32,
@@ -19,7 +27,8 @@ pub(super) struct StringModel {
 
 #[derive(Clone, Copy)]
 pub(super) struct Mode {
-    pub hz: f32,    // Settled frequency, including dispersion
+    pub hz: f32, // Settled frequency, including dispersion
+    pub phase: f32,
     pub level: f32, // Signed pickup level
     pub decay: f32, // Amplitude loss in nepers per second
     pub glide: f32, // Fractional frequency offset just after release
@@ -58,6 +67,13 @@ impl StringModel {
             Wrap::Flats => (0.00085, 0.007, 0.42),
         };
         Self {
+            site: Site {
+                layout: neck.layout,
+                wire: pos.wire,
+                fan: (neck.length(0) - neck.length(neck.layout.count - 1))
+                    * 25.4
+                    * 2f32.powf(-neck.neutral as f32 / 12.),
+            },
             mm: length * 1000.,
             hz: wire.hz(pos.fret, reference),
             tension,
@@ -122,6 +138,7 @@ impl StringModel {
 
                 Mode {
                     hz,
+                    phase: 0.,
                     level: 0.45 * self.sensitivity * level,
                     decay: self.damping(hz, flex),
                     glide: (1. + stretch / (1. + flex)).sqrt() - 1.,

@@ -10,7 +10,7 @@ use std::sync::{
 pub(super) struct Preview {
     on_click: bool,
     playing: Option<Playing>,
-    unavailable: bool,
+    pub(super) unavailable: bool,
 }
 
 struct Playing {
@@ -59,13 +59,31 @@ impl Preview {
         instrument: &Instrument,
         reference: f32,
     ) {
+        self.play(
+            trigger,
+            board.notes(instrument.neck.layout),
+            instrument,
+            reference,
+            1.,
+        );
+    }
+
+    pub fn play(
+        &mut self,
+        trigger: bool,
+        positions: impl Iterator<Item = Position>,
+        instrument: &Instrument,
+        reference: f32,
+        strength: f32,
+    ) {
         if !trigger && self.playing.is_none() {
             return;
         }
         let neck = &instrument.neck;
-        let rig = &instrument.pickups;
-        let selection: Vec<_> = board
-            .notes(neck.layout)
+        let mut settings = instrument.pickups.clone();
+        settings.force *= strength;
+        let rig = &settings;
+        let selection: Vec<_> = positions
             .map(|pos| (pos, StringModel::new(neck, pos, reference)))
             .collect();
         if trigger {
@@ -101,6 +119,12 @@ impl Preview {
                 note.rig = rig.clone();
             }
         }
+    }
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -151,7 +175,7 @@ impl Pluck {
             .filter(|(_, m)| m.hz * (1. + m.glide) < rate as f32 * 0.49)
             .map(|(index, m)| Partial {
                 index,
-                phase: (0., 1.),
+                phase: m.phase.sin_cos(),
                 step: (0., 1.),
                 angle: std::f32::consts::TAU * m.hz / rate as f32,
                 decay: (-m.decay / rate as f32).exp(),
@@ -237,6 +261,7 @@ mod tests {
     fn sine(hz: f32) -> Mode {
         Mode {
             hz,
+            phase: 0.,
             level: 1.,
             decay: 1.7,
             glide: 0.,

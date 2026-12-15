@@ -215,7 +215,7 @@ impl<'a> Geometry<'a> {
 
 impl Board {
     // Keep the most recently picked string in focus for the single-string graph.
-    fn group(&self, layout: Layout) -> usize {
+    pub(super) fn group(&self, layout: Layout) -> usize {
         if self.link_courses {
             layout.partners()
         } else {
