@@ -289,6 +289,7 @@ impl State {
         }
     }
     pub(super) fn suspend(&mut self) {
+        self.neck.stop_preview();
         self.controls.stop.store(true, Relaxed);
         self.signal.monitor = false;
         self.poll();
@@ -384,6 +385,7 @@ impl State {
     pub(super) fn show(&mut self, ui: &mut Ui, index: usize) {
         self.poll();
         if self.previous != Some(index) {
+            self.neck.stop_preview();
             self.freeze = false;
             self.routing_open = false;
             if self.session.is_none() {

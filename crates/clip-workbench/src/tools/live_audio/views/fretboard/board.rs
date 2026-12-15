@@ -1,7 +1,7 @@
 use super::*;
 use egui::Pos2;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Position {
     pub wire: usize,
     pub fret: i32,
@@ -210,7 +210,7 @@ impl<'a> Geometry<'a> {
 }
 
 impl Board {
-    pub fn show(&mut self, ui: &mut Ui, neck: &Neck, reference: f32) {
+    pub fn show(&mut self, ui: &mut Ui, neck: &Neck, reference: f32) -> bool {
         let rows = neck.wires.len() as f32;
         let pitch = ((ui.available_height() - 315.).min(ui.available_height() * 0.51) / rows)
             .clamp(if rows > 8. { 23. } else { 29. }, 136.);
@@ -222,6 +222,7 @@ impl Board {
         let area = Rect::from_min_max(outer.min + vec2(l, 27.), outer.max - vec2(r, 6.));
         let g = Geometry::new(neck, self, area);
         g.draw(ui);
+        let clicked = response.clicked();
         let hovered = response.hover_pos().and_then(|pt| g.hit(pt));
         if let Some(pos) = hovered {
             let wire = neck.wires[pos.wire];
@@ -241,6 +242,7 @@ impl Board {
                 self.dot(ui, &g, pos, s.note + fret, highlight);
             }
         }
+        clicked && hovered.is_some()
     }
 
     fn dot(&self, ui: &Ui, g: &Geometry, pos: Position, note: i32, highlight: Option<i32>) {
@@ -262,10 +264,8 @@ impl Board {
         let p = ui.painter();
         let (fill, ink) = if !in_key {
             (plot_bg(ui), ui.visuals().text_color())
-        } else if degree == 0 {
-            (GOLD, Color32::BLACK)
         } else {
-            (Color32::from_rgb(156, 223, 215), Color32::BLACK)
+            (scales::interval_color(degree), Color32::BLACK)
         };
         p.circle_filled(center, radius, fill);
         if lit || selected {

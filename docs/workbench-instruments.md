@@ -108,15 +108,19 @@ Use **Open** to drag by semitones or type a pitch such as F#2 or Bb1. Enter 46 o
 
 ![A 12-string bass with one partner of the highest course retuned independently](assets/fretboard-courses.png)
 
-Choose a key and pattern, then toggle intervals to customize the notes. Gold identifies the root. Hover a note to find the same pitch elsewhere, right-click to set the root, or click to inspect a string at that fret. The layout takes inspiration from [Grunfy Scaler](https://www.grunfy.com/scaler.html).
+Choose a key and pattern, then toggle intervals to customize the notes. Each interval keeps its color across strings, octaves and key changes. Coral marks the root (**R**). Hover a note to find the same pitch elsewhere, right-click to set the root, or click to inspect a string at that fret. The layout takes inspiration from [Grunfy Scaler](https://www.grunfy.com/scaler.html).
 
 The open-string loads use the [D’Addario string tension reference](https://device.report/m/ea91805d4f5c447cae5692fbbbbd79a09aa73e602d19d68a1aa8ac541b24c20f). In inches and pounds, tension is unit weight × (2 × scale length × frequency)² / 386.4. The calculator uses steel for plain strings and interpolates XL nickel roundwound weights by cross-sectional area. Outside the table it scales the nearest weight by area. Different constructions can give different loads at the same gauge.
 
 ![The selected fret shortens the string and changes the harmonic spectrum](assets/fretboard-harmonics.png)
 
-Under **Pickups & harmonics**, drag **N** (neck), **B** (bridge) and **P** (pluck) along the vibrating string. Pickup positions stay in millimeters from the bridge as you fret higher. The pluck position stays at the chosen fraction of vibrating length. Try a 50% pluck to suppress even harmonics. Hover a bar to read the harmonic number, note, frequency and level relative to the strongest partial.
+The spectrum isolates the selected physical string, including just one member of a double or triple course. **Pluck** plays that string through the desktop audio output. Enable **Play on click** to hear each fret as you select it. Drag the volume or tone dial vertically and listen while the note rings. Double-click a dial to reset it.
 
-This is a single-string estimate based on an ideal [plucked string](https://www.phys.unsw.edu.au/music/people/publications/Fletcher1976d.pdf) and [pickup placement and aperture](https://till.com/articles/PickupResponse/). The model samples string velocity over a 6 mm single coil, a 13 mm P-90 or two 7 mm apertures 18 mm apart for a humbucker. These illustrative dimensions show spatial cancellation. Coil electronics, string stiffness, decay, body resonances and amplification are outside the model.
+Under **Pickups & harmonics**, the strip on the left marks the open nut and a finger shows a fretted stop. The saddle on the right marks the bridge. Drag **N** (neck), **M** (middle), **B** (bridge) and **P** (pluck) along the vibrating string. Choose a pickup type in the Middle row to change the three-way switch to five positions. The center position then selects the middle pickup alone, and the adjacent positions combine it with the neck or bridge. Set Middle to Off to restore the neck and bridge combination. The instrument saves the pickup selection and both dials.
+
+Pickup positions stay in millimeters from the bridge as you fret higher. The pluck position stays at the chosen fraction of vibrating length. Try a 50% pluck to suppress even harmonics. Hover a bar to read the harmonic number, note, frequency and level relative to the strongest partial.
+
+This is a single-string estimate based on an ideal [plucked string](https://www.phys.unsw.edu.au/music/people/publications/Fletcher1976d.pdf) and [pickup placement and aperture](https://till.com/articles/PickupResponse/). The model samples string velocity over a 6 mm single coil, a 13 mm P-90 or two 7 mm apertures 18 mm apart for a humbucker. These illustrative dimensions show spatial cancellation. The preview uses the same signed amplitudes as the chart, with up to 48 partials below the output Nyquist limit and a 20 kHz ceiling. Higher harmonics decay faster. The tone control rolls off the highs. The graph shows the initial balance relative to its strongest harmonic, so turning down volume alone leaves the shape unchanged. This simplified model omits string stiffness, detailed coil electronics, body resonances and amplification.
 
 ## Elements
 

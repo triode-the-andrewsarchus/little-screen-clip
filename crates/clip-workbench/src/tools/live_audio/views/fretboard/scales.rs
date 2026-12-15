@@ -5,8 +5,27 @@ const FLATS: [&str; 12] = [
     "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
 ];
 const DEGREES: [&str; 12] = [
-    "1", "♭2", "2", "♭3", "3", "4", "♭5", "5", "♭6", "6", "♭7", "7",
+    "R", "♭2", "2", "♭3", "3", "4", "♭5", "5", "♭6", "6", "♭7", "7",
 ];
+// Index by distance from the tonic, independently of octave and spelling.
+pub(super) fn interval_color(degree: usize) -> Color32 {
+    let [r, g, b] = [
+        [255, 110, 93],
+        [249, 163, 199],
+        [252, 211, 113],
+        [198, 162, 245],
+        [123, 199, 252],
+        [141, 222, 195],
+        [240, 151, 105],
+        [230, 221, 101],
+        [166, 210, 120],
+        [210, 164, 128],
+        [116, 210, 225],
+        [162, 169, 229],
+    ][degree];
+    Color32::from_rgb(r, g, b)
+}
+
 const SCALES: &[(&str, &[usize])] = &[
     ("Major", &[0, 2, 4, 5, 7, 9, 11]),
     ("Natural minor", &[0, 2, 3, 5, 7, 8, 10]),
@@ -113,8 +132,48 @@ impl Key {
         ui.weak("Intervals");
         for (i, degree) in DEGREES.iter().enumerate() {
             let pitch = self.name((self.root + i) % 12);
-            ui.toggle_value(&mut self.degrees[i], *degree)
-                .on_hover_text(format!("Toggle {pitch} in the pattern"));
+            let mut button = egui::Button::selectable(self.degrees[i], *degree);
+            if self.degrees[i] {
+                button = egui::Button::new(RichText::new(*degree).color(Color32::BLACK))
+                    .fill(interval_color(i));
+            }
+            if ui
+                .add(button)
+                .on_hover_text(format!("Toggle {pitch} in the pattern"))
+                .clicked()
+            {
+                self.degrees[i] ^= true;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interval_colors_follow_transposition_and_repeat_across_octaves() {
+        for root in 0..12 {
+            let key = Key {
+                root,
+                ..Key::default()
+            };
+            for step in 0..12 {
+                for octave in [0, 1, 4, 7] {
+                    let note = root as i32 + 12 * octave + step;
+                    assert_eq!(
+                        interval_color(key.degree(note)),
+                        interval_color(step as usize)
+                    );
+                }
+                for other in 0..step {
+                    assert_ne!(
+                        interval_color(other as usize),
+                        interval_color(step as usize)
+                    );
+                }
+            }
         }
     }
 }

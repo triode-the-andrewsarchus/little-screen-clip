@@ -88,7 +88,7 @@ The [multisampler guide](multisampler.md) walks through a capture with the test 
 | Live rig | Input and effects routing | Patched a private PipeWire graph with test signals. Checked either mic alone, matched stereo mics, direct instrument, pedal loop, and separate amp and cabinet bypass during a stereo WAV recording. |
 | Tuner | Pitch history and stretch | Checked raw and averaged pitch, sustained input and piano stretch with simulated tones. |
 | Spectrum | Frequency and time axes | Reviewed the spectrum, peak hold and waterfall with a synthetic signal and checked the scale under the pointer. |
-| Fretboard | Frets, courses and harmonics | Checked the 6-string multiscale view, both 12-string layouts and independent tuning of a triple-course partner. |
+| Fretboard | Frets, courses and harmonics | Checked the 6-string multiscale view, both 12-string layouts and independent tuning of a triple-course partner. Switched to five positions, adjusted tone while playing and measured the captured F4 preview at 349 Hz. |
 | Stereo | Levels, field and balance | Checked the stereo field, channel balance and correlation display both at rest and with a generated signal. |
 | Generator | Source and output control | Checked white, pink and brown sources, the four filter options, Q, the response probe and the filtered waveform against a virtual output. No signal was sent to hardware. |
 | Music | Note selection and timing | Checked pitch selection on the keyboard, interval presets, delay subdivisions, samples and buffer time. |
