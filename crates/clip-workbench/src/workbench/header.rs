@@ -1,7 +1,7 @@
 use super::*;
 
 impl WorkbenchApp {
-    pub(crate) const SECTIONS: [(egui::Key, WorkbenchView, &'static str, Icon); 12] = [
+    pub(crate) const SECTIONS: [(egui::Key, WorkbenchView, &'static str, Icon); 13] = [
         (
             egui::Key::F1,
             WorkbenchView::Palette,
@@ -73,6 +73,12 @@ impl WorkbenchApp {
             WorkbenchView::Tools(crate::tools::Category::Data),
             "Data [F12]",
             Icon::Chart,
+        ),
+        (
+            egui::Key::F13,
+            WorkbenchView::Tools(crate::tools::Category::Hardware),
+            "Hardware [F13]",
+            Icon::Plug,
         ),
     ];
     fn render_mirror_presentation_controls(&mut self, ui: &mut egui::Ui) {

@@ -1869,6 +1869,7 @@ dependencies = [
  "ebur128",
  "eframe",
  "egui",
+ "egui-winit",
  "egui_extras",
  "egui_kittest",
  "egui_plot",

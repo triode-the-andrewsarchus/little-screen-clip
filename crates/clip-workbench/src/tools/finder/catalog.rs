@@ -6,6 +6,9 @@ use std::sync::LazyLock;
 // Page name, visible purpose, extra search terms (including retired names).
 #[rustfmt::skip]
 const DESCRIPTIONS: &[(&str, &str, &str)] = &[
+    ("Keyboard tester", "Check physical keys and simultaneous presses", "keyboard rollover numpad switch"),
+    ("Webcam", "Preview a camera and take a picture", "webcam capture photo v4l2"),
+    ("HackRF", "Tune a receive-only radio and inspect the waterfall", "sdr spectrum radio am fm sideband"),
     ("Standard", "Evaluate expressions, plot functions and convert units", "algebra integral derivative sage woxi giac conversion"),
     ("Difference equations", "Model signals and design filters", "recurrence dsp z plane sweep response"),
     ("Bit math", "Edit bits, swap bytes and inspect IEEE floats", "endian endianness binary crc parity flags"),
