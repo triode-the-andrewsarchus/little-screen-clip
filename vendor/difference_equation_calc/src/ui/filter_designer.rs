@@ -1,7 +1,7 @@
 use crate::document::Document;
 use crate::filter::{
     compute_fir_coeffs, eval_fir_frequency_response, ladder_poles, ladder_rate, ladder_response,
-    pole_to_fc_q_ext, svf_params, CascadeFilter, Complex, FilterEngine, FilterType, FirWindow,
+    svf_params, BiquadCoeffs, CascadeFilter, Complex, FilterEngine, FilterType, FirWindow,
     NonLinearPlacement, NonLinearityKind, StimulusType,
 };
 
@@ -26,6 +26,9 @@ pub struct FilterDesignerState {
     pub non_linearity: NonLinearityKind,
     pub non_linear_placement: NonLinearPlacement,
     pub drive: f64,
+    pub manual: Option<Vec<BiquadCoeffs>>,
+    pub selected_stage: usize,
+    pub drag: Option<RootDrag>,
 }
 
 impl Default for FilterDesignerState {
@@ -47,7 +50,39 @@ impl Default for FilterDesignerState {
             non_linearity: NonLinearityKind::Clean,
             non_linear_placement: NonLinearPlacement::FeedbackLoop,
             drive: 1.0,
+            manual: None,
+            selected_stage: 0,
+            drag: None,
         }
+    }
+}
+
+mod roots;
+pub use roots::RootDrag;
+impl FilterDesignerState {
+    pub fn cascade(&self) -> CascadeFilter {
+        let mut cascade = if self.engine == FilterEngine::ChamberlinSvf {
+            CascadeFilter::svf(
+                self.pole_count,
+                self.fc,
+                self.q,
+                self.allow_self_oscillation,
+            )
+        } else {
+            CascadeFilter::new(
+                self.filter_type,
+                self.pole_count,
+                self.fc,
+                self.q,
+                self.allow_self_oscillation,
+            )
+        };
+        if self.engine == FilterEngine::BiquadDirectForm2 {
+            if let Some(stages) = &self.manual {
+                cascade.stages.clone_from(stages);
+            }
+        }
+        cascade
     }
 }
 
@@ -68,27 +103,19 @@ pub fn render_filter_designer(ui: &mut Ui, state: &mut FilterDesignerState) -> b
                     ui.separator();
                     ui.strong("Tuning");
                     changed |= tuning_controls(ui, state);
+                    if changed {
+                        state.manual = None;
+                        state.drag = None;
+                    }
+                    if state.engine == FilterEngine::BiquadDirectForm2 {
+                        changed |= roots::controls(ui, state);
+                    }
                     ui.separator();
                     ui.strong("Simulation");
                     changed |= simulation_controls(ui, state);
                 });
         });
-    let cascade = if state.engine == FilterEngine::ChamberlinSvf {
-        CascadeFilter::svf(
-            state.pole_count,
-            state.fc,
-            state.q,
-            state.allow_self_oscillation,
-        )
-    } else {
-        CascadeFilter::new(
-            state.filter_type,
-            state.pole_count,
-            state.fc,
-            state.q,
-            state.allow_self_oscillation,
-        )
-    };
+    let cascade = state.cascade();
     let poles = match state.engine {
         FilterEngine::WindowedSincFir => Vec::new(),
         FilterEngine::MoogLadder => ladder_poles(state.fc, state.q / 25., state.drive).to_vec(),
@@ -144,6 +171,7 @@ pub fn render_filter_designer(ui: &mut Ui, state: &mut FilterDesignerState) -> b
         });
     });
     if let Some(fc) = picked {
+        state.manual = None;
         state.fc = fc.clamp(state.range().0, state.range().1);
         changed = true;
     }
@@ -377,13 +405,9 @@ fn coefficients(ui: &mut Ui, s: &FilterDesignerState, cascade: &CascadeFilter) {
 
 pub fn apply_filter_to_document(state: &FilterDesignerState, doc: &mut Document) {
     let new_doc_state = match state.engine {
-        FilterEngine::BiquadDirectForm2 => crate::filter::create_cascade_biquad_doc_ext(
-            state.filter_type,
-            state.pole_count,
-            state.fc,
-            state.q,
+        FilterEngine::BiquadDirectForm2 => crate::filter::biquad_document(
+            &state.cascade(),
             state.stimulus,
-            state.allow_self_oscillation,
             state.non_linearity,
             state.drive,
             state.non_linear_placement,
@@ -556,7 +580,7 @@ fn render_zplane_canvas(
         let zero_color = ink.trace;
         for (z1, z2) in cascade.all_zeros() {
             for z in [z1, z2] {
-                if z != Complex::ZERO {
+                {
                     let p = to_screen(z);
                     painter.circle_stroke(p, 5.0, Stroke::new(2.0_f32, zero_color));
                 }
@@ -580,8 +604,6 @@ fn render_zplane_canvas(
         );
     };
 
-    let mut pole_screen_positions = Vec::new();
-
     if state.engine == FilterEngine::WindowedSincFir {
         let center_s = to_screen(Complex::ZERO);
         draw_x(&painter, center_s, ink.trace, false);
@@ -595,60 +617,24 @@ fn render_zplane_canvas(
     }
 
     for (stage_idx, (p1, p2)) in all_poles.iter().enumerate() {
-        let is_resonant = stage_idx == all_poles.len().saturating_sub(1);
-        let is_unstable = p1.mag().max(p2.mag()) >= 1.0;
-        let color = if is_unstable {
-            ink.alert
-        } else if is_resonant {
+        let unstable = p1.mag().max(p2.mag()) >= 1.0;
+        let color = if stage_idx == state.selected_stage || unstable {
             ink.alert
         } else {
-            ink.alert
+            ink.alert.gamma_multiply(0.65)
         };
-
-        let p1_s = to_screen(*p1);
-        let p2_s = to_screen(*p2);
-        draw_x(&painter, p1_s, color, is_unstable);
-        draw_x(&painter, p2_s, color, is_unstable);
-        pole_screen_positions.push((p1_s, *p1, stage_idx));
-        pole_screen_positions.push((p2_s, *p2, stage_idx));
+        draw_x(&painter, to_screen(*p1), color, unstable);
+        draw_x(&painter, to_screen(*p2), color, unstable);
     }
-
-    // Direct manipulation interaction
-    let mut param_changed = false;
-    let pointer_pos = response.hover_pos().or(response.interact_pointer_pos());
-    let draggable = state.engine == FilterEngine::BiquadDirectForm2;
-
-    if draggable && response.dragged() {
-        if let Some(pos) = pointer_pos {
-            let z = from_screen(pos);
-            (state.fc, state.q) = pole_to_fc_q_ext(z.re, z.im, state.allow_self_oscillation);
-            param_changed = true;
-        }
-    }
-
-    // Tooltip display on hover
-    if let Some(pos) = pointer_pos {
-        for (sp, p, stage_idx) in &pole_screen_positions {
-            if pos.distance(*sp) < 16.0 {
-                let mag = p.mag();
-                let action = if draggable {
-                    "\nDrag to retune the last stage"
-                } else {
-                    ""
-                };
-                response.on_hover_text(format!(
-                    "Stage {} · {:.4} {:+.4}j\n|z| = {:.5}{action}",
-                    stage_idx + 1,
-                    p.re,
-                    p.im,
-                    mag
-                ));
-                break;
-            }
-        }
-    }
-
-    param_changed
+    roots::interact(
+        state,
+        cascade,
+        all_poles,
+        &response,
+        to_screen,
+        from_screen,
+        r_pixels,
+    )
 }
 
 // A response curve can have multiple peaks. Join neighboring samples to
@@ -811,17 +797,18 @@ fn render_bode_plot_canvas(
     }
 
     // Cutoff frequency indicator marker
-    let fc_x = norm_f_to_x(fc);
-    let (fc_db, _) = eval_resp(2.0 * PI * fc);
-    let fc_y = db_to_y(fc_db);
+    if state.manual.is_none() {
+        let fc_x = norm_f_to_x(fc);
+        let (fc_db, _) = eval_resp(2.0 * PI * fc);
+        let fc_y = db_to_y(fc_db);
 
-    painter.line_segment(
-        [pos2(fc_x, plot_rect.top()), pos2(fc_x, plot_rect.bottom())],
-        Stroke::new(1.0_f32, ink.selected),
-    );
+        painter.line_segment(
+            [pos2(fc_x, plot_rect.top()), pos2(fc_x, plot_rect.bottom())],
+            Stroke::new(1.0_f32, ink.selected),
+        );
 
-    painter.circle_filled(pos2(fc_x, fc_y), 4.0, ink.selected);
-
+        painter.circle_filled(pos2(fc_x, fc_y), 4.0, ink.selected);
+    }
     // Interactive Hover read-out
     if let Some(pos) = response.hover_pos() {
         if plot_rect.contains(pos) {

@@ -776,6 +776,16 @@ pub fn create_cascade_biquad_doc_ext(
     placement: NonLinearPlacement,
 ) -> DocumentState {
     let cascade = CascadeFilter::new(filter_type, pole_count, fc, q, allow_self_osc);
+    biquad_document(&cascade, stimulus, non_linear, drive, placement)
+}
+
+pub fn biquad_document(
+    cascade: &CascadeFilter,
+    stimulus: StimulusType,
+    non_linear: NonLinearityKind,
+    drive: f64,
+    placement: NonLinearPlacement,
+) -> DocumentState {
     let num_stages = cascade.stages.len();
 
     let mut equations = Vec::new();
@@ -958,6 +968,11 @@ pub fn create_cascade_biquad_doc_ext(
         });
     }
 
+    // Custom zeros may place a numerator coefficient outside the preset range.
+    for p in &mut parameters {
+        p.min = p.min.min(p.value);
+        p.max = p.max.max(p.value);
+    }
     DocumentState {
         equations,
         initial_conditions,
