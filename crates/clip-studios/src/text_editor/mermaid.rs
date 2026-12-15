@@ -96,7 +96,7 @@ impl Default for MermaidEditor {
             shape: Shape::Box,
             camera: Camera::default(),
             focus: None,
-            show_source: true,
+            show_source: false,
             paint_notice: None,
         }
     }
@@ -311,12 +311,18 @@ impl MermaidEditor {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Flowchart editor");
             if ui
-                .add(ButtonRole::Secondary.button("Fit", palette))
+                .add(ButtonRole::Secondary.button("Fit", palette).compact())
                 .clicked()
             {
                 self.camera.fitted = false;
             }
             ui.checkbox(&mut self.show_source, "Source");
+            crate::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("mermaid_notice_busy"),
+                self.pending.is_some() || self.busy(),
+                "Updating Mermaid…",
+            );
             ui.small("Select a node · connect steps · scroll to zoom · middle-drag to pan");
         });
         self.show_source
@@ -341,7 +347,12 @@ impl MermaidEditor {
             && self.pending.is_none()
             && self.parse_error.is_none();
         let fresh = current && frame.as_ref().is_some_and(|frame| frame.fresh);
-        let height = (ui.available_height() - 110.0).max(100.0);
+        let has_notices = self.error.is_some()
+            || self.parse_error.is_some()
+            || self.paint_notice.is_some()
+            || preview.has_status();
+        let reserved_h = if has_notices { 110.0 } else { 40.0 };
+        let height = (ui.available_height() - reserved_h).max(100.0);
         let sidebar = (ui.available_width() * 0.32)
             .clamp(150.0, 250.0)
             .min((ui.available_width() - 100.0).max(0.0));
@@ -366,29 +377,25 @@ impl MermaidEditor {
                 },
             );
         });
-        egui::ScrollArea::vertical()
-            .id_salt("mermaid_notices")
-            .min_scrolled_height(0.0)
-            .max_height(70.0)
-            .show(ui, |ui| {
-                crate::ui_ext::loading_icon_slot(
-                    ui,
-                    ui.scope_id().with("mermaid_notice_busy"),
-                    self.pending.is_some() || self.busy(),
-                    "Updating Mermaid…",
-                );
-                if let Some(error) = self.error.as_ref().or(self.parse_error.as_ref()) {
-                    if error.starts_with("Graphical editing currently supports") {
-                        ui.small(error);
-                    } else {
-                        ui.colored_label(ui.visuals().error_fg_color, error);
+        if has_notices {
+            egui::ScrollArea::vertical()
+                .id_salt("mermaid_notices")
+                .min_scrolled_height(0.0)
+                .max_height(70.0)
+                .show(ui, |ui| {
+                    if let Some(error) = self.error.as_ref().or(self.parse_error.as_ref()) {
+                        if error.starts_with("Graphical editing currently supports") {
+                            ui.small(error);
+                        } else {
+                            ui.colored_label(ui.visuals().error_fg_color, error);
+                        }
                     }
-                }
-                if let Some(notice) = &self.paint_notice {
-                    ui.small(notice);
-                }
-                preview.status_ui(ui, Format::Mermaid);
-            });
+                    if let Some(notice) = &self.paint_notice {
+                        ui.small(notice);
+                    }
+                    preview.status_ui(ui, Format::Mermaid);
+                });
+        }
     }
 
     fn canvas(

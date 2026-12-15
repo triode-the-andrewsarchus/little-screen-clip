@@ -34,13 +34,68 @@ impl Viewer {
     }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let colors = WorkbenchColors::from_palette(palette);
-        ui.label(details(self.document.cues.len(), &self.document.timeline));
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(colors.accent, "Cue coverage");
-            ui.colored_label(colors.danger, "Simultaneous cues");
+            if ui
+                .add_enabled(
+                    self.selected > 0,
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button_with_icon(Some(crate::icons::Icon::ArrowLeft), "Prev", palette)
+                        .compact(),
+                )
+                .on_hover_text("Previous cue")
+                .clicked()
+            {
+                self.select(self.selected - 1);
+            }
+            if !self.document.cues.is_empty() {
+                let mut number = self.selected + 1;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut number)
+                            .range(1..=self.document.cues.len())
+                            .prefix("Cue "),
+                    )
+                    .changed()
+                {
+                    self.select(number - 1);
+                }
+                ui.label(
+                    egui::RichText::new(format!("of {}", self.document.cues.len()))
+                        .small()
+                        .color(colors.text_secondary),
+                );
+            }
+            if ui
+                .add_enabled(
+                    self.selected + 1 < self.document.cues.len(),
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button_with_icon(Some(crate::icons::Icon::ArrowRight), "Next", palette)
+                        .compact(),
+                )
+                .on_hover_text("Next cue")
+                .clicked()
+            {
+                self.select(self.selected + 1);
+            }
+            ui.separator();
+            ui.label(
+                egui::RichText::new(details(self.document.cues.len(), &self.document.timeline))
+                    .small()
+                    .color(colors.text_muted),
+            );
+            ui.label(
+                egui::RichText::new("· Cue coverage")
+                    .small()
+                    .color(colors.accent),
+            );
+            ui.label(
+                egui::RichText::new("· Simultaneous")
+                    .small()
+                    .color(colors.danger),
+            );
         });
         let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 48.0), egui::Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), 36.0), egui::Sense::click());
         let selected = self
             .document
             .cues
@@ -57,40 +112,6 @@ impl Viewer {
         {
             self.select(cue);
         }
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    self.selected > 0,
-                    clip_ui::buttons::ButtonRole::Secondary.button("Previous cue", palette),
-                )
-                .clicked()
-            {
-                self.select(self.selected - 1);
-            }
-            if ui
-                .add_enabled(
-                    self.selected + 1 < self.document.cues.len(),
-                    clip_ui::buttons::ButtonRole::Secondary.button("Next cue", palette),
-                )
-                .clicked()
-            {
-                self.select(self.selected + 1);
-            }
-            if !self.document.cues.is_empty() {
-                let mut number = self.selected + 1;
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut number)
-                            .range(1..=self.document.cues.len())
-                            .prefix("Cue "),
-                    )
-                    .changed()
-                {
-                    self.select(number - 1);
-                }
-                ui.label(format!("of {}", self.document.cues.len()));
-            }
-        });
         let layout = crate::shell::StudioPanelLayout::default()
             .with_left()
             .allocate(ui);
@@ -134,28 +155,39 @@ impl Viewer {
             ui.label("This file has no subtitle cues.");
             return;
         };
-        ui.heading(format!("Cue {}", self.selected + 1));
-        ui.label(format!(
-            "{} – {} · {:.3} s",
-            format_time(cue.start_ms),
-            format_time(cue.end_ms),
-            (cue.end_ms - cue.start_ms) as f64 / 1000.0
-        ));
-        ui.label(format!(
-            "Identifier: {} · source line {}",
-            if cue.identifier.is_empty() {
-                "not provided".to_owned()
-            } else {
-                cue.identifier.chars().take(256).collect::<String>()
-            },
-            cue.source_line
-        ));
-        if ui
-            .add(clip_ui::buttons::ButtonRole::Secondary.button("Copy cue text", palette))
-            .clicked()
-        {
-            ui.ctx().copy_text(cue.text.clone());
-        }
+        let colors = WorkbenchColors::from_palette(palette);
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!("Cue {}", self.selected + 1));
+            ui.label(format!(
+                "{} – {} · {:.3} s",
+                format_time(cue.start_ms),
+                format_time(cue.end_ms),
+                (cue.end_ms - cue.start_ms) as f64 / 1000.0
+            ));
+            if ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button("Copy cue text", palette)
+                        .compact(),
+                )
+                .clicked()
+            {
+                ui.ctx().copy_text(cue.text.clone());
+            }
+        });
+        ui.label(
+            egui::RichText::new(format!(
+                "Identifier: {} · source line {}",
+                if cue.identifier.is_empty() {
+                    "not provided".to_owned()
+                } else {
+                    cue.identifier.chars().take(256).collect::<String>()
+                },
+                cue.source_line
+            ))
+            .small()
+            .color(colors.text_muted),
+        );
         egui::ScrollArea::vertical().id_salt((self.id,"caption",self.selected)).show(ui, |ui| {
             let prefix: String = cue.text.chars().take(800).collect();
             let display = prefix.lines().take(20).collect::<Vec<_>>().join("\n");

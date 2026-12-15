@@ -772,7 +772,7 @@ impl AudioPreviewState {
 
         self.render_selection_info_bar(ui, palette, now);
 
-        ui.add_space(crate::ui_ext::SPACE_SM);
+        ui.add_space(crate::ui_ext::SPACE_XS);
 
         // 3. Main Synchronized 3-View Representation Canvas
         let controls_spent = ui.cursor().min.y - editor_start_y;

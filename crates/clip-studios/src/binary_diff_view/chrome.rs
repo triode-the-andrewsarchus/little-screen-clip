@@ -80,28 +80,12 @@ impl BinaryDiffViewState {
             .with_footer_hints("Navigation: [Esc] Close • [Tab] Mode • [S] Swap • [J/K/←/↑/→/↓] Diff Nav • [0/1/2] Width • [Search] Hex/ASCII");
 
         if let Some(ref res) = self.result {
-            let pct_color = if res.stats.similarity_pct >= 90.0 {
-                hex_to_c32(&palette.diff_add)
-            } else if res.stats.similarity_pct >= 50.0 {
-                hex_to_c32(&palette.harmonies.warm_attention)
-            } else {
-                hex_to_c32(&palette.diff_del)
-            };
-            shell = shell
-                .with_badge(
-                    format!("{:.1}% similar", res.stats.similarity_pct),
-                    Some(pct_color),
-                )
-                .with_badge(
-                    format!("{} diffs", res.diff_blocks.len()),
-                    Some(hex_to_c32(&palette.diff_del)),
-                )
-                .with_footer_readout(format!(
-                    "{:.1}% similar{} • Block count: {}",
-                    res.stats.similarity_pct,
-                    alignment_note,
-                    res.diff_blocks.len()
-                ));
+            shell = shell.with_footer_readout(format!(
+                "{:.1}% similar{} • Block count: {}",
+                res.stats.similarity_pct,
+                alignment_note,
+                res.diff_blocks.len()
+            ));
         }
         if crate::ui_ext::debounced_busy(
             ctx,
@@ -226,14 +210,13 @@ impl BinaryDiffViewState {
         let f_low = hex_to_c32(&palette.colors.text_muted);
 
         let has_result = self.result.is_some();
-        let (match_count, mismatch_count, left_only_count, right_only_count, diff_blocks_len) =
-            self.result.as_ref().map_or((0, 0, 0, 0, 0), |res| {
+        let (match_count, mismatch_count, left_only_count, right_only_count) =
+            self.result.as_ref().map_or((0, 0, 0, 0), |res| {
                 (
                     res.stats.match_count,
                     res.stats.mismatch_count,
                     res.stats.left_only_count,
                     res.stats.right_only_count,
-                    res.diff_blocks.len(),
                 )
             });
         let search_len = self.nav.search_matches.len();
@@ -327,13 +310,6 @@ impl BinaryDiffViewState {
                         "Ins",
                         right_only_count,
                         Some(hex_to_c32(&palette.diff_add)),
-                        palette,
-                    );
-                    crate::ui_ext::stat_pill(
-                        ui,
-                        "Blocks",
-                        diff_blocks_len,
-                        Some(hex_to_c32(&palette.harmonies.warm_attention)),
                         palette,
                     );
                 });

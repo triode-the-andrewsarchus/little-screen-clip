@@ -399,56 +399,32 @@ impl MidiViewerState {
                             let t_name = self.data.track_names.get(t_idx).cloned().unwrap_or_else(|| format!("Track {}", t_idx + 1));
 
                             let is_solo = self.solo_track == Some(t_idx);
-                            let solo_fill = if is_solo {
-                                pause_color
-                            } else {
-                                b_med
-                            };
-                            let solo_text_col = if is_solo {
-                                bg
-                            } else {
-                                f_high
-                            };
-
-                            let track_label_col = if is_solo {
-                                t_color
-                            } else if self.solo_track.is_some() {
-                                f_low
-                            } else {
-                                t_color
-                            };
-
-                            let track_label_resp = ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(format!("● {} ({})", t_name, note_count))
-                                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                                        .color(track_label_col),
-                                )
-                                .sense(egui::Sense::click()),
-                            );
-
-                            let solo_btn = egui::Button::new(
-                                egui::RichText::new("Solo")
+                            let track_btn = egui::Button::new(
+                                egui::RichText::new(format!("{t_name} ({note_count})"))
                                     .size(crate::ui_ext::BODY_FONT_SIZE)
                                     .strong()
-                                    .color(solo_text_col),
+                                    .color(if is_solo { bg } else { f_high }),
                             )
-                            .fill(solo_fill)
-                            .min_size(egui::Vec2::new(0.0, crate::ui_ext::CONTROL_HEIGHT));
-
-                            let solo_btn_resp = ui.add(solo_btn);
-
-                            if track_label_resp
-                                .on_hover_text(format!("Solo {} (isolates in playback and copy-out)", t_name))
+                            .fill(if is_solo { pause_color } else { b_med })
+                            .stroke(Stroke::new(
+                                1.5_f32,
+                                if is_solo { pause_color } else { t_color },
+                            ))
+                            .min_size(egui::Vec2::new(
+                                0.0,
+                                crate::ui_ext::COMPACT_CONTROL_HEIGHT,
+                            ));
+                            if ui
+                                .add(track_btn)
+                                .on_hover_text(format!(
+                                    "Solo {t_name} (isolates in playback and copy-out)"
+                                ))
                                 .clicked()
-                                || solo_btn_resp
-                                    .on_hover_text(format!("Solo {} (isolates in playback and copy-out)", t_name))
-                                    .clicked()
                             {
                                 toggled_solo_track = Some(t_idx);
                             }
 
-                            ui.add_space(crate::ui_ext::SPACE_SM);
+                            ui.add_space(crate::ui_ext::SPACE_XS);
                         }
                     });
                 }

@@ -240,7 +240,7 @@ impl WireEditor {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Harness explorer");
             if ui
-                .add(ButtonRole::Secondary.button("Fit", palette))
+                .add(ButtonRole::Secondary.button("Fit", palette).compact())
                 .clicked()
             {
                 self.camera.fitted = false;
@@ -248,6 +248,12 @@ impl WireEditor {
             if ui.checkbox(&mut self.show_source, "Source").changed() {
                 self.camera.fitted = false;
             }
+            crate::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("harness_notice_busy"),
+                self.busy() || self.pending.is_some(),
+                "Updating harness…",
+            );
             ui.small(format!("{:.0}%", self.camera.zoom_percent()));
             ui.small("Select to trace · drag a pin to a conductor to connect · middle-drag to pan");
         });
@@ -268,7 +274,12 @@ impl WireEditor {
             && !self.model_stale
             && !self.busy()
             && self.pending.is_none();
-        let height = (ui.available_height() - 102.0).max(100.0);
+        let has_notices = self.edit_error.is_some()
+            || self.parse_error.is_some()
+            || self.canvas_notice.is_some()
+            || preview.has_status();
+        let reserved_h = if has_notices { 102.0 } else { 38.0 };
+        let height = (ui.available_height() - reserved_h).max(100.0);
         let sidebar = (ui.available_width() * 0.28)
             .clamp(160.0, 260.0)
             .min((ui.available_width() - 92.0).max(0.0));
@@ -296,25 +307,21 @@ impl WireEditor {
                 },
             );
         });
-        egui::ScrollArea::vertical()
-            .id_salt("harness_notices")
-            .min_scrolled_height(0.0)
-            .max_height(64.0)
-            .show(ui, |ui| {
-                crate::ui_ext::loading_icon_slot(
-                    ui,
-                    ui.scope_id().with("harness_notice_busy"),
-                    self.busy() || self.pending.is_some(),
-                    "Updating harness…",
-                );
-                if let Some(error) = self.edit_error.as_ref().or(self.parse_error.as_ref()) {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                }
-                if let Some(notice) = &self.canvas_notice {
-                    ui.small(notice);
-                }
-                preview.status_ui(ui, Format::Wireviz)
-            });
+        if has_notices {
+            egui::ScrollArea::vertical()
+                .id_salt("harness_notices")
+                .min_scrolled_height(0.0)
+                .max_height(64.0)
+                .show(ui, |ui| {
+                    if let Some(error) = self.edit_error.as_ref().or(self.parse_error.as_ref()) {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                    if let Some(notice) = &self.canvas_notice {
+                        ui.small(notice);
+                    }
+                    preview.status_ui(ui, Format::Wireviz)
+                });
+        }
     }
 
     fn select(&mut self, endpoint: Option<Endpoint>) {

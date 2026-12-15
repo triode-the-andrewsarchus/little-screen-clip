@@ -241,7 +241,7 @@ impl BinaryDiffViewState {
 
                 // Scrollable list of diff cards
                 let rem_h = ui.available_height();
-                let card_height = 100.0;
+                let card_height = 68.0;
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let mut cards_scroll = egui::ScrollArea::vertical()
                     .id_salt("binary_diff_cards_scroll")
@@ -263,7 +263,8 @@ impl BinaryDiffViewState {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         ui.spacing_mut().scroll.bar_width = 6.0;
                         let card_margin_x = 6.0;
-                        let card_outer_w = (ui.available_width() - 10.0).max(60.0);
+                        let card_outer_w =
+                            (ui.available_width() - ui.spacing().scroll.bar_width - 4.0).max(60.0);
                         let card_inner_w = (card_outer_w - 2.0 * card_margin_x).max(40.0);
 
                         let mut clicked_row = None;

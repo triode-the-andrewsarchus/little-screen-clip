@@ -463,6 +463,10 @@ impl Preview {
         }
     }
 
+    pub(crate) fn has_status(&self) -> bool {
+        self.error.is_some() || !self.warnings.is_empty()
+    }
+
     pub(crate) fn status_ui(&self, ui: &mut egui::Ui, format: Format) {
         let busy = self.pending.is_some() || self.due.is_some();
         if busy {

@@ -287,8 +287,7 @@ impl AudioPreviewState {
         let text_f_high = hex_to_c32(&palette.colors.text_primary);
         let accent_cyan = Color32::from_rgb(0, 210, 255);
 
-        // --- TOP TOOLBAR STRIP ---
-        ui.horizontal_wrapped(|ui| {
+        layout::AudioWorkspace::control_bar(ui, palette, |ui| {
             // Transport controls
             let (play_label, play_icon) = if self.is_playing {
                 ("Pause (Space)", Icon::Pause)
@@ -315,10 +314,10 @@ impl AudioPreviewState {
                 }
             }
 
-            ui.separator();
+            layout::AudioWorkspace::section_divider(ui, palette);
 
             // Playback Mode selection
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
                 layout::AudioWorkspace::inline_label(ui, "Mode:", text_f_med);
                 let tabs: Vec<_> = [
                     HfPlaybackMode::Normal,
@@ -344,7 +343,6 @@ impl AudioPreviewState {
             });
 
             // Keep Ratio controls mounted (disabled in Normal mode) so toggling modes never shifts High-Pass or SR.
-            ui.separator();
             ui.horizontal(|ui| {
                 if self.hf_analysis.mode == HfPlaybackMode::Normal {
                     ui.disable();
@@ -359,9 +357,12 @@ impl AudioPreviewState {
                         format!("{:.2}x", r)
                     };
                     if ui
-                        .add(layout::AudioWorkspace::toggle_button_icon(
-                            None, label, is_sel, palette,
-                        ))
+                        .add(
+                            layout::AudioWorkspace::toggle_button_icon(
+                                None, label, is_sel, palette,
+                            )
+                            .compact(),
+                        )
                         .clicked()
                     {
                         self.hf_analysis.ratio = r;
@@ -372,33 +373,19 @@ impl AudioPreviewState {
                 }
             });
 
-            ui.separator();
-
             // Ultrasonic High-Pass toggle (> 20 kHz)
             let bandpass_active = self.hf_analysis.ultrasonic_bandpass;
-            let hp_label = if bandpass_active {
-                ">20 kHz High-Pass ON"
-            } else {
-                ">20 kHz High-Pass OFF"
-            };
-            let highpass_width = crate::ui_ext::equal_button_width(
-                ui,
-                &[">20 kHz High-Pass ON", ">20 kHz High-Pass OFF"],
-                true,
-            );
             if ui
                 .add(
                     layout::AudioWorkspace::toggle_button_icon(
                         Some(Icon::Volume),
-                        hp_label,
+                        ">20 kHz HP",
                         bandpass_active,
                         palette,
                     )
-                    .min_size(egui::Vec2::new(
-                        highpass_width,
-                        crate::ui_ext::CONTROL_HEIGHT,
-                    )),
+                    .compact(),
                 )
+                .on_hover_text("Toggle >20 kHz ultrasonic high-pass filter")
                 .clicked()
             {
                 self.hf_analysis.ultrasonic_bandpass = !bandpass_active;
@@ -407,47 +394,23 @@ impl AudioPreviewState {
                 }
             }
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "SR: {:.1} kHz | Nyquist: {:.1} kHz",
-                        sample_rate as f32 / 1000.0_f32,
-                        nyquist / 1000.0_f32
-                    ))
-                    .monospace()
-                    .color(text_f_high),
-                );
-            });
-        });
+            layout::AudioWorkspace::section_divider(ui, palette);
 
-        ui.add_space(3.0_f32);
-
-        // --- OVERSAMPLE FFT & DISPLAY CONTROLS STRIP ---
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new("FFT Window:")
-                    .color(text_f_med)
-                    .strong(),
-            );
+            // FFT Window & Display Controls
+            ui.label(egui::RichText::new("FFT:").color(text_f_med).strong());
             for &sz in HfAnalysisState::FFT_SIZES {
                 let is_sel = self.hf_analysis.fft_size == sz;
                 let freq_res = sample_rate as f32 / sz as f32;
                 let time_res_ms = (sz as f32 / sample_rate as f32) * 1000.0_f32;
                 let tooltip = format!("{sz} pts (Δf: {freq_res:.1} Hz, Δt: {time_res_ms:.2} ms)");
                 if ui
-                    .add(crate::ui_ext::mode_tab_button(
-                        format!("{sz}"),
-                        is_sel,
-                        palette,
-                    ))
+                    .add(crate::ui_ext::mode_tab_button(format!("{sz}"), is_sel, palette).compact())
                     .on_hover_text(tooltip)
                     .clicked()
                 {
                     self.hf_analysis.fft_size = sz;
                 }
             }
-
-            ui.separator();
 
             ui.label(egui::RichText::new("Gain:").color(text_f_med));
             ui.add(
@@ -476,11 +439,11 @@ impl AudioPreviewState {
             .on_hover_text("Display contrast curve exponent (0.2 to 3.0)");
 
             if ui
-                .add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                    Some(crate::icons::Icon::Undo),
-                    "Reset",
-                    palette,
-                ))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button_with_icon(Some(crate::icons::Icon::Undo), "Reset", palette)
+                        .compact(),
+                )
                 .on_hover_text("Reset FFT and intensity settings to defaults")
                 .clicked()
             {
@@ -489,6 +452,8 @@ impl AudioPreviewState {
                 self.hf_analysis.contrast = 1.0_f32;
                 self.hf_analysis.fft_size = HfAnalysisState::default_fft_size(sample_rate);
             }
+
+            layout::AudioWorkspace::section_divider(ui, palette);
 
             // Quick Peak Navigation if ultrasonic peaks were detected
             let (has_peaks, n_peaks) = self
@@ -502,7 +467,6 @@ impl AudioPreviewState {
                 })
                 .unwrap_or((false, 0));
 
-            ui.separator();
             ui.horizontal(|ui| {
                 if !has_peaks {
                     ui.disable();
@@ -511,11 +475,11 @@ impl AudioPreviewState {
 
                 let mut jump_target = None;
                 if ui
-                    .add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                        Some(Icon::ArrowLeft),
-                        "Prev",
-                        palette,
-                    ))
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .button_with_icon(Some(Icon::ArrowLeft), "Prev", palette)
+                            .compact(),
+                    )
                     .on_hover_text("Jump to previous ultrasonic chirp")
                     .clicked()
                     && let Some(ref analysis) = self.analysis
@@ -534,11 +498,11 @@ impl AudioPreviewState {
                 }
 
                 if ui
-                    .add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                        Some(Icon::ArrowRight),
-                        "Next",
-                        palette,
-                    ))
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .button_with_icon(Some(Icon::ArrowRight), "Next", palette)
+                            .compact(),
+                    )
                     .on_hover_text("Jump to next ultrasonic chirp")
                     .clicked()
                     && let Some(ref analysis) = self.analysis
@@ -562,11 +526,21 @@ impl AudioPreviewState {
                 }
 
                 ui.label(
-                    egui::RichText::new(format!("({n_peaks} detected)"))
+                    egui::RichText::new(format!("({n_peaks})"))
                         .monospace()
                         .color(accent_cyan),
                 );
             });
+
+            ui.label(
+                egui::RichText::new(format!(
+                    "SR: {:.1} kHz | Nyquist: {:.1} kHz",
+                    sample_rate as f32 / 1000.0_f32,
+                    nyquist / 1000.0_f32
+                ))
+                .monospace()
+                .color(text_f_high),
+            );
         });
     }
 

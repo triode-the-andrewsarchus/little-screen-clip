@@ -244,7 +244,9 @@ impl DrawingEditor {
     ) {
         self.prepare_model(source);
         self.toolbar(ui, palette);
-        let height = (ui.available_height() - 116.0).max(80.0);
+        let has_notices = self.has_footer_notice(preview);
+        let reserved_h = if has_notices { 116.0 } else { 52.0 };
+        let height = (ui.available_height() - reserved_h).max(80.0);
         ui.horizontal_top(|ui| {
             let sidebar = (ui.available_width() * 0.28).clamp(180.0, 216.0);
             ui.allocate_ui_with_layout(
@@ -276,14 +278,16 @@ impl DrawingEditor {
             );
         });
         self.navigation(ui, palette);
-        egui::ScrollArea::vertical()
-            .id_salt("drawing_notices")
-            .min_scrolled_height(0.0)
-            .max_height(64.0)
-            .show(ui, |ui| {
-                self.footer(ui);
-                preview.status_ui(ui, Format::Excalidraw);
-            });
+        if has_notices {
+            egui::ScrollArea::vertical()
+                .id_salt("drawing_notices")
+                .min_scrolled_height(0.0)
+                .max_height(64.0)
+                .show(ui, |ui| {
+                    self.footer(ui);
+                    preview.status_ui(ui, Format::Excalidraw);
+                });
+        }
     }
 
     fn canvas_ui(
@@ -414,6 +418,28 @@ impl DrawingEditor {
             });
         }
     }
+    fn has_footer_notice(&self, preview: &Preview) -> bool {
+        self.parse_error.is_some()
+            || self.edit_error.is_some()
+            || self.connections.error.is_some()
+            || self.text_notice.is_some()
+            || preview.has_status()
+            || self
+                .model
+                .as_ref()
+                .zip(self.selected.first())
+                .and_then(|(model, id)| {
+                    model
+                        .items
+                        .iter()
+                        .find(|item| &item.id == id)
+                        .map(|item| (model, id, item))
+                })
+                .is_some_and(|(model, id, item)| {
+                    model.resize(id, item.bounds).is_err() || !self.resize_available
+                })
+    }
+
     fn footer(&self, ui: &mut egui::Ui) {
         if let Some(error) = self
             .parse_error

@@ -239,13 +239,6 @@ impl ImagePreviewState {
                         .strong()
                         .color(f_high),
                 );
-                if ui
-                    .add(clip_ui::buttons::ButtonRole::Secondary.button("Reset", palette))
-                    .on_hover_text("Reset next badge number to lowest available positive integer")
-                    .clicked()
-                {
-                    self.markup_state.sync_next_badge_number();
-                }
             });
 
             // Badge Size Slider

@@ -465,6 +465,41 @@ impl AudioPreviewState {
                 layout::AudioWorkspace::control_row(ui, palette, "Separation", |ui| {
                     ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
                     if !self.stem_separation.stems.is_empty() {
+                        let (play_label, play_icon) = if self.stem_separation.group_is_playing {
+                            ("Pause All", Icon::Pause)
+                        } else {
+                            ("Play All", Icon::Play)
+                        };
+                        let group_play_width =
+                            crate::ui_ext::equal_button_width(ui, &["Play All", "Pause All"], true);
+                        if ui
+                            .add(
+                                clip_ui::buttons::ButtonRole::Primary
+                                    .button_with_icon(Some(play_icon), play_label, palette)
+                                    .min_size(Vec2::new(
+                                        group_play_width,
+                                        crate::ui_ext::CONTROL_HEIGHT,
+                                    )),
+                            )
+                            .clicked()
+                        {
+                            if self.stem_separation.group_is_playing {
+                                self.pause_group_playback();
+                            } else {
+                                self.start_group_playback();
+                            }
+                        }
+                        if ui
+                            .add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+                                Some(Icon::Stop),
+                                "Stop All",
+                                palette,
+                            ))
+                            .clicked()
+                        {
+                            self.stop_group_playback();
+                        }
+                        layout::AudioWorkspace::section_divider(ui, palette);
                         if ui
                             .add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
                                 Some(Icon::RotateCw),
@@ -476,7 +511,7 @@ impl AudioPreviewState {
                             self.start_stem_separation();
                         }
                         if ui
-                            .add(clip_ui::buttons::ButtonRole::Primary.button_with_icon(
+                            .add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
                                 Some(Icon::Save),
                                 "Save All Stems…",
                                 palette,
@@ -535,49 +570,6 @@ impl AudioPreviewState {
                     }
                 } else {
                     let duration = self.group_duration();
-                    layout::AudioWorkspace::control_row(ui, palette, "All stems", |ui| {
-                        let (play_label, play_icon) = if self.stem_separation.group_is_playing {
-                            ("Pause All", Icon::Pause)
-                        } else {
-                            ("Play All", Icon::Play)
-                        };
-                        let group_play_width =
-                            crate::ui_ext::equal_button_width(ui, &["Play All", "Pause All"], true);
-                        if ui
-                            .add(
-                                clip_ui::buttons::ButtonRole::Primary
-                                    .button_with_icon(Some(play_icon), play_label, palette)
-                                    .min_size(Vec2::new(
-                                        group_play_width,
-                                        crate::ui_ext::CONTROL_HEIGHT,
-                                    )),
-                            )
-                            .clicked()
-                        {
-                            if self.stem_separation.group_is_playing {
-                                self.pause_group_playback();
-                            } else {
-                                self.start_group_playback();
-                            }
-                        }
-                        if ui
-                            .add(clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                                Some(Icon::Stop),
-                                "Stop All",
-                                palette,
-                            ))
-                            .clicked()
-                        {
-                            self.stop_group_playback();
-                        }
-                        ui.label(
-                    egui::RichText::new(
-                        "Click or drag any waveform to select its stem and scrub all tracks",
-                    )
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(hex_to_c32(&palette.colors.text_secondary)),
-                );
-                    });
 
                     let mut selected = None;
                     let mut scrubbed = None;

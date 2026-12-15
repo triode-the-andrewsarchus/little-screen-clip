@@ -1273,7 +1273,10 @@ fn audio_studio_toast_and_transient_controls_do_not_shift_layout() {
     let baseline = render(&mut state, &mut time);
     let base_inspect_tab = text_rect(&baseline, "[I]nspect & Slice");
     let base_normalize = text_rect(&baseline, "Normalize Track");
-    let base_selection_info = text_rect(&baseline, "Selection info:");
+    let base_selection_info = text_rect(
+        &baseline,
+        "No region selected. Drag across the waveform to select a slice.",
+    );
 
     // Adding a toast overlay must not shift the tool tab bar or selection bar downward.
     // Toggling Transients must not shift Normalize Track horizontally.
@@ -1292,7 +1295,10 @@ fn audio_studio_toast_and_transient_controls_do_not_shift_layout() {
     );
     let next_inspect_tab = text_rect(&updated, "[I]nspect & Slice");
     let next_normalize = text_rect(&updated, "Normalize Track");
-    let next_selection_info = text_rect(&updated, "Selection info:");
+    let next_selection_info = text_rect(
+        &updated,
+        "No region selected. Drag across the waveform to select a slice.",
+    );
     assert!(
         (base_inspect_tab.min.y - next_inspect_tab.min.y).abs() < 1.0,
         "tool tab bar shifted Y on toast: {} -> {}",

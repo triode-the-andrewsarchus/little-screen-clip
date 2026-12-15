@@ -93,7 +93,8 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - Gate `"Clear held files"` on active clipboard; compact icon-only `Hidden` toggle; move Shelf `"Add selected"` / `"Capture clipboard"` to header and narrow row label; hide single-photo viewer filmstrip; right-dock `search/ui.rs` buttons (remove `- 320.0`); anchor `similarity_status_hud`; pin `Search settings` Save/Cancel footer; remove duplicate `"Close"` buttons and Masonry double-filename tooltip.
 
 - [ ] **C5 — Reclaim Studio & Specialized Viewer space**:
-  - Audio Inspect/Stems/HF stacked bars; Binary Diff 4x duplicate counts & 100 px cards; MIDI duplicate track solo controls; Text Preview triple stats; PDF duplicate page counter & `"Hide panel"` row; Subtitle 4-row chrome; Image View duplicate EXIF & Markup no-op Reset; Mermaid `show_source` default & permanent 64–70 px empty notice boxes; `multisample` 145 px bottom void; non-resizable 56%/32% sidebars in `pulse_view`/`flowgraph_view`; Earth empty left sidebar; remaining `- N` layout hacks.
+  - [x] C5a (`clip-studios`): condense Audio Inspect/Stems/HF/Digital Decode, Binary Diff header/Blocks pill & 68 px cards, MIDI single-button track solo, Text Preview triple stats, PDF duplicate page counter & inline close button, Subtitle chrome, Image View deduplicated EXIF & Markup no-op Reset removal, Mermaid `show_source: false` & conditional notice boxes.
+  - [ ] C5b (`clip-file-manager`): `multisample` 145 px bottom void; non-resizable 56%/32% sidebars in `pulse_view`/`flowgraph_view`; Earth empty left sidebar; remaining `- N` layout hacks.
 
 ---
 

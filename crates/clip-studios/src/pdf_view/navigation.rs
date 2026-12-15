@@ -459,29 +459,36 @@ impl PdfEditorState {
         let Some(tab) = self.navigation.right else {
             return;
         };
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         let tabs = [
             Tab::new(RightTab::Find, "Find").icon(Icon::Search),
             Tab::new(RightTab::Ocr, "OCR").icon(Icon::Text),
         ];
-        if let Some(tab) = TabBar::new("pdf-right-tabs", tab, &tabs, palette)
-            .equal_widths()
-            .fill_width()
-            .show(ui)
-        {
-            self.navigation.right = Some(tab);
-            self.navigation.focus_find = tab == RightTab::Find;
-        }
-        ui.add_space(crate::ui_ext::SPACE_SM);
-        if ui
-            .add(
-                clip_ui::buttons::ButtonRole::Secondary
-                    .button("Hide panel", palette)
-                    .small(),
-            )
-            .clicked()
-        {
-            self.navigation.right = None;
-        }
+        ui.horizontal(|ui| {
+            if let Some(tab) = TabBar::new("pdf-right-tabs", tab, &tabs, palette).show(ui) {
+                self.navigation.right = Some(tab);
+                self.navigation.focus_find = tab == RightTab::Find;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(
+                        crate::ui_ext::icon_button(
+                            Icon::Close,
+                            crate::ui_ext::CONTROL_ICON_SIZE,
+                            colors.raised,
+                            None,
+                            palette,
+                        )
+                        .compact(),
+                    )
+                    .on_hover_text("Hide panel")
+                    .clicked()
+                {
+                    self.navigation.right = None;
+                }
+            });
+        });
+        ui.add_space(crate::ui_ext::SPACE_XS);
         match self.navigation.right {
             Some(RightTab::Find) => {
                 if let Some(page) = self.navigation.render_find(ui, ctx) {

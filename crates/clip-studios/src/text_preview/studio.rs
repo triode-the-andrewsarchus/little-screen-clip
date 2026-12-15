@@ -145,8 +145,6 @@ impl TextPreviewState {
 
         let mut shell = StudioShell::new(title, icon, palette, close)
             .with_badge(lang_label, Some(hex_to_c32(&palette.harmonies.base)))
-            .with_badge(format!("{} lines", total_lines), None)
-            .with_badge(format!("{} chars", total_chars), None)
             .with_escape_hatch(editor_hatch)
             .with_footer_hints("Ctrl+F: Find • Esc: Close/Dismiss")
             .with_footer_readout(format!("{} lines • {} chars", total_lines, total_chars));

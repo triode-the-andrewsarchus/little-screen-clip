@@ -299,9 +299,12 @@ impl PdfEditorState {
         self.ensure_page_texture(page_num, ctx);
         self.viewport.select_page(page_num);
         ui.horizontal(|ui| {
-            ui.label(format!("Page {page_num} of {}", self.page_count));
             if ui
-                .add(clip_ui::buttons::ButtonRole::Secondary.button("Fit", palette))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button("Fit", palette)
+                        .compact(),
+                )
                 .clicked()
             {
                 self.viewport.zoom = 1.0;

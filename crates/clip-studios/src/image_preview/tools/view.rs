@@ -38,36 +38,8 @@ impl ImagePreviewState {
         let text = hex_to_c32(&palette.colors.text_secondary);
         let accent = hex_to_c32(&palette.harmonies.base);
         ui.label(egui::RichText::new("Metadata").strong().color(accent));
-        for summary in [
-            meta.camera_summary(),
-            meta.exposure_summary(),
-            meta.date_time.clone(),
-            meta.gps_display(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            ui.label(egui::RichText::new(summary).color(text));
-        }
-        if let Some(osm) = meta.osm_url() {
-            let map = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                Some(Icon::Search),
-                "Map",
-                palette,
-            );
-            if ui
-                .add(map)
-                .on_hover_text("Open GPS location in OpenStreetMap")
-                .clicked()
-            {
-                ctx.open_url(egui::output::OpenUrl::new_tab(osm));
-            }
-        }
-        ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.separator();
-        for (label, value) in [
-            ("Camera Make", meta.make.clone()),
-            ("Camera Model", meta.model.clone()),
+        let entries = [
+            ("Camera", meta.camera_summary()),
             ("Lens", meta.lens_model.clone()),
             ("Date / Time", meta.date_time.clone()),
             ("ISO", meta.iso.map(|value| value.to_string())),
@@ -85,24 +57,53 @@ impl ImagePreviewState {
                 "GPS Altitude",
                 meta.gps_altitude.map(|value| format!("{value:.1} m")),
             ),
-        ] {
-            if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
-                ui.label(egui::RichText::new(label).strong().color(text));
-                ui.label(value);
-                ui.add_space(crate::ui_ext::SPACE_XS);
+        ];
+        if ui.available_width() >= 210.0 {
+            egui::Grid::new("image_exif_grid")
+                .num_columns(2)
+                .spacing([8.0, 4.0])
+                .show(ui, |ui| {
+                    for (label, value) in &entries {
+                        if let Some(value) = value.as_deref().filter(|v| !v.trim().is_empty()) {
+                            ui.label(egui::RichText::new(*label).strong().color(text));
+                            ui.add(egui::Label::new(value).wrap());
+                            ui.end_row();
+                        }
+                    }
+                });
+        } else {
+            for (label, value) in &entries {
+                if let Some(value) = value.as_deref().filter(|v| !v.trim().is_empty()) {
+                    ui.label(egui::RichText::new(*label).strong().color(text));
+                    ui.add(egui::Label::new(value).wrap());
+                    ui.add_space(crate::ui_ext::SPACE_XS);
+                }
             }
         }
         if let (Some(lat), Some(lon)) = (meta.gps_latitude, meta.gps_longitude) {
+            ui.add_space(crate::ui_ext::SPACE_XS);
             ui.label(egui::RichText::new("GPS Coordinates").strong().color(text));
             ui.label(format!("{lat:.6}, {lon:.6}"));
-            let copy = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                Some(Icon::Copy),
-                "Copy",
-                palette,
-            );
-            if ui.add(copy).clicked() {
-                ctx.copy_text(format!("{lat:.6}, {lon:.6}"));
-            }
+            ui.horizontal(|ui| {
+                let copy = clip_ui::buttons::ButtonRole::Secondary
+                    .button_with_icon(Some(Icon::Copy), "Copy", palette)
+                    .compact();
+                if ui.add(copy).clicked() {
+                    ctx.copy_text(format!("{lat:.6}, {lon:.6}"));
+                }
+                if let Some(osm) = meta.osm_url() {
+                    let map = clip_ui::buttons::ButtonRole::Secondary
+                        .button_with_icon(Some(Icon::Search), "Map", palette)
+                        .compact();
+                    if ui
+                        .add(map)
+                        .on_hover_text("Open GPS location in OpenStreetMap")
+                        .clicked()
+                    {
+                        ctx.open_url(egui::output::OpenUrl::new_tab(osm));
+                    }
+                }
+            });
         }
     }
 }
