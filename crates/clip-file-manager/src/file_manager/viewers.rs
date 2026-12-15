@@ -1106,6 +1106,31 @@ fn kind(path: &Path) -> Kind {
     }
 }
 
+fn checked_file_kind(
+    path: &Path,
+    length: u64,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Kind, String> {
+    let format = little_clip_core::file_format::recognize_engineering(path, cancelled);
+    // A cancelled probe also returns None. Do not open a fallback decoder in that case.
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Viewer opening cancelled".into());
+    }
+    let kind = format.map_or_else(|| kind(path), Kind::Document);
+    let limit = match kind {
+        Kind::Image { max_bytes } => max_bytes as u64,
+        Kind::Midi | Kind::Document(Format::Spreadsheet | Format::Notebook) => 32 * 1024 * 1024,
+        _ => u64::MAX,
+    };
+    if length > limit {
+        return Err(format!(
+            "File exceeds the {} MiB opening limit; use Open externally.",
+            limit / (1024 * 1024)
+        ));
+    }
+    Ok(kind)
+}
+
 fn load_pinned_map(
     name: &Path,
     mut file: std::fs::File,
@@ -1252,20 +1277,7 @@ fn load_scoped(
     if let Some(preview) = identify_special_file(path, scope, cancelled)? {
         return Ok(preview);
     }
-    let kind = little_clip_core::file_format::recognize_engineering(path, cancelled)
-        .map_or_else(|| kind(path), Kind::Document);
-    let limit = match kind {
-        Kind::Image { max_bytes } => max_bytes as u64,
-        Kind::Midi | Kind::Document(Format::Spreadsheet | Format::Notebook) => 32 * 1024 * 1024,
-        _ => u64::MAX,
-    };
-    if metadata.len() > limit {
-        return Err(format!(
-            "File exceeds the {} MiB opening limit; use Open externally.",
-            limit / (1024 * 1024)
-        ));
-    }
-    match kind {
+    match checked_file_kind(path, metadata.len(), cancelled)? {
         Kind::Archive => {
             super::container_preview::archive::Viewer::load(path, cancelled).map(Loaded::Archive)
         }
@@ -2412,6 +2424,11 @@ internal events logged
         let path = temp.path().join("cancelled.ipynb");
         let result = load(&path, &AppConfig::default(), &cancelled);
         assert!(matches!(result, Err(message) if message.contains("cancelled")));
+
+        assert!(matches!(
+            checked_file_kind(&temp.path().join("capture.raw"), 0, &cancelled),
+            Err(message) if message.contains("cancelled")
+        ));
 
         // An invalid payload would fail parsing if the viewer discarded the token.
         std::fs::write(&path, b"invalid").unwrap();
