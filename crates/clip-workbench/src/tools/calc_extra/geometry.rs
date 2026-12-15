@@ -1,4 +1,7 @@
 //! A Euclidean construction in world units. Screen coordinates are only used for interaction.
+mod construction;
+mod drawing;
+mod sketch;
 use super::super::history;
 use super::{Ui, card, number, row};
 use egui::{
@@ -177,19 +180,15 @@ struct Camera {
 }
 impl Camera {
     fn fit(&mut self, fig: &Figure, rect: Rect) {
-        let v = fig.vertices();
-        let (mut min, mut max) = (v[0], v[0]);
-        for p in v {
-            min.re = min.re.min(p.re);
-            min.im = min.im.min(p.im);
-            max.re = max.re.max(p.re);
-            max.im = max.im.max(p.im);
-        }
-        if fig.radial() {
+        let bounds = if fig.radial() {
             let offset = Point::new(1., 1.) * fig.radius();
-            min = fig.handles[0] - offset;
-            max = fig.handles[0] + offset;
-        }
+            [fig.handles[0] - offset, fig.handles[0] + offset]
+        } else {
+            drawing::point_bounds(fig.vertices().into_iter())
+        };
+        self.fit_bounds(bounds, rect);
+    }
+    fn fit_bounds(&mut self, [min, max]: [Point; 2], rect: Rect) {
         self.focus = (max + min) / 2.;
         let span = max - min;
         self.scale = ((rect.width() - 100.) as f64 / span.re)
@@ -197,6 +196,16 @@ impl Camera {
             .clamp(1e-5, 1e6);
         if span.norm() == 0. {
             self.scale = 50.;
+        }
+    }
+    fn zoom(&mut self, ui: &Ui, r: Rect, response: &egui::Response) {
+        if response.hovered()
+            && let Some(mouse) = response.hover_pos()
+        {
+            let scroll = ui.input_mut(|input| std::mem::take(&mut input.smooth_scroll_delta.y));
+            let world = self.world(r, mouse);
+            self.scale = (self.scale * (f64::from(scroll) * 0.004).exp()).clamp(1e-5, 1e6);
+            self.focus += world - self.world(r, mouse);
         }
     }
     fn vector(&self, delta: Vec2) -> Point {
@@ -251,7 +260,10 @@ impl Camera {
         }
     }
 }
-pub(super) struct Geometry {
+pub(in crate::tools) struct Geometry {
+    pub(in crate::tools) export: crate::tools::art::ToolExport,
+    pub(super) in_sketch: bool,
+    sketch: sketch::Sketch,
     fig: Figure,
     camera: Camera,
     undo: Undoer<Figure>,
@@ -263,6 +275,9 @@ pub(super) struct Geometry {
 impl Default for Geometry {
     fn default() -> Self {
         Self {
+            export: Default::default(),
+            in_sketch: false,
+            sketch: Default::default(),
             fig: Figure::new(Kind::Triangle),
             camera: Camera::default(),
             undo: Undoer::default(),
@@ -291,7 +306,19 @@ impl Geometry {
         ui.horizontal_wrapped(|ui| {
             let before = self.fig.kind;
             for (kind, label) in SHAPES {
-                ui.selectable_value(&mut self.fig.kind, kind, label);
+                if ui
+                    .selectable_label(!self.in_sketch && self.fig.kind == kind, label)
+                    .clicked()
+                {
+                    self.in_sketch = false;
+                    self.fig.kind = kind;
+                }
+            }
+            ui.selectable_value(&mut self.in_sketch, true, "CAD sketch");
+            ui.separator();
+            if self.in_sketch {
+                self.sketch.history(ui);
+                return;
             }
             if ui.button("Reset").clicked() || self.fig.kind != before {
                 self.fig = Figure::new(self.fig.kind);
@@ -300,6 +327,10 @@ impl Geometry {
             }
             history(ui, &mut self.undo, &mut self.fig);
         });
+        if self.in_sketch {
+            self.sketch.show(ui, &self.fig, &mut self.export);
+            return;
+        }
         self.selected = self.selected.min(self.fig.handles.len() - 1);
         ui.horizontal_wrapped(|ui| {
             if ui.button("Fit").clicked() {
@@ -427,14 +458,7 @@ impl Geometry {
         if response.dragged() {
             cam.focus -= cam.vector(response.drag_delta());
         }
-        if response.hovered()
-            && let Some(mouse) = response.hover_pos()
-        {
-            let scroll = ui.input_mut(|input| std::mem::take(&mut input.smooth_scroll_delta.y));
-            let world = cam.world(r, mouse);
-            cam.scale = (cam.scale * (f64::from(scroll) * 0.004).exp()).clamp(1e-5, 1e6);
-            cam.focus += world - cam.world(r, mouse);
-        }
+        cam.zoom(ui, r, &response);
         let painter = ui.painter_at(r);
         let ink = ui.visuals().text_color();
         painter.rect_filled(r, 8., ui.visuals().extreme_bg_color);

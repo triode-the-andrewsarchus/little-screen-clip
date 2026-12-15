@@ -22,7 +22,7 @@ pub(super) struct State {
     uncertainty: uncertainty::Uncertainty,
     programmer: programmer::Programmer,
     herbie: herbie::Herbie,
-    geometry: geometry::Geometry,
+    pub(super) geometry: geometry::Geometry,
 }
 
 impl State {

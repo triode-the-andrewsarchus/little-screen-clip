@@ -134,6 +134,7 @@ impl Tools {
         self.sampler.poll(ctx);
         let saving_timers = self.time.saving(ctx);
         self.hardware.camera.export.poll(ctx);
+        self.extra.geometry.export.poll(ctx);
         let saving_modes = self.midi.modes.poll(ctx);
         let saving_audio = self.audio.poll_settings(ctx);
         let requested = ctx.input(|i| i.viewport().close_requested());
@@ -147,6 +148,7 @@ impl Tools {
             || saving_modes
             || saving_timers
             || self.hardware.camera.export.saving()
+            || self.extra.geometry.export.saving()
             || self.science.saving();
         if self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
