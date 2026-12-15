@@ -144,7 +144,12 @@ impl Viewer {
                     self.request.face = selected.saturating_sub(1);
                     ui.label("Face");
                 }
-                ui.add(egui::Slider::new(&mut self.request.height, 90..=360).suffix(" px"));
+                let height_resp = ui
+                    .add(egui::Slider::new(&mut self.request.height, 90..=360).suffix(" px"))
+                    .on_hover_text("Specimen height (double-click to reset)");
+                if clip_ui::sliders::slider_double_clicked(ui, &height_resp) {
+                    self.request.height = 180;
+                }
                 ui.label("Specimen");
             }
         });
@@ -211,7 +216,12 @@ impl Viewer {
         if show_bar {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Specimen size");
-                ui.add(egui::Slider::new(&mut self.request.height, 90..=360).suffix(" px"));
+                let height_resp = ui
+                    .add(egui::Slider::new(&mut self.request.height, 90..=360).suffix(" px"))
+                    .on_hover_text("Specimen size (double-click to reset)");
+                if clip_ui::sliders::slider_double_clicked(ui, &height_resp) {
+                    self.request.height = 180;
+                }
                 let faces = ttf_parser::fonts_in_collection(&self.document.bytes).unwrap_or(1);
                 if faces > 1 {
                     ui.label("Collection face");

@@ -175,18 +175,12 @@ impl FileManager {
                         }
                     });
                     self.search.controls.visible = options_visible;
-                    if ui
-                        .add(crate::ui_ext::mode_tab_button(
-                            "Literal",
-                            self.search.literal,
-                            palette,
-                        ))
+                    if clip_ui::buttons::toggle(ui, &mut self.search.literal, "Literal")
                         .on_hover_text(
                             "Treat the whole input as a filename, including a leading colon. Changes apply when you press Search.",
                         )
-                        .clicked()
+                        .changed()
                     {
-                        self.search.literal = !self.search.literal;
                         self.search.focus = true;
                         self.search.automatic = false;
                         self.search.edit_at = None;

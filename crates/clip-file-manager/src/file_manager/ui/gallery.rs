@@ -207,10 +207,16 @@ impl FileManager {
         });
 
         let old_edge = self.thumbnail_edge;
-        if ui
+        let thumb_resp = ui
             .add(egui::Slider::new(&mut self.thumbnail_edge, 80.0..=280.0).text("Thumbnail size"))
-            .changed()
-        {
+            .on_hover_text("Thumbnail size (double-click to reset)");
+        let thumb_changed = if clip_ui::sliders::slider_double_clicked(ui, &thumb_resp) {
+            self.thumbnail_edge = 160.0;
+            true
+        } else {
+            thumb_resp.changed()
+        };
+        if thumb_changed {
             let scale = (self.thumbnail_edge / old_edge.max(1.0)).powi(2);
             if let Some(location) = self.location_mut() {
                 location.scroll = (location.scroll * scale).max(0.0);

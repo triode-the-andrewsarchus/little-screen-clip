@@ -129,9 +129,16 @@ impl BinaryDiffViewState {
                             self.status_toast.set("Summary copied to clipboard!", now);
                         }
 
-                    let diff_panel_label = if self.panel_state.right_collapsed { "Diffs (Show)" } else { "Diffs (Hide)" };
-                    let diff_toggle_btn = crate::mode_tab_button(diff_panel_label, !self.panel_state.right_collapsed, palette);
-                    if ui.add(diff_toggle_btn).on_hover_text("Toggle Differences Panel").clicked() {
+                    let diff_panel_label = if self.panel_state.right_collapsed {
+                        "Diffs (Show)"
+                    } else {
+                        "Diffs (Hide)"
+                    };
+                    let mut show_diffs = !self.panel_state.right_collapsed;
+                    if clip_ui::buttons::toggle(ui, &mut show_diffs, diff_panel_label)
+                        .on_hover_text("Toggle Differences Panel")
+                        .changed()
+                    {
                         self.panel_state.toggle_right();
                     }
                 });

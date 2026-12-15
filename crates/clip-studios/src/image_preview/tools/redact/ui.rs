@@ -158,14 +158,14 @@ impl ImagePreviewState {
                         ui.horizontal(|ui| {
                             ui.label("Brush Size:");
                             let mut rad = self.redaction_state.brush_radius;
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut rad, 4.0..=128.0)
-                                        .step_by(1.0)
-                                        .text("px"),
-                                )
-                                .changed()
-                            {
+                            let resp = ui.add(
+                                egui::Slider::new(&mut rad, 4.0..=128.0)
+                                    .step_by(1.0)
+                                    .text("px"),
+                            );
+                            if clip_ui::sliders::slider_double_clicked(ui, &resp) {
+                                self.redaction_state.brush_radius = 24.0;
+                            } else if resp.changed() {
                                 self.redaction_state.brush_radius = rad;
                             }
                         });
@@ -215,17 +215,19 @@ impl ImagePreviewState {
                     ui.horizontal(|ui| {
                         ui.label("Grow Selection:");
                         let mut grow = self.redaction_state.grow_selection_px;
-                        if ui
+                        let resp = ui
                             .add(
                                 egui::Slider::new(&mut grow, 0.0..=64.0)
                                     .step_by(1.0)
                                     .text("px"),
                             )
                             .on_hover_text(
-                                "Expand selection mask outward by N pixels to give inpainting room to work with",
-                            )
-                            .changed()
-                        {
+                                "Expand selection mask outward by N pixels to give inpainting room to work with (double-click to reset)",
+                            );
+                        if clip_ui::sliders::slider_double_clicked(ui, &resp) {
+                            self.redaction_state.grow_selection_px = 6.0;
+                            self.refresh_sam_hover_preview(ui.ctx());
+                        } else if resp.changed() {
                             self.redaction_state.grow_selection_px = grow;
                             self.refresh_sam_hover_preview(ui.ctx());
                         }

@@ -99,7 +99,7 @@ impl Settings {
                     if ui
                         .add_enabled(
                             !busy,
-                            ButtonRole::Primary.button("Preserve old cache and reset", palette),
+                            ButtonRole::Secondary.button("Preserve old cache and reset", palette),
                         )
                         .clicked()
                     {
@@ -145,7 +145,7 @@ impl Settings {
         if ui
             .add_enabled(
                 !busy && has_index,
-                ButtonRole::Primary.button("Back up index", palette),
+                ButtonRole::Secondary.button("Back up index", palette),
             )
             .clicked()
         {

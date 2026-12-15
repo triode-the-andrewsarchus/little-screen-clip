@@ -178,16 +178,7 @@ impl Controls {
                 (Scope::Recursive, "Subfolders"),
                 (Scope::Indexed, "Indexed folders"),
             ] {
-                if ui
-                    .add(crate::ui_ext::mode_tab_button(
-                        name,
-                        self.scope == scope,
-                        palette,
-                    ))
-                    .clicked()
-                {
-                    self.scope = scope;
-                }
+                clip_ui::buttons::choice(ui, &mut self.scope, scope, name);
             }
         });
         self.sort_ui(ui);

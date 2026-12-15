@@ -185,19 +185,7 @@ impl Viewer {
             {
                 self.fit_document();
             }
-            if ui
-                .add(
-                    clip_ui::ui_ext::mode_tab_button(
-                        "Assets & Licenses…",
-                        self.show_assets_panel,
-                        palette,
-                    )
-                    .compact(),
-                )
-                .clicked()
-            {
-                self.show_assets_panel = !self.show_assets_panel;
-            }
+            clip_ui::buttons::toggle(ui, &mut self.show_assets_panel, "Assets & Licenses…");
             if show_zoom_controls {
                 ui.separator();
                 self.zoom_controls(ui, palette);
@@ -205,23 +193,11 @@ impl Viewer {
         });
     }
 
-    fn shared_sky_controls(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+    fn shared_sky_controls(&mut self, ui: &mut egui::Ui, _palette: &AppPalette) {
         ui.separator();
         ui.checkbox(&mut self.sky.constellations, "Constellations")
             .on_hover_text("Show Stellarium’s Modern figures. The star catalog is available in Assets & Licenses.");
-        if ui
-            .add(
-                clip_ui::ui_ext::mode_tab_button(
-                    "Assets & Licenses…",
-                    self.show_assets_panel,
-                    palette,
-                )
-                .compact(),
-            )
-            .clicked()
-        {
-            self.show_assets_panel = !self.show_assets_panel;
-        }
+        clip_ui::buttons::toggle(ui, &mut self.show_assets_panel, "Assets & Licenses…");
     }
 
     fn earth_sky_options(&mut self, ui: &mut egui::Ui) {

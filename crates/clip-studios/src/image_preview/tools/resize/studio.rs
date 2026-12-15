@@ -314,7 +314,16 @@ impl ImagePreviewState {
                 // Settings can change during this frame, after the top-level poll.
 
                 ui.add_space(14.0);
-                let run = clip_ui::buttons::ButtonRole::Primary.button(
+                let apply_visible = !self.resize_state.is_optimizing
+                    && self.optimizer_status.is_none()
+                    && self.optimized_result_is_current()
+                    && self.resize_state.last_result.is_some();
+                let run_role = if apply_visible {
+                    clip_ui::buttons::ButtonRole::Secondary
+                } else {
+                    clip_ui::buttons::ButtonRole::Primary
+                };
+                let run = run_role.button(
                     if self.resize_state.is_optimizing {
                         "Optimizing…"
                     } else {

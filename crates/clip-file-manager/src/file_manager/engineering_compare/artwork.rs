@@ -304,7 +304,12 @@ impl View {
             }
             match self.mode {
                 Mode::Overlay => {
-                    ui.add(egui::Slider::new(&mut self.opacity, 0.0..=1.0).text("B opacity"));
+                    let opacity_resp = ui
+                        .add(egui::Slider::new(&mut self.opacity, 0.0..=1.0).text("B opacity"))
+                        .on_hover_text("Overlay opacity (double-click to reset)");
+                    if clip_ui::sliders::slider_double_clicked(ui, &opacity_resp) {
+                        self.opacity = 0.5;
+                    }
                 }
                 Mode::Changes => {
                     ui.checkbox(&mut self.only_changes, "Changes only");

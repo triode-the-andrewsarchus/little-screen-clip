@@ -224,10 +224,15 @@ impl DrawingEditor {
             });
             ui.add_space(8.0);
             ui.label("Opacity");
-            let response = ui.add(egui::Slider::new(&mut self.style.opacity, 0..=100).suffix("%"));
+            let response = ui
+                .add(egui::Slider::new(&mut self.style.opacity, 0..=100).suffix("%"))
+                .on_hover_text("Shape opacity (double-click to reset)");
             // One accepted transaction per completed drag, never a write for
             // each pointer frame. Keyboard changes still apply immediately.
-            if response.drag_stopped() || response.changed() && !response.dragged() {
+            if clip_ui::sliders::slider_double_clicked(ui, &response) {
+                self.style.opacity = 100;
+                self.paint_control(Paint::Opacity(100));
+            } else if response.drag_stopped() || response.changed() && !response.dragged() {
                 self.paint_control(Paint::Opacity(self.style.opacity));
             }
             self.selection_actions(ui, palette);

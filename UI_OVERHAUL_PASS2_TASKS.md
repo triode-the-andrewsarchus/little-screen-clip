@@ -109,5 +109,5 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
 - [x] **D3 — Fix dark-only hardcoded `Color32` fills bypassing `WorkbenchColors`**:
   - Migrate hardcoded dark surfaces/strokes across `splat_view`, `hf_analysis`, `markup/overlay`, `redact/ui`, `binary_diff_view`, `vcv_strip`, `iq_view/panels`, `system/storage/ui`, `embroidery`, `search/ui`, `ui/music`, `viewers/gallery`, `pdf_view/interaction`, and `clip-ui` (`ui_appearance.rs` / `ui_tabs.rs`).
 
-- [ ] **D4 — Migrate remaining raw widgets & empty states to `clip-ui` primitives**:
+- [x] **D4 — Migrate remaining raw widgets & empty states to `clip-ui` primitives**:
   - Migrate remaining raw `ui.button`, `egui::Slider`, `mode_tab_button` boolean toggles, competing `ButtonRole::Primary` buttons, and ad-hoc empty states to `ButtonRole`, `buttons::toggle`, `buttons::choice`, `sliders`, `section_header`, and `empty_state`.

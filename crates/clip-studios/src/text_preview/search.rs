@@ -259,24 +259,18 @@ impl TextPreviewState {
         }
     }
 
-    pub(super) fn render_search_options(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
-        let case_btn = crate::mode_tab_button("Aa", self.case_sensitive, palette);
-        if ui
-            .add(case_btn)
+    pub(super) fn render_search_options(&mut self, ui: &mut egui::Ui, _palette: &AppPalette) {
+        if clip_ui::buttons::toggle(ui, &mut self.case_sensitive, "Aa")
             .on_hover_text("Match Case (Case Sensitive)")
-            .clicked()
+            .changed()
         {
-            self.case_sensitive = !self.case_sensitive;
             self.update_search_matches();
         }
 
-        let regex_btn = crate::mode_tab_button(".*", self.is_regex, palette);
-        if ui
-            .add(regex_btn)
+        if clip_ui::buttons::toggle(ui, &mut self.is_regex, ".*")
             .on_hover_text("Use Regular Expression")
-            .clicked()
+            .changed()
         {
-            self.is_regex = !self.is_regex;
             self.update_search_matches();
         }
     }

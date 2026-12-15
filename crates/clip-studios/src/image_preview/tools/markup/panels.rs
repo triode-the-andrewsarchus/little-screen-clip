@@ -293,16 +293,13 @@ impl ImagePreviewState {
                 .max_height(list_h)
                 .show(ui, |ui| {
                     if self.markup_state.items.is_empty() {
-                        ui.vertical_centered(|ui| {
-                            ui.add_space(20.0);
-                            ui.label(
-                                egui::RichText::new(
-                                    "No markup shapes placed.\nClick & drag on image to draw.",
-                                )
-                                .size(crate::ui_ext::BODY_FONT_SIZE)
-                                .color(hex_to_c32(&palette.colors.text_muted)),
-                            );
-                        });
+                        crate::ui_ext::empty_state(
+                            ui,
+                            Icon::Pencil,
+                            "No markup shapes",
+                            Some("Click and drag on the image to draw."),
+                            palette,
+                        );
                     } else {
                         let mut to_remove = None;
                         let mut move_up = None;

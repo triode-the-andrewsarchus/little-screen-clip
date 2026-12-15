@@ -644,7 +644,7 @@ impl AudioPreviewState {
                             &["Save File... [Ctrl+S]", "Save Track... [Ctrl+S]"],
                             true,
                         );
-                        let save_btn = clip_ui::buttons::ButtonRole::Primary
+                        let save_btn = clip_ui::buttons::ButtonRole::Secondary
                             .button_with_icon(Some(crate::icons::Icon::Save), save_label, palette)
                             .min_size(Vec2::new(save_width, crate::ui_ext::CONTROL_HEIGHT))
                             .corner_radius(CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS));
@@ -718,7 +718,7 @@ impl AudioPreviewState {
                             &["Save Track [Ctrl+S]", save_label.as_str()],
                             true,
                         );
-                        let save_btn = clip_ui::buttons::ButtonRole::Primary
+                        let save_btn = clip_ui::buttons::ButtonRole::Secondary
                             .button_with_icon(Some(crate::icons::Icon::Save), save_label, palette)
                             .min_size(Vec2::new(save_width, crate::ui_ext::CONTROL_HEIGHT))
                             .corner_radius(CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS));

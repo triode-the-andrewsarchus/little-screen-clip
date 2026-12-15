@@ -204,18 +204,8 @@ impl Shelf {
         }
         if let Some(entry) = self.selected_entry_mut() {
             if let Payload::Files { cut, .. } = &mut entry.payload {
-                if ui
-                    .add(crate::ui_ext::mode_tab_button("Copy", !*cut, palette).compact())
-                    .clicked()
-                {
-                    *cut = false;
-                }
-                if ui
-                    .add(crate::ui_ext::mode_tab_button("Move", *cut, palette).compact())
-                    .clicked()
-                {
-                    *cut = true;
-                }
+                clip_ui::buttons::choice(ui, cut, false, "Copy");
+                clip_ui::buttons::choice(ui, cut, true, "Move");
             }
             let label = match &entry.payload {
                 Payload::Files { cut: true, .. } => "Move here",

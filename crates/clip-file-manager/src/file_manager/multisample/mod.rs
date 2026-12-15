@@ -678,8 +678,17 @@ impl Viewer {
     }
     fn performance_controls(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            let response = ui.add(egui::Slider::new(&mut self.velocity, 1..=127).text("Velocity"));
-            if (response.drag_stopped()
+            let response = ui
+                .add(egui::Slider::new(&mut self.velocity, 1..=127).text("Velocity"))
+                .on_hover_text("Preview note velocity (double-click to reset)");
+            let reset = if clip_ui::sliders::slider_double_clicked(ui, &response) {
+                self.velocity = 96;
+                true
+            } else {
+                false
+            };
+            if (reset
+                || response.drag_stopped()
                 || (response.changed() && !ui.input(|i| i.pointer.primary_down())))
                 && let Some(strike) = self.strike
             {

@@ -378,14 +378,25 @@ impl Viewer {
                 {
                     self.zoom = 100.0;
                 }
-                ui.add(
-                    egui::Slider::new(&mut self.zoom, 25.0..=300.0)
-                        .suffix("%")
-                        .text("Zoom"),
-                )
-                .on_hover_text("100% fits the page to the reading area.");
+                let zoom_resp = ui
+                    .add(
+                        egui::Slider::new(&mut self.zoom, 25.0..=300.0)
+                            .suffix("%")
+                            .text("Zoom"),
+                    )
+                    .on_hover_text(
+                        "100% fits the page to the reading area (double-click to reset).",
+                    );
+                if clip_ui::sliders::slider_double_clicked(ui, &zoom_resp) {
+                    self.zoom = 100.0;
+                }
             } else {
-                ui.add(egui::Slider::new(&mut self.font_size, 14.0..=30.0).text("Text size"));
+                let font_resp = ui
+                    .add(egui::Slider::new(&mut self.font_size, 14.0..=30.0).text("Text size"))
+                    .on_hover_text("Text size (double-click to reset)");
+                if clip_ui::sliders::slider_double_clicked(ui, &font_resp) {
+                    self.font_size = 19.0;
+                }
             }
         });
         if let Some(error) = &self.error {

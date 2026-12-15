@@ -223,19 +223,7 @@ impl BinaryDiffViewState {
                 };
 
                 if res.diff_blocks.is_empty() {
-                    ui.add_space(20.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            egui::RichText::new("Files identical")
-                                .font(FontId::proportional(crate::ui_ext::BODY_FONT_SIZE))
-                                .color(crate::ui_ext::contrast_text_c32_on(
-                                    hex_to_c32(&palette.colors.canvas),
-                                    hex_to_c32(&palette.colors.canvas),
-                                    Some(hex_to_c32(&palette.diff_add)),
-                                    palette,
-                                )),
-                        );
-                    });
+                    crate::ui_ext::empty_state(ui, Icon::Check, "Files identical", None, palette);
                     return;
                 }
 

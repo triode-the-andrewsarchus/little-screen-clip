@@ -338,9 +338,17 @@ impl Model3dViewerState {
         };
         let auto_rot_w =
             crate::ui_ext::equal_button_width(ui, &["Pause Rotation", "Auto-Rotate"], true);
-        let auto_rot_btn = clip_ui::buttons::ButtonRole::Primary
-            .button_with_icon(Some(auto_rot_icon), auto_rot_label, palette)
-            .min_size(Vec2::new(auto_rot_w, crate::ui_ext::CONTROL_HEIGHT));
+        let auto_rot_fg = if auto_rotate {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.visuals().text_color()
+        };
+        let auto_rot_btn = egui::Button::image_and_text(
+            auto_rot_icon.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, auto_rot_fg),
+            auto_rot_label,
+        )
+        .selected(auto_rotate)
+        .min_size(Vec2::new(auto_rot_w, crate::ui_ext::CONTROL_HEIGHT));
 
         let (wire_label, wire_icon) = if wireframe {
             ("Shaded", Icon::Palette)
@@ -348,9 +356,17 @@ impl Model3dViewerState {
             ("Wireframe", Icon::Teapot)
         };
         let wire_w = crate::ui_ext::equal_button_width(ui, &["Shaded", "Wireframe"], true);
-        let wire_btn = clip_ui::buttons::ButtonRole::Primary
-            .button_with_icon(Some(wire_icon), wire_label, palette)
-            .min_size(Vec2::new(wire_w, crate::ui_ext::CONTROL_HEIGHT));
+        let wire_fg = if wireframe {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.visuals().text_color()
+        };
+        let wire_btn = egui::Button::image_and_text(
+            wire_icon.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, wire_fg),
+            wire_label,
+        )
+        .selected(wireframe)
+        .min_size(Vec2::new(wire_w, crate::ui_ext::CONTROL_HEIGHT));
 
         let axis_label = match up_axis {
             UpAxis::ZUp => "Axis: Z-Up",

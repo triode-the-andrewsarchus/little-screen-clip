@@ -143,10 +143,15 @@ impl ImagePreviewState {
         }
         ui.add_space(crate::ui_ext::SPACE_SM);
         let pending = self.document_unwarp.pending();
+        let preview_role = if self.document_unwarp.preview.is_some() {
+            clip_ui::buttons::ButtonRole::Secondary
+        } else {
+            clip_ui::buttons::ButtonRole::Primary
+        };
         if ui
             .add_enabled(
                 !pending && !self.document_unwarp.preview_ready(),
-                clip_ui::buttons::ButtonRole::Primary.button("Preview Unwarp", palette),
+                preview_role.button("Preview Unwarp", palette),
             )
             .clicked()
         {
@@ -200,7 +205,10 @@ impl ImagePreviewState {
             {
                 self.apply_document_unwarp();
             }
-            if ui.button("Discard Preview").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.button("Discard Preview", palette))
+                .clicked()
+            {
                 self.cancel_document_unwarp();
             }
         }

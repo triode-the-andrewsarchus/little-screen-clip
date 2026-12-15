@@ -245,17 +245,23 @@ impl TextPreviewState {
             self.copy_all_to_clipboard(ctx);
         }
 
-        let find_btn = crate::ui_ext::mode_tab_button_icon(
-            Some(Icon::Search),
-            "Find (Ctrl+F)",
-            self.show_find,
-            palette,
-        );
-        if ui.add(find_btn).clicked() {
-            self.show_find = !self.show_find;
-            if self.show_find {
-                self.focus_find_input = true;
-            }
+        let find_fg = if self.show_find {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.visuals().text_color()
+        };
+        if clip_ui::buttons::toggle(
+            ui,
+            &mut self.show_find,
+            (
+                Icon::Search.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, find_fg),
+                "Find (Ctrl+F)",
+            ),
+        )
+        .changed()
+            && self.show_find
+        {
+            self.focus_find_input = true;
         }
     }
 
@@ -285,19 +291,20 @@ impl TextPreviewState {
         } else {
             "Wrap: OFF"
         };
-        let wrap_btn = crate::ui_ext::mode_tab_button_icon(
-            Some(Icon::Wrap),
-            wrap_label,
-            self.wrap_lines,
-            palette,
-        );
-        if ui
-            .add(wrap_btn)
-            .on_hover_text("Toggle line-wrapping on/off")
-            .clicked()
-        {
-            self.wrap_lines = !self.wrap_lines;
-        }
+        let wrap_fg = if self.wrap_lines {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.visuals().text_color()
+        };
+        clip_ui::buttons::toggle(
+            ui,
+            &mut self.wrap_lines,
+            (
+                Icon::Wrap.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, wrap_fg),
+                wrap_label,
+            ),
+        )
+        .on_hover_text("Toggle line-wrapping on/off");
 
         if self.view_mode == TextViewMode::Raw {
             let num_label = if self.show_line_numbers {
@@ -305,19 +312,20 @@ impl TextPreviewState {
             } else {
                 "Lines: OFF"
             };
-            let num_btn = crate::ui_ext::mode_tab_button_icon(
-                Some(Icon::Code),
-                num_label,
-                self.show_line_numbers,
-                palette,
-            );
-            if ui
-                .add(num_btn)
-                .on_hover_text("Toggle line numbers gutter")
-                .clicked()
-            {
-                self.show_line_numbers = !self.show_line_numbers;
-            }
+            let num_fg = if self.show_line_numbers {
+                ui.visuals().selection.stroke.color
+            } else {
+                ui.visuals().text_color()
+            };
+            clip_ui::buttons::toggle(
+                ui,
+                &mut self.show_line_numbers,
+                (
+                    Icon::Code.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, num_fg),
+                    num_label,
+                ),
+            )
+            .on_hover_text("Toggle line numbers gutter");
         }
 
         if self.is_markdown {

@@ -113,22 +113,23 @@ impl DiffViewerState {
         }));
     }
 
-    pub(super) fn render_image_tolerance(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+    pub(super) fn render_image_tolerance(&mut self, ui: &mut egui::Ui, _palette: &AppPalette) {
         ui.label("Tolerance");
         let slider = egui::Slider::new(&mut self.image_options.threshold, 0.0..=0.5).step_by(0.01);
-        let changed = ui
+        let resp = ui
             .add(slider)
-            .on_hover_text("Allowable perceptual difference")
-            .changed();
+            .on_hover_text("Allowable perceptual difference (double-click to reset)");
+        let mut changed = resp.changed();
+        if clip_ui::sliders::slider_double_clicked(ui, &resp) {
+            self.image_options.threshold =
+                little_clip_ops::image_diff::ImageDiffOptions::default().threshold;
+            changed = true;
+        }
         let mut preset = None;
         for value in [0.05_f32, 0.10, 0.20] {
             let is_current = (self.image_options.threshold - value).abs() < 0.005;
             if ui
-                .add(crate::mode_tab_button(
-                    format!("{value:.2}"),
-                    is_current,
-                    palette,
-                ))
+                .add(egui::Button::new(format!("{value:.2}")).selected(is_current))
                 .clicked()
                 && !is_current
             {

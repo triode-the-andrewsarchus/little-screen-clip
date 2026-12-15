@@ -587,7 +587,7 @@ impl Viewer {
         });
     }
 
-    fn panel_controls(&mut self, ui: &mut Ui) {
+    fn panel_controls(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let busy = self.panel_job.is_some();
         ui.add_enabled_ui(!busy, |ui| {
             ui.menu_button("Panel Artwork", |ui| {
@@ -646,7 +646,15 @@ impl Viewer {
                 } else {
                     ui.label(format!("{label}…"));
                 }
-                if !matches!(job.action, PanelAction::Clear) && ui.button("Cancel").clicked() {
+                if !matches!(job.action, PanelAction::Clear)
+                    && ui
+                        .add(
+                            clip_ui::buttons::ButtonRole::Secondary
+                                .button("Cancel", palette)
+                                .compact(),
+                        )
+                        .clicked()
+                {
                     self.cancel_panel_job();
                 }
             }
@@ -656,6 +664,7 @@ impl Viewer {
     }
 
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
+        let colors = WorkbenchColors::from_palette(palette);
         StudioShell::new("VCV Rack", Icon::Midi, palette, close).render_header(ui, |ui| {
             ui.label(format!(
                 "{} · {}",
@@ -663,20 +672,53 @@ impl Viewer {
                 format_summary_detail(&self.analysis.document)
             ));
             ui.separator();
-            if ui.button("−").clicked() {
+            if ui
+                .add(
+                    clip_ui::ui_ext::icon_button(
+                        Icon::ZoomOut,
+                        clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                        colors.raised,
+                        Some(colors.text_secondary),
+                        palette,
+                    )
+                    .compact(),
+                )
+                .on_hover_text("Zoom out")
+                .clicked()
+            {
                 self.zoom = (self.zoom * 0.8).clamp(self.min_zoom, VIEWER_MAX_ZOOM);
             }
             ui.add_sized(
                 [44.0, clip_ui::ui_ext::CONTROL_HEIGHT],
                 egui::Label::new(format!("{:.0}%", self.zoom * 100.0)),
             );
-            if ui.button("+").clicked() {
+            if ui
+                .add(
+                    clip_ui::ui_ext::icon_button(
+                        Icon::ZoomIn,
+                        clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                        colors.raised,
+                        Some(colors.text_secondary),
+                        palette,
+                    )
+                    .compact(),
+                )
+                .on_hover_text("Zoom in")
+                .clicked()
+            {
                 self.zoom = (self.zoom * 1.25).clamp(self.min_zoom, VIEWER_MAX_ZOOM);
             }
-            if ui.button("Fit Rack").clicked() {
+            if ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button_with_icon(Some(Icon::ZoomFit), "Fit Rack", palette)
+                        .compact(),
+                )
+                .clicked()
+            {
                 self.fitted_once = false;
             }
-            self.panel_controls(ui);
+            self.panel_controls(ui, palette);
         });
         self.show_rack(ui, palette);
     }
