@@ -4,6 +4,7 @@ mod board;
 mod library;
 mod model;
 mod pickup;
+mod preview;
 mod scales;
 mod strings;
 
@@ -44,10 +45,15 @@ pub(in crate::tools::live_audio) struct Fretboard {
     board: Board,
     units: strings::Units,
     pickups: bool,
+    preview: preview::Preview,
     library: library::Library,
 }
 
 impl Fretboard {
+    pub(in crate::tools::live_audio) fn stop_preview(&mut self) {
+        self.preview.stop();
+    }
+
     fn choices(bass: bool) -> &'static [usize] {
         if bass {
             &[4, 5, 6, 8, 12][..]
@@ -98,7 +104,11 @@ impl Fretboard {
             {
                 bank.instrument = Bank::new(layout).instrument;
             }
-            ui.separator();
+            if ui.available_size_before_wrap().x < 260. {
+                ui.end_row();
+            } else {
+                ui.separator();
+            }
             self.saved_controls(ui, music);
         });
         self.edit_name(ui, music);
@@ -128,23 +138,27 @@ impl Fretboard {
         ui.separator();
         self.board.key.controls(ui);
         let reference = music.reference_hz;
-        self.board.show(ui, neck, reference);
+        let clicked = self.board.show(ui, neck, reference);
         let pos = self.board.selection;
         let wire = neck.wires[pos.wire];
-        ui.horizontal_wrapped(|ui| {
-            self.board.key.intervals(ui);
-            ui.separator();
-            let pitch = self.board.key.spelling(wire.note + pos.fret);
-            ui.colored_label(
-                trace_color(ui, BLUE),
-                format!("{pitch}   {:.2} Hz", wire.hz(pos.fret, reference)),
-            );
-            ui.weak(format!(
-                "String {}   ·   fret {}",
-                layout.id(pos.wire),
-                pos.fret
-            ));
-        });
+        let hz = wire.hz(pos.fret, reference);
+        let pitch = self.board.key.spelling(wire.note + pos.fret);
+        let id = layout.id(pos.wire);
+        let trigger = ui
+            .horizontal_wrapped(|ui| {
+                self.board.key.intervals(ui);
+                if ui.available_size_before_wrap().x < 510. {
+                    ui.end_row();
+                } else {
+                    ui.separator();
+                }
+
+                ui.colored_label(trace_color(ui, BLUE), format!("{pitch}   {hz:.2} Hz"));
+                ui.label(format!("String {id}   ·   fret {}", pos.fret));
+                ui.separator();
+                self.preview.controls(ui, clicked)
+            })
+            .inner;
         ui.separator();
         let both = ui.available_width() >= 1800.;
         ui.horizontal_wrapped(|ui| {
@@ -157,17 +171,25 @@ impl Fretboard {
             ui.separator();
             self.units.summary(ui, neck, reference);
         });
-        if both {
+        let rig = &mut instrument.pickups;
+        let length = 25.4 * neck.length(pos.wire) * 2f32.powf(-pos.fret as f32 / 12.);
+        let solo = format!("String {id} only  ·  {pitch}");
+        let levels = if both {
             ui.columns(2, |cols| {
                 self.units
                     .table(&mut cols[0], neck, &mut self.board, reference);
                 cols[1].strong("Pickups & harmonics");
-                instrument.pickups.show(&mut cols[1], neck, pos, reference);
-            });
+                rig.show(&mut cols[1], length, pos.fret, hz, reference, &solo)
+            })
         } else if self.pickups {
-            instrument.pickups.show(ui, neck, pos, reference);
+            rig.show(ui, length, pos.fret, hz, reference, &solo)
         } else {
             self.units.table(ui, neck, &mut self.board, reference);
+            rig.partials(length, hz)
+        };
+        self.preview.update(trigger, (layout, pos, hz), &levels);
+        if trigger {
+            ui.ctx().request_repaint();
         }
     }
 }

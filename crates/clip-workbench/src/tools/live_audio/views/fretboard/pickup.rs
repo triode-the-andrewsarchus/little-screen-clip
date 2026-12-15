@@ -1,4 +1,5 @@
-//! Ideal plucked-string velocity sampled by one or two magnetic apertures.
+//! Ideal plucked-string velocity sampled by the active magnetic pickups.
+mod diagram;
 use super::*;
 use std::f32::consts::PI;
 
@@ -9,6 +10,7 @@ struct Pickup {
     gain: f32,
 }
 
+const MIDDLE: Color32 = Color32::from_rgb(210, 155, 249);
 const KINDS: [&str; 4] = ["Off", "Single coil", "P-90", "Humbucker"];
 
 impl Pickup {
@@ -32,9 +34,13 @@ impl Pickup {
 
     fn edit(&mut self, ui: &mut Ui, id: &str, color: Color32) {
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(trace_color(ui, color), id);
+            ui.add_sized(
+                [59., ui.spacing().interact_size.y],
+                egui::Label::new(RichText::new(id).color(trace_color(ui, color)))
+                    .halign(egui::Align::Min),
+            );
             egui::ComboBox::from_id_salt(id)
-                .width(138.)
+                .width(122.)
                 .selected_text(KINDS[self.kind])
                 .show_ui(ui, |ui| {
                     for (i, name) in KINDS.iter().enumerate() {
@@ -50,7 +56,7 @@ impl Pickup {
                         .speed(0.5),
                 )
                 .on_hover_text("Center distance from bridge");
-                ui.spacing_mut().slider_width = 88.;
+
                 ui.add(
                     egui::Slider::new(&mut self.gain, 0.0..=1.)
                         .text("Level")
@@ -62,7 +68,12 @@ impl Pickup {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
+#[serde(default)]
 pub struct Rig {
+    middle: Pickup,
+    switch: Switch,
+    volume: f32,
+    tone: f32,
     bridge: Pickup,
     neck: Pickup,
     reverse: bool,
@@ -72,6 +83,14 @@ pub struct Rig {
 impl Default for Rig {
     fn default() -> Self {
         Self {
+            middle: Pickup {
+                kind: 0,
+                distance: 100.,
+                gain: 0.85,
+            },
+            switch: Switch::Center,
+            volume: 0.8,
+            tone: 1.,
             bridge: Pickup {
                 kind: 1,
                 distance: 42.,
@@ -88,10 +107,35 @@ impl Default for Rig {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq)]
+enum Switch {
+    Neck,
+    NeckMiddle,
+    Center,
+    MiddleBridge,
+    Bridge,
+}
+
+impl Switch {
+    fn active(self, middle: bool) -> [bool; 3] {
+        match self {
+            Self::Neck => [true, false, false],
+            Self::NeckMiddle => [true, middle, false],
+            Self::Center => [!middle, middle, !middle],
+            Self::MiddleBridge => [false, middle, true],
+            Self::Bridge => [false, false, true],
+        }
+    }
+}
+
 impl Rig {
     pub(super) fn valid(&self) -> bool {
         (0.01..=0.99).contains(&self.pluck)
-            && [&self.neck, &self.bridge].iter().all(|p| {
+            && (0.0..=1.).contains(&self.volume)
+            && (0.0..=1.).contains(&self.tone)
+            && (self.middle.kind != 0
+                || !matches!(self.switch, Switch::NeckMiddle | Switch::MiddleBridge))
+            && [&self.neck, &self.middle, &self.bridge].iter().all(|p| {
                 p.kind < KINDS.len()
                     && (5.0..=320.).contains(&p.distance)
                     && (0.0..=1.).contains(&p.gain)
@@ -101,129 +145,126 @@ impl Rig {
     fn amplitude(&self, n: usize, length: f32) -> f32 {
         let h = n as f32 * PI;
         let velocity = (self.pluck * h).sin() / (h * self.pluck * (1. - self.pluck));
-        let a = self.bridge.response(h / length, length);
-        let b = self.neck.response(h / length, length);
-        velocity * if self.reverse { a - b } else { a + b }
+        let [neck, middle, bridge] = self.switch.active(self.middle.kind != 0);
+        let sample = |p: &Pickup, on| {
+            if on {
+                p.response(h / length, length)
+            } else {
+                0.
+            }
+        };
+        let n = sample(&self.neck, neck);
+        velocity
+            * (sample(&self.bridge, bridge)
+                + sample(&self.middle, middle)
+                + if self.reverse { -n } else { n })
     }
 
-    pub fn show(&mut self, ui: &mut Ui, neck: &Neck, position: Position, reference: f32) {
-        let length = 25.4 * neck.length(position.wire) * 2f32.powf(-position.fret as f32 / 12.);
-        let fundamental = neck.wires[position.wire].hz(position.fret, reference);
-        self.diagram(ui, length);
-        if ui.available_width() > 1030. && ui.available_height() < 470. {
+    pub(super) fn partials(&self, length: f32, hz: f32) -> Vec<f32> {
+        let count = ((20000. / hz).floor() as usize).min(48);
+        // A progressively darker low-pass, with a fully open bypass.
+        let rolloff = (1. - self.tone).powi(3) / 400.;
+        (1..=count)
+            .map(|n| {
+                let ratio = hz * n as f32 * rolloff;
+                self.amplitude(n, length) * self.volume / (1. + ratio * ratio).sqrt()
+            })
+            .collect()
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        length: f32,
+        fret: i32,
+        hz: f32,
+        reference: f32,
+        solo: &str,
+    ) -> Vec<f32> {
+        self.diagram(ui, length, fret);
+        if ui.available_width() > 1140. && ui.available_height() < 470. {
             ui.columns(2, |cols| {
                 self.controls(&mut cols[0]);
-                self.chart(&mut cols[1], length, fundamental, reference);
-            });
+                let levels = self.partials(length, hz);
+                Self::chart(&mut cols[1], &levels, hz, reference, solo);
+                levels
+            })
         } else {
             self.controls(ui);
-            self.chart(ui, length, fundamental, reference);
+            let levels = self.partials(length, hz);
+            Self::chart(ui, &levels, hz, reference, solo);
+            levels
         }
+    }
+
+    fn selector(&mut self, ui: &mut Ui) {
+        let middle = self.middle.kind != 0;
+        use Switch::*;
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(if middle { "5-way" } else { "3-way" });
+            ui.selectable_value(&mut self.switch, Neck, "Neck");
+            if middle {
+                ui.selectable_value(&mut self.switch, NeckMiddle, "N + M");
+                ui.selectable_value(&mut self.switch, Center, "Middle");
+                ui.selectable_value(&mut self.switch, MiddleBridge, "M + B");
+            } else {
+                ui.selectable_value(&mut self.switch, Center, "N + B");
+            }
+            ui.selectable_value(&mut self.switch, Bridge, "Bridge");
+        });
     }
 
     fn controls(&mut self, ui: &mut Ui) {
-        self.bridge.edit(ui, "Bridge", GOLD);
-        self.neck.edit(ui, "Neck", AQUA);
-        ui.horizontal_wrapped(|ui| {
-            ui.colored_label(trace_color(ui, BLUE), "Pluck");
-            ui.add(
-                egui::Slider::new(&mut self.pluck, 0.01..=0.99)
-                    .custom_formatter(|v, _| format!("{:.1}%", v * 100.))
-                    .custom_parser(|s| Some(s.trim_end_matches('%').parse::<f64>().ok()? / 100.)),
-            );
-            ui.checkbox(&mut self.reverse, "Invert neck");
+        ui.horizontal_top(|ui| {
+            let wide = ui.available_width() >= 690.;
+            let width = if wide {
+                (ui.available_width() - 195.).min(980.)
+            } else {
+                455.
+            };
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                ui.spacing_mut().slider_width = (width - 405.).max(77.);
+                self.selector(ui);
+                self.neck.edit(ui, "Neck", AQUA);
+                let old = self.middle.kind;
+                self.middle.edit(ui, "Middle", MIDDLE);
+                if old != self.middle.kind && (old == 0 || self.middle.kind == 0) {
+                    self.switch = Switch::Center;
+                }
+                self.bridge.edit(ui, "Bridge", GOLD);
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(trace_color(ui, BLUE), "Pluck");
+                    ui.add(
+                        egui::Slider::new(&mut self.pluck, 0.01..=0.99)
+                            .custom_formatter(|v, _| format!("{:.1}%", v * 100.))
+                            .custom_parser(|s| {
+                                Some(s.trim_end_matches('%').parse::<f64>().ok()? / 100.)
+                            }),
+                    );
+                    ui.checkbox(&mut self.reverse, "Invert neck");
+                });
+            });
+            ui.add_space(8.);
+            let knobs = |ui: &mut Ui| {
+                dial(ui, "Volume", &mut self.volume, 0.8, wide);
+                dial(ui, "Tone", &mut self.tone, 1., wide);
+            };
+            if wide {
+                ui.horizontal(knobs);
+            } else {
+                ui.vertical(knobs);
+            }
         });
     }
-    fn diagram(&mut self, ui: &mut Ui, length: f32) {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 59.), Sense::hover());
-        let p = ui.painter();
-        let line = r.shrink2(vec2(18., 0.));
-        let ink = ui.visuals().text_color();
-        let y = r.bottom() - 16.;
-        p.hline(line.x_range(), y, (2., ink));
-        for x in [line.left(), line.right()] {
-            p.vline(x, y - 10. ..=y + 10., (4., ink));
-        }
-        p.text(
-            line.left_top(),
-            Align2::LEFT_TOP,
-            format!("{length:.0} mm vibrating"),
-            FontId::proportional(14.),
-            ink,
-        );
-        let mut pick = self.pluck * length;
-        for (index, (d, name, color, enabled)) in [
-            (&mut self.neck.distance, "Neck", AQUA, self.neck.kind != 0),
-            (&mut pick, "Pluck", BLUE, true),
-            (
-                &mut self.bridge.distance,
-                "Bridge",
-                GOLD,
-                self.bridge.kind != 0,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if !enabled {
-                continue;
-            }
-            let x = line.right() - (*d / length).min(1.) * line.width();
-            let center = pos2(x, y + [-7., 0., 7.][index]);
-            let ink = trace_color(ui, color);
-            let size = vec2(19., 17.);
-            p.rect_filled(Rect::from_center_size(center, size), 3., ink);
-            p.text(
-                center,
-                Align2::CENTER_CENTER,
-                &name[..1],
-                FontId::monospace(13.),
-                if ui.visuals().dark_mode {
-                    Color32::BLACK
-                } else {
-                    Color32::WHITE
-                },
-            );
-            let label = format!("{name} {:.0}", *d);
-            let res = ui
-                .interact(
-                    Rect::from_center_size(center, vec2(22., 16.)),
-                    ui.scope_id().with(("pickup", index)),
-                    Sense::drag(),
-                )
-                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-            if let Some(pt) = res.interact_pointer_pos()
-                && res.dragged()
-            {
-                *d = ((line.right() - pt.x) * length / line.width()).clamp(0., length);
-                if index != 1 {
-                    *d = d.clamp(5., 320.);
-                }
-            }
-            res.on_hover_text(format!("{label} mm from bridge. Drag to move."));
-        }
-        if pick != self.pluck * length {
-            self.pluck = (pick / length).clamp(0.01, 0.99);
-        }
-        p.text(
-            line.right_top(),
-            Align2::RIGHT_TOP,
-            "Drag N, P or B   ·   distance from bridge (mm)",
-            FontId::proportional(14.),
-            ink,
-        );
-    }
 
-    fn chart(&self, ui: &mut Ui, length: f32, hz: f32, reference: f32) {
-        if hz > 20000. {
+    fn chart(ui: &mut Ui, levels: &[f32], hz: f32, reference: f32, solo: &str) {
+        let count = levels.len();
+        if count == 0 {
             ui.weak("Fundamental above 20 kHz");
             return;
         }
-        let count = ((20000. / hz).floor() as usize).clamp(1, 48);
-        let levels: Vec<_> = (1..=count)
-            .map(|n| self.amplitude(n, length).abs())
-            .collect();
-        let max = levels.iter().copied().fold(0f32, f32::max);
+        let max = levels.iter().map(|a| a.abs()).fold(0f32, f32::max);
         let (r, res) = graph(ui, ui.available_height().clamp(150., 640.));
         let p = ui.painter();
         let ink = ui.visuals().text_color();
@@ -251,9 +292,9 @@ impl Rig {
             );
         }
         let width = chart.width() / count as f32;
-        let mut label = "Harmonics   ·   dB relative to strongest".to_owned();
+        let mut label = format!("{solo}  ·  dB relative to strongest");
         for (i, a) in levels.iter().enumerate() {
-            let db = meter::db(a / max);
+            let db = meter::db(a.abs() / max);
             let x = chart.left() + (i as f32 + 0.5) * width;
             let y = chart.top() - db.max(-60.) / 60. * chart.height();
             let n = i + 1;
@@ -280,12 +321,51 @@ impl Rig {
                 .hover_pos()
                 .is_some_and(|pt| (pt.x - x).abs() < width / 2.)
             {
-                label = format!("H{n}   {}   {freq:.1} Hz   {db:.1} dB", tuner::label(midi));
+                label = format!(
+                    "{solo}  ·  H{n}   {}   {freq:.1} Hz   {db:.1} dB",
+                    tuner::label(midi)
+                );
                 p.vline(x, chart.y_range(), (1., ink));
             }
         }
         p.text(r.min + vec2(10., 6.), Align2::LEFT_TOP, label, font, ink);
     }
+}
+
+fn dial(ui: &mut Ui, name: &str, value: &mut f32, reset: f32, wide: bool) {
+    let radius = if wide { 30. } else { 19. };
+    let (r, res) = ui.allocate_exact_size(vec2(82., radius * 2. + 27.), Sense::click_and_drag());
+    if res.double_clicked() {
+        *value = reset;
+    }
+    if res.dragged() {
+        let d = res.drag_delta();
+        *value = (*value + (d.x - d.y) / 140.).clamp(0., 1.);
+    }
+    res.on_hover_cursor(egui::CursorIcon::ResizeVertical)
+        .on_hover_text(format!("Drag to adjust {name}. Double-click to reset."));
+    let p = ui.painter();
+    let c = r.center_top() + vec2(0., radius + 3.);
+    let ink = ui.visuals().text_color();
+    let at = |x: f32| egui::Vec2::angled(PI * (0.75 + x * 1.5));
+    p.circle_filled(c, radius - 3., ui.visuals().widgets.inactive.bg_fill);
+    for (end, color) in [
+        (1., ui.visuals().weak_text_color()),
+        (*value, trace_color(ui, BLUE)),
+    ] {
+        let points = (0..=48)
+            .map(|i| c + at(end * i as f32 / 48.) * radius)
+            .collect();
+        p.add(egui::Shape::line(points, Stroke::new(2.5, color)));
+    }
+    p.line_segment([c, c + at(*value) * (radius - 5.)], (2.5, ink));
+    p.text(
+        r.center_bottom(),
+        Align2::CENTER_BOTTOM,
+        format!("{name} {:.1}", *value * 10.),
+        FontId::proportional(13.),
+        ink,
+    );
 }
 
 #[cfg(test)]
@@ -307,5 +387,54 @@ mod tests {
         rig.neck = rig.bridge.clone();
         rig.reverse = true;
         assert_eq!(rig.amplitude(1, 640.), 0.);
+    }
+
+    #[test]
+    fn selector_sums_only_the_active_coils_and_tone_rolls_off_highs() {
+        use Switch::*;
+        let mut rig = Rig::default();
+        rig.middle.kind = 1;
+        let mut sound = |switch| {
+            rig.switch = switch;
+            rig.partials(640., 110.)
+        };
+        let n = sound(Neck);
+        let m = sound(Center);
+        let b = sound(Bridge);
+        let nm = sound(NeckMiddle);
+        let mb = sound(MiddleBridge);
+        assert_ne!(n, m);
+        assert_ne!(m, b);
+        for i in 0..n.len() {
+            assert!((n[i] + m[i] - nm[i]).abs() < 1e-6);
+            assert!((m[i] + b[i] - mb[i]).abs() < 1e-6);
+        }
+        rig.switch = Center;
+        rig.tone = 0.;
+        let dark = rig.partials(640., 110.);
+        assert!(dark[0].abs() > m[0].abs() * 0.9);
+        assert!(dark[20].abs() < m[20].abs() * 0.2);
+        rig.volume = 0.;
+        assert!(rig.partials(640., 110.).iter().all(|a| *a == 0.));
+        assert_eq!(rig.partials(320., 8000.).len(), 2);
+    }
+
+    #[test]
+    fn legacy_two_pickup_presets_keep_their_mix_and_new_settings_round_trip() {
+        let mut data = toml::Value::try_from(Rig::default()).unwrap();
+        for key in ["switch", "middle", "tone", "volume"] {
+            data.as_table_mut().unwrap().remove(key);
+        }
+        let mut rig: Rig = data.try_into().unwrap();
+        assert!(rig.valid());
+        assert_eq!(rig.switch.active(false), [true, false, true]);
+        rig.middle.kind = 2;
+        rig.switch = Switch::MiddleBridge;
+        rig.volume = 0.38;
+        rig.tone = 0.66;
+        let restored: Rig = toml::Value::try_from(&rig).unwrap().try_into().unwrap();
+        assert!(restored == rig);
+        rig.tone = f32::NAN;
+        assert!(!rig.valid());
     }
 }
