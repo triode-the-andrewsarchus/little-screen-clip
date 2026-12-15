@@ -39,6 +39,10 @@ chrono = "0.4"
 palette = "0.7.7"
 crc = "3.4"
 num-bigint = "0.4"
+num-integer = "0.1"
+spade = "2.15.1"
+sgp4 = { version = "2.4", default-features = false, features = ["std"] }
+vsop87 = { version = "3.0", default-features = false }
 num-rational = "0.4"
 num-traits = "0.2"
 num-complex = "0.4"

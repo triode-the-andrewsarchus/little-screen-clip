@@ -2089,6 +2089,7 @@ dependencies = [
  "nam-rs",
  "num-bigint 0.4.8",
  "num-complex",
+ "num-integer",
  "num-rational",
  "num-traits",
  "openssl",
@@ -2111,9 +2112,11 @@ dependencies = [
  "serde",
  "serde-saphyr",
  "serde_json",
+ "sgp4",
  "sha1",
  "sha2 0.11.1",
  "socket2",
+ "spade",
  "strsim",
  "tempfile",
  "tiny-skia 0.12.0",
@@ -2127,6 +2130,7 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "vsop87",
  "wayland-client",
  "wayland-protocols-wlr",
  "webpx",
@@ -11812,6 +11816,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sgp4"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9467b9a7be8485ed8be0f336d399c8f32c0fcd60686e7dd2ed3dab75c9a73eb3"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13799,6 +13814,12 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vsop87"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37cde47f1fc639613a2a48a6a8685db063693c55ea6b09260b78f95c9e775575"
 
 [[package]]
 name = "wait-timeout"
