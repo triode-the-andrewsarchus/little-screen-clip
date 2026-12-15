@@ -9,6 +9,7 @@ mod developer;
 mod difference;
 mod file_input;
 mod finder;
+mod hardware;
 mod history;
 pub(crate) use time_tools::run_countdown_worker;
 mod image_view;
@@ -70,6 +71,7 @@ pub(super) enum Category {
     Time,
     Science,
     Data,
+    Hardware,
 }
 
 #[derive(Default)]
@@ -80,6 +82,7 @@ pub(super) struct Tools {
     developer: developer::State,
     drops: file_input::Drops,
     data: data::State,
+    hardware: hardware::State,
     selected: HashMap<Category, usize>,
     audio: live_audio::State,
     midi: midi_monitor::State,
@@ -114,6 +117,7 @@ fn tool_tabs(ui: &mut Ui, palette: &AppPalette, id: &str, selected: &mut usize, 
 
 impl Tools {
     pub(super) fn suspend(&mut self) {
+        self.hardware.suspend();
         self.sampler.suspend();
         self.midi.suspend();
         self.audio.suspend();
@@ -129,6 +133,7 @@ impl Tools {
     pub(super) fn closing(&mut self, ctx: &egui::Context) -> bool {
         self.sampler.poll(ctx);
         let saving_timers = self.time.saving(ctx);
+        self.hardware.camera.export.poll(ctx);
         let saving_modes = self.midi.modes.poll(ctx);
         let saving_audio = self.audio.poll_settings(ctx);
         let requested = ctx.input(|i| i.viewport().close_requested());
@@ -141,6 +146,7 @@ impl Tools {
             || saving_audio
             || saving_modes
             || saving_timers
+            || self.hardware.camera.export.saving()
             || self.science.saving();
         if self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -192,6 +198,7 @@ impl Tools {
             .concat(),
             Category::Developer => developer::TABS.to_vec(),
             Category::Data => data::TABS.to_vec(),
+            Category::Hardware => hardware::TABS.to_vec(),
             Category::Time => time_tools::TABS.to_vec(),
             Category::Science => science::TABS.to_vec(),
             Category::Audio => [live_audio::TABS, &["MIDI", "Multisampler"]].concat(),
@@ -229,6 +236,7 @@ impl Tools {
         ui.push_id((category, i), |ui| match category {
             Category::Developer => self.developer.show(ui, i, view::hand_text(slots)),
             Category::Data => self.data.show(ui, i, slots),
+            Category::Hardware => self.hardware.show(ui, i),
             Category::Time => self.time.show(ui, i),
             Category::Science => self.science.show(ui, i, slots),
             Category::Audio => self.audio_page(ui, i, config),

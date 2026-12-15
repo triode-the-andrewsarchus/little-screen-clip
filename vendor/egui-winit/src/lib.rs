@@ -49,6 +49,9 @@ use winit::{
     window::{CursorGrabMode, CustomCursor, Window, WindowButtons, WindowLevel},
 };
 
+/// Opt-in physical key test for the focused viewport. No text or clipboard events.
+pub mod key_test;
+
 pub fn screen_size_in_pixels(window: &Window) -> egui::Vec2 {
     let size = if cfg!(target_os = "ios") {
         // `outer_size` Includes the area behind the "dynamic island".
@@ -465,6 +468,9 @@ impl State {
                         consumed: false,
                     }
                 } else {
+                    if self.egui_input.focused && key_test::record(&self.egui_ctx, event) {
+                        return EventResponse { repaint: true, consumed: true };
+                    }
                     let egui_wants_keyboard_input = self.egui_ctx.egui_wants_keyboard_input();
 
                     if let Some(response) =
@@ -497,6 +503,7 @@ impl State {
 
                 self.egui_input.focused = focused;
                 if !focused {
+                    key_test::stop(&self.egui_ctx);
                     // Avoid sticky modifiers when focus is lost (egui clears its own copy too).
                     self.modifiers = egui::Modifiers::default();
                 }
