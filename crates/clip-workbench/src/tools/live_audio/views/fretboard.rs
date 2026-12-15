@@ -126,7 +126,7 @@ impl Fretboard {
                     ui.separator();
                 }
                 self.saved_controls(ui, music);
-                let room = ui.available_size_before_wrap().x >= 690.;
+                let room = ui.available_size_before_wrap().x >= audition::Audition::WIDTH;
                 if room {
                     self.audition.controls(ui);
                 }

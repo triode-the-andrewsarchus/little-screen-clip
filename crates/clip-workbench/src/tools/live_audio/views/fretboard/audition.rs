@@ -13,6 +13,7 @@ const RATE: u32 = 48_000;
 
 pub(super) struct Audition {
     signal: Signal,
+    drive: f32,
     amp: Choice,
     cab: Choice,
     bypass: bool,
@@ -24,6 +25,7 @@ pub(super) struct Audition {
 impl Default for Audition {
     fn default() -> Self {
         Self {
+            drive: 0.,
             signal: Signal {
                 comp: compressor::Settings {
                     enabled: true,
@@ -49,6 +51,7 @@ struct Worker {
 }
 
 impl Audition {
+    pub const WIDTH: f32 = 790.;
     pub fn stop(&mut self) {
         self.worker = None;
     }
@@ -69,7 +72,7 @@ impl Audition {
     }
 
     pub fn controls(&mut self, ui: &mut Ui) {
-        if ui.available_size_before_wrap().x < 690. {
+        if ui.available_size_before_wrap().x < Self::WIDTH {
             ui.end_row();
         } else {
             ui.separator();
@@ -88,7 +91,7 @@ impl Audition {
                 AMPS,
                 &mut self.bypass,
             );
-            dynamics::amp_eq(ui, &mut self.signal, self.amp.index > 0);
+            dynamics::amp_eq(ui, &mut self.signal, &mut self.drive, self.amp.index > 0);
         });
         ui.horizontal(|ui| {
             ui.label("Cab");
@@ -450,8 +453,34 @@ mod tests {
         h.run();
         assert_eq!(CABS[h.state().cab.index].label, "Open 1×10");
 
+        let drive = h.get_by_label("Amp drive").rect().center();
+        h.hover_at(drive);
+        h.run();
+        h.drag_at(drive);
+        h.step();
+        let harder = drive + vec2(25., 0.);
+        h.hover_at(harder);
+        h.step();
+        h.drop_at(harder);
+        h.run();
+        let s = &h.state().signal;
+        assert!(s.amp_in > 0.);
+        assert_eq!(s.amp_in, -s.amp_out);
+
         h.get_by_label("Compressor settings").click();
         h.run();
+        let old = h.state().signal.comp.curve();
+        let amount = h.get_by_role_and_label(egui::Role::Slider, "Amount").rect();
+        let point = amount.right_center() - vec2(8., 0.);
+        h.hover_at(point);
+        h.run();
+        h.drag_at(point);
+        h.step();
+        h.drop_at(point);
+        h.run();
+        let new = h.state().signal.comp.curve();
+        assert!(new.threshold < old.threshold && new.ratio > old.ratio);
+        assert!(new.attack < old.attack && new.release > old.release);
         h.get_by_label("80 Hz high-pass on detector").click();
         h.run();
         assert!(!h.state().signal.comp.high_pass);

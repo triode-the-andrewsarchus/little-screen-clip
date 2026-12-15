@@ -108,9 +108,19 @@ Factory settings are editable starting points. Some dimensions and layouts follo
 
 Choose **Save as…**, type a name and press Enter to save your own version. Personal setups include all strings, pickup settings, fret count and spacing, handedness and A4 reference. An asterisk marks changes. Choose **Save as…** again to replace, copy or remove a personal setup. You can use the same name in both libraries. They live under `[workbench.guitars]` and `[workbench.basses]` in the active `config.toml`. Earlier bass entries in the guitar table still appear under Bass. The key and scale stay put when switching instruments.
 
-**Comp** starts on for fretboard playback. Drag the knob up for more compression. Open its arrow to adjust the threshold, ratio, attack, release, makeup, wet blend and final level. The detector’s 80 Hz high-pass helps keep low strings from dominating the gain reduction. Press Space while adjusting to hear another pluck.
+**Comp** starts on at 50% for fretboard playback. Drag down for more pick definition and faster recovery between notes. Drag up to catch peaks earlier and hold the sound more evenly. Double-click to return to 50%. Open the arrow to watch the settings track **Amount**. Edits to threshold, ratio, attack and release shift their respective curves, so you can keep a longer attack as you turn up compression.
 
-Choose **Amp** and **Cab** independently. Both menus offer guitar and bass choices for any instrument. Try **Divide** with **4×10 + horn** for a driven bass with a clean low band, or **dUg DP-3X** with **Cab** off for a direct pedal sound. Models marked **+ cab** already include a cabinet. **EQ** adjusts input drive, low, mid, high and output while notes ring. The arrows by **Volume** and **Tone** open their circuit controls in place.
+| Amount | Threshold | Ratio | Attack | Release |
+| --- | --- | --- | --- | --- |
+| 0% | −16 dBFS | 1∶1 | 24 ms | 90 ms |
+| 50% | −28 dBFS | 3∶1 | 12 ms | 140 ms |
+| 100% | −40 dBFS | 7∶1 | 6 ms | 190 ms |
+
+The release setting controls the initial recovery. A sustained phrase builds a slower tail. The design takes cues from [Yamaha’s linked control](https://usa.yamaha.com/audio/portable-pa/products/mixers/mg/specs.html), the [Cali76 Compact Bass timing examples](https://origineffects.com/wp-content/uploads/2016/05/Origin-Effects-Cali76-Compact-Bass-Owners-Manual-Guitar-Pedal.pdf) and [Universal Audio’s description of optical recovery](https://help.uaudio.com/hc/en-us/articles/215779663-A-History-of-the-Teletronix-LA-2A-Leveling-Amplifier). The control ranges and timing curves are specific to the workbench.
+
+**Auto makeup** compensates for part of the gain reduction. You can also set makeup, wet blend and final level manually. The detector’s 80 Hz high-pass helps keep low strings from dominating the gain reduction. Press Space while adjusting to hear another pluck.
+
+Choose **Amp** and **Cab** independently. Both menus offer guitar and bass choices for any instrument. Try **Divide** with **4×10 + horn** for a driven bass with a clean low band, or **dUg DP-3X** with **Cab** off for a direct pedal sound. Models marked **+ cab** already include a cabinet. Turn **Drive** up to push the amp harder. Each decibel of added input takes a decibel off the output. Perceived volume can still change as the amp saturates. Double-click to restore the starting gains. Under **EQ**, edit either input or output independently to set a new center for Drive. Both gains stop together at the first limit. Low, mid and high stay independent. The arrows by **Volume** and **Tone** open their circuit controls in place.
 
 Press Space to audition the selection. **Bypass** lets you hear the direct pickup signal on the next pluck. For custom files, enter the paths and choose **Load**. Use 48 kHz NAM models and 48 kHz mono or stereo WAV impulse responses up to two seconds long. When a custom IR amplifies some frequencies, the preview attenuates both channels equally to keep its loudest frequency at unity gain. These controls stay independent of the live rig and the saved instrument. MIDI voices and hand-picked chords share one amp input. The harmonics graph stays at the pickup output.
 

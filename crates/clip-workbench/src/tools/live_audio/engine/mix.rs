@@ -66,12 +66,18 @@ impl From<&Signal> for Mix {
         m[Send] = gain(s.send).min(1.);
         m[Hardware] = f32::from(!s.fx_bypass);
         let c = &s.comp;
-        m[Threshold] = c.threshold;
-        m[Slope] = 1. - c.ratio.recip();
-        m[Attack] = c.attack;
-        m[Release] = c.release;
-        m[Makeup] = gain(c.makeup_gain());
-        m[CompBlend] = if c.enabled { c.blend / 100. } else { 0. };
+        let curve = c.curve();
+        m[Threshold] = curve.threshold;
+        m[Slope] = 1. - curve.ratio.recip();
+        m[Attack] = curve.attack;
+        m[Release] = curve.release;
+        m[Makeup] = gain(c.makeup_gain(curve));
+        // Ease the wet path (including saturation) out near unity ratio.
+        m[CompBlend] = if c.enabled {
+            c.blend / 100. * ((curve.ratio - 1.) * 2.).min(1.)
+        } else {
+            0.
+        };
         m[CompLevel] = if c.enabled { gain(c.level) } else { 1. };
         m[HighPass] = f32::from(c.high_pass);
         m[AmpInput] = gain(s.amp_in);
