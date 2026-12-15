@@ -673,10 +673,11 @@ impl Viewers {
             clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
         );
         if self.session.is_some() {
+            let viewport = ui.available_rect_before_wrap();
             ui.add_enabled_ui(editor_enabled, |ui| {
                 self.render_file_session(ui, palette, &mut close, copies)
             });
-            self.viewer_status_overlay(&ctx, loading_visible, palette);
+            self.viewer_status_overlay(&ctx, viewport, loading_visible, palette);
         } else {
             let size = ui.available_size().max(egui::vec2(1.0, 120.0));
             ui.allocate_ui_with_layout(
@@ -724,6 +725,7 @@ impl Viewers {
     fn viewer_status_overlay(
         &mut self,
         ctx: &egui::Context,
+        viewport: egui::Rect,
         loading_visible: bool,
         palette: &AppPalette,
     ) {
@@ -739,12 +741,15 @@ impl Viewers {
             })
             .visuals
             .popup_shadow;
-        let max_width = (ctx.content_rect().width() - 24.0).clamp(220.0, 440.0);
+        let max_width = (viewport.width() - 24.).clamp(1., 440.);
         let mut clear_error = false;
         egui::Area::new(egui::Id::unique("fm_viewer_status_overlay"))
             .order(egui::Order::Foreground)
             .fade_in(false)
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 42.0))
+            .anchor(
+                egui::Align2::RIGHT_CENTER,
+                viewport.right_center() - ctx.content_rect().right_center() - egui::vec2(12., 0.),
+            )
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(colors.panel)

@@ -116,13 +116,27 @@ impl Viewer {
             close,
         )
         .with_session_title();
-        let mut swap_clicked = false;
         shell.render_header(ui, |ui| {
-            swap_clicked = ui.button("Swap A/B").clicked();
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.button("Swap A/B", palette))
+                .clicked()
+            {
+                self.order.swap(0, 1);
+            }
+            if self
+                .sources
+                .iter()
+                .any(|source| source.metadata().ports > 1)
+                || self.traces.contains(&None)
+            {
+                ui.menu_button("Trace", |ui| {
+                    ui.set_max_width(420.);
+                    self.trace_controls(ui);
+                });
+            }
+            let common = overlap(self.indexed_bands());
+            self.frequency_controls(ui, common);
         });
-        if swap_clicked {
-            self.order.swap(0, 1);
-        }
         ui.scope(|ui| {
             ui.spacing_mut().interact_size.y = 24.0;
             ui.spacing_mut().button_padding.y = 2.0;
@@ -131,14 +145,15 @@ impl Viewer {
     }
 
     fn workspace(&mut self, ui: &mut Ui, colors: WorkbenchColors) {
-        self.source_controls(ui);
-        self.trace_controls(ui);
         let measured = self.indexed_bands();
         let available = self.available_bands(measured);
         self.update_extent(extent(available));
         let common = overlap(measured);
         let compatible = self.compatible();
-        self.frequency_controls(ui, common, compatible);
+        self.source_controls(ui, common, compatible);
+        if self.antenna_open() {
+            self.match_band.controls(ui, &mut self.viewport, self.full);
+        }
         self.match_readout(ui, measured);
         let enough = compatible && common.is_some_and(|band| band[1] > band[0]);
         if enough || !self.antenna_open() || self.tools.active() {
@@ -182,8 +197,12 @@ impl Viewer {
             });
     }
 
-    fn source_controls(&mut self, ui: &mut Ui) {
+    fn source_controls(&mut self, ui: &mut Ui, common: Option<Band>, compatible: bool) {
         ui.horizontal_wrapped(|ui| {
+            ui.menu_button("Coverage", |ui| {
+                ui.set_max_width(460.);
+                self.coverage(ui, common, compatible);
+            });
             for (slot, source) in self.order.into_iter().enumerate() {
                 let side = &self.sources[source];
                 ui.colored_label(
@@ -348,10 +367,10 @@ impl Viewer {
                 .same_basis(self.sources[0].metadata(), self.sources[1].metadata())
     }
 
-    fn frequency_controls(&mut self, ui: &mut Ui, common: Option<Band>, compatible: bool) {
+    fn frequency_controls(&mut self, ui: &mut Ui, common: Option<Band>) {
         let has_antenna = self.has_antenna();
         let db_label = self.decibel_label(has_antenna);
-        ui.horizontal_wrapped(|ui| {
+        ui.menu_button(self.projection.title(), |ui| {
             if self.selected.parameter == Parameter::S
                 && ui
                     .add(Button::new(db_label).selected(self.projection == Projection::Decibels))
@@ -370,20 +389,16 @@ impl Viewer {
             if has_antenna {
                 antenna::controls(ui, &mut self.antenna, &mut self.projection, true);
             }
-            if ui.button("Fit sweeps").clicked() {
-                self.viewport = self.full;
-            }
-            if ui
-                .add_enabled(common.is_some(), Button::new("Fit overlap"))
-                .clicked()
-                && let Some(band) = common
-            {
-                self.viewport = plot::fit_band(plot::pad_single(band), self.full);
-            }
         });
-        self.coverage(ui, common, compatible);
-        if self.antenna_open() {
-            self.match_band.controls(ui, &mut self.viewport, self.full);
+        if ui.button("Fit sweeps").clicked() {
+            self.viewport = self.full;
+        }
+        if ui
+            .add_enabled(common.is_some(), Button::new("Fit overlap"))
+            .clicked()
+            && let Some(band) = common
+        {
+            self.viewport = plot::fit_band(plot::pad_single(band), self.full);
         }
     }
 

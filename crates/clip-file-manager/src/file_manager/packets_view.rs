@@ -22,7 +22,7 @@ use super::{
 use crate::{file_source::ReadCheck, ui_appearance::WorkbenchColors};
 use capture::{Capture, ConversationScope, Filter, Filtered, TimeRestriction};
 use conversations::{Action as ConversationAction, Selection as ConversationSelection};
-use egui::{Context, Id, Layout, PointerButton, Sense, Ui, vec2};
+use egui::{Context, Id, PointerButton, Sense, Ui, vec2};
 use filter_ui::{AppliedFilter, ConversationVisit, FilterCheckpoint, FilterRequest};
 use little_clip_core::{
     BackgroundJobs,
@@ -462,19 +462,15 @@ impl Viewer {
         let width = ui.available_width();
         let height = ui.available_height().max(140.0);
         if width >= 760.0 {
-            ui.horizontal_top(|ui| {
-                let left = (width * 0.61).min(width - 290.0);
-                ui.allocate_ui_with_layout(
-                    vec2(left, height),
-                    Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(left);
-                        self.packet_table(ui, height, colors);
-                    },
-                );
-                ui.separator();
-                ui.vertical(|ui| self.inspector(ui));
-            });
+            egui::Panel::left("packets_view_list")
+                .default_size(width * 0.61)
+                .size_range(290.0..=width - 260.0)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.packet_table(ui, height, colors);
+                });
+            self.inspector(ui);
         } else {
             self.packet_table(ui, (height * 0.48).max(88.0), colors);
             ui.separator();

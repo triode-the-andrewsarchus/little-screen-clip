@@ -310,7 +310,9 @@ impl TimeDomain {
 
     fn plot(&mut self, ui: &mut Ui, response: &Response, colors: WorkbenchColors, distance: bool) {
         let min_height = if distance { 76.0 } else { 88.0 };
-        let height = (ui.available_height() - 38.0).max(min_height);
+        let height =
+            (ui.available_height() - ui.spacing().interact_size.y - ui.spacing().item_spacing.y)
+                .max(min_height);
         let (area, hit) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let rect = Rect::from_min_max(area.min + vec2(64.0, 2.0), area.max - vec2(9.0, 19.0));

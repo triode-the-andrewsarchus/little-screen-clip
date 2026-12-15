@@ -84,16 +84,21 @@ impl Viewer {
         links: &HashMap<u64, Link>,
     ) -> (Option<f64>, Option<(usize, SourceAction)>) {
         let mut action = self.comparison_source_controls(ui, timeline.preview, timeline.reference);
-        let chart_height = (ui.available_height() - 85.0).max(0.0);
+        egui::Panel::bottom("signal_trace_tools")
+            .resizable(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                if let Some(source_action) = self.selected_trace_tools(ui, copies, links) {
+                    action = Some(source_action);
+                }
+            });
+        let chart_height = ui.available_height().max(0.);
         let probe = ui
             .scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 self.comparison_lanes(ui, chart_height, links)
             })
             .inner;
-        if let Some(source_action) = self.selected_trace_tools(ui, copies, links) {
-            action = Some(source_action);
-        }
         for source in &mut self.sources {
             if let Capture::Analog(view) = &mut source.capture {
                 if self

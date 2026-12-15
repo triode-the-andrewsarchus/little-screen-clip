@@ -145,45 +145,64 @@ impl FileManager {
         &mut self,
         ui: &mut Ui,
         canvas_rect: Rect,
+        status: Rect,
         colors: WorkbenchColors,
     ) {
         // Floating Grid Jump Navigator
         let nav_id = Id::unique("similarity_grid_nav");
-        let nav_pos = pos2(
-            canvas_rect.left() + HUD_INSET_X,
-            canvas_rect.bottom() - BOTTOM_HUD_HEIGHT,
-        );
+        let left = canvas_rect.left() + HUD_INSET_X;
+        let stack = status.left() - left < 160.;
+        let bottom = if stack {
+            status.top() - ui.spacing().item_spacing.y
+        } else {
+            status.bottom()
+        };
+        let right = if stack {
+            canvas_rect.right() - HUD_INSET_X
+        } else {
+            status.left() - HUD_INSET_X
+        };
+        let nav_pos = pos2(left, bottom);
         egui::Area::new(nav_id)
             .order(egui::Order::Middle)
+            .pivot(egui::Align2::LEFT_BOTTOM)
             .fixed_pos(nav_pos)
             .show(ui.ctx(), |ui| {
-                hud_frame(ui, colors).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Grids:").size(11.0).weak());
-                        let mut jump_to_grid = None;
-                        for grid in &self.similarity_canvas.grids {
-                            let label = if grid.id == 0 {
-                                format!("All ({})", grid.indices.len())
-                            } else {
-                                if grid.title.chars().count() > 14 {
-                                    let s: String = grid.title.chars().take(12).collect();
-                                    format!("{s}… ({})", grid.indices.len())
-                                } else {
-                                    format!("{} ({})", grid.title, grid.indices.len())
+                let frame = hud_frame(ui, colors);
+                let width = (right - left - frame.total_margin().sum().x).max(1.);
+                frame.show(ui, |ui| {
+                    egui::ScrollArea::horizontal()
+                        .id_salt("similarity_grids")
+                        .min_scrolled_width(0.)
+                        .max_width(width)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("Grids:").size(11.0).weak());
+                                let mut jump_to_grid = None;
+                                for grid in &self.similarity_canvas.grids {
+                                    let label = if grid.id == 0 {
+                                        format!("All ({})", grid.indices.len())
+                                    } else {
+                                        if grid.title.chars().count() > 14 {
+                                            let s: String = grid.title.chars().take(12).collect();
+                                            format!("{s}… ({})", grid.indices.len())
+                                        } else {
+                                            format!("{} ({})", grid.title, grid.indices.len())
+                                        }
+                                    };
+                                    let is_active = grid.selected_for_search;
+                                    let btn = ui
+                                        .selectable_label(is_active, label)
+                                        .on_hover_text(format!("Jump to grid: {}", grid.title));
+                                    if btn.clicked() {
+                                        jump_to_grid = Some(grid.id);
+                                    }
                                 }
-                            };
-                            let is_active = grid.selected_for_search;
-                            let btn = ui
-                                .selectable_label(is_active, label)
-                                .on_hover_text(format!("Jump to grid: {}", grid.title));
-                            if btn.clicked() {
-                                jump_to_grid = Some(grid.id);
-                            }
-                        }
-                        if let Some(id) = jump_to_grid {
-                            self.similarity_canvas.pending_pan_to_grid = Some(id);
-                        }
-                    });
+                                if let Some(id) = jump_to_grid {
+                                    self.similarity_canvas.pending_pan_to_grid = Some(id);
+                                }
+                            });
+                        });
                 });
             });
     }
@@ -193,7 +212,7 @@ impl FileManager {
         canvas_rect: Rect,
         colors: WorkbenchColors,
         palette: &AppPalette,
-    ) {
+    ) -> Rect {
         // Floating HUD pill
         let hud_id = Id::unique("similarity_canvas_hud");
         let offset = (canvas_rect.right_bottom() - vec2(12.0, 12.0))
@@ -204,7 +223,7 @@ impl FileManager {
             .anchor(egui::Align2::RIGHT_BOTTOM, offset)
             .show(ui.ctx(), |ui| {
                 hud_frame(ui, colors).show(ui, |ui| {
-                    ui.set_max_width((canvas_rect.width() - 24.0).max(120.0));
+                    ui.set_max_width((canvas_rect.width() * 0.55).max(180.));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add(
@@ -265,7 +284,9 @@ impl FileManager {
                         }
                     });
                 });
-            });
+            })
+            .response
+            .rect
     }
 }
 

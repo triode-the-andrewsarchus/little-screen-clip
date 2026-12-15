@@ -574,7 +574,11 @@ impl Viewer {
             self.chord_regions.clear();
             self.strike = None;
         }
-        let layout = StudioPanelLayout::default().with_left().allocate(ui);
+        let layout = StudioPanelLayout::default().with_left().allocate_resizable(
+            ui,
+            palette,
+            "multisample/mod",
+        );
         if let Some(left) = layout.left {
             ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                 ui.set_clip_rect(left.intersect(ui.clip_rect()));

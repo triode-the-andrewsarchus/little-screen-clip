@@ -199,7 +199,11 @@ impl Viewer {
         if !controls_in_header {
             self.controls(ui, palette);
         }
-        let layout = StudioPanelLayout::default().with_left().allocate(ui);
+        let layout = StudioPanelLayout::default().with_left().allocate_resizable(
+            ui,
+            palette,
+            "notebook/viewer",
+        );
         if let Some(left) = layout.left {
             ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                 ui.set_clip_rect(left.intersect(ui.clip_rect()));

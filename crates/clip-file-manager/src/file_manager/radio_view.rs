@@ -157,10 +157,12 @@ impl Viewer {
             }
             None => {}
         }
-        let footer = if self.show_fields { 224.0 } else { 125.0 };
-        let body_height = (ui.available_height() - footer).max(84.0);
-        ui.scope(|ui| self.channel_table(ui, body_height));
-        self.channel_info(ui);
+        egui::Panel::bottom("channel_inspector")
+            .resizable(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.channel_info(ui));
+        let height = ui.available_height().max(0.);
+        ui.scope(|ui| self.channel_table(ui, height));
     }
 
     fn channel_filters(&mut self, ui: &mut Ui) {
@@ -454,7 +456,22 @@ impl Viewer {
         if self.plan.records.is_empty() {
             return;
         }
-        let height = (ui.available_height() - 107.0).max(80.0);
+        egui::Panel::bottom("radio_record")
+            .resizable(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                let record = &self.plan.records[self.record];
+                ui.separator();
+                ui.strong(format!("Address 0x{:08X}", record.address));
+                let hex = record
+                    .bytes
+                    .iter()
+                    .map(|byte| format!("{byte:02X}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                ui.monospace(hex);
+            });
+        let height = ui.available_height().max(0.);
         let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 3.0;
         TableBuilder::new(ui)
             .id_salt("radio_clone_records")
@@ -488,16 +505,6 @@ impl Viewer {
                     }
                 });
             });
-        let record = &self.plan.records[self.record];
-        ui.separator();
-        ui.strong(format!("Address 0x{:08X}", record.address));
-        let hex = record
-            .bytes
-            .iter()
-            .map(|byte| format!("{byte:02X}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        ui.monospace(hex);
     }
 }
 

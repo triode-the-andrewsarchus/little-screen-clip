@@ -183,52 +183,50 @@ impl Markers {
     ) -> (bool, Option<f64>) {
         let mut inspect = false;
         let mut center = None;
-        ui.horizontal_wrapped(|ui| {
-            for (index, marker) in self.markers.iter().enumerate() {
-                let label = Self::label(index);
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new(label)
-                                .strong()
-                                .color(Self::color(colors, index)),
-                        )
-                        .selected(self.active == index),
+        for (index, marker) in self.markers.iter().enumerate() {
+            let label = Self::label(index);
+            if ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new(label)
+                            .strong()
+                            .color(Self::color(colors, index)),
                     )
-                    .on_hover_text(format!("Place marker {label}"))
-                    .clicked()
-                {
-                    self.active = index;
-                }
-                match marker.exact.as_ref() {
-                    Some(point) => {
-                        if ui
-                            .button(readout(point, trace, metadata))
-                            .on_hover_text(format!("Open measured row {}", point.index + 1))
-                            .clicked()
-                        {
-                            self.active = index;
-                            inspect = true;
-                            center = Some(point.frequency_hz);
-                        }
-                    }
-                    None => {
-                        ui.weak(marker.frequency().map_or_else(
-                            || "—".to_owned(),
-                            |hz| format!("{} …", display_value(hz, "Hz")),
-                        ));
+                    .selected(self.active == index),
+                )
+                .on_hover_text(format!("Place marker {label}"))
+                .clicked()
+            {
+                self.active = index;
+            }
+            match marker.exact.as_ref() {
+                Some(point) => {
+                    if ui
+                        .button(readout(point, trace, metadata))
+                        .on_hover_text(format!("Open measured row {}", point.index + 1))
+                        .clicked()
+                    {
+                        self.active = index;
+                        inspect = true;
+                        center = Some(point.frequency_hz);
                     }
                 }
-                ui.separator();
+                None => {
+                    ui.weak(marker.frequency().map_or_else(
+                        || "—".to_owned(),
+                        |hz| format!("{} …", display_value(hz, "Hz")),
+                    ));
+                }
             }
-            if let Some([start, end]) = self.band(None) {
-                ui.monospace(format!("Δf {}", display_value(end - start, "Hz")));
-            }
-            if ui.small_button("Clear").clicked() {
-                self.markers = Default::default();
-                self.follow = None;
-            }
-        });
+            ui.separator();
+        }
+        if let Some([start, end]) = self.band(None) {
+            ui.monospace(format!("Δf {}", display_value(end - start, "Hz")));
+        }
+        if ui.small_button("Clear").clicked() {
+            self.markers = Default::default();
+            self.follow = None;
+        }
         (inspect, center)
     }
 

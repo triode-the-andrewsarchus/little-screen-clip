@@ -113,7 +113,7 @@ impl Viewer {
         } else {
             StudioPanelLayout::default().with_right()
         }
-        .allocate(ui);
+        .allocate_resizable(ui, palette, "mail");
         if let Some(right) = layout.right {
             ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
                 ui.set_clip_rect(right.intersect(ui.clip_rect()));

@@ -622,6 +622,7 @@ impl Viewer {
                     &self.doc,
                     &self.source,
                     related.unwrap_or_default(),
+                    palette,
                     &mut self.state,
                 ) {
                     render_with_panels(ui, &self.doc, &mut self.state, palette);
@@ -675,7 +676,9 @@ fn render_with_panels(
     state: &mut ViewerState,
     palette: &AppPalette,
 ) {
-    let layout = StudioPanelLayout::default().with_left().allocate(ui);
+    let layout = StudioPanelLayout::default()
+        .with_left()
+        .allocate_resizable(ui, palette, "eda/mod");
     if let Some(left) = layout.left {
         StudioPanelLayout::show_region(ui, left, |ui| render_left_panel(ui, doc, state, palette));
     }

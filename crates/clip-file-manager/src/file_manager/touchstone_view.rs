@@ -143,7 +143,6 @@ impl Viewer {
             self.summary.metadata.ports,
             self.summary.metadata.version.label()
         );
-        let mut fit_clicked = false;
         crate::shell::StudioShell::new(
             "RF measurements",
             crate::icons::Icon::Crosshair,
@@ -152,14 +151,20 @@ impl Viewer {
         )
         .with_badge(badge, None)
         .render_header(ui, |ui| {
-            fit_clicked = ui.button("Fit").clicked();
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.button("Fit", palette))
+                .clicked()
+            {
+                self.set_viewport(self.full);
+            }
+            self.toolbar(ui);
         });
-        if fit_clicked {
-            self.set_viewport(self.full);
-        }
-        self.toolbar(ui);
         self.status(ui);
-        self.draw_marker_tools(ui, copies, colors);
+        egui::ScrollArea::horizontal()
+            .id_salt("rf_marker_tools")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| self.draw_marker_tools(ui, copies, colors))
+            });
         let reference = self.antenna_reference();
         self.best_match(ui, reference.is_some());
         if let Some(reference) = reference {
@@ -178,13 +183,18 @@ impl Viewer {
                     self.overview(ui, colors);
                 });
         } else {
-            let height = match self.panel {
-                Panel::Impulse | Panel::Delay | Panel::Bands => ui.available_height() * 0.41,
-                Panel::Matrix => ui.available_height() - 284.0,
-                Panel::None => ui.available_height() - 52.0,
+            let height = ui.available_height();
+            let plot_height = if self.panel == Panel::None {
+                height
+            } else {
+                height * 0.45
             };
-            self.graph(ui, height.max(96.0), colors);
-            self.overview(ui, colors);
+            ui.allocate_ui(vec2(ui.available_width(), plot_height), |ui| {
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    self.overview(ui, colors);
+                    self.graph(ui, ui.available_height().max(1.), colors);
+                });
+            });
         }
         self.draw_panel(ui, copies, colors);
         self.request(ui.ctx(), ui.input(|input| input.time));
@@ -199,21 +209,26 @@ impl Viewer {
         let ports = meta.ports;
         let s_parameters = meta.parameter == Parameter::S;
         let previous_panel = self.panel;
-        ui.horizontal_wrapped(|ui| {
-            if ports <= 4 {
-                for response in 0..ports {
-                    for stimulus in 0..ports {
-                        let selected = [response, stimulus];
-                        let label = meta.parameter_label(response, stimulus).unwrap_or_default();
-                        clip_ui::buttons::choice(ui, &mut trace, selected, label);
+        ui.menu_button(
+            meta.parameter_label(trace[0], trace[1]).unwrap_or_default(),
+            |ui| {
+                if ports <= 4 {
+                    for response in 0..ports {
+                        for stimulus in 0..ports {
+                            let selected = [response, stimulus];
+                            let label =
+                                meta.parameter_label(response, stimulus).unwrap_or_default();
+                            clip_ui::buttons::choice(ui, &mut trace, selected, label);
+                        }
                     }
+                } else {
+                    ui.label(meta.parameter_label(trace[0], trace[1]).unwrap_or_default());
+                    port_picker(ui, "Response", &mut trace[0], ports);
+                    port_picker(ui, "Stimulus", &mut trace[1], ports);
                 }
-            } else {
-                ui.label(meta.parameter_label(trace[0], trace[1]).unwrap_or_default());
-                port_picker(ui, "Response", &mut trace[0], ports);
-                port_picker(ui, "Stimulus", &mut trace[1], ports);
-            }
-            ui.separator();
+            },
+        );
+        ui.menu_button(self.projection.title(), |ui| {
             for mode in [
                 Projection::Decibels,
                 Projection::Magnitude,
@@ -238,6 +253,8 @@ impl Viewer {
                     clip_ui::buttons::choice(ui, &mut self.projection, Projection::Vswr, "VSWR");
                 }
             }
+        });
+        ui.menu_button("Analysis", |ui| {
             choose_panel(ui, &mut self.panel, s_parameters);
         });
         self.select_trace(trace);

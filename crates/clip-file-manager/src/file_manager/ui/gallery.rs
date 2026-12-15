@@ -16,7 +16,6 @@ const BADGE_FADE_DURATION: f64 = 0.3;
 const CANVAS_EDGE_FADE_SIZE: f32 = 28.0;
 const HUD_INSET_X: f32 = 20.0;
 const SEARCH_HUD_INSET_Y: f32 = 16.0;
-const BOTTOM_HUD_HEIGHT: f32 = 44.0;
 
 impl FileManager {
     pub(in crate::file_manager) fn is_photo_globe(&self) -> bool {
@@ -724,8 +723,8 @@ impl FileManager {
         );
 
         self.similarity_search_hud(ui, canvas_rect, colors, palette);
-        self.similarity_navigation_hud(ui, canvas_rect, colors);
-        self.similarity_status_hud(ui, canvas_rect, colors, palette);
+        let status = self.similarity_status_hud(ui, canvas_rect, colors, palette);
+        self.similarity_navigation_hud(ui, canvas_rect, status, colors);
 
         self.finish_listing(ui, actions, 0.0, &response);
         ui.set_clip_rect(prev_clip);

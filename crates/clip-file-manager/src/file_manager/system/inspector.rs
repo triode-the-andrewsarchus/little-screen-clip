@@ -369,7 +369,13 @@ impl Inspector {
     fn facts_ui(&self, ui: &mut egui::Ui, palette: &AppPalette) {
         egui::Grid::new("system-facts")
             .min_col_width(0.0)
-            .max_col_width((ui.available_width() - 80.0).max(48.0) / 2.0)
+            .max_col_width(
+                ((ui.available_width()
+                    - clip_ui::ui_ext::equal_button_width(ui, &["Copy value"], false)
+                    - 2. * ui.spacing().item_spacing.x)
+                    * 0.5)
+                    .max(24.),
+            )
             .striped(true)
             .show(ui, |ui| {
                 for fact in &self.document.facts {
@@ -414,6 +420,9 @@ impl Inspector {
             });
     }
     fn relations_ui(&self, ui: &mut egui::Ui, palette: &AppPalette) -> Option<RelationAction> {
+        if self.document.relations.is_empty() {
+            return None;
+        }
         ui.separator();
         ui.label("Related kernel objects");
         let plain = ui.input(|input| {

@@ -226,7 +226,8 @@ impl FileManager {
                 .clamp(196.0, 264.0)
                 .min(ui.available_height());
             let shelf_panel = egui::Panel::bottom("file_manager_shelf")
-                .exact_size(height)
+                .default_size(height)
+                .size_range(height.min(148.)..=(ui.available_height() * 0.65).max(height))
                 .frame(egui::Frame::NONE.fill(colors.recessed).inner_margin(8.0))
                 .show(ui, |ui| {
                     ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));

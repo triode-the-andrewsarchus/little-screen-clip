@@ -42,11 +42,25 @@ impl DoseScale {
         ui.horizontal(|ui| {
             ui.label("Dose rate");
             ui.label(format_rate(low, "µSv/h"));
-            let width = (ui.available_width() - 100.0).clamp(28.0, 260.0);
+            let high_label = format_rate(high, "µSv/h");
+            let reserve = if low == high {
+                0.
+            } else {
+                ui.painter()
+                    .layout_no_wrap(
+                        high_label.clone(),
+                        egui::TextStyle::Body.resolve(ui.style()),
+                        ui.visuals().text_color(),
+                    )
+                    .size()
+                    .x
+                    + ui.spacing().item_spacing.x
+            };
+            let width = (ui.available_width() - reserve).clamp(1., 260.);
             let (rect, _) = ui.allocate_exact_size(vec2(width, 10.0), egui::Sense::hover());
             ui.painter().add(self.ramp(rect));
             if low != high {
-                ui.label(format_rate(high, "µSv/h"));
+                ui.label(high_label);
             }
         });
     }

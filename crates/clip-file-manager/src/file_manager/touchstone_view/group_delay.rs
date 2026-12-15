@@ -122,7 +122,7 @@ impl DelayView {
         if let Some(index) = index {
             self.request(ui, &key, capture, index);
         }
-        let height = (ui.available_height() - 14.0).max(83.0);
+        let height = ui.available_height().max(1.);
         let (outer, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let left = (outer.width() / 4.0).min(64.0);

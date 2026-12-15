@@ -1,6 +1,6 @@
 use super::{Source, hex, ndef_editor::Editor};
 use crate::ui_appearance::WorkbenchColors;
-use egui::{Align, Key, Layout, Modifiers, ScrollArea, Ui, vec2};
+use egui::{Key, Modifiers, ScrollArea, Ui};
 use little_clip_core::engineering::tags::{Format, Memory, MemoryRow, RowRole, ndef};
 use std::sync::Arc;
 
@@ -118,19 +118,15 @@ impl View {
         let width = ui.available_width();
         let height = ui.available_height().max(132.0);
         if width > 650.0 {
-            ui.horizontal_top(|ui| {
-                let left = (width * 0.36).max(210.0);
-                ui.allocate_ui_with_layout(
-                    vec2(left, height),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.set_width(left);
-                        self.list(ui, height, colors);
-                    },
-                );
-                ui.separator();
-                ui.vertical(|ui| self.details(ui, colors));
-            });
+            egui::Panel::left("tags_view/memory_list")
+                .default_size(width * 0.36)
+                .size_range(200.0..=width - 240.0)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.list(ui, height, colors);
+                });
+            self.details(ui, colors);
         } else {
             self.list(ui, (height * 0.42).max(86.0), colors);
             ui.separator();

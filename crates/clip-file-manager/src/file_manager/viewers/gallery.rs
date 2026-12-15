@@ -450,7 +450,7 @@ impl Collection {
             egui::Area::new(egui::Id::unique("fm_viewer_gallery_status_overlay"))
                 .order(egui::Order::Foreground)
                 .fade_in(false)
-                .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -54.0))
+                .anchor(egui::Align2::LEFT_CENTER, egui::vec2(12., 0.))
                 .show(ctx, |ui| {
                     egui::Frame::NONE
                         .fill(colors.panel)

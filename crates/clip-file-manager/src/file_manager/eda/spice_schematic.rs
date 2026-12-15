@@ -57,6 +57,7 @@ impl View {
         deck: &Arc<Document>,
         origin: &FileSource,
         related: &[CompanionLink],
+        palette: &little_clip_core::palette::AppPalette,
         state: &mut ViewerState,
     ) -> bool {
         let saved = related
@@ -108,7 +109,11 @@ impl View {
                 return true;
             }
         };
-        let layout = StudioPanelLayout::default().with_left().allocate(ui);
+        let layout = StudioPanelLayout::default().with_left().allocate_resizable(
+            ui,
+            palette,
+            "eda/spice_schematic",
+        );
         if let Some(left) = layout.left {
             StudioPanelLayout::show_region(ui, left, |ui| {
                 ui.add_enabled_ui(is_current, |ui| {

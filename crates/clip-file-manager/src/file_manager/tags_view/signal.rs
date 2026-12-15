@@ -72,17 +72,21 @@ impl View {
         if self.samples() == 0 {
             ui.weak("No samples available");
         } else {
-            let height = if self.show_samples {
-                (ui.available_height() * 0.64).max(116.0)
-            } else {
-                (ui.available_height() - 82.0).max(116.0)
-            };
-            self.graph(ui, height, colors);
-            self.overview(ui, colors);
-            self.readout(ui);
             if self.show_samples {
-                self.table(ui);
+                egui::Panel::bottom("tag_samples")
+                    .default_size(ui.available_height() * 0.32)
+                    .size_range(0.0..=ui.available_height() * 0.6)
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| self.table(ui));
             }
+            egui::Panel::bottom("tag_overview")
+                .resizable(false)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    self.overview(ui, colors);
+                    self.readout(ui);
+                });
+            self.graph(ui, ui.available_height().max(1.), colors);
             self.start_window(ui, source);
         }
         if self.index_job.is_some() || self.window_job.is_some() {

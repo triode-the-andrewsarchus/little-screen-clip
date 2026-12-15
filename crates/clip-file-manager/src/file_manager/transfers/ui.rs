@@ -429,7 +429,7 @@ impl Transfers {
                 ui.add_space(clip_ui::ui_ext::SPACE_XS);
                 if self.trash.items.is_empty() && self.trash.pending.is_none() {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), 240.0),
+ui.available_size(),
                         egui::Layout::centered_and_justified(egui::Direction::TopDown),
                         |ui| {
                             clip_ui::ui_ext::empty_state(
@@ -443,8 +443,7 @@ impl Transfers {
                     );
                 } else {
                     egui::ScrollArea::vertical()
-                        .min_scrolled_height(240.0)
-                        .max_height(240.0)
+.min_scrolled_height(0.).auto_shrink([false,false])
                         .show_rows(
                         ui,
                         28.0,

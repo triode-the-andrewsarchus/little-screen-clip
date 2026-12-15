@@ -203,7 +203,7 @@ impl Form {
                     } else {
                         TextEdit::singleline(value).password(label == "Network key")
                     };
-                    ui.add(edit.desired_width((ui.available_width() - 150.0).clamp(115.0, 420.0)));
+                    ui.add(edit.desired_width(ui.available_width().clamp(1.0, 420.0)));
                     ui.end_row();
                 }
             });

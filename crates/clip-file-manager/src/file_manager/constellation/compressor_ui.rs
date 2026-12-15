@@ -49,7 +49,7 @@ impl ConstellationState {
         let (outer, response) = ui.allocate_exact_size(
             Vec2::new(
                 ui.available_width(),
-                (ui.clip_rect().height() - 305.0)
+                (ui.available_height().min(ui.clip_rect().height()) * 0.4)
                     .clamp(110.0, 260.0)
                     .min(ui.available_width()),
             ),
@@ -224,7 +224,7 @@ impl ConstellationState {
                 ui.visuals().text_color(),
             );
         }
-        ui.spacing_mut().slider_width = (ui.available_width() - 180.0).clamp(50.0, 130.0);
+        ui.spacing_mut().slider_width = (ui.available_width() * 0.4).clamp(50., 130.);
         ui.add_enabled_ui(!self.pack_bank.compressor_bypass, |ui| {
             let defaults = super::sample_pack::SamplePackBank::default();
             for (label, value, range, default, suffix) in [

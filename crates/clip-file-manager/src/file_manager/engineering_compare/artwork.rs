@@ -213,7 +213,10 @@ impl View {
         let (rect, response) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
-                (ui.available_height() - 40.0).max(32.0),
+                (ui.available_height()
+                    - clip_ui::ui_ext::CONTROL_HEIGHT
+                    - ui.spacing().item_spacing.y)
+                    .max(1.),
             ),
             egui::Sense::click_and_drag(),
         );

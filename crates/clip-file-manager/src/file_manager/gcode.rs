@@ -116,7 +116,9 @@ impl Viewer {
                     }
                 }
             });
-        let layout = StudioPanelLayout::default().with_left().allocate(ui);
+        let layout = StudioPanelLayout::default()
+            .with_left()
+            .allocate_resizable(ui, palette, "gcode");
         if let Some(left) = layout.left {
             ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                 ui.set_clip_rect(left.intersect(ui.clip_rect()));
@@ -126,11 +128,45 @@ impl Viewer {
         ui.scope_builder(egui::UiBuilder::new().max_rect(layout.center), |ui| {
             ui.set_clip_rect(layout.center.intersect(ui.clip_rect()));
             let colors = WorkbenchColors::from_palette(palette);
+            egui::Panel::bottom("toolpath_source")
+                .default_size(ui.available_height() * 0.3)
+                .size_range(0.0..=ui.available_height() * 0.6)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    ui.label("Program coordinates · drag to pan · scroll to zoom · click a move");
+                    let row_height = crate::ui_ext::selectable_text_row_height(ui, 24.0);
+                    let selected = self.current().map(|m| m.line);
+                    let mut source_area = egui::ScrollArea::vertical();
+                    if std::mem::take(&mut self.source_scroll) {
+                        source_area = source_area.vertical_scroll_offset(
+                            selected.unwrap_or(1).saturating_sub(1) as f32
+                                * (row_height + ui.spacing().item_spacing.y),
+                        );
+                    }
+                    source_area
+                        .id_salt("toolpath-source")
+                        .auto_shrink([false, false])
+                        .min_scrolled_height(0.0)
+                        .show_rows(ui, row_height, self.lines.len(), |ui, rows| {
+                            for index in rows {
+                                let range = self.lines[index].clone();
+                                let line = &self.document.source[range];
+                                let line = &line[..line.floor_char_boundary(240.min(line.len()))];
+                                if crate::ui_ext::selectable_text_row(
+                                    ui,
+                                    format!("{}  {}", index + 1, line),
+                                    selected == Some(index + 1),
+                                    row_height,
+                                )
+                                .clicked()
+                                {
+                                    self.select_line(index + 1);
+                                }
+                            }
+                        });
+                });
             let (rect, response) = ui.allocate_exact_size(
-                egui::vec2(
-                    ui.available_width(),
-                    (ui.available_height() - 170.0).max(40.0),
-                ),
+                egui::vec2(ui.available_width(), ui.available_height().max(1.)),
                 egui::Sense::click_and_drag(),
             );
             crate::ui_ext::pan_zoom_canvas(
@@ -158,37 +194,6 @@ impl Viewer {
                 self.progress = index + 1;
                 self.source_scroll = true;
             }
-            ui.label("Program coordinates · drag to pan · scroll to zoom · click a move");
-            let row_height = crate::ui_ext::selectable_text_row_height(ui, 24.0);
-            let selected = self.current().map(|m| m.line);
-            let mut source_area = egui::ScrollArea::vertical();
-            if std::mem::take(&mut self.source_scroll) {
-                source_area = source_area.vertical_scroll_offset(
-                    selected.unwrap_or(1).saturating_sub(1) as f32
-                        * (row_height + ui.spacing().item_spacing.y),
-                );
-            }
-            source_area
-                .id_salt("toolpath-source")
-                .auto_shrink([false, false])
-                .min_scrolled_height(0.0)
-                .show_rows(ui, row_height, self.lines.len(), |ui, rows| {
-                    for index in rows {
-                        let range = self.lines[index].clone();
-                        let line = &self.document.source[range];
-                        let line = &line[..line.floor_char_boundary(240.min(line.len()))];
-                        if crate::ui_ext::selectable_text_row(
-                            ui,
-                            format!("{}  {}", index + 1, line),
-                            selected == Some(index + 1),
-                            row_height,
-                        )
-                        .clicked()
-                        {
-                            self.select_line(index + 1);
-                        }
-                    }
-                });
         });
     }
     fn current(&self) -> Option<&Move> {

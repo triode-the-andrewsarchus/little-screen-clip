@@ -171,7 +171,23 @@ impl Video {
         let was_fullscreen = self.fullscreen;
         shortcuts(ui, player, &mut self.fullscreen, &mut self.dialogue);
         self.dialogue.show(ui, player, palette);
-        let response = picture(ui, player, self.fullscreen, opening);
+        if !self.fullscreen {
+            egui::Panel::bottom("video_transport")
+                .resizable(false)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    controls(ui, player, &mut self.transport, palette, copies);
+                    if let Some(error) = &player.error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    } else {
+                        ui.small(format!(
+                            "{} · Space: play/pause · ←/→: seek · F: fullscreen",
+                            self.prepared.description
+                        ));
+                    }
+                });
+        }
+        let response = picture(ui, player, opening);
         let rect = response.rect;
         let menu_was_open = response.context_menu_opened() || egui::Popup::is_any_open(ui.ctx());
         response.context_menu(|ui| playback_menu(ui, player, &mut self.dialogue));
@@ -203,16 +219,6 @@ impl Video {
                 );
                 *close |= back;
                 self.fullscreen &= !exit;
-            }
-        } else {
-            controls(ui, player, &mut self.transport, palette, copies);
-            if let Some(error) = &player.error {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-            } else {
-                ui.small(format!(
-                    "{} · Space: play/pause · ←/→: seek · F: fullscreen",
-                    self.prepared.description
-                ));
             }
         }
         dismiss_key(
@@ -258,11 +264,8 @@ fn overlay_visibility(ui: &Ui, fullscreen_changed: bool, last_activity: &mut f64
     now - *last_activity < 0.5 || egui::Popup::is_any_open(ui.ctx())
 }
 
-fn picture(ui: &mut Ui, player: &Session, fullscreen: bool, opening: bool) -> egui::Response {
-    let size = egui::vec2(
-        ui.available_width().max(1.0),
-        (ui.available_height() - if fullscreen { 0.0 } else { 76.0 }).max(1.0),
-    );
+fn picture(ui: &mut Ui, player: &Session, opening: bool) -> egui::Response {
+    let size = ui.available_size().max(egui::Vec2::splat(1.));
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
     if let Some(texture) = &player.texture {
@@ -333,7 +336,10 @@ fn fullscreen_controls(
         });
     egui::Area::new(egui::Id::unique("video_fullscreen_transport"))
         .order(egui::Order::Middle)
-        .fixed_pos(egui::pos2(rect.left() + 16.0, rect.bottom() - 64.0))
+        .anchor(
+            egui::Align2::LEFT_BOTTOM,
+            rect.left_bottom() - ctx.content_rect().left_bottom() + egui::vec2(16., -16.),
+        )
         .show(&ctx, |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(rect));
             overlay_frame().show(ui, |ui| {

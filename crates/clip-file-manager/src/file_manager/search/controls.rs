@@ -161,13 +161,13 @@ impl Controls {
         ui.add(
             egui::TextEdit::singleline(&mut self.payload)
                 .char_limit(8192)
-                .desired_width(420.0),
+                .desired_width(f32::INFINITY),
         );
         ui.label("Filters (comma-separated)");
         ui.add(
             egui::TextEdit::singleline(&mut self.filters)
                 .char_limit(8192)
-                .desired_width(420.0)
+                .desired_width(f32::INFINITY)
                 .hint_text("image,!*.svg,10KiB..2MiB"),
         );
         self.selector_menu(ui);

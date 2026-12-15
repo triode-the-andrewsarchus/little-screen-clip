@@ -353,7 +353,7 @@ impl Viewer {
         ui.add(egui::Label::new(name).truncate())
             .on_hover_text(name);
         ui.weak(format!(
-            "{} · archive member · read-only",
+            "{} · archive member",
             crate::file_manager::filesystem::format_size(*size)
         ));
         let ready = self

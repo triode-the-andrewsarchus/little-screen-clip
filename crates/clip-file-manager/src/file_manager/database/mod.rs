@@ -168,7 +168,11 @@ impl Viewer {
         if self.document.truncated {
             ui.label("Object list is limited to the first 512 names.");
         }
-        let layout = StudioPanelLayout::default().with_left().allocate(ui);
+        let layout = StudioPanelLayout::default().with_left().allocate_resizable(
+            ui,
+            palette,
+            "database/mod",
+        );
         if let Some(left) = layout.left {
             ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                 ui.set_clip_rect(left.intersect(ui.clip_rect()));

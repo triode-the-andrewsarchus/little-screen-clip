@@ -6,7 +6,7 @@ use crate::{
     },
     ui_appearance::WorkbenchColors,
 };
-use egui::{Align, Layout, PointerButton, Sense, Ui, vec2};
+use egui::{PointerButton, Sense, Ui, vec2};
 use little_clip_core::engineering::tags::{
     self, Direction, Frame, FrameInfo, TraceBin, TraceIndex, TracePreview,
 };
@@ -88,19 +88,15 @@ impl View {
         let width = ui.available_width();
         let height = ui.available_height().max(150.0);
         if width > 690.0 {
-            ui.horizontal_top(|ui| {
-                let left = (width * 0.50).max(344.0);
-                ui.allocate_ui_with_layout(
-                    vec2(left, height),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.set_width(left);
-                        self.table(ui, height, source, colors);
-                    },
-                );
-                ui.separator();
-                ui.vertical(|ui| self.details(ui));
-            });
+            egui::Panel::left("tags_view/trace_list")
+                .default_size(width * 0.5)
+                .size_range(290.0..=width - 240.0)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.table(ui, height, source, colors);
+                });
+            self.details(ui);
         } else {
             self.table(ui, (height * 0.46).max(72.0), source, colors);
             ui.separator();

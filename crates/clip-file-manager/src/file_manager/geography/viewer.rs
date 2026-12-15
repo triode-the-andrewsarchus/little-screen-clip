@@ -350,7 +350,7 @@ impl Viewer {
             bottom_height: timeline::HEIGHT,
             ..StudioPanelLayout::default()
         }
-        .allocate(ui);
+        .allocate_resizable(ui, palette, "geography/viewer");
         if let Some(right) = layout.right {
             let found = ui
                 .scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {

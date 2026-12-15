@@ -133,7 +133,9 @@ impl Viewer {
             self.source.show(ui, palette);
             return;
         }
-        let layout = StudioPanelLayout::default().with_right().allocate(ui);
+        let layout = StudioPanelLayout::default()
+            .with_right()
+            .allocate_resizable(ui, palette, "calendar");
         if let Some(right) = layout.right {
             ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
                 ui.set_clip_rect(right.intersect(ui.clip_rect()));
@@ -202,27 +204,29 @@ impl Viewer {
             return;
         }
         let previous = self.plan;
-        egui::ComboBox::from_id_salt("calendar-basis")
-            .selected_text(self.document.plans[self.plan].basis.label())
-            .show_ui(ui, |ui| {
-                for (index, plan) in self.document.plans.iter().enumerate() {
-                    ui.selectable_value(&mut self.plan, index, plan.basis.label());
-                }
-            });
-        if previous != self.plan {
-            self.selected = self.document.plans[self.plan].bars[0].event;
-        }
+        ui.horizontal_wrapped(|ui| {
+            egui::ComboBox::from_id_salt("calendar-basis")
+                .selected_text(self.document.plans[self.plan].basis.label())
+                .show_ui(ui, |ui| {
+                    for (index, plan) in self.document.plans.iter().enumerate() {
+                        ui.selectable_value(&mut self.plan, index, plan.basis.label());
+                    }
+                });
+            if previous != self.plan {
+                self.selected = self.document.plans[self.plan].bars[0].event;
+            }
+            clip_ui::sliders::render_context_slider(
+                ui,
+                "Timeline zoom",
+                &mut self.zoom,
+                1.0..=8.0,
+                1.0,
+                "×",
+                (ui.available_width() * 0.42).clamp(48., 220.),
+                palette,
+            );
+        });
         ui.label("Declared times only · recurring instances are not expanded");
-        clip_ui::sliders::render_context_slider(
-            ui,
-            "Timeline zoom",
-            &mut self.zoom,
-            1.0..=8.0,
-            1.0,
-            "×",
-            (ui.available_width() - 90.0).clamp(48.0, 220.0),
-            palette,
-        );
         let plan = &self.document.plans[self.plan];
         let width = ui.available_width().max(1.0) * self.zoom;
         egui::ScrollArea::both()

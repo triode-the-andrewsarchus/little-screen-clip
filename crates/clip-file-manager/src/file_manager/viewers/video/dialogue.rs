@@ -73,8 +73,8 @@ impl Find {
         let available = ui.available_width();
         let width = (available * 0.34).clamp(220.0, 360.0).min(available * 0.5);
         let panel = egui::Panel::right("video_dialogue_sidebar")
-            .resizable(false)
-            .exact_size(width)
+            .default_size(width)
+            .size_range((available * 0.35).min(190.)..=available * 0.65)
             .show(ui, |ui| {
                 let close = panel_header(
                     ui,
