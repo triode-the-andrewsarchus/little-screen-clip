@@ -44,6 +44,7 @@ impl Axis {
             (v * e).round() / e
         };
         match self.unit {
+            "" => format!("{rounded:.2}"),
             "°" => format!("{v:.1}°"),
             "dB" => format!("{v:.1} dB"),
             "mA" if rounded == 0. => "0 mA".to_owned(),
@@ -80,6 +81,16 @@ impl Graph {
                 Sense::hover()
             },
         );
+        // Freeze autoscaled axes for the entire gesture. Otherwise changing
+        // a value can move the axis while the pointer is still on the plot.
+        let (x, y) = if response.is_pointer_button_down_on() {
+            ui.data_mut(|d| {
+                *d.get_temp_mut_or_insert_with(response.id.with("drag_limits"), || (x, y))
+            })
+        } else {
+            ui.data_mut(|d| d.remove::<(Axis, Axis)>(response.id.with("drag_limits")));
+            (x, y)
+        };
         let p = ui.painter_at(frame);
         p.rect_filled(frame, 6., view::plot_bg(ui));
         let rect = Rect::from_min_max(frame.min + vec2(91., 17.), frame.max - vec2(51., 32.));

@@ -4,12 +4,16 @@ mod plot;
 use super::super::view;
 use super::{Ui, choice, field, number, row};
 use plot::{Axis, Graph, Scrub};
+mod active;
 mod divider;
 mod led;
 mod markings;
+mod network;
 mod ohm;
+mod power;
 mod rc;
 mod reference;
+mod switching;
 use std::f64::consts::TAU;
 const E24: [u16; 24] = [
     10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91,
@@ -181,6 +185,10 @@ fn bracket(x: f64, stride: usize) -> (f64, f64) {
 
 pub(super) struct Electronics {
     tab: usize,
+    active: active::Designer,
+    network: network::Network,
+    power: power::Power,
+    switching: switching::Switching,
     code: String,
     bands: bands::Bands,
     wedge: usize,
@@ -195,6 +203,10 @@ impl Default for Electronics {
     fn default() -> Self {
         Self {
             tab: 0,
+            active: Default::default(),
+            network: Default::default(),
+            power: Default::default(),
+            switching: Default::default(),
             code: "104".into(),
             bands: Default::default(),
             wedge: 6,
@@ -218,6 +230,10 @@ impl Electronics {
                 "Voltage divider",
                 "LED resistor",
                 "RC & reactance",
+                "Filters & amplifiers",
+                "PCB & power",
+                "555 & converters",
+                "Resistor pairs",
                 "Reference",
             ],
         );
@@ -228,6 +244,10 @@ impl Electronics {
             2 => self.divider(ui),
             3 => self.led.show(ui),
             4 => self.reactance(ui),
+            5 => self.active.show(ui),
+            6 => self.power.show(ui),
+            7 => self.switching.show(ui),
+            8 => self.network.show(ui),
             _ => self.reference.show(ui),
         }
     }
@@ -255,6 +275,53 @@ fn reading(ui: &mut Ui, label: &str, value: String) {
 fn warn(ui: &mut Ui, msg: &str) {
     ui.colored_label(ui.visuals().warn_fg_color, msg);
 }
+fn bench(ui: &mut Ui, f: impl FnOnce(&mut Ui, &mut Ui, f32)) {
+    let h = room(ui);
+    let w = (ui.available_width() * 0.34).clamp(328., 425.);
+    crate::tools::layout::split(ui, h, w, |left, right| f(left, right, h));
+}
+fn adjust(
+    ui: &mut Ui,
+    label: &str,
+    x: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    suffix: &str,
+) {
+    ui.horizontal(|ui| {
+        super::field_label(ui, label);
+        let speed = (x.abs() / 150.).max(0.001);
+        ui.add(
+            egui::DragValue::new(x)
+                .range(range)
+                .speed(speed)
+                .max_decimals(5)
+                .min_size(egui::vec2(132., 26.))
+                .suffix(format!(" {suffix}")),
+        );
+    });
+}
+fn preferred(value: f64, series: usize) -> f64 {
+    if series == 0 {
+        return value;
+    }
+    let (values, scale): (&[u16], f64) = if series == 1 {
+        (&E24, 10.)
+    } else {
+        (&E96, 100.)
+    };
+    let decade = 10f64.powf(value.log10().floor());
+    values
+        .iter()
+        .map(|&n| decade * (n as f64 / scale))
+        .fold(decade * 10., |a, b| {
+            if (a - value).abs() < (b - value).abs() {
+                a
+            } else {
+                b
+            }
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
