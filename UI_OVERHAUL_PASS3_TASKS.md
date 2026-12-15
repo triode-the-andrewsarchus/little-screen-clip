@@ -8,7 +8,7 @@ Each task item below is scoped as its own verified commit.
 
 ## Pass 3A — High-Priority Visual, Contrast & Broken-Layout Bugs
 
-- [ ] **P3-A1 — Fix invisible selected icon tabs in `TabBar` overflow menu & `modal_header` title truncation (`clip-ui`)**:
+- [x] **P3-A1 — Fix invisible selected icon tabs in `TabBar` overflow menu & `modal_header` title truncation (`clip-ui`)**:
   - `crates/clip-ui/src/ui_tabs.rs:734-744`: When `is_selected` is true in the overflow menu, use `contrast_text_c32(colors.accent, Some(colors.text_primary), self.palette)` (or `ui.visuals().selection.stroke.color`) instead of painting `colors.accent` on `colors.accent` (1:1 contrast).
   - `crates/clip-ui/src/ui_ext.rs:1476-1501`: Allocate the Close button first in `right_to_left` and place the icon + `.truncate()` title in the remaining `left_to_right` space so long modal titles cannot crowd or wrap the Close button.
 

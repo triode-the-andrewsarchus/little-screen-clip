@@ -733,7 +733,11 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
                                         ui.horizontal(|ui| {
                                             let row_btn = if let Some(icon) = tab.icon {
                                                 let fg = if is_selected {
-                                                    colors.accent
+                                                    contrast_text_c32(
+                                                        colors.accent,
+                                                        Some(colors.text_primary),
+                                                        self.palette,
+                                                    )
                                                 } else {
                                                     colors.text_primary
                                                 };

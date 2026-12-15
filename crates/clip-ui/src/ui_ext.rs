@@ -1472,33 +1472,42 @@ pub fn modal_header(
     palette: &AppPalette,
 ) -> bool {
     let colors = WorkbenchColors::from_palette(palette);
-    let mut close_clicked = false;
-    ui.horizontal(|ui| {
-        if let Some(icon) = icon {
-            icon.ui(ui, 18.0, colors.accent);
-        }
-        ui.label(
-            RichText::new(title)
-                .size(SUBHEADING_FONT_SIZE)
-                .strong()
-                .color(colors.text_primary),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            close_clicked = ui
-                .add(
-                    icon_button(
-                        Icon::Close,
-                        CONTROL_ICON_SIZE,
-                        colors.raised,
-                        Some(colors.text_secondary),
-                        palette,
+    let close_clicked = ui
+        .allocate_ui_with_layout(
+            Vec2::new(ui.available_width(), ui.spacing().interact_size.y),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                let clicked = ui
+                    .add(
+                        icon_button(
+                            Icon::Close,
+                            CONTROL_ICON_SIZE,
+                            colors.raised,
+                            Some(colors.text_secondary),
+                            palette,
+                        )
+                        .compact(),
                     )
-                    .compact(),
-                )
-                .on_hover_text("Close (Esc)")
-                .clicked();
-        });
-    });
+                    .on_hover_text("Close (Esc)")
+                    .clicked();
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if let Some(icon) = icon {
+                        icon.ui(ui, 18.0, colors.accent);
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(title)
+                                .size(SUBHEADING_FONT_SIZE)
+                                .strong()
+                                .color(colors.text_primary),
+                        )
+                        .truncate(),
+                    );
+                });
+                clicked
+            },
+        )
+        .inner;
     ui.add_space(SPACE_XS);
     let line_rect = ui
         .allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover())
@@ -2287,6 +2296,30 @@ mod tests {
         let oversized = clamp_overlay_rect(Pos2::new(100.0, 90.0), Vec2::new(140.0, 20.0), bounds);
         assert_eq!(oversized.min.x, bounds.min.x);
         assert_eq!(oversized.max.y, bounds.max.y);
+    }
+
+    #[test]
+    fn long_modal_title_stays_in_one_row_with_room_for_close() {
+        let ctx = egui::Context::default();
+        let palette = crate::ui_appearance::palette(WorkbenchAppearance::Light);
+        let title = "Long modal title ".repeat(20);
+        let output = crate::test_support::run_frame(&ctx, Default::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                ui.set_width(180.0);
+                modal_header(ui, Some(Icon::Info), &title, &palette);
+                assert!(ui.min_rect().width() <= 181.0);
+            });
+        });
+        let title_shape = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == title => Some(text),
+                _ => None,
+            })
+            .expect("modal title");
+        assert!(title_shape.galley.elided);
+        assert!(title_shape.galley.size().x < 180.0 - 18.0 - CONTROL_ICON_SIZE);
     }
 
     #[test]
