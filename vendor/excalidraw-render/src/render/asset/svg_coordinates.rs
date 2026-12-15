@@ -262,6 +262,53 @@ pub(super) fn tree(tree: &usvg::Tree, limit: f64) -> Result<(), ResolveError> {
     group(tree.root(), range, usvg::Transform::identity())
 }
 
+fn validate_node_bounds(
+    node: &usvg::Node,
+    t: usvg::Transform,
+    range: CoordinateRange,
+) -> Result<(), ResolveError> {
+    range
+        .values([f64::from(t.tx), f64::from(t.ty)])
+        .map_err(failure)?;
+    for bounds in [
+        node.bounding_box(),
+        node.abs_bounding_box(),
+        node.stroke_bounding_box(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        range
+            .rect(
+                f64::from(bounds.x()),
+                f64::from(bounds.y()),
+                f64::from(bounds.width()),
+                f64::from(bounds.height()),
+            )
+            .map_err(failure)?;
+    }
+    // Empty groups have no geometry in usvg 0.50. Their descendants
+    // and paint servers still need the independent checks below.
+    if let Some(bounds) = node.bounding_box() {
+        for (x, y) in [
+            (bounds.left(), bounds.top()),
+            (bounds.right(), bounds.top()),
+            (bounds.right(), bounds.bottom()),
+            (bounds.left(), bounds.bottom()),
+        ] {
+            let x = f64::from(x);
+            let y = f64::from(y);
+            range
+                .values([
+                    f64::from(t.sx) * x + f64::from(t.kx) * y + f64::from(t.tx),
+                    f64::from(t.ky) * x + f64::from(t.sy) * y + f64::from(t.ty),
+                ])
+                .map_err(failure)?;
+        }
+    }
+    Ok(())
+}
+
 fn group(
     root: &usvg::Group,
     range: CoordinateRange,
@@ -273,45 +320,7 @@ fn group(
     while let Some(parent) = pending.pop() {
         for node in parent.children() {
             let t = extra.pre_concat(node.abs_transform());
-            range
-                .values([f64::from(t.tx), f64::from(t.ty)])
-                .map_err(failure)?;
-            for bounds in [
-                node.bounding_box(),
-                node.abs_bounding_box(),
-                node.stroke_bounding_box(),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                range
-                    .rect(
-                        f64::from(bounds.x()),
-                        f64::from(bounds.y()),
-                        f64::from(bounds.width()),
-                        f64::from(bounds.height()),
-                    )
-                    .map_err(failure)?;
-            }
-            // Empty groups have no geometry in usvg 0.50. Their descendants
-            // and paint servers still need the independent checks below.
-            if let Some(bounds) = node.bounding_box() {
-                for (x, y) in [
-                    (bounds.left(), bounds.top()),
-                    (bounds.right(), bounds.top()),
-                    (bounds.right(), bounds.bottom()),
-                    (bounds.left(), bounds.bottom()),
-                ] {
-                    let x = f64::from(x);
-                    let y = f64::from(y);
-                    range
-                        .values([
-                            f64::from(t.sx) * x + f64::from(t.kx) * y + f64::from(t.tx),
-                            f64::from(t.ky) * x + f64::from(t.sy) * y + f64::from(t.ty),
-                        ])
-                        .map_err(failure)?;
-                }
-            }
+            validate_node_bounds(node, t, range)?;
             if let usvg::Node::Path(path) = node {
                 for paint in path
                     .fill()
