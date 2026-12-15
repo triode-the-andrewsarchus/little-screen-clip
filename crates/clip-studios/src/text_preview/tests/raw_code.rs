@@ -1134,3 +1134,53 @@ fn scrolled_c_view_and_long_continuation_fragment_preserve_multiline_comment_sta
         .color;
     assert_eq!(def_color, py_ref.sections[0].format.color);
 }
+
+#[test]
+fn raw_code_pre_estimates_minimap_overflow_on_first_frame() {
+    let ctx = egui::Context::default();
+    crate::ui_ext::configure_workbench_style(&ctx);
+    let palette = AppPalette::default();
+    let content = "let line = 42;\n".repeat(120);
+    let mut state = TextPreviewState::from_text(content, None, &AppConfig::default());
+    assert!(!state.minimap_overflows);
+    assert_eq!(state.minimap_content_height, 1.0);
+
+    let run = |state: &mut TextPreviewState, time: f64| {
+        let mut wrap_width = 0.0;
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 320.0),
+                )),
+                time: Some(time),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        state.render_raw_code_view(ui, &palette);
+                    });
+                });
+                wrap_width = state.code_rows.total_height();
+            },
+        );
+        (output, wrap_width)
+    };
+
+    let (frame1, _) = run(&mut state, 0.0);
+    assert!(
+        state.minimap_overflows,
+        "frame 1 should detect vertical overflow"
+    );
+    let has_minimap_on_frame1 = frame1.shapes.iter().any(|clipped| match &clipped.shape {
+        egui::epaint::Shape::Rect(rect) => (rect.rect.width() - MINIMAP_WIDTH).abs() < 1.5,
+        _ => false,
+    });
+    assert!(
+        has_minimap_on_frame1,
+        "minimap background rect must render on frame 1 without waiting for frame 2"
+    );
+    let (_frame2, _) = run(&mut state, 0.1);
+}

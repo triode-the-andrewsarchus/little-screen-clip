@@ -35,16 +35,15 @@ impl WireEditor {
         }
         let image = self.camera.image_rect(frame.layout, rect);
         self.canvas_notice = frame.paint(ui, rect, image, Changes::default(), Color32::WHITE);
-        if !frame.fresh {
-            painter.rect_filled(rect, 4.0, Color32::from_white_alpha(135));
-            painter.text(
-                rect.center_top() + egui::vec2(0.0, 12.0),
-                egui::Align2::CENTER_TOP,
-                "Updating harness…",
-                egui::FontId::proportional(14.0),
-                Color32::DARK_GRAY,
-            );
-        }
+        crate::diagram_preview::paint_updating_badge(
+            &painter,
+            ui,
+            rect,
+            !frame.fresh,
+            "Updating harness…",
+            "harness_canvas_updating",
+            palette,
+        );
         let Some(geometry) = &frame.geometry else {
             return;
         };

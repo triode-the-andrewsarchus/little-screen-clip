@@ -62,7 +62,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-studios/src/diff_view/{studio,image_view}.rs`, `model3d_view.rs`, `midi_view/studio.rs`.
   - Keep previous diff visible during Tolerance drag (drop modal wipe and fake looping progress bar); keep 3D toolbar/footer mounted during load with stable button widths; stabilize MIDI transport & selection bar widths.
 
-- [ ] **B12 — Text, Diagram & PDF Editor loading stability**:
+- [x] **B12 — Text, Diagram & PDF Editor loading stability**:
   - `crates/clip-studios/src/{text_editor,text_editor_wave,text_editor_wireviz,text_editor_drawing,diagram_preview}.rs`, `text_editor/mermaid.rs`, `text_editor_wireviz/canvas.rs`, `text_preview/{search,raw_code}.rs`, `pdf_view/{navigation,studio}.rs`.
   - Retain previous parsed model while re-parsing in WaveDrom/Mermaid/WireViz with a subtle debounced corner pill (no white washout veil); anchor text search nav buttons after input; pre-estimate minimap overflow; stabilize Undo/Redo, Excalidraw controls, PDF Find/OCR spinners, and initial thumbnail aspect.
 

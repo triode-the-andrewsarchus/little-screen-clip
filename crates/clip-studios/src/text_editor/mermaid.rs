@@ -56,6 +56,7 @@ struct Accepted {
 pub(super) struct MermaidEditor {
     source: Option<Arc<str>>,
     model: Option<Arc<Model>>,
+    model_stale: bool,
     pending: Option<Task<Result<Update, String>>>,
     accepted: Option<Accepted>,
     proof_due: Option<Target>,
@@ -79,6 +80,7 @@ impl Default for MermaidEditor {
         Self {
             source: None,
             model: None,
+            model_stale: false,
             pending: None,
             accepted: None,
             proof_due: None,
@@ -130,8 +132,14 @@ impl MermaidEditor {
             self.pending = None;
             self.accepted = None;
             self.proof_due = None;
-            self.model = None;
-            self.source = None;
+            if replaced {
+                self.model = None;
+                self.model_stale = false;
+                self.source = None;
+            } else {
+                self.model_stale = self.model.is_some();
+                self.source = Some(Arc::from(current));
+            }
             self.selected = None;
             self.delete_proved = false;
             self.connect_from = None;
@@ -164,6 +172,7 @@ impl MermaidEditor {
                 let changed = update.changed;
                 self.source = Some(update.source.clone());
                 self.model = Some(update.model);
+                self.model_stale = false;
                 self.parse_error = None;
                 if let Some((target, proved)) = update.proof {
                     if self.proof_due.as_ref() == Some(&target) {
@@ -195,6 +204,7 @@ impl MermaidEditor {
                     self.error = Some(error);
                     return Some(GraphicalUpdate::Failed);
                 }
+                self.model_stale = false;
                 self.parse_error = Some(error);
             }
         }
@@ -237,7 +247,7 @@ impl MermaidEditor {
                     })
                 },
             ));
-        } else if self.model.is_none() && self.parse_error.is_none() {
+        } else if (self.model.is_none() || self.model_stale) && self.parse_error.is_none() {
             self.pending = Some(Task::start(
                 BackgroundJobs::global(),
                 Duration::from_secs(3),
@@ -255,7 +265,12 @@ impl MermaidEditor {
     }
 
     fn queue(&mut self, change: Change) {
-        if self.busy() || self.pending.is_some() || self.model.is_none() {
+        if self.busy()
+            || self.pending.is_some()
+            || self.model.is_none()
+            || self.model_stale
+            || self.parse_error.is_some()
+        {
             return;
         }
         self.error = None;
@@ -321,8 +336,10 @@ impl MermaidEditor {
         let frame = preview.native_frame(ui, Format::Mermaid, source);
         let current = self.source.as_deref() == Some(source)
             && self.model.is_some()
+            && !self.model_stale
             && !self.busy()
-            && self.pending.is_none();
+            && self.pending.is_none()
+            && self.parse_error.is_none();
         let fresh = current && frame.as_ref().is_some_and(|frame| frame.fresh);
         let height = (ui.available_height() - 110.0).max(100.0);
         let sidebar = (ui.available_width() * 0.32)
@@ -354,9 +371,12 @@ impl MermaidEditor {
             .min_scrolled_height(0.0)
             .max_height(70.0)
             .show(ui, |ui| {
-                if self.pending.is_some() || self.busy() {
-                    ui.spinner();
-                }
+                crate::ui_ext::loading_icon_slot(
+                    ui,
+                    ui.scope_id().with("mermaid_notice_busy"),
+                    self.pending.is_some() || self.busy(),
+                    "Updating Mermaid…",
+                );
                 if let Some(error) = self.error.as_ref().or(self.parse_error.as_ref()) {
                     if error.starts_with("Graphical editing currently supports") {
                         ui.small(error);
@@ -387,16 +407,15 @@ impl MermaidEditor {
         self.camera.input(ui, response, rect);
         let image = self.camera.image_rect(frame.layout, rect);
         self.paint_notice = frame.paint(ui, rect, image, Default::default(), Color32::WHITE);
-        if !frame.fresh {
-            painter.rect_filled(rect, 4.0, Color32::from_white_alpha(135));
-            painter.text(
-                rect.center_top() + egui::vec2(0.0, 10.0),
-                egui::Align2::CENTER_TOP,
-                "Updating Mermaid…",
-                egui::FontId::proportional(14.0),
-                Color32::DARK_GRAY,
-            );
-        }
+        crate::diagram_preview::paint_updating_badge(
+            &painter,
+            ui,
+            rect,
+            !frame.fresh,
+            "Updating Mermaid…",
+            "mermaid_canvas_updating",
+            palette,
+        );
         let (Some(model), Some(geometry)) = (&self.model, &frame.geometry) else {
             return;
         };

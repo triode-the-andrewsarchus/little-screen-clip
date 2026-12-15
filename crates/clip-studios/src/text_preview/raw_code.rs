@@ -96,10 +96,11 @@ impl TextPreviewState {
                 // virtual ScrollArea with a one-row-high clip rect on some egui backends.
                 // Reserve the viewport explicitly before asking it to virtualize rows.
                 let surface_size = ui.available_size();
-                // The scroll area reports its actual content height below. Use that
-                // measurement from the previous frame to avoid showing a minimap for
-                // files that fit, while still allowing wrapping to affect overflow.
-                let show_minimap = self.minimap_overflows;
+                // Pre-estimate initial overflow from source row count so long documents
+                // reserve the minimap width on frame 1 without a line-wrap jump.
+                let show_minimap = self.minimap_overflows
+                    || (self.minimap_content_height <= 1.0
+                        && (total_rows as f32 * line_height) > surface_size.y);
                 let minimap_width = if show_minimap { MINIMAP_WIDTH } else { 0.0 };
                 let editor_width = (surface_size.x - minimap_width - 6.0).max(64.0);
                 ui.horizontal(|ui| {

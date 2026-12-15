@@ -12,6 +12,7 @@ pub(super) struct WaveEditor {
     pending: Option<Task<Result<Document, String>>>,
     due: Option<Instant>,
     document: Option<Document>,
+    stale: bool,
     error: Option<String>,
     painter: SignalPainter,
 }
@@ -39,7 +40,7 @@ impl WaveEditor {
         if self.source != source {
             self.source = source.into();
             self.pending = None;
-            self.document = None;
+            self.stale = self.document.is_some();
             self.painter.gesture = None;
             self.error = None;
             self.due = Some(Instant::now() + Duration::from_millis(120));
@@ -57,12 +58,19 @@ impl WaveEditor {
                         .get(self.painter.selected)
                         .map_or(String::new(), |lane| lane.name.clone());
                     self.document = Some(document);
+                    self.stale = false;
                 }
                 Err(little_clip_core::JobError::QueueFull) => {
                     self.due = Some(Instant::now() + Duration::from_millis(250))
                 }
-                Ok(Err(error)) => self.error = Some(error),
-                Err(error) => self.error = Some(error.to_string()),
+                Ok(Err(error)) => {
+                    self.stale = false;
+                    self.error = Some(error);
+                }
+                Err(error) => {
+                    self.stale = false;
+                    self.error = Some(error.to_string());
+                }
             }
         }
         if self.pending.is_none() && self.due.is_some_and(|due| Instant::now() >= due) {
@@ -85,19 +93,37 @@ impl WaveEditor {
         palette: &AppPalette,
     ) -> Option<String> {
         self.prepare(ui, source);
-        ui.heading("Signal painter");
+        let updating = self.pending.is_some() || self.due.is_some();
+        ui.horizontal(|ui| {
+            ui.heading("Signal painter");
+            crate::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("wave_editor_busy"),
+                updating,
+                "Updating waveform lanes…",
+            );
+        });
         ui.small("Paint source cells · drag across a lane · timing and labels render below");
         let Some(document) = &self.document else {
             if let Some(error) = &self.error {
                 ui.small(error);
             } else {
-                ui.spinner();
+                crate::ui_ext::loading_slot(
+                    ui,
+                    ui.scope_id().with("wave_editor_initial_parse"),
+                    updating,
+                    Some("Parsing WaveJSON…"),
+                    200.0,
+                    palette,
+                );
             }
             return None;
         };
-        let changed = self
-            .painter
-            .show(ui, document, palette)
+        let stale = self.stale;
+        let changed = ui
+            .add_enabled_ui(!stale, |ui| self.painter.show(ui, document, palette))
+            .inner
+            .filter(|_| !stale)
             .map(|(lane, name, text)| document.replace(source, lane, name, &text));
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -488,8 +514,32 @@ mod tests {
                 .is_none()
         );
         assert!(
-            editor.document.is_none(),
-            "old source geometry must retire immediately"
+            editor.stale,
+            "old source geometry must be marked stale immediately"
+        );
+        assert!(editor.painter.gesture.is_none());
+        assert!(
+            frame(
+                &ctx,
+                &mut editor,
+                &edited,
+                0.5,
+                vec![egui::Event::PointerMoved(start), event(start, true)],
+            )
+            .1
+            .is_none()
+        );
+        assert!(editor.painter.gesture.is_none());
+        assert!(
+            frame(
+                &ctx,
+                &mut editor,
+                &edited,
+                0.6,
+                vec![egui::Event::PointerMoved(end), event(end, false)],
+            )
+            .1
+            .is_none()
         );
         assert!(editor.painter.gesture.is_none());
     }

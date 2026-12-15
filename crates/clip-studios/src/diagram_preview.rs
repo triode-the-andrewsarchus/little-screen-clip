@@ -464,9 +464,17 @@ impl Preview {
     }
 
     pub(crate) fn status_ui(&self, ui: &mut egui::Ui, format: Format) {
-        if self.pending.is_some() || self.due.is_some() {
-            ui.label(format!("Rendering {}…", format.name()));
+        let busy = self.pending.is_some() || self.due.is_some();
+        if busy {
             ui.ctx().request_repaint_after(Duration::from_millis(30));
+        }
+        if crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("diagram_preview_status_busy"),
+            busy,
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        ) {
+            ui.label(format!("Rendering {}…", format.name()));
         }
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -478,6 +486,55 @@ impl Preview {
             ui.colored_label(ui.visuals().warn_fg_color, warning);
         }
     }
+}
+
+/// Paints a non-disruptive debounced corner pill while retained canvas artwork refreshes.
+pub(crate) fn paint_updating_badge(
+    painter: &egui::Painter,
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    updating: bool,
+    label: &str,
+    id_salt: &str,
+    palette: &little_clip_core::palette::AppPalette,
+) {
+    if !crate::ui_ext::debounced_busy(
+        ui.ctx(),
+        ui.scope_id().with(id_salt),
+        updating,
+        crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+    ) {
+        return;
+    }
+    let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+    let font = egui::FontId::proportional(crate::ui_ext::SMALL_FONT_SIZE);
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font, colors.text_primary));
+    let badge_size =
+        galley.size() + egui::vec2(crate::ui_ext::SPACE_SM * 2.0, crate::ui_ext::SPACE_XS * 2.0);
+    let badge_rect = egui::Rect::from_min_size(
+        rect.right_top()
+            + egui::vec2(
+                -(badge_size.x + crate::ui_ext::SPACE_SM),
+                crate::ui_ext::SPACE_SM,
+            ),
+        badge_size,
+    );
+    painter.rect_filled(
+        badge_rect,
+        crate::ui_ext::CONTROL_CORNER_RADIUS,
+        colors.panel,
+    );
+    painter.rect_stroke(
+        badge_rect,
+        crate::ui_ext::CONTROL_CORNER_RADIUS,
+        egui::Stroke::new(1.0_f32, colors.border_subtle),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(
+        badge_rect.min + egui::vec2(crate::ui_ext::SPACE_SM, crate::ui_ext::SPACE_XS),
+        galley,
+        colors.text_primary,
+    );
 }
 
 #[cfg(test)]

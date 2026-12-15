@@ -809,3 +809,62 @@ fn search_background_covers_only_the_matched_part_of_a_token() {
     assert_eq!(highlighted.len(), 1);
     assert_eq!(highlighted[0].byte_range, 2.into()..5.into());
 }
+
+#[test]
+fn search_navigation_buttons_keep_position_between_empty_and_matched_queries() {
+    let ctx = egui::Context::default();
+    crate::ui_ext::configure_workbench_style(&ctx);
+    let palette = AppPalette::default();
+    let mut state = TextPreviewState::from_text(
+        "alpha beta alpha gamma alpha\n".to_owned(),
+        None,
+        &AppConfig::default(),
+    );
+    state.show_find = true;
+
+    let find_button_x = |text: &str, query: &str, time: f64, state: &mut TextPreviewState| -> f32 {
+        state.find_query = query.to_owned();
+        if !query.is_empty() {
+            update_search_matches_and_wait(state);
+        } else {
+            state.update_search_matches();
+        }
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 200.0),
+                )),
+                time: Some(time),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        state.render_search_toolbar(ui, &palette);
+                    });
+                });
+            },
+        );
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.visual_bounding_rect().min.x)
+                }
+                _ => None,
+            })
+            .next()
+            .unwrap_or_else(|| panic!("missing button text {text:?}"))
+    };
+
+    let prev_idle = find_button_x("Prev", "", 0.0, &mut state);
+    let next_idle = find_button_x("Next", "", 0.1, &mut state);
+    let prev_active = find_button_x("Prev", "alpha", 0.2, &mut state);
+    let next_active = find_button_x("Next", "alpha", 0.3, &mut state);
+
+    assert_eq!(prev_idle, prev_active, "Prev shifted horizontally");
+    assert_eq!(next_idle, next_active, "Next shifted horizontally");
+}

@@ -198,6 +198,12 @@ impl TextPreviewState {
     }
 
     pub(super) fn render_search_status_label(&self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let show_searching = crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("text_search_pending"),
+            self.search_pending,
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         let surface = hex_to_c32(&palette.colors.surface_recessed);
         if self.find_query.is_empty() {
             return;
@@ -224,11 +230,13 @@ impl TextPreviewState {
                     .color(hex_to_c32(&palette.diff_del)),
             );
         } else if self.search_pending {
-            ui.label(
-                egui::RichText::new("Searching…")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(hex_to_c32(&palette.colors.text_muted)),
-            );
+            if show_searching {
+                ui.label(
+                    egui::RichText::new("Searching…")
+                        .size(crate::ui_ext::BODY_FONT_SIZE)
+                        .color(hex_to_c32(&palette.colors.text_muted)),
+                );
+            }
         } else if self.match_count == 0 {
             ui.label(
                 egui::RichText::new("No matches")
@@ -313,8 +321,6 @@ impl TextPreviewState {
                         }
                     }
 
-                    self.render_search_status_label(ui, palette);
-
                     let prev_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
                         Some(Icon::ArrowUp),
                         "Prev",
@@ -335,6 +341,8 @@ impl TextPreviewState {
 
                     ui.add_space(crate::ui_ext::SPACE_SM);
                     self.render_search_options(ui, palette);
+
+                    self.render_search_status_label(ui, palette);
                 });
             });
     }

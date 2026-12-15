@@ -484,15 +484,21 @@ impl PdfEditorState {
         }
         match self.navigation.right {
             Some(RightTab::Find) => {
-                if self.navigation.worker.is_some() {
-                    ui.spinner();
-                    ui.label("Reading document text…");
-                }
-                if let Some(error) = &self.navigation.error {
-                    ui.label(error);
-                }
                 if let Some(page) = self.navigation.render_find(ui, ctx) {
                     self.selected_page = Some(page);
+                }
+                let find_status_w = ui.available_width().max(80.0);
+                if let Some(error) = &self.navigation.error {
+                    ui.label(error);
+                } else {
+                    crate::ui_ext::loading_slot(
+                        ui,
+                        ui.scope_id().with("pdf_find_index_busy"),
+                        self.navigation.worker.is_some(),
+                        Some("Reading document text…"),
+                        find_status_w,
+                        palette,
+                    );
                 }
             }
             Some(RightTab::Ocr) => self.render_pdf_ocr_controls(ui, palette),
@@ -515,8 +521,8 @@ impl PdfEditorState {
                 .hint_text("eng")
                 .desired_width(f32::INFINITY),
         );
-        if self.document_tools.ocr_busy() {
-            ui.spinner();
+        let ocr_busy = self.document_tools.ocr_busy();
+        if ocr_busy {
             if ui
                 .add(ButtonRole::Secondary.button("Cancel OCR", palette))
                 .clicked()
@@ -542,6 +548,14 @@ impl PdfEditorState {
         {
             self.start_pdf_ocr();
         }
+        crate::ui_ext::loading_slot(
+            ui,
+            ui.scope_id().with("pdf_ocr_busy"),
+            ocr_busy,
+            Some("Running OCR…"),
+            ui.available_width().max(80.0),
+            palette,
+        );
         ui.label(&self.document_tools.ocr_status);
         ui.label("The searchable copy is saved beside the source and opens here automatically.");
     }

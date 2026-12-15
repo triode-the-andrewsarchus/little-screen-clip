@@ -304,11 +304,7 @@ impl DrawingEditor {
             self.camera.fit_if_ready(frame.layout, rect, frame.fresh);
             self.camera.input(ui, &response, rect);
             let image = self.camera.image_rect(frame.layout, rect);
-            let tint = if frame.fresh {
-                Color32::WHITE
-            } else {
-                Color32::from_white_alpha(120)
-            };
+            let tint = Color32::WHITE;
             let ready = frame.fresh && self.model.is_some() && !self.busy();
             if frame.fresh && !self.busy() {
                 self.ghost = None;
@@ -329,6 +325,15 @@ impl DrawingEditor {
             if let Some(error) = frame.paint(ui, rect, image, motion, tint) {
                 self.parse_error = Some(error);
             }
+            crate::diagram_preview::paint_updating_badge(
+                &painter,
+                ui,
+                rect,
+                !frame.fresh,
+                "Updating drawing…",
+                "drawing_canvas_updating",
+                palette,
+            );
             self.paint_feedback(&painter, rect, palette);
             if response.double_clicked_by(egui::PointerButton::Middle) {
                 self.camera.fitted = false;

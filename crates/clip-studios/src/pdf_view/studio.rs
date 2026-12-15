@@ -208,6 +208,11 @@ impl PdfEditorState {
             .id_salt("pdf-page-thumbnails")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let fallback_dims = self
+                    .pages
+                    .iter()
+                    .find_map(|page| page.raster.as_ref().map(|raster| raster.dimensions()))
+                    .unwrap_or((595, 842));
                 let pages = self
                     .pages
                     .iter()
@@ -217,7 +222,7 @@ impl PdfEditorState {
                             page.raster
                                 .as_ref()
                                 .map(|raster| raster.dimensions())
-                                .unwrap_or((595, 842)),
+                                .unwrap_or(fallback_dims),
                             page.error.is_some(),
                         )
                     })
@@ -355,12 +360,18 @@ impl PdfEditorState {
             }
         } else {
             let error = page.and_then(|page| page.error.as_ref());
+            let show_spinner = crate::ui_ext::debounced_busy(
+                ui.ctx(),
+                ui.scope_id().with("pdf_page_loading"),
+                error.is_none(),
+                crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
             let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
             ui.centered_and_justified(|ui| {
                 if let Some(error) = error {
                     ui.label(egui::RichText::new(error).color(colors.text_primary));
-                } else {
-                    ui.spinner();
+                } else if show_spinner {
+                    ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
                 }
             });
         }

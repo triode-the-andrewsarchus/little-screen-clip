@@ -65,6 +65,7 @@ struct Request {
 pub(crate) struct WireEditor {
     source: Option<Arc<str>>,
     model: Option<Arc<Model>>,
+    model_stale: bool,
     pending: Option<Task<Result<Update, String>>>,
     request: Option<Request>,
     retry: Option<Instant>,
@@ -98,8 +99,14 @@ impl WireEditor {
             let accepted = self.busy();
             self.pending = None;
             self.request = None;
-            self.model = None;
-            self.source = None;
+            if accepted {
+                self.model = None;
+                self.model_stale = false;
+                self.source = None;
+            } else {
+                self.model_stale = self.model.is_some();
+                self.source = Some(Arc::from(source));
+            }
             self.selected = None;
             self.drag = None;
             self.connected.clear();
@@ -127,6 +134,7 @@ impl WireEditor {
                     self.request = None;
                     self.source = Some(update.source.clone());
                     self.model = Some(update.model);
+                    self.model_stale = false;
                     self.parse_error = None;
                     if update.publish {
                         self.edit_error = None;
@@ -155,6 +163,7 @@ impl WireEditor {
         if accepted {
             self.edit_error = Some(error);
         } else {
+            self.model_stale = false;
             self.parse_error = Some(error);
         }
         accepted.then_some(GraphicalUpdate::Failed)
@@ -164,7 +173,10 @@ impl WireEditor {
         if self.source.is_none() {
             self.source = Some(Arc::from(source));
         }
-        if self.pending.is_some() || self.model.is_some() || self.parse_error.is_some() {
+        if self.pending.is_some()
+            || (self.model.is_some() && !self.model_stale)
+            || self.parse_error.is_some()
+        {
             return;
         }
         if self.retry.is_some_and(|at| Instant::now() < at) {
@@ -206,7 +218,12 @@ impl WireEditor {
     }
 
     fn queue(&mut self, edit: Edit) {
-        if self.busy() || self.pending.is_some() || self.model.is_none() {
+        if self.busy()
+            || self.pending.is_some()
+            || self.model.is_none()
+            || self.model_stale
+            || self.parse_error.is_some()
+        {
             return;
         }
         self.drag = None;
@@ -248,6 +265,7 @@ impl WireEditor {
         let frame = preview.native_frame(ui, Format::Wireviz, source);
         let ready = frame.as_ref().is_some_and(|f| f.fresh)
             && self.model.is_some()
+            && !self.model_stale
             && !self.busy()
             && self.pending.is_none();
         let height = (ui.available_height() - 102.0).max(100.0);
@@ -283,9 +301,12 @@ impl WireEditor {
             .min_scrolled_height(0.0)
             .max_height(64.0)
             .show(ui, |ui| {
-                if self.busy() {
-                    ui.spinner();
-                }
+                crate::ui_ext::loading_icon_slot(
+                    ui,
+                    ui.scope_id().with("harness_notice_busy"),
+                    self.busy() || self.pending.is_some(),
+                    "Updating harness…",
+                );
                 if let Some(error) = self.edit_error.as_ref().or(self.parse_error.as_ref()) {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }

@@ -883,15 +883,18 @@ impl Editor {
                         .map_err(|error| error.to_string())
                 });
             }
-            if self.text != self.saved {
-                ui.label("Unsaved changes");
-            }
-            if self.pending.is_some() {
-                ui.spinner();
-            }
             if syntax_format == Some(Format::Excalidraw) {
                 ui.separator();
                 self.history_ui(ui, source_id, palette);
+            }
+            crate::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("text_editor_save_busy"),
+                self.pending.is_some(),
+                "Saving…",
+            );
+            if self.text != self.saved {
+                ui.label("Unsaved changes");
             }
         });
         if ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
