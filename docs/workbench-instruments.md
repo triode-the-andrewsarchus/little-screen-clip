@@ -32,15 +32,21 @@ The [Sunex simulator](https://www.optics-online.com/DISsim.asp) accepts a photog
 ## Speaker box
 
 1. In **Drivers**, enter the manufacturer's Thiele/Small parameters and mounting dimensions for one woofer. Choose the number of matching woofers and the series or parallel wiring in the top bar. **Scale box** can scale net volume and port count as the driver count changes.
-2. In **Box**, choose **Target volume** to find the depth and port length, or **Fixed size** to calculate usable volume and tuning from an existing cabinet. Include brace displacement separately. **Fit baffle** sizes the front and centers the openings.
+2. In **Box**, choose **Target volume** to find the depth and port length, or **Fixed size** to calculate usable volume and tuning from an existing cabinet. Choose a stock thickness and a window, shelf or cross brace. Enter only additional displacement under **Other solids**. **Fit baffle** sizes the front and centers the openings.
 3. Drag the cabinet to orbit, Shift-drag to pan and scroll to zoom. Double-click to fit. Inspect the **Cutaway** and separate the panels with **Explode**.
 4. In **Signal**, set input power, source resistance and any high-pass filter. **Pin design** holds a second curve while editing. **Graphs** links all six measurements at the same frequency. **Swap** exchanges the current design with the pinned one.
-5. In **Baffle & cuts**, drag a hole or type its center. Resolve collisions and insufficient depth before exporting the SVG or CSV. The SVG is a full-size millimeter drawing. The cut list assumes butt joints without saw kerf. Check each cutout against the actual driver drawing.
+5. In **Baffle & cuts**, drag a hole or type its center. Resolve collisions and insufficient depth before exporting the SVG or CSV. The SVG is a full-size millimeter drawing. Stock sizes exclude saw kerf. Wedges and hexagons need trimming and bevels. Check each cutout against the actual driver drawing.
 6. Save the editable JSON in **Project**. Reopen it from disk, paste its contents or drop the file onto the tool. If a load finishes after you edit the design, the newer design stays in place until you explicitly apply the incoming one.
+
+**Box** offers a rectangular shell, a full sloping back (1 in 3), a half-height sloping back (2 in 3) and a regular hexagonal prism. The front stays flat. Depth is the maximum outside depth. **Opposed pairs** places matched drivers on parallel front and rear faces. The count includes both faces. A front driver moves its partner, and the SVG shows the rear as seen from outside. Wire the two cones for simultaneous outward travel. The ducts remain on the front. The brace template follows the baffles in the SVG.
+
+Nominal driver sizes provide starting estimates for the rim, cutout, effective area, depth and displacement. Enter the actual dimensions and the manufacturer's acoustic parameters before building.
+
+![Hexagonal cutaway with opposed drivers, two ducts and a window brace](assets/speaker-opposed.png)
 
 ![Two vented woofers in a cutaway cabinet, response and peak cone travel](assets/speaker-cutaway.png)
 
-The model handles one to eight identical in-phase woofers in a single sealed or vented chamber. It subtracts driver, duct and other displacement. Slot tuning uses an equal-area circular approximation. The simulation uses a linear electrical and mechanical model at constant input voltage, set from the requested power and the array's DC resistance. It estimates half-space SPL at 1 m, peak one-way cone travel, peak vent speed, impedance and group delay from 5 to 300 Hz. Room gain, high-level compression and thermal limits are outside the model. The excursion-based power estimate applies to this sweep and filter only.
+The model handles one to eight identical in-phase woofers in a single sealed or vented chamber. It subtracts driver, duct, brace and other displacement. The response treats the chamber as a single air volume. Panel flex, standing waves and pressure differences across the brace are outside this approximation. Slot tuning uses an equal-area circular approximation. The simulation uses a linear electrical and mechanical model at constant input voltage, set from the requested power and the array's DC resistance. It estimates half-space SPL at 1 m, peak one-way cone travel, peak vent speed, impedance and group delay from 5 to 300 Hz. Room gain, high-level compression and thermal limits are outside the model. The excursion-based power estimate applies to this sweep and filter only.
 
 Checks include the sealed resonance and Q, an independent fourth-order vented response, series and parallel scaling, both high-pass slopes, reverse volume calculations, panel fit and a drawing with a manually relocated port. The enclosure vocabulary follows [Klippel's parameter reference](https://klippel.de/know-how/measurements/transducer-parameters/parameters-of-the-enclosure.html). [Klippel SIM2](https://docs.klippel.de/db-lab/latest/simulation-auralisation/sim2/sim2.html) and [Micka](https://www.micka.de/en/index.php) informed the choice of plots and comparison controls.
 
@@ -170,6 +176,9 @@ Guitars and basses use separate pick-release and decay curves. The guitar also h
 
 ## Elements
 
+Select an element and move across **Phases** to inspect pressure and temperature. The pressure scale is logarithmic. The [data notes](../crates/clip-workbench/src/tools/science/chemistry/phase/SOURCES.md) distinguish measured fits from estimates and document the supported ranges. Formula mass accepts an ordinary period as a hydrate separator. For example, type `CuSO4.5H2O`.
+
+
 Switch between the grid, Benfey spiral, Hyde loops and Moran hexagons. Search, selection, properties and family filtering are shared. Double-click an element or choose **Locate** to zoom to it. Pan by dragging and use **Fit** to see the whole table. All layouts use the current 118 named elements. The cells show relationships, with no size encoding for atomic mass or radius.
 
 ![Periodic table with regular, flat-topped hexagons and a shared element inspector](assets/elements-hex.png)
@@ -181,3 +190,17 @@ The [Royal Society of Chemistry](https://periodic-table.rsc.org/) and [Ptable](h
 [Datawrapper](https://www.datawrapper.de/academy/dark-mode-in-embedded-datawrapper-visualizations) adapts charts to the host appearance. [Office's chart guidelines](https://learn.microsoft.com/en-us/office/dev/add-ins/design/data-visualization-guidelines) keep axes legible while letting the grid recede. [REW](https://www.roomeqwizard.com/help/help/html/overlays.html) shares cursor readings across traces and [Audacity](https://manual.audacityteam.org/man/themes.html) distinguishes levels across themes. Workbench plots use neutral surfaces in both appearances and reserve color for traces, selections and warnings.
 
 Review passes used the running application at 883 × 552, 1177 × 736, 1766 × 993 and 3532 × 1987, plus focused widget tests. Desktop checks included changing parameters by dragging, switching appearances, following live meters and saving a design to a new file. File drops on X11 and Wayland loaded a photo in Optics and a two-driver project in Speaker box. Undo and redo restored the expected designs, and an invalid file left the current design intact. The screenshots above use the project’s own photographs and isolated fixtures.
+
+## Hardware
+
+Open **Hardware** after **Data**, press F13, or use Ctrl+K to find an individual tool.
+
+- **Keyboard tester** starts only after you click **Start test**. The reference layout shows US key positions. Keys outside that layout appear below it. While testing, the workbench routes physical presses and releases to the tester, including Escape and function keys. Desktop shortcuts can still intercept events. Click **Stop test** or switch windows to release capture.
+- **Webcam** uses `v4l2-ctl` from v4l-utils to find capture devices and discrete sizes. Choose a camera and resolution, then **Start preview**. FFmpeg supplies the frames. **Take picture** stops the camera and freezes the frame for PNG export. Changing cameras or leaving the page drops the preview.
+- **HackRF** uses `hackrf_transfer` in receive mode with antenna power and the RF amplifier disabled. Press **Start RX** and click the spectrum or waterfall to tune. The center line marks the selected frequency. The shaded region shows the passband. LNA and VGA change receive gain. The plot reads digital levels in dBFS. **Listen** enables mono audio. Choose WFM for broadcast FM, NFM for narrow FM, AM for envelope detection, USB or LSB for single sideband, or CW for a 700 Hz beat tone. Squelch mutes the audio below the selected channel level. Leaving this page ends reception.
+
+![The keyboard tester distinguishes held keys from previously tested keys](assets/hardware-keyboard.png)
+
+## Calendar and countdowns
+
+Drag across any of the three months in **Time → Date math** to set a range in either direction. In **Timers**, starting a countdown saves its deadline in `countdowns.json` beside the user configuration. A single worker stays in the desktop session while countdowns are active. It sends expiry alerts through the desktop notification service and exits when there are no active timers. A paused timer retains its remaining duration. Delivery requires a running session and a notification service.
