@@ -317,6 +317,98 @@ impl Model3dViewerState {
         }
     }
 
+    fn render_control_buttons(
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        enabled: bool,
+        auto_rotate: bool,
+        wireframe: bool,
+        up_axis: UpAxis,
+        reverse: bool,
+    ) -> (bool, bool, bool, bool) {
+        let mut auto_rot_clicked = false;
+        let mut wire_clicked = false;
+        let mut axis_clicked = false;
+        let mut reset_clicked = false;
+
+        let (auto_rot_label, auto_rot_icon) = if auto_rotate {
+            ("Pause Rotation", Icon::Pause)
+        } else {
+            ("Auto-Rotate", Icon::Play)
+        };
+        let auto_rot_w =
+            crate::ui_ext::equal_button_width(ui, &["Pause Rotation", "Auto-Rotate"], true);
+        let auto_rot_btn = clip_ui::buttons::ButtonRole::Primary
+            .button_with_icon(Some(auto_rot_icon), auto_rot_label, palette)
+            .min_size(Vec2::new(auto_rot_w, crate::ui_ext::CONTROL_HEIGHT));
+
+        let (wire_label, wire_icon) = if wireframe {
+            ("Shaded", Icon::Palette)
+        } else {
+            ("Wireframe", Icon::Teapot)
+        };
+        let wire_w = crate::ui_ext::equal_button_width(ui, &["Shaded", "Wireframe"], true);
+        let wire_btn = clip_ui::buttons::ButtonRole::Primary
+            .button_with_icon(Some(wire_icon), wire_label, palette)
+            .min_size(Vec2::new(wire_w, crate::ui_ext::CONTROL_HEIGHT));
+
+        let axis_label = match up_axis {
+            UpAxis::ZUp => "Axis: Z-Up",
+            UpAxis::YUp => "Axis: Y-Up",
+        };
+        let axis_w = crate::ui_ext::equal_button_width(ui, &["Axis: Z-Up", "Axis: Y-Up"], true);
+        let axis_btn = clip_ui::buttons::ButtonRole::Secondary
+            .button_with_icon(Some(Icon::ArrowUp), axis_label, palette)
+            .min_size(Vec2::new(axis_w, crate::ui_ext::CONTROL_HEIGHT));
+
+        let reset_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+            Some(Icon::RotateCcw),
+            "Reset View",
+            palette,
+        );
+
+        let axis_tooltip =
+            "Toggle between Z-Up (standard 3D printing / CAD) and Y-Up (3D graphics convention)";
+
+        if reverse {
+            if ui.add_enabled(enabled, reset_btn).clicked() {
+                reset_clicked = true;
+            }
+            if ui
+                .add_enabled(enabled, axis_btn)
+                .on_hover_text(axis_tooltip)
+                .clicked()
+            {
+                axis_clicked = true;
+            }
+            if ui.add_enabled(enabled, wire_btn).clicked() {
+                wire_clicked = true;
+            }
+            if ui.add_enabled(enabled, auto_rot_btn).clicked() {
+                auto_rot_clicked = true;
+            }
+        } else {
+            if ui.add_enabled(enabled, auto_rot_btn).clicked() {
+                auto_rot_clicked = true;
+            }
+            if ui.add_enabled(enabled, wire_btn).clicked() {
+                wire_clicked = true;
+            }
+            if ui
+                .add_enabled(enabled, axis_btn)
+                .on_hover_text(axis_tooltip)
+                .clicked()
+            {
+                axis_clicked = true;
+            }
+            if ui.add_enabled(enabled, reset_btn).clicked() {
+                reset_clicked = true;
+            }
+        }
+
+        (auto_rot_clicked, wire_clicked, axis_clicked, reset_clicked)
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "Shared toolbar helper keeps loading and ready viewer states aligned without borrowing self"
@@ -331,10 +423,7 @@ impl Model3dViewerState {
         wireframe: bool,
         up_axis: UpAxis,
     ) -> (bool, bool, bool, bool) {
-        let mut auto_rot_clicked = false;
-        let mut wire_clicked = false;
-        let mut axis_clicked = false;
-        let mut reset_clicked = false;
+        let mut clicked = (false, false, false, false);
 
         egui::Frame::NONE
             .fill(b_low)
@@ -347,71 +436,19 @@ impl Model3dViewerState {
                 // Keep every viewer action one click away while allowing
                 // the controls to wrap on narrower fixed popup sizes.
                 ui.horizontal_wrapped(|ui| {
-                    if !enabled {
-                        ui.disable();
-                    }
-                    let (auto_rot_label, auto_rot_icon) = if auto_rotate {
-                        ("Pause Rotation", Icon::Pause)
-                    } else {
-                        ("Auto-Rotate", Icon::Play)
-                    };
-                    let auto_rot_w = crate::ui_ext::equal_button_width(
+                    clicked = Self::render_control_buttons(
                         ui,
-                        &["Pause Rotation", "Auto-Rotate"],
-                        true,
-                    );
-                    let auto_rot_btn = clip_ui::buttons::ButtonRole::Primary
-                        .button_with_icon(Some(auto_rot_icon), auto_rot_label, palette)
-                        .min_size(Vec2::new(auto_rot_w, crate::ui_ext::CONTROL_HEIGHT));
-                    if ui.add(auto_rot_btn).clicked() {
-                        auto_rot_clicked = true;
-                    }
-
-                    let (wire_label, wire_icon) = if wireframe {
-                        ("Shaded", Icon::Palette)
-                    } else {
-                        ("Wireframe", Icon::Teapot)
-                    };
-                    let wire_w =
-                        crate::ui_ext::equal_button_width(ui, &["Shaded", "Wireframe"], true);
-                    let wire_btn = clip_ui::buttons::ButtonRole::Primary
-                        .button_with_icon(Some(wire_icon), wire_label, palette)
-                        .min_size(Vec2::new(wire_w, crate::ui_ext::CONTROL_HEIGHT));
-                    if ui.add(wire_btn).clicked() {
-                        wire_clicked = true;
-                    }
-
-                    let axis_label = match up_axis {
-                        UpAxis::ZUp => "Axis: Z-Up",
-                        UpAxis::YUp => "Axis: Y-Up",
-                    };
-                    let axis_w =
-                        crate::ui_ext::equal_button_width(ui, &["Axis: Z-Up", "Axis: Y-Up"], true);
-                    let axis_btn = clip_ui::buttons::ButtonRole::Secondary
-                        .button_with_icon(Some(Icon::ArrowUp), axis_label, palette)
-                        .min_size(Vec2::new(axis_w, crate::ui_ext::CONTROL_HEIGHT));
-                    if ui
-                        .add(axis_btn)
-                        .on_hover_text(
-                            "Toggle between Z-Up (standard 3D printing / CAD) and Y-Up (3D graphics convention)",
-                        )
-                        .clicked()
-                    {
-                        axis_clicked = true;
-                    }
-
-                    let reset_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                        Some(Icon::RotateCcw),
-                        "Reset View",
                         palette,
+                        enabled,
+                        auto_rotate,
+                        wireframe,
+                        up_axis,
+                        false,
                     );
-                    if ui.add(reset_btn).clicked() {
-                        reset_clicked = true;
-                    }
                 });
             });
 
-        (auto_rot_clicked, wire_clicked, axis_clicked, reset_clicked)
+        clicked
     }
 
     fn render_loading(
@@ -427,26 +464,41 @@ impl Model3dViewerState {
         let b_med = crate::hex_to_c32(&palette.colors.surface_panel);
         let now = crate::ui_ext::feedback_time();
         egui::Frame::NONE.fill(bg).show(ui, |ui| {
+            let controls_in_header = ui.available_width() >= 900.0;
             let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
                 .with_badge("Parsing 3D Model...".to_string(), None)
                 .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close")
                 .with_footer_readout("Loading mesh geometry…");
-            let _ = shell.render_header(ui, |_ui| {});
+            let _ = shell.render_header(ui, |ui| {
+                if controls_in_header {
+                    let _ = Self::render_control_buttons(
+                        ui,
+                        palette,
+                        false,
+                        self.auto_rotate,
+                        self.wireframe,
+                        self.up_axis,
+                        true,
+                    );
+                }
+            });
 
             ui.add_space(crate::ui_ext::SPACE_XS);
-            let _ = Self::render_toolbar(
-                ui,
-                palette,
-                b_low,
-                b_med,
-                false,
-                self.auto_rotate,
-                self.wireframe,
-                self.up_axis,
-            );
-            ui.add_space(crate::ui_ext::SPACE_XS);
-            ui.separator();
-            ui.add_space(crate::ui_ext::SPACE_XS);
+            if !controls_in_header {
+                let _ = Self::render_toolbar(
+                    ui,
+                    palette,
+                    b_low,
+                    b_med,
+                    false,
+                    self.auto_rotate,
+                    self.wireframe,
+                    self.up_axis,
+                );
+                ui.add_space(crate::ui_ext::SPACE_XS);
+                ui.separator();
+                ui.add_space(crate::ui_ext::SPACE_XS);
+            }
 
             let toast_tuple = self.status_toast.active(now).cloned();
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -576,6 +628,7 @@ impl Model3dViewerState {
         let mut reset_clicked = false;
 
         egui::Frame::NONE.fill(bg).show(ui, |ui| {
+            let controls_in_header = ui.available_width() >= 900.0;
             let info_badge = format!(
                 "{} • {} triangles • {:.1}×{:.1}×{:.1} mm",
                 format_badge, tri_count, size_x, size_y, size_z
@@ -599,7 +652,20 @@ impl Model3dViewerState {
                     self.zoom
                 ));
 
-            let clicked_hatch = shell.render_header(ui, |_ui| {});
+            let mut header_clicked = (false, false, false, false);
+            let clicked_hatch = shell.render_header(ui, |ui| {
+                if controls_in_header {
+                    header_clicked = Self::render_control_buttons(
+                        ui,
+                        palette,
+                        true,
+                        auto_rotate,
+                        wireframe,
+                        up_axis,
+                        true,
+                    );
+                }
+            });
             if let Some(0) = clicked_hatch {
                 if let Some(ref p) = self.path {
                     EscapeHatchLauncher::launch(
@@ -615,18 +681,21 @@ impl Model3dViewerState {
                 }
             }
 
-            ui.add_space(crate::ui_ext::SPACE_XS);
-
-            let (rot, wire, axis_clicked, reset) = Self::render_toolbar(
-                ui,
-                palette,
-                b_low,
-                b_med,
-                true,
-                auto_rotate,
-                wireframe,
-                up_axis,
-            );
+            let (rot, wire, axis_clicked, reset) = if controls_in_header {
+                header_clicked
+            } else {
+                ui.add_space(crate::ui_ext::SPACE_XS);
+                Self::render_toolbar(
+                    ui,
+                    palette,
+                    b_low,
+                    b_med,
+                    true,
+                    auto_rotate,
+                    wireframe,
+                    up_axis,
+                )
+            };
             auto_rot_clicked = rot;
             wire_clicked = wire;
             reset_clicked = reset;
@@ -659,8 +728,10 @@ impl Model3dViewerState {
             }
 
             ui.add_space(crate::ui_ext::SPACE_XS);
-            ui.separator();
-            ui.add_space(crate::ui_ext::SPACE_XS);
+            if !controls_in_header {
+                ui.separator();
+                ui.add_space(crate::ui_ext::SPACE_XS);
+            }
 
             let toast_tuple = self.status_toast.active(now).cloned();
             // Place the footer first in a bottom-up region. Its actual wrapped height is

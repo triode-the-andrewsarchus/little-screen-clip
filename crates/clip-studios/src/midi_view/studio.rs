@@ -144,7 +144,12 @@ impl MidiViewerState {
                     ));
                 }
 
-                let clicked_hatch = shell.render_header(ui, |_ui| {});
+                let zoom_in_header = ui.available_width() >= 760.0;
+                let clicked_hatch = shell.render_header(ui, |ui| {
+                    if zoom_in_header {
+                        zoom_action = ui_ext::zoom_control_bar(ui, zoom_pct, palette);
+                    }
+                });
                 if let Some(0) = clicked_hatch {
                     if let Some(ref p) = self.path {
                         EscapeHatchLauncher::launch("MuseScore", "mscore", p, &mut self.status_toast, now);
@@ -321,9 +326,15 @@ impl MidiViewerState {
                                     }
                                 }
 
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                zoom_action = ui_ext::zoom_control_bar(ui, zoom_pct, palette);
-                            });
+                            if !zoom_in_header {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        zoom_action =
+                                            ui_ext::zoom_control_bar(ui, zoom_pct, palette);
+                                    },
+                                );
+                            }
                         });
                     });
 

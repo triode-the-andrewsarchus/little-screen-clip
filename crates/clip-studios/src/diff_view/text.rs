@@ -40,6 +40,22 @@ impl DiffViewerState {
             });
     }
 
+    pub(super) fn render_text_mode_header_actions(&mut self, ui: &mut egui::Ui) {
+        let mut changed = false;
+        changed |= clip_ui::buttons::choice(ui, &mut self.mode, DiffDisplayMode::Inline, "Unified")
+            .changed();
+        changed |= clip_ui::buttons::choice(
+            ui,
+            &mut self.mode,
+            DiffDisplayMode::SideBySide,
+            "Side-by-Side",
+        )
+        .changed();
+        if changed {
+            self.recompute();
+        }
+    }
+
     pub(super) fn render_text_toolbar(
         &mut self,
         ui: &mut egui::Ui,

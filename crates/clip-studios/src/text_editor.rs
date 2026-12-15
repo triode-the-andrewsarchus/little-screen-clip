@@ -394,6 +394,7 @@ impl TextSession {
             }
             if matches!(self.mode, Mode::Edit | Mode::Diagram) {
                 self.preview.cancel_diagram_previews();
+                let actions_in_header = ui.available_width() >= 680.0;
                 let mut shell = crate::shell::StudioShell::new(
                     editor
                         .path
@@ -404,14 +405,25 @@ impl TextSession {
                     palette,
                     close,
                 );
-                shell.render_header(ui, |_| {});
+                if editor.text != editor.saved {
+                    shell = shell.with_badge(
+                        "Unsaved",
+                        Some(crate::ui_appearance::WorkbenchColors::from_palette(palette).warning),
+                    );
+                }
                 let syntax_format = self.diagram.as_ref().map(|(format, _)| *format);
+                let source_id = editor.id;
+                shell.render_header(ui, |ui| {
+                    if actions_in_header {
+                        editor.action_controls(ui, palette, syntax_format, source_id, false);
+                    }
+                });
                 let diagram = if self.mode == Mode::Diagram {
                     self.diagram.as_mut()
                 } else {
                     None
                 };
-                editor.ui(ui, palette, syntax_format, diagram);
+                editor.ui(ui, palette, syntax_format, diagram, !actions_in_header);
                 return;
             }
         }
@@ -543,20 +555,36 @@ impl Editor {
             })
         };
         let busy = self.graphic_busy();
-        ui.horizontal(|ui| {
-            undo |= ui
-                .add_enabled(
-                    !busy && history.has_undo(&current),
-                    ButtonRole::Secondary.button("Undo", palette),
-                )
-                .clicked();
-            redo |= ui
-                .add_enabled(
-                    !busy && history.has_redo(&current),
-                    ButtonRole::Secondary.button("Redo", palette),
-                )
-                .clicked();
-        });
+        let can_undo = !busy && history.has_undo(&current);
+        let can_redo = !busy && history.has_redo(&current);
+        match ui.layout().main_dir() {
+            egui::Direction::RightToLeft => {
+                redo |= ui
+                    .add_enabled(can_redo, ButtonRole::Secondary.button("Redo", palette))
+                    .clicked();
+                undo |= ui
+                    .add_enabled(can_undo, ButtonRole::Secondary.button("Undo", palette))
+                    .clicked();
+            }
+            egui::Direction::LeftToRight => {
+                undo |= ui
+                    .add_enabled(can_undo, ButtonRole::Secondary.button("Undo", palette))
+                    .clicked();
+                redo |= ui
+                    .add_enabled(can_redo, ButtonRole::Secondary.button("Redo", palette))
+                    .clicked();
+            }
+            _ => {
+                ui.horizontal(|ui| {
+                    undo |= ui
+                        .add_enabled(can_undo, ButtonRole::Secondary.button("Undo", palette))
+                        .clicked();
+                    redo |= ui
+                        .add_enabled(can_redo, ButtonRole::Secondary.button("Redo", palette))
+                        .clicked();
+                });
+            }
+        }
         if busy {
             if undo {
                 self.after_gesture.push(AfterGesture::Undo);
@@ -841,6 +869,60 @@ impl Editor {
         });
     }
 
+    fn action_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        syntax_format: Option<little_clip_core::diagram::Format>,
+        source_id: egui::Id,
+        show_unsaved_label: bool,
+    ) {
+        let save_enabled = self.pending.is_none() && !self.graphic_busy();
+        let save_as_enabled = !self.graphic_busy();
+        let is_excalidraw = syntax_format == Some(Format::Excalidraw);
+
+        if ui
+            .add_enabled(save_enabled, ButtonRole::Primary.button("Save", palette))
+            .clicked()
+        {
+            self.request_save();
+        }
+        if ui
+            .add_enabled(
+                save_as_enabled,
+                ButtonRole::Secondary.button("Save As…", palette),
+            )
+            .clicked()
+        {
+            self.save_as = true;
+        }
+        if ui
+            .add_enabled(
+                save_enabled,
+                ButtonRole::Secondary.button("Copy source", palette),
+            )
+            .clicked()
+        {
+            self.copy_source(|text| {
+                little_clip_core::copy_text_to_system_clipboard(text)
+                    .map_err(|error| error.to_string())
+            });
+        }
+        if is_excalidraw {
+            ui.separator();
+            self.history_ui(ui, source_id, palette);
+        }
+        crate::ui_ext::loading_icon_slot(
+            ui,
+            ui.scope_id().with("text_editor_save_busy"),
+            self.pending.is_some(),
+            "Saving…",
+        );
+        if show_unsaved_label && self.text != self.saved {
+            ui.label("Unsaved changes");
+        }
+    }
+
     fn ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -850,53 +932,14 @@ impl Editor {
             little_clip_core::diagram::Format,
             Box<crate::diagram_preview::Preview>,
         )>,
+        show_action_bar: bool,
     ) {
         let source_id = self.id;
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    self.pending.is_none() && !self.graphic_busy(),
-                    ButtonRole::Primary.button("Save", palette),
-                )
-                .clicked()
-            {
-                self.request_save();
-            }
-            if ui
-                .add_enabled(
-                    !self.graphic_busy(),
-                    ButtonRole::Secondary.button("Save As…", palette),
-                )
-                .clicked()
-            {
-                self.save_as = true;
-            }
-            if ui
-                .add_enabled(
-                    self.pending.is_none() && !self.graphic_busy(),
-                    ButtonRole::Secondary.button("Copy source", palette),
-                )
-                .clicked()
-            {
-                self.copy_source(|text| {
-                    little_clip_core::copy_text_to_system_clipboard(text)
-                        .map_err(|error| error.to_string())
-                });
-            }
-            if syntax_format == Some(Format::Excalidraw) {
-                ui.separator();
-                self.history_ui(ui, source_id, palette);
-            }
-            crate::ui_ext::loading_icon_slot(
-                ui,
-                ui.scope_id().with("text_editor_save_busy"),
-                self.pending.is_some(),
-                "Saving…",
-            );
-            if self.text != self.saved {
-                ui.label("Unsaved changes");
-            }
-        });
+        if show_action_bar {
+            ui.horizontal(|ui| {
+                self.action_controls(ui, palette, syntax_format, source_id, true);
+            });
+        }
         if ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
             self.request_save();
         }

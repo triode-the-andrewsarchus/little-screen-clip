@@ -64,9 +64,11 @@ impl DiffViewerState {
         egui::Frame::NONE
             .fill(crate::hex_to_c32(&palette.colors.canvas))
             .show(ui, |ui| {
+                let fold_text_modes = !self.is_image() && ui.available_width() >= 760.0;
                 // Zone 1: Header
-                let clicked_hatch =
-                    shell.render_header(ui, |ui| self.render_header_actions(ui, palette, now));
+                let clicked_hatch = shell.render_header(ui, |ui| {
+                    self.render_header_actions(ui, palette, now, fold_text_modes)
+                });
 
                 if clicked_hatch.is_some() {
                     self.trigger_escape_hatch(now);
@@ -76,22 +78,26 @@ impl DiffViewerState {
                     return;
                 }
 
-                ui.add_space(crate::ui_ext::SPACE_XS);
+                if self.is_image() || !fold_text_modes {
+                    ui.add_space(crate::ui_ext::SPACE_XS);
 
-                // Zone 2: Mode Toolbar
-                if self.is_image() {
-                    ui.horizontal_wrapped(|ui| {
-                        graphical::toolbar(ui, &mut self.image_mode, palette);
-                        if !self.is_svg() && self.image_mode == ImageDiffViewMode::Overlay {
-                            ui.separator();
-                            self.render_image_tolerance(ui, palette);
-                        }
-                    });
+                    // Zone 2: Mode Toolbar
+                    if self.is_image() {
+                        ui.horizontal_wrapped(|ui| {
+                            graphical::toolbar(ui, &mut self.image_mode, palette);
+                            if !self.is_svg() && self.image_mode == ImageDiffViewMode::Overlay {
+                                ui.separator();
+                                self.render_image_tolerance(ui, palette);
+                            }
+                        });
+                    } else {
+                        self.render_text_toolbar(ui, palette);
+                    }
+
+                    ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
                 } else {
-                    self.render_text_toolbar(ui, palette);
+                    ui.add_space(crate::ui_ext::SPACE_XS);
                 }
-
-                ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
 
                 // Zone 3: Main comparison viewport
                 let footer_h = 28.0;
@@ -123,7 +129,13 @@ impl DiffViewerState {
         }
     }
 
-    fn render_header_actions(&mut self, ui: &mut egui::Ui, palette: &AppPalette, now: f64) {
+    fn render_header_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        now: f64,
+        fold_text_modes: bool,
+    ) {
         let swap = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
             Some(Icon::Swap),
             "Swap [S]",
@@ -159,6 +171,10 @@ impl DiffViewerState {
             .clicked()
         {
             self.copy_current_diff(ui.ctx(), now);
+        }
+        if fold_text_modes {
+            ui.separator();
+            self.render_text_mode_header_actions(ui);
         }
     }
 
