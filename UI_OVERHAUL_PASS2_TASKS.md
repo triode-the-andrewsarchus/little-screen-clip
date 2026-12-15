@@ -66,7 +66,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-studios/src/{text_editor,text_editor_wave,text_editor_wireviz,text_editor_drawing,diagram_preview}.rs`, `text_editor/mermaid.rs`, `text_editor_wireviz/canvas.rs`, `text_preview/{search,raw_code}.rs`, `pdf_view/{navigation,studio}.rs`.
   - Retain previous parsed model while re-parsing in WaveDrom/Mermaid/WireViz with a subtle debounced corner pill (no white washout veil); anchor text search nav buttons after input; pre-estimate minimap overflow; stabilize Undo/Redo, Excalidraw controls, PDF Find/OCR spinners, and initial thumbnail aspect.
 
-- [ ] **B13 — Specialized Viewers startup, indexing, and loading banners**:
+- [x] **B13 — Specialized Viewers startup, indexing, and loading banners**:
   - `crates/clip-file-manager/src/file_manager/{geography/viewer/assets_panel.rs,terrain_download.rs,constellation/ui/controls.rs,constellation/pack_shelf_ui.rs,database/mod.rs,packets_view/filter_ui.rs,signal_view/session.rs,system/inspector.rs}`.
   - Convert jumping banners (including 5 s pad-height resize in `pack_shelf_ui.rs`) into fixed-slot or overlay indicators.
 

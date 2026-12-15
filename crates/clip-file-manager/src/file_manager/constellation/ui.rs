@@ -196,12 +196,12 @@ impl ConstellationState {
             .inner_margin(egui::Margin::symmetric(8, 0))
             .show(ui, |ui| {
                 self.render_toolbar(ui, current_folder, on_play_sample, palette);
-                self.render_indexing_progress(ui, palette);
             });
 
         // Paint the divider at the canvas boundary instead of reserving a
         // separator row whose lower padding leaves an extra empty top border.
         let canvas_bounds = ui.available_rect_before_wrap();
+        self.render_indexing_progress(ui, canvas_bounds, palette);
         ui.painter().hline(
             (canvas_bounds.left() + 8.0)..=(canvas_bounds.right() - 8.0),
             canvas_bounds.top(),

@@ -3,52 +3,86 @@ use clip_ui::buttons::ButtonRole;
 use little_clip_core::palette::AppPalette;
 
 impl ConstellationState {
-    pub(super) fn render_indexing_progress(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+    pub(super) fn render_indexing_progress(
+        &mut self,
+        ui: &mut egui::Ui,
+        canvas_bounds: Rect,
+        palette: &AppPalette,
+    ) {
+        let show_active = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("constellation-indexing"),
+            self.active_job.is_some(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         let Some(status) = self.indexing_status.clone() else {
             return;
         };
-        ui.separator();
-        if self.active_job.is_some() {
-            let elapsed = self
-                .indexing_started
-                .map_or(0.0, |started| started.elapsed().as_secs_f32());
-            let text = self.indexing_progress.map_or_else(
-                || format!("Discovering samples · {elapsed:.1}s"),
-                |progress| format!("{:.0}% · {elapsed:.1}s", progress * 100.0),
-            );
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - 85.0).max(20.0);
-                ui.add(
-                    egui::ProgressBar::new(self.indexing_progress.unwrap_or(0.0))
-                        .fill(ui.visuals().widgets.active.fg_stroke.color)
-                        .animate(true)
-                        .desired_width(width)
-                        .text(text),
-                );
-                if ui
-                    .add(ButtonRole::Secondary.button("Cancel", palette))
-                    .clicked()
-                {
-                    self.cancel_indexing();
-                }
-            });
-            ui.label(
-                egui::RichText::new(status)
-                    .small()
-                    .monospace()
-                    .color(ui.visuals().weak_text_color()),
-            );
-        } else {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(status);
-                if ui
-                    .add(ButtonRole::Secondary.button("Dismiss", palette).small())
-                    .clicked()
-                {
-                    self.indexing_status = None;
-                }
-            });
+        if self.active_job.is_some() && !show_active {
+            return;
         }
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+        egui::Area::new(ui.scope_id().with("constellation-indexing-overlay"))
+            .order(egui::Order::Foreground)
+            .fade_in(false)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(Pos2::new(
+                canvas_bounds.left() + 12.0,
+                (canvas_bounds.bottom() - 12.0).max(canvas_bounds.top() + 48.0),
+            ))
+            .show(ui.ctx(), |ui| {
+                ui.set_max_width((canvas_bounds.width() - 24.0).clamp(220.0, 440.0));
+                egui::Frame::NONE
+                    .fill(colors.panel)
+                    .stroke(Stroke::new(1.0_f32, colors.border_subtle))
+                    .corner_radius(egui::CornerRadius::from(
+                        clip_ui::ui_ext::CONTROL_CORNER_RADIUS,
+                    ))
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        if self.active_job.is_some() {
+                            let elapsed = self
+                                .indexing_started
+                                .map_or(0.0, |started| started.elapsed().as_secs_f32());
+                            let text = self.indexing_progress.map_or_else(
+                                || format!("Discovering samples · {elapsed:.1}s"),
+                                |progress| format!("{:.0}% · {elapsed:.1}s", progress * 100.0),
+                            );
+                            ui.horizontal(|ui| {
+                                let width = (ui.available_width() - 85.0).max(20.0);
+                                ui.add(
+                                    egui::ProgressBar::new(self.indexing_progress.unwrap_or(0.0))
+                                        .fill(ui.visuals().widgets.active.fg_stroke.color)
+                                        .animate(true)
+                                        .desired_width(width)
+                                        .text(text),
+                                );
+                                if ui
+                                    .add(ButtonRole::Secondary.button("Cancel", palette))
+                                    .clicked()
+                                {
+                                    self.cancel_indexing();
+                                }
+                            });
+                            ui.label(
+                                egui::RichText::new(status)
+                                    .small()
+                                    .monospace()
+                                    .color(colors.text_muted),
+                            );
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(status);
+                                if ui
+                                    .add(ButtonRole::Secondary.button("Dismiss", palette).small())
+                                    .clicked()
+                                {
+                                    self.indexing_status = None;
+                                }
+                            });
+                        }
+                    });
+            });
     }
 
     pub(super) fn render_toolbar(

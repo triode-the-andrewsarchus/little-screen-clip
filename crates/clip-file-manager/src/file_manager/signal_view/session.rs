@@ -178,9 +178,14 @@ impl Unavailable {
                 }
             }
             if self.pending.is_some() {
-                ui.spinner();
                 ui.ctx().request_repaint_after(Duration::from_millis(35));
             }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("signal-relink-pending"),
+                self.pending.is_some(),
+                "Relinking recording…",
+            );
         });
         let remove = may_remove && ui.small_button("Remove source").clicked();
         if reveal {
@@ -731,29 +736,37 @@ impl Viewer {
         let idle = self.session.pending.is_none();
         let unapplied = self.derived.has_draft_edits();
         let may_save = idle && self.session.form.is_none() && !unapplied;
-        if ui
-            .add_enabled(may_save, egui::Button::new("Save analysis"))
-            .clicked()
-        {
+        let save_response = ui.add_enabled(may_save, egui::Button::new("Save analysis"));
+        let save_response = if unapplied {
+            save_response.on_disabled_hover_text("Apply or cancel the equation draft to save")
+        } else {
+            save_response
+        };
+        if save_response.clicked() {
             if self.session.file.is_none() {
                 self.begin_save_as();
             } else {
                 self.save_open_recipe(ui.ctx());
             }
         }
-        if self.session.file.is_some()
-            && ui
-                .add_enabled(may_save, egui::Button::new("Save as"))
-                .clicked()
-        {
-            self.begin_save_as();
+        if self.session.file.is_some() {
+            let save_as_response = ui.add_enabled(may_save, egui::Button::new("Save as"));
+            let save_as_response = if unapplied {
+                save_as_response
+                    .on_disabled_hover_text("Apply or cancel the equation draft to save")
+            } else {
+                save_as_response
+            };
+            if save_as_response.clicked() {
+                self.begin_save_as();
+            }
         }
-        if !idle {
-            ui.spinner();
-            ui.weak("Saving analysis…");
-        } else if unapplied {
-            ui.weak("Apply or cancel the equation draft to save");
-        }
+        clip_ui::ui_ext::loading_icon_slot(
+            ui,
+            ui.scope_id().with("signal-save-pending"),
+            !idle,
+            "Saving analysis…",
+        );
     }
 
     fn begin_save_as(&mut self) {
@@ -776,7 +789,11 @@ impl Viewer {
         self.session.message = None;
     }
 
-    pub(super) fn save_form(&mut self, ui: &mut Ui) {
+    pub(super) fn save_form(
+        &mut self,
+        ui: &mut Ui,
+        palette: &little_clip_core::palette::AppPalette,
+    ) {
         let may_save = !self.derived.has_draft_edits();
         if let Some(form) = &mut self.session.form {
             let pending = self.session.pending.is_some();
@@ -808,14 +825,47 @@ impl Viewer {
                 self.session.form = None;
             }
         }
-        if let Some(message) = &self.session.message {
-            match message {
-                Ok(text) => {
-                    ui.weak(text);
-                }
-                Err(text) => {
-                    ui.colored_label(ui.visuals().error_fg_color, text);
-                }
+        if let Some(message) = self.session.message.clone() {
+            let host = ui.available_rect_before_wrap();
+            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+            let mut dismiss = false;
+            egui::Area::new(ui.scope_id().with("signal-save-message"))
+                .order(egui::Order::Foreground)
+                .fade_in(false)
+                .pivot(egui::Align2::RIGHT_TOP)
+                .fixed_pos(egui::pos2(host.right() - 8.0, host.top() + 8.0))
+                .show(ui.ctx(), |ui| {
+                    ui.set_max_width((host.width() - 24.0).clamp(180.0, 460.0));
+                    egui::Frame::NONE
+                        .fill(colors.panel)
+                        .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
+                        .corner_radius(egui::CornerRadius::from(
+                            clip_ui::ui_ext::CONTROL_CORNER_RADIUS,
+                        ))
+                        .inner_margin(egui::Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                match &message {
+                                    Ok(text) => ui.label(
+                                        egui::RichText::new(text).color(colors.text_secondary),
+                                    ),
+                                    Err(text) => ui.colored_label(colors.warning, text),
+                                };
+                                if ui
+                                    .add(
+                                        clip_ui::buttons::ButtonRole::Secondary
+                                            .button("Dismiss", palette)
+                                            .small(),
+                                    )
+                                    .clicked()
+                                {
+                                    dismiss = true;
+                                }
+                            });
+                        });
+                });
+            if dismiss {
+                self.session.message = None;
             }
         }
     }

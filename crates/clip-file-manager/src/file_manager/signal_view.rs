@@ -217,7 +217,7 @@ impl Viewer {
             shell = shell.with_badge("Modified", Some(ui.visuals().warn_fg_color));
         }
         shell.render_header(ui, |_| {});
-        self.controls(ui);
+        self.controls(ui, palette);
         self.align_recordings(ui);
         if let [source] = &mut self.sources[..]
             && source.clock == Clock::default()
@@ -251,7 +251,7 @@ impl Viewer {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui) {
+    fn controls(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let grouped = self.compares_recordings();
         if grouped {
             self.comparison.reconcile(&self.sources);
@@ -297,7 +297,7 @@ impl Viewer {
         if self.show_offsets && self.sources.len() > 1 {
             self.offset_controls(ui);
         }
-        self.save_form(ui);
+        self.save_form(ui, palette);
     }
 
     fn offset_controls(&mut self, ui: &mut Ui) {

@@ -143,7 +143,7 @@ impl Viewer {
         ui.scope(|ui| {
             ui.spacing_mut().interact_size.y = 24.0;
             ui.spacing_mut().button_padding.y = 2.0;
-            self.controls(ui, copies);
+            self.controls(ui, copies, palette);
         });
         self.timeline(ui, colors);
         ui.push_id(self.conversation_visit.is_some(), |ui| {
@@ -159,7 +159,7 @@ impl Viewer {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui, copies: &mut Copies) {
+    fn controls(&mut self, ui: &mut Ui, copies: &mut Copies, palette: &AppPalette) {
         ui.horizontal_wrapped(|ui| {
             ui.strong(capture::name(self.summary.format));
             if let Some(index) = &self.index {
@@ -211,7 +211,7 @@ impl Viewer {
             }
             ui.checkbox(&mut self.protocol_colors, "Protocol colors");
         });
-        self.filter_controls(ui);
+        self.filter_controls(ui, palette);
         if let Some(error) = self.error.as_deref() {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }

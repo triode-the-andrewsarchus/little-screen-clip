@@ -66,6 +66,7 @@ enum Mode {
 pub(super) struct Viewer {
     document: Arc<Document>,
     selected: usize,
+    loaded_table: Option<usize>,
     mode: Mode,
     page: Option<Page>,
     grid: Option<InlineSpreadsheetPreview>,
@@ -78,6 +79,7 @@ impl Viewer {
         let mut viewer = Self {
             document,
             selected: 0,
+            loaded_table: None,
             mode: Mode::Rows,
             page: None,
             grid: None,
@@ -96,8 +98,6 @@ impl Viewer {
     }
     fn request(&mut self, offset: usize) {
         self.task = None;
-        self.page = None;
-        self.grid = None;
         self.error = None;
         let document = self.document.clone();
         let index = self.selected;
@@ -123,6 +123,7 @@ impl Viewer {
         self.task = None;
         match result.map_err(|e| e.to_string()).and_then(|page| page) {
             Ok(page) => {
+                self.loaded_table = Some(self.selected);
                 let mut rows = Vec::with_capacity(page.rows.len() + 1);
                 rows.push(page.columns.clone());
                 rows.extend(page.rows.iter().cloned());
@@ -139,7 +140,13 @@ impl Viewer {
                 ));
                 self.page = Some(page);
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.error = Some(error);
+                if self.loaded_table != Some(self.selected) {
+                    self.page = None;
+                    self.grid = None;
+                }
+            }
         }
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
@@ -194,56 +201,67 @@ impl Viewer {
     fn rows(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         ui.heading(clipped(&self.document.tables[self.selected].name));
         let mut offset = None;
-        if let Some(page) = &self.page {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(
-                        page.offset > 0,
-                        ButtonRole::Secondary.button("Previous rows", palette),
-                    )
-                    .clicked()
-                {
-                    offset = Some(page.offset.saturating_sub(PAGE_ROWS));
-                }
-                ui.label(if page.rows.is_empty() {
-                    "No rows".into()
-                } else {
-                    format!(
-                        "Rows {}–{}{}",
-                        page.offset + 1,
-                        page.offset + page.rows.len(),
-                        if page.more { " · more available" } else { "" }
-                    )
-                });
-                if ui
-                    .add_enabled(
-                        page.more,
-                        ButtonRole::Secondary.button("Next rows", palette),
-                    )
-                    .clicked()
-                {
-                    offset = Some(page.offset + PAGE_ROWS);
-                }
-            });
-            if page.limited_columns {
-                ui.label(
-                    "First 32 ordinary columns shown; see Schema for the complete column list.",
-                );
+        let loading = self.task.is_some();
+        ui.horizontal_wrapped(|ui| {
+            ui.set_min_height(clip_ui::ui_ext::CONTROL_HEIGHT);
+            let prev_enabled = !loading && self.page.as_ref().is_some_and(|page| page.offset > 0);
+            if ui
+                .add_enabled(
+                    prev_enabled,
+                    ButtonRole::Secondary.button("Previous rows", palette),
+                )
+                .clicked()
+                && let Some(page) = &self.page
+            {
+                offset = Some(page.offset.saturating_sub(PAGE_ROWS));
             }
-            ui.label("Long text is clipped; BLOBs show byte counts. Row order is the snapshot's scan order.");
+            ui.label(match &self.page {
+                Some(page) if page.rows.is_empty() => "No rows".into(),
+                Some(page) => format!(
+                    "Rows {}–{}{}",
+                    page.offset + 1,
+                    page.offset + page.rows.len(),
+                    if page.more { " · more available" } else { "" }
+                ),
+                None => "—".into(),
+            });
+            let next_enabled = !loading && self.page.as_ref().is_some_and(|page| page.more);
+            if ui
+                .add_enabled(
+                    next_enabled,
+                    ButtonRole::Secondary.button("Next rows", palette),
+                )
+                .clicked()
+                && let Some(page) = &self.page
+            {
+                offset = Some(page.offset + PAGE_ROWS);
+            }
+            clip_ui::ui_ext::loading_slot(
+                ui,
+                ui.scope_id().with("database-rows-load"),
+                loading,
+                Some("Loading rows…"),
+                120.0,
+                palette,
+            );
+        });
+        if self.page.as_ref().is_some_and(|page| page.limited_columns) {
+            ui.label("First 32 ordinary columns shown; see Schema for the complete column list.");
         }
+        ui.label(
+            "Long text is clipped; BLOBs show byte counts. Row order is the snapshot's scan order.",
+        );
         if let Some(offset) = offset {
             self.request(offset);
-        }
-        if self.task.is_some() {
-            ui.label("Loading rows…");
         }
         if let Some(error) = &self.error {
             ui.colored_label(WorkbenchColors::from_palette(palette).warning, error);
         }
         if let Some(grid) = &mut self.grid {
-            grid.resize(ui.available_size().max(egui::vec2(1.0, 1.0)));
-            grid.show(ui, palette);
+            ui.add_enabled_ui(!loading, |ui| {
+                grid.resize(ui.available_size().max(egui::vec2(1.0, 1.0)));
+                grid.show(ui, palette);
+            });
         }
     }
     fn tables(&mut self, ui: &mut egui::Ui) {
@@ -425,5 +443,29 @@ mod tests {
                 == Some(little_clip_core::file_format::Format::Database))
         );
         assert!(load(&path, &AtomicBool::new(true)).database.is_none());
+    }
+
+    #[test]
+    fn switching_tables_retains_prior_page_and_grid_while_loading() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/database/harbor.sqlite");
+        let mut viewer = Viewer::load(&path).unwrap();
+        let ctx = egui::Context::default();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while viewer.task.is_some() {
+            viewer.poll(&ctx);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "initial table page did not load"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(viewer.page.is_some());
+        assert!(viewer.grid.is_some());
+
+        viewer.select(1);
+        assert!(viewer.task.is_some());
+        assert!(viewer.page.is_some());
+        assert!(viewer.grid.is_some());
     }
 }

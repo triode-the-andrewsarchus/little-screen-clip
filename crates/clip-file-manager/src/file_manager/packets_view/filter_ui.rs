@@ -154,13 +154,17 @@ impl AppliedFilter {
 }
 
 impl Viewer {
-    pub(super) fn filter_controls(&mut self, ui: &mut Ui) {
+    pub(super) fn filter_controls(
+        &mut self,
+        ui: &mut Ui,
+        palette: &little_clip_core::palette::AppPalette,
+    ) {
         self.protocol_buttons(ui);
         self.query_editor(ui);
         if let Some(error) = self.filter_error.as_deref() {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
-        self.filter_result(ui);
+        self.filter_result(ui, palette);
     }
 
     fn protocol_buttons(&mut self, ui: &mut Ui) {
@@ -229,43 +233,44 @@ impl Viewer {
                     .with_text(&self.endpoint, &self.display_filter);
                 self.request_filter(ui.ctx(), query);
             }
-            if dirty {
-                ui.weak("Unapplied edits");
-            }
-            if (dirty || self.current_filter().is_some())
-                && ui.small_button("Clear filters").clicked()
+            if ui
+                .add_enabled(
+                    dirty || self.current_filter().is_some(),
+                    Button::new("Clear filters").small(),
+                )
+                .clicked()
             {
                 self.endpoint.clear();
                 self.display_filter.clear();
                 self.clear_filter();
             }
+            if dirty {
+                ui.weak("Unapplied edits");
+            }
         });
     }
 
-    fn filter_result(&mut self, ui: &mut Ui) {
-        if self.filtered.is_some()
-            || self.filter_job.is_some()
-            || self.range.is_some()
-            || self.previous_filter.is_some()
-            || self.draft_changed()
-            || self.filter_error.is_some()
-        {
-            ui.horizontal_wrapped(|ui| {
-                if let Some(applied) = &self.filtered {
-                    ui.weak("Applied");
-                    applied.summary(ui, self.origin());
-                } else {
-                    ui.weak("Applied  whole capture");
-                }
-                if self.filter_job.is_some() {
-                    ui.spinner();
-                    ui.weak("Filtering…");
-                }
-                self.time_buttons(ui);
-                self.conversation_actions(ui);
-                self.recovery_actions(ui);
-            });
-        }
+    fn filter_result(&mut self, ui: &mut Ui, palette: &little_clip_core::palette::AppPalette) {
+        ui.horizontal_wrapped(|ui| {
+            ui.set_min_height(clip_ui::ui_ext::CONTROL_HEIGHT);
+            if let Some(applied) = &self.filtered {
+                ui.weak("Applied");
+                applied.summary(ui, self.origin());
+            } else {
+                ui.weak("Applied  whole capture");
+            }
+            self.time_buttons(ui);
+            self.conversation_actions(ui);
+            self.recovery_actions(ui);
+            clip_ui::ui_ext::loading_slot(
+                ui,
+                ui.scope_id().with("packets-filtering"),
+                self.filter_job.is_some(),
+                Some("Filtering…"),
+                96.0,
+                palette,
+            );
+        });
         self.selection_outside_results(ui);
     }
 
@@ -293,7 +298,15 @@ impl Viewer {
             } else {
                 "Revert draft"
             };
-            if ui.small_button(label).clicked() {
+            let width = clip_ui::ui_ext::equal_button_width(
+                ui,
+                &["Cancel filtering", "Revert draft"],
+                false,
+            );
+            if ui
+                .add(Button::new(label).small().min_size(egui::vec2(width, 0.0)))
+                .clicked()
+            {
                 self.restore_filter_editor();
             }
         }

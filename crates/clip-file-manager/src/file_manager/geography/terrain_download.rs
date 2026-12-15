@@ -5,7 +5,10 @@ use crate::file_manager::geography_downloader::{
 };
 use crate::ui_appearance::WorkbenchColors;
 use clip_ui::buttons::ButtonRole::{Primary, Secondary};
-use clip_ui::ui_ext::{CONTROL_CORNER_RADIUS, SMALL_FONT_SIZE, SPACE_XS};
+use clip_ui::ui_ext::{
+    CONTROL_CORNER_RADIUS, CONTROL_HEIGHT, CONTROL_ICON_SIZE, LOADING_SHOW_DELAY_SECS,
+    SMALL_FONT_SIZE, SPACE_XS, debounced_busy,
+};
 use little_clip_core::{
     config::AppConfig,
     geography::basemap::{BasemapAssets, GlobeCamera},
@@ -85,14 +88,6 @@ impl Regional {
         if let Some(job) = &self.job {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(80));
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(
-                    egui::RichText::new("Checking Viewfinder coverage and archive sizes…")
-                        .small()
-                        .color(colors.text_muted),
-                );
-            });
             if let Some(result) = job.poll() {
                 self.job = None;
                 match result {
@@ -109,54 +104,92 @@ impl Regional {
             );
         });
         ui.add_space(SPACE_XS);
-        if let Some(bounds) = bounds(camera, self.viewport).filter(|b| viewfinder::region_fits(*b))
-        {
-            match self.coverage(ui, assets, bounds) {
-                Some(true) => {
-                    ui.colored_label(
-                        colors.success,
-                        "1″ terrain is already installed for this view.",
-                    );
+        let region = bounds(camera, self.viewport).filter(|b| viewfinder::region_fits(*b));
+        let coverage = if let Some(bounds) = region {
+            Some(self.coverage(ui, assets, bounds))
+        } else {
+            self.invalidate_coverage();
+            None
+        };
+        let planning = self.job.is_some();
+        let coverage_checking = matches!(coverage, Some(None));
+        let show_planning = debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("terrain-plan-busy"),
+            planning,
+            LOADING_SHOW_DELAY_SECS,
+        );
+        let show_checking = debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("terrain-coverage-busy"),
+            !planning && coverage_checking,
+            LOADING_SHOW_DELAY_SECS,
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), CONTROL_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_height(CONTROL_HEIGHT);
+                if planning {
+                    if show_planning {
+                        ui.add(egui::Spinner::new().size(CONTROL_ICON_SIZE));
+                        ui.label(
+                            egui::RichText::new("Checking Viewfinder coverage and archive sizes…")
+                                .small()
+                                .color(colors.text_muted),
+                        );
+                    }
+                    return;
                 }
-                Some(false)
-                    if self.job.is_none()
-                        && ui
+                match (region, coverage) {
+                    (Some(bounds), Some(Some(true))) => {
+                        let _ = bounds;
+                        ui.colored_label(
+                            colors.success,
+                            "1″ terrain is already installed for this view.",
+                        );
+                    }
+                    (Some(bounds), Some(Some(false))) => {
+                        if ui
                             .add(
                                 Secondary
                                     .button("Find 1″ terrain downloads for this view…", palette)
                                     .compact(),
                             )
-                            .clicked() =>
-                {
-                    self.plan = None;
-                    self.error = None;
-                    let config = config.clone();
-                    self.job = Some(Task::start(
-                        asset_workers(),
-                        std::time::Duration::from_secs(180),
-                        move |cancel| viewfinder::plan(&config, bounds, cancel),
-                    ));
-                }
-                None => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
+                            .clicked()
+                        {
+                            self.plan = None;
+                            self.error = None;
+                            let config = config.clone();
+                            self.job = Some(Task::start(
+                                asset_workers(),
+                                std::time::Duration::from_secs(180),
+                                move |cancel| viewfinder::plan(&config, bounds, cancel),
+                            ));
+                        }
+                    }
+                    (Some(_), Some(None)) => {
+                        if show_checking {
+                            ui.add(egui::Spinner::new().size(CONTROL_ICON_SIZE));
+                            ui.label(
+                                egui::RichText::new("Checking installed 1″ terrain…")
+                                    .small()
+                                    .color(colors.text_muted),
+                            );
+                        }
+                    }
+                    _ => {
                         ui.label(
-                            egui::RichText::new("Checking installed 1″ terrain…")
-                                .small()
-                                .color(colors.text_muted),
+                            egui::RichText::new(
+                                "Zoom in on a region in 2D Map to find 1″ terrain downloads.",
+                            )
+                            .small()
+                            .color(colors.text_muted),
                         );
-                    });
+                    }
                 }
-                _ => {}
-            }
-        } else {
-            self.invalidate_coverage();
-            ui.label(
-                egui::RichText::new("Zoom in on a region in 2D Map to find 1″ terrain downloads.")
-                    .small()
-                    .color(colors.text_muted),
-            );
-        }
+            },
+        );
         let mut start_download = None;
         if let Some(plan) = &self.plan {
             ui.add_space(SPACE_XS);

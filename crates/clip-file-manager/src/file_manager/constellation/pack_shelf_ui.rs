@@ -113,6 +113,7 @@ impl ConstellationState {
         current_folder: &Path,
         palette: &AppPalette,
     ) {
+        let shelf_rect = ui.available_rect_before_wrap();
         ui.spacing_mut().interact_size.y = 24.0;
         ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
         self.render_history_controls(ui, palette);
@@ -151,19 +152,35 @@ impl ConstellationState {
         {
             self.pack_bank.override_velocity = !self.pack_bank.override_velocity;
         }
-        ui.add_space(4.0);
-        // Errors and persistence completions remain visible below the rack.
-        egui::ScrollArea::vertical()
-            .id_salt("selected_pad_editor")
-            .min_scrolled_height(0.0)
-            .show(ui, |ui| {
-                if let Some((message, time)) = &self.browser_status
-                    && time.elapsed() < Duration::from_secs(5)
-                {
-                    ui.separator();
-                    ui.label(message);
-                }
-            });
+        if let Some((message, time)) = &self.browser_status {
+            let elapsed = time.elapsed();
+            if elapsed < Duration::from_secs(5) {
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs(5).saturating_sub(elapsed));
+                let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+                egui::Area::new(ui.scope_id().with("pack-shelf-status-toast"))
+                    .order(egui::Order::Foreground)
+                    .fade_in(false)
+                    .pivot(egui::Align2::CENTER_BOTTOM)
+                    .fixed_pos(egui::Pos2::new(
+                        shelf_rect.center().x,
+                        (shelf_rect.bottom() - 8.0).max(shelf_rect.top() + 36.0),
+                    ))
+                    .show(ui.ctx(), |ui| {
+                        ui.set_max_width((shelf_rect.width() - 16.0).max(140.0));
+                        egui::Frame::NONE
+                            .fill(colors.panel)
+                            .stroke(Stroke::new(1.0_f32, colors.border_subtle))
+                            .corner_radius(egui::CornerRadius::from(
+                                clip_ui::ui_ext::CONTROL_CORNER_RADIUS,
+                            ))
+                            .inner_margin(egui::Margin::symmetric(8, 4))
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(message).small());
+                            });
+                    });
+            }
+        }
     }
 
     fn render_pad_grid(&mut self, ui: &mut egui::Ui) {
@@ -182,19 +199,9 @@ impl ConstellationState {
             )
         };
         let gap = 5.0;
-        let status_height = if self
-            .browser_status
-            .as_ref()
-            .is_some_and(|(_, time)| time.elapsed() < Duration::from_secs(5))
-        {
-            28.0
-        } else {
-            0.0
-        };
         let width =
             ((ui.available_width().min(ui.clip_rect().width()) - gap * 3.0) / 4.0).max(28.0);
-        let pad_height =
-            ((ui.available_height() - status_height - gap * 3.0 - 60.0) / 4.0).clamp(28.0, width);
+        let pad_height = ((ui.available_height() - gap * 3.0 - 60.0) / 4.0).clamp(28.0, width);
         let links = ui.painter().add(egui::Shape::Noop);
         ui.scope(|ui| {
             ui.spacing_mut().interact_size.y = pad_height;
@@ -663,11 +670,18 @@ impl ConstellationState {
             .id_salt("saved_pack_preview")
             .min_scrolled_height(0.0)
             .show(ui, |ui| {
+                let preview_id = ui.scope_id().with("saved-pack-preview-load");
                 if let Some((_, bank)) = self
                     .browser_preview
                     .as_ref()
                     .filter(|(path, _)| path == &summary.folder_path)
                 {
+                    clip_ui::ui_ext::debounced_busy(
+                        ui.ctx(),
+                        preview_id,
+                        false,
+                        clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+                    );
                     for (index, slot) in bank
                         .slots
                         .iter()
@@ -689,7 +703,14 @@ impl ConstellationState {
                         });
                     }
                 } else {
-                    ui.spinner();
+                    clip_ui::ui_ext::loading_slot(
+                        ui,
+                        preview_id,
+                        true,
+                        Some("Loading pack…"),
+                        140.0,
+                        palette,
+                    );
                 }
                 if let Some((message, _)) = &self.browser_status {
                     ui.label(message);
@@ -756,5 +777,43 @@ mod tests {
         }]);
         assert_eq!(sample.start_sec, 0.0);
         assert!((sample.end_sec - 408.0 / 616.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn browser_status_toast_keeps_pad_heights_invariant() {
+        let ctx = egui::Context::default();
+        let palette = AppPalette::default();
+        let mut state = ConstellationState::new();
+        let folder = Path::new("/samples");
+        let measure = |state: &mut ConstellationState, time: f64| -> Vec<Rect> {
+            let _ = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 520.0))),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ui, |ui| {
+                                state.render_pack_shelf(ui, folder, &palette);
+                            });
+                    });
+                },
+            );
+            state
+                .pad_drop_targets
+                .iter()
+                .map(|(rect, _)| *rect)
+                .collect()
+        };
+
+        let baseline = measure(&mut state, 0.0);
+        assert_eq!(baseline.len(), super::super::sample_pack::NUM_SLOTS);
+        state.browser_status = Some(("Saved pack".into(), Instant::now()));
+        let with_status = measure(&mut state, 0.1);
+        assert_eq!(baseline, with_status);
     }
 }

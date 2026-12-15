@@ -245,11 +245,6 @@ impl Inspector {
                 "udev unavailable; visible revalidation"
             }
         ));
-        if let Some(error) = &self.error {
-            ui.label(format!(
-                "Observation incomplete; available values retained: {error}"
-            ));
-        }
     }
     pub fn ui(
         &mut self,
@@ -279,10 +274,16 @@ impl Inspector {
             {
                 self.request(self.document.path.clone(), RefreshPolicy::Manual);
             }
-            if self.pending.is_some() || self.browsing.is_some() {
-                ui.spinner();
+            let busy = self.pending.is_some() || self.browsing.is_some();
+            if busy {
                 ui.ctx().request_repaint_after(Duration::from_millis(40));
             }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("system-inspector-busy"),
+                busy,
+                "Refreshing system snapshot…",
+            );
         });
         self.header(ui);
         let action = egui::ScrollArea::vertical()
@@ -292,6 +293,20 @@ impl Inspector {
                 self.document.generation,
             ))
             .show(ui, |ui| {
+                if let Some(error) = &self.error {
+                    let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+                    ui.horizontal_wrapped(|ui| {
+                        crate::icons::Icon::Alert.ui(
+                            ui,
+                            clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                            colors.warning,
+                        );
+                        ui.colored_label(
+                            colors.warning,
+                            format!("Observation incomplete; available values retained: {error}"),
+                        );
+                    });
+                }
                 if let Some(data) = &self.document.telemetry {
                     super::telemetry::inspector(
                         ui,
