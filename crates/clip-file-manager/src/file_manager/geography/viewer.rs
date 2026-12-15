@@ -91,6 +91,20 @@ pub(in crate::file_manager) struct Viewer {
 }
 
 impl Viewer {
+    pub(in crate::file_manager) fn relocate_file(&mut self, old: &Path, path: &Path) {
+        // POI takes its title from the filename. GPX and GeoJSON keep metadata titles.
+        if old
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("poi"))
+        {
+            self.document.title = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+
     pub fn load(path: &Path, token: &AtomicBool) -> Result<Self, String> {
         let document = super::strip_preview::read(path, token)?;
         Ok(Self::from_named_document(path, document))

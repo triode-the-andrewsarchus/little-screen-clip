@@ -452,7 +452,7 @@ impl ViewerArtwork {
 
 /// Interactive VCV Rack rail pan/zoom viewer.
 pub(in crate::file_manager) struct Viewer {
-    title: String,
+    pub(super) title: String,
     analysis: Arc<PatchAnalysis>,
     modules: Arc<[(String, String)]>,
     artwork: ViewerArtwork,

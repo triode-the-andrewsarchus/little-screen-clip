@@ -149,19 +149,8 @@ impl Viewers {
                 .ok()
                 .map(|suffix| label.join(suffix))
         });
-        let can_rename = !matches!(
-            self.session,
-            Some(
-                ViewerSession::Comparison(_)
-                    | ViewerSession::Signals(_)
-                    | ViewerSession::Touchstone(_)
-                    | ViewerSession::RfComparison(_)
-                    | ViewerSession::PacketCapture(_)
-                    | ViewerSession::CanCapture(_)
-                    | ViewerSession::Tags(_)
-                    | ViewerSession::IqCapture(_)
-            )
-        ) && self.file_controls_ready()
+        let can_rename = self.session.as_mut().and_then(rename_target).is_some()
+            && self.file_controls_ready()
             && archive_label.is_none()
             && source.is_some()
             && !self.session_busy();
@@ -233,8 +222,10 @@ impl Viewers {
             ctx.request_repaint();
             match result {
                 Ok((path, source)) => {
-                    if let Some(viewer) = &mut self.session {
-                        relocate(viewer, &old, &path, source.clone());
+                    match self.session.as_mut().and_then(rename_target) {
+                        Some(RenameTarget::ReloadEda) => self.reload_renamed_eda(source.clone()),
+                        Some(target) => target.apply(&old, &path, source.clone()),
+                        None => {}
                     }
                     if let Some(collection) = &mut self.gallery {
                         collection.relocate(&old, &path);
@@ -249,70 +240,163 @@ impl Viewers {
             }
         }
     }
+    fn reload_renamed_eda(&mut self, source: FileSource) {
+        use little_clip_core::eda::CompanionScope;
+        let guard = self.source_guard.clone();
+        let scope = if guard.is_some() || self.archive_export_directory.is_some() {
+            CompanionScope::SourceOnly
+        } else {
+            CompanionScope::Local
+        };
+        // Companion paths and simulation inputs are derived from the old filename.
+        self.session = None;
+        self.start_job(
+            source.path().to_owned(),
+            false,
+            false,
+            move |path, cancel| {
+                super::super::search::SourceGuard::read_checked(guard.as_ref(), cancel, || {
+                    source.check()?;
+                    let viewer = super::super::eda::Viewer::load_scoped(path, scope, cancel)?;
+                    if viewer.source() != &source {
+                        return Err("Renamed design changed while reopening".into());
+                    }
+                    Ok((Loaded::Eda(Box::new(viewer)), Some(source)))
+                })
+            },
+        );
+    }
 }
-fn relocate(viewer: &mut ViewerSession, old: &Path, path: &Path, source: FileSource) {
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    match viewer {
-        ViewerSession::Archive(state) => state.relocate_file(source),
-        ViewerSession::Image(state) => state.relocate_file(path.into(), source),
-        ViewerSession::Audio(state) => state.relocate_file(path.into(), source),
-        ViewerSession::Text(state) => state.relocate_file(path.into(), source),
-        ViewerSession::Pdf(state) => {
-            if state.path == old {
-                state.relocate_file(path.into());
+
+// Both availability and completion use this exhaustive binding. Snapshot
+// viewers have only the shell path, which tick_rename always updates.
+enum RenameTarget<'a> {
+    Header,
+    ReloadEda,
+    Title(&'a mut String),
+    Stem(&'a mut String),
+    Named(&'a mut Option<PathBuf>, &'a mut String),
+    Pdf(&'a mut PdfEditorState),
+    Image(&'a mut ImagePreviewState),
+    Audio(&'a mut AudioPreviewState),
+    Text(&'a mut super::super::text_editor::TextSession),
+    Video(&'a mut video::Video),
+    Scene(&'a mut SplatViewerState),
+    Geography(&'a mut super::super::geography::Viewer),
+    Book(&'a mut super::super::ebook::Viewer),
+    Multisample(&'a mut super::super::multisample::Viewer),
+    Archive(&'a mut super::super::container_preview::archive::Viewer),
+}
+
+fn rename_target(viewer: &mut ViewerSession) -> Option<RenameTarget<'_>> {
+    use ViewerSession::*;
+    Some(match viewer {
+        Comparison(_)
+        | EngineeringComparison(_)
+        | System(_)
+        | Minecraft(_)
+        | Signals(_)
+        | Touchstone(_)
+        | RfComparison(_)
+        | PacketCapture(_)
+        | CanCapture(_)
+        | Tags(_)
+        | IqCapture(_) => return None,
+        Font(_) | Notebook(_) | Toolpath(_) | PulseSignals(_) | RadioProgramming(_)
+        | Flowgraph(_) | Database(_) | Calendar(_) | Mail(_) => RenameTarget::Header,
+        Eda(_) => RenameTarget::ReloadEda,
+        Embroidery(s) => RenameTarget::Title(&mut s.title),
+        VcvPatch(s) => RenameTarget::Stem(&mut s.title),
+        Sheet(s) => RenameTarget::Named(&mut s.path, &mut s.title),
+        Midi(s) => RenameTarget::Named(&mut s.path, &mut s.title),
+        Model(s) => RenameTarget::Named(&mut s.path, &mut s.title),
+        Pdf(s) => RenameTarget::Pdf(s),
+        Image(s) => RenameTarget::Image(s),
+        Audio(s) => RenameTarget::Audio(s),
+        Text(s) => RenameTarget::Text(s),
+        Video(s) => RenameTarget::Video(s),
+        Scene(s) => RenameTarget::Scene(s),
+        Geography(s) => RenameTarget::Geography(s),
+        Book(s) => RenameTarget::Book(s),
+        Multisample(s) => RenameTarget::Multisample(s),
+        Archive(s) => RenameTarget::Archive(s),
+    })
+}
+
+impl RenameTarget<'_> {
+    fn apply(self, old: &Path, path: &Path, source: FileSource) {
+        let name = || {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        };
+        match self {
+            Self::Header | Self::ReloadEda => {}
+            Self::Title(title) => {
+                *title = super::super::display_path(Path::new(path.file_name().unwrap_or_default()))
             }
-            state.title = name;
+            Self::Stem(title) => {
+                *title = path
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("VCV Patch")
+                    .into()
+            }
+            Self::Named(location, title) => {
+                *location = Some(path.into());
+                *title = name();
+            }
+            Self::Pdf(s) => {
+                if s.path == old {
+                    s.relocate_file(path.into());
+                }
+                s.title = name();
+            }
+            Self::Image(s) => s.relocate_file(path.into(), source),
+            Self::Audio(s) => s.relocate_file(path.into(), source),
+            Self::Text(s) => s.relocate_file(path.into(), source),
+            Self::Video(s) => s.relocate_file(path.into(), source),
+            Self::Scene(s) => s.relocate_file(path.into()),
+            Self::Geography(s) => s.relocate_file(old, path),
+            Self::Book(s) => s.relocate_file(source),
+            Self::Multisample(s) => s.relocate_file(source),
+            Self::Archive(s) => s.relocate_file(source),
         }
-        ViewerSession::Sheet(state) => {
-            state.path = Some(path.into());
-            state.title = name;
-        }
-        ViewerSession::Midi(state) => {
-            state.path = Some(path.into());
-            state.title = name;
-        }
-        ViewerSession::Model(state) => {
-            state.path = Some(path.into());
-            state.title = name;
-        }
-        ViewerSession::Scene(state) => state.relocate_file(path.into()),
-        ViewerSession::Video(state) => state.relocate_file(path.into(), source),
-        ViewerSession::Comparison(_)
-        | ViewerSession::System(_)
-        | ViewerSession::Font(_)
-        | ViewerSession::Notebook(_)
-        | ViewerSession::Geography(_)
-        | ViewerSession::Minecraft(_)
-        | ViewerSession::Toolpath(_)
-        | ViewerSession::EngineeringComparison(_)
-        | ViewerSession::Signals(_)
-        | ViewerSession::Touchstone(_)
-        | ViewerSession::RfComparison(_)
-        | ViewerSession::PacketCapture(_)
-        | ViewerSession::CanCapture(_)
-        | ViewerSession::PulseSignals(_)
-        | ViewerSession::Tags(_)
-        | ViewerSession::RadioProgramming(_)
-        | ViewerSession::Flowgraph(_)
-        | ViewerSession::IqCapture(_)
-        | ViewerSession::Embroidery(_)
-        | ViewerSession::Eda(_)
-        | ViewerSession::VcvPatch(_)
-        | ViewerSession::Database(_)
-        | ViewerSession::Calendar(_)
-        | ViewerSession::Mail(_) => {}
-        ViewerSession::Multisample(state) => state.relocate_file(source),
-        ViewerSession::Book(state) => state.relocate_file(source),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn renamed_design_reopens_only_the_committed_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("divider.cir");
+        std::fs::write(
+            &path,
+            "Divider\nV1 in 0 12\nR1 in out 1k\nR2 out 0 1k\n.op\n.end\n",
+        )
+        .unwrap();
+        let mut viewers = Viewers::new(AppConfig::default());
+        let ctx = Context::default();
+        let original = FileSource::capture(&path).unwrap();
+        let (renamed, source) =
+            super::super::super::edits::rename_file(&path, "renamed.cir", &original).unwrap();
+        viewers.reload_renamed_eda(source.clone());
+        super::super::tests::finish_loading(&mut viewers, &ctx);
+        let Some(ViewerSession::Eda(viewer)) = &viewers.session else {
+            panic!("{:?}", viewers.error)
+        };
+        assert_eq!(viewer.source(), &source);
+        assert_eq!(viewers.path.as_ref(), Some(&renamed));
+        std::fs::write(&renamed, "different deck").unwrap();
+        viewers.reload_renamed_eda(source);
+        super::super::tests::finish_loading(&mut viewers, &ctx);
+        assert!(viewers.session.is_none());
+        assert!(viewers.error.is_some());
+    }
+
     #[test]
     fn renaming_text_keeps_the_preview_and_updates_its_save_guard() {
         let dir = tempfile::tempdir().unwrap();
@@ -329,7 +413,9 @@ mod tests {
         let source = FileSource::capture(&path).unwrap();
         let (destination, source) =
             super::super::super::edits::rename_file(&path, "renamed.txt", &source).unwrap();
-        relocate(&mut viewer, &path, &destination, source.clone());
+        rename_target(&mut viewer)
+            .unwrap()
+            .apply(&path, &destination, source.clone());
         let ViewerSession::Text(state) = viewer else {
             panic!()
         };
@@ -349,7 +435,9 @@ mod tests {
         let mut viewer = ViewerSession::Audio(Box::new(state));
         let (destination, source) =
             super::super::super::edits::rename_file(&path, "renamed.wav", &source).unwrap();
-        relocate(&mut viewer, &path, &destination, source.clone());
+        rename_target(&mut viewer)
+            .unwrap()
+            .apply(&path, &destination, source.clone());
         let ViewerSession::Audio(state) = viewer else {
             panic!()
         };

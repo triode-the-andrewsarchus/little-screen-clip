@@ -282,7 +282,7 @@ fn viewer_timeline(
 }
 
 pub(super) struct Viewer {
-    title: String,
+    pub(super) title: String,
     detail: String,
     layout: TimelineLayout,
     progress: f32,
