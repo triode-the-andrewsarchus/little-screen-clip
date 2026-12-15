@@ -28,10 +28,10 @@ impl GraphicalView {
         self.textures = None;
     }
 
-    pub fn clear_overlay(&mut self) {
-        if let Some(textures) = &mut self.textures {
-            textures.overlay = [None, None];
-        }
+    pub fn has_overlay_for(&self, index: usize) -> bool {
+        self.textures
+            .as_ref()
+            .is_some_and(|textures| textures.overlay[index].is_some())
     }
 
     pub fn prepare_overlay(&mut self, ctx: &Context, index: usize, image: egui::ColorImage) {

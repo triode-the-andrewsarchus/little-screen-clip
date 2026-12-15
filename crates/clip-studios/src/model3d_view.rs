@@ -317,6 +317,103 @@ impl Model3dViewerState {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Shared toolbar helper keeps loading and ready viewer states aligned without borrowing self"
+    )]
+    fn render_toolbar(
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        b_low: Color32,
+        b_med: Color32,
+        enabled: bool,
+        auto_rotate: bool,
+        wireframe: bool,
+        up_axis: UpAxis,
+    ) -> (bool, bool, bool, bool) {
+        let mut auto_rot_clicked = false;
+        let mut wire_clicked = false;
+        let mut axis_clicked = false;
+        let mut reset_clicked = false;
+
+        egui::Frame::NONE
+            .fill(b_low)
+            .stroke(Stroke::new(1.0_f32, b_med))
+            .inner_margin(egui::Margin::from(egui::vec2(
+                crate::ui_ext::PANEL_INSET,
+                crate::ui_ext::CONTROL_GROUP_INSET_Y,
+            )))
+            .show(ui, |ui| {
+                // Keep every viewer action one click away while allowing
+                // the controls to wrap on narrower fixed popup sizes.
+                ui.horizontal_wrapped(|ui| {
+                    if !enabled {
+                        ui.disable();
+                    }
+                    let (auto_rot_label, auto_rot_icon) = if auto_rotate {
+                        ("Pause Rotation", Icon::Pause)
+                    } else {
+                        ("Auto-Rotate", Icon::Play)
+                    };
+                    let auto_rot_w = crate::ui_ext::equal_button_width(
+                        ui,
+                        &["Pause Rotation", "Auto-Rotate"],
+                        true,
+                    );
+                    let auto_rot_btn = clip_ui::buttons::ButtonRole::Primary
+                        .button_with_icon(Some(auto_rot_icon), auto_rot_label, palette)
+                        .min_size(Vec2::new(auto_rot_w, crate::ui_ext::CONTROL_HEIGHT));
+                    if ui.add(auto_rot_btn).clicked() {
+                        auto_rot_clicked = true;
+                    }
+
+                    let (wire_label, wire_icon) = if wireframe {
+                        ("Shaded", Icon::Palette)
+                    } else {
+                        ("Wireframe", Icon::Teapot)
+                    };
+                    let wire_w =
+                        crate::ui_ext::equal_button_width(ui, &["Shaded", "Wireframe"], true);
+                    let wire_btn = clip_ui::buttons::ButtonRole::Primary
+                        .button_with_icon(Some(wire_icon), wire_label, palette)
+                        .min_size(Vec2::new(wire_w, crate::ui_ext::CONTROL_HEIGHT));
+                    if ui.add(wire_btn).clicked() {
+                        wire_clicked = true;
+                    }
+
+                    let axis_label = match up_axis {
+                        UpAxis::ZUp => "Axis: Z-Up",
+                        UpAxis::YUp => "Axis: Y-Up",
+                    };
+                    let axis_w =
+                        crate::ui_ext::equal_button_width(ui, &["Axis: Z-Up", "Axis: Y-Up"], true);
+                    let axis_btn = clip_ui::buttons::ButtonRole::Secondary
+                        .button_with_icon(Some(Icon::ArrowUp), axis_label, palette)
+                        .min_size(Vec2::new(axis_w, crate::ui_ext::CONTROL_HEIGHT));
+                    if ui
+                        .add(axis_btn)
+                        .on_hover_text(
+                            "Toggle between Z-Up (standard 3D printing / CAD) and Y-Up (3D graphics convention)",
+                        )
+                        .clicked()
+                    {
+                        axis_clicked = true;
+                    }
+
+                    let reset_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+                        Some(Icon::RotateCcw),
+                        "Reset View",
+                        palette,
+                    );
+                    if ui.add(reset_btn).clicked() {
+                        reset_clicked = true;
+                    }
+                });
+            });
+
+        (auto_rot_clicked, wire_clicked, axis_clicked, reset_clicked)
+    }
+
     fn render_loading(
         &self,
         ui: &mut egui::Ui,
@@ -327,34 +424,56 @@ impl Model3dViewerState {
         f_high: Color32,
     ) {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
+        let b_med = crate::hex_to_c32(&palette.colors.surface_panel);
+        let now = crate::ui_ext::feedback_time();
         egui::Frame::NONE
             .fill(bg)
             .inner_margin(egui::Margin::from(crate::ui_ext::SPACE_MD))
             .show(ui, |ui| {
                 let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
                     .with_badge("Parsing 3D Model...".to_string(), None)
-                    .with_footer_hints("Loading asset geometry into memory...");
+                    .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close")
+                    .with_footer_readout("Loading mesh geometry…");
                 let _ = shell.render_header(ui, |_ui| {});
 
-                ui.add_space(20.0);
-                let available_size = ui.available_size();
-                let (rect, _) = ui.allocate_exact_size(available_size, egui::Sense::hover());
-                let painter = ui.painter_at(rect);
-                painter.rect_filled(
-                    rect,
-                    CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),
+                ui.add_space(crate::ui_ext::SPACE_XS);
+                let _ = Self::render_toolbar(
+                    ui,
+                    palette,
                     b_low,
+                    b_med,
+                    false,
+                    self.auto_rotate,
+                    self.wireframe,
+                    self.up_axis,
                 );
+                ui.add_space(crate::ui_ext::SPACE_XS);
+                ui.separator();
+                ui.add_space(crate::ui_ext::SPACE_XS);
 
-                let center = rect.center();
-                let text = "Parsing 3D mesh geometry with Scenix...";
-                painter.text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    text,
-                    egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
-                    f_high,
-                );
+                let toast_tuple = self.status_toast.active(now).cloned();
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    shell.render_footer(ui, &toast_tuple, now);
+
+                    let available_size = ui.available_size();
+                    let (rect, _) = ui.allocate_exact_size(available_size, egui::Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    painter.rect_filled(
+                        rect,
+                        CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),
+                        b_low,
+                    );
+
+                    let center = rect.center();
+                    let text = "Parsing 3D mesh geometry with Scenix...";
+                    painter.text(
+                        center,
+                        egui::Align2::CENTER_CENTER,
+                        text,
+                        egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
+                        f_high,
+                    );
+                });
             });
     }
 
@@ -451,10 +570,10 @@ impl Model3dViewerState {
         let size_x = mesh.size.x;
         let size_y = mesh.size.y;
         let size_z = mesh.size.z;
+        let format_badge = mesh.format.badge_label();
         let auto_rotate = self.auto_rotate;
         let wireframe = self.wireframe;
-        let format_badge = mesh.format.badge_label();
-
+        let up_axis = self.up_axis;
         let b_med = crate::hex_to_c32(&palette.colors.surface_panel);
         let accent = crate::hex_to_c32(&palette.harmonies.base);
 
@@ -473,14 +592,15 @@ impl Model3dViewerState {
 
                 let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
                     .with_badge(info_badge, None)
-                    .with_escape_hatch(EscapeHatch::primary(
-                        "Blender",
-                        "blender",
-                        "Open 3D model in Blender / FreeCAD",
-                    ).with_icon(Icon::Model3d))
-                    .with_footer_hints(
-                        "Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close",
+                    .with_escape_hatch(
+                        EscapeHatch::primary(
+                            "Blender",
+                            "blender",
+                            "Open 3D model in Blender / FreeCAD",
+                        )
+                        .with_icon(Icon::Model3d),
                     )
+                    .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close")
                     .with_footer_readout(format!(
                         "Pitch {:.1}° • Yaw {:.1}° • Zoom {:.1}×",
                         self.pitch.to_degrees(),
@@ -506,74 +626,33 @@ impl Model3dViewerState {
 
                 ui.add_space(crate::ui_ext::SPACE_XS);
 
-                // Toolbar
-                egui::Frame::NONE
-                    .fill(b_low)
-                    .stroke(Stroke::new(1.0_f32, b_med))
-                    .inner_margin(egui::Margin::from(
-                        egui::vec2(crate::ui_ext::PANEL_INSET,
-                        crate::ui_ext::CONTROL_GROUP_INSET_Y),
-                    ))
-                    .show(ui, |ui| {
-                        // Keep every viewer action one click away while allowing
-                        // the controls to wrap on narrower fixed popup sizes.
-                        ui.horizontal_wrapped(|ui| {
-                            let (auto_rot_label, auto_rot_icon) = if auto_rotate {
-                                ("Pause Rotation", Icon::Pause)
-                            } else {
-                                ("Auto-Rotate", Icon::Play)
-                            };
-                            let auto_rot_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(Some(auto_rot_icon), auto_rot_label, palette);
-                            if ui.add(auto_rot_btn).clicked() {
-                                auto_rot_clicked = true;
-                            }
+                let (rot, wire, axis_clicked, reset) = Self::render_toolbar(
+                    ui,
+                    palette,
+                    b_low,
+                    b_med,
+                    true,
+                    auto_rotate,
+                    wireframe,
+                    up_axis,
+                );
+                auto_rot_clicked = rot;
+                wire_clicked = wire;
+                reset_clicked = reset;
 
-                            let (wire_label, wire_icon) = if wireframe {
-                                ("Shaded", Icon::Palette)
-                            } else {
-                                ("Wireframe", Icon::Teapot)
-                            };
-                            let wire_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(Some(wire_icon), wire_label, palette);
-                            if ui.add(wire_btn).clicked() {
-                                wire_clicked = true;
-                            }
-
-                            let axis_label = match self.up_axis {
-                                UpAxis::ZUp => "Axis: Z-Up",
-                                UpAxis::YUp => "Axis: Y-Up",
-                            };
-                            let axis_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(Icon::ArrowUp), axis_label, palette);
-                            let mut axis_clicked = false;
-                            if ui
-                                .add(axis_btn)
-                                .on_hover_text(
-                                    "Toggle between Z-Up (standard 3D printing / CAD) and Y-Up (3D graphics convention)",
-                                )
-                                .clicked()
-                            {
-                                axis_clicked = true;
-                            }
-
-                            let reset_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(Icon::RotateCcw), "Reset View", palette);
-                            if ui.add(reset_btn).clicked() {
-                                reset_clicked = true;
-                            }
-
-                            if axis_clicked {
-                                self.up_axis = match self.up_axis {
-                                    UpAxis::ZUp => UpAxis::YUp,
-                                    UpAxis::YUp => UpAxis::ZUp,
-                                };
-                                self.status_toast.set(
-                                    match self.up_axis {
-                                        UpAxis::ZUp => "Orientation set to Z-Up (CAD / 3D printing)",
-                                        UpAxis::YUp => "Orientation set to Y-Up (3D Graphics)",
-                                    },
-                                    now,
-                                );
-                            }
-                        });
-                    });
+                if axis_clicked {
+                    self.up_axis = match self.up_axis {
+                        UpAxis::ZUp => UpAxis::YUp,
+                        UpAxis::YUp => UpAxis::ZUp,
+                    };
+                    self.status_toast.set(
+                        match self.up_axis {
+                            UpAxis::ZUp => "Orientation set to Z-Up (CAD / 3D printing)",
+                            UpAxis::YUp => "Orientation set to Y-Up (3D Graphics)",
+                        },
+                        now,
+                    );
+                }
 
                 if auto_rot_clicked {
                     self.auto_rotate = !self.auto_rotate;
@@ -603,50 +682,54 @@ impl Model3dViewerState {
                     let available_size = ui.available_size();
                     let (canvas_rect, response) =
                         ui.allocate_exact_size(available_size, egui::Sense::click_and_drag());
-                let painter = ui.painter_at(canvas_rect);
+                    let painter = ui.painter_at(canvas_rect);
 
-                // Background dark canvas
-                painter.rect_filled(canvas_rect, CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS), b_low);
+                    // Background dark canvas
+                    painter.rect_filled(
+                        canvas_rect,
+                        CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),
+                        b_low,
+                    );
 
-                // Mouse interaction
-                if response.dragged_by(egui::PointerButton::Primary) {
-                    let delta = response.drag_delta();
-                    self.yaw += delta.x * 0.01;
-                    self.pitch = (self.pitch + delta.y * 0.01).clamp(-1.5, 1.5);
-                    self.auto_rotate = false;
-                }
+                    // Mouse interaction
+                    if response.dragged_by(egui::PointerButton::Primary) {
+                        let delta = response.drag_delta();
+                        self.yaw += delta.x * 0.01;
+                        self.pitch = (self.pitch + delta.y * 0.01).clamp(-1.5, 1.5);
+                        self.auto_rotate = false;
+                    }
 
-                if response.dragged_by(egui::PointerButton::Secondary)
-                    || response.dragged_by(egui::PointerButton::Middle)
-                {
-                    self.pan_offset += response.drag_delta();
-                }
+                    if response.dragged_by(egui::PointerButton::Secondary)
+                        || response.dragged_by(egui::PointerButton::Middle)
+                    {
+                        self.pan_offset += response.drag_delta();
+                    }
 
-                let scroll = clip_ui::ui_ext::wheel_delta(ui.ctx()).y;
-                if scroll.abs() > 0.1 && response.hovered() {
-                    let zoom_factor = if scroll > 0.0 { 1.15 } else { 0.85 };
-                    self.zoom = (self.zoom * zoom_factor).clamp(0.1, 20.0);
-                }
+                    let scroll = clip_ui::ui_ext::wheel_delta(ui.ctx()).y;
+                    if scroll.abs() > 0.1 && response.hovered() {
+                        let zoom_factor = if scroll > 0.0 { 1.15 } else { 0.85 };
+                        self.zoom = (self.zoom * zoom_factor).clamp(0.1, 20.0);
+                    }
 
-                let budget = self
-                    .config
-                    .as_ref()
-                    .map(|c| c.workbench_triangle_limit)
-                    .unwrap_or(150_000);
+                    let budget = self
+                        .config
+                        .as_ref()
+                        .map(|c| c.workbench_triangle_limit)
+                        .unwrap_or(150_000);
 
-                render_mesh_projection(
-                    mesh,
-                    &painter,
-                    canvas_rect,
-                    self.pan_offset,
-                    self.zoom,
-                    self.yaw,
-                    self.pitch,
-                    self.wireframe,
-                    self.up_axis,
-                    accent,
-                    budget,
-                );
+                    render_mesh_projection(
+                        mesh,
+                        &painter,
+                        canvas_rect,
+                        self.pan_offset,
+                        self.zoom,
+                        self.yaw,
+                        self.pitch,
+                        self.wireframe,
+                        self.up_axis,
+                        accent,
+                        budget,
+                    );
                 });
             });
     }
@@ -1558,5 +1641,37 @@ endsolid test_cache
                 );
             }
         }
+    }
+
+    #[test]
+    fn loading_to_ready_transition_keeps_toolbar_and_canvas_aligned() {
+        let mut loading = Model3dViewerState::from_model(test_mesh(), None);
+        loading.status = ModelLoadingStatus::Loading;
+        let mut ready = Model3dViewerState::from_model(test_mesh(), None);
+
+        let loading_texts = render_text_at_size(&mut loading, 1200.0, 720.0);
+        let ready_texts = render_text_at_size(&mut ready, 1200.0, 720.0);
+
+        let find_rect = |texts: &[(String, egui::Rect, bool, egui::Rect)], label: &str| {
+            texts
+                .iter()
+                .find(|(text, _, _, _)| text.contains(label))
+                .map(|(_, rect, _, _)| *rect)
+                .unwrap_or_else(|| panic!("{label:?} missing"))
+        };
+
+        let load_toolbar_y = find_rect(&loading_texts, "Reset View").min.y;
+        let ready_toolbar_y = find_rect(&ready_texts, "Reset View").min.y;
+        assert!(
+            (load_toolbar_y - ready_toolbar_y).abs() < 1.0,
+            "3D toolbar Y shifted on Loading->Ready: {load_toolbar_y} -> {ready_toolbar_y}"
+        );
+
+        let load_footer_y = find_rect(&loading_texts, "Drag: Orbit").min.y;
+        let ready_footer_y = find_rect(&ready_texts, "Drag: Orbit").min.y;
+        assert!(
+            (load_footer_y - ready_footer_y).abs() < 1.0,
+            "3D footer Y shifted on Loading->Ready: {load_footer_y} -> {ready_footer_y}"
+        );
     }
 }

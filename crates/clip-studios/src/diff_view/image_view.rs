@@ -145,7 +145,6 @@ impl DiffViewerState {
             self.image_result = None;
             self.raster_overlay = [None, None];
             self.overlay_error = None;
-            self.graphical.clear_overlay();
         }
     }
 

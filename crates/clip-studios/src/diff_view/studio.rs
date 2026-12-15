@@ -276,7 +276,16 @@ impl DiffViewerState {
         self.ensure_raster_overlay();
         let overlay =
             self.image_mode == ImageDiffViewMode::Overlay && self.raster_preview.is_some();
-        if self.is_computing() && (self.raster_preview.is_none() || overlay) {
+        let retained_overlay = overlay && self.graphical.has_overlay_for(self.raster_order[0]);
+        let recomputing_overlay = self.is_computing() && retained_overlay;
+        let show_overlay_busy = crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("diff_overlay_recompute_busy"),
+            recomputing_overlay,
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        if self.is_computing() && (self.raster_preview.is_none() || (overlay && !retained_overlay))
+        {
             self.render_computing_ui(ui, palette);
             return;
         }
@@ -312,6 +321,41 @@ impl DiffViewerState {
                 order: self.raster_order,
             },
         );
+        if show_overlay_busy {
+            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+            egui::Area::new(ui.scope_id().with("diff_overlay_updating_pill"))
+                .order(egui::Order::Foreground)
+                .interactable(false)
+                .fade_in(false)
+                .anchor(
+                    egui::Align2::RIGHT_TOP,
+                    egui::vec2(-crate::ui_ext::SPACE_MD, 96.0),
+                )
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::NONE
+                        .fill(colors.panel)
+                        .stroke(Stroke::new(1.0_f32, colors.border_subtle))
+                        .corner_radius(CornerRadius::from(crate::ui_ext::CONTROL_CORNER_RADIUS))
+                        .inner_margin(egui::Margin::from(egui::vec2(
+                            crate::ui_ext::BUTTON_PADDING_X,
+                            crate::ui_ext::SPACE_XS,
+                        )))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::Spinner::new()
+                                        .size(crate::ui_ext::CONTROL_ICON_SIZE)
+                                        .color(colors.accent),
+                                );
+                                ui.label(
+                                    egui::RichText::new("Updating overlay…")
+                                        .size(BODY_FONT_SIZE)
+                                        .color(colors.text_primary),
+                                );
+                            });
+                        });
+                });
+        }
     }
 
     fn handle_copy_shortcut(&mut self, ctx: &egui::Context, now: f64) {
@@ -350,14 +394,21 @@ impl DiffViewerState {
     }
 
     pub(super) fn render_computing_ui(&self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let show_spinner = crate::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("diff_computing_spinner"),
+            true,
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         if self.is_image() && !self.is_svg() && self.raster_preview.is_none() {
             ui.centered_and_justified(|ui| {
-                ui.spinner();
+                if show_spinner {
+                    ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
+                }
             });
             return;
         }
         let elapsed = self.compute_start_time.elapsed().as_secs_f32();
-        let progress = (elapsed * 0.75).fract();
         let b_med = crate::hex_to_c32(&palette.colors.surface_panel);
         let b_low = crate::hex_to_c32(&palette.colors.surface_recessed);
         let f_high = crate::hex_to_c32(&palette.colors.text_primary);
@@ -386,6 +437,9 @@ impl DiffViewerState {
         let readout = format!("{elapsed:.2}s elapsed • {detail}");
 
         ui.centered_and_justified(|ui| {
+            if !show_spinner {
+                return;
+            }
             egui::Frame::NONE
                 .fill(b_med)
                 .stroke(Stroke::new(1.0_f32, b_low))
@@ -405,12 +459,10 @@ impl DiffViewerState {
                         );
                         ui.add_space(crate::ui_ext::SPACE_SM);
 
-                        // Animated progress indicator bar
-                        ui.add(
-                            egui::ProgressBar::new(progress)
-                                .animate(true)
-                                .desired_width(300.0)
-                                .text(engine),
+                        ui.label(
+                            egui::RichText::new(engine)
+                                .size(BODY_FONT_SIZE)
+                                .color(f_low),
                         );
 
                         ui.add_space(crate::ui_ext::SPACE_MD);

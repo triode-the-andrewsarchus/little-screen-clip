@@ -1241,3 +1241,97 @@ fn pending_diff_copy_defers_close_and_preserves_worker_error() {
             .contains("controlled copy failure")
     );
 }
+
+#[test]
+fn overlay_mode_retains_previous_texture_during_tolerance_recompute() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let left_path = temp_dir.path().join("left.png");
+    let right_path = temp_dir.path().join("right.png");
+    let left = image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
+    let mut right = left.clone();
+    right.put_pixel(1, 1, image::Rgba([255, 255, 255, 255]));
+    left.save(&left_path).unwrap();
+    right.save(&right_path).unwrap();
+
+    let left = little_clip_core::ClipItem::from_single_file(&left_path);
+    let right = little_clip_core::ClipItem::from_single_file(&right_path);
+    let left = little_clip_ops::diff::resolve_diff_target(&left).unwrap();
+    let right = little_clip_ops::diff::resolve_diff_target(&right).unwrap();
+    let mut state = DiffViewerState::new(left, right, DiffDisplayMode::SideBySide);
+    state.wait_for_completion();
+    state.image_mode = ImageDiffViewMode::Overlay;
+    state.ensure_raster_overlay();
+    state.wait_for_completion();
+
+    let ctx = egui::Context::default();
+    crate::ui_ext::configure_workbench_style(&ctx);
+    let palette =
+        crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
+    let mut close = false;
+    let mut time = 0.0;
+
+    let mut render = |state: &mut DiffViewerState| {
+        time += 0.25;
+        clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1100.0, 760.0),
+                )),
+                time: Some(time),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default()
+                        .show(ui, |ui| state.render_ui(ui, ctx, &palette, &mut close))
+                });
+            },
+        )
+    };
+
+    let ready = render(&mut state);
+    assert!(
+        state.graphical.has_overlay_for(state.raster_order[0]),
+        "overlay texture should be prepared on first render"
+    );
+    assert!(!ready.shapes.iter().any(|clipped| matches!(
+        &clipped.shape,
+        egui::Shape::Text(t) if t.galley.text() == "Comparing Images..."
+    )));
+
+    // Simulate tolerance adjustment starting a new background overlay job without clearing texture.
+    state.image_result = None;
+    state.raster_overlay = [None, None];
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let jobs = BackgroundJobs::new(1, 1);
+    state.compute_job = Some(Task::start_unbounded(&jobs, move |_| {
+        let _ = release_rx.recv_timeout(std::time::Duration::from_secs(2));
+        Err("cancelled".into())
+    }));
+
+    // Render frames across the 180ms debounce plus the Area sizing and paint passes.
+    let _ = render(&mut state);
+    let _ = render(&mut state);
+    let recomputing = render(&mut state);
+    let _ = release_tx.send(());
+    assert!(
+        state.graphical.has_overlay_for(state.raster_order[0]),
+        "previous overlay texture should stay retained while tolerance recomputes"
+    );
+    assert!(
+        !recomputing.shapes.iter().any(|clipped| matches!(
+            &clipped.shape,
+            egui::Shape::Text(t) if t.galley.text() == "Comparing Images..."
+        )),
+        "tolerance recompute must not blank the viewport with a modal card"
+    );
+    assert!(
+        recomputing.shapes.iter().any(|clipped| matches!(
+            &clipped.shape,
+            egui::Shape::Text(t) if t.galley.text() == "Updating overlay…"
+        )),
+        "debounced updating overlay badge should appear as a non-disruptive pill"
+    );
+}

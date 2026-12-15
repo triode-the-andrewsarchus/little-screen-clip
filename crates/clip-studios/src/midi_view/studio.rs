@@ -169,9 +169,19 @@ impl MidiViewerState {
                         // The wrapped layout preserves the one-click controls while allowing the
                         // rightmost zoom group to continue on the next row when needed.
                         ui.horizontal_wrapped(|ui| {
+                            let play_width = crate::ui_ext::equal_button_width(
+                                ui,
+                                &["Play [Space]", "Pause [Space]", "Synthesizing…"],
+                                true,
+                            );
                             // Transport controls
                             if is_playing {
-                                let pause_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(Some(Icon::Pause), "Pause [Space]", palette);
+                                let pause_btn = clip_ui::buttons::ButtonRole::Primary
+                                    .button_with_icon(Some(Icon::Pause), "Pause [Space]", palette)
+                                    .min_size(egui::Vec2::new(
+                                        play_width,
+                                        crate::ui_ext::CONTROL_HEIGHT,
+                                    ));
                                 if ui.add(pause_btn).clicked() {
                                     pause_clicked = true;
                                 }
@@ -181,25 +191,55 @@ impl MidiViewerState {
                                 } else {
                                     "Play [Space]"
                                 };
-                                let play_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(Some(if self.is_synthesizing { Icon::Hourglass } else { Icon::Play }), play_label, palette);
+                                let play_btn = clip_ui::buttons::ButtonRole::Primary
+                                    .button_with_icon(
+                                        Some(if self.is_synthesizing {
+                                            Icon::Hourglass
+                                        } else {
+                                            Icon::Play
+                                        }),
+                                        play_label,
+                                        palette,
+                                    )
+                                    .min_size(egui::Vec2::new(
+                                        play_width,
+                                        crate::ui_ext::CONTROL_HEIGHT,
+                                    ));
                                 if ui.add(play_btn).clicked() {
                                     play_clicked = true;
                                 }
                             }
 
-                            let stop_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(Icon::Stop), "Stop", palette);
+                            let stop_btn = clip_ui::buttons::ButtonRole::Secondary
+                                .button_with_icon(Some(Icon::Stop), "Stop", palette);
                             if ui.add(stop_btn).clicked() {
                                 stop_clicked = true;
                             }
 
                             ui.add_space(crate::ui_ext::SPACE_SM);
                             let time_text = format!("{:.1}s / {:.1}s", playhead_sec, duration_sec);
-                            ui.label(
-                                egui::RichText::new(time_text)
-                                    .monospace()
-                                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                                    .strong()
-                                    .color(accent),
+                            let max_time_text =
+                                format!("{:.1}s / {:.1}s", duration_sec, duration_sec);
+                            let time_font =
+                                egui::FontId::monospace(crate::ui_ext::BODY_FONT_SIZE);
+                            let time_width = ui.fonts_mut(|fonts| {
+                                fonts
+                                    .layout_no_wrap(max_time_text, time_font.clone(), accent)
+                                    .size()
+                                    .x
+                                    + 4.0
+                            });
+                            ui.allocate_ui_with_layout(
+                                egui::Vec2::new(time_width, crate::ui_ext::CONTROL_HEIGHT),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(time_text)
+                                            .font(time_font)
+                                            .strong()
+                                            .color(accent),
+                                    );
+                                },
                             );
 
                             ui.add_space(crate::ui_ext::SPACE_SM);
@@ -211,19 +251,56 @@ impl MidiViewerState {
                             };
                             let copy_label = match (has_sel, self.solo_track) {
                                 (true, Some(st)) => {
-                                    let tname = self.data.track_names.get(st).map(|s| s.as_str()).unwrap_or("Track");
+                                    let tname = self
+                                        .data
+                                        .track_names
+                                        .get(st)
+                                        .map(|s| s.as_str())
+                                        .unwrap_or("Track");
                                     format!("Copy Solo Slice ({tname}) [Ctrl+C]")
                                 }
                                 (true, None) => "Copy Slice [Ctrl+C]".to_string(),
                                 (false, Some(st)) => {
-                                    let tname = self.data.track_names.get(st).map(|s| s.as_str()).unwrap_or("Track");
+                                    let tname = self
+                                        .data
+                                        .track_names
+                                        .get(st)
+                                        .map(|s| s.as_str())
+                                        .unwrap_or("Track");
                                     format!("Copy Solo ({tname}) [Ctrl+C]")
                                 }
                                 (false, None) => "Copy MIDI [Ctrl+C]".to_string(),
                             };
-                            let copy_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(Icon::Copy), copy_label, palette)
-                                .min_size(egui::Vec2::new(0.0, crate::ui_ext::CONTROL_HEIGHT));
-                            if ui.add(copy_btn).on_hover_text("Export selected region (or full score) as .mid to Left Hand & clipboard").clicked() {
+                            let copy_min_width = if self.solo_track.is_some() {
+                                crate::ui_ext::equal_button_width(
+                                    ui,
+                                    &[
+                                        "Copy MIDI [Ctrl+C]",
+                                        "Copy Slice [Ctrl+C]",
+                                        copy_label.as_str(),
+                                    ],
+                                    true,
+                                )
+                            } else {
+                                crate::ui_ext::equal_button_width(
+                                    ui,
+                                    &["Copy MIDI [Ctrl+C]", "Copy Slice [Ctrl+C]"],
+                                    true,
+                                )
+                            };
+                            let copy_btn = clip_ui::buttons::ButtonRole::Secondary
+                                .button_with_icon(Some(Icon::Copy), copy_label, palette)
+                                .min_size(egui::Vec2::new(
+                                    copy_min_width,
+                                    crate::ui_ext::CONTROL_HEIGHT,
+                                ));
+                            if ui
+                                .add(copy_btn)
+                                .on_hover_text(
+                                    "Export selected region (or full score) as .mid to Left Hand & clipboard",
+                                )
+                                .clicked()
+                            {
                                 copy_clicked = true;
                             }
 

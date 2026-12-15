@@ -1386,3 +1386,51 @@ fn midi_export_failure_uses_the_studios_display_clock() {
         Some("controlled export failure")
     );
 }
+
+#[test]
+fn midi_transport_digits_and_play_state_keep_copy_button_x_invariant() {
+    let mut state =
+        MidiViewerState::from_shared(inline_midi_data(1), None, "Steady toolbar".into());
+    let ctx = egui::Context::default();
+    crate::ui_ext::configure_workbench_style(&ctx);
+    let palette = AppPalette::default();
+
+    let render_copy_x = |state: &mut MidiViewerState| -> f32 {
+        let mut close = false;
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 620.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default()
+                        .show(ui, |ui| state.render_ui(ui, &palette, &mut close));
+                });
+            },
+        );
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(t) if t.galley.text().starts_with("Copy ") => {
+                    Some(t.visual_bounding_rect().min.x)
+                }
+                _ => None,
+            })
+            .expect("MIDI copy button text")
+    };
+
+    let x_idle = render_copy_x(&mut state);
+    state.is_playing = true;
+    state.playhead_sec = 0.0;
+    let x_playing = render_copy_x(&mut state);
+    state.is_playing = false;
+    state.is_synthesizing = true;
+    let x_synth = render_copy_x(&mut state);
+    assert!(
+        (x_idle - x_playing).abs() < 1.0 && (x_idle - x_synth).abs() < 1.0,
+        "Copy button X shifted across Play/Pause/Synthesizing: {x_idle} / {x_playing} / {x_synth}"
+    );
+}

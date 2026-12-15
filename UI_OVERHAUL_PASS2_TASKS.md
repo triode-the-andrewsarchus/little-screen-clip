@@ -58,7 +58,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-studios/src/image_preview/{studio,save}.rs`, `tools/{palette,decorrelation_stretch,document_unwarp/mod,depth_map,redact/ui,resize/studio,ocr,creative_fx/masks,convert/studio}.rs`.
   - Move text-copy spinner above header to debounced header/overlay slot; avoid blanking image during save snapshots; reserve debounced `loading_slot` geometry in sidebar tools.
 
-- [ ] **B11 — Diff View, 3D Model View & MIDI View loading stability**:
+- [x] **B11 — Diff View, 3D Model View & MIDI View loading stability**:
   - `crates/clip-studios/src/diff_view/{studio,image_view}.rs`, `model3d_view.rs`, `midi_view/studio.rs`.
   - Keep previous diff visible during Tolerance drag (drop modal wipe and fake looping progress bar); keep 3D toolbar/footer mounted during load with stable button widths; stabilize MIDI transport & selection bar widths.
 
