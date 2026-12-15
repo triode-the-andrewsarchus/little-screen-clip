@@ -73,6 +73,60 @@ pub struct DecorrelationStretchState {
     pub(crate) error: Option<String>,
 }
 
+impl DecorrelationStretchState {
+    fn distribution_slider(
+        &mut self,
+        ui: &mut egui::Ui,
+        mean: bool,
+        muted: Color32,
+        accent: Color32,
+    ) -> bool {
+        let (label, value, target, range, default) = if mean {
+            (
+                "Target mean",
+                &mut self.custom_mean,
+                &mut self.params.target_mean,
+                0.0..=255.0,
+                127.5,
+            )
+        } else {
+            (
+                "Target spread",
+                &mut self.custom_sigma,
+                &mut self.params.target_sigma,
+                1.0..=200.0,
+                50.0,
+            )
+        };
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(label)
+                    .size(crate::ui_ext::BODY_FONT_SIZE)
+                    .color(muted),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("{:.1}", *value))
+                        .size(crate::ui_ext::BODY_FONT_SIZE)
+                        .monospace()
+                        .color(accent),
+                );
+            });
+        });
+        let response = ui.add(egui::Slider::new(value, range).show_value(false));
+        let reset = clip_ui::sliders::slider_double_clicked(ui, &response);
+        if reset {
+            *value = default;
+        }
+        if reset || response.changed() {
+            *target = TargetValue::Custom(*value);
+            self.params_dirty = true;
+            return !response.dragged();
+        }
+        response.drag_stopped() && self.params_dirty
+    }
+}
+
 impl Default for DecorrelationStretchState {
     fn default() -> Self {
         Self {
@@ -488,38 +542,8 @@ impl ImagePreviewState {
             recompute = true;
         }
         ui.add_enabled_ui(!preserve_mean, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Target mean")
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .color(muted),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{:.1}", self.dcs_state.custom_mean))
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .monospace()
-                            .color(accent),
-                    );
-                });
-            });
-            let response = ui.add(
-                egui::Slider::new(&mut self.dcs_state.custom_mean, 0.0..=255.0).show_value(false),
-            );
-            let reset = clip_ui::sliders::slider_double_clicked(ui, &response);
-            if reset {
-                self.dcs_state.custom_mean = 127.5;
-            }
-            if reset || response.changed() {
-                self.dcs_state.params.target_mean = TargetValue::Custom(self.dcs_state.custom_mean);
-                self.dcs_state.params_dirty = true;
-                recompute |= !response.dragged();
-            }
-            if response.drag_stopped() && self.dcs_state.params_dirty {
-                recompute = true;
-            }
+            recompute |= self.dcs_state.distribution_slider(ui, true, muted, accent);
         });
-
         ui.add_space(crate::ui_ext::SPACE_SM);
         let mut preserve_sigma =
             matches!(self.dcs_state.params.target_sigma, TargetValue::Preserve);
@@ -540,39 +564,8 @@ impl ImagePreviewState {
             recompute = true;
         }
         ui.add_enabled_ui(!preserve_sigma, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Target spread")
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .color(muted),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{:.1}", self.dcs_state.custom_sigma))
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .monospace()
-                            .color(accent),
-                    );
-                });
-            });
-            let response = ui.add(
-                egui::Slider::new(&mut self.dcs_state.custom_sigma, 1.0..=200.0).show_value(false),
-            );
-            let reset = clip_ui::sliders::slider_double_clicked(ui, &response);
-            if reset {
-                self.dcs_state.custom_sigma = 50.;
-            }
-            if reset || response.changed() {
-                self.dcs_state.params.target_sigma =
-                    TargetValue::Custom(self.dcs_state.custom_sigma);
-                self.dcs_state.params_dirty = true;
-                recompute |= !response.dragged();
-            }
-            if response.drag_stopped() && self.dcs_state.params_dirty {
-                recompute = true;
-            }
+            recompute |= self.dcs_state.distribution_slider(ui, false, muted, accent);
         });
-
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);

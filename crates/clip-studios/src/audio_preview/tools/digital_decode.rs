@@ -369,6 +369,35 @@ impl AudioPreviewState {
         self.render_digital_decode_transcript(ui, ctx, palette);
     }
 
+    fn timeline_protocols(&self) -> Vec<DecoderProtocol> {
+        // Determine which protocols have symbols to display on timeline lanes
+        let mut active_protocols: Vec<DecoderProtocol> = Vec::new();
+        for &proto in DecoderProtocol::all() {
+            if self
+                .digital_decode
+                .symbols
+                .iter()
+                .any(|s| s.protocol == proto)
+            {
+                active_protocols.push(proto);
+            }
+        }
+        // If no symbols yet, show at least the primary enabled protocols as placeholder lanes
+        if active_protocols.is_empty() {
+            for &proto in &[
+                DecoderProtocol::CwMorse,
+                DecoderProtocol::Dtmf,
+                DecoderProtocol::Bell202Aprs,
+            ] {
+                if self.digital_decode.enabled_protocols.contains(&proto) {
+                    active_protocols.push(proto);
+                }
+            }
+        }
+
+        active_protocols
+    }
+
     /// Renders the logic-analyzer timeline lanes, ruler, waveform, and spectrum canvas.
     fn render_digital_decode_canvas(
         &mut self,
@@ -408,31 +437,7 @@ impl AudioPreviewState {
         let track_max_x = rect.max.x - 6.0;
         let track_width = (track_max_x - track_min_x).max(10.0);
 
-        // Determine which protocols have symbols to display on timeline lanes
-        let mut active_protocols: Vec<DecoderProtocol> = Vec::new();
-        for &proto in DecoderProtocol::all() {
-            if self
-                .digital_decode
-                .symbols
-                .iter()
-                .any(|s| s.protocol == proto)
-            {
-                active_protocols.push(proto);
-            }
-        }
-        // If no symbols yet, show at least the primary enabled protocols as placeholder lanes
-        if active_protocols.is_empty() {
-            for &proto in &[
-                DecoderProtocol::CwMorse,
-                DecoderProtocol::Dtmf,
-                DecoderProtocol::Bell202Aprs,
-            ] {
-                if self.digital_decode.enabled_protocols.contains(&proto) {
-                    active_protocols.push(proto);
-                }
-            }
-        }
-
+        let active_protocols = self.timeline_protocols();
         let lane_h = 26.0;
         let lane_spacing = 3.0;
         let lanes_total_h = (active_protocols.len() as f32) * (lane_h + lane_spacing);

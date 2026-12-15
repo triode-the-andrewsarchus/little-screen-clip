@@ -60,6 +60,48 @@ impl AudioPreviewState {
         ctx.request_repaint();
     }
 
+    fn transient_slider(&mut self, ui: &mut egui::Ui, transients_ready: bool) {
+        let mut sensitivity_position = transient_sensitivity_to_slider(self.transient_sensitivity);
+        let sens_enabled = transients_ready && self.show_transients;
+        let sens_slot_size = Vec2::new(
+            ui.spacing().slider_width + 52.0,
+            crate::ui_ext::CONTROL_HEIGHT,
+        );
+        let sens_response = ui
+            .allocate_ui_with_layout(
+                sens_slot_size,
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    let sens_slider = egui::Slider::new(&mut sensitivity_position, 0.0..=1.0)
+                        .step_by(0.01)
+                        .text("Sens")
+                        .show_value(false);
+                    ui.add_enabled(sens_enabled, sens_slider)
+                },
+            )
+            .inner;
+        let sens_response = if sens_enabled {
+            sens_response.on_hover_text(
+                "Adjust transient detection from stronger attacks toward softer detail",
+            )
+        } else {
+            crate::ui_ext::on_hover_text_with_disabled_reason(
+                sens_response,
+                "Adjust transient detection from stronger attacks toward softer detail",
+                if transients_ready {
+                    "Enable Transients [T] to adjust detection sensitivity"
+                } else {
+                    "Calculating audio spectral flux transients…"
+                },
+            )
+        };
+        if sens_enabled && clip_ui::sliders::slider_double_clicked(ui, &sens_response) {
+            self.set_transient_sensitivity(crate::audio_preview::DEFAULT_TRANSIENT_SENSITIVITY);
+        } else if sens_response.changed() {
+            self.set_transient_sensitivity(transient_sensitivity_from_slider(sensitivity_position));
+        }
+    }
+
     pub(crate) fn render_standard_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -517,52 +559,7 @@ impl AudioPreviewState {
                 // Always keep the sensitivity slider mounted (disabled when inactive) in a pre-sized slot
                 // so neighboring buttons never shift and horizontal_wrapped wraps before overflowing.
                 ui.add_space(crate::ui_ext::SPACE_XS);
-                let mut sensitivity_position =
-                    transient_sensitivity_to_slider(self.transient_sensitivity);
-                let sens_enabled = transients_ready && self.show_transients;
-                let sens_slot_size = Vec2::new(
-                    ui.spacing().slider_width + 52.0,
-                    crate::ui_ext::CONTROL_HEIGHT,
-                );
-                let sens_response = ui
-                    .allocate_ui_with_layout(
-                        sens_slot_size,
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            let sens_slider =
-                                egui::Slider::new(&mut sensitivity_position, 0.0..=1.0)
-                                    .step_by(0.01)
-                                    .text("Sens")
-                                    .show_value(false);
-                            ui.add_enabled(sens_enabled, sens_slider)
-                        },
-                    )
-                    .inner;
-                let sens_response = if sens_enabled {
-                    sens_response.on_hover_text(
-                        "Adjust transient detection from stronger attacks toward softer detail",
-                    )
-                } else {
-                    crate::ui_ext::on_hover_text_with_disabled_reason(
-                        sens_response,
-                        "Adjust transient detection from stronger attacks toward softer detail",
-                        if transients_ready {
-                            "Enable Transients [T] to adjust detection sensitivity"
-                        } else {
-                            "Calculating audio spectral flux transients…"
-                        },
-                    )
-                };
-                if sens_enabled && clip_ui::sliders::slider_double_clicked(ui, &sens_response) {
-                    self.set_transient_sensitivity(
-                        crate::audio_preview::DEFAULT_TRANSIENT_SENSITIVITY,
-                    );
-                } else if sens_response.changed() {
-                    self.set_transient_sensitivity(transient_sensitivity_from_slider(
-                        sensitivity_position,
-                    ));
-                }
-
+                self.transient_slider(ui, transients_ready);
                 ui.add_space(crate::ui_ext::SPACE_SM);
 
                 self.render_normalize_button(ui, palette, now);

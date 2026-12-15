@@ -291,31 +291,7 @@ impl Viewer {
                     }
                 }
                 if self.sources.len() > 1 {
-                    if ui
-                        .add(clip_ui::buttons::selection_button(
-                            None,
-                            "Clock alignment",
-                            self.alignment.open,
-                            clip_ui::ui_appearance::palette_for_ui(ui),
-                        ))
-                        .clicked()
-                    {
-                        let pinned = self.reference_time();
-                        self.alignment.toggle(&self.span, pinned);
-                    }
-                    if ui
-                        .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit all"))
-                        .clicked()
-                    {
-                        self.span = extent_on(&self.sources, self.alignment.preview(&self.sources));
-                    }
-                    clip_ui::buttons::toggle(ui, &mut self.show_offsets, "Time offsets");
-                    if grouped {
-                        self.comparison_toolbar(ui);
-                    }
-                    if let Some(probe) = self.probe {
-                        ui.monospace(display_value(probe, "s"));
-                    }
+                    self.multi_source_controls(ui, grouped, palette);
                 }
                 if let Some(error) = &self.error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
@@ -326,6 +302,34 @@ impl Viewer {
             self.offset_controls(ui);
         }
         self.save_form(ui, palette);
+    }
+
+    fn multi_source_controls(&mut self, ui: &mut Ui, grouped: bool, palette: &AppPalette) {
+        if ui
+            .add(clip_ui::buttons::selection_button(
+                None,
+                "Clock alignment",
+                self.alignment.open,
+                palette,
+            ))
+            .clicked()
+        {
+            let pinned = self.reference_time();
+            self.alignment.toggle(&self.span, pinned);
+        }
+        if ui
+            .add(clip_ui::buttons::ButtonRole::Secondary.button("Fit all", palette))
+            .clicked()
+        {
+            self.span = extent_on(&self.sources, self.alignment.preview(&self.sources));
+        }
+        clip_ui::buttons::toggle(ui, &mut self.show_offsets, "Time offsets");
+        if grouped {
+            self.comparison_toolbar(ui);
+        }
+        if let Some(probe) = self.probe {
+            ui.monospace(display_value(probe, "s"));
+        }
     }
 
     fn offset_controls(&mut self, ui: &mut Ui) {
