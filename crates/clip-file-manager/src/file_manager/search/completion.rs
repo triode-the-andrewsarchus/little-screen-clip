@@ -341,47 +341,69 @@ impl State {
         let Some(help) = self.help(draft, output.state.cursor.char_range(), literal) else {
             return;
         };
-        ui.small(help.message);
-        if help.choices.is_empty() {
-            return;
-        }
-        // egui decides Tab focus traversal before the next widget pass. Keep
-        // it with this field only while there are actual completions to accept.
-        ui.memory_mut(|memory| {
-            memory.set_focus_lock_filter(
-                output.response.id,
-                egui::EventFilter {
-                    tab: true,
-                    horizontal_arrows: true,
-                    vertical_arrows: true,
-                    ..Default::default()
-                },
-            )
-        });
-        ui.small("↑/↓ choose · Tab completes · Enter applies");
+        let bounds = ui.ctx().content_rect().shrink(4.0);
+        let edit = output.response.rect;
+        let height = if help.choices.is_empty() { 48.0 } else { 164.0 };
+        let size = egui::vec2(edit.width().clamp(280.0, 640.0), height).min(bounds.size());
+        let rect = clip_ui::ui_ext::clamp_overlay_rect(
+            edit.left_bottom() + egui::vec2(0.0, 4.0),
+            size,
+            bounds,
+        );
         let mut chosen = None;
-        egui::ScrollArea::vertical()
-            .id_salt("search_command_suggestions")
-            .max_height(106.0)
-            .min_scrolled_height(0.0)
-            .show(ui, |ui| {
-                for (index, (insert, detail)) in help.choices.iter().enumerate() {
-                    let response = ui.selectable_label(
-                        self.selected == index,
-                        format!("{}  ·  {detail}", insert.trim()),
-                    );
-                    // Keep the draft focused across pointer-down/up; otherwise
-                    // the disappearing suggestions cannot receive the release.
-                    if response.is_pointer_button_down_on() {
-                        output.response.request_focus();
+        egui::Area::new(output.response.id.with("completions"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(rect.min)
+            .movable(false)
+            .fade_in(false)
+            .constrain_to(bounds)
+            .show(ui.ctx(), |ui| {
+                ui.set_max_size(rect.size());
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(egui::Label::new(egui::RichText::new(help.message).small()).truncate())
+                        .on_hover_text(help.message);
+                    if help.choices.is_empty() {
+                        return;
                     }
-                    if self.scroll_selected && self.selected == index {
-                        response.scroll_to_me(Some(egui::Align::Center));
-                    }
-                    if response.clicked() {
-                        chosen = Some(index);
-                    }
-                }
+                    // egui decides Tab focus traversal before the next widget pass. Keep
+                    // it with this field only while there are actual completions to accept.
+                    ui.memory_mut(|memory| {
+                        memory.set_focus_lock_filter(
+                            output.response.id,
+                            egui::EventFilter {
+                                tab: true,
+                                horizontal_arrows: true,
+                                vertical_arrows: true,
+                                ..Default::default()
+                            },
+                        )
+                    });
+                    ui.small("↑/↓ choose · Tab completes · Enter applies");
+                    egui::ScrollArea::vertical()
+                        .id_salt("search_command_suggestions")
+                        .max_height(ui.available_height().clamp(0.0, 106.0))
+                        .min_scrolled_height(0.0)
+                        .show(ui, |ui| {
+                            for (index, (insert, detail)) in help.choices.iter().enumerate() {
+                                let response = ui.selectable_label(
+                                    self.selected == index,
+                                    format!("{}  ·  {detail}", insert.trim()),
+                                );
+                                // Keep the draft focused across pointer-down/up; otherwise
+                                // the disappearing suggestions cannot receive the release.
+                                if response.is_pointer_button_down_on() {
+                                    output.response.request_focus();
+                                }
+                                if self.scroll_selected && self.selected == index {
+                                    response.scroll_to_me(Some(egui::Align::Center));
+                                }
+                                if response.clicked() {
+                                    chosen = Some(index);
+                                }
+                            }
+                        });
+                });
             });
         self.scroll_selected = false;
         if let Some(index) = chosen {
@@ -533,7 +555,13 @@ mod tests {
                         egui::CentralPanel::default().show(ui, |ui| {
                             state.keys(ctx, id, &mut draft, false);
                             let output = egui::TextEdit::singleline(&mut draft).id(id).show(ui);
+                            let edit_bottom = ui.next_widget_position();
                             state.ui(ui, &mut draft, false, &output);
+                            assert_eq!(
+                                ui.next_widget_position(),
+                                edit_bottom,
+                                "suggestions moved controls below the field"
+                            );
                             let _ = ui.button("Another control");
                         })
                     });

@@ -384,13 +384,18 @@ impl Capture {
                     .with_response_deadline(super::RESPONSE_DEADLINE),
                 ));
             }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("capture_busy"),
+                self.pending.is_some(),
+                "Capturing screen…",
+            );
             if self.pending.is_some() {
-                ui.spinner();
                 ui.ctx().request_repaint_after(Duration::from_millis(40));
             }
         });
         if let Some(error) = &self.error {
-            ui.label(error);
+            ui.colored_label(ui.visuals().error_fg_color, error);
         }
         if let Some(snapshot) = &self.snapshot {
             ui.label(format!("Session snapshot · captured {} ms ago · current viewed screen, not scrollback · read may span updates", super::model::now_ms().saturating_sub(snapshot.captured_ms)));

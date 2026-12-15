@@ -19,19 +19,17 @@ impl FileManager {
     }
 
     pub(crate) fn transfer_toolbar(&mut self, ui: &mut Ui, palette: &AppPalette) {
-        if self.transfers.clipboard.is_some()
-            && ui
-                .add(ButtonRole::Secondary.button("Clear held files", palette))
-                .clicked()
+        if ui
+            .add_enabled(
+                self.transfers.clipboard.is_some(),
+                ButtonRole::Secondary.button("Clear held files", palette),
+            )
+            .clicked()
         {
             self.transfers.clipboard = None;
         }
-        if ui
-            .add(ButtonRole::Secondary.button(format!("Shelf ({})", self.shelf.len()), palette))
-            .clicked()
-        {
-            self.shelf.open = !self.shelf.open;
-        }
+        clip_ui::buttons::toggle(ui, &mut self.shelf.open, "Shelf")
+            .on_hover_text(format!("{} collected", self.shelf.len()));
     }
 
     pub(in crate::file_manager) fn selection_action(&mut self, action: SelectionAction) {

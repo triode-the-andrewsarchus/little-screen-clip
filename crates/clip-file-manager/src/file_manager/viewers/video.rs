@@ -136,10 +136,21 @@ impl Video {
         palette: &little_clip_core::palette::AppPalette,
         copies: &mut Copies,
     ) {
+        if !self.fullscreen || self.stopped {
+            crate::shell::StudioShell::new("Video", crate::icons::Icon::Film, palette, close)
+                .render_header(ui, |_| {});
+        }
+        let opening = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("video_opening"),
+            !self.stopped
+                && self
+                    .player
+                    .as_ref()
+                    .is_none_or(|p| p.texture.is_none() && p.error.is_none()),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         if self.stopped {
-            let mut shell =
-                crate::shell::StudioShell::new("Video", crate::icons::Icon::Film, palette, close);
-            shell.render_header(ui, |_| {});
             if ui
                 .add(ButtonRole::Primary.button("Play video", palette))
                 .clicked()
@@ -151,19 +162,16 @@ impl Video {
             return;
         }
         let Some(player) = &mut self.player else {
-            ui.spinner();
-            ui.label("Opening video…");
+            if opening {
+                ui.centered_and_justified(|ui| ui.label("Opening video…"));
+            }
+            *close |= ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
             return;
         };
-        if !self.fullscreen {
-            let mut shell =
-                crate::shell::StudioShell::new("Video", crate::icons::Icon::Film, palette, close);
-            shell.render_header(ui, |_| {});
-        }
         let was_fullscreen = self.fullscreen;
         shortcuts(ui, player, &mut self.fullscreen, &mut self.dialogue);
         self.dialogue.show(ui, player, palette);
-        let response = picture(ui, player, self.fullscreen);
+        let response = picture(ui, player, self.fullscreen, opening);
         let rect = response.rect;
         let menu_was_open = response.context_menu_opened() || egui::Popup::is_any_open(ui.ctx());
         response.context_menu(|ui| playback_menu(ui, player, &mut self.dialogue));
@@ -250,7 +258,7 @@ fn overlay_visibility(ui: &Ui, fullscreen_changed: bool, last_activity: &mut f64
     now - *last_activity < 0.5 || egui::Popup::is_any_open(ui.ctx())
 }
 
-fn picture(ui: &mut Ui, player: &Session, fullscreen: bool) -> egui::Response {
+fn picture(ui: &mut Ui, player: &Session, fullscreen: bool, opening: bool) -> egui::Response {
     let size = egui::vec2(
         ui.available_width().max(1.0),
         (ui.available_height() - if fullscreen { 0.0 } else { 76.0 }).max(1.0),
@@ -266,7 +274,7 @@ fn picture(ui: &mut Ui, player: &Session, fullscreen: bool) -> egui::Response {
             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
-    } else if player.error.is_none() {
+    } else if opening {
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,

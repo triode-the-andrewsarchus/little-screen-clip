@@ -87,8 +87,6 @@ impl FileManager {
                     {
                         *action = Some(Action::Capture);
                     }
-                    self.shelf
-                        .selected_controls(ui, self.directory.is_some(), action, palette);
                     ui.menu_button("More", |ui| {
                         if ui
                             .add_enabled(
@@ -122,11 +120,14 @@ impl FileManager {
                         self.shelf.busy(),
                         "Updating shelf…",
                     );
+
                     if let Some(notice) = &self.shelf.notice {
                         ui.add(Icon::Info.image_tinted(16.0, colors.warning))
                             .on_hover_text(notice);
                     }
+                    self.shelf.selected_controls(ui, self.directory.is_some(), action, palette);
                 })
+
             });
     }
 
@@ -202,6 +203,11 @@ impl Shelf {
             }
             return;
         }
+        let place_width = crate::ui_ext::equal_button_width(
+            ui,
+            &["Copy here", "Move here", "Create file…"],
+            false,
+        );
         if let Some(entry) = self.selected_entry_mut() {
             if let Payload::Files { cut, .. } = &mut entry.payload {
                 clip_ui::buttons::choice(ui, cut, false, "Copy");
@@ -215,7 +221,13 @@ impl Shelf {
             if ui
                 .add_enabled(
                     can_place,
-                    ButtonRole::Primary.button(label, palette).compact(),
+                    ButtonRole::Primary
+                        .button(label, palette)
+                        .compact()
+                        .min_size(egui::vec2(
+                            place_width,
+                            crate::ui_ext::COMPACT_CONTROL_HEIGHT,
+                        )),
                 )
                 .clicked()
             {

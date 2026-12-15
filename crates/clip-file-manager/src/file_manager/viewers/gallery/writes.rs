@@ -73,8 +73,15 @@ impl Collection {
                     )
                     .small(),
                 );
+                clip_ui::ui_ext::loading_slot(
+                    ui,
+                    ui.scope_id().with("export_wait"),
+                    !ready,
+                    Some("Waiting for pending image work…"),
+                    ui.available_width(),
+                    palette,
+                );
                 if !ready {
-                    ui.label("Waiting for pending image work…");
                     ui.ctx().request_repaint_after(Duration::from_millis(40));
                 }
                 ui.add_space(clip_ui::ui_ext::SPACE_XS);

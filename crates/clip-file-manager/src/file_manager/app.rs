@@ -80,7 +80,7 @@ struct FileManagerApp {
     native: Option<super::native_drag::NativeDrag>,
     drop_destinations: std::collections::BTreeMap<u64, DropDestination>,
     pad_studio: Option<super::constellation::pad_interaction::StudioRequest>,
-    closing: bool,
+    closing: Option<Vec<egui::epaint::ClippedShape>>,
 }
 
 impl FileManagerApp {
@@ -179,7 +179,7 @@ impl FileManagerApp {
             browser,
             viewers,
             pad_studio: None,
-            closing: false,
+            closing: None,
             external: Default::default(),
             palette,
             native: super::native_drag::NativeDrag::new(cc),
@@ -793,7 +793,23 @@ impl FileManagerApp {
                 return;
             }
             self.browser.stop_previews();
-            self.closing = true;
+            // Capture once, at the end of the requesting frame. Preview textures
+            // may have been retired, so retain only ordinary untextured shapes and text.
+            self.closing = Some(ctx.graphics(|layers| {
+                layers
+                    .get(egui::LayerId::background())
+                    .into_iter()
+                    .flat_map(|list| list.all_entries())
+                    .filter(|entry| {
+                        entry.shape.texture_id() == egui::TextureId::default()
+                            && !matches!(
+                                entry.shape,
+                                egui::Shape::Callback(_) | egui::Shape::Vec(_)
+                            )
+                    })
+                    .cloned()
+                    .collect()
+            }));
             self.finish_app_close(ctx);
         }
     }
@@ -903,7 +919,7 @@ impl eframe::App for FileManagerApp {
         }
     }
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.closing {
+        if self.closing.is_some() {
             self.finish_app_close(ctx);
             return;
         }
@@ -956,28 +972,37 @@ impl eframe::App for FileManagerApp {
             }
         }
         self.browser.schedule_repaints(ctx);
-
-        if ctx.input(|input| input.viewport().close_requested()) {
-            self.request_app_close(ctx);
-        }
     }
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
-        if self.closing {
-            egui::CentralPanel::default().show(root, |ui| {
-                ui.allocate_ui_with_layout(
-                    ui.available_size().max(egui::vec2(1.0, 120.0)),
-                    egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                    |ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.add(egui::Spinner::new().size(20.0));
-                            ui.add_space(clip_ui::ui_ext::SPACE_XS);
-                            ui.label("Closing…");
+        if let Some(backdrop) = &self.closing {
+            // Keep the last browser chrome visible without running widgets, starting
+            // new previews, or replaying callbacks after shutdown has begun.
+            for shape in backdrop {
+                root.painter()
+                    .with_clip_rect(shape.clip_rect)
+                    .add(shape.shape.clone());
+            }
+            if clip_ui::ui_ext::debounced_busy(
+                ctx,
+                root.scope_id().with("closing"),
+                true,
+                clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+            ) {
+                egui::Area::new(egui::Id::unique("closing_overlay"))
+                    .order(egui::Order::Foreground)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                    .movable(false)
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Closing…");
+                            });
                         });
-                    },
-                );
-            });
+                    });
+            }
             return;
         }
         self.preview_keys(ctx);
@@ -1017,7 +1042,10 @@ impl eframe::App for FileManagerApp {
         self.browser.previews.multisample.finish_frame(ctx);
         self.native_start(ctx);
         let close = ctx.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::Q));
-        if close || self.browser.constellation.close_approved {
+        if close
+            || self.browser.constellation.close_approved
+            || ctx.input(|i| i.viewport().close_requested())
+        {
             self.request_app_close(ctx);
         }
     }
@@ -1112,7 +1140,7 @@ mod media_view_removal_tests {
             native: None,
             drop_destinations: Default::default(),
             pad_studio: None,
-            closing: false,
+            closing: None,
         };
         app.browser.pending = None;
         app.browser.music_selection = Some(super::super::ui::music::MusicRange {

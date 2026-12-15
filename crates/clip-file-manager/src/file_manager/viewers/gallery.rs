@@ -93,17 +93,16 @@ impl Collection {
         ready: bool,
         palette: &AppPalette,
     ) {
+        clip_ui::ui_ext::loading_icon_slot(
+            ui,
+            ui.scope_id().with("gallery_export"),
+            self.export.is_some(),
+            "Exporting edits…",
+        );
         if ui
             .add_enabled(
-                ready && self.edited(active),
-                ButtonRole::Primary.button(
-                    if self.export.is_some() {
-                        "Exporting…"
-                    } else {
-                        "Export all edits"
-                    },
-                    palette,
-                ),
+                ready && self.export.is_none() && self.edited(active),
+                ButtonRole::Primary.button("Export all edits", palette),
             )
             .clicked()
         {

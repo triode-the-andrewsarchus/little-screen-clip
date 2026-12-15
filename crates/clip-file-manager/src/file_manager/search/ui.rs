@@ -148,11 +148,8 @@ impl FileManager {
         let edit_output = ui
             .horizontal(|ui| {
                 crate::icons::Icon::Search.ui(ui, crate::ui_ext::CONTROL_ICON_SIZE, colors.accent);
-                let label = ui.label(if self.search.automatic {
-                    "Find · automatic scope"
-                } else {
-                    "Find"
-                });
+let label = ui.label("Find");
+if self.search.automatic { label.clone().on_hover_text("Search as you type in the automatic scope"); }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     close = ui.add(ButtonRole::Secondary.button("Close", palette)).clicked();
                     submit |= ui.add(ButtonRole::Primary.button("Search", palette)).clicked();

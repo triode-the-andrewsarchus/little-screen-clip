@@ -91,21 +91,19 @@ impl FileManager {
                             self.similarity_canvas.trigger_search();
                         }
                         let has_searches = self.similarity_canvas.grids.len() > 1;
-                        if !self.similarity_canvas.search_query.is_empty() || has_searches {
-                            let clear_resp = ui.add(
-                                egui::Button::image(
-                                    crate::icons::Icon::Close
-                                        .image_tinted(10.0, colors.text_secondary),
-                                )
-                                .frame(true)
-                                .min_size(vec2(16.0, 16.0)),
-                            );
-                            if clear_resp
-                                .on_hover_text("Clear searches and reset to all photos")
-                                .clicked()
-                            {
-                                self.similarity_canvas.clear_all_searches();
-                            }
+                        let clear_resp = ui.add_enabled(
+                            !self.similarity_canvas.search_query.is_empty() || has_searches,
+                            egui::Button::image(
+                                crate::icons::Icon::Close.image_tinted(10.0, colors.text_secondary),
+                            )
+                            .frame(true)
+                            .min_size(vec2(16.0, 16.0)),
+                        );
+                        if clear_resp
+                            .on_hover_text("Clear searches and reset to all photos")
+                            .clicked()
+                        {
+                            self.similarity_canvas.clear_all_searches();
                         }
                         let searching = self.similarity_canvas.is_searching();
                         let searching_visible = clip_ui::ui_ext::debounced_busy(
@@ -134,8 +132,9 @@ impl FileManager {
                                 .filter(|g| g.selected_for_search)
                                 .map(|g| g.indices.len())
                                 .sum();
+                            let noun = if target_grids == 1 { "grid" } else { "grids" };
                             ui.label(format!(
-                                "{target_grids} target grid(s) ({target_photos} photos)"
+                                "{target_grids} target {noun} ({target_photos} photos)"
                             ));
                         }
                     });
@@ -206,7 +205,7 @@ impl FileManager {
             .show(ui.ctx(), |ui| {
                 hud_frame(ui, colors).show(ui, |ui| {
                     ui.set_max_width((canvas_rect.width() - 24.0).max(120.0));
-                    ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add(
                                 clip_ui::buttons::ButtonRole::Secondary
@@ -217,10 +216,23 @@ impl FileManager {
                         {
                             self.similarity_canvas.fit_to_view(canvas_rect);
                         }
-                        ui.label(format!("{:.0}%", self.similarity_canvas.zoom * 100.0));
+                        ui.add_sized(
+                            [58.0, crate::ui_ext::COMPACT_CONTROL_HEIGHT],
+                            egui::Label::new(
+                                egui::RichText::new(format!(
+                                    "{:.0}%",
+                                    self.similarity_canvas.zoom * 100.0
+                                ))
+                                .monospace(),
+                            ),
+                        );
                         ui.separator();
                         if let Some(error) = self.similarity_canvas.error.clone() {
-                            ui.label(egui::RichText::new(error).color(colors.text_secondary));
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&error).color(colors.danger))
+                                    .truncate(),
+                            )
+                            .on_hover_text(error);
                             if ui
                                 .add(
                                     clip_ui::buttons::ButtonRole::Secondary
@@ -232,9 +244,17 @@ impl FileManager {
                                 self.similarity_canvas.invalidate();
                             }
                         }
-                        if self.similarity_canvas.is_scanning() {
+                        let scanning = self.similarity_canvas.is_scanning();
+                        let hashing = self.similarity_canvas.is_hashing();
+                        let busy = crate::ui_ext::debounced_busy(
+                            ui.ctx(),
+                            hud_id.with("scan"),
+                            scanning || hashing,
+                            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+                        );
+                        if busy && scanning {
                             ui.label("Scanning subfolders…");
-                        } else if self.similarity_canvas.is_hashing() {
+                        } else if busy && hashing {
                             ui.label(format!(
                                 "Clustering {}/{}…",
                                 self.similarity_canvas.hashing_progress.0,

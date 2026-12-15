@@ -31,6 +31,7 @@ pub(super) struct Find {
     loading: Option<reader::Loading>,
     transcript: Option<Result<Arc<[Line]>, String>>,
     searching: Option<Task<Matches>>,
+    previous: Option<Matches>,
     matches: Option<Matches>,
 }
 
@@ -75,7 +76,12 @@ impl Find {
             .resizable(false)
             .exact_size(width)
             .show(ui, |ui| {
-                let close = panel_header(ui, palette);
+                let close = panel_header(
+                    ui,
+                    palette,
+                    self.loading.is_some() || self.searching.is_some(),
+                );
+
                 let enter = self.edit_query(ui);
                 if let Some(track) = selected_track(player) {
                     ui.add(
@@ -125,8 +131,10 @@ impl Find {
         self.poll_loading();
         if let Some(result) = self.searching.as_ref().and_then(Task::poll) {
             self.searching = None;
+            self.previous = None;
             self.matches = result.ok();
         }
+
         if self.loading.is_some() || self.open && self.searching.is_some() {
             ctx.request_repaint_after(Duration::from_millis(25));
         }
@@ -152,6 +160,7 @@ impl Find {
     }
 
     fn invalidate_matches(&mut self) {
+        self.previous = None;
         self.matches = None;
         self.searching = None;
     }
@@ -172,7 +181,13 @@ impl Find {
             self.focus = false;
         }
         if editor.changed() {
-            self.invalidate_matches();
+            self.searching = None;
+            if let Some(matches) = self.matches.take() {
+                self.previous = Some(matches);
+            }
+            if self.query.trim().is_empty() {
+                self.previous = None;
+            }
         }
         (editor.has_focus() || editor.lost_focus())
             && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter))
@@ -185,11 +200,10 @@ impl Find {
                 return None;
             }
             None => {
-                ui.label("Reading subtitle track…");
                 return None;
             }
             Some(Err(error)) => {
-                ui.label(error);
+                ui.colored_label(ui.visuals().error_fg_color, error);
                 return None;
             }
             Some(Ok(lines)) if lines.is_empty() => {
@@ -198,9 +212,6 @@ impl Find {
             }
             Some(Ok(lines)) => lines,
         };
-        if self.loading.is_some() {
-            ui.weak("Reading subtitle track…");
-        }
         let query = normalize(&self.query);
         if query.is_empty() {
             return None;
@@ -213,7 +224,11 @@ impl Find {
             ui.ctx().request_repaint();
         }
         let Some(matches) = &self.matches else {
-            ui.label("Searching…");
+            if let Some(previous) = &self.previous {
+                ui.add_enabled_ui(false, |ui| {
+                    show_results(ui, lines, previous, true);
+                });
+            }
             return None;
         };
         show_results(ui, lines, matches, self.loading.is_some()).or_else(|| {
@@ -224,9 +239,15 @@ impl Find {
     }
 }
 
-fn panel_header(ui: &mut Ui, palette: &AppPalette) -> bool {
+fn panel_header(ui: &mut Ui, palette: &AppPalette, busy: bool) -> bool {
     ui.horizontal(|ui| {
         ui.heading("Find dialogue");
+        clip_ui::ui_ext::loading_icon_slot(
+            ui,
+            ui.scope_id().with("dialogue_search"),
+            busy,
+            "Searching dialogue…",
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let response = ui
                 .add(crate::ui_ext::icon_button(

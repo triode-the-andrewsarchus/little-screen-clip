@@ -266,7 +266,13 @@ impl Viewer {
                     self.folder.clear();
                     self.selected = None;
                 }
-                if !self.folder.is_empty() && ui.button("Up").clicked() {
+                if ui
+                    .add_enabled(
+                        !self.folder.is_empty(),
+                        clip_ui::buttons::ButtonRole::Secondary.button("Up", palette),
+                    )
+                    .clicked()
+                {
                     self.folder = self
                         .folder
                         .rsplit_once('/')

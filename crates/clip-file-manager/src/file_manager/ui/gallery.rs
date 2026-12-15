@@ -111,20 +111,8 @@ impl FileManager {
             .selected_text(mode_label)
             .width(88.0)
             .show_ui(ui, |ui| self.photo_mode_choices(ui));
-        if ui
-            .add(ButtonRole::Secondary.button(
-                if self.gallery_selecting {
-                    "Done"
-                } else {
-                    "Select"
-                },
-                palette,
-            ))
-            .on_hover_text("Select multiple: Select mode, Ctrl+click, or Shift+click.")
-            .clicked()
-        {
-            self.gallery_selecting = !self.gallery_selecting;
-        }
+        clip_ui::buttons::toggle(ui, &mut self.gallery_selecting, "Select")
+            .on_hover_text("Select multiple photos with Ctrl+click or Shift+click.");
         match self.photo_mode {
             PhotoMode::Masonry => self.masonry_toolbar(ui, palette),
             PhotoMode::Similarity => {
@@ -178,7 +166,18 @@ impl FileManager {
             _ => (Icon::ArrowDown, "Sort: Date"),
         };
         let sort_resp = ui
-            .add(ButtonRole::Secondary.button_with_icon(Some(sort_icon), sort_label, palette))
+            .add(
+                ButtonRole::Secondary
+                    .button_with_icon(Some(sort_icon), sort_label, palette)
+                    .min_size(egui::vec2(
+                        crate::ui_ext::equal_button_width(
+                            ui,
+                            &["Sort: Date", "Sort: Name (A-Z)", "Sort: Name (Z-A)"],
+                            true,
+                        ),
+                        crate::ui_ext::CONTROL_HEIGHT,
+                    )),
+            )
             .on_hover_text("Switch photo sorting between Date and Name. Right-click for options.");
         if sort_resp.clicked() {
             let next_col = if is_time {

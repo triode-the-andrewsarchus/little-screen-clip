@@ -106,9 +106,12 @@ impl Preferences {
             palette,
         );
         ui.small("Saved by folder path on this computer. No files are added to your folders.");
-        if self.active() {
-            ui.spinner();
-        }
+        clip_ui::ui_ext::loading_icon_slot(
+            ui,
+            ui.scope_id().with("preferences_busy"),
+            self.active(),
+            "Updating view settings…",
+        );
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
