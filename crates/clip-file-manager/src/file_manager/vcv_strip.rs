@@ -595,6 +595,54 @@ impl Viewer {
     }
 
     fn panel_controls(&mut self, ui: &mut Ui) {
+        let busy = self.panel_job.is_some();
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.menu_button("Panel Artwork", |ui| {
+                let actions = [
+                    (
+                        true,
+                        "Download Missing Panels".into(),
+                        PanelAction::Download,
+                    ),
+                    (true, "Clear Downloaded Cache".into(), PanelAction::Clear),
+                    (
+                        self.has_local_rack && self.artwork.missing_local_plugins > 0,
+                        format!(
+                            "Generate Patch Screenshots ({})",
+                            self.artwork.missing_local_plugins
+                        ),
+                        PanelAction::CapturePatch,
+                    ),
+                    (
+                        self.has_local_rack,
+                        "Generate All Local Screenshots".into(),
+                        PanelAction::CaptureAll,
+                    ),
+                ];
+                for (available, label, action) in actions {
+                    if !available {
+                        continue;
+                    }
+                    let button = ui.button(label);
+                    let button = if matches!(action, PanelAction::Download) {
+                        button.on_hover_text("Requests missing module images from the VCV Library")
+                    } else {
+                        button
+                    };
+                    if button.clicked() {
+                        self.start_panel_job(action);
+                        ui.ctx().request_repaint();
+                        ui.close();
+                    }
+                }
+            });
+        });
+        clip_ui::ui_ext::loading_icon_slot(
+            ui,
+            ui.scope_id().with("vcv-panel-job"),
+            busy,
+            "Updating panel artwork…",
+        );
         if let Some(job) = &self.panel_job {
             if job.task.token.load(Ordering::Relaxed) {
                 ui.label("Cancelling panel job…");
@@ -609,48 +657,7 @@ impl Viewer {
                     self.cancel_panel_job();
                 }
             }
-            return;
-        }
-        ui.menu_button("Panel Artwork", |ui| {
-            let actions = [
-                (
-                    true,
-                    "Download Missing Panels".into(),
-                    PanelAction::Download,
-                ),
-                (true, "Clear Downloaded Cache".into(), PanelAction::Clear),
-                (
-                    self.has_local_rack && self.artwork.missing_local_plugins > 0,
-                    format!(
-                        "Generate Patch Screenshots ({})",
-                        self.artwork.missing_local_plugins
-                    ),
-                    PanelAction::CapturePatch,
-                ),
-                (
-                    self.has_local_rack,
-                    "Generate All Local Screenshots".into(),
-                    PanelAction::CaptureAll,
-                ),
-            ];
-            for (available, label, action) in actions {
-                if !available {
-                    continue;
-                }
-                let button = ui.button(label);
-                let button = if matches!(action, PanelAction::Download) {
-                    button.on_hover_text("Requests missing module images from the VCV Library")
-                } else {
-                    button
-                };
-                if button.clicked() {
-                    self.start_panel_job(action);
-                    ui.ctx().request_repaint();
-                    ui.close();
-                }
-            }
-        });
-        if let Some(status) = &self.panel_status {
+        } else if let Some(status) = &self.panel_status {
             ui.small(status);
         }
     }
@@ -666,7 +673,10 @@ impl Viewer {
             if ui.button("−").clicked() {
                 self.zoom = (self.zoom * 0.8).clamp(self.min_zoom, VIEWER_MAX_ZOOM);
             }
-            ui.label(format!("{:.0}%", self.zoom * 100.0));
+            ui.add_sized(
+                [44.0, clip_ui::ui_ext::CONTROL_HEIGHT],
+                egui::Label::new(format!("{:.0}%", self.zoom * 100.0)),
+            );
             if ui.button("+").clicked() {
                 self.zoom = (self.zoom * 1.25).clamp(self.min_zoom, VIEWER_MAX_ZOOM);
             }

@@ -96,6 +96,12 @@ impl View {
     }
 
     pub(super) fn status(&self, ui: &mut Ui, state: &mut ViewerState) {
+        let show_spinner = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("spice-sim-busy"),
+            self.enabled && self.error.is_none() && self.run.is_some(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         if !self.enabled {
             return;
         }
@@ -103,7 +109,9 @@ impl View {
             ui.label(error);
         } else if self.run.is_some() {
             ui.horizontal(|ui| {
-                ui.spinner();
+                if show_spinner {
+                    ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+                }
                 ui.label(if self.cancelled {
                     "Cancelling ngspice…"
                 } else {

@@ -247,8 +247,8 @@ impl Viewer {
             if let Some(radius) = body.radius {
                 ui.label(format!("{radius:.1} km mean radius"));
             }
-            self.body_assets(ui, palette);
             self.shared_sky_controls(ui, palette);
+            self.body_assets(ui, palette);
         });
     }
 

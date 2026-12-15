@@ -751,9 +751,12 @@ impl Viewer {
             {
                 self.stop();
             }
-            if self.task.is_some() {
-                ui.spinner();
-            }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("multisample-audition-load"),
+                self.task.is_some(),
+                "Loading sample…",
+            );
             if let Some(error) = self.midi.error() {
                 ui.colored_label(colors.danger, format!("MIDI: {error}"));
             }

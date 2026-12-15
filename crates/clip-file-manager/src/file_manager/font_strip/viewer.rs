@@ -137,18 +137,42 @@ impl Viewer {
                 ui.colored_label(colors.danger, error);
             }
             let specimen_size = vec2(ui.available_width(), self.request.height as f32);
+            let show_specimen_spinner = clip_ui::ui_ext::debounced_busy(
+                ui.ctx(),
+                ui.scope_id().with("font-specimen-initial"),
+                self.sample.is_none(),
+                clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
+            let show_coverage_spinner = clip_ui::ui_ext::debounced_busy(
+                ui.ctx(),
+                ui.scope_id().with("font-coverage-initial"),
+                self.glyphs.is_none(),
+                clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
             if let Some(texture) = &self.sample {
                 ui.add(egui::Image::new(texture).fit_to_exact_size(specimen_size).tint(colors.text_primary));
             } else {
-                ui.allocate_ui(specimen_size, |ui| { ui.spinner(); });
+                ui.allocate_ui(specimen_size, |ui| {
+                    if show_specimen_spinner {
+                        ui.centered_and_justified(|ui| {
+                            ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+                        });
+                    }
+                });
             }
             ui.separator();
             ui.label("Character coverage · click a glyph to select it");
-            if self.displayed.as_ref() == Some(&self.request) {
+            if self.glyphs.is_some() {
                 self.coverage(ui, colors.text_primary, colors.text_secondary, colors.accent);
             } else {
                 let width = ui.available_width().min((COLUMNS as u32 * CELL) as f32);
-                ui.allocate_ui(vec2(width, width * ROWS as f32 / COLUMNS as f32), |ui| { ui.spinner(); });
+                ui.allocate_ui(vec2(width, width * ROWS as f32 / COLUMNS as f32), |ui| {
+                    if show_coverage_spinner {
+                        ui.centered_and_justified(|ui| {
+                            ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+                        });
+                    }
+                });
             }
             if let Some(character) = self.selected {
                 ui.horizontal(|ui| {
@@ -174,6 +198,12 @@ impl Viewer {
                 ui.add(egui::DragValue::new(&mut selected).range(1..=faces));
                 self.request.face = selected.saturating_sub(1);
             }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("font-render-busy"),
+                self.task.is_some(),
+                "Rendering font…",
+            );
         });
         ui.add(
             egui::TextEdit::multiline(&mut self.request.text)

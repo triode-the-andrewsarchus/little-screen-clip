@@ -129,15 +129,6 @@ impl View {
     ) {
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} frames", self.rows()));
-            if let Some(index) = &self.index {
-                ui.colored_label(colors.accent, format!("{} reader", index.reader_frames));
-                ui.colored_label(colors.warning, format!("{} tag", index.tag_frames));
-            } else if !self.preview.complete {
-                ui.weak("Capture prefix");
-            }
-            if let Some(span) = &self.selection {
-                ui.monospace(format!("Frames {}–{}", span.start + 1, span.end));
-            }
             let rows = self
                 .selection
                 .clone()
@@ -155,6 +146,15 @@ impl View {
                 copies.start(ui.ctx(), move |cancel| {
                     copy_timings(&source, &index, rows, cancel)
                 });
+            }
+            if let Some(index) = &self.index {
+                ui.colored_label(colors.accent, format!("{} reader", index.reader_frames));
+                ui.colored_label(colors.warning, format!("{} tag", index.tag_frames));
+            } else if !self.preview.complete {
+                ui.weak("Capture prefix");
+            }
+            if let Some(span) = &self.selection {
+                ui.monospace(format!("Frames {}–{}", span.start + 1, span.end));
             }
         });
         if let Some(error) = self.error.as_deref() {
@@ -278,13 +278,20 @@ impl View {
                 info.parity_len()
             ));
         }
-        if let Some(frame) = self
+        let frame = self
             .frame
             .as_ref()
-            .filter(|frame| frame.info.row == self.selected)
-        {
+            .filter(|frame| frame.info.row == self.selected);
+        let reading = frame.is_none() && self.frame_failed != Some(self.selected);
+        let show_reading = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("tag-trace-frame-read"),
+            reading,
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        if let Some(frame) = frame {
             bytes(ui, frame);
-        } else if self.frame_failed != Some(self.selected) {
+        } else if show_reading {
             ui.weak("Reading captured bytes…");
         }
     }

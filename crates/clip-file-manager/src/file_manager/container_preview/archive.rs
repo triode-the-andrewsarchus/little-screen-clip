@@ -314,11 +314,19 @@ impl Viewer {
             "{} · archive member · read-only",
             crate::file_manager::filesystem::format_size(*size)
         ));
-        let Some(ready) = self
+        let ready = self
             .previews
-            .request(&self.source, ordinal, self.check.clone())
-        else {
-            ui.spinner();
+            .request(&self.source, ordinal, self.check.clone());
+        let show_spinner = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("archive-member-preview"),
+            ready.is_none(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        let Some(ready) = ready else {
+            if show_spinner {
+                ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+            }
             return;
         };
         ui.label(&ready.data.detail);

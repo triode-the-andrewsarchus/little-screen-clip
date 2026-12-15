@@ -216,6 +216,7 @@ enum Display {
 pub(super) struct Viewer {
     book: Arc<Publication>,
     selected: usize,
+    loaded_chapter: Option<usize>,
     loaded: bool,
     task: Option<Task<Result<Vec<Element>, String>>>,
     content: Vec<Display>,
@@ -229,6 +230,7 @@ impl Viewer {
         Ok(Self {
             book: Arc::new(read(path, &AtomicBool::new(false))?),
             selected: 0,
+            loaded_chapter: None,
             loaded: false,
             task: None,
             content: Vec::new(),
@@ -251,9 +253,8 @@ impl Viewer {
             self.selected = index;
             self.loaded = false;
             self.task = None;
-            self.content.clear();
             self.error = None;
-            self.scroll_top = true;
+            self.scroll_top = false;
         }
     }
     pub(in crate::file_manager) fn poll(&mut self, ctx: &egui::Context) {
@@ -279,6 +280,8 @@ impl Viewer {
         self.loaded = true;
         match result.map_err(|e| e.to_string()).and_then(|r| r) {
             Ok(elements) => {
+                self.loaded_chapter = Some(self.selected);
+                self.scroll_top = true;
                 self.content = elements
                     .into_iter()
                     .enumerate()
@@ -299,7 +302,12 @@ impl Viewer {
                     })
                     .collect()
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.error = Some(error);
+                if self.loaded_chapter != Some(self.selected) {
+                    self.content.clear();
+                }
+            }
         }
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
@@ -375,6 +383,12 @@ impl Viewer {
             } else {
                 ui.add(egui::Slider::new(&mut self.font_size, 14.0..=30.0).text("Text size"));
             }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("ebook-chapter-load"),
+                self.task.is_some(),
+                "Loading…",
+            );
         });
         if let Some(error) = &self.error {
             ui.colored_label(
@@ -389,12 +403,20 @@ impl Viewer {
             scroll = scroll.vertical_scroll_offset(0.0);
             self.scroll_top = false;
         }
+        let show_initial = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("ebook-initial-load"),
+            self.content.is_empty() && self.task.is_some(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         scroll.show(ui, |ui| {
             if matches!(&*self.book, Publication::Epub(_)) {
                 ui.set_max_width(900.0_f32.min(ui.available_width()));
             }
-            if self.task.is_some() {
-                ui.spinner();
+            if show_initial {
+                ui.centered_and_justified(|ui| {
+                    ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+                });
             }
             for item in &self.content {
                 match item {
@@ -593,7 +615,7 @@ mod tests {
         viewer.select(1);
         assert_eq!(viewer.selected, 1);
         assert!(!viewer.loaded);
-        assert!(viewer.content.is_empty());
+        assert_eq!(viewer.content.len(), 1);
         let second = prepare(&viewer.book, 1, &AtomicBool::new(false)).unwrap();
         assert!(
             second

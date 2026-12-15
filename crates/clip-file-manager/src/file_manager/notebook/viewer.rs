@@ -49,6 +49,7 @@ pub(in crate::file_manager) struct Viewer {
     document: Arc<Document>,
     summary: Summary,
     selected: usize,
+    loaded_cell: Option<usize>,
     scroll_outline: bool,
     submitted: Option<usize>,
     pending: Option<Task<Result<Prepared, String>>>,
@@ -65,6 +66,7 @@ impl Viewer {
             document: Arc::new(document),
             summary,
             selected: 0,
+            loaded_cell: None,
             scroll_outline: true,
             submitted: None,
             pending: None,
@@ -79,7 +81,6 @@ impl Viewer {
             self.selected = index;
             self.scroll_outline = true;
             self.submitted = None;
-            self.cell = None;
             self.error = None;
             self.pending = None;
         }
@@ -113,8 +114,16 @@ impl Viewer {
                 .map_err(|error| error.to_string())
                 .and_then(|result| result)
             {
-                Ok(prepared) => self.cell = Some(CellView::new(prepared, ctx)),
-                Err(error) => self.error = Some(error),
+                Ok(prepared) => {
+                    self.loaded_cell = Some(self.selected);
+                    self.cell = Some(CellView::new(prepared, ctx));
+                }
+                Err(error) => {
+                    self.error = Some(error);
+                    if self.loaded_cell != Some(self.selected) {
+                        self.cell = None;
+                    }
+                }
             },
         }
     }
@@ -182,6 +191,12 @@ impl Viewer {
                 self.select(index - 1);
                 ui.label(format!("of {}", self.summary.cells));
             }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("notebook-cell-load"),
+                self.pending.is_some(),
+                "Preparing cell…",
+            );
         });
     }
     fn outline(&mut self, ui: &mut Ui) {
@@ -239,8 +254,16 @@ impl Viewer {
                 self.mode = mode;
             }
         }
+        let show_initial = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("notebook-cell-initial"),
+            self.cell.is_none() && self.error.is_none(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         let Some(view) = &mut self.cell else {
-            ui.spinner();
+            if show_initial {
+                ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+            }
             return;
         };
         egui::ScrollArea::vertical().id_salt((self.id, "cell", self.selected)).auto_shrink([false, false]).show(ui, |ui| {
@@ -374,5 +397,27 @@ mod tests {
         assert!(viewer.pending.is_some() || viewer.cell.is_some());
         viewer.select(usize::MAX);
         assert_eq!(viewer.selected, viewer.document.cells.len() - 1);
+    }
+
+    #[test]
+    fn switching_cells_retains_prior_cell_view_while_preparing() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/sample.ipynb");
+        let mut viewer = Viewer::load(&path).unwrap();
+        let ctx = egui::Context::default();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while viewer.cell.is_none() {
+            viewer.poll(&ctx);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "initial notebook cell did not prepare"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(viewer.loaded_cell, Some(0));
+
+        viewer.select(1);
+        assert_eq!(viewer.selected, 1);
+        assert!(viewer.cell.is_some());
     }
 }

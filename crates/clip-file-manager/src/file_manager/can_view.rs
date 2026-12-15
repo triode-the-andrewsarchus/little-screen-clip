@@ -316,11 +316,20 @@ impl Viewer {
                 let clicked = ui
                     .add_enabled(self.index.is_some(), egui::Button::new("Filter"))
                     .clicked();
-                let clear = (self.filtered.is_some() || self.filter_job.is_some())
-                    && ui.button("Clear filter").clicked();
-                if self.filter_job.is_some() {
-                    ui.weak("Finding matches…");
-                }
+                let clear = ui
+                    .add_enabled(
+                        self.filtered.is_some() || self.filter_job.is_some(),
+                        egui::Button::new("Clear filter"),
+                    )
+                    .clicked();
+                ui.separator();
+                self.database.toolbar(ui, &self.capture);
+                clip_ui::ui_ext::loading_icon_slot(
+                    ui,
+                    ui.scope_id().with("can-filter-busy"),
+                    self.filter_job.is_some(),
+                    "Finding matches…",
+                );
                 if let Some(result) = &self.filtered {
                     let count = result.frames.len();
                     let label = if result.complete {
@@ -330,8 +339,6 @@ impl Viewer {
                     };
                     ui.weak(label);
                 }
-                ui.separator();
-                self.database.toolbar(ui, &self.capture);
                 (submitted || top.is_some() || clicked, clear)
             })
             .inner;

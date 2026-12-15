@@ -46,6 +46,7 @@ struct Explorer {
     entry_scope: Range<i128>,
     scope: Range<i128>,
     report: Option<Result<Report, String>>,
+    report_stale: bool,
     pending: Option<Job<Report>>,
     selected: Option<Gap>,
     scroll_to: Option<usize>,
@@ -84,6 +85,7 @@ impl Panel {
                 entry_scope: scope.clone(),
                 scope,
                 report: None,
+                report_stale: false,
                 pending: None,
                 selected: None,
                 scroll_to: None,
@@ -157,6 +159,12 @@ impl Explorer {
                 {
                     self.log = !self.log;
                 }
+                clip_ui::ui_ext::loading_icon_slot(
+                    ui,
+                    ui.scope_id().with("can-intervals-loading"),
+                    self.pending.is_some(),
+                    "Reading frame timing…",
+                );
             }
             (close, back)
         })
@@ -167,7 +175,7 @@ impl Explorer {
         if self.scope != span {
             self.scope = span;
             self.pending = None;
-            self.report = None;
+            self.report_stale = self.report.is_some();
             self.selected = None;
             self.scroll_to = None;
             self.brush = None;
@@ -182,8 +190,9 @@ impl Explorer {
                 .ok()
                 .and_then(|report| report.longest.first().copied());
             self.report = Some(result);
+            self.report_stale = false;
         }
-        if self.report.is_none() && self.pending.is_none() {
+        if (self.report.is_none() || self.report_stale) && self.pending.is_none() {
             let capture = workspace.capture.clone();
             let index = workspace.index.clone();
             let stream = self.stream.clone();
@@ -198,21 +207,30 @@ impl Explorer {
     }
 
     fn show_report(&mut self, ui: &mut Ui, workspace: &Workspace<'_>) {
+        let show_initial = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("can-intervals-initial"),
+            self.report.is_none(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         let report = match &self.report {
             Some(Ok(report)) => report,
             Some(Err(error)) => {
                 ui.colored_label(ui.visuals().error_fg_color, error);
                 if ui.button("Retry interval scan").clicked() {
                     self.report = None;
+                    self.report_stale = false;
                     ui.ctx().request_repaint();
                 }
                 return;
             }
             None => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.weak("Reading frame timing…");
-                });
+                if show_initial {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+                        ui.weak("Reading frame timing…");
+                    });
+                }
                 return;
             }
         };

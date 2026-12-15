@@ -70,7 +70,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - `crates/clip-file-manager/src/file_manager/{geography/viewer/assets_panel.rs,terrain_download.rs,constellation/ui/controls.rs,constellation/pack_shelf_ui.rs,database/mod.rs,packets_view/filter_ui.rs,signal_view/session.rs,system/inspector.rs}`.
   - Convert jumping banners (including 5 s pad-height resize in `pack_shelf_ui.rs`) into fixed-slot or overlay indicators.
 
-- [ ] **B14 — Specialized Viewers mid-toolbar spinners & edit/re-query wipes**:
+- [x] **B14 — Specialized Viewers mid-toolbar spinners & edit/re-query wipes**:
   - `crates/clip-file-manager/src/file_manager/{signal_view,packets_view,can_view,vcv_strip,ebook}.rs`, `tags_view/{signal,trace}.rs`, `multisample/mod.rs`, `geography/{viewer/toolbar,finder}.rs`, `container_preview/archive.rs`, `font_strip/viewer.rs`, `eda/spice_schematic.rs`, `can_view/intervals.rs`, `notebook/viewer.rs`, `constellation/pack_shelf_ui.rs`.
   - Reserve debounced loading slots and retain prior rendered content during re-queries.
 

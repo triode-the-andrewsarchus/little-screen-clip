@@ -274,9 +274,14 @@ impl Alignment {
                 ui.weak("Applied");
             }
             if self.checking.is_some() {
-                ui.spinner();
                 ui.ctx().request_repaint_after(Duration::from_millis(24));
             }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("signal-align-checking"),
+                self.checking.is_some(),
+                "Checking alignment…",
+            );
         });
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);

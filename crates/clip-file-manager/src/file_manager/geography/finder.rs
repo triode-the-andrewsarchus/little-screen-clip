@@ -335,20 +335,21 @@ impl Finder {
             return self.hits.get(self.cursor).cloned();
         }
         if self.hits.is_empty() {
-            if self.job.is_some() {
-                ui.add(egui::Spinner::new());
-            } else if !self.query.trim().is_empty() {
+            if self.job.is_none() && !self.query.trim().is_empty() {
                 ui.label("No matches");
             }
             return None;
         }
         ui.label(format!("{} results", self.hits.len()));
         let moved = matches!(navigated, Some(CursorAction::Changed));
-        let selected = self.results(ui, started || moved);
+        let busy = self.job.is_some();
+        let selected = ui
+            .add_enabled_ui(!busy, |ui| self.results(ui, started || moved))
+            .inner;
         if selected.is_some() {
             field.request_focus();
         }
-        selected
+        (!busy).then_some(selected).flatten()
     }
 
     fn query_controls(&mut self, ui: &mut egui::Ui, field_id: egui::Id) -> egui::Response {
@@ -366,6 +367,12 @@ impl Finder {
                     "https://ssd.jpl.nasa.gov/orbits.html",
                 );
             });
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("geography-finder-busy"),
+                self.job.is_some(),
+                "Searching…",
+            );
             if ui.small_button("Close").on_hover_text("Escape").clicked() {
                 self.close();
             }
@@ -397,7 +404,10 @@ impl Finder {
         if let Some(result) = job.poll() {
             self.job = None;
             match result {
-                Ok(hits) => self.hits = hits,
+                Ok(hits) => {
+                    self.hits = hits;
+                    self.cursor = 0;
+                }
                 Err(JobError::QueueFull) => self.requested = None,
                 Err(_) => self.hits.clear(),
             }
@@ -417,10 +427,11 @@ impl Finder {
         }
         self.requested = Some((query.clone(), pointer));
         self.job = None;
-        self.hits.clear();
         self.cursor = 0;
         self.select_when_ready = false;
-        if !query.is_empty() {
+        if query.is_empty() {
+            self.hits.clear();
+        } else {
             let features = self
                 .features
                 .get_or_insert_with(|| {
@@ -603,5 +614,39 @@ mod tests {
         harness.key_press(egui::Key::Enter);
         harness.step();
         assert!(matches!(harness.state().2, Some(Target::Body(199))));
+    }
+
+    #[test]
+    fn updating_query_retains_prior_hits_until_cleared() {
+        let doc = Document::geojson(
+            br#"{
+            "type": "FeatureCollection",
+            "features": [{"type":"Feature","properties":{"name":"Harbor Point"},
+                "geometry":{"type":"Point","coordinates":[0,0]}}]
+        }"#,
+        )
+        .unwrap();
+        let mut finder = Finder {
+            open: true,
+            query: "Harbor".into(),
+            requested: Some(("harbor".into(), 0)),
+            hits: vec![Hit {
+                label: Arc::from("Harbor Point"),
+                context: Arc::from("Feature"),
+                icon: Icon::Pin,
+                target: Target::Feature(0),
+            }],
+            ..Default::default()
+        };
+
+        finder.query = "Harbor City".into();
+        assert!(finder.update_query(&doc, None));
+        assert!(finder.job.is_some());
+        assert_eq!(finder.hits.len(), 1);
+
+        finder.query.clear();
+        assert!(finder.update_query(&doc, None));
+        assert!(finder.job.is_none());
+        assert!(finder.hits.is_empty());
     }
 }

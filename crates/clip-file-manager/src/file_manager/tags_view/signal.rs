@@ -100,9 +100,6 @@ impl View {
     fn controls(&mut self, ui: &mut Ui, source: &Arc<Source>, copies: &mut Copies) {
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} samples", self.samples()));
-            if self.index.is_none() && !self.preview.complete {
-                ui.weak("Capture prefix");
-            }
             if ui.button("Fit").clicked() {
                 self.viewport = 0..self.samples();
             }
@@ -127,6 +124,9 @@ impl View {
                 copies.start(ui.ctx(), move |cancel| {
                     copy_samples(&source, &index, rows, cancel)
                 });
+            }
+            if self.index.is_none() && !self.preview.complete {
+                ui.weak("Capture prefix");
             }
         });
         if let Some(error) = self.error.as_deref() {

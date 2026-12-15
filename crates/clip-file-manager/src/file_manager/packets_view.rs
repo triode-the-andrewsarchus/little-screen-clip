@@ -160,6 +160,13 @@ impl Viewer {
     }
 
     fn controls(&mut self, ui: &mut Ui, copies: &mut Copies, palette: &AppPalette) {
+        let reading_full = self.index.is_none() && !self.summary.complete && !self.index_failed;
+        let show_reading = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("packets-full-activity"),
+            reading_full,
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         ui.horizontal_wrapped(|ui| {
             ui.strong(capture::name(self.summary.format));
             if let Some(index) = &self.index {
@@ -177,8 +184,10 @@ impl Viewer {
                 ui.weak(format!("{} packets", self.summary.packets.len()));
             } else if self.index_failed {
                 ui.weak("Showing initial packets");
-            } else {
+            } else if show_reading {
                 ui.weak("Reading full activity…");
+            } else {
+                ui.weak(format!("{} packets", self.summary.packets.len()));
             }
             let compression = self.summary.format.compression;
             if compression != Compression::Plain {
@@ -190,13 +199,6 @@ impl Viewer {
                 };
                 ui.weak(label)
                     .on_hover_text("Seeking may decode earlier data in the compressed stream");
-            }
-            if let Some(range) = self.range.as_ref() {
-                ui.monospace(format!(
-                    "Source selection  {}–{}",
-                    range.start + 1,
-                    range.end
-                ));
             }
             self.copy_action(ui, copies);
             if ui
@@ -210,6 +212,13 @@ impl Viewer {
                 }
             }
             ui.checkbox(&mut self.protocol_colors, "Protocol colors");
+            if let Some(range) = self.range.as_ref() {
+                ui.monospace(format!(
+                    "Source selection  {}–{}",
+                    range.start + 1,
+                    range.end
+                ));
+            }
         });
         self.filter_controls(ui, palette);
         if let Some(error) = self.error.as_deref() {

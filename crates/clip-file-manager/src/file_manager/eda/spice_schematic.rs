@@ -82,13 +82,22 @@ impl View {
             return true;
         }
         self.update(ui.ctx(), key, origin, saved, deck);
-        let Some((_, result)) = self.active.as_ref().filter(|(active, _)| *active == key) else {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Preparing schematic…");
-            });
+        let show_initial = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("spice-schematic-initial"),
+            self.active.is_none(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        let Some((active_key, result)) = self.active.as_ref() else {
+            if show_initial {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+                    ui.label("Preparing schematic…");
+                });
+            }
             return true;
         };
+        let is_current = *active_key == key;
         let ready = match result {
             Ok(ready) => ready,
             Err(reason) => {
@@ -102,25 +111,30 @@ impl View {
         let layout = StudioPanelLayout::default().with_left().allocate(ui);
         if let Some(left) = layout.left {
             StudioPanelLayout::show_region(ui, left, |ui| {
-                match ready.inspect(ui, state.selected_line) {
-                    Action::Select(line) => state.select_line(line),
-                    Action::Source(line) => {
-                        state.select_line(line);
-                        state.show_spice_source = true;
+                ui.add_enabled_ui(is_current, |ui| {
+                    match ready.inspect(ui, state.selected_line) {
+                        Action::Select(line) => state.select_line(line),
+                        Action::Source(line) => {
+                            state.select_line(line);
+                            state.show_spice_source = true;
+                        }
+                        Action::Definition(index) => {
+                            self.scope = Some(index);
+                            ui.ctx().request_repaint();
+                        }
+                        Action::None => {}
                     }
-                    Action::Definition(index) => {
-                        self.scope = Some(index);
-                        ui.ctx().request_repaint();
-                    }
-                    Action::None => {}
-                }
+                });
             });
         }
         StudioPanelLayout::show_region(ui, layout.center, |ui| {
-            if let Some(line) = ready.canvas(ui, &mut self.zoom, &mut self.pan, state.selected_line)
-            {
-                state.select_line(line);
-            }
+            ui.add_enabled_ui(is_current, |ui| {
+                if let Some(line) =
+                    ready.canvas(ui, &mut self.zoom, &mut self.pan, state.selected_line)
+                {
+                    state.select_line(line);
+                }
+            });
         });
         true
     }
@@ -164,6 +178,12 @@ impl View {
             if ui.button("Fit").clicked() {
                 self.fit();
             }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("spice-schematic-busy"),
+                self.pending.is_some(),
+                "Preparing schematic…",
+            );
         });
         ui.separator();
         if self.scope != previous_scope {

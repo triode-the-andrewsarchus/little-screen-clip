@@ -210,10 +210,12 @@ impl Derived {
                     display_value(history.start, "s")
                 ));
             }
-            if self.pending.is_some() {
-                ui.spinner();
-                ui.weak("Calculating…");
-            }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("signal-derived-pending"),
+                self.pending.is_some(),
+                "Calculating derived signals…",
+            );
         });
         if before != self.program_rate {
             self.frequency.spectra.finish_inspection(span);
