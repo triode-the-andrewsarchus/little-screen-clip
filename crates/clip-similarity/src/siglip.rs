@@ -94,12 +94,12 @@ impl SiglipEmbedder {
     /// # Errors
     ///
     /// Returns an error if ONNX tensor execution fails.
-    pub fn embed_batch(
+    fn embed_batch(
         &mut self,
         paths: &[PathBuf],
         check: &impl Fn(&Path) -> Result<ReadCheck, String>,
         cancelled: &AtomicBool,
-    ) -> Result<Vec<FeatureVector>, String> {
+    ) -> Result<Vec<FeatureVector>, EmbedError> {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
@@ -107,7 +107,7 @@ impl SiglipEmbedder {
         let mut all_embeddings = Vec::with_capacity(paths.len());
         for chunk in paths.chunks(INFERENCE_MICRO_BATCH) {
             if cancelled.load(Ordering::Relaxed) {
-                return Err("Cancelled".into());
+                return Err(EmbedError::Cancelled);
             }
             let b = chunk.len();
             let mut batch_arr = Array4::<f32>::zeros((
@@ -119,20 +119,24 @@ impl SiglipEmbedder {
 
             for (idx, path) in chunk.iter().enumerate() {
                 if cancelled.load(Ordering::Relaxed) {
-                    return Err("Cancelled".into());
+                    return Err(EmbedError::Cancelled);
                 }
 
-                let thumb = check(path)?.read(cancelled, || {
-                    thumbnail::load(path, SIGLIP_INPUT_SIZE, 1, cancelled)
-                        .ok_or_else(|| format!("Failed to load thumbnail for {}", path.display()))
-                })?;
+                let thumb = check(path)
+                    .map_err(EmbedError::Input)?
+                    .read(cancelled, || {
+                        thumbnail::load(path, SIGLIP_INPUT_SIZE, 1, cancelled).ok_or_else(|| {
+                            format!("Failed to load thumbnail for {}", path.display())
+                        })
+                    })
+                    .map_err(EmbedError::Input)?;
 
                 write_image_input(batch_arr.index_axis_mut(Axis(0), idx), &thumb)
-                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                    .map_err(|error| EmbedError::Input(format!("{}: {error}", path.display())))?;
             }
 
             if cancelled.load(Ordering::Relaxed) {
-                return Err("Cancelled".into());
+                return Err(EmbedError::Cancelled);
             }
 
             let input_tensor = Tensor::from_array(batch_arr)
@@ -155,27 +159,34 @@ impl SiglipEmbedder {
     }
 }
 
-fn looks_like_oom(error: &str) -> bool {
-    let lower = error.to_ascii_lowercase();
-    lower.contains("out of memory")
-        || lower.contains("cudaerrormemoryallocation")
-        || lower.contains("failed to allocate memory")
-        || lower.contains("bad_alloc")
-        || lower
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| w == "oom")
+// A bad source can be isolated. Retrying a failed execution provider can
+// repeat its allocation spike, regardless of how the backend phrases the error.
+#[derive(Debug, thiserror::Error)]
+enum EmbedError {
+    #[error("{0}")]
+    Input(String),
+    #[error("Cancelled")]
+    Cancelled,
+    #[error("{0}")]
+    Inference(String),
+}
+
+impl From<String> for EmbedError {
+    fn from(message: String) -> Self {
+        Self::Inference(message)
+    }
 }
 
 fn embed_with_isolation(
     paths: &[PathBuf],
     cancelled: &AtomicBool,
-    mut embed: impl FnMut(&[PathBuf]) -> Result<Vec<FeatureVector>, String>,
+    mut embed: impl FnMut(&[PathBuf]) -> Result<Vec<FeatureVector>, EmbedError>,
 ) -> Vec<Option<FeatureVector>> {
     match embed(paths) {
         Ok(features) => features.into_iter().map(Some).collect(),
         Err(error) => {
-            if looks_like_oom(&error) {
-                tracing::warn!(%error, "SigLIP batch ran out of memory; aborting batch without retry");
+            if !matches!(error, EmbedError::Input(_)) {
+                tracing::warn!(%error, "SigLIP batch stopped without retry");
                 return vec![None; paths.len()];
             }
             tracing::warn!(%error, "SigLIP batch failed; isolating individual images");
@@ -189,10 +200,10 @@ fn embed_with_isolation(
                     Ok(mut single) => results.push(single.pop()),
                     Err(single_error) => {
                         results.push(None);
-                        if looks_like_oom(&single_error) {
+                        if !matches!(single_error, EmbedError::Input(_)) {
                             tracing::warn!(
                                 %single_error,
-                                "SigLIP individual retry hit OOM; aborting remaining batch items"
+                                "SigLIP retry stopped; skipping remaining batch items"
                             );
                             results.resize(paths.len(), None);
                             break;
@@ -553,7 +564,7 @@ mod tests {
         ];
         let features = embed_with_isolation(&paths, &AtomicBool::new(false), |paths| {
             if paths.len() != 1 || paths[0] == *"bad" {
-                return Err("decode failure".into());
+                return Err(EmbedError::Input("decode failure".into()));
             }
             Ok(vec![FeatureVector::Dense((vec![1.0]).into())])
         });
@@ -563,16 +574,16 @@ mod tests {
     }
 
     #[test]
-    fn oom_aborts_isolation_without_per_image_retries() {
+    fn runtime_failure_aborts_isolation_without_matching_error_text() {
         let paths = [PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")];
         let mut calls = 0usize;
         let features = embed_with_isolation(&paths, &AtomicBool::new(false), |_| {
             calls += 1;
-            Err("CUDA failure: out of memory".into())
+            Err(EmbedError::Inference("provider stopped".into()))
         });
         assert_eq!(
             calls, 1,
-            "OOM error must abort batch without retrying each item"
+            "Runtime failure must abort batch without retrying each item"
         );
         assert_eq!(features, vec![None, None, None]);
     }

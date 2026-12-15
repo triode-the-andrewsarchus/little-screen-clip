@@ -69,6 +69,17 @@ pub fn model_waiting() -> bool {
     GOVERNOR.waiting.load(Ordering::Acquire) != 0
 }
 
+/// Reasons a model cannot safely enter the current process.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum AdmissionError {
+    #[error("Model loading cancelled")]
+    Cancelled,
+    #[error("Another model is still in use. Try again shortly.")]
+    Busy,
+    #[error("CPU inference needs at least {required_mib} MiB available including desktop headroom")]
+    CpuHeadroom { required_mib: u64 },
+}
+
 /// Lifetime reservation held through session destruction or child reaping.
 #[derive(Debug)]
 pub struct ModelLease(usize);
@@ -78,7 +89,7 @@ impl ModelLease {
     ///
     /// # Errors
     /// Returns a retryable error on cancellation or sustained contention.
-    pub fn acquire(weights: u64, cancelled: impl Fn() -> bool) -> Result<Self, String> {
+    pub fn acquire(weights: u64, cancelled: impl Fn() -> bool) -> Result<Self, AdmissionError> {
         let slots = if weights >= 512 * MIB {
             SLOTS
         } else if weights >= 128 * MIB {
@@ -87,7 +98,7 @@ impl ModelLease {
             1
         };
         if cancelled() {
-            return Err("Model loading cancelled".into());
+            return Err(AdmissionError::Cancelled);
         }
         if GOVERNOR.reserve(slots) {
             return Ok(Self(slots));
@@ -97,13 +108,13 @@ impl ModelLease {
         let deadline = Instant::now() + Duration::from_secs(20);
         let result = loop {
             if cancelled() {
-                break Err("Model loading cancelled".into());
+                break Err(AdmissionError::Cancelled);
             }
             if GOVERNOR.reserve(slots) {
                 break Ok(Self(slots));
             }
             if Instant::now() >= deadline {
-                break Err("Another model is still in use. Try again shortly.".into());
+                break Err(AdmissionError::Busy);
             }
             std::thread::sleep(Duration::from_millis(25));
         };
@@ -115,7 +126,7 @@ impl ModelLease {
     ///
     /// # Errors
     /// Refuses unknown or insufficient headroom, including cgroup limits.
-    pub fn check_cpu(&self, weights: u64) -> Result<(), String> {
+    pub fn check_cpu(&self, weights: u64) -> Result<(), AdmissionError> {
         let required = cpu_requirement(weights);
         if available_bytes().is_some_and(|free| free >= required) {
             return Ok(());
@@ -124,10 +135,9 @@ impl ModelLease {
         if available_bytes().is_some_and(|free| free >= required) {
             return Ok(());
         }
-        Err(format!(
-            "CPU inference needs at least {} MiB available including desktop headroom",
-            required / MIB
-        ))
+        Err(AdmissionError::CpuHeadroom {
+            required_mib: required / MIB,
+        })
     }
 }
 
@@ -186,6 +196,14 @@ fn available_bytes() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_precedes_reservation() {
+        assert_eq!(
+            ModelLease::acquire(0, || true).unwrap_err(),
+            AdmissionError::Cancelled
+        );
+    }
+
     #[test]
     fn giant_models_exclude_other_sessions_but_small_pairs_fit() {
         let governor = MemoryGovernor::new();

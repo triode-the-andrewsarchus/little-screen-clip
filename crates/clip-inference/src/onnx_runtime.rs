@@ -203,7 +203,8 @@ fn load_session_with_loader(
 
     let lease = little_clip_core::memory::ModelLease::acquire(weights, || {
         cancelled.load(Ordering::Relaxed)
-    })?;
+    })
+    .map_err(|error| error.to_string())?;
     let env = get_ort_environment()?;
     let build =
         || ort::session::Session::builder(&env).map_err(|e| format!("ORT builder failed: {e}"));

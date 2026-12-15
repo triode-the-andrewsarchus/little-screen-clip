@@ -9,6 +9,7 @@ license.workspace = true
 test-support = []
 
 [dependencies]
+thiserror.workspace = true
 little-clip-core = { path = "../little-clip-core" }
 tracing.workspace = true
 tempfile = "3.27"

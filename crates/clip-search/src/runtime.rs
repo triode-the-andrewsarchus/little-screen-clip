@@ -85,9 +85,12 @@ impl Paths {
             .sum::<u64>();
         let lease = little_clip_core::memory::ModelLease::acquire(weights, || {
             check_deadline(deadline, token).is_err()
-        })?;
+        })
+        .map_err(|error| error.to_string())?;
         if backend == "cpu" {
-            lease.check_cpu(weights)?;
+            lease
+                .check_cpu(weights)
+                .map_err(|error| error.to_string())?;
         }
         check_deadline(deadline, token)?;
         Ok(lease)
