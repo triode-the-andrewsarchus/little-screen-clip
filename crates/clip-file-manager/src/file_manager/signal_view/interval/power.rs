@@ -1,6 +1,6 @@
 use super::{overlap, times};
 use crate::file_manager::signal_view::{Capture, Format, Source, alignment};
-use egui::{Button, Ui};
+use egui::Ui;
 use little_clip_core::engineering::{
     analysis::Clock,
     waveforms::{Integral, PowerTotals, PowerWindows, display_value},
@@ -83,7 +83,16 @@ impl Comparison {
                 ),
             ] {
                 if ui
-                    .add(Button::new(label).selected(*basis == value).small())
+                    .add(
+                        clip_ui::buttons::selection_button(
+                            None,
+                            label,
+                            *basis == value,
+                            clip_ui::ui_appearance::palette_for_ui(ui),
+                        )
+                        .small()
+                        .min_size(egui::Vec2::ZERO),
+                    )
                     .on_hover_text(hint)
                     .clicked()
                 {
@@ -255,17 +264,21 @@ fn reading_button(
     } else {
         "Values are held between sample times."
     };
-    ui.small_button(format!("{label} {quality}{value}{partial}"))
-        .on_hover_text(format!(
-            "Show {signal} · {:.9} s to {:.9} s\n{samples}",
-            window.start, window.end,
-        ))
-        .clicked()
-        .then(|| Selection {
-            channel: reading.channel,
-            native: reading.time.clone(),
-            signal,
-        })
+    ui.add(
+        clip_ui::buttons::ButtonRole::Secondary
+            .for_ui(ui, format!("{label} {quality}{value}{partial}"))
+            .small(),
+    )
+    .on_hover_text(format!(
+        "Show {signal} · {:.9} s to {:.9} s\n{samples}",
+        window.start, window.end,
+    ))
+    .clicked()
+    .then(|| Selection {
+        channel: reading.channel,
+        native: reading.time.clone(),
+        signal,
+    })
 }
 
 fn milli_hours(reading: &Integral, clock: Clock, unit: &str) -> String {

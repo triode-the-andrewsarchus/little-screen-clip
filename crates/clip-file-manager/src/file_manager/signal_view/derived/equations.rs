@@ -118,8 +118,12 @@ impl Book {
         let response = draft.field(ui, id);
         let (apply, cancel) = ui
             .horizontal(|ui| {
-                let apply = ui.button("Apply equation").clicked();
-                let cancel = ui.button("Cancel edit").clicked();
+                let apply = ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Apply equation"))
+                    .clicked();
+                let cancel = ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Cancel edit"))
+                    .clicked();
                 (apply, cancel)
             })
             .inner;
@@ -325,7 +329,14 @@ impl Draft {
                         }
                     }
                     for row in rows.iter().take_while(|row| Some(row.id) != target) {
-                        if ui.small_button(&row.name).clicked() {
+                        if ui
+                            .add(
+                                clip_ui::buttons::ButtonRole::Secondary
+                                    .for_ui(ui, &row.name)
+                                    .small(),
+                            )
+                            .clicked()
+                        {
                             self.insert(ui, id, &row.name);
                         }
                     }

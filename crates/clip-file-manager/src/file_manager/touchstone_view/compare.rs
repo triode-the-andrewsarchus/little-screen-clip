@@ -260,7 +260,12 @@ impl Viewer {
                                 .unwrap_or_default();
                             let label = self.label_availability(candidate, label);
                             if ui
-                                .add(Button::new(label).selected(candidate == self.selected))
+                                .add(clip_ui::buttons::selection_button(
+                                    None,
+                                    label,
+                                    candidate == self.selected,
+                                    clip_ui::ui_appearance::palette_for_ui(ui),
+                                ))
                                 .clicked()
                             {
                                 element = candidate;
@@ -290,10 +295,12 @@ impl Viewer {
         ui.horizontal_wrapped(|ui| {
             for (slot, side) in self.order.into_iter().enumerate() {
                 if ui
-                    .add(
-                        Button::new(format!("{} matrix", panels::letter(slot)))
-                            .selected(self.matrix_side == side),
-                    )
+                    .add(clip_ui::buttons::selection_button(
+                        None,
+                        format!("{} matrix", panels::letter(slot)),
+                        self.matrix_side == side,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    ))
                     .clicked()
                 {
                     self.matrix_side = side;
@@ -373,24 +380,27 @@ impl Viewer {
         ui.menu_button(self.projection.title(), |ui| {
             if self.selected.parameter == Parameter::S
                 && ui
-                    .add(Button::new(db_label).selected(self.projection == Projection::Decibels))
+                    .add(clip_ui::buttons::selection_button(
+                        None,
+                        db_label,
+                        self.projection == Projection::Decibels,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    ))
                     .clicked()
             {
                 self.projection = Projection::Decibels;
             }
             for projection in [Projection::Magnitude, Projection::Phase] {
-                if ui
-                    .add(Button::new(projection.title()).selected(self.projection == projection))
-                    .clicked()
-                {
-                    self.projection = projection;
-                }
+                clip_ui::buttons::choice(ui, &mut self.projection, projection, projection.title());
             }
             if has_antenna {
                 antenna::controls(ui, &mut self.antenna, &mut self.projection, true);
             }
         });
-        if ui.button("Fit sweeps").clicked() {
+        if ui
+            .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit sweeps"))
+            .clicked()
+        {
             self.viewport = self.full;
         }
         if ui

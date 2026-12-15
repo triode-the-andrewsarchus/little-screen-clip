@@ -179,10 +179,23 @@ impl Plot {
             {
                 self.interval = None;
             }
-            if self.comparison.is_some() && ui.small_button("Remove comparison").clicked() {
+            if self.comparison.is_some()
+                && ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Remove comparison")
+                            .small(),
+                    )
+                    .clicked()
+            {
                 self.comparison = None;
             }
-            !ui.small_button("Close plot").clicked()
+            !ui.add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, "Close plot")
+                    .small(),
+            )
+            .clicked()
         })
         .inner
     }

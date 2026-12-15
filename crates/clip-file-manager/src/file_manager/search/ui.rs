@@ -376,7 +376,11 @@ if self.search.automatic { label.clone().on_hover_text("Search as you type in th
         }
     }
 
-    pub(in crate::file_manager) fn index_ui(&mut self, ui: &mut Ui) {
+    pub(in crate::file_manager) fn index_ui(
+        &mut self,
+        ui: &mut Ui,
+        palette: &little_clip_core::palette::AppPalette,
+    ) {
         use super::{policy, service::Command};
         let path = self.path().to_path_buf();
         let (roots, message, error, backend) = self
@@ -408,12 +412,7 @@ if self.search.automatic { label.clone().on_hover_text("Search as you type in th
             });
         let blocked =
             policy::excluded(&path).or(user_excluded.then_some("Excluded in Search settings"));
-        let palette = clip_ui::ui_appearance::palette(if ui.visuals().dark_mode {
-            little_clip_core::config::WorkbenchAppearance::Dark
-        } else {
-            little_clip_core::config::WorkbenchAppearance::Light
-        });
-        let colors = crate::ui_appearance::WorkbenchColors::from_palette(&palette);
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         let semantic = match root
             .filter(|_| blocked.is_none())
             .map(|root| root.state.as_str())
@@ -424,7 +423,7 @@ if self.search.automatic { label.clone().on_hover_text("Search as you type in th
             Some(_) => colors.warning,
             None => colors.danger,
         };
-        let color = clip_ui::ui_ext::contrast_text_c32(colors.raised, Some(semantic), &palette);
+        let color = clip_ui::ui_ext::contrast_text_c32(colors.raised, Some(semantic), palette);
         let tooltip = blocked.map(str::to_owned).unwrap_or_else(|| match root {
             None => "Not indexed. Click to enroll this folder and its eligible subfolders.".into(),
             Some(root) => [
@@ -443,7 +442,9 @@ if self.search.automatic { label.clone().on_hover_text("Search as you type in th
         let response = ui
             .add_enabled(
                 blocked.is_none(),
-                egui::Button::new(egui::RichText::new("Index").color(color)),
+                ButtonRole::Secondary
+                    .button("Index", palette)
+                    .stroke(egui::Stroke::new(1.0, color)),
             )
             .on_hover_text(tooltip);
         let popup = ui.make_persistent_id("folder_index_settings");
@@ -455,8 +456,15 @@ if self.search.automatic { label.clone().on_hover_text("Search as you type in th
             .id(popup)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                command = index_menu(ui, root, &message, error.as_deref(), backend.as_deref())
-                    .or(command.take());
+                command = index_menu(
+                    ui,
+                    palette,
+                    root,
+                    &message,
+                    error.as_deref(),
+                    backend.as_deref(),
+                )
+                .or(command.take());
             });
         if let Some(command) = command
             && let Err(error) = self
@@ -503,6 +511,7 @@ impl super::image_order::ImageOrder {
 
 fn index_menu(
     ui: &mut Ui,
+    palette: &little_clip_core::palette::AppPalette,
     root: Option<&super::store::RootState>,
     message: &str,
     error: Option<&str>,
@@ -527,17 +536,23 @@ fn index_menu(
             "{} files · {} indexed items",
             root.files, root.vectors
         ));
-        if ui.button("Rebuild index").clicked() {
+        if ui
+            .add(ButtonRole::Secondary.button("Rebuild index", palette))
+            .clicked()
+        {
             command = Some(Command::Rebuild(root.path.clone()));
             ui.close();
         }
-        if ui.button("Remove indexed folder").clicked() {
+        if ui
+            .add(ButtonRole::Secondary.button("Remove indexed folder", palette))
+            .clicked()
+        {
             command = Some(Command::Remove(root.path.clone()));
             ui.close();
         }
     }
     if ui
-        .button("Install semantic search")
+        .add(ButtonRole::Secondary.button("Install semantic search", palette))
         .on_hover_text("Downloads about 865 MB and sets up local search.")
         .clicked()
     {
@@ -545,7 +560,7 @@ fn index_menu(
         ui.close();
     }
     if ui
-        .button("Install answer model")
+        .add(ButtonRole::Secondary.button("Install answer model", palette))
         .on_hover_text(
             "Downloads about 10.7 GB for local answers, plus 865 MB if semantic search is missing.",
         )

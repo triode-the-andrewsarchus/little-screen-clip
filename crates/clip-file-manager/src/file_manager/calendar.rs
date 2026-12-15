@@ -200,7 +200,13 @@ impl Viewer {
     }
     fn timeline(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         if self.document.plans.is_empty() {
-            ui.label("No readable event dates. Use Agenda or Source to inspect the records.");
+            clip_ui::ui_ext::empty_state(
+                ui,
+                crate::icons::Icon::Info,
+                "No readable event dates. Use Agenda or Source to inspect the records.",
+                None,
+                clip_ui::ui_appearance::palette_for_ui(ui),
+            );
             return;
         }
         let previous = self.plan;

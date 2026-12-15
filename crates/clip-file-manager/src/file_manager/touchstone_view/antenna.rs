@@ -44,18 +44,18 @@ pub(super) fn controls(
     projection: &mut Projection,
     available: bool,
 ) -> bool {
-    if ui
-        .add(egui::Button::new("VSWR").selected(*projection == Projection::Vswr))
-        .clicked()
-    {
-        *projection = Projection::Vswr;
-    }
+    clip_ui::buttons::choice(ui, projection, Projection::Vswr, "VSWR");
     ui.separator();
     let open = *enabled && available && primary(*projection);
     if !ui
         .add_enabled(
             available,
-            egui::Button::new("Antenna analysis").selected(open),
+            clip_ui::buttons::selection_button(
+                None,
+                "Antenna analysis",
+                open,
+                clip_ui::ui_appearance::palette_for_ui(ui),
+            ),
         )
         .clicked()
     {
@@ -126,10 +126,14 @@ pub(super) fn smith_probe(
 
 pub(super) fn best_button(ui: &mut Ui, point: TracePoint) -> Response {
     let vswr = Projection::Vswr.coordinate(point.value);
-    ui.small_button(format!(
-        "{} · VSWR {vswr:.3}",
-        frequency(point.frequency_hz)
-    ))
+    ui.add(
+        clip_ui::buttons::ButtonRole::Secondary
+            .for_ui(
+                ui,
+                format!("{} · VSWR {vswr:.3}", frequency(point.frequency_hz)),
+            )
+            .small(),
+    )
     .on_hover_text(format!(
         "Select measured row {} at {:.6} Hz",
         point.index + 1,

@@ -215,7 +215,10 @@ impl View {
                     .prefix("Frame ")
                     .range(1..=rows.max(1)),
             );
-            if ui.button("Go").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Go"))
+                .clicked()
+            {
                 self.focus(self.goto.saturating_sub(1));
             }
         });

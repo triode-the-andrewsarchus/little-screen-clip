@@ -1,4 +1,4 @@
-use egui::{Button, Ui};
+use egui::Ui;
 use little_clip_core::engineering::logic::Lane;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -120,7 +120,15 @@ impl Wiring {
         }
         let active = self.active == Some(pin.role);
         if ui
-            .add(Button::new(label).selected(active).truncate())
+            .add(
+                clip_ui::buttons::selection_button(
+                    None,
+                    label,
+                    active,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                )
+                .truncate(),
+            )
             .on_hover_text(name)
             .clicked()
         {
@@ -180,12 +188,20 @@ fn picker(
             }
             if matches!(&pin.channel, Channel::Optional(_))
                 && ui
-                    .add(Button::new("Unassigned").selected(pin.lane().is_none()))
+                    .add(clip_ui::buttons::selection_button(
+                        None,
+                        "Unassigned",
+                        pin.lane().is_none(),
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    ))
                     .clicked()
             {
                 action = Some(PickerAction::Assign(None));
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Cancel"))
+                .clicked()
+            {
                 action = Some(PickerAction::Cancel);
             }
         });
@@ -199,9 +215,13 @@ fn picker(
             ui.push_id(index, |ui| {
                 if ui
                     .add(
-                        Button::new(&lane.name)
-                            .selected(pin.lane() == Some(index))
-                            .truncate(),
+                        clip_ui::buttons::selection_button(
+                            None,
+                            &lane.name,
+                            pin.lane() == Some(index),
+                            clip_ui::ui_appearance::palette_for_ui(ui),
+                        )
+                        .truncate(),
                     )
                     .on_hover_text(&lane.name)
                     .clicked()

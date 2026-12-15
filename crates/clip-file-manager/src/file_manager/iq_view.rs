@@ -213,7 +213,10 @@ impl Viewer {
                     )
                     .on_hover_text("Copy up to 262,144 normalized I/Q sample pairs as a CSV file")
                     .clicked();
-                if ui.button("Fit recording").clicked() {
+                if ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit recording"))
+                    .clicked()
+                {
                     fit_clicked = true;
                 }
             }

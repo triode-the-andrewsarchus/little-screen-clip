@@ -32,6 +32,11 @@ impl ButtonRole {
         self.button_with_icon(None, label, palette)
     }
 
+    /// Uses the active theme for viewers that receive only an egui context.
+    pub fn for_ui(self, ui: &egui::Ui, label: impl Into<String>) -> StyledButton<'static> {
+        self.button(label, crate::ui_appearance::palette_for_ui(ui))
+    }
+
     /// Creates a button with an optional embedded SVG icon.
     ///
     /// The caller retains enabled state, tooltip, sizing and action handling.
@@ -54,7 +59,7 @@ impl ButtonRole {
 /// Use [choice] or [toggle] when the button owns the update directly.
 pub fn selection_button(
     icon: Option<Icon>,
-    label: impl Into<String>,
+    label: impl Into<egui::WidgetText>,
     selected: bool,
     palette: &AppPalette,
 ) -> egui::Button<'static> {

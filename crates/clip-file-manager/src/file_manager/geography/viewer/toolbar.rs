@@ -33,7 +33,10 @@ impl Viewer {
 
     fn sky_toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette, title: Arc<str>) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Return to Earth").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Return to Earth"))
+                .clicked()
+            {
                 self.select_solar_target(solar::EARTH, ui.ctx());
             }
             ui.separator();
@@ -60,7 +63,9 @@ impl Viewer {
                 ui.checkbox(&mut self.sky.visible, "Sky and planets");
                 ui.checkbox(&mut self.sky.lighting, "Day and night");
                 ui.separator();
-                let orbit = ui.button("Moon orbit").clicked();
+                let orbit = ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Moon orbit"))
+                    .clicked();
                 self.shared_sky_controls(ui, palette);
                 Some((earth, orbit))
             })
@@ -227,7 +232,9 @@ impl Viewer {
                     .map(|_| (body.id, "Moon orbits".to_string()))
             };
             if let Some((center, title)) = orbit
-                && ui.button(title).clicked()
+                && ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, title))
+                    .clicked()
             {
                 self.open_solar_system(center, ui.ctx());
                 return;
@@ -254,7 +261,10 @@ impl Viewer {
             } else {
                 "Back to map"
             };
-            if ui.button(earth_label).clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, earth_label))
+                .clicked()
+            {
                 self.select_solar_target(solar::EARTH, ui.ctx());
             }
             if center == solar::SUN
@@ -266,7 +276,10 @@ impl Viewer {
                     ui.label("Sun-centered J2000 ecliptic");
                     ui.label("Linear interpolation between recorded positions");
                 });
-                if ui.button("Fit trajectory").clicked() {
+                if ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit trajectory"))
+                    .clicked()
+                {
                     system.fit_trajectory();
                 }
             }
@@ -277,7 +290,10 @@ impl Viewer {
                     .selected_text("Moons")
                     .show_ui(ui, |ui| {
                         for moon in solar::satellites(center) {
-                            if ui.button(moon.name).clicked() {
+                            if ui
+                                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, moon.name))
+                                .clicked()
+                            {
                                 self.select_solar_target(moon.id, ui.ctx());
                                 ui.close();
                             }
@@ -302,15 +318,15 @@ impl Viewer {
                 self.fit_document();
                 zoom_f32 = self.camera.zoom as f32;
             }
-            if ui
-                .add(
-                    egui::Slider::new(&mut zoom_f32, MIN_MAP_ZOOM as f32..=MAX_MAP_ZOOM as f32)
-                        .logarithmic(true)
-                        .show_value(false)
-                        .text("Zoom"),
-                )
-                .changed()
-            {
+            let response = ui.add(
+                egui::Slider::new(&mut zoom_f32, MIN_MAP_ZOOM as f32..=MAX_MAP_ZOOM as f32)
+                    .logarithmic(true)
+                    .show_value(false)
+                    .text("Zoom"),
+            );
+            if clip_ui::sliders::slider_double_clicked(ui, &response) {
+                self.fit_document();
+            } else if response.changed() {
                 self.moon_camera.as_mut().unwrap_or(&mut self.camera).zoom = zoom_f32 as f64;
             }
         });

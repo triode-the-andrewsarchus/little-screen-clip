@@ -69,6 +69,18 @@ pub fn palette(appearance: WorkbenchAppearance) -> AppPalette {
     AppPalette::for_appearance(appearance)
 }
 
+/// Resolve the fixed desktop theme for controls embedded in an egui-only viewer.
+pub fn palette_for_ui(ui: &egui::Ui) -> &'static AppPalette {
+    use std::sync::LazyLock;
+    static LIGHT: LazyLock<AppPalette> = LazyLock::new(|| palette(WorkbenchAppearance::Light));
+    static DARK: LazyLock<AppPalette> = LazyLock::new(|| palette(WorkbenchAppearance::Dark));
+    if ui.visuals().dark_mode {
+        &DARK
+    } else {
+        &LIGHT
+    }
+}
+
 /// Apply desktop widget states from semantic workbench roles.
 pub fn apply_visuals(ctx: &egui::Context, palette: &AppPalette) {
     let colors = WorkbenchColors::from_palette(palette);

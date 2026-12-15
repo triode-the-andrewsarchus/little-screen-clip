@@ -210,7 +210,11 @@ impl Panel {
     }
 
     pub fn return_controls(&mut self, ui: &mut Ui) -> Option<View> {
-        if self.origin.is_some() && ui.button("Back to decoded window").clicked() {
+        if self.origin.is_some()
+            && ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Back to decoded window"))
+                .clicked()
+        {
             return self.origin.take();
         }
         None
@@ -290,7 +294,8 @@ fn catalog_controls<'a>(
     let retry = ui
         .horizontal_wrapped(|ui| {
             ui.label(detail);
-            ui.button("Retry").clicked()
+            ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Retry"))
+                .clicked()
         })
         .inner;
     if retry { Err(()) } else { Ok(None) }
@@ -375,7 +380,10 @@ fn decode_controls(
             .add_enabled(enabled, egui::Button::new(label))
             .on_disabled_hover_text("Map the required pins and provide a sample grid if needed.")
             .clicked();
-        let cancelled = running && ui.button("Cancel decode").clicked();
+        let cancelled = running
+            && ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Cancel decode"))
+                .clicked();
         (changed, requested, cancelled)
     })
     .inner
@@ -461,7 +469,16 @@ fn pin_choices(
                 .push_id(("sigrok-pin", &pin.id), |ui| {
                     let items = lanes.iter().map(|lane| lane.name.as_str());
                     let picked = choice(ui, "lane", "Unmapped", &mut lane, items);
-                    if !pin.required && lane.is_some() && ui.small_button("Clear").clicked() {
+                    if !pin.required
+                        && lane.is_some()
+                        && ui
+                            .add(
+                                clip_ui::buttons::ButtonRole::Secondary
+                                    .for_ui(ui, "Clear")
+                                    .small(),
+                            )
+                            .clicked()
+                    {
                         lane = None;
                         true
                     } else {

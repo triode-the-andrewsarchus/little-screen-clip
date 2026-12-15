@@ -33,7 +33,12 @@ impl I2sInputs {
     pub(super) fn controls(&mut self, ui: &mut Ui) {
         for format in [I2sFormat::Philips, I2sFormat::LeftJustified] {
             if ui
-                .add(egui::Button::new(format.label()).selected(self.config.format == format))
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    format.label(),
+                    self.config.format == format,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                ))
                 .clicked()
                 && self.config.format != format
             {

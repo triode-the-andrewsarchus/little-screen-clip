@@ -244,13 +244,17 @@ fn viewer_timeline(
     spacing.interact_size.y = rect.height();
     spacing.slider_width = rect.width();
     spacing.slider_rail_height = 0.0;
-    let response = timeline.add(
+    let mut response = timeline.add(
         egui::Slider::new(frame, 0..=layout.colors().len())
             .handle_shape(egui::style::HandleShape::Circle)
             .show_value(false)
             .smart_aim(false)
             .trailing_fill(false),
     );
+    if clip_ui::sliders::slider_double_clicked(&timeline, &response) {
+        *frame = layout.colors().len();
+        response.mark_changed();
+    }
     // Match the inset egui gives a circular slider handle at either end.
     let handle_radius = response.rect.height() / 2.5;
     let bar = Rect::from_center_size(

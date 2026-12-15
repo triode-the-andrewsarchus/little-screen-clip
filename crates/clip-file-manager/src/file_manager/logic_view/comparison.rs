@@ -190,7 +190,14 @@ impl Viewer {
         self.active = index;
         self.frequency.visible = true;
         ui.horizontal(|ui| {
-            if ui.small_button("Close spectrum").clicked() {
+            if ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Close spectrum")
+                        .small(),
+                )
+                .clicked()
+            {
                 self.frequency.visible = false;
             }
         });

@@ -7,7 +7,7 @@ use crate::file_manager::signal_view::{
     frequency_plot::{Display, measurement_readout, paint_measurement, settings, spectrum_rect},
     timeline::Link,
 };
-use egui::{Button, Ui};
+use egui::Ui;
 use std::ops::Range;
 
 impl Viewer {
@@ -165,7 +165,12 @@ impl Viewer {
                 (LaneKind::Calculated, self.math_state.numeric().is_some()),
                 (LaneKind::Filtered, self.filters.has_lane(self.active)),
             ] {
-                let button = Button::new(kind.label()).selected(self.spectra.kind == kind);
+                let button = clip_ui::buttons::selection_button(
+                    None,
+                    kind.label(),
+                    self.spectra.kind == kind,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                );
                 if ui.add_enabled(available, button).clicked() {
                     self.set_spectrum_kind(kind);
                 }
@@ -176,10 +181,17 @@ impl Viewer {
             if allow_frequency_only {
                 clip_ui::buttons::toggle(ui, &mut self.spectra.only, "Frequency only");
             }
-            if ui.button("Fit frequencies").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit frequencies"))
+                .clicked()
+            {
                 self.spectrum_span = None;
             }
-            if ui.button("Close").on_hover_text("Close spectrum").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Close"))
+                .on_hover_text("Close spectrum")
+                .clicked()
+            {
                 self.spectrum = false;
             }
         });

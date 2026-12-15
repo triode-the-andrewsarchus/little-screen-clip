@@ -196,7 +196,13 @@ impl Find {
     fn search_ui(&mut self, ui: &mut Ui, enter: bool) -> Option<u64> {
         let lines = match &self.transcript {
             _ if self.track.is_none() => {
-                ui.label("No embedded subtitle track available.");
+                clip_ui::ui_ext::empty_state(
+                    ui,
+                    crate::icons::Icon::Text,
+                    "No embedded subtitle track available.",
+                    None,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                );
                 return None;
             }
             None => {
@@ -207,7 +213,13 @@ impl Find {
                 return None;
             }
             Some(Ok(lines)) if lines.is_empty() => {
-                ui.label("This track has no searchable dialogue.");
+                clip_ui::ui_ext::empty_state(
+                    ui,
+                    crate::icons::Icon::Text,
+                    "This track has no searchable dialogue.",
+                    None,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                );
                 return None;
             }
             Some(Ok(lines)) => lines,
@@ -284,7 +296,13 @@ pub(super) fn selected_track(player: &Session) -> Option<&Track> {
 fn show_results(ui: &mut Ui, lines: &[Line], matches: &Matches, loading: bool) -> Option<u64> {
     if matches.rows.is_empty() {
         if !loading {
-            ui.label("No matching dialogue.");
+            clip_ui::ui_ext::empty_state(
+                ui,
+                crate::icons::Icon::Search,
+                "No matching dialogue.",
+                None,
+                clip_ui::ui_appearance::palette_for_ui(ui),
+            );
         }
         return None;
     }

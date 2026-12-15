@@ -552,7 +552,9 @@ impl Viewer {
         if self.links_enabled
             && format != EdaFormat::KicadProject
             && let Some(link) = &self.project_parent
-            && ui.button("Back to project").clicked()
+            && ui
+                .add(ButtonRole::Secondary.for_ui(ui, "Back to project"))
+                .clicked()
         {
             self.requested = Some(link.clone());
         }

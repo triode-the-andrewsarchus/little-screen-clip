@@ -109,7 +109,11 @@ pub(super) fn details(
         if let Some(dlc) = frame.dlc {
             ui.weak(format!("DLC {dlc}"));
         }
-        if !frame.data.is_empty() && ui.button("Copy payload").clicked() {
+        if !frame.data.is_empty()
+            && ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Copy payload"))
+                .clicked()
+        {
             ui.ctx().copy_text(hex(&frame.data));
         }
     });

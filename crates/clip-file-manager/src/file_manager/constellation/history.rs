@@ -191,16 +191,7 @@ impl ConstellationState {
                 self.undo_bank(true);
             }
             ui.add_enabled_ui(!self.pack_bank.slots[self.selected_slot].is_empty(), |ui| {
-                if super::ui::outlined_toggle(
-                    ui,
-                    "Editor",
-                    self.pad_editor_open,
-                    ui.visuals().hyperlink_color,
-                )
-                .clicked()
-                {
-                    self.pad_editor_open = !self.pad_editor_open;
-                }
+                clip_ui::buttons::toggle(ui, &mut self.pad_editor_open, "Editor");
             });
         });
     }

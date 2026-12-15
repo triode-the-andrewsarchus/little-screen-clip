@@ -120,7 +120,14 @@ impl View {
             Ok(flow) => flow.clone(),
             Err(error) => {
                 ui.colored_label(ui.visuals().error_fg_color, error);
-                if ui.small_button("Retry").clicked() {
+                if ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Retry")
+                            .small(),
+                    )
+                    .clicked()
+                {
                     self.ready = None;
                     ui.ctx().request_repaint();
                 }
@@ -238,10 +245,18 @@ fn delay_sources(ui: &mut Ui, measured: Option<(&TcpPoint, AckDelay)>) -> Option
             return None;
         };
         let sent = ui
-            .button(format!("Segment frame {}", delay.segment_row + 1))
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, format!("Segment frame {}", delay.segment_row + 1)),
+            )
             .clicked();
         ui.monospace(display_value(delay.nanoseconds as f64 / 1e9, "s"));
-        let ack = ui.button(format!("ACK frame {}", point.row + 1)).clicked();
+        let ack = ui
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, format!("ACK frame {}", point.row + 1)),
+            )
+            .clicked();
         sent.then_some(delay.segment_row)
             .or_else(|| ack.then_some(point.row))
     })

@@ -8,7 +8,7 @@ use crate::file_manager::{
         COLLAPSED_HEIGHT, Lane, ScopeTrace, move_trace, plot, scroll_trace_drag, trace_drop,
     },
 };
-use egui::{Align, Button, PointerButton, Rect, Response, Sense, Ui, pos2, vec2};
+use egui::{Align, PointerButton, Rect, Response, Sense, Ui, pos2, vec2};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -270,7 +270,12 @@ impl Viewer {
         if ui
             .add_enabled(
                 self.comparison.spectrum || self.comparison.active.is_some(),
-                Button::new("Spectrum").selected(self.comparison.spectrum),
+                clip_ui::buttons::selection_button(
+                    None,
+                    "Spectrum",
+                    self.comparison.spectrum,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                ),
             )
             .on_disabled_hover_text("Show a trace to inspect its spectrum")
             .clicked()

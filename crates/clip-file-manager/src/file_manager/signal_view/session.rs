@@ -187,7 +187,14 @@ impl Unavailable {
                 "Relinking recording…",
             );
         });
-        let remove = may_remove && ui.small_button("Remove source").clicked();
+        let remove = may_remove
+            && ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Remove source")
+                        .small(),
+                )
+                .clicked();
         if reveal {
             ui.scroll_to_rect(
                 egui::Rect::from_two_pos(start, ui.next_widget_position()),
@@ -807,7 +814,8 @@ impl Viewer {
                         (
                             ui.add_enabled(may_save, egui::Button::new("Save"))
                                 .clicked(),
-                            ui.button("Cancel").clicked(),
+                            ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Cancel"))
+                                .clicked(),
                         )
                     })
                     .inner

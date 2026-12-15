@@ -1,7 +1,7 @@
 //! Recorded evidence behind a selected transaction from derived equations.
 
 use crate::file_manager::scope_view::plot;
-use egui::{Color32, Painter, Rect, RichText, Stroke, Ui, Visuals};
+use egui::{Color32, Painter, Rect, Stroke, Ui, Visuals};
 use little_clip_core::engineering::{analysis::InputHistory, waveforms::display_value};
 use std::ops::Range;
 
@@ -77,9 +77,14 @@ impl Window {
                 Some(0) => self.label.clone(),
                 Some(_) => format!("{} · Delayed", self.label),
             };
-            ui.small_button(RichText::new(label).color(color(ui.visuals())))
-                .on_hover_text(tooltip)
-                .clicked()
+            ui.add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, label)
+                    .small()
+                    .stroke(Stroke::new(1., color(ui.visuals()))),
+            )
+            .on_hover_text(tooltip)
+            .clicked()
         } else {
             ui.weak(&self.label).on_hover_text(tooltip);
             false

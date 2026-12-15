@@ -13,10 +13,12 @@ impl super::Viewer {
             .on_hover_text("Trace nominal rates and rate changes from the saved settings");
         if !self.rates.issues.is_empty()
             && ui
-                .add(
-                    egui::Button::new(format!("Rate checks ({})", self.rates.issues.len()))
-                        .selected(self.show_rate_checks),
-                )
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    format!("Rate checks ({})", self.rates.issues.len()),
+                    self.show_rate_checks,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                ))
                 .on_hover_text("Show the checks in the inspector")
                 .clicked()
         {
@@ -138,9 +140,13 @@ impl Overlay {
                         _ => Selection::Block(block),
                     };
                     let label = format!("{} · {description}", graph.blocks[block].name);
-                    let button = egui::Button::new(&label)
-                        .selected(current == Some(target))
-                        .truncate();
+                    let button = clip_ui::buttons::selection_button(
+                        None,
+                        &label,
+                        current == Some(target),
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    )
+                    .truncate();
                     if ui
                         .add_sized(vec2(ui.available_width(), row_height), button)
                         .on_hover_text(label)
@@ -190,7 +196,11 @@ impl Overlay {
             if let (Some((input, rate)), None) = (streams.next(), streams.next()) {
                 ui.horizontal_wrapped(|ui| {
                     if ui
-                        .small_button(format!("Input · {}", rate_text(rate)))
+                        .add(
+                            clip_ui::buttons::ButtonRole::Secondary
+                                .for_ui(ui, format!("Input · {}", rate_text(rate)))
+                                .small(),
+                        )
                         .clicked()
                     {
                         *select = Some(Selection::Wire(input));
@@ -261,7 +271,11 @@ fn clock_row(
                 _ => "Trace to the configured source rate",
             };
             if ui
-                .small_button(format!("From {source}"))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, format!("From {source}"))
+                        .small(),
+                )
                 .on_hover_text(description)
                 .clicked()
             {

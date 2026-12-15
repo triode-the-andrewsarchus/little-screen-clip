@@ -425,15 +425,27 @@ impl Viewer {
             ui.strong(&self.overview.model);
             ui.weak(display_value(self.overview.duration_seconds(), "s"));
             ui.separator();
-            if ui.button("Fit").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit"))
+                .clicked()
+            {
                 self.span = self.domain.clone();
             }
-            if self.recording.triggered_segments() && ui.button("Fit segment").clicked() {
+            if self.recording.triggered_segments()
+                && ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit segment"))
+                    .clicked()
+            {
                 self.fit_active();
             }
             if self.spectra.origin().is_none()
                 && ui
-                    .add(egui::Button::new("Spectrum").selected(self.spectrum))
+                    .add(clip_ui::buttons::selection_button(
+                        None,
+                        "Spectrum",
+                        self.spectrum,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    ))
                     .clicked()
             {
                 self.spectrum = !self.spectrum;
@@ -446,11 +458,14 @@ impl Viewer {
                 .all(|pair| pair[0].unit == pair[1].unit);
             if same_units
                 && ui
-                    .button(if self.stacked {
-                        "Overlay traces"
-                    } else {
-                        "Stack traces"
-                    })
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(
+                        ui,
+                        if self.stacked {
+                            "Overlay traces"
+                        } else {
+                            "Stack traces"
+                        },
+                    ))
                     .clicked()
             {
                 self.stacked = !self.stacked;
@@ -1370,7 +1385,7 @@ impl Viewer {
                     let sample =
                         row.map_or_else(String::new, |row| format!("sample {} · ", row + 1));
                     ui.horizontal(|ui| {
-                        if ui.button(format!("Center {label}")).clicked() {
+                        if ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, format!("Center {label}"))).clicked() {
                             center = Some(time);
                         }
                         ui.label(format!(

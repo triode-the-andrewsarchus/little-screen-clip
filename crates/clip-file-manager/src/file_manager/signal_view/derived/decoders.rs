@@ -169,7 +169,14 @@ impl Decoders {
     pub(super) fn return_to_event(&mut self, ui: &mut Ui, span: &mut Range<f64>) {
         let Some(visit) = &self.visit else { return };
         ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Back to decoded event").clicked() {
+            if ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Back to decoded event")
+                        .small(),
+                )
+                .clicked()
+            {
                 *span = visit.origin.clone();
                 self.reveal_event = true;
             }

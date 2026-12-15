@@ -70,7 +70,13 @@ impl View {
         self.start_index(ui, source);
         self.controls(ui);
         if self.samples() == 0 {
-            ui.weak("No samples available");
+            clip_ui::ui_ext::empty_state(
+                ui,
+                crate::icons::Icon::Info,
+                "No samples available",
+                None,
+                clip_ui::ui_appearance::palette_for_ui(ui),
+            );
         } else {
             if self.show_samples {
                 egui::Panel::bottom("tag_samples")
@@ -117,7 +123,10 @@ impl View {
             });
         }
         clip_ui::buttons::toggle(ui, &mut self.show_samples, "Sample rows");
-        if ui.button("Fit").clicked() {
+        if ui
+            .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit"))
+            .clicked()
+        {
             self.viewport = 0..self.samples();
         }
     }

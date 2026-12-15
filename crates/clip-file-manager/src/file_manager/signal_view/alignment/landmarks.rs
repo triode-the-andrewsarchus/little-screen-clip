@@ -129,7 +129,14 @@ impl Landmarks {
         }
         if let Some(time) = self.pending[slot] {
             ui.monospace(display_value(time, "s"));
-            if ui.small_button("Clear pick").clicked() {
+            if ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Clear pick")
+                        .small(),
+                )
+                .clicked()
+            {
                 self.pending[slot] = None;
             }
         }
@@ -341,7 +348,7 @@ impl PairTable {
                                     endpoints: pair.endpoints(recordings),
                                 }));
                             }
-                            if ui.small_button("Remove").clicked() {
+                            if ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Remove").small()).clicked() {
                                 result.removed = Some(row);
                             }
                             ui.end_row();

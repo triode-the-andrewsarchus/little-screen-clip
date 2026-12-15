@@ -103,7 +103,10 @@ impl View {
             Ok(ready) => ready,
             Err(reason) => {
                 ui.label(reason);
-                if ui.button("View source").clicked() {
+                if ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "View source"))
+                    .clicked()
+                {
                     state.show_spice_source = true;
                 }
                 return true;
@@ -180,7 +183,10 @@ impl View {
                         }
                     });
             }
-            if ui.button("Fit").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit"))
+                .clicked()
+            {
                 self.fit();
             }
             clip_ui::ui_ext::loading_icon_slot(
@@ -406,7 +412,9 @@ fn inspect_device(ui: &mut Ui, device: &DeviceLocation) -> Action {
         return Action::Source(device.line);
     }
     if let Some(index) = device.definition
-        && ui.button("Open definition").clicked()
+        && ui
+            .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Open definition"))
+            .clicked()
     {
         return Action::Definition(index);
     }

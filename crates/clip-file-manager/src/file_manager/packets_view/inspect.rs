@@ -280,14 +280,29 @@ fn field_actions(
             "Add criterion"
         };
         let add = ui
-            .small_button(label)
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, label)
+                    .small(),
+            )
             .on_hover_text("Keep the other criteria and require this field too")
             .clicked();
         let replace = ui
-            .small_button("Replace query")
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, "Replace query")
+                    .small(),
+            )
             .on_hover_text("Use this field alone and retain any explicit time filter")
             .clicked();
-        if ui.small_button("Copy filter").clicked() {
+        if ui
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, "Copy filter")
+                    .small(),
+            )
+            .clicked()
+        {
             ui.ctx().copy_text(expression.to_owned());
         }
         ui.add(egui::Label::new(egui::RichText::new(expression).monospace()).truncate())

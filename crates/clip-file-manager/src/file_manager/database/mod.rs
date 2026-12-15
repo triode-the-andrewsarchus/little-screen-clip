@@ -182,7 +182,13 @@ impl Viewer {
         ui.scope_builder(egui::UiBuilder::new().max_rect(layout.center), |ui| {
             ui.set_clip_rect(layout.center.intersect(ui.clip_rect()));
             let Some(table) = self.document.tables.get(self.selected) else {
-                ui.label("No table or view objects");
+                clip_ui::ui_ext::empty_state(
+                    ui,
+                    crate::icons::Icon::Text,
+                    "No table or view objects",
+                    None,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                );
                 return;
             };
             if self.mode == Mode::Schema {

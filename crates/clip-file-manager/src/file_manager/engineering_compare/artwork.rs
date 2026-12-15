@@ -150,7 +150,7 @@ impl View {
         let show_b = ui
             .horizontal_wrapped(|ui| {
                 ui.label(format!("A  {}    B  {}", names[0], names[1]));
-                ui.button("Hold B")
+                ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Hold B"))
                     .on_hover_text("Hold Space or press and hold here to view B.")
                     .is_pointer_button_down_on()
             })
@@ -362,7 +362,10 @@ impl View {
                         "Physical edge tolerance. Geometry snaps to a fixed 0.1 µm grid.",
                     );
             }
-            if ui.button("Fit").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit"))
+                .clicked()
+            {
                 self.zoom = 1.0;
                 self.pan = Vec2::ZERO;
             }
@@ -629,11 +632,25 @@ fn board_layers(ui: &mut Ui, result: &SourceComparison, hidden: &mut HiddenLayer
     ui.strong("Layers · A and B");
     let mut changed = false;
     ui.horizontal(|ui| {
-        if ui.small_button("Show all").clicked() {
+        if ui
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, "Show all")
+                    .small(),
+            )
+            .clicked()
+        {
             changed = !hidden.is_empty();
             hidden.clear();
         }
-        if ui.small_button("Hide all").clicked() {
+        if ui
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, "Hide all")
+                    .small(),
+            )
+            .clicked()
+        {
             changed = hidden.len() != result.board_layers.len();
             hidden.extend(result.board_layers.keys().cloned());
         }

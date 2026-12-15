@@ -130,14 +130,26 @@ impl Shared {
                 if let Some(range) = &projected {
                     ui.monospace(times(range));
                     ui.weak(format!("From {}", origin.name()));
-                    if ui.small_button("Show shared range").clicked() {
+                    if ui
+                        .add(
+                            clip_ui::buttons::ButtonRole::Secondary
+                                .for_ui(ui, "Show shared range")
+                                .small(),
+                        )
+                        .clicked()
+                    {
                         self.visit = None;
                         focus(view, domain, range);
                     }
                 } else {
                     ui.weak(format!("{} · Range source unavailable", origin.name()));
                 }
-                ui.small_button("Clear shared range").clicked()
+                ui.add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Clear shared range")
+                        .small(),
+                )
+                .clicked()
             })
             .inner;
         if clear {
@@ -253,7 +265,12 @@ impl Shared {
             .horizontal_wrapped(|ui| {
                 ui.strong(format!("{} · {}", source.name(), visit.selection.signal));
                 ui.monospace(times(&visit.clock.workspace_range(&visit.selection.native)));
-                ui.small_button("Back to shared readings").clicked()
+                ui.add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Back to shared readings")
+                        .small(),
+                )
+                .clicked()
             })
             .inner;
         if back {
@@ -447,9 +464,13 @@ fn readings(
         Figures::Samples(samples) => sample_readings(ui, samples, &report.examined),
         Figures::Edges(count) => {
             ui.label(format!("{count} observed edges"));
-            ui.small_button("Show edges")
-                .clicked()
-                .then(|| report.examined.clone())
+            ui.add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, "Show edges")
+                    .small(),
+            )
+            .clicked()
+            .then(|| report.examined.clone())
         }
         Figures::Pwm {
             cycles,
@@ -457,11 +478,19 @@ fn readings(
         } => {
             ui.label(format!("{cycles} complete cycles"));
             let visit = ui
-                .small_button(format!("Min duty {:.1}%", low.percent))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, format!("Min duty {:.1}%", low.percent))
+                        .small(),
+                )
                 .clicked()
                 .then(|| low.cycle.clone());
             let high = ui
-                .small_button(format!("Max duty {:.1}%", high.percent))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, format!("Max duty {:.1}%", high.percent))
+                        .small(),
+                )
                 .clicked()
                 .then(|| high.cycle.clone());
             visit.or(high)
@@ -495,7 +524,11 @@ fn sample_readings(
         for (label, sample) in [("Min", low), ("Max", high)] {
             let value = display_value(f64::from(sample.value), unit);
             if ui
-                .small_button(format!("{label} {value}"))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, format!("{label} {value}"))
+                        .small(),
+                )
                 .on_hover_text(format!("Show sample {}", sample.sample))
                 .clicked()
             {
@@ -508,7 +541,15 @@ fn sample_readings(
     } else {
         ui.weak(format!("{valid} of {count} samples present"));
     }
-    if count > 0 && ui.small_button("Show samples").clicked() {
+    if count > 0
+        && ui
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, "Show samples")
+                    .small(),
+            )
+            .clicked()
+    {
         visit = Some(examined.clone());
     }
     visit

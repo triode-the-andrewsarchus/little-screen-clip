@@ -127,14 +127,8 @@ impl ConstellationState {
                 self.search_query.clear();
                 response.surrender_focus();
             }
-            if outlined_toggle(ui, "Hover audition", self.hover_to_play, ui.visuals().hyperlink_color).on_hover_text("Play samples as the pointer passes over them").clicked() {
-                self.hover_to_play = !self.hover_to_play;
-            }
-            if outlined_toggle(ui, "Pitch height", self.pitch_height_enabled, ui.visuals().hyperlink_color)
-                .on_hover_text("Height: pitch relative to C4. Dotted stems meet the base plane. Unknown pitch stays on the plane. Point size: duration.")
-                .clicked() {
-                self.pitch_height_enabled = !self.pitch_height_enabled;
-            }
+            clip_ui::buttons::toggle(ui,&mut self.hover_to_play,"Hover audition").on_hover_text("Play samples as the pointer passes over them");
+            clip_ui::buttons::toggle(ui,&mut self.pitch_height_enabled,"Pitch height").on_hover_text("Height: pitch relative to C4. Dotted stems meet the base plane. Unknown pitch stays on the plane. Point size: duration.");
             self.render_camera_controls(ui);
             self.render_audio_filters(ui);
             if ui
@@ -202,13 +196,14 @@ impl ConstellationState {
             {
                 self.explore_set(set);
             }
-            if outlined_toggle(
-                ui,
-                format!("All ({})", self.samples.len()),
-                self.category_filter.is_none(),
-                ui.visuals().hyperlink_color,
-            )
-            .clicked()
+            if ui
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    format!("All ({})", self.samples.len()),
+                    self.category_filter.is_none(),
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                ))
+                .clicked()
             {
                 self.category_filter = None;
             }
@@ -222,14 +217,15 @@ impl ConstellationState {
                     continue;
                 }
                 let active = self.category_filter == Some(category);
-                if outlined_toggle(
-                    ui,
-                    egui::RichText::new(format!("{} ({count})", category.display_name()))
-                        .color(category.color()),
-                    active,
-                    category.color(),
-                )
-                .clicked()
+                if ui
+                    .add(clip_ui::buttons::selection_button(
+                        None,
+                        egui::RichText::new(format!("{} ({count})", category.display_name()))
+                            .color(category.color()),
+                        active,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    ))
+                    .clicked()
                 {
                     self.category_filter = if active { None } else { Some(category) };
                 }
@@ -240,26 +236,44 @@ impl ConstellationState {
     pub(super) fn render_camera_controls(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("Camera", |ui| {
             ui.label("Right-drag: orbit · Middle-drag: pan · Wheel: zoom");
-            if outlined_toggle(
-                ui,
-                "Left-drag to orbit",
-                self.orbit_mode,
-                ui.visuals().hyperlink_color,
-            )
-            .clicked()
-            {
-                self.orbit_mode = !self.orbit_mode;
+            clip_ui::buttons::toggle(ui, &mut self.orbit_mode, "Left-drag to orbit");
+            let defaults = super::super::space::MapCamera::default();
+            for (value, label, range, default) in [
+                (
+                    &mut self.camera.azimuth,
+                    "Azimuth",
+                    0.0..=360.,
+                    defaults.azimuth,
+                ),
+                (
+                    &mut self.camera.elevation,
+                    "Elevation",
+                    5.0..=90.,
+                    defaults.elevation,
+                ),
+            ] {
+                let slider = ui.add(egui::Slider::new(value, range).text(label));
+                if clip_ui::sliders::slider_double_clicked(ui, &slider) {
+                    *value = default;
+                }
             }
-            ui.add(egui::Slider::new(&mut self.camera.azimuth, 0.0..=360.0).text("Azimuth"));
-            ui.add(egui::Slider::new(&mut self.camera.elevation, 5.0..=90.0).text("Elevation"));
             ui.horizontal(|ui| {
-                if ui.button("Top view").clicked() {
+                if ui
+                    .add(ButtonRole::Secondary.for_ui(ui, "Top view"))
+                    .clicked()
+                {
                     self.camera.elevation = 90.0;
                 }
-                if ui.button("Oblique view").clicked() {
+                if ui
+                    .add(ButtonRole::Secondary.for_ui(ui, "Oblique view"))
+                    .clicked()
+                {
                     self.camera = Default::default();
                 }
-                if ui.button("Reset view").clicked() {
+                if ui
+                    .add(ButtonRole::Secondary.for_ui(ui, "Reset view"))
+                    .clicked()
+                {
                     self.camera = Default::default();
                     self.pan = Vec2::ZERO;
                     self.zoom = 1.0;
@@ -371,24 +385,26 @@ impl ConstellationState {
     pub(super) fn render_audio_filters(&mut self, ui: &mut egui::Ui) {
         self.render_duration_range(ui);
         self.render_pitch_range(ui);
-        if outlined_toggle(
-            ui,
-            "Mono samples only",
-            self.channel_filter == 1,
-            ui.visuals().hyperlink_color,
-        )
-        .clicked()
+        if ui
+            .add(clip_ui::buttons::selection_button(
+                None,
+                "Mono samples only",
+                self.channel_filter == 1,
+                clip_ui::ui_appearance::palette_for_ui(ui),
+            ))
+            .clicked()
         {
             self.channel_filter = if self.channel_filter == 1 { 0 } else { 1 };
         }
         if !self.sample_sets.sets.is_empty()
-            && outlined_toggle(
-                ui,
-                "Multisamples only",
-                self.multisamples_only,
-                ui.visuals().hyperlink_color,
-            )
-            .clicked()
+            && ui
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    "Multisamples only",
+                    self.multisamples_only,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                ))
+                .clicked()
         {
             self.multisamples_only = !self.multisamples_only;
         }
@@ -401,12 +417,13 @@ impl ConstellationState {
         palette: &AppPalette,
     ) {
         ui.vertical_centered(|ui| {
-            ui.add_space((ui.available_height() * 0.28).max(10.0));
-            ui.heading("Sample constellation");
-            ui.add_space(8.0);
-            ui.label("Explore samples by sound. Similar timbres sit together.");
-            ui.label("Choose a sample, then assign it to a drum pad.");
-            ui.add_space(16.0);
+            clip_ui::ui_ext::empty_state(
+                ui,
+                crate::icons::Icon::Audio,
+                "Sample constellation",
+                Some("Similar samples sit together. Pick a sample to assign it to a drum pad."),
+                palette,
+            );
             if ui
                 .add(ButtonRole::Primary.button("Index folder", palette))
                 .on_hover_text("Analyze audio in this folder and its subfolders")

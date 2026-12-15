@@ -189,7 +189,14 @@ impl Viewer {
                 if ui
                     .add_enabled(
                         self.index.is_some(),
-                        Button::new(label).small().selected(current == protocol),
+                        clip_ui::buttons::selection_button(
+                            None,
+                            label,
+                            current == protocol,
+                            clip_ui::ui_appearance::palette_for_ui(ui),
+                        )
+                        .small()
+                        .min_size(egui::Vec2::ZERO),
                     )
                     .clicked()
                 {
@@ -285,7 +292,13 @@ impl Viewer {
             self.conversation_panel.close();
         }
         if self.conversation_visit.is_none()
-            && ui.small_button("Remove conversation filter").clicked()
+            && ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Remove conversation filter")
+                        .small(),
+                )
+                .clicked()
         {
             self.use_conversation(ui.ctx(), None);
         }
@@ -310,7 +323,15 @@ impl Viewer {
                 self.restore_filter_editor();
             }
         }
-        if self.previous_filter.is_some() && ui.small_button("Undo filter").clicked() {
+        if self.previous_filter.is_some()
+            && ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Undo filter")
+                        .small(),
+                )
+                .clicked()
+        {
             self.undo_filter();
         }
     }
@@ -331,7 +352,15 @@ impl Viewer {
                 .with_time(Some(TimeRestriction { bounds, rows }));
             self.request_filter(ui.ctx(), query);
         }
-        if has_time && ui.small_button("Remove time filter").clicked() {
+        if has_time
+            && ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Remove time filter")
+                        .small(),
+                )
+                .clicked()
+        {
             let query = self.filter_basis().with_time(None);
             self.request_filter(ui.ctx(), query);
         }
@@ -348,7 +377,13 @@ impl Viewer {
         ui.horizontal_wrapped(|ui| {
             ui.weak(format!("Packet {} is outside the match set", selected + 1));
             if let Some(first) = first
-                && ui.small_button("First match").clicked()
+                && ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "First match")
+                            .small(),
+                    )
+                    .clicked()
             {
                 let location = FilterLocation::capture(self);
                 FilterLocation {

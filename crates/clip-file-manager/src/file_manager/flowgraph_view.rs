@@ -118,7 +118,10 @@ impl Viewer {
         }
         let mut fit_clicked = false;
         shell.render_header(ui, |ui| {
-            if ui.button("Fit").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit"))
+                .clicked()
+            {
                 fit_clicked = true;
             }
         });
@@ -298,7 +301,9 @@ impl Viewer {
         if self.show_rate_checks {
             if let Some((check, camera)) = self.rate_check
                 && self.selected != Some(check)
-                && ui.button("Back to rate check").clicked()
+                && ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Back to rate check"))
+                    .clicked()
             {
                 self.select(Some(check), false);
                 self.camera = camera;
@@ -413,7 +418,11 @@ impl Viewer {
         ui.horizontal_wrapped(|ui| {
             ui.weak(role);
             if ui
-                .small_button(&block.name)
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, &block.name)
+                        .small(),
+                )
                 .on_hover_text(&block.kind)
                 .clicked()
             {
@@ -462,7 +471,11 @@ impl Viewer {
         let ports = format!("{} → {}", wire.source.port, wire.sink.port);
         ui.horizontal_wrapped(|ui| {
             if ui
-                .small_button(ports)
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, ports)
+                        .small(),
+                )
                 .on_hover_text("Inspect this connection")
                 .clicked()
             {
@@ -470,7 +483,11 @@ impl Viewer {
             }
             let block = &self.graph.blocks[other];
             if ui
-                .small_button(self.rate_link_label(block.name.clone(), index))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, self.rate_link_label(block.name.clone(), index))
+                        .small(),
+                )
                 .on_hover_text(&block.kind)
                 .clicked()
             {
@@ -495,7 +512,10 @@ impl Viewer {
             }
             let name = self.graph.blocks[step.block].name.clone();
             if ui
-                .button(self.rate_link_label(name, step.connection))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, self.rate_link_label(name, step.connection)),
+                )
                 .clicked()
             {
                 *select = Some(Selection::Block(step.block));
@@ -559,7 +579,10 @@ fn show_settings(ui: &mut Ui, settings: &[Setting]) {
     if settings.is_empty() {
         return;
     }
-    if ui.button("Copy settings").clicked() {
+    if ui
+        .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Copy settings"))
+        .clicked()
+    {
         let mut output = String::new();
         for setting in settings {
             use std::fmt::Write as _;

@@ -230,7 +230,12 @@ impl Digital {
                 ui.strong("Sigrok");
                 (
                     self.sigrok.return_controls(ui),
-                    ui.small_button("Close Sigrok").clicked(),
+                    ui.add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Close Sigrok")
+                            .small(),
+                    )
+                    .clicked(),
                 )
             })
             .inner;

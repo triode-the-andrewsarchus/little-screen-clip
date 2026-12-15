@@ -128,8 +128,13 @@ impl Explorer {
     fn toolbar(&mut self, ui: &mut Ui, full: &Range<i128>) -> (bool, bool) {
         let is_frame = self.endpoint.is_some();
         ui.horizontal_wrapped(|ui| {
-            let close = ui.button("Frame list").clicked();
-            let back = is_frame && ui.button("Back to intervals").clicked();
+            let close = ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Frame list"))
+                .clicked();
+            let back = is_frame
+                && ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Back to intervals"))
+                    .clicked();
             let width = if self.stream.id.extended {
                 "29-bit ID"
             } else {
@@ -153,12 +158,7 @@ impl Explorer {
                 {
                     self.set_scope(full.clone());
                 }
-                if ui
-                    .add(egui::Button::new("Log duration").selected(self.log))
-                    .clicked()
-                {
-                    self.log = !self.log;
-                }
+                clip_ui::buttons::toggle(ui, &mut self.log, "Log duration");
                 clip_ui::ui_ext::loading_icon_slot(
                     ui,
                     ui.scope_id().with("can-intervals-loading"),
@@ -217,7 +217,10 @@ impl Explorer {
             Some(Ok(report)) => report,
             Some(Err(error)) => {
                 ui.colored_label(ui.visuals().error_fg_color, error);
-                if ui.button("Retry interval scan").clicked() {
+                if ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Retry interval scan"))
+                    .clicked()
+                {
                     self.report = None;
                     self.report_stale = false;
                     ui.ctx().request_repaint();
@@ -379,10 +382,12 @@ fn gap_controls(
             .on_hover_text(format!("{} ns", gap.duration_ns()));
         let mut open = None;
         for (label, endpoint) in [("Earlier frame", gap.earlier), ("Later frame", gap.later)] {
-            let button = ui.add(
-                egui::Button::new(format!("{label} {}", endpoint.row + 1))
-                    .selected(active == Some(endpoint)),
-            );
+            let button = ui.add(clip_ui::buttons::selection_button(
+                None,
+                format!("{label} {}", endpoint.row + 1),
+                active == Some(endpoint),
+                clip_ui::ui_appearance::palette_for_ui(ui),
+            ));
             if button
                 .on_hover_text(format!(
                     "{} · source timestamp {} ns",

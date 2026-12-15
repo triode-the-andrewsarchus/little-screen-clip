@@ -127,12 +127,7 @@ impl Alignment {
                         ("Landmark pairs", Method::Landmarks),
                         ("Waveform match", Method::Waveform),
                     ] {
-                        if ui
-                            .add(egui::Button::new(label).selected(self.method == method))
-                            .clicked()
-                        {
-                            self.method = method;
-                        }
+                        clip_ui::buttons::choice(ui, &mut self.method, method, label);
                     }
                 });
                 if before != self.method {
@@ -176,7 +171,12 @@ impl Alignment {
                     .filter(|source| source.capture.file().is_some() && source.id != other)
                 {
                     if ui
-                        .add(egui::Button::new(source.name()).selected(*slot == source.id))
+                        .add(clip_ui::buttons::selection_button(
+                            None,
+                            source.name(),
+                            *slot == source.id,
+                            clip_ui::ui_appearance::palette_for_ui(ui),
+                        ))
                         .on_hover_text(source.path.to_string_lossy())
                         .clicked()
                     {
@@ -185,7 +185,10 @@ impl Alignment {
                 }
                 ui.add_space(6.0);
             }
-            if ui.button("Swap roles").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Swap roles"))
+                .clicked()
+            {
                 std::mem::swap(&mut selected.reference, &mut selected.target);
             }
         });
@@ -254,7 +257,12 @@ impl Alignment {
             if ui
                 .add_enabled(
                     changed,
-                    egui::Button::new("Preview correction").selected(self.previewing && changed),
+                    clip_ui::buttons::selection_button(
+                        None,
+                        "Preview correction",
+                        self.previewing && changed,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    ),
                 )
                 .clicked()
             {

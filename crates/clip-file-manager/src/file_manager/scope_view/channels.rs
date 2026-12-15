@@ -56,7 +56,13 @@ impl Viewer {
             if ui
                 .add_sized(
                     [name_width, height],
-                    egui::Button::new(text).selected(selected).truncate(),
+                    clip_ui::buttons::selection_button(
+                        None,
+                        text,
+                        selected,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    )
+                    .truncate(),
                 )
                 .on_hover_text("Use for cursors, measurements and sample export")
                 .clicked()

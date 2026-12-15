@@ -186,14 +186,14 @@ impl Markers {
         for (index, marker) in self.markers.iter().enumerate() {
             let label = Self::label(index);
             if ui
-                .add(
-                    egui::Button::new(
-                        egui::RichText::new(label)
-                            .strong()
-                            .color(Self::color(colors, index)),
-                    )
-                    .selected(self.active == index),
-                )
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    egui::RichText::new(label)
+                        .strong()
+                        .color(Self::color(colors, index)),
+                    self.active == index,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                ))
                 .on_hover_text(format!("Place marker {label}"))
                 .clicked()
             {
@@ -202,7 +202,10 @@ impl Markers {
             match marker.exact.as_ref() {
                 Some(point) => {
                     if ui
-                        .button(readout(point, trace, metadata))
+                        .add(
+                            clip_ui::buttons::ButtonRole::Secondary
+                                .for_ui(ui, readout(point, trace, metadata)),
+                        )
                         .on_hover_text(format!("Open measured row {}", point.index + 1))
                         .clicked()
                     {
@@ -223,7 +226,14 @@ impl Markers {
         if let Some([start, end]) = self.band(None) {
             ui.monospace(format!("Δf {}", display_value(end - start, "Hz")));
         }
-        if ui.small_button("Clear").clicked() {
+        if ui
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, "Clear")
+                    .small(),
+            )
+            .clicked()
+        {
             self.markers = Default::default();
             self.follow = None;
         }
@@ -268,7 +278,11 @@ impl Markers {
                             ui.monospace(format!("{:.9e} {:+.9e}j", value.re, value.im));
                             ui.weak(format!("{:.3}°", value.arg().to_degrees()));
                             if ui
-                                .small_button("Copy")
+                                .add(
+                                    clip_ui::buttons::ButtonRole::Secondary
+                                        .for_ui(ui, "Copy")
+                                        .small(),
+                                )
                                 .on_hover_text("Copy exact complex value")
                                 .clicked()
                             {
@@ -315,7 +329,9 @@ impl Markers {
             if edited.changed() {
                 self.invalid_jump = false;
             }
-            if ui.button("Go").clicked()
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Go"))
+                .clicked()
                 || (edited.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)))
             {
                 let hz = self

@@ -919,7 +919,15 @@ fn choose_panel(ui: &mut Ui, panel: &mut Panel, s_parameters: bool) {
             continue;
         }
         let open = *panel == option;
-        if ui.add(egui::Button::new(label).selected(open)).clicked() {
+        if ui
+            .add(clip_ui::buttons::selection_button(
+                None,
+                label,
+                open,
+                clip_ui::ui_appearance::palette_for_ui(ui),
+            ))
+            .clicked()
+        {
             *panel = if open { Panel::None } else { option };
         }
     }

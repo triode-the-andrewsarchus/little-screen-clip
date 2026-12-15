@@ -202,13 +202,13 @@ impl Viewer {
             .and_then(|index| self.document.moves.get(index))
     }
     fn details(&mut self, ui: &mut egui::Ui, colors: WorkbenchColors) {
-        if ui
-            .add(
-                egui::Slider::new(&mut self.progress, 0..=self.document.moves.len())
-                    .text("Progress"),
-            )
-            .changed()
-        {
+        let slider = ui.add(
+            egui::Slider::new(&mut self.progress, 0..=self.document.moves.len()).text("Progress"),
+        );
+        if clip_ui::sliders::slider_double_clicked(ui, &slider) {
+            self.progress = self.document.moves.len();
+            self.source_scroll = true;
+        } else if slider.changed() {
             self.source_scroll = true;
         }
         ui.horizontal_wrapped(|ui| {

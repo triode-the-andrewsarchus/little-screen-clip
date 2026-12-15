@@ -107,7 +107,7 @@ impl PcmPins {
 
     fn controls(&mut self, ui: &mut Ui, events: &[Event], recipe: &PinRecipe) {
         if ui
-            .button("Pin PCM for equations")
+            .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Pin PCM for equations"))
             .on_hover_text(
                 "Use visible decoded words, or the brushed region, as fixed full-scale PCM inputs.",
             )
@@ -115,7 +115,11 @@ impl PcmPins {
         {
             self.error = !self.pin(events, recipe);
         }
-        if self.lanes.iter().any(Option::is_some) && ui.button("Clear PCM pins").clicked() {
+        if self.lanes.iter().any(Option::is_some)
+            && ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Clear PCM pins"))
+                .clicked()
+        {
             self.lanes = [None, None];
             self.recipe = None;
             self.error = false;
@@ -146,8 +150,7 @@ impl PwmPins {
     }
 
     fn controls(&mut self, ui: &mut Ui, events: &[Event], recipe: &PinRecipe) {
-        if ui
-            .button("Pin PWM for equations")
+        if ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Pin PWM for equations"))
             .on_hover_text("Pin duty, frequency, active time and period from complete cycles in the visible or brushed region.")
             .clicked()
         {
@@ -155,7 +158,10 @@ impl PwmPins {
         }
         if let Some(lane) = &self.lane {
             ui.weak(format!("{} cycles pinned", lane.cycle_count()));
-            if ui.button("Clear PWM pins").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Clear PWM pins"))
+                .clicked()
+            {
                 self.lane = None;
                 self.recipe = None;
                 self.error = false;

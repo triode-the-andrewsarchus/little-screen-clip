@@ -61,7 +61,7 @@ impl AudioWorkspace {
         is_active: bool,
         palette: &AppPalette,
     ) -> egui::Button<'static> {
-        clip_ui::buttons::selection_button(icon, label, is_active, palette)
+        clip_ui::buttons::selection_button(icon, label.into(), is_active, palette)
             .min_size(Vec2::new(0.0, Self::BUTTON_HEIGHT))
     }
 

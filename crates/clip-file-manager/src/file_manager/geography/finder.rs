@@ -373,7 +373,15 @@ impl Finder {
                 self.job.is_some(),
                 "Searching…",
             );
-            if ui.small_button("Close").on_hover_text("Escape").clicked() {
+            if ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Close")
+                        .small(),
+                )
+                .on_hover_text("Escape")
+                .clicked()
+            {
                 self.close();
             }
         });

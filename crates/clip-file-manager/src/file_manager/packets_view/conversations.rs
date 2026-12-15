@@ -243,7 +243,15 @@ impl Panel {
             if previously_bytes != self.show_bytes && self.order.sort.is_some() {
                 self.reorder();
             }
-            if self.order.sort.is_some() && ui.small_button("Rank by packet count").clicked() {
+            if self.order.sort.is_some()
+                && ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Rank by packet count")
+                            .small(),
+                    )
+                    .clicked()
+            {
                 self.order.sort = None;
                 self.reorder();
             }

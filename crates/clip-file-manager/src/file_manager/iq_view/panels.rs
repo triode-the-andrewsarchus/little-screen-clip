@@ -48,7 +48,10 @@ impl Viewer {
                                 plot::sample_label(range.start, rate),
                                 plot::sample_label(range.end - range.start, rate),
                             );
-                            if ui.button(label).clicked() {
+                            if ui
+                                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, label))
+                                .clicked()
+                            {
                                 target = Some(range.clone());
                                 ui.close();
                             }
@@ -138,9 +141,12 @@ impl Viewer {
                                 || "Center unknown".into(),
                                 |hz| display_value(hz, "Hz"),
                             );
-                            let response = ui.button(format!(
-                                "{} · {center}",
-                                plot::sample_label(tuning.start_sample, rate)
+                            let response = ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(
+                                ui,
+                                format!(
+                                    "{} · {center}",
+                                    plot::sample_label(tuning.start_sample, rate)
+                                ),
                             ));
                             let response = if let Some(datetime) = &tuning.datetime {
                                 response.on_hover_text(datetime)
@@ -156,10 +162,13 @@ impl Viewer {
                             }
                         } else {
                             let annotation = &metadata.annotations[index - metadata.tunings.len()];
-                            let response = ui.button(format!(
-                                "{} · {}",
-                                plot::sample_label(annotation.samples.start, rate),
-                                annotation.label.as_deref().unwrap_or("Annotation"),
+                            let response = ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(
+                                ui,
+                                format!(
+                                    "{} · {}",
+                                    plot::sample_label(annotation.samples.start, rate),
+                                    annotation.label.as_deref().unwrap_or("Annotation"),
+                                ),
                             ));
                             let details = annotation_details(annotation);
                             let response = if details.is_empty() {
@@ -538,7 +547,14 @@ impl Viewer {
         } else {
             "Show peak window"
         };
-        if ui.small_button(action).clicked() {
+        if ui
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, action)
+                    .small(),
+            )
+            .clicked()
+        {
             if inspecting {
                 self.restore_peak_view(ui);
             } else {
@@ -580,9 +596,14 @@ impl Viewer {
             for size in super::FFT_SIZES {
                 if ui
                     .add(
-                        egui::Button::new(size.to_string())
-                            .selected(self.fft == size)
-                            .small(),
+                        clip_ui::buttons::selection_button(
+                            None,
+                            size.to_string(),
+                            self.fft == size,
+                            clip_ui::ui_appearance::palette_for_ui(ui),
+                        )
+                        .small()
+                        .min_size(egui::Vec2::ZERO),
                     )
                     .clicked()
                     && self.fft != size
@@ -596,7 +617,7 @@ impl Viewer {
             if ui
                 .add_enabled(
                     has_selection,
-                    egui::Button::new("Peak hold over selection").selected(self.peak_hold).small(),
+                    clip_ui::buttons::selection_button(None,"Peak hold over selection",self.peak_hold,clip_ui::ui_appearance::palette_for_ui(ui)).small().min_size(egui::Vec2::ZERO),
                 )
                 .on_disabled_hover_text("Brush a range of at least two samples")
                 .on_hover_text(format!(

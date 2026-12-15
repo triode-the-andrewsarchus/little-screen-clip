@@ -205,7 +205,12 @@ impl Viewer {
             if actions_in_header {
                 clip_ui::buttons::toggle(ui, &mut self.protocol_colors, "Protocol colors");
                 if ui
-                    .add(egui::Button::new("Conversations").selected(self.conversation_panel.open))
+                    .add(clip_ui::buttons::selection_button(
+                        None,
+                        "Conversations",
+                        self.conversation_panel.open,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    ))
                     .clicked()
                 {
                     if self.conversation_panel.open {
@@ -247,7 +252,12 @@ impl Viewer {
             ui.horizontal_wrapped(|ui| {
                 self.copy_action(ui, copies);
                 if ui
-                    .add(egui::Button::new("Conversations").selected(self.conversation_panel.open))
+                    .add(clip_ui::buttons::selection_button(
+                        None,
+                        "Conversations",
+                        self.conversation_panel.open,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    ))
                     .clicked()
                 {
                     if self.conversation_panel.open {
@@ -437,7 +447,15 @@ impl Viewer {
                     count.div_ceil(PAGE_ROWS)
                 ));
             }
-            if self.order.sort.is_some() && ui.small_button("Restore capture order").clicked() {
+            if self.order.sort.is_some()
+                && ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Restore capture order")
+                            .small(),
+                    )
+                    .clicked()
+            {
                 self.order.sort = None;
                 self.reorder_packets();
             }
@@ -554,7 +572,14 @@ impl Viewer {
     }
 
     fn inspector(&mut self, ui: &mut Ui) {
-        if self.conversation_visit.is_some() && ui.small_button("Back to packet results").clicked()
+        if self.conversation_visit.is_some()
+            && ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Back to packet results")
+                        .small(),
+                )
+                .clicked()
         {
             self.return_from_conversation();
         }

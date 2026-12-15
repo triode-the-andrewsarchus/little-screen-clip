@@ -288,7 +288,12 @@ fn candidate_buttons(ui: &mut Ui, report: &Report, selected: Option<usize>) -> O
         for candidate in &report.peaks {
             let label = candidate_label(report, *candidate);
             if ui
-                .add(egui::Button::new(label).selected(selected == Some(candidate.start)))
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    label,
+                    selected == Some(candidate.start),
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                ))
                 .on_hover_text(format!("{} overlapping sample pairs", candidate.overlap))
                 .clicked()
             {

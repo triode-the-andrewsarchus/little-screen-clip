@@ -10,12 +10,7 @@ pub(super) struct ThresholdDraft {
 
 impl Digital {
     pub(in crate::file_manager) fn toggle_lanes(&mut self, ui: &mut Ui) {
-        if ui
-            .add(egui::Button::new("Digital lanes").selected(self.open))
-            .clicked()
-        {
-            self.open = !self.open;
-        }
+        clip_ui::buttons::toggle(ui, &mut self.open, "Digital lanes");
     }
 
     pub(in crate::file_manager) fn decoder_buttons(&mut self, ui: &mut Ui, span: &mut Range<f64>) {
@@ -23,7 +18,10 @@ impl Digital {
         if self
             .panel
             .decoder_buttons_with(ui, &self.config.lanes, |ui| {
-                if ui.button("Sigrok catalog…").clicked() {
+                if ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Sigrok catalog…"))
+                    .clicked()
+                {
                     use_sigrok = true;
                     ui.close();
                 }
@@ -62,7 +60,16 @@ impl Digital {
                     channel.name
                 ));
             if ui
-                .add(egui::Button::new("Thresholds").selected(editing).small())
+                .add(
+                    clip_ui::buttons::selection_button(
+                        None,
+                        "Thresholds",
+                        editing,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    )
+                    .small()
+                    .min_size(egui::Vec2::ZERO),
+                )
                 .clicked()
             {
                 self.threshold_draft = (!editing).then_some(ThresholdDraft {

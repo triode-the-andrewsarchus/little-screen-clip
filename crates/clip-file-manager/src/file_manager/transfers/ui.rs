@@ -147,7 +147,7 @@ impl Transfers {
                     if let Some(notice) = &self.notice {
                         ui.colored_label(colors.warning, notice);
                     }
-                    ui.add(ButtonRole::Secondary.button("Dismiss", palette).small())
+                    ui.add(ButtonRole::Secondary.button("Dismiss", palette))
                         .clicked()
                 })
                 .inner;

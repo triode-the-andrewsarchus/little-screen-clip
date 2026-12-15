@@ -475,7 +475,10 @@ impl Viewer {
                         .custom_formatter(|n, _| format!("{}", n as usize + 1)),
                 )
                 .labelled_by(channel_label.id);
-                if ui.button("Fit waveforms").clicked() {
+                if ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit waveforms"))
+                    .clicked()
+                {
                     self.waveform = 0.0..self.waveform_end;
                 }
                 ui.weak("Shared time from the start of each recording");
@@ -497,7 +500,13 @@ impl Viewer {
                         ui.weak(format!("{} bytes", source.size));
                         ui.label(&source.detail);
                         if let Some(wave) = &source.waveform
-                            && ui.small_button("Fit recording").clicked()
+                            && ui
+                                .add(
+                                    clip_ui::buttons::ButtonRole::Secondary
+                                        .for_ui(ui, "Fit recording")
+                                        .small(),
+                                )
+                                .clicked()
                         {
                             zoom = Some(0.0..waveform_duration(&wave.overview().channels));
                         }

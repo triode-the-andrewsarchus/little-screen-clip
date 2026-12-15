@@ -280,19 +280,33 @@ impl Viewer {
                     .filter(|source| matches!(source.capture, Capture::Unavailable(_)));
                 if let Some(first) = unavailable.clone().next() {
                     let count = unavailable.count();
-                    if ui.button(format!("Review {count} unavailable")).clicked() {
+                    if ui
+                        .add(
+                            clip_ui::buttons::ButtonRole::Secondary
+                                .for_ui(ui, format!("Review {count} unavailable")),
+                        )
+                        .clicked()
+                    {
                         self.reveal_source = Some(first.id);
                     }
                 }
                 if self.sources.len() > 1 {
                     if ui
-                        .add(egui::Button::new("Clock alignment").selected(self.alignment.open))
+                        .add(clip_ui::buttons::selection_button(
+                            None,
+                            "Clock alignment",
+                            self.alignment.open,
+                            clip_ui::ui_appearance::palette_for_ui(ui),
+                        ))
                         .clicked()
                     {
                         let pinned = self.reference_time();
                         self.alignment.toggle(&self.span, pinned);
                     }
-                    if ui.button("Fit all").clicked() {
+                    if ui
+                        .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit all"))
+                        .clicked()
+                    {
                         self.span = extent_on(&self.sources, self.alignment.preview(&self.sources));
                     }
                     clip_ui::buttons::toggle(ui, &mut self.show_offsets, "Time offsets");
@@ -324,7 +338,14 @@ impl Viewer {
                 ui.push_id(("offset", source.id), |ui| {
                     ui.horizontal(|ui| source.clock_control(ui, None));
                 });
-                if ui.small_button("Fit recording").clicked() {
+                if ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Fit recording")
+                            .small(),
+                    )
+                    .clicked()
+                {
                     self.span = source.clock.workspace_range(&source.capture.domain());
                 }
                 ui.end_row();
@@ -785,12 +806,24 @@ impl Source {
                 .filter(|time| self.capture.domain().contains(time));
             alignment.cursor_button(ui, self.id, cursor);
             let mut action = self.pin_controls(ui, reference, is_reference, cursor);
-            if self.clock != Clock::default() && ui.small_button("Reset clock").clicked() {
+            if self.clock != Clock::default()
+                && ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Reset clock")
+                            .small(),
+                    )
+                    .clicked()
+            {
                 action = Some(SourceAction::Align(Clock::default()));
             }
             if may_remove
                 && ui
-                    .small_button("Remove")
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Remove")
+                            .small(),
+                    )
                     .on_hover_text("Remove source from this session")
                     .clicked()
             {
@@ -841,12 +874,22 @@ impl Source {
     ) -> Option<SourceAction> {
         if is_reference {
             return ui
-                .small_button("Clear pin")
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Clear pin")
+                        .small(),
+                )
                 .clicked()
                 .then_some(SourceAction::ClearReference);
         }
         if let Some((reference, cursor)) = reference.zip(cursor)
-            && ui.small_button("Align to pin").clicked()
+            && ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Align to pin")
+                        .small(),
+                )
+                .clicked()
         {
             let clock = self
                 .clock

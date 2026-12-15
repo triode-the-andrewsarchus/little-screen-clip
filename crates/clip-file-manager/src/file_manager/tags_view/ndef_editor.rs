@@ -106,7 +106,10 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             ui.menu_button("Add record", |ui| {
                 for &kind in Kind::ALL {
-                    if ui.button(kind.label()).clicked() {
+                    if ui
+                        .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, kind.label()))
+                        .clicked()
+                    {
                         self.draft = Some(Form::new(kind));
                         self.message = None;
                         ui.close();
@@ -120,7 +123,10 @@ impl Editor {
                 if matches!(kind, OutputKind::TagCopy) && !tag_copy {
                     continue;
                 }
-                if ui.button(label).clicked() {
+                if ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, label))
+                    .clicked()
+                {
                     self.output = Some(Output {
                         kind,
                         name: kind.default_name(&source.path),
@@ -143,9 +149,13 @@ impl Editor {
                     let label = format!("{title} · {first_line}");
                     let row = ui
                         .add(
-                            Button::new(&label)
-                                .truncate()
-                                .selected(self.selected == Some(index)),
+                            clip_ui::buttons::selection_button(
+                                None,
+                                &label,
+                                self.selected == Some(index),
+                                clip_ui::ui_appearance::palette_for_ui(ui),
+                            )
+                            .truncate(),
                         )
                         .on_hover_text(label);
                     if row.clicked() {
@@ -208,13 +218,18 @@ impl Editor {
         let mut cancel = false;
         ui.horizontal(|ui| {
             apply = ui
-                .button(if draft.index.is_some() {
-                    "Apply record"
-                } else {
-                    "Add record"
-                })
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(
+                    ui,
+                    if draft.index.is_some() {
+                        "Apply record"
+                    } else {
+                        "Add record"
+                    },
+                ))
                 .clicked();
-            cancel = ui.button("Cancel").clicked();
+            cancel = ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Cancel"))
+                .clicked();
         });
         if apply {
             match draft.encode() {
@@ -257,8 +272,10 @@ impl Editor {
         let (save, cancel) = ui
             .horizontal(|ui| {
                 (
-                    ui.button("Save new file").clicked(),
-                    ui.button("Cancel").clicked(),
+                    ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Save new file"))
+                        .clicked(),
+                    ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Cancel"))
+                        .clicked(),
                 )
             })
             .inner;

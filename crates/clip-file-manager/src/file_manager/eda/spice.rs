@@ -102,7 +102,13 @@ pub(super) fn render_netlist_details(
                     jump = Some(definition.source_line);
                 }
                 for (port, node) in definition.ports.iter().zip(&element.nodes) {
-                    if ui.button(format!("{port} → {node}")).clicked() {
+                    if ui
+                        .add(
+                            clip_ui::buttons::ButtonRole::Secondary
+                                .for_ui(ui, format!("{port} → {node}")),
+                        )
+                        .clicked()
+                    {
                         state.spice_node = Some(node.clone());
                     }
                 }
@@ -184,7 +190,10 @@ pub(super) fn render_netlist_details(
 fn node_buttons(ui: &mut Ui, nodes: &[String], selected: &mut Option<String>) {
     ui.horizontal_wrapped(|ui| {
         for node in nodes {
-            if ui.button(node).clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, node))
+                .clicked()
+            {
                 *selected = Some(node.clone());
             }
         }
@@ -275,7 +284,13 @@ pub(super) fn render_raw_details(ui: &mut Ui, raw: &SpiceRawDocument, state: &mu
     }
 
     let Some(plot) = raw.plots.get(state.selected_plot).or_else(|| raw.primary()) else {
-        ui.label("No plots found in .raw file.");
+        clip_ui::ui_ext::empty_state(
+            ui,
+            crate::icons::Icon::Info,
+            "No plots found in .raw file.",
+            None,
+            clip_ui::ui_appearance::palette_for_ui(ui),
+        );
         return;
     };
 

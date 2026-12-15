@@ -217,7 +217,6 @@ impl Inspector {
         ctx.request_repaint_after(Duration::from_secs(1));
     }
     fn header(&self, ui: &mut egui::Ui) {
-        ui.heading(&self.document.title);
         let age = super::model::now_ms().saturating_sub(self.document.observed_ms) / 1000;
         if let Some(status) = self
             .document
@@ -257,7 +256,14 @@ impl Inspector {
         palette: &little_clip_core::palette::AppPalette,
     ) {
         *close |= ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        ui.horizontal(|ui| {
+        crate::shell::StudioShell::new(
+            self.document.title.clone(),
+            crate::icons::Icon::Info,
+            palette,
+            close,
+        )
+        .with_session_title()
+        .render_header(ui, |ui| {
             if ui
                 .add_enabled(
                     !self.history.is_empty(),
@@ -423,8 +429,7 @@ impl Inspector {
         if self.document.relations.is_empty() {
             return None;
         }
-        ui.separator();
-        ui.label("Related kernel objects");
+        clip_ui::ui_ext::section_header(ui, "Related kernel objects", palette);
         let plain = ui.input(|input| {
             !input.modifiers.ctrl && !input.modifiers.shift && !input.modifiers.command
         });

@@ -280,7 +280,13 @@ impl Viewer {
             return;
         }
         let Some(cell) = self.document.cells.get(self.selected) else {
-            ui.label("This notebook has no cells.");
+            clip_ui::ui_ext::empty_state(
+                ui,
+                crate::icons::Icon::Text,
+                "This notebook has no cells.",
+                None,
+                clip_ui::ui_appearance::palette_for_ui(ui),
+            );
             return;
         };
         ui.heading(format!("{} cell {}", cell.kind.label(), self.selected + 1));

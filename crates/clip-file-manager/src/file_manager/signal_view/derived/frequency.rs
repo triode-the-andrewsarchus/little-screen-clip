@@ -106,7 +106,16 @@ impl Frequency {
         let selected = self.lane == Some(index) && self.filtered_spectrum == filtered;
         let label = if filtered { "Edit filters" } else { "Spectrum" };
         if ui
-            .add(egui::Button::new(label).small().selected(selected))
+            .add(
+                clip_ui::buttons::selection_button(
+                    None,
+                    label,
+                    selected,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                )
+                .small()
+                .min_size(egui::Vec2::ZERO),
+            )
             .clicked()
         {
             if !selected || !filtered {
@@ -258,27 +267,33 @@ impl Frequency {
             ui.strong(format!("{} spectrum", lane.name()));
             if self.filters.settings.contains_key(&index) {
                 for (filtered, label) in [(false, "Original"), (true, "Filtered")] {
-                    if ui
-                        .add(egui::Button::new(label).selected(self.filtered_spectrum == filtered))
-                        .clicked()
-                    {
-                        self.filtered_spectrum = filtered;
-                    }
+                    clip_ui::buttons::choice(ui, &mut self.filtered_spectrum, filtered, label);
                 }
             }
             clip_ui::buttons::toggle(ui, &mut self.linear, "Linear")
                 .on_hover_text("Use a linear scale instead of decibels");
-            if ui.button("Fit frequencies").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit frequencies"))
+                .clicked()
+            {
                 self.span = None;
             }
             let only = self.spectra.only;
             if ui
-                .add(egui::Button::new("Frequency only").selected(only))
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    "Frequency only",
+                    only,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                ))
                 .clicked()
             {
                 self.spectra.only = !only;
             }
-            if ui.button("Close spectrum").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Close spectrum"))
+                .clicked()
+            {
                 self.lane = None;
                 self.spectra.suspend();
             }

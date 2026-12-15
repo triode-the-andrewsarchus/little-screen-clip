@@ -95,12 +95,7 @@ impl View {
         if !self.selectable(frame) {
             return;
         }
-        if ui
-            .add(egui::Button::new("Measure lanes").selected(self.open))
-            .clicked()
-        {
-            self.open = !self.open;
-        }
+        clip_ui::buttons::toggle(ui, &mut self.open, "Measure lanes");
         if !self.open {
             self.pending = None;
             return;

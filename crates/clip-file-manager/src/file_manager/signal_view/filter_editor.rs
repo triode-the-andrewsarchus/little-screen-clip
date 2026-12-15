@@ -243,7 +243,16 @@ fn stage_row(
         spacing.interact_size.y = 24.0;
         spacing.item_spacing.x = 4.0;
         let label = ui
-            .add(Button::new(&name).small().selected(focus.selected == index))
+            .add(
+                clip_ui::buttons::selection_button(
+                    None,
+                    &name,
+                    focus.selected == index,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                )
+                .small()
+                .min_size(egui::Vec2::ZERO),
+            )
             .on_hover_text("Show this stage on the spectrum");
         if requested == Some(index) {
             label.request_focus();

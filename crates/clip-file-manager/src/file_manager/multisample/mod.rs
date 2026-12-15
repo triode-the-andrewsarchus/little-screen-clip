@@ -595,7 +595,13 @@ impl Viewer {
     fn explorer_ui(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         let document = self.document.clone();
         let Some(instrument) = document.instruments.get(self.instrument) else {
-            ui.label("No instruments in this file");
+            clip_ui::ui_ext::empty_state(
+                ui,
+                crate::icons::Icon::Midi,
+                "No instruments in this file",
+                None,
+                clip_ui::ui_appearance::palette_for_ui(ui),
+            );
             return;
         };
         self.performance_controls(ui);
@@ -746,12 +752,15 @@ impl Viewer {
                                 if ui
                                     .add_sized(
                                         egui::vec2(width, 64.0),
-                                        egui::Button::new(label)
-                                            .fill(
-                                                egui::Color32::from_rgb(r, g, b)
-                                                    .gamma_multiply(0.25),
-                                            )
-                                            .selected(self.selected == index),
+                                        clip_ui::buttons::selection_button(
+                                            None,
+                                            label,
+                                            self.selected == index,
+                                            palette,
+                                        )
+                                        .fill(
+                                            egui::Color32::from_rgb(r, g, b).gamma_multiply(0.25),
+                                        ),
                                     )
                                     .on_hover_text(&region.name)
                                     .clicked()

@@ -190,10 +190,14 @@ fn spectrum_readout(
     let reveal = ui
         .horizontal_wrapped(|ui| {
             ui.monospace(format!("{} · {gain}", display_value(window.hz, "Hz")));
-            ui.small_button(format!(
-                "Show peak window  {}",
-                time_range(&window.interval, clock)
-            ))
+            ui.add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(
+                        ui,
+                        format!("Show peak window  {}", time_range(&window.interval, clock)),
+                    )
+                    .small(),
+            )
             .on_hover_text("Inspect the source samples that produced this frequency bin")
             .clicked()
         })
@@ -238,7 +242,8 @@ pub(in crate::file_manager) fn origin_controls(
                 time_range(&window.interval, clock),
             ),
         );
-        ui.button("Back to spectrum").clicked()
+        ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Back to spectrum"))
+            .clicked()
     });
     if row.inner {
         spectra.finish_inspection(view);
@@ -296,16 +301,7 @@ const FFT_WINDOWS: [SpectrumWindow; 3] = [
 pub(in crate::file_manager) fn choose_window(ui: &mut Ui, window: &mut SpectrumWindow) {
     ui.weak("Window");
     for candidate in FFT_WINDOWS {
-        if ui
-            .add(
-                Button::new(window_name(candidate))
-                    .small()
-                    .selected(*window == candidate),
-            )
-            .clicked()
-        {
-            *window = candidate;
-        }
+        clip_ui::buttons::choice(ui, window, candidate, window_name(candidate));
     }
 }
 
@@ -358,7 +354,16 @@ pub(in crate::file_manager) fn settings(
         }
         for (candidate, label, help) in regions {
             if ui
-                .add(Button::new(label).small().selected(*region == candidate))
+                .add(
+                    clip_ui::buttons::selection_button(
+                        None,
+                        label,
+                        *region == candidate,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    )
+                    .small()
+                    .min_size(egui::Vec2::ZERO),
+                )
                 .on_hover_text(help)
                 .clicked()
             {

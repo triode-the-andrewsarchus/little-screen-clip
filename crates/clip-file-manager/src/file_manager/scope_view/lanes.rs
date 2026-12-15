@@ -126,7 +126,13 @@ pub(in crate::file_manager) fn trace_header<T: Copy + Send + Sync + 'static>(
     let selected = ui
         .add_sized(
             [label_width, 18.0],
-            Button::new(label).selected(active).truncate(),
+            clip_ui::buttons::selection_button(
+                None,
+                label,
+                active,
+                clip_ui::ui_appearance::palette_for_ui(ui),
+            )
+            .truncate(),
         )
         .on_hover_text("Select this trace for measurements, spectrum and export")
         .clicked();
@@ -275,7 +281,11 @@ pub(in crate::file_manager) fn offset_control(
         .on_hover_text("Display offset. Measurements and export use the unshifted samples.");
     if *offset != 0.0
         && ui
-            .small_button("Reset")
+            .add(
+                clip_ui::buttons::ButtonRole::Secondary
+                    .for_ui(ui, "Reset")
+                    .small(),
+            )
             .on_hover_text("Reset display offset")
             .clicked()
     {

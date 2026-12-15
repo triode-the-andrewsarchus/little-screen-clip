@@ -15,16 +15,7 @@ impl ConstellationState {
         ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
         ui.horizontal(|ui| {
             ui.strong("Compressor");
-            if super::ui::outlined_toggle(
-                ui,
-                "Bypass",
-                self.pack_bank.compressor_bypass,
-                ui.visuals().hyperlink_color,
-            )
-            .clicked()
-            {
-                self.pack_bank.compressor_bypass = !self.pack_bank.compressor_bypass;
-            }
+            clip_ui::buttons::toggle(ui, &mut self.pack_bank.compressor_bypass, "Bypass");
             if let Some(error) = self
                 .midi
                 .as_ref()

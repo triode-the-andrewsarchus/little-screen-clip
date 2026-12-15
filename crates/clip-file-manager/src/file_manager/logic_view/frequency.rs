@@ -131,7 +131,10 @@ impl Frequency {
             } else {
                 ui.weak(display_value(lane.sample_rate.unwrap_or_default(), "Hz"));
             }
-            if ui.button("Fit frequencies").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit frequencies"))
+                .clicked()
+            {
                 self.span = None;
             }
         });

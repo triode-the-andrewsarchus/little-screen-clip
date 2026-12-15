@@ -147,10 +147,16 @@ impl View {
             )
             .on_hover_text("The crossing is interpolated between adjacent measured points");
             ui.separator();
-            if ui.button("Whole sweep").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Whole sweep"))
+                .clicked()
+            {
                 self.region = None;
             }
-            if ui.button("Use visible band").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Use visible band"))
+                .clicked()
+            {
                 self.region = Some(inputs.viewport);
             }
             if ui

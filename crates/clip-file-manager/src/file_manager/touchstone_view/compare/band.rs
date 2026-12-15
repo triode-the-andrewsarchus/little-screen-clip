@@ -18,7 +18,10 @@ impl MatchBand {
         let Some([mut low, mut high]) = self.selected else {
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .button("Use visible match band")
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Use visible match band"),
+                    )
                     .on_hover_text("Keep the current frequency interval when you zoom or pan")
                     .clicked()
                 {
@@ -41,7 +44,10 @@ impl MatchBand {
             {
                 *viewport = plot::fit_band(covered, full);
             }
-            if ui.button("Clear band").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Clear band"))
+                .clicked()
+            {
                 self.selected = None;
             }
         });

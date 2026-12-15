@@ -239,7 +239,10 @@ impl Viewer {
             .render_header(ui, |ui| {
                 if nav_in_header {
                     if ui
-                        .add_enabled(!self.folder.is_empty(), egui::Button::new("Up"))
+                        .add_enabled(
+                            !self.folder.is_empty(),
+                            clip_ui::buttons::ButtonRole::Secondary.button("Up", palette),
+                        )
                         .clicked()
                     {
                         self.folder = self
@@ -248,7 +251,12 @@ impl Viewer {
                             .map_or(String::new(), |(parent, _)| parent.into());
                         self.selected = None;
                     }
-                    if ui.button("Archive root").clicked() {
+                    if ui
+                        .add(
+                            clip_ui::buttons::ButtonRole::Secondary.button("Archive root", palette),
+                        )
+                        .clicked()
+                    {
                         self.folder.clear();
                         self.selected = None;
                     }
@@ -262,7 +270,10 @@ impl Viewer {
         self.previews.keep.clear();
         if !nav_in_header {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Archive root").clicked() {
+                if ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.button("Archive root", palette))
+                    .clicked()
+                {
                     self.folder.clear();
                     self.selected = None;
                 }
@@ -333,13 +344,19 @@ impl Viewer {
             .frame(egui::Frame::NONE.inner_margin(8.0))
             .show(ui, |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                self.selected_ui(ui);
+                self.selected_ui(ui, palette);
             });
         self.previews.finish();
     }
-    fn selected_ui(&mut self, ui: &mut egui::Ui) {
+    fn selected_ui(&mut self, ui: &mut egui::Ui, palette: &little_clip_core::palette::AppPalette) {
         let Some(ordinal) = self.selected else {
-            ui.label("Select a member to preview");
+            clip_ui::ui_ext::empty_state(
+                ui,
+                Icon::Folder,
+                "Select a member to preview",
+                None,
+                palette,
+            );
             return;
         };
         let Some(Child::Member { name, size, .. }) = self

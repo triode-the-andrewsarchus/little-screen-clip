@@ -275,20 +275,24 @@ impl ConstellationState {
         }
         ui.label("Choke priority");
         for (priority, label) in [(2, "High"), (1, "Medium"), (0, "Low")] {
-            if super::ui::outlined_toggle(
-                ui,
-                label,
-                self.pack_bank.slots[index].choke_priority == priority,
-                ui.visuals().hyperlink_color,
-            )
-            .clicked()
+            if ui
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    label,
+                    self.pack_bank.slots[index].choke_priority == priority,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                ))
+                .clicked()
             {
                 self.pack_bank.slots[index].choke_priority = priority;
                 ui.close();
             }
         }
         ui.separator();
-        if ui.button("Leave mute group").clicked() {
+        if ui
+            .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Leave mute group"))
+            .clicked()
+        {
             self.leave_mute_group(index);
             ui.close();
         }

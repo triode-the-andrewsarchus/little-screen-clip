@@ -75,7 +75,12 @@ impl View {
     pub fn header_actions(&mut self, ui: &mut Ui) {
         if let Some(editor) = self.editor.as_mut() {
             if ui
-                .add(egui::Button::new("Edit NDEF message").selected(editor.open))
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    "Edit NDEF message",
+                    editor.open,
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                ))
                 .clicked()
             {
                 self.show_records = true;
@@ -83,10 +88,12 @@ impl View {
             }
             for (label, records) in [("Memory", false), ("NDEF records", true)] {
                 if ui
-                    .add(
-                        egui::Button::new(label)
-                            .selected(self.show_records == records && !editor.open),
-                    )
+                    .add(clip_ui::buttons::selection_button(
+                        None,
+                        label,
+                        self.show_records == records && !editor.open,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    ))
                     .clicked()
                 {
                     self.show_records = records;
@@ -153,11 +160,24 @@ impl View {
                             .rows
                             .iter()
                             .find(|row| row.address == record.address)
-                            && ui.small_button(format!("Source · {}", row.name)).clicked()
+                            && ui
+                                .add(
+                                    clip_ui::buttons::ButtonRole::Secondary
+                                        .for_ui(ui, format!("Source · {}", row.name))
+                                        .small(),
+                                )
+                                .clicked()
                         {
                             jump = Some(record.address);
                         }
-                        if ui.small_button("Copy value").clicked() {
+                        if ui
+                            .add(
+                                clip_ui::buttons::ButtonRole::Secondary
+                                    .for_ui(ui, "Copy value")
+                                    .small(),
+                            )
+                            .clicked()
+                        {
                             ui.ctx().copy_text(record.value.clone());
                         }
                     });
@@ -323,7 +343,10 @@ impl View {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong("Identifier");
                     ui.monospace(&identifier);
-                    if ui.button("Copy identifier").clicked() {
+                    if ui
+                        .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Copy identifier"))
+                        .clicked()
+                    {
                         ui.ctx().copy_text(identifier);
                     }
                 });

@@ -116,7 +116,12 @@ impl Panel {
 
     fn attachment_menu(&mut self, ui: &mut Ui, capture: &Arc<Capture>) {
         if let Some(path) = self.nearby.as_ref()
-            && ui.button(format!("Use {}", path.display())).clicked()
+            && ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, format!("Use {}", path.display())),
+                )
+                .clicked()
         {
             self.begin_attach(ui.ctx(), capture, path.clone());
             ui.close();
@@ -135,12 +140,20 @@ impl Panel {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
             ui.close();
         }
-        if !self.editing && ui.button("Enter DBC path").clicked() {
+        if !self.editing
+            && ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Enter DBC path"))
+                .clicked()
+        {
             self.editing = true;
             self.autofocus = true;
         }
         self.attachment(ui, capture);
-        if self.attached() && ui.button("Detach DBC").clicked() {
+        if self.attached()
+            && ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Detach DBC"))
+                .clicked()
+        {
             self.database = None;
             self.plot = signal_plot::Plot::default();
             self.error = None;
@@ -186,7 +199,10 @@ impl Panel {
                     Err(error) => self.error = Some(error),
                 }
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Cancel"))
+                .clicked()
+            {
                 self.editing = false;
                 self.error = None;
             }

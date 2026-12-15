@@ -116,12 +116,7 @@ impl SpiInputs {
     fn controls(&mut self, ui: &mut Ui) {
         ui.label("Mode");
         for mode in 0..4 {
-            if ui
-                .add(egui::Button::new(mode.to_string()).selected(self.config.mode == mode))
-                .clicked()
-            {
-                self.config.mode = mode;
-            }
+            clip_ui::buttons::choice(ui, &mut self.config.mode, mode, mode.to_string());
         }
         ui.add(
             egui::DragValue::new(&mut self.config.bits)
@@ -323,7 +318,10 @@ impl Panel {
             ui.menu_button("Add decoder", |ui| {
                 ui.add_enabled_ui(self.decoders.len() < 12, |ui| {
                     for mode in [Mode::Spi, Mode::I2c, Mode::Uart, Mode::I2s, Mode::Pwm] {
-                        if ui.button(mode.label()).clicked() {
+                        if ui
+                            .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, mode.label()))
+                            .clicked()
+                        {
                             added = Some(mode);
                             ui.close();
                         }
@@ -390,22 +388,28 @@ impl Panel {
         let mut remove = false;
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add(egui::Button::new("Raw edges").selected(selected.is_none()))
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    "Raw edges",
+                    selected.is_none(),
+                    clip_ui::ui_appearance::palette_for_ui(ui),
+                ))
                 .clicked()
             {
                 selected = None;
             }
             for (index, decoder) in self.decoders.iter().enumerate() {
                 let label = format!("{} {}", decoder.settings.mode.label(), index + 1);
-                if ui
-                    .add(egui::Button::new(label).selected(selected == Some(index)))
-                    .clicked()
-                {
-                    selected = Some(index);
-                }
+                clip_ui::buttons::choice(ui, &mut selected, Some(index), label);
             }
             if selected.is_some() {
-                remove = ui.small_button("Remove decoder").clicked();
+                remove = ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Remove decoder")
+                            .small(),
+                    )
+                    .clicked();
             }
         });
         let changed = selected != self.selected || remove;
@@ -488,7 +492,8 @@ impl Panel {
         let Some(inspection) = &mut self.inspection else {
             return;
         };
-        let back = ui.button("Back to decoded window");
+        let back =
+            ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Back to decoded window"));
         if std::mem::take(&mut inspection.reveal) {
             back.scroll_to_me(None);
         }
@@ -1021,7 +1026,10 @@ fn decoded_controls(
         let inspect = ui
             .add_enabled(selected.is_some(), egui::Button::new("Show pulses"))
             .clicked();
-        if ui.button("Copy decoded").clicked() {
+        if ui
+            .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Copy decoded"))
+            .clicked()
+        {
             use std::fmt::Write;
             let mut text = String::from("Start (s)\tEnd (s)\tEvent\n");
             for event in events {
@@ -1036,7 +1044,10 @@ fn decoded_controls(
             ui.ctx().copy_text(text);
         }
         if let Some(plot) = enabled_plot(mode) {
-            if ui.button(plot.copy_label()).clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, plot.copy_label()))
+                .clicked()
+            {
                 ui.ctx().copy_text(plot.tsv(events));
             }
             clip_ui::buttons::toggle(ui, show_samples, plot.label());

@@ -169,20 +169,46 @@ impl TimeDomain {
             ui.horizontal_wrapped(|ui| {
                 ui.strong("Band-pass impulse");
                 choose_window(ui, &mut self.window);
-                if ui.small_button("Use visible band").clicked() {
+                if ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Use visible band")
+                            .small(),
+                    )
+                    .clicked()
+                {
                     self.band = Some(viewport);
                 }
-                if ui.small_button("Whole sweep").clicked() {
+                if ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Whole sweep")
+                            .small(),
+                    )
+                    .clicked()
+                {
                     self.band = None;
                 }
-                if ui.small_button("Fit delay").clicked() {
+                if ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .for_ui(ui, "Fit delay")
+                            .small(),
+                    )
+                    .clicked()
+                {
                     self.view = None;
                 }
                 ui.weak("Gate");
                 for (mode, label) in [(GateMode::Keep, "Keep"), (GateMode::Reject, "Reject")] {
-                    let button = egui::Button::new(label)
-                        .small()
-                        .selected(self.gate_mode == mode);
+                    let button = clip_ui::buttons::selection_button(
+                        None,
+                        label,
+                        self.gate_mode == mode,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    )
+                    .small()
+                    .min_size(egui::Vec2::ZERO);
                     if ui
                         .add_enabled(self.gate.is_some(), button)
                         .on_hover_text(format!("{label} the selected delay interval"))
@@ -217,17 +243,8 @@ impl TimeDomain {
     }
 
     fn distance_controls(&mut self, ui: &mut Ui) {
-        if ui
-            .add(
-                egui::Button::new("Reflection distance")
-                    .small()
-                    .selected(self.show_distance),
-            )
-            .on_hover_text("Show the one-way distance from the calibration plane")
-            .clicked()
-        {
-            self.show_distance = !self.show_distance;
-        }
+        clip_ui::buttons::toggle(ui, &mut self.show_distance, "Reflection distance")
+            .on_hover_text("Show the one-way distance from the calibration plane");
         if self.show_distance {
             ui.weak("Cable velocity factor");
             ui.add(

@@ -524,7 +524,10 @@ impl Filters {
                 "Show"
             };
             if ui
-                .button(format!("{action} {}", lane.settings.name))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, format!("{action} {}", lane.settings.name)),
+                )
                 .clicked()
             {
                 lane.settings.visible = !lane.settings.visible;

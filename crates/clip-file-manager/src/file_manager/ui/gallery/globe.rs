@@ -518,7 +518,8 @@ fn stack_row(
                     let close = ui
                         .horizontal(|ui| {
                             ui.strong(format!("{} photos", stack.len()));
-                            ui.button("Close").clicked()
+                            ui.add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Close"))
+                                .clicked()
                         })
                         .inner;
                     // A long stack can be reached with a wheel, a trackpad, or its scrollbar.

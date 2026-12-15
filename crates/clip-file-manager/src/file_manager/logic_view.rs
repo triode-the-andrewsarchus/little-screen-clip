@@ -362,7 +362,10 @@ impl Viewer {
         if self
             .protocols
             .decoder_buttons_with(ui, &self.overview.lanes, |ui| {
-                if ui.button("Sigrok catalog…").clicked() {
+                if ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Sigrok catalog…"))
+                    .clicked()
+                {
                     sigrok = true;
                     ui.close();
                 }
@@ -435,23 +438,27 @@ impl Viewer {
                     &self.overview.lanes,
                 );
             }
-            if standalone && ui.button("Fit").clicked() {
+            if standalone
+                && ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit"))
+                    .clicked()
+            {
                 self.span = self.overview.span.clone();
             }
             if standalone
                 && self.frequency.spectra.origin().is_none()
                 && ui
-                    .add(egui::Button::new("Spectrum").selected(self.frequency.visible))
+                    .add(clip_ui::buttons::selection_button(
+                        None,
+                        "Spectrum",
+                        self.frequency.visible,
+                        clip_ui::ui_appearance::palette_for_ui(ui),
+                    ))
                     .clicked()
             {
                 self.frequency.visible = !self.frequency.visible;
             }
-            if ui
-                .add(egui::Button::new("Transitions").selected(self.show_transitions))
-                .clicked()
-            {
-                self.show_transitions = !self.show_transitions;
-            }
+            clip_ui::buttons::toggle(ui, &mut self.show_transitions, "Transitions");
             if !self.refined {
                 ui.weak("Finding capture extent…");
             }

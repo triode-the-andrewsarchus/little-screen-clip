@@ -8,7 +8,7 @@ use super::{
     data::{Outcome, Pair, Reads, Source, TraceKeys},
     sweep_colors,
 };
-use egui::{Button, Ui};
+use egui::Ui;
 use little_clip_core::engineering::{
     touchstone::{
         BandSearch, Complex64, ThresholdBand, TracePoint,
@@ -51,7 +51,7 @@ impl Tools {
                 (Metric::Delay, "Compare group delay", delay_available),
             ] {
                 let selected = self.metric == metric;
-                if ui.add_enabled(available || selected, Button::new(title).selected(selected))
+                if ui.add_enabled(available || selected, clip_ui::buttons::selection_button(None,title,selected,clip_ui::ui_appearance::palette_for_ui(ui)))
                     .on_disabled_hover_text("This comparison needs both sweeps on the same measurement basis and an overlapping frequency range.")
                     .clicked() {
                     self.metric = if selected { Metric::None } else { metric };
@@ -92,12 +92,7 @@ impl Tools {
     fn cutoff_controls(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             for (below, title) in [(true, "At most"), (false, "At least")] {
-                if ui
-                    .add(Button::new(title).selected(self.below == below))
-                    .clicked()
-                {
-                    self.below = below;
-                }
+                clip_ui::buttons::choice(ui, &mut self.below, below, title);
             }
             ui.add(
                 egui::DragValue::new(&mut self.cutoff_db)
@@ -108,12 +103,7 @@ impl Tools {
             );
             ui.separator();
             for (visible, title) in [(false, "Shared span"), (true, "Visible overlap")] {
-                if ui
-                    .add(Button::new(title).selected(self.visible_scope == visible))
-                    .clicked()
-                {
-                    self.visible_scope = visible;
-                }
+                clip_ui::buttons::choice(ui, &mut self.visible_scope, visible, title);
             }
         });
     }
@@ -454,7 +444,11 @@ fn band_details(ui: &mut Ui, search: &BandSearch, marker: f64, below: bool) -> O
         "Observed peak"
     };
     let mut jump = ui
-        .small_button(format!("{label}  {:.3} dB", band.extreme_db))
+        .add(
+            clip_ui::buttons::ButtonRole::Secondary
+                .for_ui(ui, format!("{label}  {:.3} dB", band.extreme_db))
+                .small(),
+        )
         .on_hover_text(row_tip(band.extreme))
         .clicked()
         .then_some(band.extreme.frequency_hz);
@@ -462,10 +456,17 @@ fn band_details(ui: &mut Ui, search: &BandSearch, marker: f64, below: bool) -> O
         ui.horizontal_wrapped(|ui| {
             let kind = if edge.limited { "coverage" } else { "crossing" };
             if ui
-                .small_button(format!(
-                    "{title} {kind} · {}",
-                    display_value(edge.frequency_hz, "Hz")
-                ))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(
+                            ui,
+                            format!(
+                                "{title} {kind} · {}",
+                                display_value(edge.frequency_hz, "Hz")
+                            ),
+                        )
+                        .small(),
+                )
                 .clicked()
             {
                 jump = Some(edge.frequency_hz);
@@ -540,11 +541,18 @@ fn rows(ui: &mut Ui, points: &[TracePoint; 2]) -> Option<f64> {
             .map(|(_, point)| *point)
         {
             if ui
-                .small_button(format!(
-                    "Row {} · {}",
-                    point.index + 1,
-                    antenna::frequency(point.frequency_hz)
-                ))
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(
+                            ui,
+                            format!(
+                                "Row {} · {}",
+                                point.index + 1,
+                                antenna::frequency(point.frequency_hz)
+                            ),
+                        )
+                        .small(),
+                )
                 .on_hover_text(row_tip(point))
                 .clicked()
             {

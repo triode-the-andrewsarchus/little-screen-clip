@@ -1,5 +1,6 @@
 //! Timelens rows use ordinary file selection/actions and a playing hover preview.
 mod trim;
+use clip_ui::buttons::ButtonRole;
 
 use super::super::{
     filesystem::Entry,
@@ -235,9 +236,13 @@ fn show_selection(
             trim::show(ui, selection, overview);
             let copy = ui
                 .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let video = ui.button("Copy clip");
+                    let palette = clip_ui::ui_appearance::palette_for_ui(ui);
+                    let video = ui.add(ButtonRole::Secondary.button("Copy clip", palette));
                     let audio = ui
-                        .add_enabled(has_audio, egui::Button::new("Copy audio from clip"))
+                        .add_enabled(
+                            has_audio,
+                            ButtonRole::Secondary.button("Copy audio from clip", palette),
+                        )
                         .on_disabled_hover_text("This video has no audio track");
                     video
                         .clicked()
@@ -542,7 +547,6 @@ impl FileManager {
     }
 
     pub(super) fn large_video_copy_ui(&mut self, ctx: &egui::Context, palette: &AppPalette) {
-        use clip_ui::buttons::ButtonRole;
         let Some((clip, bytes)) = &self.large_video_copy else {
             return;
         };

@@ -143,17 +143,12 @@ impl ConstellationState {
         ui.add_space(4.0);
         self.render_pad_grid(ui);
         ui.add_space(4.0);
-        if super::ui::outlined_toggle(
+        clip_ui::buttons::toggle(
             ui,
+            &mut self.pack_bank.override_velocity,
             "Override MIDI velocity",
-            self.pack_bank.override_velocity,
-            ui.visuals().hyperlink_color,
         )
-        .on_hover_text("Force every MIDI hit to maximum velocity (127)")
-        .clicked()
-        {
-            self.pack_bank.override_velocity = !self.pack_bank.override_velocity;
-        }
+        .on_hover_text("Force every MIDI hit to maximum velocity (127)");
         if let Some((message, time)) = &self.browser_status {
             let elapsed = time.elapsed();
             if elapsed < Duration::from_secs(5) {
@@ -559,12 +554,8 @@ impl ConstellationState {
     ) {
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} · Pad {}", self.pad_keys[index].to_ascii_uppercase(), index + 1));
-            if super::ui::outlined_toggle(ui, "Mute", self.pack_bank.slots[index].mute, ui.visuals().hyperlink_color).clicked() {
-                self.pack_bank.slots[index].mute = !self.pack_bank.slots[index].mute;
-            }
-            if super::ui::outlined_toggle(ui, "Solo", self.pack_bank.slots[index].solo, ui.visuals().hyperlink_color).clicked() {
-                self.pack_bank.slots[index].solo = !self.pack_bank.slots[index].solo;
-            }
+            clip_ui::buttons::toggle(ui,&mut self.pack_bank.slots[index].mute,"Mute");
+            clip_ui::buttons::toggle(ui,&mut self.pack_bank.slots[index].solo,"Solo");
             let group = self.pack_bank.slots[index].choke_group;
             if group == 0 {
                 ui.weak("No mute group").on_hover_text("Shift+right-click consecutive pads to link them: first High, second Medium, then Low.");
@@ -574,7 +565,7 @@ impl ConstellationState {
             }
             ui.menu_button("Pad actions", |ui| {
                 if ui.add_enabled(self.selected_path.is_some(), egui::Button::new("Add map sample")).clicked() { self.assign_selected_to_pad(index); ui.close(); }
-                if ui.button("Clear pad").clicked() { self.clear_slot(index); ui.close(); }
+                if ui.add(ButtonRole::Secondary.for_ui(ui, "Clear pad")).clicked() { self.clear_slot(index); ui.close(); }
             });
             if self.pack_bank.slots[index].samples.iter().any(|sample| self.failed_audio.contains(&sample.file_path)) && ui.add(ButtonRole::Secondary.button("Retry audio", palette).small()).clicked() {
                 for sample in &self.pack_bank.slots[index].samples { self.failed_audio.remove(&sample.file_path); }
@@ -613,13 +604,14 @@ impl ConstellationState {
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy();
-                    if super::ui::outlined_toggle(
-                        ui,
-                        folder.as_ref(),
-                        self.browser_selected_idx == Some(index),
-                        ui.visuals().hyperlink_color,
-                    )
-                    .clicked()
+                    if ui
+                        .add(clip_ui::buttons::selection_button(
+                            None,
+                            folder.as_ref(),
+                            self.browser_selected_idx == Some(index),
+                            clip_ui::ui_appearance::palette_for_ui(ui),
+                        ))
+                        .clicked()
                     {
                         self.browser_selected_idx = Some(index);
                         preview = Some(summary.folder_path.clone());

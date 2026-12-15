@@ -629,7 +629,7 @@ impl FileManager {
                 if nav_button(ui, Icon::Repeat, "Refresh [F5]", true, palette) {
                     self.refresh();
                 }
-                self.index_ui(ui);
+                self.index_ui(ui, palette);
                 let address_outer = ui.available_width().max(80.0);
                 let row_rect = Rect::from_min_size(
                     ui.available_rect_before_wrap().min,

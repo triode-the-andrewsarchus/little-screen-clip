@@ -597,7 +597,12 @@ impl Viewer {
             .horizontal_wrapped(|ui| {
                 ui.strong(format!("Inspecting Frame {}", row + 1));
                 ui.weak(status);
-                ui.small_button("Back to matches").clicked()
+                ui.add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .for_ui(ui, "Back to matches")
+                        .small(),
+                )
+                .clicked()
             })
             .inner;
         if back {
@@ -665,7 +670,9 @@ impl Viewer {
                 egui::DragValue::new(&mut self.jump_to).range(1..=source.max(1)),
             );
             if source > 0
-                && (ui.button("Go").clicked()
+                && (ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Go"))
+                    .clicked()
                     || (value.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
             {
                 let row = self.jump_to.clamp(1, source) - 1;
@@ -1044,7 +1051,10 @@ fn top_identifier<'a>(
                 let mut selected = None;
                 for item in identifiers.iter().take(64) {
                     if ui
-                        .button(format!("{}  {}  ×{}", item.channel, item.id, item.frames))
+                        .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(
+                            ui,
+                            format!("{}  {}  ×{}", item.channel, item.id, item.frames),
+                        ))
                         .clicked()
                     {
                         ui.close();

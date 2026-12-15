@@ -73,17 +73,8 @@ pub(super) fn layer_strip(
         let width = (ui.available_width() - 4.0).max(0.0);
         match section {
             0 => {
-                if super::ui::outlined_toggle(
-                    ui,
-                    "Retrigger",
-                    *retrigger,
-                    ui.visuals().hyperlink_color,
-                )
-                .on_hover_text("Restart this pad on every hit. Off allows overlapping hits.")
-                .clicked()
-                {
-                    *retrigger = !*retrigger;
-                }
+                clip_ui::buttons::toggle(ui, retrigger, "Retrigger")
+                    .on_hover_text("Restart this pad on every hit. Off allows overlapping hits.");
             }
             1 => {
                 bipolar_slider(ui, "Pan", &mut sample.pan, 1.0, 0.01, 0.0, width);

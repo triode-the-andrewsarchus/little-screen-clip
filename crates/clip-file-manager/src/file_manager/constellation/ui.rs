@@ -80,26 +80,6 @@ fn filtered_star_color(base: Color32, dimmed: bool) -> Color32 {
     base.gamma_multiply(if dimmed { 3.0 / 255.0 } else { 1.0 })
 }
 
-/// Marks active filters with an outline while retaining normal text contrast and corners.
-pub(super) fn outlined_toggle(
-    ui: &mut egui::Ui,
-    label: impl Into<egui::WidgetText>,
-    active: bool,
-    accent: Color32,
-) -> egui::Response {
-    let border = if active {
-        Stroke::new(1.5_f32, accent)
-    } else {
-        ui.visuals().widgets.noninteractive.bg_stroke
-    };
-    ui.add(
-        egui::Button::new(label)
-            .fill(ui.visuals().widgets.inactive.weak_bg_fill)
-            .corner_radius(crate::ui_ext::CONTROL_CORNER_RADIUS)
-            .stroke(border),
-    )
-}
-
 /// The same edge target collapses and expands the rack without changing its width.
 fn render_rack_rail(ui: &mut egui::Ui, rect: Rect, expanded: bool) -> bool {
     let response = ui.allocate_rect(rect, Sense::click());

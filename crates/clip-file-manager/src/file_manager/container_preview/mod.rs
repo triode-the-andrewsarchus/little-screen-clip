@@ -128,10 +128,10 @@ impl Previews {
                 &mut options.automatic,
                 "Auto-expand small folders and archives",
             );
-            ui.add(
+let response=            ui.add(
                 egui::Slider::new(&mut options.small_items, 1..=inventory::LIMIT)
                     .text("Maximum items"),
-            );
+            );if clip_ui::sliders::slider_double_clicked(ui,&response){ options.small_items=Options::default().small_items;}
             ui.label("Open folders with the square folder icon.");
             ui.small("Direct contents come first. Spare space can show smaller nested contents, up to three layers.");
         });

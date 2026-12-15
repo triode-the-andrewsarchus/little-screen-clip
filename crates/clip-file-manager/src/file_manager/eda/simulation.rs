@@ -56,10 +56,17 @@ impl View {
         }
         self.poll();
         if self.show_result {
-            if ui.button("Back to deck").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Back to deck"))
+                .clicked()
+            {
                 self.show_result = false;
             }
-        } else if self.result.is_some() && ui.button("View results").clicked() {
+        } else if self.result.is_some()
+            && ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "View results"))
+                .clicked()
+        {
             self.show_result = true;
         }
 
@@ -209,7 +216,10 @@ impl ResultView {
         ui.horizontal(|ui| {
             ui.strong("Simulation results");
             ui.weak("ngspice · this deck snapshot");
-            if ui.button("Fit view").clicked() {
+            if ui
+                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Fit view"))
+                .clicked()
+            {
                 self.view.pan = egui::Vec2::ZERO;
                 self.view.zoom = 1.0;
             }
