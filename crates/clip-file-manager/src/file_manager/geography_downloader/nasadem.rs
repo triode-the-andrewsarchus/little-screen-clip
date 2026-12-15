@@ -17,6 +17,14 @@ struct Tile {
     estimated_zip_bytes: u64,
 }
 impl Tile {
+    fn staging_bytes(&self) -> u64 {
+        self.estimated_zip_bytes * 2 + 65_536
+    }
+
+    fn reservation(&self) -> u64 {
+        HGT_BYTES + self.staging_bytes()
+    }
+
     fn valid(&self) -> bool {
         self.stem == self.stem.to_ascii_lowercase()
             && parse_hgt_name(&self.stem).is_some()
@@ -258,7 +266,7 @@ fn download_tile(
     budget: u64,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    let maximum = (tile.estimated_zip_bytes * 2 + HGT_BYTES + 65_536).min(budget);
+    let maximum = tile.reservation().min(budget);
     let file = download_with_request(
         &directory.path().join(format!("{}.zip", tile.stem)),
         &tile.url(),
@@ -317,6 +325,19 @@ struct Progress {
     fatal: Option<String>,
 }
 impl Progress {
+    fn collect_ready(&mut self, pending: &mut [Option<Pending>]) {
+        // Collect all results before making admission decisions. Authentication
+        // failure in any lane stops the whole batch before another tile starts.
+        for slot in pending {
+            if let Some(active) = slot
+                && let Some(result) = active.job.poll()
+            {
+                let active = slot.take().unwrap();
+                self.finish(&active.tile, active.reserved, result);
+            }
+        }
+    }
+
     fn finish(
         &mut self,
         tile: &Tile,
@@ -371,16 +392,7 @@ fn download(
     };
     let mut next = 0;
     loop {
-        // Collect all results before making admission decisions. Authentication
-        // failure in any lane stops the whole batch before another tile starts.
-        for slot in &mut pending {
-            if let Some(active) = slot
-                && let Some(result) = active.job.poll()
-            {
-                let active = slot.take().unwrap();
-                progress.finish(&active.tile, active.reserved, result);
-            }
-        }
+        progress.collect_ready(&mut pending);
         let stopping = cancel.load(Ordering::Relaxed)
             || progress.fatal.is_some()
             || progress.failures.len() >= 10;
@@ -402,7 +414,7 @@ fn download(
                 if present(&directory, &tile) {
                     continue;
                 }
-                let reserved = HGT_BYTES + tile.estimated_zip_bytes * 2 + 65_536;
+                let reserved = tile.reservation();
                 if reserved > progress.remaining {
                     progress.fatal = Some(
                         "NASADEM needs more free disk space; completed tiles are retained".into(),
@@ -512,6 +524,16 @@ impl Options {
     }
 }
 
+// Installed tiles persist, while only the four active lanes need staging space.
+fn disk_estimate(pending: &[Tile]) -> (u64, u64) {
+    let estimated: u64 = pending.iter().map(|t| t.estimated_zip_bytes).sum();
+    let raw = pending.len() as u64 * HGT_BYTES;
+    let mut staging: Vec<_> = pending.iter().map(Tile::staging_bytes).collect();
+    staging.sort_unstable_by(|a, b| b.cmp(a));
+    let staging = staging.into_iter().take(4).sum::<u64>();
+    (estimated, raw + staging)
+}
+
 pub(crate) fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
     let Options {
         config_path,
@@ -539,14 +561,8 @@ pub(crate) fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
         .filter(|t| !present(&directory, t))
         .cloned()
         .collect();
-    let estimated: u64 = pending.iter().map(|t| t.estimated_zip_bytes).sum();
+    let (estimated, required) = disk_estimate(&pending);
     let raw = pending.len() as u64 * HGT_BYTES;
-    let mut staging: Vec<_> = pending
-        .iter()
-        .map(|t| t.estimated_zip_bytes * 2 + 65_536)
-        .collect();
-    staging.sort_unstable_by(|a, b| b.cmp(a));
-    let staging = staging.into_iter().take(4).sum::<u64>();
     let remaining = free_space(&directory)?;
     println!(
         "NASADEM: {} tiles; {} already installed; {} pending",
@@ -568,13 +584,28 @@ pub(crate) fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
     if plan_only || pending.is_empty() {
         return Ok(());
     }
-    let available = require_space(free_space(&directory)?, raw + staging)?;
+    let available = require_space(free_space(&directory)?, required)?;
     download(directory, &config, &pending, available, &CANCELLED)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disk_estimate_includes_the_four_largest_simultaneous_staging_reservations() {
+        let tiles: Vec<_> = [3, 1, 9, 5, 7]
+            .into_iter()
+            .map(|bytes| Tile {
+                stem: String::new(),
+                estimated_zip_bytes: bytes,
+            })
+            .collect();
+        assert_eq!(
+            disk_estimate(&tiles),
+            (25, 5 * HGT_BYTES + 4 * 65_536 + 2 * 24)
+        );
+    }
+
     #[test]
     fn cached_catalog_rejects_incomplete_or_duplicate_tiles() {
         let tile = Tile {
