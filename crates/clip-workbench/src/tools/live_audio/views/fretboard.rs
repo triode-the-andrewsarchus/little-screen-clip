@@ -1,5 +1,6 @@
 //! Interactive note map and string setup. Each instrument layout keeps its
 //! own edits and undo stack while the workbench is open.
+mod audition;
 mod board;
 mod library;
 mod midi;
@@ -49,6 +50,7 @@ pub(in crate::tools::live_audio) struct Fretboard {
     units: strings::Units,
     pickups: bool,
     preview: preview::Preview,
+    audition: audition::Audition,
     midi: midi::Midi,
     library: library::Library,
 }
@@ -56,6 +58,7 @@ pub(in crate::tools::live_audio) struct Fretboard {
 impl Fretboard {
     pub(in crate::tools::live_audio) fn stop_preview(&mut self) {
         self.preview.stop();
+        self.audition.stop();
         self.midi = Default::default();
     }
 
@@ -73,57 +76,65 @@ impl Fretboard {
         }
     }
 
-    fn instrument(&mut self, ui: &mut Ui, music: &mut music::Music) {
+    fn instrument(&mut self, ui: &mut Ui, music: &mut music::Music) -> bool {
         let old = self.layout();
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.bass, false, "Guitar");
-            ui.selectable_value(&mut self.bass, true, "Bass");
-            ui.separator();
-            ui.weak("Strings");
-            let choices = if self.bass {
-                &["4", "5", "6", "8 (4×2)", "12 (4×3)"][..]
-            } else {
-                &["6", "7", "8", "12 (6×2)"][..]
-            };
-            for (i, name) in choices.iter().enumerate() {
-                ui.selectable_value(&mut self.variant[self.bass as usize], i, *name);
-            }
-            let layout = self.layout();
-            if layout != old {
-                self.board.select(
-                    Position {
-                        wire: 0,
-                        fret: self.board.selection.fret,
-                    },
-                    false,
-                    layout,
-                );
-                self.library.clear_selection();
-            }
-            let bank = self
-                .banks
-                .entry(layout)
-                .or_insert_with(|| Bank::new(layout));
-            ui.separator();
-            strings::tuning(ui, &mut bank.instrument.neck);
-            music.reference(ui);
-            ui.separator();
-            crate::tools::history(ui, &mut bank.undo, &mut bank.instrument);
-            if ui
-                .button("Reset")
-                .on_hover_text("Restore this instrument’s strings, scale and pickups")
-                .clicked()
-            {
-                bank.instrument = Bank::new(layout).instrument;
-            }
-            if ui.available_size_before_wrap().x < 260. {
-                ui.end_row();
-            } else {
+        let audition_in_header = ui
+            .horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.bass, false, "Guitar");
+                ui.selectable_value(&mut self.bass, true, "Bass");
                 ui.separator();
-            }
-            self.saved_controls(ui, music);
-        });
+                ui.weak("Strings");
+                let choices = if self.bass {
+                    &["4", "5", "6", "8 (4×2)", "12 (4×3)"][..]
+                } else {
+                    &["6", "7", "8", "12 (6×2)"][..]
+                };
+                for (i, name) in choices.iter().enumerate() {
+                    ui.selectable_value(&mut self.variant[self.bass as usize], i, *name);
+                }
+                let layout = self.layout();
+                if layout != old {
+                    self.library.switch_layout(old, layout, &mut self.board);
+                    self.board.select(
+                        Position {
+                            wire: 0,
+                            fret: self.board.selection.fret.min(self.board.frets),
+                        },
+                        false,
+                        layout,
+                    );
+                }
+                let bank = self
+                    .banks
+                    .entry(layout)
+                    .or_insert_with(|| Bank::new(layout));
+                ui.separator();
+                strings::tuning(ui, &mut bank.instrument.neck);
+                music.reference(ui);
+                ui.separator();
+                crate::tools::history(ui, &mut bank.undo, &mut bank.instrument);
+                if ui
+                    .button("Reset")
+                    .on_hover_text("Restore this instrument’s strings, scale and pickups")
+                    .clicked()
+                {
+                    bank.instrument = Bank::new(layout).instrument;
+                }
+                if ui.available_size_before_wrap().x < 260. {
+                    ui.end_row();
+                } else {
+                    ui.separator();
+                }
+                self.saved_controls(ui, music);
+                let room = ui.available_size_before_wrap().x >= 480.;
+                if room {
+                    self.audition.controls(ui);
+                }
+                room
+            })
+            .inner;
         self.edit_name(ui, music);
+        audition_in_header
     }
 
     pub(in crate::tools::live_audio) fn show(&mut self, ui: &mut Ui, music: &mut music::Music) {
@@ -137,7 +148,7 @@ impl Fretboard {
             ui.spacing_mut().button_padding = vec2(7., 3.);
             ui.spacing_mut().item_spacing = vec2(6., 4.);
         }
-        self.instrument(ui, music);
+        let audition_in_header = self.instrument(ui, music);
         let layout = self.layout();
         let instrument = &mut self.banks.get_mut(&layout).unwrap().instrument;
         let neck = &mut instrument.neck;
@@ -146,11 +157,16 @@ impl Fretboard {
             ui.separator();
             self.board.controls(ui, layout);
             self.midi.control(ui);
+            if !audition_in_header {
+                self.audition.controls(ui);
+            }
         });
+        self.audition.update(ui);
         ui.separator();
         self.board.key.controls(ui);
         let reference = music.reference_hz;
-        self.midi.poll(ui, &mut self.board, instrument, reference);
+        self.midi
+            .poll(ui, &mut self.board, instrument, reference, &self.audition);
         let neck = &mut instrument.neck;
         let clicked = self.board.show(ui, neck, reference);
         let pos = self.board.selection;
@@ -211,8 +227,13 @@ impl Fretboard {
         } else {
             self.units.table(ui, neck, &mut self.board, reference);
         };
-        self.preview
-            .update(trigger || space, &self.board, instrument, reference);
+        self.preview.update(
+            trigger || space,
+            &self.board,
+            instrument,
+            reference,
+            &self.audition,
+        );
         if trigger || space {
             ui.ctx().request_repaint();
         }

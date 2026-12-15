@@ -255,7 +255,7 @@ pub(super) struct State {
 }
 impl State {
     pub(super) fn configure(&mut self, config: &little_clip_core::config::WorkbenchConfig) {
-        self.neck.configure(&config.guitars);
+        self.neck.configure(config);
         self.configure_routing(&config.live_audio);
     }
     fn configure_routing(&mut self, config: &BTreeMap<String, String>) {

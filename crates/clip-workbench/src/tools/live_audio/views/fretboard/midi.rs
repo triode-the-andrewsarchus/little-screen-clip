@@ -175,7 +175,14 @@ impl Midi {
         }
     }
 
-    pub fn poll(&mut self, ui: &Ui, board: &mut Board, instrument: &Instrument, reference: f32) {
+    pub fn poll(
+        &mut self,
+        ui: &Ui,
+        board: &mut Board,
+        instrument: &Instrument,
+        reference: f32,
+        output: &audition::Audition,
+    ) {
         if self.muted {
             return;
         }
@@ -209,6 +216,7 @@ impl Midi {
                 instrument,
                 reference,
                 f32::from(v.velocity) / 100.,
+                output,
             );
             v.started = true;
         }

@@ -584,9 +584,12 @@ impl WorkbenchAppearance {
 /// Workbench application editor settings.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WorkbenchConfig {
-    /// Named guitar and bass setups. The workbench validates each independently.
+    /// Named guitars. Older configurations may also store bass setups here.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub guitars: std::collections::BTreeMap<String, toml::Value>,
+    /// Named bass setups, independent of guitar names.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub basses: std::collections::BTreeMap<String, toml::Value>,
     /// Named PipeWire ports and optional effect files for the live rig.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub live_audio: std::collections::BTreeMap<String, String>,
@@ -887,23 +890,13 @@ impl AppConfig {
     }
 
     /// Save a named guitar or bass, or remove just that entry when given None.
-    pub fn save_guitar(
+    pub fn save_instrument(
         name: &str,
+        bass: bool,
         setup: Option<toml::Value>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let path = active_config_path().ok_or("No user configuration directory is available")?;
-        persistence::edit(&path, |doc| {
-            if let Some(value) = setup {
-                update_setting(doc, "workbench.guitars", name, &value)?;
-            } else if let Some(table) = doc
-                .get_mut("workbench")
-                .and_then(|w| w.get_mut("guitars"))
-                .and_then(|v| v.as_table_like_mut())
-            {
-                table.remove(name);
-            }
-            Ok(())
-        })
+        persistence::edit(&path, |doc| edit_instrument(doc, name, bass, setup))
     }
 
     /// Apply only the aliases managed by the rig, retaining extensions and unrelated settings.
@@ -1272,6 +1265,68 @@ fn update_setting_in_text(
     let mut document = text.parse::<toml_edit::DocumentMut>()?;
     update_setting(&mut document, table, setting, &value.into())?;
     Ok(document.to_string())
+}
+
+// Move a legacy bass only when its name is edited or reused for a guitar.
+// This happens inside the same atomic edit as the requested save/remove.
+fn edit_instrument(
+    doc: &mut toml_edit::DocumentMut,
+    name: &str,
+    bass: bool,
+    setup: Option<toml::Value>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(workbench) = doc.get_mut("workbench") {
+        migrate_legacy_bass(workbench, name, bass)?;
+    }
+    let group = if bass { "basses" } else { "guitars" };
+    if let Some(value) = setup {
+        update_setting(doc, &format!("workbench.{group}"), name, &value)?;
+    } else if let Some(table) = doc
+        .get_mut("workbench")
+        .and_then(|w| w.get_mut(group))
+        .and_then(|v| v.as_table_like_mut())
+    {
+        table.remove(name);
+    }
+    Ok(())
+}
+
+fn migrate_legacy_bass(
+    workbench: &mut toml_edit::Item,
+    name: &str,
+    bass: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let legacy = ["guitars", name, "instrument", "neck", "layout", "bass"]
+        .into_iter()
+        .try_fold(&*workbench, |item, key| item.get(key))
+        .and_then(toml_edit::Item::as_bool);
+    if legacy != Some(true) {
+        return Ok(());
+    }
+    if workbench
+        .get("basses")
+        .is_some_and(|b| b.get(name).is_some())
+    {
+        return Err("Duplicate legacy bass name in config.toml".into());
+    }
+    let old = workbench["guitars"]
+        .as_table_like_mut()
+        .and_then(|g| g.remove(name))
+        .ok_or("Cannot move legacy bass")?;
+    if !bass {
+        let table = workbench
+            .as_table_like_mut()
+            .ok_or("Invalid workbench table")?;
+        if !table.contains_key("basses") {
+            table.insert("basses", toml_edit::Item::Table(toml_edit::Table::new()));
+        }
+        table
+            .get_mut("basses")
+            .and_then(|v| v.as_table_like_mut())
+            .ok_or("Invalid bass table")?
+            .insert(name, old);
+    }
+    Ok(())
 }
 
 /// Update a setting while retaining comments and unrelated TOML formatting.
@@ -1856,4 +1911,24 @@ lama_url = "https://ai.mirror/lama.onnx"
         let text = update_setting_in_text(&text, "audio", "dadaspec", true).unwrap();
         assert!(toml::from_str::<AppConfig>(&text).unwrap().audio.dadaspec);
     }
+}
+
+#[test]
+fn same_name_guitar_preserves_legacy_bass_across_saves_and_removal() {
+    let mut doc = "[workbench.guitars.Stage.instrument.neck.layout]\nbass = true\ncount = 5"
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    let guitar = toml::from_str("instrument.neck.layout.bass = false").unwrap();
+    edit_instrument(&mut doc, "Stage", false, Some(guitar)).unwrap();
+    let mut doc = doc.to_string().parse::<toml_edit::DocumentMut>().unwrap();
+    assert_eq!(
+        doc["workbench"]["basses"]["Stage"]["instrument"]["neck"]["layout"]["count"].as_integer(),
+        Some(5)
+    );
+    edit_instrument(&mut doc, "Stage", true, None).unwrap();
+    assert_eq!(
+        doc["workbench"]["guitars"]["Stage"]["instrument"]["neck"]["layout"]["bass"].as_bool(),
+        Some(false)
+    );
+    assert!(doc["workbench"]["basses"].get("Stage").is_none());
 }

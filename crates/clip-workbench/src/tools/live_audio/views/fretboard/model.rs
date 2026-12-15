@@ -128,7 +128,7 @@ pub struct Wire {
 }
 
 impl Wire {
-    fn new(note: i32, gauge: f32) -> Self {
+    pub(super) fn new(note: i32, gauge: f32) -> Self {
         Self {
             note,
             cents: 0,
