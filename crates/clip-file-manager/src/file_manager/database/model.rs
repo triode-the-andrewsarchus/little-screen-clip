@@ -2,7 +2,13 @@
 use crate::file_source::read_file_snapshot;
 use little_clip_core::sqlite_snapshot;
 use rusqlite::{Connection, types::ValueRef};
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 const MAX_BYTES: usize = 128 * 1024 * 1024;
 const MAX_VALUE_BYTES: i32 = 1_048_576;
@@ -40,10 +46,13 @@ pub(super) struct Page {
     pub limited_columns: bool,
 }
 impl Document {
-    pub fn read(path: &Path) -> Result<Self, String> {
-        Self::parse(read_file_snapshot(path, MAX_BYTES)?)
+    pub fn read(path: &Path, token: &AtomicBool) -> Result<Self, String> {
+        Self::parse(read_file_snapshot(path, MAX_BYTES)?, token)
     }
-    fn parse(bytes: Vec<u8>) -> Result<Self, String> {
+    fn parse(bytes: Vec<u8>, token: &AtomicBool) -> Result<Self, String> {
+        if token.load(Ordering::Relaxed) {
+            return Err("Database opening cancelled".into());
+        }
         if bytes.len() < 100 || !bytes.starts_with(b"SQLite format 3\0") {
             return Err("Not a SQLite 3 database".into());
         }
@@ -61,6 +70,9 @@ impl Document {
         tables.truncate(512);
         // Only ordinary tables are introspected; virtual tables and views stay metadata-only.
         for table in &mut tables {
+            if token.load(Ordering::Relaxed) {
+                return Err("Database opening cancelled".into());
+            }
             if table.kind == "table" {
                 describe(&connection, table)
                     .map_err(|e| format!("{}: {e}", clipped(&table.name)))?;
@@ -199,7 +211,7 @@ mod tests {
         let mut connection = Connection::open_in_memory().unwrap();
         connection.execute_batch(sql).unwrap();
         let bytes = connection.serialize(MAIN_DB).unwrap();
-        Document::parse(bytes.to_vec()).unwrap()
+        Document::parse(bytes.to_vec(), &AtomicBool::new(false)).unwrap()
     }
     #[test]
     fn quoted_names_values_and_relationships_survive_read_only_paging() {
@@ -251,7 +263,7 @@ mod tests {
         let mut bytes = original.bytes.to_vec();
         bytes[18] = 2;
         bytes[19] = 2;
-        let document = Document::parse(bytes).unwrap();
+        let document = Document::parse(bytes, &AtomicBool::new(false)).unwrap();
         assert!(document.wal);
         assert_eq!((document.user_version, document.application_id), (7, 42));
         assert_eq!(document.page(0, 0).unwrap().rows, vec![vec!["checkpoint"]]);
@@ -268,6 +280,6 @@ mod tests {
         assert!(first.rows[0][0].ends_with('…'));
         assert_eq!(first.rows[0][1], "BLOB · 1024 bytes");
         assert_eq!(document.page(0, PAGE_ROWS).unwrap().rows.len(), 5);
-        assert!(Document::parse(b"not a database".to_vec()).is_err());
+        assert!(Document::parse(b"not a database".to_vec(), &AtomicBool::new(false)).is_err());
     }
 }

@@ -72,8 +72,8 @@ pub(super) struct Viewer {
     zoom: f32,
 }
 impl Viewer {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let document = read(path, &AtomicBool::new(false))?;
+    pub fn load(path: &Path, token: &AtomicBool) -> Result<Self, String> {
+        let document = read(path, token)?;
         let source = InlineTextPreview::new(
             TextPreviewData::from_source(Arc::new(document.source.clone()), Some("txt")),
             egui::vec2(800.0, 500.0),
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(plan.basis, Basis::Utc);
         assert_eq!(plan.bars.len(), 2);
         assert_eq!(plan.lanes, 2);
-        let mut viewer = Viewer::load(&path).unwrap();
+        let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
         viewer.select(plan.bars[1].event);
         assert_eq!(viewer.document.events[viewer.selected].title, "Tide watch");
         assert!(viewer.document.events[viewer.selected].cancelled);

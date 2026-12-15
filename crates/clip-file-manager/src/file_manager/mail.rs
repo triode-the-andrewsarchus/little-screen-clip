@@ -66,8 +66,8 @@ pub(super) struct Viewer {
     selected: usize,
 }
 impl Viewer {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let document = read(path, &AtomicBool::new(false))?;
+    pub fn load(path: &Path, token: &AtomicBool) -> Result<Self, String> {
+        let document = read(path, token)?;
         let source = InlineTextPreview::new(
             TextPreviewData::from_source(Arc::new(document.source.clone()), Some("txt")),
             egui::vec2(800.0, 500.0),
@@ -310,7 +310,7 @@ mod tests {
             ["route.txt", "tide-data.bin"]
         );
         assert!(summary.excerpt.contains("blue pier"));
-        let mut viewer = Viewer::load(&fixture()).unwrap();
+        let mut viewer = Viewer::load(&fixture(), &AtomicBool::new(false)).unwrap();
         viewer.select(1);
         assert_eq!(
             viewer.document.attachments[viewer.selected].content_type,

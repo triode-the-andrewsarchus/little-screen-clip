@@ -31,7 +31,7 @@ fn radiacode_preview_and_both_projections_draw_dose_colors() {
     let summary = load(&path, &AtomicBool::new(false)).geography.unwrap();
     assert_eq!(summary.document.features[0].dose_rate, Some([0.06, 0.17]));
 
-    let mut viewer = Viewer::load(&path).unwrap();
+    let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
     let ctx = egui::Context::default();
     let colors = WorkbenchColors::from_palette(&crate::ui_appearance::palette(
@@ -96,7 +96,7 @@ fn sampled_folder_features_and_viewer_selection_keep_source_indices() {
     let summary = data.geography.unwrap();
     assert!(summary.document.samples <= 512);
     assert_eq!(summary.document.features[1].name, "Ferry route");
-    let mut viewer = Viewer::load(&path).unwrap();
+    let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
     viewer.select(1);
     assert_eq!(
         viewer.document.features[viewer.selected].name,
@@ -131,7 +131,7 @@ fn geojson_preview_and_null_geometry_selection_preserve_source_order() {
     assert_eq!(summary.document.features[0].kind, Kind::Polygon);
     assert_eq!(summary.document.features[0].paths.len(), 2);
     assert!(summary.document.samples <= 512);
-    let mut viewer = Viewer::load(&path).unwrap();
+    let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
     viewer.select(3);
     assert_eq!(
         viewer.document.features[viewer.selected].name,

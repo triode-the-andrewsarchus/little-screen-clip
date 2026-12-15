@@ -226,9 +226,9 @@ pub(super) struct Viewer {
     scroll_top: bool,
 }
 impl Viewer {
-    pub fn load(path: &Path) -> Result<Self, String> {
+    pub fn load(path: &Path, token: &AtomicBool) -> Result<Self, String> {
         Ok(Self {
-            book: Arc::new(read(path, &AtomicBool::new(false))?),
+            book: Arc::new(read(path, token)?),
             selected: 0,
             loaded_chapter: None,
             loaded: false,
@@ -612,7 +612,7 @@ mod tests {
     }
     #[test]
     fn chapter_selection_retires_previous_work_and_prepares_local_images() {
-        let mut viewer = Viewer::load(&fixture()).unwrap();
+        let mut viewer = Viewer::load(&fixture(), &AtomicBool::new(false)).unwrap();
         let first = prepare(&viewer.book, 0, &AtomicBool::new(false)).unwrap();
         assert!(
             first
@@ -651,7 +651,7 @@ mod tests {
             let offset = (65 * sheet.width as usize + x) * 4;
             assert_eq!(&sheet.premultiplied_rgba[offset..offset + 4], color);
         }
-        let mut viewer = Viewer::load(&path).unwrap();
+        let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
         viewer.select(1);
         assert_eq!(viewer.book.unit(), "Page");
         assert!(prepare(&viewer.book,1,&AtomicBool::new(false)).unwrap().iter().any(|element|

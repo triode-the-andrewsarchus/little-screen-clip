@@ -58,8 +58,8 @@ pub(in crate::file_manager) struct Viewer {
     error: Option<String>,
 }
 impl Viewer {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let document = model::load(path, &AtomicBool::new(false))?;
+    pub fn load(path: &Path, token: &AtomicBool) -> Result<Self, String> {
+        let document = model::load(path, token)?;
         let summary = summarize(&document);
         Ok(Self {
             id: egui::Id::unique(("notebook-session", uuid::Uuid::new_v4())),
@@ -433,7 +433,7 @@ mod tests {
     fn returning_to_a_previously_submitted_cell_reschedules_its_display() {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/sample.ipynb");
-        let mut viewer = Viewer::load(&path).unwrap();
+        let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
         viewer.submitted = Some(0);
         viewer.select(1);
         viewer.select(0);
@@ -453,7 +453,7 @@ mod tests {
     fn switching_cells_retains_prior_cell_view_while_preparing() {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/sample.ipynb");
-        let mut viewer = Viewer::load(&path).unwrap();
+        let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
         let ctx = egui::Context::default();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while viewer.cell.is_none() {

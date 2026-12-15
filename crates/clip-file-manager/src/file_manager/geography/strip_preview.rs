@@ -19,7 +19,10 @@ use std::{
     },
 };
 
-fn read(path: &Path, token: &AtomicBool) -> Result<Document, String> {
+pub(super) fn read(path: &Path, token: &AtomicBool) -> Result<Document, String> {
+    if token.load(Ordering::Relaxed) {
+        return Err("Geography opening cancelled".into());
+    }
     let result = Document::from_path(path);
     if token.load(Ordering::Relaxed) {
         return Err("Geography opening cancelled".into());

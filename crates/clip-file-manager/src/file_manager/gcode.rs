@@ -60,8 +60,8 @@ pub(super) struct Viewer {
     pan: egui::Vec2,
 }
 impl Viewer {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let document = read(path, &AtomicBool::new(false))?;
+    pub fn load(path: &Path, token: &AtomicBool) -> Result<Self, String> {
+        let document = read(path, token)?;
         let mut offset = 0;
         let lines = document
             .source
@@ -354,7 +354,7 @@ mod tests {
         assert!(summary.moves.len() <= 512);
         assert!(summary.source.is_empty());
         assert_eq!(summary.moves.last().unwrap().line, 15);
-        let mut viewer = Viewer::load(&path).unwrap();
+        let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
         viewer.select_line(12);
         assert_eq!(viewer.current().unwrap().line, 12);
         assert!(viewer.current().unwrap().extruding);

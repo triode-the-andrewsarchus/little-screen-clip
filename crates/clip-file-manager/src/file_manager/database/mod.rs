@@ -29,7 +29,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     if token.load(Ordering::Relaxed) {
         return data;
     }
-    match Document::read(path) {
+    match Document::read(path, token) {
         Ok(document) if !token.load(Ordering::Relaxed) => {
             data.detail = format!(
                 "{} objects{} · checkpointed main file",
@@ -73,8 +73,8 @@ pub(super) struct Viewer {
     error: Option<String>,
 }
 impl Viewer {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let document = Arc::new(Document::read(path)?);
+    pub fn load(path: &Path, token: &AtomicBool) -> Result<Self, String> {
+        let document = Arc::new(Document::read(path, token)?);
         let mut viewer = Self {
             document,
             selected: 0,
@@ -427,7 +427,7 @@ mod tests {
         let summary = data.database.unwrap();
         assert_eq!(summary.total, 3);
         assert_eq!(summary.tables[1].0, "sailings");
-        let mut viewer = Viewer::load(&path).unwrap();
+        let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
         viewer.select(1);
         assert_eq!(viewer.document.tables[viewer.selected].name, "sailings");
         viewer.select(usize::MAX);
@@ -447,7 +447,7 @@ mod tests {
     fn switching_tables_retains_prior_page_and_grid_while_loading() {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/database/harbor.sqlite");
-        let mut viewer = Viewer::load(&path).unwrap();
+        let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
         let ctx = egui::Context::default();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while viewer.task.is_some() {

@@ -1227,11 +1227,14 @@ fn load_scoped(
     scope: little_clip_core::eda::CompanionScope,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Loaded, String> {
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Viewer opening cancelled".into());
+    }
     if little_clip_core::kernel_interface::classify(path)
         .map_err(|e| e.to_string())?
         .semantic()
     {
-        return super::system::collect(path, &std::sync::atomic::AtomicBool::new(false))
+        return super::system::collect(path, cancelled)
             .map(|document| Loaded::System(Box::new(document)));
     }
     little_clip_core::kernel_interface::require_content(path).map_err(|e| e.to_string())?;
@@ -1312,25 +1315,31 @@ fn load_scoped(
         Kind::Document(Format::Eda) => super::eda::Viewer::load_scoped(path, scope, cancelled)
             .map(Box::new)
             .map(Loaded::Eda),
-        Kind::Document(Format::Toolpath) => super::gcode::Viewer::load(path).map(Loaded::Toolpath),
+        Kind::Document(Format::Toolpath) => {
+            super::gcode::Viewer::load(path, cancelled).map(Loaded::Toolpath)
+        }
         Kind::Document(Format::VcvPatch) => super::vcv_strip::Viewer::load(path, cancelled)
             .map(|viewer| Loaded::VcvPatch(Box::new(viewer))),
-        Kind::Document(Format::Geography) => super::geography::Viewer::load(path)
+        Kind::Document(Format::Geography) => super::geography::Viewer::load(path, cancelled)
             .map(Box::new)
             .map(Loaded::Geography),
         Kind::Document(Format::Database) => {
-            super::database::Viewer::load(path).map(Loaded::Database)
+            super::database::Viewer::load(path, cancelled).map(Loaded::Database)
         }
         Kind::Document(Format::Calendar) => {
-            super::calendar::Viewer::load(path).map(Loaded::Calendar)
+            super::calendar::Viewer::load(path, cancelled).map(Loaded::Calendar)
         }
-        Kind::Document(Format::Mail) => super::mail::Viewer::load(path).map(Loaded::Mail),
-        Kind::Document(Format::Book) => super::ebook::Viewer::load(path).map(Loaded::Book),
+        Kind::Document(Format::Mail) => {
+            super::mail::Viewer::load(path, cancelled).map(Loaded::Mail)
+        }
+        Kind::Document(Format::Book) => {
+            super::ebook::Viewer::load(path, cancelled).map(Loaded::Book)
+        }
         Kind::Document(Format::Notebook) => {
-            super::notebook::viewer::Viewer::load(path).map(Loaded::Notebook)
+            super::notebook::viewer::Viewer::load(path, cancelled).map(Loaded::Notebook)
         }
         Kind::Document(Format::Font) => {
-            super::font_strip::viewer::Viewer::load(path).map(Loaded::Font)
+            super::font_strip::viewer::Viewer::load(path, cancelled).map(Loaded::Font)
         }
         Kind::Image { max_bytes } => {
             let source = FileSource::capture(path)?;
@@ -2394,6 +2403,26 @@ internal events logged
                 .as_ref()
                 .is_some_and(|error| error.contains("changed"))
         );
+    }
+
+    #[test]
+    fn cancelled_open_stops_before_source_classification_and_document_parsing() {
+        let cancelled = std::sync::atomic::AtomicBool::new(true);
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("cancelled.ipynb");
+        let result = load(&path, &AppConfig::default(), &cancelled);
+        assert!(matches!(result, Err(message) if message.contains("cancelled")));
+
+        // An invalid payload would fail parsing if the viewer discarded the token.
+        std::fs::write(&path, b"invalid").unwrap();
+        assert!(matches!(
+            super::super::notebook::viewer::Viewer::load(&path, &cancelled),
+            Err(message) if message.contains("cancelled")
+        ));
+        assert!(matches!(
+            super::super::database::Viewer::load(&path, &cancelled),
+            Err(message) if message.contains("cancelled")
+        ));
     }
 
     #[test]

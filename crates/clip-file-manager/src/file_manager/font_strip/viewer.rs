@@ -55,8 +55,8 @@ pub(in crate::file_manager) struct Viewer {
     selected: Option<char>,
 }
 impl Viewer {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let document = Arc::new(inspect(path, &AtomicBool::new(false))?);
+    pub fn load(path: &Path, token: &AtomicBool) -> Result<Self, String> {
+        let document = Arc::new(inspect(path, token)?);
         let description = document.description.clone();
         Ok(Self {
             document,
@@ -434,7 +434,7 @@ mod tests {
     #[test]
     fn true_type_specimens_share_strip_reader_and_render_requested_coverage() {
         let (_folder, path) = fixture("NotoEmoji-Regular.ttf");
-        let mut viewer = Viewer::load(&path).unwrap();
+        let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
         viewer.request.text = "0123".into();
         viewer.request.start = 0x2600;
         let source = crate::file_source::FileSource::capture(&path).unwrap();
@@ -484,7 +484,7 @@ mod tests {
             collection.extend(font);
             let path = folder.path().join(format!("collection.{extension}"));
             std::fs::write(&path, collection).unwrap();
-            let mut viewer = Viewer::load(&path).unwrap();
+            let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
             assert!(viewer.description.contains("2 faces"));
             viewer.request.face = 1;
             viewer.request.text = "0123".into();
@@ -499,7 +499,7 @@ mod tests {
         for extension in ["woff", "woff2"] {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("tests/fixtures/fonts/latin.{extension}"));
-            let viewer = Viewer::load(&path).unwrap();
+            let viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
             assert!(viewer.description.contains("LittleClipFixture"));
             let token = AtomicBool::new(false);
             let rendered = render(&viewer.document, &viewer.request, &token).unwrap();
@@ -519,18 +519,18 @@ mod tests {
             let mut bytes = std::fs::read(path).unwrap();
             bytes[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
             std::fs::write(&invalid, bytes).unwrap();
-            assert!(Viewer::load(&invalid).is_err());
+            assert!(Viewer::load(&invalid, &AtomicBool::new(false)).is_err());
         }
     }
 
     #[test]
     fn corrupt_font_and_invalid_collection_face_report_errors() {
         let (folder, path) = fixture("NotoEmoji-Regular.ttf");
-        let mut viewer = Viewer::load(&path).unwrap();
+        let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
         viewer.request.face = u32::MAX;
         assert!(render(&viewer.document, &viewer.request, &AtomicBool::new(false)).is_err());
         let invalid = folder.path().join("corrupt.ttf");
         std::fs::write(&invalid, b"not a font").unwrap();
-        assert!(Viewer::load(&invalid).is_err());
+        assert!(Viewer::load(&invalid, &AtomicBool::new(false)).is_err());
     }
 }

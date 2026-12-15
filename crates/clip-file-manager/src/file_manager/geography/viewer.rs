@@ -91,8 +91,8 @@ pub(in crate::file_manager) struct Viewer {
 }
 
 impl Viewer {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let document = Document::from_path(path)?;
+    pub fn load(path: &Path, token: &AtomicBool) -> Result<Self, String> {
+        let document = super::strip_preview::read(path, token)?;
         Ok(Self::from_named_document(path, document))
     }
 
