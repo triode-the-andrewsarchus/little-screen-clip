@@ -1261,10 +1261,7 @@ impl Worker {
             .into_iter()
             .map(|root| self.monitor.bind_source(root))
             .collect::<Vec<_>>();
-        let progress = self
-            .snapshot
-            .lock()
-            .unwrap()
+        let progress = Snapshot::access(&self.snapshot)
             .progress
             .as_ref()
             .filter(|_| !vector.is_empty())

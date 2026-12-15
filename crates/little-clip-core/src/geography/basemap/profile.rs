@@ -20,7 +20,11 @@ struct ReadTiming {
 }
 static READS: Mutex<Option<Vec<ReadTiming>>> = Mutex::new(None);
 pub(super) fn record(file: &OsStr, bytes: usize, read: Duration, decode: Duration) {
-    if let Some(reads) = READS.lock().unwrap().as_mut() {
+    if let Some(reads) = READS
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .as_mut()
+    {
         reads.push(ReadTiming {
             file: file.to_string_lossy().into_owned(),
             bytes,
@@ -59,7 +63,7 @@ fn terrain_loading_profile() {
             continue;
         }
         for pass in 0..2 {
-            *READS.lock().unwrap() = Some(Vec::new());
+            *READS.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(Vec::new());
             let camera = GlobeCamera {
                 center_lat: lat,
                 center_lon: lon,
@@ -87,7 +91,11 @@ fn terrain_loading_profile() {
                 }
             });
             let elapsed = started.elapsed();
-            let records = READS.lock().unwrap().take().unwrap();
+            let records = READS
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .take()
+                .unwrap();
             let mut files = BTreeMap::new();
             for record in &records {
                 *files.entry(&record.file).or_insert(0usize) += 1;
