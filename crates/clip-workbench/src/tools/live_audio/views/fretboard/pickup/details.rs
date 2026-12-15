@@ -24,16 +24,6 @@ pub(super) fn toggle(ui: &mut Ui, name: &str) {
     }
 }
 
-pub(super) fn gear(ui: &mut Ui, name: &str, r: Rect) {
-    if ui
-        .place(r, egui::Button::selectable(selected(ui) == name, "▾"))
-        .on_hover_text(format!("{name} circuit"))
-        .clicked()
-    {
-        choose(ui, name)
-    }
-}
-
 impl Rig {
     pub(super) fn details(&mut self, ui: &mut Ui, site: Site) {
         let selected = selected(ui);
@@ -55,10 +45,6 @@ impl Rig {
                     choose(ui, name);
                 }
             });
-            if matches!(name, "Tone" | "Volume") {
-                self.harness.controls(ui, name);
-                return;
-            }
             let mut spacing = self.spacing(site.layout);
             let (pickup, color) = match name {
                 "Neck" => (&mut self.neck, AQUA),
@@ -124,8 +110,13 @@ fn number(
 }
 
 impl Harness {
-    fn controls(&mut self, ui: &mut Ui, name: &str) {
-        ui.horizontal_wrapped(|ui| {
+    pub(super) fn gear(&mut self, ui: &mut Ui, name: &str, r: Rect) {
+        let title = format!("{name} circuit");
+        let button = ui
+            .place(r, egui::Button::new("▾"))
+            .accessible_name(&title)
+            .on_hover_text(&title);
+        dynamics::popover(&button, &title, 225., |ui| {
             if name == "Tone" {
                 number(ui, "Tone pot", &mut self.tone_k, 10.0..=2000., " kΩ");
                 number(ui, "Tone capacitor", &mut self.cap_nf, 1.0..=220., " nF");

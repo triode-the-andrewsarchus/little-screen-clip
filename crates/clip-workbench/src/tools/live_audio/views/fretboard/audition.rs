@@ -2,14 +2,17 @@
 //! stereo frames. Both model construction and rendering stay on the worker.
 use super::*;
 use effects::{AMPS, CABS, Chain};
-use engine::{BLOCK, Sample, mix::Mix};
+use engine::{
+    BLOCK, Sample,
+    mix::{Parameters, Ramp},
+};
 use preview::Pluck;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 
 const RATE: u32 = 48_000;
 
-#[derive(Default)]
 pub(super) struct Audition {
+    signal: Signal,
     amp: Choice,
     cab: Choice,
     bypass: bool,
@@ -18,7 +21,28 @@ pub(super) struct Audition {
     error: Option<String>,
 }
 
+impl Default for Audition {
+    fn default() -> Self {
+        Self {
+            signal: Signal {
+                comp: compressor::Settings {
+                    enabled: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            amp: Default::default(),
+            cab: Default::default(),
+            bypass: false,
+            editing: false,
+            worker: None,
+            error: None,
+        }
+    }
+}
+
 struct Worker {
+    params: Arc<Parameters>,
     notes: SyncSender<Pluck>,
     status: Receiver<Result<(), String>>,
     loading: bool,
@@ -45,24 +69,45 @@ impl Audition {
     }
 
     pub fn controls(&mut self, ui: &mut Ui) {
-        if ui.available_size_before_wrap().x < 345. {
+        if ui.available_size_before_wrap().x < 690. {
             ui.end_row();
         } else {
             ui.separator();
         }
         let loading = self.worker.as_ref().is_some_and(|w| w.loading);
         let old = (self.amp.index, self.cab.index);
-        for (id, choice, labels) in [("Amp", &mut self.amp, AMPS), ("Cab", &mut self.cab, CABS)] {
-            ui.label(id);
-            super::super::rig::model(ui, id, 136., !loading, choice, labels, &mut self.bypass);
-        }
+        dynamics::controls(ui, &mut self.signal.comp);
+        ui.horizontal(|ui| {
+            ui.label("Amp");
+            super::super::rig::model(
+                ui,
+                "Amp",
+                157.,
+                !loading,
+                &mut self.amp,
+                AMPS,
+                &mut self.bypass,
+            );
+            dynamics::amp_eq(ui, &mut self.signal, self.amp.index > 0);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Cab");
+            super::super::rig::model(
+                ui,
+                "Cab",
+                139.,
+                !loading,
+                &mut self.cab,
+                CABS,
+                &mut self.bypass,
+            );
+        });
         let indices = (self.amp.index, self.cab.index);
         let changed = old != indices;
-        let bypass = indices != (0, 0)
-            && ui
-                .add_enabled(!loading, egui::Button::new("Bypass").selected(self.bypass))
-                .on_hover_text("Play the direct pickup signal")
-                .clicked();
+        let bypass = ui
+            .add_enabled(!loading, egui::Button::new("Bypass").selected(self.bypass))
+            .on_hover_text("Play the direct pickup signal without compression, amp or cabinet")
+            .clicked();
         if bypass {
             self.bypass = !self.bypass;
         }
@@ -123,13 +168,17 @@ impl Audition {
 
     pub fn update(&mut self, ui: &mut Ui) {
         self.custom_paths(ui);
+        self.signal.cab_out = effects::cabinet_trim(self.cab.index);
+        if let Some(w) = &self.worker {
+            w.params.publish(&self.signal);
+        }
         if self.worker.is_none()
             && self.error.is_none()
             && !self.editing
             && !self.bypass
-            && (self.amp.index, self.cab.index) != (0, 0)
+            && (self.signal.comp.enabled || (self.amp.index, self.cab.index) != (0, 0))
         {
-            match Worker::start(self.amp.clone(), self.cab.clone()) {
+            match Worker::start(self.amp.clone(), self.cab.clone(), &self.signal) {
                 Ok(worker) => self.worker = Some(worker),
                 Err(e) => self.error = Some(e),
             }
@@ -150,7 +199,10 @@ impl Audition {
 }
 
 impl Worker {
-    fn start(amp: Choice, cab: Choice) -> Result<Self, String> {
+    fn start(amp: Choice, cab: Choice, signal: &Signal) -> Result<Self, String> {
+        let params = Arc::new(Parameters::default());
+        params.publish(signal);
+        let shared = Arc::clone(&params);
         let (notes, input) = mpsc::sync_channel(32);
         let (send, status) = mpsc::channel();
         std::thread::Builder::new()
@@ -158,6 +210,13 @@ impl Worker {
             .spawn(move || {
                 let run = || -> Result<(), String> {
                     let mut chain = Chain::audition(&amp, &cab, RATE)?;
+                    if send.send(Ok(())).is_err() {
+                        return Ok(());
+                    }
+                    // Loading an instrument alone must not open an output device.
+                    let Ok(first) = input.recv() else {
+                        return Ok(());
+                    };
                     let (out, frames) = rtrb::RingBuffer::new(7 * BLOCK);
                     clip_studios::connect_shared_audio_source(Output {
                         frames,
@@ -165,9 +224,7 @@ impl Worker {
                         primed: false,
                     })
                     .ok_or("No audio output")?;
-                    if send.send(Ok(())).is_ok() {
-                        render(&mut chain, cab.index, input, out);
-                    }
+                    render(&mut chain, &shared, first, input, out);
                     Ok(())
                 };
                 if let Err(e) = run() {
@@ -176,6 +233,7 @@ impl Worker {
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            params,
             notes,
             status,
             loading: true,
@@ -200,19 +258,14 @@ impl Worker {
 
 fn render(
     chain: &mut Chain,
-    cab: usize,
+    params: &Parameters,
+    first: Pluck,
     input: Receiver<Pluck>,
     mut out: rtrb::Producer<[f32; 2]>,
 ) {
-    let signal = Signal {
-        cab_out: effects::cabinet_trim(cab),
-        ..Default::default()
-    };
-    let mut block = [Sample {
-        mix: Mix::from(&signal),
-        ..Default::default()
-    }; BLOCK];
-    let mut voices = Vec::<Pluck>::new();
+    let mut ramp = Ramp::new(RATE, params.snapshot());
+    let mut block = [Sample::default(); BLOCK];
+    let mut voices = vec![first];
     let mut tail = 0usize;
     while !out.is_abandoned() {
         if voices.is_empty() && tail == 0 {
@@ -236,7 +289,9 @@ fn render(
         } else {
             2 * RATE as usize + BLOCK
         };
+        ramp.set(params.snapshot());
         for sample in &mut block {
+            sample.mix = ramp.next();
             let mut sum = 0.;
             voices.retain_mut(|voice| {
                 if let Some(v) = voice.next() {
@@ -310,6 +365,7 @@ impl rodio::Source for Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine::mix::Mix;
 
     #[test]
     fn output_primes_whole_stereo_frames_and_drains_on_disconnect() {
@@ -361,5 +417,51 @@ mod tests {
             }
         }
         assert!(peak > 0.001);
+    }
+
+    #[test]
+    fn adjusting_dynamics_and_eq_keeps_the_layout_fixed() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut h = Harness::builder()
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .with_size([940., 620.])
+            .build_ui_state(
+                |ui, a: &mut Audition| {
+                    ui.horizontal_wrapped(|ui| a.controls(ui));
+                    ui.label("Fretboard below");
+                },
+                Audition {
+                    amp: Choice {
+                        index: 1,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+        let initial = h.get_by_label("Fretboard below").rect();
+        h.get_by_label("Choose Amp").click();
+        h.run();
+        h.get_by_label("dUg DP-3X").click();
+        h.run();
+        assert_eq!(AMPS[h.state().amp.index].label, "dUg DP-3X");
+        h.get_by_label("Choose Cab").click();
+        h.run();
+        h.get_by_label("Open 1×10").click();
+        h.run();
+        assert_eq!(CABS[h.state().cab.index].label, "Open 1×10");
+
+        h.get_by_label("Compressor settings").click();
+        h.run();
+        h.get_by_label("80 Hz high-pass on detector").click();
+        h.run();
+        assert!(!h.state().signal.comp.high_pass);
+        h.get_by_label("Reset compressor");
+        assert_eq!(initial, h.get_by_label("Fretboard below").rect());
+        h.key_press(egui::Key::Escape);
+        h.run();
+        h.get_by_label("EQ ▾").click();
+        h.run();
+        h.get_by_label("Reset amp controls");
+        assert_eq!(initial, h.get_by_label("Fretboard below").rect());
     }
 }
