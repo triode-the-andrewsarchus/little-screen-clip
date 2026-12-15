@@ -50,7 +50,13 @@ impl Port {
                     V::new(x, y, z)
                 }
             };
-            inside.push(point(reach));
+            if !o.driver() && g.folded() {
+                let duct = g.route(o);
+                let v = duct.point(duct.legs, dy);
+                inside.push(V::new(x, v.y, v.x));
+            } else {
+                inside.push(point(reach));
+            }
             outside.push(point(0.));
         }
         Self { inside, outside }
@@ -115,8 +121,12 @@ impl Field<'_> {
         let stiffness = RHO * SPEED.powi(2) / (0.001 * m.volume);
         let uniform = stiffness / (s + TAU * m.tuning / m.leakage);
         let mut z = DMatrix::from_element(self.count, self.count, uniform);
+        let loss = cavity::loss(self.project.interior.lining, s.im / TAU);
         for mode in &self.modes {
-            let v = stiffness * s / (s * s + s * (mode.omega / self.q) + mode.omega.powi(2));
+            let v = stiffness * s
+                / (s * s
+                    + s * (mode.omega / self.q + loss * mode.participation)
+                    + mode.omega.powi(2));
             for j in 0..self.count {
                 let column = v * mode.weight[j];
                 for i in 0..self.count {

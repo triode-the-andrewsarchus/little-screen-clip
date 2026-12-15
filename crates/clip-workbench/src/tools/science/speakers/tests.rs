@@ -608,3 +608,57 @@ fn opposed_hex_import_rotates_older_front_and_back_projects() {
         p
     );
 }
+
+#[test]
+fn routed_port_clearance_does_not_use_straight_projection() {
+    let mut p = Project {
+        fixed: true,
+        depth: 425.,
+        length: 585.,
+        ..Default::default()
+    };
+    p.interior.bends = 1;
+    p.interior.turn = 310.;
+    let g = Geometry::new(&p, p.size().unwrap());
+    assert!(g.faults(&p).is_empty(), "{:?}", g.faults(&p));
+    let o = *g.openings.last().unwrap();
+    let path = g.route(o);
+    near(path.legs().map(|s| s.length()).sum(), p.length);
+    assert!(g.in_duct(o.center[0], 200., 310.));
+    assert!(!g.in_duct(o.center[0], o.center[1], 380.));
+    assert!(field(&p, 0.).speed.is_finite());
+    p.interior.turn = 416.;
+    assert!(!Geometry::new(&p, p.size().unwrap()).faults(&p).is_empty());
+}
+
+#[test]
+fn double_return_has_three_legs_and_slot_stock_includes_miters() {
+    let mut p = Project {
+        fixed: true,
+        depth: 480.,
+        length: 680.,
+        ..Default::default()
+    };
+    p.interior.bends = 2;
+    p.interior.turn = 350.;
+    p.interior.rise = 190.;
+    for slot in [false, true] {
+        p.vent.slot = slot;
+        let g = Geometry::new(&p, p.size().unwrap());
+        assert!(g.faults(&p).is_empty(), "{:?}", g.faults(&p));
+        let path = g.route(*g.openings.last().unwrap());
+        near(path.end().x, 210.);
+        near(path.legs().map(|s| s.length()).sum(), p.length);
+        assert_eq!(
+            g.stock_csv()
+                .matches(if slot {
+                    "Duct side blank"
+                } else {
+                    "Round tube leg"
+                })
+                .count(),
+            3
+        );
+        assert!(field(&p, 0.).speed.is_finite());
+    }
+}

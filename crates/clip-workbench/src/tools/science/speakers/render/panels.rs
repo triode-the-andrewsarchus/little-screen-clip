@@ -31,6 +31,38 @@ impl Canvas<'_> {
             self.polygon(&[a, b, b + delta, a + delta], false);
         }
     }
+    pub(super) fn dividers(&mut self) {
+        let g = self.body;
+        for s in g.boards() {
+            let n = s.normal() * g.wall / 2.;
+            // Subdivide to follow the changes of width on hexagonal sides.
+            let steps = if g.shape == super::Shape::Hexagon {
+                20
+            } else {
+                1
+            };
+            let edge = |i| {
+                let p = s.a + (s.b - s.a) * (i as f64 / steps as f64);
+                let width = g.panel_span(p.y);
+                [-1., 1.].map(|sign| {
+                    V::new(
+                        ((g.width + sign * width) / 2.) as f32,
+                        (p.y - n.y) as f32,
+                        (p.x - n.x) as f32,
+                    )
+                })
+            };
+            for i in 0..steps {
+                let [a, b] = edge(i);
+                let [c, d] = edge(i + 1);
+                self.prism(
+                    &[a, b, d, c],
+                    V::new(0., 2. * n.y as f32, 2. * n.x as f32),
+                    false,
+                );
+            }
+        }
+    }
     pub(super) fn plank(&mut self, points: &[[f64; 2]], z: f32, t: f32, baffle: bool) {
         let points = points
             .iter()

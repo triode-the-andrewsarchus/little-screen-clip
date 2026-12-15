@@ -11,9 +11,9 @@ use std::{
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Settings {
-    spatial: bool,
-    angle: f64,
-    q: f64,
+    pub spatial: bool,
+    pub angle: f64,
+    pub q: f64,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -136,9 +136,16 @@ impl Study {
                 },
             )
             .on_hover_text(status);
-        } else if !self.curve.modes.is_empty() {
+        } else {
+            self.curve.mode_caption(ui);
+        }
+    }
+}
+
+impl Curve {
+    pub fn mode_caption(&self, ui: &mut Ui) {
+        if !self.modes.is_empty() {
             let modes = self
-                .curve
                 .modes
                 .iter()
                 .map(|hz| format!("{hz:.0}"))

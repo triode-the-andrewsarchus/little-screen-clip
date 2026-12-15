@@ -98,6 +98,7 @@ impl Canvas<'_> {
             g.depth as f32,
             g.wall as f32,
         );
+        self.dividers();
         for rib in &g.ribs {
             self.plank(rib, g.brace_z as f32, t, false);
         }

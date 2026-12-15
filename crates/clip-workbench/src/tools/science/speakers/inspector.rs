@@ -166,6 +166,10 @@ fn depth_help(ui: &mut Ui, p: &mut Project, u: Units) {
         if g.faults(p).is_empty() {
             return;
         }
+        if g.folded() {
+            ui.weak("Check bend clearance in Interior → Duct.");
+            return;
+        }
         let gap = g.rear_gap(false);
         blocked = gap <= 0.;
         if blocked {

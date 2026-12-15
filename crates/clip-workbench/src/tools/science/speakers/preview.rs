@@ -27,6 +27,11 @@ pub(super) struct Preview {
     ready: Option<(Request, Drawing)>,
 }
 impl Preview {
+    pub fn cutaway(&mut self) {
+        if !self.camera.open {
+            self.camera.reset(true);
+        }
+    }
     fn controls(&mut self, ui: &mut Ui) {
         let c = &mut self.camera;
         ui.horizontal_wrapped(|ui| {

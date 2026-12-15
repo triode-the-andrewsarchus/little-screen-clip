@@ -7,6 +7,7 @@ mod chart;
 mod design;
 mod geometry;
 mod inspector;
+mod interior;
 mod preview;
 mod projects;
 mod render;
@@ -30,6 +31,7 @@ use units::Units;
 enum Page {
     #[default]
     Design,
+    Interior,
     Graphs,
     Build,
 }
@@ -44,6 +46,7 @@ pub(super) struct Cabinet {
     units: Units,
     keep_box: bool,
     charts: Charts,
+    editor: interior::Editor,
     settings: simulation::Settings,
     current: simulation::Simulation,
     comparison: simulation::Simulation,
@@ -84,7 +87,7 @@ impl Study {
         let hz =
             |v: Option<f64>| v.map_or_else(|| "Outside range".to_owned(), |n| format!("{n:.1} Hz"));
         if s.fb > 0. {
-            read(ui, "Tuning", hz(Some(s.fb)));
+            read(ui, "Nominal Fb", hz(Some(s.fb)));
             read(ui, "Port length", u.length(s.length));
         } else {
             read(ui, "Fc", hz(Some(c.model.fc)));
@@ -140,11 +143,24 @@ impl Cabinet {
         let remaining = height - (ui.cursor().top() - top) - 2.;
         let width = (ui.available_width() * 0.275).clamp(298., 410.);
         layout::split(ui, remaining, width, |left, right| {
-            self.inspector(left);
+            if self.page == Page::Interior {
+                self.settings.spatial = true;
+                self.editor
+                    .controls(left, &mut self.project, self.settings, self.units);
+            } else {
+                self.inspector(left);
+            }
+            self.editor.sync(right, self.project, self.settings);
             match self.current.study(right, self.project, self.settings) {
                 Ok(study) => self.workspace(right, remaining, &study),
                 Err(error) => {
                     right.colored_label(right.visuals().warn_fg_color, error);
+                    if right.button("Edit cabinet").clicked() {
+                        self.page = Page::Design;
+                    }
+                    if right.button("Clear interior").clicked() {
+                        self.project.interior = Default::default();
+                    }
                 }
             }
         });
@@ -219,6 +235,13 @@ impl Cabinet {
         let top = ui.cursor().top();
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.page, Page::Design, "Design");
+            if ui
+                .selectable_value(&mut self.page, Page::Interior, "Interior")
+                .changed()
+            {
+                self.preview.cutaway();
+                self.settings.spatial = true;
+            }
             ui.selectable_value(&mut self.page, Page::Graphs, "Graphs");
             ui.selectable_value(&mut self.page, Page::Build, "Baffle & cuts");
             ui.separator();
@@ -254,6 +277,9 @@ impl Cabinet {
                 }
             }
         });
+        if self.page == Page::Interior {
+            return self.interior_page(ui, height - (ui.cursor().top() - top) - 2., study);
+        }
         if self.page == Page::Build {
             return self.build(ui, height - (ui.cursor().top() - top) - 2., study);
         }
@@ -273,6 +299,7 @@ impl Cabinet {
         let h = height - (ui.cursor().top() - top) - 2.;
         let curves = Curves {
             current: &study.curve,
+            proposed: false,
             pinned: pinned
                 .as_ref()
                 .filter(|s| complete && s.status.is_none())
@@ -280,6 +307,7 @@ impl Cabinet {
             complete,
         };
         match self.page {
+            Page::Interior => unreachable!(),
             Page::Build => self.build(ui, h, study),
             Page::Graphs => {
                 self.charts.show(ui, &curves, h - 27., false);
@@ -372,6 +400,9 @@ impl Cabinet {
         read(ui, "Ducts", u.volume(study.size.vents));
         if study.size.braces > 0. {
             read(ui, "Bracing", u.volume(study.size.braces));
+        }
+        if study.size.panels > 0. {
+            read(ui, "Interior panels", u.volume(study.size.panels));
         }
         read(ui, "Other", u.volume(self.project.extra));
         ui.separator();

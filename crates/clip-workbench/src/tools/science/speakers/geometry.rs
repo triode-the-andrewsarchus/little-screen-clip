@@ -92,6 +92,7 @@ impl Opening {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Geometry {
+    pub interior: super::interior::Interior,
     pub shape: Shape,
     pub opposed: bool,
     pub brace: Brace,
@@ -225,9 +226,15 @@ impl Geometry {
         } else {
             p.driver.depth
         };
-        let first = driver_end.max(size.length).max(p.wall);
+        let reach = if p.interior.bends > 0 && p.vented {
+            p.interior.turn + p.vent.outside(p.wall)[1] * 0.5
+        } else {
+            size.length
+        };
+        let first = driver_end.max(reach).max(p.wall);
         let brace_z = ((first + last) * 0.5).min(last).max(p.wall);
         Self {
+            interior: p.interior,
             shape: p.shape,
             opposed: p.opposed,
             brace: p.brace,
@@ -316,7 +323,13 @@ impl Geometry {
         self.openings
             .iter()
             .filter(|o| o.driver() == driver)
-            .map(|&o| self.limit(o) - reach)
+            .map(|&o| {
+                if driver {
+                    self.limit(o) - reach
+                } else {
+                    self.port_gap(o)
+                }
+            })
             .fold(f64::INFINITY, f64::min)
     }
     pub fn faults(&self, p: &Project) -> Vec<String> {
@@ -337,7 +350,7 @@ impl Geometry {
                 errors.push(
                     "Port shorter than the baffle. Increase port area or lower tuning.".into(),
                 );
-            } else if self.rear_gap(false) <= 0. {
+            } else if !self.folded() && self.rear_gap(false) <= 0. {
                 errors.push(format!(
                     "Port hits a panel or basket. Preview clipped by {:.1} mm.",
                     -self.rear_gap(false)
@@ -345,6 +358,7 @@ impl Geometry {
             }
         }
         self.check_bracing(&mut errors);
+        self.interior_faults(&mut errors);
         for (i, &a) in self.openings.iter().enumerate() {
             if !self.fits(p, a) {
                 errors.push(format!("{} is too close to a cabinet edge.", a.name()));
@@ -474,21 +488,49 @@ impl Geometry {
             };
             parts.push(Panel::one("Brace blank", width, height));
         }
+        for piece in self.boards() {
+            parts.push(Panel::one(
+                "Interior blank",
+                self.blank_width(piece),
+                piece.length(),
+            ));
+        }
         if let Some(slot) = self.openings.iter().find(|a| a.slot) {
             let count = self.openings.iter().filter(|a| a.slot).count() * 2;
-            let d = self.length - self.wall;
-            parts.push(Panel {
-                count,
-                name: "Duct top / bottom",
-                w: slot.outer[0],
-                h: d,
-            });
-            parts.push(Panel {
-                count,
-                name: "Duct sides",
-                w: slot.cut[1],
-                h: d,
-            });
+            for (i, leg) in self.route(*slot).legs().enumerate() {
+                // Blanks extend to the long points of each 45° miter.
+                let start = if i == 0 {
+                    -self.wall
+                } else {
+                    slot.outer[1] / 2.
+                };
+                let end = if i < self.interior.bends {
+                    slot.outer[1] / 2.
+                } else {
+                    0.
+                };
+                let d = leg.length() + start + end;
+                parts.push(Panel {
+                    count,
+                    name: if self.folded() {
+                        "Duct face blank"
+                    } else {
+                        "Duct top / bottom"
+                    },
+                    w: slot.outer[0],
+                    h: d,
+                });
+                parts.push(Panel {
+                    count,
+                    name: if self.folded() {
+                        "Duct side blank"
+                    } else {
+                        "Duct sides"
+                    },
+                    w: slot.cut[1],
+                    h: d,
+                });
+            }
         }
         parts
     }
@@ -504,13 +546,16 @@ impl Geometry {
         }
         if let Some(tube) = self.openings.iter().find(|a| !a.driver() && !a.slot) {
             let count = self.openings.iter().filter(|a| !a.driver()).count();
-            let _ = writeln!(
-                csv,
-                "Round tube (OD x length),{count},{:.3},{:.3},{:.3}",
-                tube.outer[0],
-                self.length,
-                (tube.outer[0] - self.bore) / 2.
-            );
+            for (index, leg) in self.route(*tube).legs().enumerate() {
+                let _ = writeln!(
+                    csv,
+                    "Round tube leg {} (OD x centerline),{count},{:.3},{:.3},{:.3}",
+                    index + 1,
+                    tube.outer[0],
+                    leg.length(),
+                    (tube.outer[0] - self.bore) / 2.
+                );
+            }
         }
         csv
     }
@@ -540,7 +585,10 @@ impl Geometry {
         path
     }
     pub fn svg(&self) -> String {
-        let w = if self.opposed {
+        let section = self.boards().next().is_some() || self.folded();
+        let w = if section {
+            self.width.max(self.depth)
+        } else if self.opposed {
             self.width.max(self.depth - 2. * self.wall)
         } else {
             self.width
@@ -578,12 +626,49 @@ impl Geometry {
             groups.push_str("</g>");
             y += h;
         }
+        if section {
+            y += 10.;
+            let _ = writeln!(
+                groups,
+                r#"<g transform="translate(0 {y})"><title>Interior side layout · front at left · duct centerlines</title>"#
+            );
+            self.interior_outline(&mut groups);
+            groups.push_str("</g>");
+            y += h;
+        }
         format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}mm" height="{y}mm" viewBox="0 0 {w} {y}">
 <title>Baffles and bracing · millimetres</title>
 <g stroke="black" stroke-width="0.1" fill="none">{groups}</g></svg>
 "#
         )
+    }
+    fn interior_outline(&self, groups: &mut String) {
+        let h = self.height;
+        let (k, s) = self.shape.slope(h);
+        let mut outline = vec![[0., 0.], [self.depth - k * s, 0.]];
+        if k > 0. && k < h {
+            outline.push([self.depth, k]);
+        }
+        outline.extend([[self.depth, h], [0., h]]);
+        polygon(groups, &outline);
+        for board in self.boards() {
+            let n = board.normal() * self.wall / 2.;
+            polygon(
+                groups,
+                &[board.a - n, board.a + n, board.b + n, board.b - n]
+                    .map(Into::into)
+                    .to_vec(),
+            );
+        }
+        for &o in self.openings.iter().filter(|o| !o.driver()) {
+            let path = self.route(o);
+            groups.push_str(r#"<polyline stroke-dasharray="4 2" points=""#);
+            for v in &path.nodes[..=path.legs] {
+                let _ = write!(groups, "{},{} ", v.x, v.y);
+            }
+            groups.push_str("\"/>");
+        }
     }
     fn brace_paths(&self) -> Vec<Polygon> {
         match self.brace {
