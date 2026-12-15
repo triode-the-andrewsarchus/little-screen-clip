@@ -1,7 +1,6 @@
 use clip_ui::buttons::ButtonRole;
 use egui::{Key, Modifiers, Ui};
 use little_clip_core::palette::AppPalette;
-use std::sync::atomic::Ordering;
 
 use super::super::{FileManager, display_path};
 use super::{Decision, Kind, Transfers};
@@ -125,8 +124,7 @@ impl Transfers {
                     .add(ButtonRole::Secondary.button("Cancel operation", palette))
                     .clicked()
                 {
-                    running.control.cancelled.store(true, Ordering::Relaxed);
-                    running.control.decision_ready.notify_all();
+                    running.control.cancel();
                 }
             });
         }
@@ -276,21 +274,11 @@ impl Transfers {
             });
         cancel |= ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
         if cancel {
-            running.control.cancelled.store(true, Ordering::Relaxed);
-        }
-        let decided = decision.is_some();
-        if let Some(decision) = decision {
-            running
-                .control
-                .progress
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .decision = Some((decision, running.apply_all));
+            running.control.cancel();
+        } else if let Some(decision) = decision {
+            running.control.decide(decision, running.apply_all);
             self.conflict_name.clear();
             self.conflict_error = None;
-        }
-        if cancel || decided {
-            running.control.decision_ready.notify_all();
         }
     }
 

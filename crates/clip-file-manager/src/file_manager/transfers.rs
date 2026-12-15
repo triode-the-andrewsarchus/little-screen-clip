@@ -1,7 +1,7 @@
 //! Serialized batches, cooperative cancellation, and explicit conflict decisions.
 
 pub(super) mod clipboard;
-mod copy;
+use clip_transfers::{Control, Decision, copy};
 #[cfg(test)]
 mod tests;
 mod trash_support;
@@ -9,8 +9,8 @@ pub(super) mod ui;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use super::system_route::Admission;
@@ -49,67 +49,6 @@ struct Batch {
     expected: Option<BTreeMap<PathBuf, Option<super::filesystem::Identity>>>,
     native_drop: Option<u64>,
     search_guards: HashMap<PathBuf, super::search::SourceGuard>,
-}
-
-#[derive(Clone, Debug)]
-pub(super) enum Decision {
-    Replace,
-    Skip,
-    Name(std::ffi::OsString),
-}
-
-#[derive(Clone)]
-pub(super) struct Conflict {
-    source: PathBuf,
-    destination: PathBuf,
-}
-
-#[derive(Default)]
-pub(super) struct Progress {
-    title: String,
-    current: PathBuf,
-    done: usize,
-    total: usize,
-    bytes: u64,
-    conflict: Option<Conflict>,
-    decision: Option<(Decision, bool)>,
-}
-
-#[derive(Default)]
-struct Control {
-    cancelled: AtomicBool,
-    progress: Mutex<Progress>,
-    decision_ready: Condvar,
-}
-
-impl Control {
-    fn check(&self) -> Result<(), String> {
-        if self.cancelled.load(Ordering::Relaxed) {
-            Err("Cancelled".into())
-        } else {
-            Ok(())
-        }
-    }
-
-    fn conflict(&self, source: &Path, destination: &Path) -> Result<(Decision, bool), String> {
-        let mut progress = self.progress.lock().unwrap_or_else(|e| e.into_inner());
-        progress.conflict = Some(Conflict {
-            source: source.into(),
-            destination: destination.into(),
-        });
-        loop {
-            self.check()?;
-            if let Some(decision) = progress.decision.take() {
-                progress.conflict = None;
-                return Ok(decision);
-            }
-            progress = self
-                .decision_ready
-                .wait_timeout(progress, Duration::from_millis(100))
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
-        }
-    }
 }
 
 #[derive(Default)]
@@ -234,12 +173,7 @@ impl Transfers {
             && !naming_busy
             && let Some(batch) = self.queue.pop_front()
         {
-            let control = Arc::new(Control::default());
-            *control.progress.lock().unwrap_or_else(|e| e.into_inner()) = Progress {
-                title: batch.kind.title().into(),
-                total: batch.sources.len(),
-                ..Default::default()
-            };
+            let control = Arc::new(Control::new(batch.kind.title().into(), batch.sources.len()));
             self.running = Some(Running {
                 batch,
                 control,

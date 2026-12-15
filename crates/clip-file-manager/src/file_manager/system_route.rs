@@ -1,56 +1,7 @@
 //! Mutation admission for kernel interfaces; content readers use core's pinned policy.
 use super::JobError;
-use little_clip_core::kernel_interface::require_content;
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
-};
+pub(super) use clip_transfers::{batch, tree};
 use std::{sync::mpsc, time::Duration};
-
-pub(super) fn tree(path: &Path, cancelled: &AtomicBool) -> Result<(), String> {
-    let mut stack = vec![path.to_path_buf()];
-    let mut visited = BTreeSet::new();
-    let mut count = 0;
-    while let Some(path) = stack.pop() {
-        if cancelled.load(Ordering::Relaxed) {
-            return Err("Cancelled".into());
-        }
-        count += 1;
-        if count > 200_000 {
-            return Err("Safety preflight exceeds 200,000 entries; choose a smaller batch".into());
-        }
-        match require_content(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(format!("{}: {error}", path.display())),
-        }
-        let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-        if metadata.is_dir() {
-            use std::os::unix::fs::MetadataExt;
-            if !visited.insert((metadata.dev(), metadata.ino())) {
-                return Err("Repeated directory in safety preflight".into());
-            }
-            for child in std::fs::read_dir(&path).map_err(|e| e.to_string())? {
-                stack.push(child.map_err(|e| e.to_string())?.path());
-            }
-        }
-    }
-    Ok(())
-}
-pub(super) fn batch(
-    sources: &[PathBuf],
-    destination: Option<&Path>,
-    cancelled: &AtomicBool,
-) -> Result<(), String> {
-    if let Some(destination) = destination {
-        require_content(destination).map_err(|e| e.to_string())?;
-    }
-    for source in sources {
-        tree(source, cancelled)?;
-    }
-    Ok(())
-}
 
 type AdmissionResult = mpsc::Receiver<Result<Result<(), String>, JobError>>;
 
@@ -97,7 +48,10 @@ impl Admission {
 pub(super) mod tests {
     use super::super::BackgroundJobs;
     use super::*;
-    use std::sync::{Arc, atomic::AtomicUsize};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     /// A worker held behind a channel, so saturation tests need no timing guess.
     pub(in crate::file_manager) struct BlockedJobs {

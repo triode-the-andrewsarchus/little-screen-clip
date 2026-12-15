@@ -165,7 +165,7 @@ fn conflicts_skip_replace_and_alternate_name_without_losing_source() {
         Some(target.clone())
     );
     assert_eq!(fs::read(&target).unwrap(), b"new");
-    control.progress.lock().unwrap().decision = Some((Decision::Name("another".into()), false));
+    control.decide(Decision::Name("another".into()), false);
     assert_eq!(
         copy::transfer(
             &source,
@@ -238,8 +238,7 @@ fn source_context_is_rechecked_after_conflict_before_destination_installation() 
     let deadline = Instant::now() + Duration::from_secs(5);
     while control.progress.lock().unwrap().conflict.is_none() {
         if Instant::now() >= deadline {
-            control.cancelled.store(true, Ordering::Relaxed);
-            control.decision_ready.notify_all();
+            control.cancel();
             let _ = worker.join();
             panic!("copy worker never requested a conflict choice");
         }
@@ -252,8 +251,7 @@ fn source_context_is_rechecked_after_conflict_before_destination_installation() 
         super::super::filesystem::identity(&fs::symlink_metadata(&source).unwrap()),
         expected_leaf
     );
-    control.progress.lock().unwrap().decision = Some((Decision::Replace, false));
-    control.decision_ready.notify_all();
+    control.decide(Decision::Replace, false);
     assert!(
         worker
             .join()

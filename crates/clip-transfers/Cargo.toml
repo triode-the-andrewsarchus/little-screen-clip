@@ -1,0 +1,16 @@
+[package]
+name = "clip-transfers"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+little-clip-core = { path = "../little-clip-core" }
+uuid.workspace = true
+tempfile = "3.27"
+libc = "0.2"
+trash = "5.3.0"
+
+[lints]
+workspace = true

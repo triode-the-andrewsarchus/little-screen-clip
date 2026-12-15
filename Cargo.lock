@@ -1665,6 +1665,7 @@ dependencies = [
  "clip-search",
  "clip-similarity",
  "clip-studios",
+ "clip-transfers",
  "clip-ui",
  "csv",
  "eframe",
@@ -1850,6 +1851,17 @@ dependencies = [
  "tracing",
  "uuid",
  "webpx",
+]
+
+[[package]]
+name = "clip-transfers"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "little-clip-core",
+ "tempfile",
+ "trash",
+ "uuid",
 ]
 
 [[package]]

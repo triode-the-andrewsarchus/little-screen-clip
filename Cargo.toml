@@ -15,6 +15,7 @@ members = [
     "crates/clip-workbench",
     "crates/clip-ui",
     "crates/clip-inference",
+    "crates/clip-transfers",
     "crates/clip-similarity",
     "crates/clip-studios",
     "crates/clip-search",

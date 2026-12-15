@@ -7,20 +7,23 @@ use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 
 use super::{Control, Decision};
-use crate::file_manager::filesystem::{Identity, identity, rename_noreplace};
+use little_clip_core::{
+    file_inventory::{Identity, identity},
+    file_source::rename_noreplace,
+};
 
-pub(super) fn transfer(
+pub fn transfer(
     source: &Path,
     directory: &Path,
     moving: bool,
     control: &Control,
     policy: &mut Option<Decision>,
-    source_check: &crate::file_source::ReadCheck,
+    source_check: &little_clip_core::file_source::ReadCheck,
 ) -> Result<Option<PathBuf>, String> {
     let parent = little_clip_core::kernel_interface::pin_content_directory(directory)
         .map_err(|e| e.to_string())?;
     let anchor = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd()));
-    super::super::system_route::tree(source, &control.cancelled)?;
+    crate::tree(source, &control.cancelled)?;
     let (source, target, expected) = plan(source, &anchor)?;
     if moving && target == source {
         return Ok(None);
@@ -36,7 +39,7 @@ pub(super) fn transfer(
     if identity(&fs::symlink_metadata(&source).map_err(|e| e.to_string())?) != expected {
         return Err("Source changed while choosing a destination".into());
     }
-    super::super::system_route::tree(&source, &control.cancelled)?;
+    crate::tree(&source, &control.cancelled)?;
     let name = target.file_name().ok_or("Missing destination filename")?;
     let anchored_target = anchor.join(name);
     let display_target = fs::read_link(&anchor)
@@ -80,7 +83,7 @@ fn install_transfer(
     moving: bool,
     replace: bool,
     control: &Control,
-    source_check: &crate::file_source::ReadCheck,
+    source_check: &little_clip_core::file_source::ReadCheck,
 ) -> Result<(), String> {
     source_check.validate(&control.cancelled)?;
     if moving && !replace {
@@ -107,7 +110,7 @@ fn install_transfer(
         source_check.validate(&control.cancelled).map_err(|error| {
             format!(
                 "Destination copied to {}; source retained: {error}",
-                super::super::display_path(display_target)
+                little_clip_core::path_address::display_path(display_target)
             )
         })?;
         finish_move(source, display_target, &identities, control)?;
@@ -124,7 +127,7 @@ fn finish_move(
     if control.check().is_err() {
         return Err(format!(
             "Destination copied to {}; source retained after cancellation",
-            super::super::display_path(target)
+            little_clip_core::path_address::display_path(target)
         ));
     }
     remove_verified_source(source, identities, control)
@@ -133,7 +136,7 @@ fn finish_move(
 
 // Shared with native outgoing moves: quarantine the exact source before deleting,
 // then validate every entry and recover without overwriting a recreated path.
-pub(super) fn remove_verified_source(
+pub fn remove_verified_source(
     source: &Path,
     identities: &BTreeMap<PathBuf, Identity>,
     control: &Control,
@@ -147,11 +150,11 @@ pub(super) fn remove_verified_source(
         let recovery = match rename_noreplace(&quarantine, source) {
             Ok(()) => format!(
                 "remaining source restored at {}",
-                super::super::display_path(source)
+                little_clip_core::path_address::display_path(source)
             ),
             Err(_) => format!(
                 "remaining source preserved at {}",
-                super::super::display_path(&quarantine)
+                little_clip_core::path_address::display_path(&quarantine)
             ),
         };
         return Err(format!("Source removal failed: {error}; {recovery}"));
@@ -236,6 +239,9 @@ fn destination(
             Decision::Skip => return Ok(None),
             Decision::Replace => return Ok(Some((target, true))),
             Decision::Name(name) => {
+                if Path::new(&name).file_name() != Some(name.as_os_str()) {
+                    return Err("Invalid transfer filename".into());
+                }
                 target = target
                     .parent()
                     .ok_or("Missing destination folder")?
@@ -309,8 +315,8 @@ fn copy_file(
     metadata: &Metadata,
     control: &Control,
 ) -> Result<(), String> {
-    let mut input =
-        crate::file_source::open_regular_file(source, false).map_err(|e| e.to_string())?;
+    let mut input = little_clip_core::file_source::open_regular_file(source, false)
+        .map_err(|e| e.to_string())?;
     if identity(&input.metadata().map_err(|e| e.to_string())?) != identity(metadata) {
         return Err("Source changed before copying".into());
     }
@@ -353,7 +359,7 @@ fn preserve_metadata(file: &fs::File, metadata: &Metadata) -> Result<(), String>
     file.set_times(times).map_err(|e| e.to_string())
 }
 
-pub(super) fn verify_sources<'a>(
+pub fn verify_sources<'a>(
     identities: impl IntoIterator<Item = (&'a PathBuf, &'a Identity)>,
     control: &Control,
 ) -> Result<(), String> {
@@ -363,7 +369,7 @@ pub(super) fn verify_sources<'a>(
         if identity(&metadata) != *expected {
             return Err(format!(
                 "Source changed during transfer: {}",
-                super::super::display_path(path)
+                little_clip_core::path_address::display_path(path)
             ));
         }
     }
@@ -374,7 +380,7 @@ fn install(staged: &Path, target: &Path, replace: bool, control: &Control) -> Re
     if !replace {
         return rename_noreplace(staged, target).map_err(|e| e.to_string());
     }
-    super::super::system_route::tree(target, &control.cancelled)?;
+    crate::tree(target, &control.cancelled)?;
     let backup = private_name(target, "replaced")?;
     let parent = backup.parent().ok_or("Missing backup directory")?;
     let name = backup.file_name().ok_or("Missing backup filename")?;
@@ -393,7 +399,7 @@ fn install(staged: &Path, target: &Path, replace: bool, control: &Control) -> Re
                 Ok(()) => "was restored".into(),
                 Err(error) => format!(
                     "is preserved at {} (restore failed: {error})",
-                    super::super::display_path(&recovery_path())
+                    little_clip_core::path_address::display_path(&recovery_path())
                 ),
             }
         ));
@@ -401,12 +407,12 @@ fn install(staged: &Path, target: &Path, replace: bool, control: &Control) -> Re
     remove(&backup).map_err(|e| {
         format!(
             "Destination installed; previous destination remains at {}: {e}",
-            super::super::display_path(&recovery_path())
+            little_clip_core::path_address::display_path(&recovery_path())
         )
     })
 }
 
-pub(super) fn remove(path: &Path) -> std::io::Result<()> {
+pub fn remove(path: &Path) -> std::io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     if metadata.is_dir() {
         fs::remove_dir_all(path)
@@ -418,6 +424,27 @@ pub(super) fn remove(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conflict_names_cannot_redirect_a_transfer() {
+        let root = tempfile::tempdir().unwrap();
+        let existing = root.path().join("existing");
+        fs::write(&existing, b"original").unwrap();
+        for name in ["", "..", "nested/name", "/absolute", "../escape"] {
+            let control = Control::default();
+            control.decide(Decision::Name(name.into()), false);
+            assert!(
+                destination(
+                    &existing,
+                    existing.clone(),
+                    root.path(),
+                    &control,
+                    &mut None
+                )
+                .is_err()
+            );
+        }
+    }
     #[test]
     fn replacement_refuses_protected_destination_references_without_changing_them() {
         let root = tempfile::tempdir().unwrap();
