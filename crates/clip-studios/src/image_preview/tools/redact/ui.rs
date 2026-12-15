@@ -12,12 +12,7 @@ impl ImagePreviewState {
                 ];
 
                 for (mode, label) in modes {
-                    let is_active = self.redaction_state.tool_type == mode;
-                    let btn = crate::ui_ext::mode_tab_button(label, is_active, palette);
-
-                    if ui.add(btn).clicked() {
-                        self.redaction_state.tool_type = mode;
-                    }
+clip_ui::buttons::choice(ui,&mut self.redaction_state.tool_type,mode,label);
                 }
             });
 

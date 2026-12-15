@@ -387,18 +387,13 @@ impl ScriptEditor {
             }
             if ui
                 .add(
-                    clip_ui::ui_ext::icon_button(
-                        Icon::Search,
-                        clip_ui::ui_ext::CONTROL_ICON_SIZE,
-                        if self.search_open {
-                            colors.accent
-                        } else {
-                            colors.raised
-                        },
-                        None,
+                    clip_ui::buttons::selection_button(
+                        Some(Icon::Search),
+                        "",
+                        self.search_open,
                         palette,
                     )
-                    .compact(),
+                    .min_size(egui::Vec2::splat(crate::ui_ext::COMPACT_CONTROL_HEIGHT)),
                 )
                 .on_hover_text("Find and replace (Ctrl+F)")
                 .clicked()

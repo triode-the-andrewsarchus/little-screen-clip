@@ -16,13 +16,14 @@ impl ImagePreviewState {
         );
         ui.horizontal_wrapped(|ui| {
             for pal in RetroPalette::all() {
-                let sel = self.creative_fx_state.dither_params.palette == *pal;
-                if ui
-                    .add(creative_fx_choice_button(pal.label(), sel, palette))
-                    .clicked()
-                    && !sel
+                if clip_ui::buttons::choice(
+                    ui,
+                    &mut self.creative_fx_state.dither_params.palette,
+                    *pal,
+                    pal.label(),
+                )
+                .changed()
                 {
-                    self.creative_fx_state.dither_params.palette = *pal;
                     self.creative_fx_state.mark_custom();
                 }
             }
@@ -37,13 +38,14 @@ impl ImagePreviewState {
         );
         ui.horizontal_wrapped(|ui| {
             for method in DitherMethod::all() {
-                let sel = self.creative_fx_state.dither_params.method == *method;
-                if ui
-                    .add(creative_fx_choice_button(method.label(), sel, palette))
-                    .clicked()
-                    && !sel
+                if clip_ui::buttons::choice(
+                    ui,
+                    &mut self.creative_fx_state.dither_params.method,
+                    *method,
+                    method.label(),
+                )
+                .changed()
                 {
-                    self.creative_fx_state.dither_params.method = *method;
                     self.creative_fx_state.mark_custom();
                 }
             }
@@ -58,17 +60,14 @@ impl ImagePreviewState {
         );
         ui.horizontal_wrapped(|ui| {
             for scale in [1u32, 2, 3, 4] {
-                let sel = self.creative_fx_state.dither_params.pixel_scale == scale;
-                if ui
-                    .add(creative_fx_choice_button(
-                        format!("{}×", scale),
-                        sel,
-                        palette,
-                    ))
-                    .clicked()
-                    && !sel
+                if clip_ui::buttons::choice(
+                    ui,
+                    &mut self.creative_fx_state.dither_params.pixel_scale,
+                    scale,
+                    format!("{}×", scale),
+                )
+                .changed()
                 {
-                    self.creative_fx_state.dither_params.pixel_scale = scale;
                     self.creative_fx_state.mark_custom();
                 }
             }

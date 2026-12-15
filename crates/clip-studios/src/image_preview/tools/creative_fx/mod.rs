@@ -84,8 +84,6 @@ pub struct CreativeFxThumbnailMsg {
     pub rgba: RgbaImage,
 }
 
-use crate::ui_ext::mode_tab_button as creative_fx_choice_button;
-
 fn creative_fx_icon(effect: CreativeFxType) -> crate::icons::Icon {
     use crate::icons::Icon;
     match effect {
@@ -111,7 +109,7 @@ fn render_creative_fx_mask_button(
     width: f32,
     palette: &AppPalette,
 ) -> egui::Response {
-    let button = crate::ui_ext::mode_tab_button_icon(Some(icon), label, active, palette)
+    let button = clip_ui::buttons::selection_button(Some(icon), label, active, palette)
         .min_size(Vec2::new(width, crate::ui_ext::CONTROL_HEIGHT));
     ui.add_enabled(!loading, button)
 }

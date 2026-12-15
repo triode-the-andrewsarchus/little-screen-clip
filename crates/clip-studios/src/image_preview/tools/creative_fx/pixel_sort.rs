@@ -21,13 +21,14 @@ impl ImagePreviewState {
                 (PixelSortDirection::Diagonal, "Diagonal"),
             ];
             for (d, label) in dirs {
-                let sel = self.creative_fx_state.pixel_sort_params.direction == d;
-                if ui
-                    .add(creative_fx_choice_button(label, sel, palette))
-                    .clicked()
-                    && !sel
+                if clip_ui::buttons::choice(
+                    ui,
+                    &mut self.creative_fx_state.pixel_sort_params.direction,
+                    d,
+                    label,
+                )
+                .changed()
                 {
-                    self.creative_fx_state.pixel_sort_params.direction = d;
                     self.creative_fx_state.mark_custom();
                 }
             }
@@ -47,13 +48,14 @@ impl ImagePreviewState {
                 (PixelSortCriteria::Saturation, "Saturation"),
             ];
             for (c, label) in crit {
-                let sel = self.creative_fx_state.pixel_sort_params.criteria == c;
-                if ui
-                    .add(creative_fx_choice_button(label, sel, palette))
-                    .clicked()
-                    && !sel
+                if clip_ui::buttons::choice(
+                    ui,
+                    &mut self.creative_fx_state.pixel_sort_params.criteria,
+                    c,
+                    label,
+                )
+                .changed()
                 {
-                    self.creative_fx_state.pixel_sort_params.criteria = c;
                     self.creative_fx_state.mark_custom();
                 }
             }
@@ -72,13 +74,14 @@ impl ImagePreviewState {
                 (PixelSortOrder::Descending, "Descending"),
             ];
             for (o, label) in orders {
-                let sel = self.creative_fx_state.pixel_sort_params.order == o;
-                if ui
-                    .add(creative_fx_choice_button(label, sel, palette))
-                    .clicked()
-                    && !sel
+                if clip_ui::buttons::choice(
+                    ui,
+                    &mut self.creative_fx_state.pixel_sort_params.order,
+                    o,
+                    label,
+                )
+                .changed()
                 {
-                    self.creative_fx_state.pixel_sort_params.order = o;
                     self.creative_fx_state.mark_custom();
                 }
             }

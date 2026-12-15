@@ -259,7 +259,12 @@ if clip_ui::buttons::toggle(ui, &mut show_diffs, "Diffs")
                     );
                     for &w in &[8, 16, 32] {
                         let is_active = self.bytes_per_row == w;
-                        let btn = crate::mode_tab_button(format!("{}B", w), is_active, palette);
+                        let btn = clip_ui::buttons::selection_button(
+                            None,
+                            format!("{}B", w),
+                            is_active,
+                            palette,
+                        );
                         if ui.add(btn).clicked() {
                             self.set_bytes_per_row(w);
                         }

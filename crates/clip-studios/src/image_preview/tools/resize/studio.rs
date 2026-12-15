@@ -110,7 +110,7 @@ impl ImagePreviewState {
                 } else {
                     "Aspect ratio unlocked"
                 };
-                let lock_button = crate::ui_ext::mode_tab_button_icon(
+                let lock_button = clip_ui::buttons::selection_button(
                     Some(lock_icon),
                     lock_label,
                     self.resize_state.lock_aspect,
@@ -248,7 +248,8 @@ impl ImagePreviewState {
                     for (label, value, megabytes) in presets {
                         let selected = (self.resize_state.target_size_val - value).abs() < 0.01
                             && self.resize_state.target_size_unit_mb == megabytes;
-                        let button = crate::ui_ext::mode_tab_button(label, selected, palette);
+                        let button =
+                            clip_ui::buttons::selection_button(None, label, selected, palette);
                         if ui
                             .add_sized([button_width, crate::ui_ext::CONTROL_HEIGHT], button)
                             .clicked()
@@ -276,18 +277,8 @@ impl ImagePreviewState {
                     } else {
                         "KB"
                     };
-                    if ui
-                        .add(crate::ui_ext::mode_tab_button(
-                            unit,
-                            self.resize_state.target_size_unit_mb,
-                            palette,
-                        ))
-                        .on_hover_text("Switch between KB and MB")
-                        .clicked()
-                    {
-                        self.resize_state.target_size_unit_mb =
-                            !self.resize_state.target_size_unit_mb;
-                    }
+                    clip_ui::buttons::toggle(ui, &mut self.resize_state.target_size_unit_mb, unit)
+                        .on_hover_text("Switch between KB and MB");
                 });
 
                 ui.add_space(crate::ui_ext::SPACE_MD);

@@ -22,13 +22,14 @@ impl ImagePreviewState {
                 (TrichromaticMode::OkLab, "OKLab"),
             ];
             for (mode, label) in modes {
-                let sel = self.creative_fx_state.trichromatic_params.mode == mode;
-                if ui
-                    .add(creative_fx_choice_button(label, sel, palette))
-                    .clicked()
-                    && !sel
+                if clip_ui::buttons::choice(
+                    ui,
+                    &mut self.creative_fx_state.trichromatic_params.mode,
+                    mode,
+                    label,
+                )
+                .changed()
                 {
-                    self.creative_fx_state.trichromatic_params.mode = mode;
                     self.creative_fx_state.mark_custom();
                 }
             }

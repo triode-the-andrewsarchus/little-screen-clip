@@ -363,7 +363,7 @@ impl ImagePreviewState {
                 ),
             ] {
                 let active = self.ocr_state.engine == engine;
-                let button = crate::ui_ext::mode_tab_button(label, active, palette);
+                let button = clip_ui::buttons::selection_button(None, label, active, palette);
                 if ui
                     .add_enabled_ui(!self.ocr_state.in_progress, |ui| {
                         ui.add_sized([engine_width, crate::ui_ext::CONTROL_HEIGHT], button)
@@ -613,7 +613,8 @@ impl ImagePreviewState {
         });
 
         ui.add_space(10.0);
-        let copy = clip_ui::buttons::ButtonRole::Primary.button("Copy all text", palette);
+        let copy = clip_ui::buttons::ButtonRole::Secondary.button("Copy all text", palette);
+
         if ui
             .add_enabled_ui(has_output && !self.copy_delivery_pending(), |ui| {
                 ui.add_sized([ui.available_width(), crate::ui_ext::CONTROL_HEIGHT], copy)

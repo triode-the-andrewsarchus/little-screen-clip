@@ -397,7 +397,7 @@ impl ImagePreviewState {
 
             for r in ratios {
                 let is_sel = self.crop_state.ratio == r;
-                let btn = crate::mode_tab_button(r.label(), is_sel, palette)
+                let btn = clip_ui::buttons::selection_button(None, r.label(), is_sel, palette)
                     .min_size(Vec2::new(0.0, crate::ui_ext::CONTROL_HEIGHT));
 
                 if ui.add(btn).clicked() {

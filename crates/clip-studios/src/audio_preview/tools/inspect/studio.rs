@@ -596,7 +596,7 @@ impl AudioPreviewState {
                             true,
                         );
 
-                        let copy_btn = clip_ui::buttons::ButtonRole::Primary
+                        let copy_btn = clip_ui::buttons::ButtonRole::Secondary
                             .button_with_icon(Some(crate::icons::Icon::Copy), copy_label, palette)
                             .min_size(Vec2::new(copy_width, crate::ui_ext::CONTROL_HEIGHT))
                             .corner_radius(CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS));
@@ -665,7 +665,7 @@ impl AudioPreviewState {
                             true,
                         );
 
-                        let copy_btn = clip_ui::buttons::ButtonRole::Primary
+                        let copy_btn = clip_ui::buttons::ButtonRole::Secondary
                             .button_with_icon(Some(crate::icons::Icon::Copy), copy_label, palette)
                             .min_size(Vec2::new(copy_width, crate::ui_ext::CONTROL_HEIGHT))
                             .corner_radius(CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS));

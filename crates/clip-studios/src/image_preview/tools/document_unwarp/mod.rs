@@ -98,7 +98,7 @@ impl ImagePreviewState {
             DeskewMethod::SyntheticDoc,
         ] {
             if ui
-                .add(crate::ui_ext::mode_tab_button_icon(
+                .add(clip_ui::buttons::selection_button(
                     Some(Icon::Grid),
                     method.label(),
                     self.deskew_state.method == method,

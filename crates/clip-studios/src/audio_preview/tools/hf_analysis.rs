@@ -365,7 +365,7 @@ impl AudioPreviewState {
                             layout::AudioWorkspace::toggle_button_icon(
                                 None, label, is_sel, palette,
                             )
-                            .compact(),
+                            .min_size(egui::vec2(0., crate::ui_ext::COMPACT_CONTROL_HEIGHT)),
                         )
                         .clicked()
                     {
@@ -387,7 +387,7 @@ impl AudioPreviewState {
                         bandpass_active,
                         palette,
                     )
-                    .compact(),
+                    .min_size(egui::vec2(0., crate::ui_ext::COMPACT_CONTROL_HEIGHT)),
                 )
                 .on_hover_text("Toggle >20 kHz ultrasonic high-pass filter")
                 .clicked()
@@ -403,17 +403,11 @@ impl AudioPreviewState {
             // FFT Window & Display Controls
             ui.label(egui::RichText::new("FFT:").color(text_f_med).strong());
             for &sz in HfAnalysisState::FFT_SIZES {
-                let is_sel = self.hf_analysis.fft_size == sz;
                 let freq_res = sample_rate as f32 / sz as f32;
                 let time_res_ms = (sz as f32 / sample_rate as f32) * 1000.0_f32;
                 let tooltip = format!("{sz} pts (Δf: {freq_res:.1} Hz, Δt: {time_res_ms:.2} ms)");
-                if ui
-                    .add(crate::ui_ext::mode_tab_button(format!("{sz}"), is_sel, palette).compact())
-                    .on_hover_text(tooltip)
-                    .clicked()
-                {
-                    self.hf_analysis.fft_size = sz;
-                }
+                clip_ui::buttons::choice(ui, &mut self.hf_analysis.fft_size, sz, format!("{sz}"))
+                    .on_hover_text(tooltip);
             }
 
             ui.label(egui::RichText::new("Gain:").color(text_f_med));

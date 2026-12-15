@@ -47,13 +47,14 @@ impl ImagePreviewState {
         );
         ui.horizontal_wrapped(|ui| {
             for tint in PaperTint::all() {
-                let sel = self.creative_fx_state.cmyk_params.paper_tint == *tint;
-                if ui
-                    .add(creative_fx_choice_button(tint.label(), sel, palette))
-                    .clicked()
-                    && !sel
+                if clip_ui::buttons::choice(
+                    ui,
+                    &mut self.creative_fx_state.cmyk_params.paper_tint,
+                    *tint,
+                    tint.label(),
+                )
+                .changed()
                 {
-                    self.creative_fx_state.cmyk_params.paper_tint = *tint;
                     self.creative_fx_state.mark_custom();
                 }
             }

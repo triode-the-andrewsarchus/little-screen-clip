@@ -70,13 +70,14 @@ impl ImagePreviewState {
         );
         ui.horizontal_wrapped(|ui| {
             for demo in NtscDemodulation::all() {
-                let sel = self.creative_fx_state.ntsc_params.demodulation == *demo;
-                if ui
-                    .add(creative_fx_choice_button(demo.label(), sel, palette))
-                    .clicked()
-                    && !sel
+                if clip_ui::buttons::choice(
+                    ui,
+                    &mut self.creative_fx_state.ntsc_params.demodulation,
+                    *demo,
+                    demo.label(),
+                )
+                .changed()
                 {
-                    self.creative_fx_state.ntsc_params.demodulation = *demo;
                     self.creative_fx_state.mark_custom();
                 }
             }
@@ -91,13 +92,14 @@ impl ImagePreviewState {
         );
         ui.horizontal_wrapped(|ui| {
             for ps in NtscPhaseShift::all() {
-                let sel = self.creative_fx_state.ntsc_params.phase_shift == *ps;
-                if ui
-                    .add(creative_fx_choice_button(ps.label(), sel, palette))
-                    .clicked()
-                    && !sel
+                if clip_ui::buttons::choice(
+                    ui,
+                    &mut self.creative_fx_state.ntsc_params.phase_shift,
+                    *ps,
+                    ps.label(),
+                )
+                .changed()
                 {
-                    self.creative_fx_state.ntsc_params.phase_shift = *ps;
                     self.creative_fx_state.mark_custom();
                 }
             }
@@ -112,13 +114,14 @@ impl ImagePreviewState {
         );
         ui.horizontal_wrapped(|ui| {
             for cl in NtscChromaLowpass::all() {
-                let sel = self.creative_fx_state.ntsc_params.chroma_lowpass == *cl;
-                if ui
-                    .add(creative_fx_choice_button(cl.label(), sel, palette))
-                    .clicked()
-                    && !sel
+                if clip_ui::buttons::choice(
+                    ui,
+                    &mut self.creative_fx_state.ntsc_params.chroma_lowpass,
+                    *cl,
+                    cl.label(),
+                )
+                .changed()
                 {
-                    self.creative_fx_state.ntsc_params.chroma_lowpass = *cl;
                     self.creative_fx_state.mark_custom();
                 }
             }
@@ -366,13 +369,14 @@ impl ImagePreviewState {
             );
             ui.horizontal_wrapped(|ui| {
                 for speed in [VhsTapeSpeed::SP, VhsTapeSpeed::LP, VhsTapeSpeed::EP] {
-                    let sel = self.creative_fx_state.ntsc_params.tape_speed == speed;
-                    if ui
-                        .add(creative_fx_choice_button(speed.label(), sel, palette))
-                        .clicked()
-                        && !sel
+                    if clip_ui::buttons::choice(
+                        ui,
+                        &mut self.creative_fx_state.ntsc_params.tape_speed,
+                        speed,
+                        speed.label(),
+                    )
+                    .changed()
                     {
-                        self.creative_fx_state.ntsc_params.tape_speed = speed;
                         self.creative_fx_state.mark_custom();
                     }
                 }

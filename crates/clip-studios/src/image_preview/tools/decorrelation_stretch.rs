@@ -423,7 +423,7 @@ impl ImagePreviewState {
                 ),
             ] {
                 let active = self.dcs_state.params == preset;
-                let button = crate::ui_ext::mode_tab_button(label, active, palette);
+                let button = clip_ui::buttons::selection_button(None, label, active, palette);
                 if ui
                     .add_sized([preset_width, crate::ui_ext::CONTROL_HEIGHT], button)
                     .on_hover_text(tooltip)
@@ -466,7 +466,7 @@ impl ImagePreviewState {
                 ),
             ] {
                 let active = self.dcs_state.params.mode == mode;
-                let button = crate::ui_ext::mode_tab_button(label, active, palette);
+                let button = clip_ui::buttons::selection_button(None, label, active, palette);
                 if ui
                     .add_sized([mode_width, crate::ui_ext::CONTROL_HEIGHT], button)
                     .on_hover_text(tooltip)

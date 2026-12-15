@@ -372,8 +372,13 @@ impl ImagePreviewState {
                             for preset in &presets {
                                 let sel =
                                     self.creative_fx_state.selected_preset_name == preset.name;
-                                let btn = crate::ui_ext::mode_tab_button(preset.name, sel, palette)
-                                    .min_size(Vec2::new(full_w, crate::ui_ext::CONTROL_HEIGHT));
+                                let btn = clip_ui::buttons::selection_button(
+                                    None,
+                                    preset.name,
+                                    sel,
+                                    palette,
+                                )
+                                .min_size(Vec2::new(full_w, crate::ui_ext::CONTROL_HEIGHT));
                                 if ui.add(btn).on_hover_text(preset.description).clicked() {
                                     self.creative_fx_state.selected_preset_name =
                                         preset.name.to_string();

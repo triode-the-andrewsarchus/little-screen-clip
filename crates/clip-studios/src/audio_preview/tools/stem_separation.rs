@@ -482,7 +482,7 @@ impl AudioPreviewState {
                             crate::ui_ext::equal_button_width(ui, &["Play All", "Pause All"], true);
                         if ui
                             .add(
-                                clip_ui::buttons::ButtonRole::Primary
+                                clip_ui::buttons::ButtonRole::Secondary
                                     .button_with_icon(Some(play_icon), play_label, palette)
                                     .min_size(Vec2::new(
                                         group_play_width,

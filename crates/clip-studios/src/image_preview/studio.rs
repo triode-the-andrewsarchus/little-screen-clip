@@ -735,9 +735,11 @@ impl ImagePreviewState {
             ui.add_space(crate::ui_ext::SPACE_XS);
 
             // Save As button
-            let save_btn = clip_ui::buttons::ButtonRole::Primary
-                .button_with_icon(Some(Icon::Save), "Save As…", palette)
-                .stroke(Stroke::new(1.0_f32, hex_to_c32(&palette.diff_add)));
+            let save_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+                Some(Icon::Save),
+                "Save As…",
+                palette,
+            );
             if ui
                 .add(save_btn)
                 .on_hover_text("Save current image to file (Ctrl+S)")

@@ -60,8 +60,8 @@ impl AudioWorkspace {
         label: impl Into<String>,
         is_active: bool,
         palette: &AppPalette,
-    ) -> crate::ui_ext::StyledButton<'static> {
-        crate::mode_tab_button_icon(icon, label, is_active, palette)
+    ) -> egui::Button<'static> {
+        clip_ui::buttons::selection_button(icon, label, is_active, palette)
             .min_size(Vec2::new(0.0, Self::BUTTON_HEIGHT))
     }
 
@@ -160,8 +160,9 @@ impl AudioWorkspace {
         label: &str,
         active: bool,
         palette: &AppPalette,
-    ) -> crate::ui_ext::StyledButton<'static> {
-        crate::mode_tab_button(label, active, palette).min_size(Vec2::new(0.0, Self::BUTTON_HEIGHT))
+    ) -> egui::Button<'static> {
+        clip_ui::buttons::selection_button(None, label, active, palette)
+            .min_size(Vec2::new(0.0, Self::BUTTON_HEIGHT))
     }
 
     pub(super) fn show(ui: &mut egui::Ui, palette: &AppPalette, body: impl FnOnce(&mut egui::Ui)) {
@@ -468,10 +469,14 @@ mod tests {
                     for button in [
                         clip_ui::buttons::ButtonRole::Primary.button("Play", &palette),
                         clip_ui::buttons::ButtonRole::Secondary.button("Start", &palette),
-                        AudioWorkspace::toggle_button("Loop", true, &palette),
                     ] {
                         heights.push(ui.add(button).rect.height());
                     }
+                    heights.push(
+                        ui.add(AudioWorkspace::toggle_button("Loop", true, &palette))
+                            .rect
+                            .height(),
+                    );
                 })
             });
         });

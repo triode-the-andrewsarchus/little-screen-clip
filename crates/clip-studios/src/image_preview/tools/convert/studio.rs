@@ -111,7 +111,7 @@ impl ImagePreviewState {
         ui.horizontal_wrapped(|ui| {
             for (format, label) in formats {
                 let active = self.convert_state.target_format == format;
-                let button = crate::ui_ext::mode_tab_button(label, active, palette);
+                let button = clip_ui::buttons::selection_button(None, label, active, palette);
                 if ui
                     .add_sized([format_width, crate::ui_ext::CONTROL_HEIGHT], button)
                     .clicked()

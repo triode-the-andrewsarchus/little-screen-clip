@@ -310,7 +310,7 @@ impl NodeCanvasState {
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
                                                     let add_btn =
-                                                        clip_ui::buttons::ButtonRole::Primary
+                                                        clip_ui::buttons::ButtonRole::Secondary
                                                             .button("Add", palette);
                                                     if ui.add(add_btn).clicked() {
                                                         let spawn_pos = self

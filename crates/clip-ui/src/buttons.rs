@@ -50,6 +50,32 @@ impl ButtonRole {
     }
 }
 
+/// A pressed-state control for actions that must validate or cancel work before changing state.
+/// Use [choice] or [toggle] when the button owns the update directly.
+pub fn selection_button(
+    icon: Option<Icon>,
+    label: impl Into<String>,
+    selected: bool,
+    palette: &AppPalette,
+) -> egui::Button<'static> {
+    let label = label.into();
+    let button = match icon {
+        Some(icon) => {
+            let colors = WorkbenchColors::from_palette(palette);
+            let tint = if selected {
+                ui_ext::contrast_text_c32(colors.accent, None, palette)
+            } else {
+                colors.text_primary
+            };
+            egui::Button::image_and_text(icon.image_tinted(ui_ext::CONTROL_ICON_SIZE, tint), label)
+        }
+        None => egui::Button::new(label),
+    };
+    button
+        .selected(selected)
+        .min_size(egui::vec2(0., ui_ext::CONTROL_HEIGHT))
+}
+
 /// Presents a framed choice in a toolbar and updates the selected value.
 pub fn choice<'a, T: PartialEq>(
     ui: &mut egui::Ui,

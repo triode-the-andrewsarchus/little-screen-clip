@@ -893,7 +893,7 @@ impl ImagePreviewState {
                 "Invert Mask: OFF (Foreground)"
             }
         };
-        let invert_button = crate::ui_ext::mode_tab_button_icon(
+        let invert_button = clip_ui::buttons::selection_button(
             Some(crate::icons::Icon::Swap),
             invert_text,
             config.invert,

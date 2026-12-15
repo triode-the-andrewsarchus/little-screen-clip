@@ -647,7 +647,7 @@ impl ConstellationState {
         ));
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add(ButtonRole::Primary.button("Load pack", palette))
+                .add(ButtonRole::Secondary.button("Load pack", palette))
                 .clicked()
             {
                 self.load_browser_bank(summary.folder_path.clone(), true);

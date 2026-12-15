@@ -403,9 +403,11 @@ impl ImagePreviewState {
                             for (style, label, tooltip) in &styles {
                                 let sel = self.film_sim_state.style == *style;
                                 let btn =
-                                    crate::ui_ext::mode_tab_button(*label, sel, palette).min_size(
-                                        Vec2::new(right_w - 28.0, crate::ui_ext::CONTROL_HEIGHT),
-                                    );
+                                    clip_ui::buttons::selection_button(None, *label, sel, palette)
+                                        .min_size(Vec2::new(
+                                            right_w - 28.0,
+                                            crate::ui_ext::CONTROL_HEIGHT,
+                                        ));
 
                                 if ui.add(btn).on_hover_text(*tooltip).clicked() && !sel {
                                     self.film_sim_state.style = *style;
@@ -770,7 +772,7 @@ impl ImagePreviewState {
                                 ];
                                 for (mode, label) in wb_modes {
                                     let sel = self.film_sim_state.wb_mode == mode;
-                                    let b = crate::ui_ext::mode_tab_button(label, sel, palette)
+                                    let b = clip_ui::buttons::selection_button(None,label, sel, palette)
                                         .min_size(Vec2::new(36.0, crate::ui_ext::CONTROL_HEIGHT));
                                     let description = match mode {
                                         WhiteBalanceMode::Auto => {

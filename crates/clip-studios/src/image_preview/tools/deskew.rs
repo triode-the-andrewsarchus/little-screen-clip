@@ -191,7 +191,7 @@ format!("Placing ({}/4)…", self.deskew_state.placed_points.len())
             } else {
                 "Click 4 Points".to_string()
             };
-            let click_btn = crate::ui_ext::mode_tab_button_icon(
+            let click_btn = clip_ui::buttons::selection_button(
                 Some(Icon::Crosshair),
                 &click_lbl,
                 is_placing,
@@ -222,7 +222,7 @@ format!("Placing ({}/4)…", self.deskew_state.placed_points.len())
             );
 
             let is_crop_to_quad = self.deskew_state.crop_mode == DeskewCropMode::CropToQuad;
-            let crop_quad_btn = crate::ui_ext::mode_tab_button_icon(
+            let crop_quad_btn = clip_ui::buttons::selection_button(
                 Some(Icon::Crop),
                 "Crop to Quad",
                 is_crop_to_quad,
@@ -237,7 +237,7 @@ format!("Placing ({}/4)…", self.deskew_state.placed_points.len())
             }
 
             let is_minimal_crop = self.deskew_state.crop_mode == DeskewCropMode::MinimalCrop;
-            let minimal_crop_btn = crate::ui_ext::mode_tab_button_icon(
+            let minimal_crop_btn = clip_ui::buttons::selection_button(
                 Some(Icon::Image),
                 "Minimal Crop",
                 is_minimal_crop,
