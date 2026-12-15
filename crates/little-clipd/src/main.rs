@@ -34,6 +34,8 @@ mod clipboard_route;
 mod display_worker;
 mod lock_monitor;
 mod pipeline;
+mod previews;
+use previews::schedule as schedule_async_previews;
 mod rolling_capture;
 mod rolling_snapshots;
 mod server;
@@ -109,6 +111,7 @@ pub struct DaemonContext {
     pub config: RwLock<little_clip_core::AppConfig>,
     // Serialize disk operations and publication without locking out config readers.
     config_update: tokio::sync::Mutex<()>,
+    previews: Mutex<previews::Queue>,
     /// Multi-slot clipboard inventory state.
     pub manager: RwLock<SlotManager>,
     /// Frame rasterizer for secondary screen hardware.
@@ -469,6 +472,7 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = Arc::new(DaemonContext {
         config: RwLock::new(config.clone()),
         config_update: Default::default(),
+        previews: Mutex::default(),
         manager: RwLock::new(manager),
         renderer: RwLock::new(renderer),
         display_tx,
@@ -597,7 +601,6 @@ fn evaluate_op(
 }
 
 async fn apply_op_result_and_respond(new_item: ClipItem, ctx: &Arc<DaemonContext>) -> IpcResponse {
-    schedule_async_previews(&new_item, Arc::clone(ctx));
     let text_opt = extract_clipboard_text(&new_item);
     if let Some(ref t) = text_opt {
         ctx.add_self_copied_text(t.clone()).await;
@@ -608,6 +611,7 @@ async fn apply_op_result_and_respond(new_item: ClipItem, ctx: &Arc<DaemonContext
         mgr.apply_op_result(new_item.clone());
     }
 
+    schedule_async_previews(&new_item, Arc::clone(ctx));
     ctx.refresh_display().await;
     IpcResponse::OpResult { item: new_item }
 }
@@ -732,8 +736,8 @@ async fn push_file_items(
             error: "File preparation worker failed".into(),
         };
     };
-    schedule_async_previews(&item, Arc::clone(ctx));
     ctx.manager.write().await.push_to_hand(item.clone(), hand);
+    schedule_async_previews(&item, Arc::clone(ctx));
     publish_pushed_clipboard(&item, hand, ctx).await;
     ctx.refresh_display().await;
     IpcResponse::Success { message }
@@ -783,7 +787,7 @@ async fn reload_config(ctx: &Arc<DaemonContext>) -> IpcResponse {
                 .collect()
         };
         for item in items.into_values() {
-            schedule_audio_waveform_generation(&item, Arc::clone(ctx));
+            schedule_async_previews(&item, Arc::clone(ctx));
         }
     }
     ctx.refresh_display().await;
@@ -850,7 +854,6 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
             Ok(IpcRequest::PushText { text, hand }) => {
                 let trim_tracking = ctx.config.read().await.auto_actions.trim_link_tracking;
                 let (item, original) = prepare_push_text(text, trim_tracking);
-                schedule_async_previews(&item, Arc::clone(&ctx));
                 {
                     let mut mgr = ctx.manager.write().await;
                     apply_prepared_push_text(&mut mgr, item.clone(), original, hand);
@@ -868,11 +871,11 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                         .unwrap_or(None);
 
                 if let Some(item) = item_opt {
-                    schedule_async_previews(&item, Arc::clone(&ctx));
                     {
                         let mut mgr = ctx.manager.write().await;
                         mgr.push_to_hand(item.clone(), hand);
                     }
+                    schedule_async_previews(&item, Arc::clone(&ctx));
                     publish_pushed_clipboard(&item, hand, &ctx).await;
                     ctx.refresh_display().await;
                     IpcResponse::Success {
@@ -1178,14 +1181,14 @@ async fn apply_pipeline_result(
     let mut last_item = None;
 
     if let Some(right_item) = res.right_hand_item {
-        schedule_async_previews(&right_item, Arc::clone(ctx));
         let mut mgr = ctx.manager.write().await;
         mgr.push_right(right_item.clone());
+        drop(mgr);
+        schedule_async_previews(&right_item, Arc::clone(ctx));
         last_item = Some(right_item);
     }
 
     if let Some(left_item) = res.left_hand_item {
-        schedule_async_previews(&left_item, Arc::clone(ctx));
         let text_opt = extract_clipboard_text(&left_item);
         if let Some(ref t) = text_opt {
             ctx.add_self_copied_text(t.clone()).await;
@@ -1196,6 +1199,7 @@ async fn apply_pipeline_result(
             mgr.apply_op_result(left_item.clone());
         }
 
+        schedule_async_previews(&left_item, Arc::clone(ctx));
         last_item = Some(left_item);
     }
 
@@ -1228,221 +1232,6 @@ fn simulate_paste_action() {
             );
         },
     );
-}
-
-fn schedule_thumbnail_generation(item: &ClipItem, ctx: Arc<DaemonContext>) {
-    if let little_clip_core::ClipPayload::Image {
-        ref bytes,
-        ref thumbnail,
-        ref mime,
-        ..
-    } = item.payload
-        && thumbnail.is_none()
-    {
-        let item_id = item.id;
-        let bytes = bytes.clone();
-        let mime = mime.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Some(thumb) = little_clip_core::item::ImageThumbnail::generate_with_mime(
-                &bytes,
-                Some(&mime),
-                320,
-                220,
-            ) {
-                tokio::spawn(async move {
-                    let updated = {
-                        let mut mgr = ctx.manager.write().await;
-                        mgr.update_thumbnail(item_id, thumb)
-                    };
-                    if updated {
-                        ctx.refresh_display().await;
-                    }
-                });
-            }
-        });
-    }
-}
-
-fn schedule_audio_waveform_generation(item: &ClipItem, ctx: Arc<DaemonContext>) {
-    if let little_clip_core::ClipPayload::AudioRef {
-        ref path,
-        duration_ms,
-        ref waveform,
-        ..
-    } = item.payload
-        && waveform
-            .as_ref()
-            .is_none_or(|waveform| !waveform.ch1_peaks.is_empty() && waveform.dadaspec.is_none())
-    {
-        let item_id = item.id;
-        let path_clone = path.clone();
-        let ctx_p1 = Arc::clone(&ctx);
-        let ctx_p2 = Arc::clone(&ctx);
-
-        tokio::task::spawn_blocking(move || {
-            let audio_cfg = ctx.config.blocking_read().audio.clone();
-            // Phase 1: Fast plain waveform generation (200 bars)
-            // If duration exceeds audio_cfg.max_full_waveform_sec, extracts a 30s snippet
-            let audio_cfg_p2 = audio_cfg.clone();
-            if let Some(plain_wf) =
-                little_clip_core::compute_plain_waveform(&path_clone, 200, &audio_cfg)
-            {
-                let path_p2 = path_clone.clone();
-                tokio::spawn(async move {
-                    let updated = {
-                        let mut mgr = ctx_p1.manager.write().await;
-                        mgr.update_audio_waveform(item_id, plain_wf)
-                    };
-                    if updated {
-                        ctx_p1.refresh_display().await;
-                    }
-
-                    // Phase 2: Spectral frequency analysis (adds frequency-based color map)
-                    tokio::task::spawn_blocking(move || {
-                        if let Some(spectral_colors) =
-                            little_clip_core::compute_spectral_colors(&path_p2, 200, &audio_cfg_p2)
-                        {
-                            tokio::spawn(async move {
-                                let updated_spectral = {
-                                    let mut mgr = ctx_p2.manager.write().await;
-                                    mgr.attach_audio_spectral_colors(item_id, spectral_colors)
-                                };
-                                if updated_spectral {
-                                    ctx_p2.refresh_display().await;
-                                }
-                            });
-                        }
-                    });
-                });
-            } else {
-                tracing::warn!("Failed to decode audio waveform for {:?}", path_clone);
-                let empty_wf = little_clip_core::AudioWaveform {
-                    dadaspec: None,
-                    channels: 2,
-                    sample_rate: 44100,
-                    duration_ms,
-                    ch1_peaks: Vec::new(),
-                    ch2_peaks: None,
-                    spectral_colors: None,
-                    is_snippet: false,
-                    snippet_start_ms: 0,
-                    snippet_duration_ms: 0,
-                };
-                tokio::spawn(async move {
-                    let updated = {
-                        let mut mgr = ctx_p1.manager.write().await;
-                        mgr.update_audio_waveform(item_id, empty_wf)
-                    };
-                    if updated {
-                        ctx_p1.refresh_display().await;
-                    }
-                });
-            }
-        });
-    }
-}
-
-fn schedule_animation_generation(item: &ClipItem, ctx: Arc<DaemonContext>) {
-    if let little_clip_core::ClipPayload::Animation {
-        ref path,
-        ref format,
-        ref thumbnail,
-        ..
-    } = item.payload
-        && thumbnail.is_none()
-    {
-        let item_id = item.id;
-        let path_clone = path.clone();
-        let format_clone = format.clone();
-        let ctx_clone = Arc::clone(&ctx);
-
-        tokio::task::spawn_blocking(move || {
-            let anim_thumb = if format_clone == "GIF" || format_clone == "WEBP" {
-                little_clip_core::animation::decode_animated_gif_or_webp(&path_clone, 200, 150, 25)
-            } else if little_clip_core::animation::is_video_path(&path_clone) {
-                little_clip_core::animation::extract_video_preview_frames(
-                    &path_clone,
-                    200,
-                    150,
-                    25,
-                    2.5,
-                    true,
-                )
-            } else {
-                None
-            };
-
-            if let Some(thumb) = anim_thumb {
-                tokio::spawn(async move {
-                    let updated = {
-                        let mut mgr = ctx_clone.manager.write().await;
-                        mgr.update_animation_thumbnail(item_id, thumb)
-                    };
-                    if updated {
-                        ctx_clone.refresh_display().await;
-                    }
-                });
-            } else {
-                tracing::warn!(
-                    "Failed to generate animation thumbnail for {:?}",
-                    path_clone
-                );
-            }
-        });
-    }
-}
-
-fn schedule_multi_image_thumbnail_generation(item: &ClipItem, ctx: Arc<DaemonContext>) {
-    if let little_clip_core::ClipPayload::MultiImage {
-        ref paths,
-        ref preview_indices,
-        ref thumbnails,
-        ..
-    } = item.payload
-        && thumbnails.is_empty()
-    {
-        let item_id = item.id;
-        let indices = preview_indices.clone();
-        let paths_subset: Vec<PathBuf> = indices
-            .iter()
-            .filter_map(|&idx| paths.get(idx).cloned())
-            .collect();
-
-        tokio::task::spawn_blocking(move || {
-            let mut thumbs = Vec::with_capacity(paths_subset.len());
-            for path in paths_subset {
-                if let Ok(bytes) = little_clip_core::kernel_interface::read_content_bounded(
-                    &path,
-                    clipboard_events::TRANSFER_LIMIT as usize,
-                ) && let Some(thumb) = little_clip_core::item::ImageThumbnail::generate_with_mime(
-                    &bytes,
-                    Some(&little_clip_core::item::guess_image_mime(&path)),
-                    200,
-                    160,
-                ) {
-                    thumbs.push(thumb);
-                }
-            }
-            if !thumbs.is_empty() {
-                tokio::spawn(async move {
-                    let updated = {
-                        let mut mgr = ctx.manager.write().await;
-                        mgr.update_multi_image_thumbnails(item_id, thumbs)
-                    };
-                    if updated {
-                        ctx.refresh_display().await;
-                    }
-                });
-            }
-        });
-    }
-}
-
-fn schedule_async_previews(item: &ClipItem, ctx: Arc<DaemonContext>) {
-    schedule_thumbnail_generation(item, Arc::clone(&ctx));
-    schedule_audio_waveform_generation(item, Arc::clone(&ctx));
-    schedule_animation_generation(item, Arc::clone(&ctx));
-    schedule_multi_image_thumbnail_generation(item, ctx);
 }
 
 async fn watch_clipboard_events(
@@ -1963,6 +1752,12 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
+    pub(super) const PIXEL_PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
+        0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 0,
+        3, 1, 1, 0, 201, 254, 146, 239, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
     const TRACKED_URL: &str = "https://example.com/path?utm_source=newsletter&keep=value";
     const CLEAN_URL: &str = "https://example.com/path?keep=value";
 
@@ -1975,6 +1770,7 @@ mod tests {
         Arc::new(DaemonContext {
             config: RwLock::new(config.clone()),
             config_update: Default::default(),
+            previews: Mutex::default(),
             manager: RwLock::new(manager),
             renderer: RwLock::new(ScreenRenderer::fallback(config.clone())),
             display_tx,
@@ -2578,12 +2374,7 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
                 hand,
             },
             IpcRequest::PushImage {
-                bytes: vec![
-                    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0,
-                    0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156,
-                    99, 248, 207, 192, 0, 0, 3, 1, 1, 0, 201, 254, 146, 239, 0, 0, 0, 0, 73, 69,
-                    78, 68, 174, 66, 96, 130,
-                ],
+                bytes: PIXEL_PNG.to_vec(),
                 mime: "image/png".into(),
                 hand,
             },
