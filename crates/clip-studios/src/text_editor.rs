@@ -388,7 +388,8 @@ impl TextSession {
                 if let Some(mode) = TabBar::new("file_text_modes", current, &tabs, palette).show(ui)
                 {
                     self.mode = mode;
-                    ui.ctx().request_repaint();
+                    ui.ctx()
+                        .request_discard("Switch editor mode and header actions together");
                 }
             };
             if current != Mode::Diagram {
