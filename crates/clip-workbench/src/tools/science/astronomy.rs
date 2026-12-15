@@ -1,4 +1,7 @@
 //! Solar coordinates from USNO, approximate lunar orbit, NASA eclipse catalog.
+mod map;
+mod satellite;
+mod solar;
 use super::{accent, value};
 use crate::tools::view::number_size;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta, Timelike, Utc};
@@ -9,6 +12,10 @@ const SUN: Color32 = Color32::from_rgb(247, 169, 46);
 const MOON: Color32 = Color32::from_rgb(139, 152, 223);
 
 pub(super) struct Sky {
+    page: usize,
+    map: map::Map,
+    satellite: satellite::Satellite,
+    stick: f64,
     date: NaiveDate,
     latitude: f64,
     longitude: f64,
@@ -23,6 +30,10 @@ impl Default for Sky {
     fn default() -> Self {
         let now = Utc::now().naive_utc();
         Self {
+            page: 0,
+            map: Default::default(),
+            satellite: Default::default(),
+            stick: 1.,
             date: now.date(),
             latitude: 51.4779,
             longitude: 0.,
@@ -77,8 +88,16 @@ fn horizontal(ecliptic: f64, beta: f64, days: f64, lat: f64, lon: f64) -> Horizo
     let x = cos(ecliptic) * cos(beta);
     let y = sin(ecliptic) * cos(beta) * cos(tilt) - sin(beta) * sin(tilt);
     let z = sin(ecliptic) * cos(beta) * sin(tilt) + sin(beta) * cos(tilt);
-    let hour = 280.46061837 + 360.98564736629 * days + lon - y.atan2(x).to_degrees();
-    let dec = z.clamp(-1., 1.).asin().to_degrees();
+    equatorial(
+        y.atan2(x).to_degrees(),
+        z.clamp(-1., 1.).asin().to_degrees(),
+        days,
+        lat,
+        lon,
+    )
+}
+fn equatorial(ra: f64, dec: f64, days: f64, lat: f64, lon: f64) -> Horizon {
+    let hour = 280.46061837 + 360.98564736629 * days + lon - ra;
     let height = sin(lat) * sin(dec) + cos(lat) * cos(dec) * cos(hour);
     let azimuth =
         (-sin(hour) * cos(dec)).atan2(sin(dec) * cos(lat) - cos(dec) * sin(lat) * cos(hour));
@@ -309,6 +328,16 @@ impl Sky {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui) {
+        super::choices(
+            ui,
+            &mut self.page,
+            &[
+                "Day & eclipses",
+                "Sky map",
+                "Sun & shadow",
+                "Satellite passes",
+            ],
+        );
         self.controls(ui);
         ui.separator();
         let start = self.day();
@@ -317,6 +346,67 @@ impl Sky {
                 .map(|i| sky(start + f64::from(i) / 288., self.latitude, self.longitude))
                 .collect(),
         };
+        if self.page != 0 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Local time");
+                ui.add(
+                    egui::DragValue::new(&mut self.minute)
+                        .range(0.0..=1439.)
+                        .min_size(number_size(ui, "88:88"))
+                        .custom_formatter(|m, _| time(m))
+                        .custom_parser(|s| {
+                            chrono::NaiveTime::parse_from_str(s, "%H:%M")
+                                .ok()
+                                .map(|t| (t.hour() * 60 + t.minute()) as f64)
+                        }),
+                );
+                ui.weak(format!("UTC{:+}", self.offset));
+                ui.separator();
+                let [rise, set] = day.crossings(-0.833);
+                let peak = day
+                    .samples
+                    .iter()
+                    .enumerate()
+                    .max_by(|(_, a), (_, b)| a.sun.altitude.total_cmp(&b.sun.altitude))
+                    .map(|(i, _)| i as f64 * 5.);
+                for (label, t) in [("Sunrise", rise), ("Solar noon", peak), ("Sunset", set)] {
+                    if let Some(t) = t
+                        && ui
+                            .selectable_label(
+                                (self.minute - t).abs() < 0.51,
+                                format!("{label}  {}", time(t)),
+                            )
+                            .clicked()
+                    {
+                        self.minute = t.min(1439.);
+                    }
+                }
+                ui.separator();
+                ui.weak("Drag the daylight strip to change time");
+            });
+            day.light_bar(ui, &mut self.minute);
+            let height = (ui.clip_rect().bottom() - ui.cursor().top() - 8.).max(355.);
+            match self.page {
+                1 => self.map.show(
+                    ui,
+                    &day,
+                    start,
+                    (self.latitude, self.longitude),
+                    &mut self.minute,
+                    height,
+                ),
+                2 => self.solar(ui, &day, height),
+                _ => self.satellite.show(
+                    ui,
+                    start,
+                    self.latitude,
+                    self.longitude,
+                    &mut self.minute,
+                    height,
+                ),
+            }
+            return;
+        }
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
             ui.spacing_mut().item_spacing.y = 4.;
