@@ -53,7 +53,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
                 .icon
                 .clone()
                 .or_else(|| super::image_strip::hash_art::exact(&document.hash));
-            data.binary = Some(Arc::new(document));
+            data.payload = crate::file_manager::media::PreviewPayload::Binary(Arc::new(document));
         }
         Err(error) => data.detail = error,
     }
@@ -161,7 +161,7 @@ pub(super) fn show(
         pos2(body.right(), body.bottom() - label_height - 9.0),
     );
     ui.painter().rect_filled(strip, 2.0, colors.recessed);
-    if let Some(document) = ready.and_then(|r| r.data.binary.as_ref()) {
+    if let Some(document) = ready.and_then(|r| r.data.binary()) {
         let bar = Rect::from_min_max(
             pos2(strip.left(), strip.bottom() + 2.0),
             pos2(strip.right(), strip.bottom() + 6.0),

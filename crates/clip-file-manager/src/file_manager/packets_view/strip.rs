@@ -51,7 +51,10 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
         summary.interfaces.len(),
     );
     let activity = summary.activity();
-    data.packets = Some(Arc::new(Preview { summary, activity }));
+    data.payload = crate::file_manager::media::PreviewPayload::Packets(Arc::new(Preview {
+        summary,
+        activity,
+    }));
     data
 }
 
@@ -68,7 +71,7 @@ pub(in crate::file_manager) fn show(
         ready.data.detail.as_str()
     });
     let rect = information_strip(ui, row, entry, detail, Some(columns), colors);
-    let Some(preview) = ready.and_then(|ready| ready.data.packets.as_ref()) else {
+    let Some(preview) = ready.and_then(|ready| ready.data.packets()) else {
         return (None, false);
     };
     let response = ui.interact(

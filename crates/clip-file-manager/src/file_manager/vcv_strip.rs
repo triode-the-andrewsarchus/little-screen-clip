@@ -278,7 +278,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     if data.image.is_some() {
         data.detail = format_summary_detail(&summary.analysis.document);
     }
-    data.vcv = Some(Arc::new(Document { summary }));
+    data.payload = crate::file_manager::media::PreviewPayload::Vcv(Arc::new(Document { summary }));
     data
 }
 
@@ -330,7 +330,7 @@ pub(in crate::file_manager) fn show_list(
     if !body.is_positive() {
         return;
     }
-    let Some(doc) = ready.and_then(|r| r.data.vcv.as_ref()) else {
+    let Some(doc) = ready.and_then(|r| r.data.vcv()) else {
         ui.painter()
             .with_clip_rect(body.intersect(ui.clip_rect()))
             .text(
@@ -979,7 +979,7 @@ mod tests {
         std::fs::write(&path, sample_vcv_bytes()).unwrap();
         let token = AtomicBool::new(false);
         let data = load(&path, &token);
-        let doc = data.vcv.as_ref().expect("vcv document");
+        let doc = data.vcv().expect("vcv document");
         assert_eq!(data.detail, "6 modules · 5 cables · 1 row");
         assert!(data.image.as_ref().unwrap().width > 0);
 
@@ -1046,7 +1046,7 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
 
         let data = load(&path, &AtomicBool::new(false));
-        let doc = data.vcv.as_ref().expect("vcvss document");
+        let doc = data.vcv().expect("vcvss document");
         assert_eq!(data.detail, "3 modules · 2 cables · 0 rows");
         assert!(doc.summary.ranked_strip.width > 0.0);
 
@@ -1061,7 +1061,7 @@ mod tests {
         let path = dir.path().join("demo.vcv");
         std::fs::write(&path, sample_vcv_bytes()).unwrap();
         let data = load(&path, &AtomicBool::new(false));
-        let doc = data.vcv.unwrap();
+        let doc = data.vcv().unwrap();
         let ctx = egui::Context::default();
         let mut hover = Hover::default();
         let row = uuid::Uuid::new_v4();
@@ -1152,9 +1152,9 @@ mod tests {
         std::fs::write(&multi_path, serde_json::to_vec(&multi_json).unwrap()).unwrap();
 
         let single_data = load(&single_path, &AtomicBool::new(false));
-        let single_doc = single_data.vcv.as_ref().expect("single document");
+        let single_doc = single_data.vcv().expect("single document");
         let multi_data = load(&multi_path, &AtomicBool::new(false));
-        let multi_doc = multi_data.vcv.as_ref().expect("multi document");
+        let multi_doc = multi_data.vcv().expect("multi document");
 
         // When 1 row fits horizontally, full patch order (including duplicate VCOs) is chosen.
         let (wide_lineup, wide_full) = strip_for_preview(&single_doc.summary, vec2(2000.0, 66.0));

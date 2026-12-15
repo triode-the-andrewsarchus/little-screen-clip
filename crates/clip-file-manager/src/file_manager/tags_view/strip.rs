@@ -79,7 +79,8 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
             ))
         }
     };
-    data.tags = Some(Arc::new(Preview { document, chart }));
+    data.payload =
+        crate::file_manager::media::PreviewPayload::Tags(Arc::new(Preview { document, chart }));
     data
 }
 
@@ -114,7 +115,7 @@ pub(in crate::file_manager) fn show(
         ready.data.detail.as_str()
     });
     let rect = information_strip(ui, row, entry, detail, Some(columns), colors);
-    let Some(preview) = ready.and_then(|ready| ready.data.tags.as_ref()) else {
+    let Some(preview) = ready.and_then(|ready| ready.data.tags()) else {
         return (None, false);
     };
     if preview.rows() == 0 {

@@ -15,9 +15,10 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     match read(path, token) {
         Ok(document) => {
             data.detail = crate::subtitle_view::details(document.cues.len(), &document.timeline);
-            data.subtitles = Some(Arc::new(Summary {
-                timeline: document.timeline,
-            }));
+            data.payload =
+                crate::file_manager::media::PreviewPayload::Subtitles(Arc::new(Summary {
+                    timeline: document.timeline,
+                }));
         }
         Err(error) => data.detail = error,
     }
@@ -48,7 +49,7 @@ pub(super) fn show_list(
         Some(columns),
         colors,
     );
-    let Some(summary) = ready.and_then(|ready| ready.data.subtitles.as_ref()) else {
+    let Some(summary) = ready.and_then(|ready| ready.data.subtitles()) else {
         ui.painter().text(
             rect.left_center(),
             egui::Align2::LEFT_CENTER,

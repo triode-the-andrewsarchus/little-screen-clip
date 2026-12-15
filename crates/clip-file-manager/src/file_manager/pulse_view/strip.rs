@@ -43,7 +43,7 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
             };
             let coverage = if capture.complete { "" } else { " · prefix" };
             data.detail = format!("{} · {details}{records}{coverage}", capture.format.title());
-            data.pulses = Some(Arc::new(capture));
+            data.payload = crate::file_manager::media::PreviewPayload::Pulses(Arc::new(capture));
         }
         Err(error) => data.detail = error,
     }
@@ -61,7 +61,7 @@ pub(in crate::file_manager) fn show(
 ) -> (Option<DocumentPosition>, bool) {
     let detail = ready.map_or("Reading signals…", |ready| ready.data.detail.as_str());
     let rect = information_strip(ui, row, entry, detail, Some(columns), colors);
-    let Some(capture) = ready.and_then(|ready| ready.data.pulses.as_ref()) else {
+    let Some(capture) = ready.and_then(|ready| ready.data.pulses()) else {
         return (None, false);
     };
     let shown = capture.signals.len().min(5);

@@ -331,7 +331,10 @@ impl Source {
                                 data.detail.push_str(" · paper artwork unavailable");
                                 data.text = info.warnings.join("\n");
                             }
-                            data.handwritten_info = Some(Arc::new(info));
+                            data.payload =
+                                crate::file_manager::media::PreviewPayload::HandwrittenInfo(
+                                    Arc::new(info),
+                                );
                         }
                         Err(error) => data.text = error,
                     }
@@ -857,7 +860,7 @@ impl Previews {
             .as_ref()
             .or(data.image.as_ref())
             .map(|image| upload_texture(ctx, format!("shelf_preview_{id}"), image, options));
-        if (drop_cpu_image || data.embroidery.is_some()) && texture.is_some() {
+        if (drop_cpu_image || data.embroidery().is_some()) && texture.is_some() {
             // Only the uploaded GPU texture is needed; release duplicate CPU RGBA bytes.
             data.image = None;
         }
@@ -1217,7 +1220,7 @@ fn preview_regular_file(path: &Path, scope: CompanionScope, data: &mut Data) {
         if let Ok(info) = little_clip_core::pdf::get_pdf_info(path) {
             data.detail = format!("{} pages", info.page_count);
             data.text = info.title.clone().unwrap_or_default();
-            data.pdf_info = Some(Arc::new(info));
+            data.payload = crate::file_manager::media::PreviewPayload::PdfInfo(Arc::new(info));
         }
     } else if little_clip_core::document::is_office_document(path) {
         data.icon = Icon::Pdf;
@@ -1226,9 +1229,9 @@ fn preview_regular_file(path: &Path, scope: CompanionScope, data: &mut Data) {
         {
             data.detail = format!("{} pages", info.page_count);
             data.text = info.title.clone().unwrap_or_default();
-            data.pdf_info = Some(Arc::new(info));
+            data.payload = crate::file_manager::media::PreviewPayload::PdfInfo(Arc::new(info));
         }
-        if data.pdf_info.is_none()
+        if data.pdf_info().is_none()
             && let Ok(md) = little_clip_core::document::render_to_markdown(path)
         {
             data.icon = Icon::Text;
@@ -1391,17 +1394,17 @@ mod tests {
         assert!(
             Source::Text(path.clone())
                 .load(&token)
-                .multisample
+                .multisample()
                 .is_some()
         );
         std::fs::write(&path, "<notes><sample>ordinary XML</sample></notes>").unwrap();
         let ordinary = Source::Text(path).load(&token);
-        assert!(ordinary.multisample.is_none());
+        assert!(ordinary.multisample().is_none());
         assert!(ordinary.document.is_some());
         let protected = directory.path().join("protected.xml");
         std::os::unix::fs::symlink("/dev/zero", &protected).unwrap();
         let rejected = Source::Text(protected).load(&token);
-        assert!(rejected.multisample.is_none());
+        assert!(rejected.multisample().is_none());
         assert!(rejected.document.is_none());
     }
 
@@ -1559,7 +1562,7 @@ mod gallery_completion_tests {
         let summary = document.strip_summary();
         let mut data = Data::new(String::new(), summary.detail.clone(), Icon::Code);
         data.spice_layout = Some(document.clone());
-        data.eda = Some(Arc::new(summary));
+        data.payload = crate::file_manager::media::PreviewPayload::Eda(Arc::new(summary));
         previews.complete(&ctx, id, Ok(data));
         assert!(previews.refresh(
             id,
@@ -1583,8 +1586,7 @@ mod gallery_completion_tests {
         assert!(
             ready
                 .data
-                .eda
-                .as_ref()
+                .eda()
                 .unwrap()
                 .specs
                 .contains("Schematic timed out")
@@ -1714,12 +1716,12 @@ mod guarded_gallery_tests {
             .revision;
         let source = Source::Eda(path, revision);
         assert_eq!(
-            source.clone().load(&cancel).eda.unwrap().specs,
+            source.clone().load(&cancel).eda().unwrap().specs,
             "LTspice drawing"
         );
         let restricted = source.load_scoped(CompanionScope::SourceOnly, &cancel);
         assert_eq!(
-            restricted.eda.unwrap().specs,
+            restricted.eda().unwrap().specs,
             "1 unresolved symbol definitions"
         );
     }

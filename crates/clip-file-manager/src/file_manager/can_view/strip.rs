@@ -40,7 +40,10 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
                 summary.channels.len(),
                 activity::time_label(span.end - span.start - 1),
             );
-            data.can_capture = Some(Arc::new(Preview { summary }));
+            data.payload =
+                crate::file_manager::media::PreviewPayload::CanCapture(Arc::new(Preview {
+                    summary,
+                }));
         }
         Err(error) => data.detail = error,
     }
@@ -60,7 +63,7 @@ pub(in crate::file_manager) fn show(
         ready.data.detail.as_str()
     });
     let strip = information_strip(ui, row, entry, detail, Some(columns), colors);
-    let Some(preview) = ready.and_then(|ready| ready.data.can_capture.as_deref()) else {
+    let Some(preview) = ready.and_then(|ready| ready.data.can_capture()) else {
         return (None, false);
     };
     let summary = &preview.summary;

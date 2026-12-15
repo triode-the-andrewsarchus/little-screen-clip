@@ -36,7 +36,7 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
                 capture.lanes.len(),
                 display_value(capture.span.end - capture.span.start, "s"),
             );
-            data.logic = Some(Arc::new(capture));
+            data.payload = crate::file_manager::media::PreviewPayload::Logic(Arc::new(capture));
         }
         Err(error) => data.detail = error,
     }
@@ -56,7 +56,7 @@ pub(in crate::file_manager) fn show(
         ready.data.detail.as_str()
     });
     let rect = information_strip(ui, row, entry, detail, Some(columns), colors);
-    let Some(capture) = ready.and_then(|ready| ready.data.logic.as_ref()) else {
+    let Some(capture) = ready.and_then(|ready| ready.data.logic()) else {
         return (None, false);
     };
     let painter = ui.painter_at(rect);

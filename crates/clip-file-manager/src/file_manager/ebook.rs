@@ -144,7 +144,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
                     .ok()
                     .map(little_clip_core::ImageThumbnail::from_rgba);
             }
-            data.book = Some(Arc::new(summary));
+            data.payload = crate::file_manager::media::PreviewPayload::Book(Arc::new(summary));
         }
         Err(e) => data.detail = e,
     }
@@ -488,7 +488,7 @@ pub(super) fn show_list(
         colors,
     );
     ui.painter().rect_filled(strip, 2.0, colors.recessed);
-    let summary = ready.and_then(|r| r.data.book.as_ref())?;
+    let summary = ready.and_then(|r| r.data.book())?;
     if !summary.comic_pages.is_empty() {
         return comic_strip(
             ui,
@@ -646,7 +646,7 @@ mod tests {
     fn comic_contact_sheet_and_reader_share_natural_page_order() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/comic.cbz");
         let preview = load(&path, &AtomicBool::new(false));
-        let summary = preview.book.unwrap();
+        let summary = preview.book().unwrap();
         assert_eq!(summary.chapters, ["page1.png", "page2.png", "page10.png"]);
         assert_eq!(summary.comic_pages, [0, 1, 2]);
         let sheet = preview.image.unwrap();
@@ -667,7 +667,7 @@ mod tests {
     #[test]
     fn list_summary_shares_order_and_cover_with_the_reader() {
         let preview = load(&fixture(), &AtomicBool::new(false));
-        assert_eq!(preview.book.unwrap().chapters, ["Departure", "Arrival"]);
+        assert_eq!(preview.book().unwrap().chapters, ["Departure", "Arrival"]);
         assert!(preview.detail.contains("Example Author"));
         assert!(preview.image.is_some());
         assert!(

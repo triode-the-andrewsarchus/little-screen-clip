@@ -32,7 +32,9 @@ pub(super) fn load_strip(path: &Path, cancelled: &AtomicBool) -> PreviewData {
     });
     match timeline {
         Ok(timeline) => {
-            data.embroidery = Some(timeline.layout);
+            data.payload = crate::file_manager::media::PreviewPayload::Embroidery(
+                std::sync::Arc::new(timeline.layout),
+            );
             data.image = Some(timeline.image);
         }
         Err(error) => data.detail = error,
@@ -57,7 +59,7 @@ pub(super) fn show_strip(
         colors,
     );
     let Some((layout, texture)) =
-        ready.and_then(|ready| Some((ready.data.embroidery.as_ref()?, ready.texture.as_ref()?)))
+        ready.and_then(|ready| Some((ready.data.embroidery()?, ready.texture.as_ref()?)))
     else {
         return;
     };

@@ -33,7 +33,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
         Ok(document) => {
             data.detail = document.detail.clone();
             data.image = raster::thumbnail(&document, token);
-            data.font = Some(Arc::new(document));
+            data.payload = crate::file_manager::media::PreviewPayload::Font(Arc::new(document));
         }
         Err(error) => data.detail = error,
     }
@@ -161,7 +161,7 @@ pub(super) fn show(
         );
     }
     let strip = Rect::from_min_max(pos2(thumbnail.right() + 12.0, body.top()), body.max);
-    if let Some(document) = ready.and_then(|r| r.data.font.as_ref()) {
+    if let Some(document) = ready.and_then(|r| r.data.font()) {
         if super::ui::preview_hovered(ui, body) {
             egui::Tooltip::always_open(
                 ui.ctx().clone(),

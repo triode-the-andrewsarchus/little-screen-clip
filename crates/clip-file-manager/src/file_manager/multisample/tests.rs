@@ -16,7 +16,7 @@ fn sfz_includes_defines_and_preview_selection_keep_real_region_indices() {
     assert_eq!(zones[1].velocity, [64, 127]);
     assert_eq!(zones[2].key, [36, 47]);
     let data = load(&path, &token);
-    let summary = data.multisample.unwrap();
+    let summary = data.multisample().unwrap();
     assert!(summary.pcm.is_none());
     assert!(summary.instruments[0].regions[0].sample.is_empty());
     let mut viewer = Viewer::load(&path, &token).unwrap();

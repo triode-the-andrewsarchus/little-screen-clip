@@ -326,7 +326,7 @@ impl Collection {
     fn waveform_ready(&self, photo: &Photo) -> Option<bool> {
         let ready = self.previews.get(photo.preview_id)?;
         Some(
-            ready.data.eda.as_ref().is_some_and(|summary| {
+            ready.data.eda().is_some_and(|summary| {
                 summary.format == little_clip_core::eda::EdaFormat::SpiceRaw
             }),
         )

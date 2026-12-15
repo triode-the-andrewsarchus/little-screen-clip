@@ -439,7 +439,7 @@ mod tests {
         let source = crate::file_source::FileSource::capture(&path).unwrap();
         let token = AtomicBool::new(false);
         let strip = super::super::load(&path, &token);
-        assert!(strip.font.is_some());
+        assert!(strip.font().is_some());
         assert!(strip.image.is_some());
         let first = render(&viewer.document, &viewer.request, &token).unwrap();
         assert_eq!((first.sample.width, first.sample.height), (1000, 180));
@@ -511,7 +511,7 @@ mod tests {
                     .any(|byte| *byte > 0)
             );
             let preview = super::super::load(&path, &token);
-            assert!(preview.font.is_some());
+            assert!(preview.font().is_some());
             assert!(preview.image.is_some());
             let folder = tempfile::tempdir().unwrap();
             let invalid = folder.path().join(format!("oversized.{extension}"));

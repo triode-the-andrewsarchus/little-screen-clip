@@ -114,7 +114,7 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
                     ""
                 },
             );
-            data.scope = Some(Arc::new(preview));
+            data.payload = crate::file_manager::media::PreviewPayload::Scope(Arc::new(preview));
         }
         Err(error) => data.detail = error,
     }
@@ -134,7 +134,7 @@ pub(in crate::file_manager) fn show(
 ) -> (Option<DocumentPosition>, bool) {
     let detail = ready.map_or("Reading waveform…", |ready| ready.data.detail.as_str());
     let rect = information_strip(ui, row, entry, detail, Some(columns), colors);
-    let Some(preview) = ready.and_then(|ready| ready.data.scope.as_ref()) else {
+    let Some(preview) = ready.and_then(|ready| ready.data.scope()) else {
         return (None, false);
     };
     let painter = ui.painter_at(rect);

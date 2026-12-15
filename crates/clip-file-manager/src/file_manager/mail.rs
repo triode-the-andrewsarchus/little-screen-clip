@@ -43,7 +43,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
                 .map(|(_, value)| value.as_str())
                 .unwrap_or("Unknown sender");
             data.detail = format!("{} · {} attachments", sender, document.attachments.len());
-            data.mail = Some(Arc::new(Summary {
+            data.payload = crate::file_manager::media::PreviewPayload::Mail(Arc::new(Summary {
                 subject: document.subject.clone(),
                 excerpt: document.excerpt(),
                 count: document.attachments.len(),
@@ -221,7 +221,7 @@ pub(super) fn show_list(
         colors,
     );
     ui.painter().rect_filled(strip, 2.0, colors.recessed);
-    let summary = ready.and_then(|r| r.data.mail.as_ref())?;
+    let summary = ready.and_then(|r| r.data.mail())?;
     let painter = ui.painter().with_clip_rect(strip.shrink(3.0));
     painter.text(
         strip.left_top() + egui::vec2(5.0, 2.0),
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn folder_chips_and_message_details_share_attachment_order() {
         let preview = load(&fixture(), &AtomicBool::new(false));
-        let summary = preview.mail.unwrap();
+        let summary = preview.mail().unwrap();
         assert_eq!(summary.count, 2);
         assert_eq!(
             summary

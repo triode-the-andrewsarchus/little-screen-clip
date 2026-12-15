@@ -233,8 +233,8 @@ impl EntryPreviews {
                         (
                             revision.0,
                             ready.data.document.is_some()
-                                || ready.data.binary.is_some()
-                                || ready.data.multisample.is_some()
+                                || ready.data.binary().is_some()
+                                || ready.data.multisample().is_some()
                                 || ready.data.solar_trajectory,
                         ),
                     );
@@ -317,7 +317,7 @@ impl EntryPreviews {
             && (super::binary_strip::known(&entry.path)
                 || self
                     .cached(entry)
-                    .is_some_and(|ready| ready.data.binary.is_some()))
+                    .is_some_and(|ready| ready.data.binary().is_some()))
     }
     pub(super) fn cached(&self, entry: &Entry) -> Option<&super::shelf::preview::Ready> {
         self.identities
@@ -329,7 +329,7 @@ impl EntryPreviews {
         entry.is_multisample()
             || self
                 .cached(entry)
-                .is_some_and(|ready| ready.data.multisample.is_some())
+                .is_some_and(|ready| ready.data.multisample().is_some())
     }
     pub fn solar_trajectory(&self, entry: &Entry) -> Option<&super::shelf::preview::Ready> {
         self.cached(entry)
@@ -470,7 +470,7 @@ impl EntryPreviews {
             let (document, detail) = self
                 .listing(entry)
                 .map_or((None, "Sample mappings".into()), |r| {
-                    (r.data.multisample.clone(), r.data.detail.clone())
+                    (r.data.multisample().cloned(), r.data.detail.clone())
                 });
             let rect = super::ui::information_strip(ui, row, entry, &detail, Some(columns), colors);
             self.multisample
@@ -520,7 +520,7 @@ impl EntryPreviews {
         } else if entry.is_paged_document()
             || self
                 .listing(entry)
-                .is_some_and(|ready| ready.data.handwritten_info.is_some())
+                .is_some_and(|ready| ready.data.handwritten_info().is_some())
         {
             let (page, engaged) = self.show_pdf(ui, row, entry, colors, palette, response);
             return (
@@ -644,7 +644,7 @@ impl EntryPreviews {
         if entry.system.is_some() {
             super::system::show(ui, row, entry, columns, self.cache.get(id), colors, palette);
         } else if super::font_strip::known(&entry.path) {
-            let document = self.cache.get(id).and_then(|r| r.data.font.clone());
+            let document = self.cache.get(id).and_then(|r| r.data.font().cloned());
             let strip =
                 super::font_strip::show(ui, row, entry, columns, self.cache.get(id), colors);
             if let Some(document) = document {
@@ -666,7 +666,7 @@ impl EntryPreviews {
             super::blend_preview::show(ui, row, entry, columns, self.cache.get(id), colors);
         } else if entry.is_brush() {
             let ready = self.cache.get(id);
-            if ready.is_some_and(|r| r.data.eda.is_some()) {
+            if ready.is_some_and(|r| r.data.eda().is_some()) {
                 super::eda::show_list(ui, row, entry, columns, ready, colors);
             } else {
                 self.brushes
@@ -675,7 +675,7 @@ impl EntryPreviews {
         } else if entry.is_material() {
             self.materials
                 .show(ui, row, entry, columns, id, self.cache.get(id), colors);
-        } else if self.cache.get(id).is_some_and(|r| r.data.eda.is_some()) {
+        } else if self.cache.get(id).is_some_and(|r| r.data.eda().is_some()) {
             super::eda::show_list(ui, row, entry, columns, self.cache.get(id), colors);
         } else {
             super::image_strip::show(
@@ -772,8 +772,8 @@ impl EntryPreviews {
             .listing(entry)
             .map(|ready| {
                 (
-                    ready.data.pdf_info.as_ref().map(|info| info.page_count),
-                    ready.data.handwritten_info.clone(),
+                    ready.data.pdf_info().map(|info| info.page_count),
+                    ready.data.handwritten_info().cloned(),
                 )
             })
             .unwrap_or_default();
@@ -824,7 +824,7 @@ impl EntryPreviews {
             let document = self
                 .cache
                 .get(id)
-                .and_then(|ready| ready.data.binary.clone());
+                .and_then(|ready| ready.data.binary().cloned());
             let strip =
                 super::binary_strip::show(ui, row, entry, columns, self.cache.get(id), colors);
             if let Some(document) = document {
@@ -1389,7 +1389,7 @@ mod tests {
         let ready = await_listing(&mut previews, &ctx, &entry);
         assert_eq!(ready.data.icon, crate::icons::Icon::Spreadsheet);
         assert!(ready.data.document.is_none());
-        assert!(ready.data.spreadsheet.is_some());
+        assert!(ready.data.spreadsheet().is_some());
 
         let output = paint_document_row(
             &ctx,
@@ -1414,10 +1414,7 @@ mod tests {
         assert_ne!(entry.revision, revised.revision);
         assert!(previews.cached(&revised).is_none());
         let updated = await_listing(&mut previews, &ctx, &revised);
-        assert_eq!(
-            updated.data.spreadsheet.as_ref().unwrap().cell(0, 0),
-            "Changed"
-        );
+        assert_eq!(updated.data.spreadsheet().unwrap().cell(0, 0), "Changed");
         previews.retain(&BTreeSet::new());
         assert!(previews.cached(&revised).is_none());
     }
@@ -1505,7 +1502,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut previews = EntryPreviews::default();
         let ready = await_listing(&mut previews, &ctx, &entry);
-        let layout = ready.data.embroidery.as_ref().unwrap();
+        let layout = ready.data.embroidery().unwrap();
         let complete = layout.frame(1.0);
         assert_ne!(layout.uv(layout.frame(0.5)), layout.uv(complete));
         assert_eq!(layout.stitches_at(complete), 553);
@@ -1637,16 +1634,13 @@ mod tests {
         )
         .unwrap();
         let stale = await_listing(&mut previews, &ctx, &previous);
-        assert!(stale.data.brush.is_none());
+        assert!(stale.data.brush().is_none());
         assert!(stale.data.detail.contains("changed"));
 
         let updated = single_entry(folder.path());
         assert_ne!(previews.identity(&updated), original);
         let ready = await_listing(&mut previews, &ctx, &updated);
-        assert_eq!(
-            ready.data.brush.as_ref().unwrap().brushes[0].name,
-            "Updated"
-        );
+        assert_eq!(ready.data.brush().unwrap().brushes[0].name, "Updated");
     }
 
     #[test]
@@ -1862,7 +1856,7 @@ mod tests {
             previews.poll(&ctx);
             previews
                 .listing(&original)
-                .is_some_and(|ready| ready.data.vcv.is_some())
+                .is_some_and(|ready| ready.data.vcv().is_some())
         });
         assert!(previews.cache.get(original_id).is_some());
 
@@ -2142,10 +2136,10 @@ mod tests {
         let ready = previews.cache.get(id).unwrap();
         assert!(!previews.is_binary(&entry));
         assert!(
-            ready.data.pdf_info.is_some(),
+            ready.data.pdf_info().is_some(),
             "expected pdf_info for office doc"
         );
-        assert_eq!(ready.data.pdf_info.as_ref().unwrap().page_count, 1);
+        assert_eq!(ready.data.pdf_info().unwrap().page_count, 1);
         assert_eq!(ready.data.icon, crate::icons::Icon::Pdf);
     }
 

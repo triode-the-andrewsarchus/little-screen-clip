@@ -40,7 +40,10 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
             } else {
                 format!("{} initial blocks", graph.graph.blocks.len())
             };
-            data.flowgraph = Some(Arc::new(Preview { data: graph }));
+            data.payload =
+                crate::file_manager::media::PreviewPayload::Flowgraph(Arc::new(Preview {
+                    data: graph,
+                }));
         }
         Err(error) => data.detail = error,
     }
@@ -58,7 +61,7 @@ pub(in crate::file_manager) fn show(
 ) -> (Option<DocumentPosition>, bool) {
     let detail = ready.map_or("Reading flowgraph…", |ready| ready.data.detail.as_str());
     let rect = information_strip(ui, row, entry, detail, Some(columns), colors);
-    let Some(preview) = ready.and_then(|ready| ready.data.flowgraph.as_deref()) else {
+    let Some(preview) = ready.and_then(|ready| ready.data.flowgraph()) else {
         return (None, false);
     };
     let scene = preview.scene();

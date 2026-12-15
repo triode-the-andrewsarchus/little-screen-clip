@@ -58,7 +58,7 @@ impl Previews {
         ready: Option<&Ready>,
         colors: WorkbenchColors,
     ) {
-        let materials = ready.and_then(|ready| ready.data.materials.as_ref());
+        let materials = ready.and_then(|ready| ready.data.materials());
         let summary = materials
             .map(|materials| format!("MTL · {} materials", materials.len()))
             .unwrap_or_else(|| "MTL".into());
@@ -73,7 +73,7 @@ impl Previews {
         let body = super::ui::strip_body(ui, row, Icon::Palette, colors);
         let Some(materials) = materials.filter(|materials| !materials.is_empty()) else {
             let message = ready.map_or("Loading materials…", |ready| {
-                if ready.data.materials.is_some() {
+                if ready.data.materials().is_some() {
                     "No materials in this library"
                 } else {
                     &ready.data.detail

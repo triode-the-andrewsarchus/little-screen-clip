@@ -71,7 +71,7 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
             let tuning = if capture.retuned { " · retuned" } else { "" };
             data.detail = format!("{encoding} · {duration}{coverage}{tuning}");
             data.image = image;
-            data.iq = Some(Arc::new(capture));
+            data.payload = crate::file_manager::media::PreviewPayload::Iq(Arc::new(capture));
         }
         Err(error) => data.detail = error,
     }
@@ -142,7 +142,7 @@ pub(in crate::file_manager) fn show(
         ready.data.detail.as_str()
     });
     let outer = information_strip(ui, row, entry, detail, Some(columns), colors);
-    let Some(capture) = ready.and_then(|ready| ready.data.iq.as_ref()) else {
+    let Some(capture) = ready.and_then(|ready| ready.data.iq()) else {
         return (None, false);
     };
     let Some(texture) = ready

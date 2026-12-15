@@ -13,37 +13,23 @@ impl Facts {
     pub fn prepare(data: &preview::Data, path: &Path, cancel: &AtomicBool) -> Self {
         let mut facts = Self::default();
         facts.add("Preview summary", &data.detail);
-        if let Some(scope) = &data.scope {
-            facts.scope(scope);
-        }
-        if let Some(rf) = &data.touchstone {
-            facts.rf(rf);
-        }
-        if let Some(logic) = &data.logic {
-            facts.logic(logic);
-        }
-        if let Some(packets) = &data.packets {
-            facts.packets(packets);
-        }
-        if let Some(can) = &data.can_capture {
-            facts.can(can);
-        }
-        if let Some(capture) = &data.pulses {
-            facts.pulses(capture);
-        }
-        if let Some(tag) = &data.tags {
-            facts.tag(tag.document());
-        }
-        if data.radio.is_some()
-            && let Ok(plan) = radio::read(path, cancel)
-        {
-            facts.radio(&plan);
-        }
-        if let Some(flow) = &data.flowgraph {
-            facts.graph(flow);
-        }
-        if let Some(iq) = &data.iq {
-            facts.iq(iq);
+        use crate::file_manager::media::PreviewPayload;
+        match &data.payload {
+            PreviewPayload::Scope(scope) => facts.scope(scope),
+            PreviewPayload::Touchstone(rf) => facts.rf(rf),
+            PreviewPayload::Logic(logic) => facts.logic(logic),
+            PreviewPayload::Packets(packets) => facts.packets(packets),
+            PreviewPayload::CanCapture(can) => facts.can(can),
+            PreviewPayload::Pulses(capture) => facts.pulses(capture),
+            PreviewPayload::Tags(tag) => facts.tag(tag.document()),
+            PreviewPayload::Radio(_) => {
+                if let Ok(plan) = radio::read(path, cancel) {
+                    facts.radio(&plan);
+                }
+            }
+            PreviewPayload::Flowgraph(flow) => facts.graph(flow),
+            PreviewPayload::Iq(iq) => facts.iq(iq),
+            _ => {}
         }
         facts
     }

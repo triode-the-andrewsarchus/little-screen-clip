@@ -672,7 +672,11 @@ impl Input {
         facts.add("File size (bytes)", size);
         let (detail, waveform, tag) = data.map_or_else(
             || (String::new(), None, None),
-            |data| (data.detail, data.scope, data.tags),
+            |data| {
+                let waveform = data.scope().cloned();
+                let tags = data.tags().cloned();
+                (data.detail, waveform, tags)
+            },
         );
         file.check_file(&handle)?;
         file.check()?;

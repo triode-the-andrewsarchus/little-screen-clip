@@ -27,7 +27,8 @@ pub(super) fn load(path: &Path, revision: u64, cancelled: &AtomicBool) -> Previe
                 "{} · {} rows × {} columns",
                 sheet.name, sheet.total_rows, sheet.total_cols
             );
-            data.spreadsheet = Some(sheet);
+            data.payload =
+                crate::file_manager::media::PreviewPayload::Spreadsheet(std::sync::Arc::new(sheet));
         }
         Err(error) => data.text = error,
     }
@@ -50,7 +51,7 @@ pub(super) fn show(
     }
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, 3.0, colors.recessed);
-    if let Some(sheet) = ready.and_then(|ready| ready.data.spreadsheet.as_ref()) {
+    if let Some(sheet) = ready.and_then(|ready| ready.data.spreadsheet()) {
         if sheet.is_empty() {
             paint_spreadsheet_status(&painter, rect, "Empty sheet", colors);
         } else {

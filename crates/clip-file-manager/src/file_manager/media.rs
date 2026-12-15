@@ -1,7 +1,7 @@
 //! Shared bounded media inspection and preview data, independent of caches and playback.
 use crate::{file_source::FileSource, icons::Icon};
 use little_clip_core::ImageThumbnail;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 pub(in crate::file_manager) use little_clip_core::media_stream as timing;
 mod video_details;
@@ -26,7 +26,69 @@ pub(in crate::file_manager) struct MusicMetadata {
     pub source: Option<crate::file_source::FileSource>,
 }
 
+// Each format contributes one domain summary. A common thumbnail, source
+// text, deferred layout or playback metadata can coexist with that summary.
+macro_rules! preview_payloads {
+    ($($access:ident => $variant:ident($ty:ty)),+ $(,)?) => {
+        pub(super) enum PreviewPayload {
+            Empty,
+            $($variant($ty)),+
+        }
+
+        impl PreviewData {
+            $(pub(super) fn $access(&self) -> Option<&$ty> {
+                match &self.payload {
+                    PreviewPayload::$variant(value) => Some(value),
+                    _ => None,
+                }
+            })+
+        }
+
+        impl PreviewPayload {
+            fn retained_bytes(&self) -> usize {
+                match self {
+                    Self::Empty => 0,
+                    $(Self::$variant(value) => size_of_val(value.as_ref())),+
+                }
+            }
+        }
+    };
+}
+
+preview_payloads! {
+    scope => Scope(Arc<super::scope_view::strip::Preview>),
+    touchstone => Touchstone(Arc<super::touchstone_view::strip::Preview>),
+    logic => Logic(Arc<super::logic_view::strip::Preview>),
+    packets => Packets(Arc<super::packets_view::strip::Preview>),
+    can_capture => CanCapture(Arc<super::can_view::strip::Preview>),
+    pulses => Pulses(Arc<super::pulse_view::strip::Preview>),
+    tags => Tags(Arc<super::tags_view::strip::Preview>),
+    radio => Radio(Arc<super::radio_view::strip::Preview>),
+    flowgraph => Flowgraph(Arc<super::flowgraph_view::strip::Preview>),
+    iq => Iq(Arc<super::iq_view::strip::Preview>),
+    eda => Eda(Arc<little_clip_core::eda::StripSummary>),
+    toolpath => Toolpath(Arc<little_clip_core::gcode::Document>),
+    geography => Geography(Arc<super::geography::Preview>),
+    spreadsheet => Spreadsheet(Arc<little_clip_core::spreadsheet::SpreadsheetSheet>),
+    database => Database(Arc<super::database::Summary>),
+    calendar => Calendar(Arc<super::calendar::Summary>),
+    mail => Mail(Arc<super::mail::Summary>),
+    book => Book(Arc<super::ebook::Summary>),
+    font => Font(Arc<super::font_strip::Document>),
+    binary => Binary(Arc<super::binary_strip::Document>),
+    vcv => Vcv(Arc<super::vcv_strip::Document>),
+    materials => Materials(Arc<Vec<Arc<little_clip_core::model3d::materials::Material>>>),
+    brush => Brush(Arc<little_clip_core::brushes::BrushLibrary>),
+    subtitles => Subtitles(Arc<super::subtitle_strip::Summary>),
+    notebook => Notebook(Arc<super::notebook::Summary>),
+    pdf_info => PdfInfo(Arc<little_clip_core::pdf::PdfInfo>),
+    handwritten_info => HandwrittenInfo(Arc<little_clip_core::notebook::Info>),
+    multisample => Multisample(Arc<little_clip_core::multisample::Document>),
+    embroidery => Embroidery(Arc<little_clip_core::embroidery::TimelineLayout>),
+}
+
 pub(in crate::file_manager) struct PreviewData {
+    pub payload: PreviewPayload,
     pub title: String,
     pub detail: String,
     pub text: String,
@@ -46,40 +108,10 @@ pub(in crate::file_manager) struct PreviewData {
     pub photo: Option<std::sync::Arc<super::image_strip::Analysis>>,
     pub animated_frames: Option<std::sync::Arc<AnimatedFrames>>,
     pub midi_document: Option<std::sync::Arc<super::midi_strip::Document>>,
-    pub handwritten_info: Option<std::sync::Arc<little_clip_core::notebook::Info>>,
-    pub pdf_info: Option<std::sync::Arc<little_clip_core::pdf::PdfInfo>>,
     pub system: Option<std::sync::Arc<super::system::Document>>,
-    pub subtitles: Option<std::sync::Arc<super::subtitle_strip::Summary>>,
-    pub notebook: Option<std::sync::Arc<super::notebook::Summary>>,
-    pub multisample: Option<std::sync::Arc<little_clip_core::multisample::Document>>,
-    pub embroidery: Option<little_clip_core::embroidery::TimelineLayout>,
-    pub scope: Option<std::sync::Arc<super::scope_view::strip::Preview>>,
-    pub touchstone: Option<std::sync::Arc<super::touchstone_view::strip::Preview>>,
-    pub logic: Option<std::sync::Arc<super::logic_view::strip::Preview>>,
-    pub packets: Option<std::sync::Arc<super::packets_view::strip::Preview>>,
-    pub can_capture: Option<std::sync::Arc<super::can_view::strip::Preview>>,
-    pub pulses: Option<std::sync::Arc<super::pulse_view::strip::Preview>>,
-    pub tags: Option<std::sync::Arc<super::tags_view::strip::Preview>>,
-    pub radio: Option<std::sync::Arc<super::radio_view::strip::Preview>>,
-    pub flowgraph: Option<std::sync::Arc<super::flowgraph_view::strip::Preview>>,
-    pub iq: Option<std::sync::Arc<super::iq_view::strip::Preview>>,
-    pub eda: Option<std::sync::Arc<little_clip_core::eda::StripSummary>>,
     pub spice_layout: Option<std::sync::Arc<little_clip_core::eda::spice::SpiceNetlistDocument>>,
-    pub toolpath: Option<std::sync::Arc<little_clip_core::gcode::Document>>,
-    pub geography: Option<std::sync::Arc<super::geography::Preview>>,
     pub solar_trajectory: bool,
-    pub spreadsheet: Option<little_clip_core::spreadsheet::SpreadsheetSheet>,
-    pub database: Option<std::sync::Arc<super::database::Summary>>,
-    pub calendar: Option<std::sync::Arc<super::calendar::Summary>>,
-    pub mail: Option<std::sync::Arc<super::mail::Summary>>,
-    pub book: Option<std::sync::Arc<super::ebook::Summary>>,
-    pub font: Option<std::sync::Arc<super::font_strip::Document>>,
-    pub binary: Option<std::sync::Arc<super::binary_strip::Document>>,
     pub document: Option<std::sync::Arc<super::text_strip::Document>>,
-    pub vcv: Option<std::sync::Arc<super::vcv_strip::Document>>,
-    pub materials:
-        Option<std::sync::Arc<Vec<std::sync::Arc<little_clip_core::model3d::materials::Material>>>>,
-    pub brush: Option<std::sync::Arc<little_clip_core::brushes::BrushLibrary>>,
 }
 
 impl PreviewData {
@@ -118,6 +150,7 @@ impl PreviewData {
             size_of_val(score.data.notes.as_slice()) + size_of_val(score.groups.as_slice())
         });
         size_of::<Self>()
+            + self.payload.retained_bytes()
             + self.title.capacity()
             + self.detail.capacity()
             + self.text.capacity()
@@ -134,6 +167,7 @@ impl PreviewData {
             title,
             detail,
             icon,
+            payload: PreviewPayload::Empty,
             text: String::new(),
             image: None,
             minecraft_terrain: None,
@@ -145,43 +179,14 @@ impl PreviewData {
             waveform_colors: Vec::new(),
             music: None,
             document: None,
-            vcv: None,
-            binary: None,
-            font: None,
-            book: None,
-            mail: None,
-            calendar: None,
-            spreadsheet: None,
-            database: None,
-            geography: None,
             solar_trajectory: false,
-            scope: None,
-            touchstone: None,
-            logic: None,
-            packets: None,
-            can_capture: None,
-            pulses: None,
-            tags: None,
-            radio: None,
-            flowgraph: None,
-            iq: None,
-            toolpath: None,
-            embroidery: None,
-            eda: None,
             spice_layout: None,
-            multisample: None,
-            notebook: None,
-            subtitles: None,
             system: None,
-            pdf_info: None,
-            handwritten_info: None,
             midi_document: None,
             photo_rating: 0,
             photo_metadata: None,
             photo: None,
             animated_frames: None,
-            materials: None,
-            brush: None,
         }
     }
 }

@@ -56,8 +56,7 @@ impl<'a> ListPreviews<'a> {
                         .or_else(|| {
                             ready
                                 .data
-                                .pdf_info
-                                .as_ref()
+                                .pdf_info()
                                 .map(|info| format!("{} pages", info.page_count))
                         })
                 });

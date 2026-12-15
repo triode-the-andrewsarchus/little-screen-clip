@@ -67,7 +67,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
             if let Some(first) = library.brushes.first() {
                 data.image = Some(render_brush_preview(first, 128, 64, [235, 235, 240], true));
             }
-            data.brush = Some(Arc::new(library));
+            data.payload = crate::file_manager::media::PreviewPayload::Brush(Arc::new(library));
         }
         Err(error) => data.detail = error,
     }
@@ -163,7 +163,7 @@ impl Previews {
         ready: Option<&Ready>,
         colors: WorkbenchColors,
     ) {
-        let library: Option<&Arc<BrushLibrary>> = ready.and_then(|ready| ready.data.brush.as_ref());
+        let library: Option<&Arc<BrushLibrary>> = ready.and_then(|ready| ready.data.brush());
         let count_in_columns = columns.is_some_and(|columns| {
             columns
                 .metadata_fields()
@@ -194,7 +194,7 @@ impl Previews {
         let body = super::ui::strip_body(ui, row, Icon::Brush, colors);
         let Some(library) = library.filter(|lib| !lib.brushes.is_empty()) else {
             let message = ready.map_or("Loading brushes…", |ready| {
-                if ready.data.brush.is_some() {
+                if ready.data.brush().is_some() {
                     "No readable brushes in file"
                 } else {
                     &ready.data.detail

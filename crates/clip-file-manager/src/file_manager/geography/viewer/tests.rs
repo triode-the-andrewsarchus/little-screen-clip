@@ -28,7 +28,10 @@ fn empty_documents_can_render_the_feature_details_panel() {
 fn radiacode_preview_and_both_projections_draw_dose_colors() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../little-clip-core/tests/fixtures/geography/survey.rctrk");
-    let summary = load(&path, &AtomicBool::new(false)).geography.unwrap();
+    let summary = load(&path, &AtomicBool::new(false))
+        .geography()
+        .cloned()
+        .unwrap();
     assert_eq!(summary.document.features[0].dose_rate, Some([0.06, 0.17]));
 
     let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
@@ -93,7 +96,7 @@ fn sampled_folder_features_and_viewer_selection_keep_source_indices() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../little-clip-core/tests/fixtures/geography/harbor.gpx");
     let data = load(&path, &AtomicBool::new(false));
-    let summary = data.geography.unwrap();
+    let summary = data.geography().unwrap();
     assert!(summary.document.samples <= 512);
     assert_eq!(summary.document.features[1].name, "Ferry route");
     let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
@@ -111,7 +114,7 @@ fn sampled_folder_features_and_viewer_selection_keep_source_indices() {
         Some(0.0)
     );
     let cancelled = load(&path, &AtomicBool::new(true));
-    assert!(cancelled.geography.is_none());
+    assert!(cancelled.geography().is_none());
     assert_eq!(cancelled.detail, "Geography opening cancelled");
     assert!(
         (little_clip_core::file_format::Format::for_path(Path::new("TRACK.GPX"))
@@ -127,7 +130,7 @@ fn geojson_preview_and_null_geometry_selection_preserve_source_order() {
             == Some(little_clip_core::file_format::Format::Geography))
     );
     let data = load(&path, &AtomicBool::new(false));
-    let summary = data.geography.unwrap();
+    let summary = data.geography().unwrap();
     assert_eq!(summary.document.features[0].kind, Kind::Polygon);
     assert_eq!(summary.document.features[0].paths.len(), 2);
     assert!(summary.document.samples <= 512);

@@ -60,7 +60,7 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
         display_value(band[1], "Hz"),
         if summary.complete { "" } else { " · prefix" },
     );
-    data.touchstone = Some(Arc::new(Preview {
+    data.payload = crate::file_manager::media::PreviewPayload::Touchstone(Arc::new(Preview {
         metadata: summary.metadata,
         traces,
         band,
@@ -95,7 +95,7 @@ pub(in crate::file_manager) fn show(
         ready.data.detail.as_str()
     });
     let rect = information_strip(ui, row, entry, detail, Some(columns), colors);
-    let Some(preview) = ready.and_then(|ready| ready.data.touchstone.as_ref()) else {
+    let Some(preview) = ready.and_then(|ready| ready.data.touchstone()) else {
         return (None, false);
     };
     if rect.width() < 80.0 {
@@ -352,7 +352,7 @@ mod tests {
             spectrum_texture: None,
             hash_textures: [None, None],
         };
-        assert!(ready.data.touchstone.is_some(), "{}", ready.data.detail);
+        assert!(ready.data.touchstone().is_some(), "{}", ready.data.detail);
         let ctx = egui::Context::default();
         let colors =
             WorkbenchColors::from_palette(&little_clip_core::palette::AppPalette::default());

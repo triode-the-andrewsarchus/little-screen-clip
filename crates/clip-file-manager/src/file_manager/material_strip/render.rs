@@ -26,7 +26,8 @@ impl Request {
                 match result {
                     Ok(materials) => {
                         data.detail = format!("{} materials", materials.len());
-                        data.materials = Some(materials);
+                        data.payload =
+                            crate::file_manager::media::PreviewPayload::Materials(materials);
                     }
                     Err(error) => data.detail = error,
                 }

@@ -41,7 +41,8 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
                     .enumerate()
                     .map(|(index, channel)| (index, channel.receive_hz, channel.transmit_hz)),
             );
-            data.radio = Some(Arc::new(Preview { plan, map }));
+            data.payload =
+                crate::file_manager::media::PreviewPayload::Radio(Arc::new(Preview { plan, map }));
         }
         Err(error) => data.detail = error,
     }
@@ -61,7 +62,7 @@ pub(in crate::file_manager) fn show(
         ready.data.detail.as_str()
     });
     let rect = information_strip(ui, row, entry, detail, Some(columns), colors);
-    let Some(preview) = ready.and_then(|ready| ready.data.radio.as_ref()) else {
+    let Some(preview) = ready.and_then(|ready| ready.data.radio()) else {
         return (None, false);
     };
     let plan = &preview.plan;

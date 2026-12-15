@@ -50,7 +50,8 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
                 " · no placeable dates".into()
             };
             data.detail = format!("{} events{}", document.events.len(), context);
-            data.calendar = Some(Arc::new(Summary { plan }));
+            data.payload =
+                crate::file_manager::media::PreviewPayload::Calendar(Arc::new(Summary { plan }));
         }
         Err(error) => data.detail = error,
     }
@@ -435,7 +436,7 @@ pub(super) fn show_list(
         colors,
     );
     ui.painter().rect_filled(strip, 2.0, colors.recessed);
-    let summary = ready.and_then(|r| r.data.calendar.as_ref())?;
+    let summary = ready.and_then(|r| r.data.calendar())?;
     paint_plan(ui, strip, summary.plan.as_ref()?, None, false, colors)
 }
 
@@ -447,7 +448,7 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../little-clip-core/tests/fixtures/calendar/harbor.ics");
         let data = load(&path, &AtomicBool::new(false));
-        let plan = data.calendar.unwrap();
+        let plan = data.calendar().unwrap();
         let plan = plan.plan.as_ref().unwrap();
         assert_eq!(plan.basis, Basis::Utc);
         assert_eq!(plan.bars.len(), 2);

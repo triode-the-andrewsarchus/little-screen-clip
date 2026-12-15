@@ -43,7 +43,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
             document.moves = document.moves.into_iter().step_by(step).collect();
             document.source.clear();
             document.notes.clear();
-            data.toolpath = Some(Arc::new(document));
+            data.payload = crate::file_manager::media::PreviewPayload::Toolpath(Arc::new(document));
         }
         Err(error) => data.detail = error,
     }
@@ -336,7 +336,7 @@ pub(super) fn show_list(
         Some(columns),
         colors,
     );
-    let doc = ready.and_then(|r| r.data.toolpath.as_ref())?;
+    let doc = ready.and_then(|r| r.data.toolpath())?;
     paint(
         ui,
         rect,
@@ -363,7 +363,7 @@ mod tests {
                 == Some(little_clip_core::file_format::Format::Toolpath))
         );
         let data = load(&path, &AtomicBool::new(false));
-        let summary = data.toolpath.unwrap();
+        let summary = data.toolpath().unwrap();
         assert!(summary.moves.len() <= 512);
         assert!(summary.source.is_empty());
         assert_eq!(summary.moves.last().unwrap().line, 15);

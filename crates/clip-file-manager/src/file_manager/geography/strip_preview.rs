@@ -76,13 +76,14 @@ pub(in crate::file_manager) fn load(path: &Path, token: &AtomicBool) -> PreviewD
                 .sum();
             document.title = String::new();
             document.notes.clear();
-            data.geography = Some(Arc::new(Preview {
-                overlay: overlay::Overlay::prepare(&document, false),
-                context: document
-                    .geographic_bounds
-                    .map(little_clip_core::geography::preview::Context::new),
-                document,
-            }));
+            data.payload =
+                crate::file_manager::media::PreviewPayload::Geography(Arc::new(Preview {
+                    overlay: overlay::Overlay::prepare(&document, false),
+                    context: document
+                        .geographic_bounds
+                        .map(little_clip_core::geography::preview::Context::new),
+                    document,
+                }));
         }
         Err(error) => data.detail = error,
     }
@@ -141,7 +142,7 @@ pub(in crate::file_manager) fn show_list(
         colors,
     );
     ui.painter().rect_filled(rect, 3.0, colors.recessed);
-    let preview = ready.and_then(|r| r.data.geography.as_ref())?;
+    let preview = ready.and_then(|r| r.data.geography())?;
     let map = egui::Rect::from_min_max(
         rect.min,
         egui::pos2(rect.left() + rect.width().min(240.0), rect.bottom()),

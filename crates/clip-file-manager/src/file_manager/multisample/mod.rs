@@ -155,7 +155,7 @@ pub(super) fn preview(mut document: Document) -> PreviewData {
             region.embedded = None;
         }
     }
-    data.multisample = Some(Arc::new(document));
+    data.payload = crate::file_manager::media::PreviewPayload::Multisample(Arc::new(document));
     data
 }
 #[derive(Clone)]

@@ -35,7 +35,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
         Ok(document) => {
             let summary = Arc::new(summarize(&document));
             data.detail = summary.detail.clone();
-            data.notebook = Some(summary);
+            data.payload = crate::file_manager::media::PreviewPayload::Notebook(summary);
         }
         Err(error) => data.detail = error,
     }
@@ -226,7 +226,7 @@ pub(super) fn show_list(
         colors,
     );
     ui.painter().rect_filled(strip, 3.0, colors.recessed);
-    let Some(summary) = ready.and_then(|ready| ready.data.notebook.as_ref()) else {
+    let Some(summary) = ready.and_then(|ready| ready.data.notebook()) else {
         ui.painter().text(
             strip.left_center(),
             egui::Align2::LEFT_CENTER,

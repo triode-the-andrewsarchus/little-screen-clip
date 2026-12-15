@@ -127,7 +127,7 @@ fn summary_preview(summary: StripSummary) -> PreviewData {
         summary.detail.clone(),
         icon_for_format(summary.format),
     );
-    data.eda = Some(Arc::new(summary));
+    data.payload = crate::file_manager::media::PreviewPayload::Eda(Arc::new(summary));
     data
 }
 
@@ -165,7 +165,7 @@ fn paint_spice_thumbnail(
 }
 
 pub(super) fn spice_artwork_notice(data: &mut PreviewData, label: &str, detail: &str) {
-    if let Some(summary) = &mut data.eda {
+    if let crate::file_manager::media::PreviewPayload::Eda(summary) = &mut data.payload {
         let specs = &mut Arc::make_mut(summary).specs;
         specs.push_str(" · ");
         specs.push_str(label);
@@ -188,7 +188,7 @@ pub(super) fn show_list(
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     painter.rect_filled(rect, 3.0, colors.recessed);
 
-    let summary = ready.and_then(|r| r.data.eda.as_ref());
+    let summary = ready.and_then(|r| r.data.eda());
     let texture = ready.and_then(|r| r.texture.as_ref());
     paint_strip_contents(
         &painter,
@@ -2037,11 +2037,11 @@ R2 out 0 1k
 
         let cancel = AtomicBool::new(false);
         let gerber_strip = super::super::brush_strip::load(&gbr_path, &cancel);
-        assert!(gerber_strip.eda.is_some());
+        assert!(gerber_strip.eda().is_some());
         assert!(gerber_strip.image.is_some());
         let brush_strip = super::super::brush_strip::load(&brush_gbr, &cancel);
-        assert!(brush_strip.brush.is_some());
-        assert!(brush_strip.eda.is_none());
+        assert!(brush_strip.brush().is_some());
+        assert!(brush_strip.eda().is_none());
 
         let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
         for path in [&gbr_path, &drl_path, &pos_path, &hpgl_path] {
@@ -2105,7 +2105,7 @@ R2 out 0 1k
         for path in [&pcb, &sch, &pro, &fp, &sym, &gbrjob] {
             let strip = load(path, &cancel);
             assert!(
-                strip.eda.is_some(),
+                strip.eda().is_some(),
                 "missing summary for {}",
                 path.display()
             );
@@ -2163,17 +2163,17 @@ R2 out 0 1k
                 .revision
         };
         let raw_strip = super::super::image_strip::load(&raw, revision_for(&raw), &cancel);
-        assert!(raw_strip.eda.is_some());
+        assert!(raw_strip.eda().is_some());
         let cam_strip =
             super::super::image_strip::load(&camera_raw, revision_for(&camera_raw), &cancel);
-        assert!(cam_strip.eda.is_none());
+        assert!(cam_strip.eda().is_none());
         assert!(is_spice_raw_file(&raw));
         assert!(!is_spice_raw_file(&camera_raw));
 
         let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
         for path in [&cir, &raw, &lt_plt, &hpgl_plt] {
             let strip = load(path, &cancel);
-            assert!(strip.eda.is_some());
+            assert!(strip.eda().is_some());
             let mut viewer = Viewer::load(path, &cancel).unwrap();
             render_single_frame(&mut viewer, &palette);
         }
@@ -2187,12 +2187,12 @@ R2 out 0 1k
         std::fs::write(&path, "IN;PD300,500;").unwrap();
         let listing = super::super::filesystem::read_directory(dir.path(), &cancel).unwrap();
         let revision = listing.entries[0].revision;
-        assert!(load_listing(&path, revision, &cancel).eda.is_some());
+        assert!(load_listing(&path, revision, &cancel).eda().is_some());
 
         let replacement = dir.path().join("replacement");
         std::fs::write(&replacement, "IN;PD600,1000;").unwrap();
         std::fs::rename(replacement, &path).unwrap();
-        assert!(load_listing(&path, revision, &cancel).eda.is_none());
+        assert!(load_listing(&path, revision, &cancel).eda().is_none());
     }
 
     #[test]

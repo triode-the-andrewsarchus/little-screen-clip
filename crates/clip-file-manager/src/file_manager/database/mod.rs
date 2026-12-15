@@ -36,21 +36,22 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
                 document.tables.len(),
                 if document.truncated { "+" } else { "" }
             );
-            data.database = Some(Arc::new(Summary {
-                total: document.tables.len(),
-                tables: document
-                    .tables
-                    .iter()
-                    .take(16)
-                    .map(|table| {
-                        (
-                            clipped(&table.name),
-                            table.kind.clone(),
-                            table.columns.len(),
-                        )
-                    })
-                    .collect(),
-            }));
+            data.payload =
+                crate::file_manager::media::PreviewPayload::Database(Arc::new(Summary {
+                    total: document.tables.len(),
+                    tables: document
+                        .tables
+                        .iter()
+                        .take(16)
+                        .map(|table| {
+                            (
+                                clipped(&table.name),
+                                table.kind.clone(),
+                                table.columns.len(),
+                            )
+                        })
+                        .collect(),
+                }));
         }
         Err(error) => data.detail = error,
         _ => (),
@@ -376,7 +377,7 @@ pub(super) fn show_list(
         colors,
     );
     ui.painter().rect_filled(strip, 2.0, colors.recessed);
-    let summary = ready.and_then(|r| r.data.database.as_ref())?;
+    let summary = ready.and_then(|r| r.data.database())?;
     let mut x = strip.left() + 4.0;
     let mut hovered = None;
     for (index, (name, kind, count)) in summary.tables.iter().enumerate() {
@@ -434,7 +435,7 @@ mod tests {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/database/harbor.sqlite");
         let data = load(&path, &AtomicBool::new(false));
-        let summary = data.database.unwrap();
+        let summary = data.database().unwrap();
         assert_eq!(summary.total, 3);
         assert_eq!(summary.tables[1].0, "sailings");
         let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
@@ -450,7 +451,7 @@ mod tests {
             !(little_clip_core::file_format::Format::for_path(Path::new("saved.parquet"))
                 == Some(little_clip_core::file_format::Format::Database))
         );
-        assert!(load(&path, &AtomicBool::new(true)).database.is_none());
+        assert!(load(&path, &AtomicBool::new(true)).database().is_none());
     }
 
     #[test]
