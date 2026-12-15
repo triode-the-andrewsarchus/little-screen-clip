@@ -55,6 +55,38 @@ pub(super) fn controls(ui: &mut Ui, s: &mut FilterDesignerState) -> bool {
     false
 }
 
+// Coincident roots use the stage selected in the controls.
+fn nearest_root(
+    origin: Pos2,
+    selected_stage: usize,
+    poles: &[(Complex, Complex)],
+    stages: Option<&[BiquadCoeffs]>,
+    to_screen: impl Fn(Complex) -> Pos2,
+) -> Option<RootDrag> {
+    let mut nearest = None;
+    let mut best = 14.;
+    for (stage, &pair) in poles.iter().enumerate() {
+        let mut consider = |pole, (a, b)| {
+            for (root, partner) in [(a, b), (b, a)] {
+                let d = to_screen(root).distance(origin);
+                if d < best || (d == best && stage == selected_stage) {
+                    best = d;
+                    nearest = Some(RootDrag {
+                        stage,
+                        pole,
+                        root,
+                        partner,
+                    });
+                }
+            }
+        };
+        consider(true, pair);
+        if let Some(stages) = stages {
+            consider(false, stages[stage].zeros());
+        }
+    }
+    nearest
+}
 pub(super) fn interact(
     s: &mut FilterDesignerState,
     cascade: &CascadeFilter,
@@ -78,28 +110,13 @@ pub(super) fn interact(
     } else {
         pos
     };
-    let mut nearest = None;
-    let mut best = 14.;
-    for (stage, &pair) in poles.iter().enumerate() {
-        let mut consider = |pole, (a, b)| {
-            for (root, partner) in [(a, b), (b, a)] {
-                let d = to_screen(root).distance(origin);
-                if d < best || (d == best && stage == s.selected_stage) {
-                    best = d;
-                    nearest = Some(RootDrag {
-                        stage,
-                        pole,
-                        root,
-                        partner,
-                    });
-                }
-            }
-        };
-        consider(true, pair);
-        if editable {
-            consider(false, cascade.stages[stage].zeros());
-        }
-    }
+    let nearest = nearest_root(
+        origin,
+        s.selected_stage,
+        poles,
+        editable.then_some(&cascade.stages),
+        to_screen,
+    );
     if let Some(hit) = nearest {
         let kind = if hit.pole { "Pole" } else { "Zero" };
         response.clone().on_hover_text(format!(

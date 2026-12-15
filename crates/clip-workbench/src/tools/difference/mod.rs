@@ -3,6 +3,7 @@ mod compute;
 mod dsp;
 mod editor;
 mod files;
+mod implementation;
 mod lab;
 mod linear;
 mod views;
@@ -56,6 +57,7 @@ pub(super) struct Difference {
     page: Page,
     export: ExportState,
     filter: FilterDesignerState,
+    implementation: implementation::Export,
     parameter: String,
     json: String,
     json_edited: bool,
@@ -141,7 +143,9 @@ impl Difference {
         match self.page {
             Page::Equations => self.equations(ui, palette),
             Page::Filter => {
-                if render_filter_designer(ui, &mut self.filter) {
+                if self.implementation.open {
+                    self.implementation.show(ui, &self.filter);
+                } else if render_filter_designer(ui, &mut self.filter) {
                     self.apply_filter();
                 }
             }
@@ -278,7 +282,9 @@ impl Difference {
             self.apply_filter();
             self.page = Page::Export;
         }
+        self.implementation.controls(ui, &self.filter);
         if ui.button("Reset filter").clicked() {
+            self.implementation.open = false;
             let live_preview = self.filter.live_preview;
             self.filter = FilterDesignerState {
                 live_preview,
