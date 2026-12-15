@@ -1,6 +1,6 @@
 {
   "source": "https://raw.githubusercontent.com/SeanSnaider/BellyDSP/6100f85509d9cb4f4e352b0f6551c9857bd09c85/content/",
-  "changes": "Renamed only. The original source paths appear below.",
+  "changes": "Individual sources and changes appear below. Relative BellyDSP paths refer to the source above.",
   "files": {
     "glass.nam": {
       "path": "models/Glass/Glass, gain 2.5.nam",
@@ -51,6 +51,144 @@
       "license": "CC0 1.0",
       "license_file": "CC0-1.0.txt",
       "notes": "Original: handbook patch 5 (48 kHz folder). Renamed. Handbook p. 3: \"LICENSED 2022 UNDER: [CC0 Public Domain badge] CC0 (aka CC Zero) is a public dedication tool, which allows creators to give up their copyright and put their works into the worldwide public domain. CC0 allows reusers to distribute, remix, adapt, and build upon the material in any medium or format, with no conditions.\""
+    },
+    "lantern.nam": {
+      "path": "models/Lantern/Lantern, gain 5.nam",
+      "title": "Lantern, gain 5 (crunch, amp only)",
+      "description": "Built-in gain set (loads into any amp slot), step 3 of 5",
+      "author": "Sean Snaider",
+      "source": "Made for BellyDSP by tools/content/make_default_captures.py (https://github.com/SeanSnaider/BellyDSP)",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "A stand-in trained from BellyDSP's own gray-box model, a power-amp-driven edge of breakup to crunch (the gain drives a push-pull output pair with sag) (prototypes/amp_voicings.py, lantern channel, gain 5 (power section -0.4 dB), bass 5, mid 5, treble 5, master 5; amp only, no cab) with neural-amp-modeler 0.12.3, standard WaveNet, 100 epochs, validation ESR 0.0003"
+    },
+    "forge.nam": {
+      "path": "models/Forge/Forge, gain 5.nam",
+      "title": "Forge, gain 5 (high gain, amp only)",
+      "description": "Built-in gain set (loads into any amp slot), step 3 of 5",
+      "author": "Sean Snaider",
+      "source": "Made for BellyDSP by tools/content/make_default_captures.py (https://github.com/SeanSnaider/BellyDSP)",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "A stand-in trained from BellyDSP's own gray-box model, a tight modern high gain (a steep low cut and an upper-mid push before hard-clipping stages) (prototypes/amp_voicings.py, forge channel, gain 5 (first stage -29.3 dB), bass 5, mid 5, treble 5, master 5; amp only, no cab) with neural-amp-modeler 0.12.3, standard WaveNet, 100 epochs, validation ESR 0.0004"
+    },
+    "riffsmith-clean.nam": {
+      "author": "Matt Hartman",
+      "source": "https://github.com/hartmamt/riffsmith/blob/228b801ccc8b518d0a1fb53a8e63355a2fbd153f/public/nam/models/riffsmith-clean.nam",
+      "license": "MIT",
+      "license_file": "RiffSmith-LICENSE.txt",
+      "notes": "Unmodified full rig capture including cabinet"
+    },
+    "riffsmith-distorted.nam": {
+      "author": "Matt Hartman",
+      "source": "https://github.com/hartmamt/riffsmith/blob/228b801ccc8b518d0a1fb53a8e63355a2fbd153f/public/nam/models/riffsmith-distorted.nam",
+      "license": "MIT",
+      "license_file": "RiffSmith-LICENSE.txt",
+      "notes": "Unmodified full rig capture including cabinet"
+    },
+    "riffsmith-bass-clean.nam": {
+      "author": "Matt Hartman",
+      "source": "https://github.com/hartmamt/riffsmith/blob/228b801ccc8b518d0a1fb53a8e63355a2fbd153f/public/nam/models/riffsmith-bass-clean.nam",
+      "license": "MIT",
+      "license_file": "RiffSmith-LICENSE.txt",
+      "notes": "Unmodified full rig capture including cabinet"
+    },
+    "riffsmith-bass-distorted.nam": {
+      "author": "Matt Hartman",
+      "source": "https://github.com/hartmamt/riffsmith/blob/228b801ccc8b518d0a1fb53a8e63355a2fbd153f/public/nam/models/riffsmith-bass-distorted.nam",
+      "license": "MIT",
+      "license_file": "RiffSmith-LICENSE.txt",
+      "notes": "Unmodified full rig capture including cabinet"
+    },
+    "guitar-1x10-open.wav": {
+      "author": "Darwin's Cat",
+      "source": "https://darwinscat.com/static/guitar/ir/orbit-guitar-cab-builder/darwinscat-guitar-cab-irs-typical-7451f03a.zip",
+      "path": "darwinscat-guitar-cab-irs-typical-v1.1/48k/1x10-open.wav",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "Renamed. Synthesized cabinet IR, samples unchanged."
+    },
+    "guitar-1x12-open.wav": {
+      "author": "Darwin's Cat",
+      "source": "https://darwinscat.com/static/guitar/ir/orbit-guitar-cab-builder/darwinscat-guitar-cab-irs-typical-7451f03a.zip",
+      "path": "darwinscat-guitar-cab-irs-typical-v1.1/48k/1x12-open.wav",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "Renamed. Synthesized cabinet IR, samples unchanged."
+    },
+    "guitar-2x12-closed.wav": {
+      "author": "Darwin's Cat",
+      "source": "https://darwinscat.com/static/guitar/ir/orbit-guitar-cab-builder/darwinscat-guitar-cab-irs-typical-7451f03a.zip",
+      "path": "darwinscat-guitar-cab-irs-typical-v1.1/48k/2x12-closed.wav",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "Renamed. Synthesized cabinet IR, samples unchanged."
+    },
+    "bass-1x15-ported.wav": {
+      "author": "Darwin's Cat",
+      "source": "https://darwinscat.com/static/guitar/ir/cab-ir-generator/darwinscat-bass-cab-irs-typical-e3341241.zip",
+      "path": "darwinscat-bass-cab-irs-typical-v1.1/48k/1x15-ported.wav",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "Renamed. Synthesized cabinet IR, samples unchanged."
+    },
+    "bass-2x10-closed.wav": {
+      "author": "Darwin's Cat",
+      "source": "https://darwinscat.com/static/guitar/ir/cab-ir-generator/darwinscat-bass-cab-irs-typical-e3341241.zip",
+      "path": "darwinscat-bass-cab-irs-typical-v1.1/48k/2x10-closed.wav",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "Renamed. Synthesized cabinet IR, samples unchanged."
+    },
+    "bass-4x10-ported-horn.wav": {
+      "author": "Darwin's Cat",
+      "source": "https://darwinscat.com/static/guitar/ir/cab-ir-generator/darwinscat-bass-cab-irs-typical-e3341241.zip",
+      "path": "darwinscat-bass-cab-irs-typical-v1.1/48k/4x10-ported-horn.wav",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "Renamed. Synthesized cabinet IR, samples unchanged."
+    },
+    "bass-8x10-closed.wav": {
+      "author": "Darwin's Cat",
+      "source": "https://darwinscat.com/static/guitar/ir/cab-ir-generator/darwinscat-bass-cab-irs-typical-e3341241.zip",
+      "path": "darwinscat-bass-cab-irs-typical-v1.1/48k/8x10-closed.wav",
+      "license": "CC BY 4.0",
+      "license_file": "CC-BY-4.0.txt",
+      "notes": "Renamed. Synthesized cabinet IR, samples unchanged."
+    },
+    "community/dp3x.nam": {
+      "author": "Jason Z",
+      "source": "https://raw.githubusercontent.com/pelennor2170/NAM_models/944ca6718581c60cc5365586d2f378d740e181f3/Jason%20Z%20Tech21%20dUg%20DP3X%20bass%20preamp%20pedal%20all%20dimed%20no%20shift.nam",
+      "path": "Jason Z Tech21 dUg DP3X bass preamp pedal all dimed no shift.nam",
+      "license": "GPL-3.0-only",
+      "license_file": "community/COPYING",
+      "notes": "Renamed only. Separate unmodified NAM data file."
+    },
+    "community/hm2.nam": {
+      "author": "Jason Z",
+      "source": "https://raw.githubusercontent.com/pelennor2170/NAM_models/944ca6718581c60cc5365586d2f378d740e181f3/Jason%20Z%20Boss%20HM2%20v1%20kinda%20bass%20heavy%20with%20medium%20distortion%20pure%20everything%20turned%20all%20the%20way%20up%20tone.nam",
+      "path": "Jason Z Boss HM2 v1 kinda bass heavy with medium distortion pure everything turned all the way up tone.nam",
+      "license": "GPL-3.0-only",
+      "license_file": "community/COPYING",
+      "notes": "Renamed only. Separate unmodified NAM data file."
+    },
+    "harbor.nam": {
+      "author": "Little Screen Clip contributors",
+      "source": "scripts/train_bass_nam.py",
+      "license": "MIT OR Apache-2.0",
+      "notes": "Original synthetic 48 kHz LSTM model without a cabinet."
+    },
+    "copper.nam": {
+      "author": "Little Screen Clip contributors",
+      "source": "scripts/train_bass_nam.py",
+      "license": "MIT OR Apache-2.0",
+      "notes": "Original synthetic 48 kHz LSTM model without a cabinet."
+    },
+    "divide.nam": {
+      "author": "Little Screen Clip contributors",
+      "source": "scripts/train_bass_nam.py",
+      "license": "MIT OR Apache-2.0",
+      "notes": "Original synthetic 48 kHz LSTM model without a cabinet."
     }
   }
 }

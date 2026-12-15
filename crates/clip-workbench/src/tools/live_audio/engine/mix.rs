@@ -13,6 +13,14 @@ pub(crate) enum Fader {
     ReturnR,
     Send,
     Hardware,
+    Threshold,
+    Slope,
+    Attack,
+    Release,
+    Makeup,
+    CompBlend,
+    CompLevel,
+    HighPass,
     AmpInput,
     AmpOutput,
     Bass,
@@ -57,6 +65,15 @@ impl From<&Signal> for Mix {
         m[ReturnR] = gain(s.returns[1]);
         m[Send] = gain(s.send).min(1.);
         m[Hardware] = f32::from(!s.fx_bypass);
+        let c = &s.comp;
+        m[Threshold] = c.threshold;
+        m[Slope] = 1. - c.ratio.recip();
+        m[Attack] = c.attack;
+        m[Release] = c.release;
+        m[Makeup] = gain(c.makeup_gain());
+        m[CompBlend] = if c.enabled { c.blend / 100. } else { 0. };
+        m[CompLevel] = if c.enabled { gain(c.level) } else { 1. };
+        m[HighPass] = f32::from(c.high_pass);
         m[AmpInput] = gain(s.amp_in);
         m[AmpOutput] = gain(s.amp_out);
         for (band, db) in [Bass, Mid, Treble].into_iter().zip(s.eq) {
@@ -75,7 +92,7 @@ impl From<&Signal> for Mix {
     }
 }
 
-pub(super) struct Parameters([AtomicU32; COUNT]);
+pub(in crate::tools::live_audio) struct Parameters([AtomicU32; COUNT]);
 impl Default for Parameters {
     fn default() -> Self {
         Self(
@@ -94,10 +111,13 @@ impl Parameters {
     pub fn bypass(&self) -> bool {
         self.0[Hardware as usize].load(Relaxed) == 0
     }
-    pub fn read(&self, wiring: Wiring) -> Mix {
-        let mut mix = Mix(std::array::from_fn(|i| {
+    pub fn snapshot(&self) -> Mix {
+        Mix(std::array::from_fn(|i| {
             f32::from_bits(self.0[i].load(Relaxed))
-        }));
+        }))
+    }
+    pub(super) fn read(&self, wiring: Wiring) -> Mix {
+        let mut mix = self.snapshot();
         if !wiring.monitors {
             mix[Monitor] = 0.;
         }
@@ -111,7 +131,7 @@ impl Parameters {
     }
 }
 
-pub(super) struct Ramp {
+pub(in crate::tools::live_audio) struct Ramp {
     frames: u32,
     remaining: [u32; COUNT],
     current: Mix,

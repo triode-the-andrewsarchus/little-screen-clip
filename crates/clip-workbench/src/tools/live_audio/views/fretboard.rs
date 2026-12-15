@@ -126,7 +126,7 @@ impl Fretboard {
                     ui.separator();
                 }
                 self.saved_controls(ui, music);
-                let room = ui.available_size_before_wrap().x >= 480.;
+                let room = ui.available_size_before_wrap().x >= 690.;
                 if room {
                     self.audition.controls(ui);
                 }
@@ -140,7 +140,7 @@ impl Fretboard {
     pub(in crate::tools::live_audio) fn show(&mut self, ui: &mut Ui, music: &mut music::Music) {
         let space = ui.is_enabled()
             && !ui.ctx().text_edit_focused()
-            && !egui::Popup::is_any_open(ui.ctx())
+            && dynamics::can_pluck(ui.ctx())
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
         let compact = ui.available_height() < 900.;
         if compact {

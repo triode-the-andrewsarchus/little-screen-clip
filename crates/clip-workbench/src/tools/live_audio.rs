@@ -1,6 +1,7 @@
 //! Live tools share a single explicitly started rig across views.
 mod backend;
 pub(super) mod capture;
+mod compressor;
 mod effects;
 mod engine;
 mod meter;
@@ -154,6 +155,7 @@ struct Signal {
     instrument: f32,
     returns: [f32; 2],
     returns_linked: bool,
+    comp: compressor::Settings,
     amp_in: f32,
     amp_out: f32,
     eq: [f32; 3],
@@ -180,6 +182,7 @@ impl Default for Signal {
             instrument: 0.,
             returns: [0.; 2],
             returns_linked: true,
+            comp: Default::default(),
             amp_in: 0.,
             amp_out: 0.,
             eq: [0.; 3],
@@ -278,7 +281,11 @@ impl State {
             choice.index = if choice.file.is_empty() {
                 config
                     .get(&format!("{key}_PRESET"))
-                    .and_then(|name| labels[..labels.len() - 1].iter().position(|v| *v == name))
+                    .and_then(|name| {
+                        labels[..labels.len() - 1]
+                            .iter()
+                            .position(|v| v.label == name)
+                    })
                     .unwrap_or_default()
             } else {
                 labels.len() - 1

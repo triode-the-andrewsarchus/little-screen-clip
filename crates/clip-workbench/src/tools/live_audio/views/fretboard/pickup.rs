@@ -307,8 +307,8 @@ impl Rig {
             });
             ui.add_space(8.);
             let knobs = |ui: &mut Ui| {
-                dial(ui, "Volume", &mut self.volume, 0.8, wide);
-                dial(ui, "Tone", &mut self.tone, 1., wide);
+                dial(ui, &mut self.harness, "Volume", &mut self.volume, 0.8, wide);
+                dial(ui, &mut self.harness, "Tone", &mut self.tone, 1., wide);
             };
             if wide {
                 ui.horizontal(knobs);
@@ -395,7 +395,7 @@ impl Rig {
     }
 }
 
-fn dial(ui: &mut Ui, name: &str, value: &mut f32, reset: f32, wide: bool) {
+fn dial(ui: &mut Ui, harness: &mut Harness, name: &str, value: &mut f32, reset: f32, wide: bool) {
     let radius = if wide { 30. } else { 19. };
     let (r, _) = ui.allocate_exact_size(vec2(82., radius * 2. + 27.), Sense::hover());
     let gear = Rect::from_center_size(r.right_top() + vec2(-7., 8.), vec2(21., 21.));
@@ -404,7 +404,7 @@ fn dial(ui: &mut Ui, name: &str, value: &mut f32, reset: f32, wide: bool) {
         ui.scope_id().with(name),
         Sense::click_and_drag(),
     );
-    details::gear(ui, name, gear);
+    harness.gear(ui, name, gear);
     if res.double_clicked() {
         *value = reset;
     }
@@ -417,18 +417,7 @@ fn dial(ui: &mut Ui, name: &str, value: &mut f32, reset: f32, wide: bool) {
     let p = ui.painter();
     let c = r.center_top() + vec2(0., radius + 3.);
     let ink = ui.visuals().text_color();
-    let at = |x: f32| egui::Vec2::angled(PI * (0.75 + x * 1.5));
-    p.circle_filled(c, radius - 3., ui.visuals().widgets.inactive.bg_fill);
-    for (end, color) in [
-        (1., ui.visuals().weak_text_color()),
-        (*value, trace_color(ui, BLUE)),
-    ] {
-        let points = (0..=48)
-            .map(|i| c + at(end * i as f32 / 48.) * radius)
-            .collect();
-        p.add(egui::Shape::line(points, Stroke::new(2.5, color)));
-    }
-    p.line_segment([c, c + at(*value) * (radius - 5.)], (2.5, ink));
+    dynamics::draw_knob(ui, c, radius, *value, trace_color(ui, BLUE));
     p.text(
         r.center_bottom(),
         Align2::CENTER_BOTTOM,

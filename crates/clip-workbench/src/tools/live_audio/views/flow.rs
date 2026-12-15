@@ -63,7 +63,7 @@ impl State {
         }
     }
     fn path(&self) -> Vec<(&'static str, Color32)> {
-        let mut stages = Vec::with_capacity(5);
+        let mut stages = Vec::with_capacity(6);
         let s = &self.setup;
         match s.route {
             Route::Mic => {
@@ -82,6 +82,9 @@ impl State {
                 stages.push((if s.assigned(2) { "DI" } else { "No DI" }, BLUE));
                 if s.hardware_fx() && !self.signal.fx_bypass {
                     stages.push(("Pedals", GOLD));
+                }
+                if self.signal.comp.enabled {
+                    stages.push(("Comp", AQUA));
                 }
                 if s.amp.index > 0 && !self.signal.amp_bypass {
                     stages.push(("Amp", rig::VIOLET));
@@ -135,6 +138,12 @@ mod tests {
         rig.setup.route = Route::Instrument;
         let labels = |rig: &State| rig.path().into_iter().map(|s| s.0).collect::<Vec<_>>();
         assert_eq!(labels(&rig), ["DI", "Pedals", "Amp", "Cab", "Master"]);
+        rig.signal.comp.enabled = true;
+        assert_eq!(
+            labels(&rig),
+            ["DI", "Pedals", "Comp", "Amp", "Cab", "Master"]
+        );
+        rig.signal.comp.enabled = false;
         rig.signal.fx_bypass = true;
         rig.signal.amp_bypass = true;
         assert_eq!(labels(&rig), ["DI", "Cab", "Master"]);

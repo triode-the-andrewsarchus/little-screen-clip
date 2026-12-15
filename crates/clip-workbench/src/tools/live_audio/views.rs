@@ -1,3 +1,4 @@
+mod dynamics;
 mod flow;
 pub(super) mod fretboard;
 mod mixer;

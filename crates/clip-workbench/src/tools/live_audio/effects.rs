@@ -1,5 +1,6 @@
 //! Independent mono amp instances and uniform partitioned convolution.
 //! All decoding, planning, allocation and model warmup happen before activation.
+use super::compressor::Compressor;
 use super::engine::{
     BLOCK, Sample, blend, finite,
     mix::{Fader::*, Mix},
@@ -7,61 +8,9 @@ use super::engine::{
 use rustfft::{Fft, FftPlanner, num_complex::Complex32};
 use std::{io::Cursor, sync::Arc};
 
-pub const AMPS: &[&str] = &[
-    "Off",
-    "Glass · clean",
-    "Ember · crunch",
-    "Monolith · lead",
-    "Custom NAM",
-];
-pub const CABS: &[&str] = &["Off", "Vintage 4×12", "Modern 4×12", "Custom WAV"];
-// The bundled IRs are peak-normalized in the time domain. At resonance they
-// add 23.12 and 20.27 dB respectively. Expose the compensation on the wet
-// fader so users can adjust or remove it. Custom files retain unity gain.
-pub fn cabinet_trim(index: usize) -> f32 {
-    match index {
-        1 => -24.,
-        2 => -21.,
-        _ => 0.,
-    }
-}
-const ASSETS_AMPS: [&[u8]; 3] = [
-    include_bytes!("../../../assets/live_audio/glass.nam"),
-    include_bytes!("../../../assets/live_audio/ember.nam"),
-    include_bytes!("../../../assets/live_audio/monolith.nam"),
-];
-const ASSETS_CABS: [&[u8]; 2] = [
-    include_bytes!("../../../assets/live_audio/vintage.wav"),
-    include_bytes!("../../../assets/live_audio/modern.wav"),
-];
-#[derive(Default, Clone)]
-pub struct Choice {
-    pub index: usize,
-    pub file: String,
-}
-impl Choice {
-    // Keep I/O and inspection of custom files on the audio setup worker.
-    pub fn validate(&self, rate: u32, labels: &[&str]) -> Result<(), String> {
-        if self.index == labels.len() - 1 {
-            if self.file.trim().is_empty() {
-                return Err(format!("Enter a file path for {}", labels[self.index]));
-            }
-        } else if self.index != 0 && rate != 48_000 {
-            return Err("Set the rig and PipeWire to 48 kHz for the bundled presets.".into());
-        }
-        Ok(())
-    }
+mod catalog;
+pub use catalog::{AMPS, CABS, Choice, Preset, cabinet_trim};
 
-    fn read(&self, assets: &[&'static [u8]]) -> Result<Vec<u8>, String> {
-        match assets.get(self.index - 1) {
-            Some(data) => Ok(data.to_vec()),
-            None => little_clip_core::file_source::read_file_snapshot(
-                self.file.trim().as_ref(),
-                32 << 20,
-            ),
-        }
-    }
-}
 // Fixed complementary crossovers keep their state through bypass and parameter
 // moves. Flat gains sum to the original signal exactly, with no added delay.
 struct ToneStack {
@@ -92,6 +41,7 @@ impl ToneStack {
 struct Amp {
     model: nam_rs::Model,
     tone: ToneStack,
+    trim: f32,
 }
 impl Amp {
     fn process(&mut self, channel: usize, samples: &mut [Sample]) {
@@ -103,7 +53,7 @@ impl Amp {
         }
         self.model.process_buffer(wet);
         for (s, v) in samples.iter_mut().zip(wet) {
-            let level = finite(self.tone.sample(finite(*v), s.mix) * s.mix[AmpOutput]);
+            let level = finite(self.tone.sample(finite(*v), s.mix) * self.trim * s.mix[AmpOutput]);
             let audio = &mut s.frame.audio[channel];
             *audio = blend(*audio, level, s.mix[AmpWet]);
             s.frame.stages.amp_out[channel] = *audio;
@@ -112,6 +62,7 @@ impl Amp {
 }
 #[derive(Default)]
 pub struct Chain {
+    comp: Option<Compressor>,
     amp: Option<[Amp; 2]>,
     cab: Option<[Cab; 2]>,
 }
@@ -139,10 +90,13 @@ impl Chain {
         rate: u32,
         prepare: impl FnOnce(&mut [Vec<f32>; 2]),
     ) -> Result<Self, String> {
-        let mut chain = Self::default();
+        let mut chain = Self {
+            comp: Some(Compressor::new(rate)),
+            ..Self::default()
+        };
         if amp.index > 0 {
-            let nam = nam_rs::NamModel::from_slice(&amp.read(&ASSETS_AMPS)?)
-                .map_err(|e| format!("NAM · {e}"))?;
+            let nam =
+                nam_rs::NamModel::from_slice(&amp.read(AMPS)?).map_err(|e| format!("NAM · {e}"))?;
             let make = || {
                 let mut model = nam_rs::Model::from_nam(&nam).map_err(|e| format!("NAM · {e}"))?;
                 if let Some(slim) = model.as_slimmable_mut() {
@@ -157,18 +111,22 @@ impl Chain {
                 Ok(Amp {
                     model,
                     tone: ToneStack::new(rate),
+                    trim: 10f32.powf(AMPS[amp.index].trim / 20.),
                 })
             };
             chain.amp = Some([make()?, make()?]);
         }
         if cab.index > 0 {
-            let mut ir = read_ir(&cab.read(&ASSETS_CABS)?, rate)?;
+            let mut ir = read_ir(&cab.read(CABS)?, rate)?;
             prepare(&mut ir);
             chain.cab = Some(ir.map(|taps| Cab::new(&taps)));
         }
         Ok(chain)
     }
     pub(super) fn process(&mut self, samples: &mut [Sample]) {
+        if let Some(comp) = &mut self.comp {
+            comp.process(samples);
+        }
         if let Some(amps) = &mut self.amp {
             for (ch, amp) in amps.iter_mut().enumerate() {
                 amp.process(ch, samples);
@@ -180,6 +138,9 @@ impl Chain {
     // The fretboard has one pickup bus. Evaluate the nonlinear model once
     // and distribute its output to the two independent cabinet responses.
     pub(super) fn process_mono_input(&mut self, samples: &mut [Sample]) {
+        if let Some(comp) = &mut self.comp {
+            comp.process(samples);
+        }
         if let Some(amps) = &mut self.amp {
             amps[0].process(0, samples);
             for s in samples.iter_mut() {
@@ -359,7 +320,7 @@ mod tests {
     }
     #[test]
     fn bundled_stereo_amp_channels_are_independent() {
-        for index in 1..=3 {
+        for (index, preset) in AMPS.iter().enumerate().take(AMPS.len() - 1).skip(1) {
             let mut chain = Chain::new(
                 &Choice {
                     index,
@@ -375,16 +336,32 @@ mod tests {
                 s.mix = Mix::from(&super::super::Signal::default());
             }
             chain.process(&mut samples);
+            let mut peak = 0f32;
+            let mut rms = 0f32;
+            for block in 0..40 {
+                for (i, s) in samples.iter_mut().enumerate() {
+                    let t = (block * BLOCK + i) as f32 / 48000.;
+                    s.frame.audio = [0.08 * (std::f32::consts::TAU * 110. * t).sin(), 0.];
+                }
+                chain.process(&mut samples);
+                for s in &samples {
+                    peak = peak.max(s.frame.audio[0].abs());
+                    rms += s.frame.audio[0].powi(2);
+                }
+            }
+            let rms = (rms / (40 * BLOCK) as f32).sqrt();
+            assert!(
+                (0.015..0.35).contains(&rms) && peak < 0.55,
+                "{} · RMS {rms} peak {peak}",
+                preset.label
+            );
+            assert!(samples.iter().all(|s| s.frame.audio[1].abs() < 0.005));
             assert!(
                 samples
                     .iter()
                     .all(|s| s.frame.audio.iter().all(|v| v.is_finite()))
             );
             assert!(samples.iter().any(|s| s.frame.audio[0] != s.frame.audio[1]));
-            for ir in ASSETS_CABS {
-                let channels = read_ir(ir, 48000).unwrap();
-                assert_eq!(channels[0], channels[1]);
-            }
         }
     }
 
@@ -473,10 +450,17 @@ mod tests {
 
     #[test]
     fn factory_cabinet_faders_compensate_for_resonant_gain() {
-        for (i, bytes) in ASSETS_CABS.iter().enumerate() {
-            let taps = read_ir(bytes, 48000).unwrap();
-            let peak = 20. * cabinet_peak(&taps).log10() + cabinet_trim(i + 1);
-            assert!((-2.0..=0.).contains(&peak), "IR {i} peak is {peak} dB");
+        for index in 1..CABS.len() - 1 {
+            let bytes = Choice {
+                index,
+                ..Default::default()
+            }
+            .read(CABS)
+            .unwrap();
+            let taps = read_ir(&bytes, 48000).unwrap();
+            assert_eq!(taps[0], taps[1]);
+            let peak = 20. * cabinet_peak(&taps).log10() + cabinet_trim(index);
+            assert!((-2.0..=0.).contains(&peak), "IR {index} peak is {peak} dB");
         }
         assert_eq!(cabinet_trim(CABS.len() - 1), 0.);
     }

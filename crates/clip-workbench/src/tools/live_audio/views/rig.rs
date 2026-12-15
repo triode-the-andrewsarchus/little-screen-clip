@@ -154,7 +154,11 @@ impl State {
         self.custom_files(ui);
         ui.add_space(5.);
         self.footer(ui, footer);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            if self.setup.route.instrument() {
+                dynamics::controls(ui, &mut self.signal.comp);
+                ui.separator();
+            }
             self.save_routing(ui);
             if self.setup.route.instrument() {
                 credits(ui);
@@ -520,6 +524,10 @@ fn credits(ui: &mut Ui) {
                 "6100f85509d9cb4f4e352b0f6551c9857bd09c85/content",
             ),
         );
+        ui.hyperlink_to("Full rigs by RiffSmith · MIT","https://github.com/hartmamt/riffsmith/tree/228b801ccc8b518d0a1fb53a8e63355a2fbd153f/public/nam/models");
+        ui.hyperlink_to("Pedals by Jason Z · GPLv3","https://github.com/pelennor2170/NAM_models/tree/944ca6718581c60cc5365586d2f378d740e181f3");
+        ui.hyperlink_to("Guitar and bass IRs by Darwin’s Cat · CC BY 4.0","https://darwinscat.com/felitronics/ir");
+        ui.label("Harbor, Copper and Divide use modeled bass circuits.");
         ui.hyperlink_to(
             "IRs by Jester Dyne Productions · CC0",
             "https://www.jester-dyne-productions.com/",
@@ -533,20 +541,40 @@ pub(super) fn model(
     width: f32,
     editable: bool,
     choice: &mut Choice,
-    labels: &[&str],
+    labels: &[effects::Preset],
     bypass: &mut bool,
 ) {
     ui.add_enabled_ui(editable, |ui| {
         egui::ComboBox::from_id_salt(id)
             .width(width)
             .truncate()
-            .selected_text(labels[choice.index])
+            .height(495.)
+            .selected_text(labels[choice.index].label)
             .show_ui(ui, |ui| {
-                for (i, text) in labels.iter().enumerate() {
-                    if ui.selectable_value(&mut choice.index, i, *text).changed() {
+                ui.set_width(420.);
+                ui.spacing_mut().interact_size.y = 24.;
+                ui.spacing_mut().button_padding.y = 2.;
+                ui.spacing_mut().item_spacing.y = 2.;
+                let mut select = |ui: &mut Ui, i: usize| {
+                    if ui
+                        .selectable_value(&mut choice.index, i, labels[i].label)
+                        .changed()
+                    {
                         *bypass = false;
                     }
-                }
+                };
+                ui.columns(2, |columns| {
+                    select(&mut columns[0], 0);
+                    select(&mut columns[1], labels.len() - 1);
+                    for (i, preset) in labels.iter().enumerate().take(labels.len() - 1).skip(1) {
+                        let col = &mut columns[usize::from(preset.group.starts_with("Bass"))];
+                        if preset.group != labels[i - 1].group {
+                            col.separator();
+                            col.strong(preset.group);
+                        }
+                        select(col, i);
+                    }
+                });
             })
             .response
             .accessible_name(format!("Choose {id}"))

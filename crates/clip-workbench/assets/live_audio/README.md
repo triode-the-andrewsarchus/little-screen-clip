@@ -50,17 +50,24 @@ Assign both monitor outputs or neither. The generator requires both.
 
 The instrument chain processes the DI or pedal returns in this order.
 
-1. Amp input gain drives two independent full-width NAM instances. The bass,
+1. **Comp** applies linked stereo compression before the amp. It starts off
+   in the live rig. Drag up on the knob to lower the threshold. The arrow
+   opens attack, release, ratio and threshold controls. **Auto makeup**
+   compensates for part of the gain reduction. **Makeup** drives the wet
+   path into gentle saturation, **Blend** mixes it with the dry signal and
+   **Level** adjusts the result. The 80 Hz high-pass affects detection only.
+   The tuner and physical send stay upstream.
+2. Amp input gain drives two independent full-width NAM instances. The bass,
    mid and treble EQ follows the model, with crossovers at 220 Hz and 2.2 kHz.
    Amp output gain follows the EQ. These controls process the signal around a
    fixed capture. Amp bypass skips the entire amp section.
-2. Cabinet output gain affects the convolved signal only. Mix blends it with
+3. Cabinet output gain affects the convolved signal only. Mix blends it with
    the cabinet input. A loaded IR adds 256 frames to both paths, including
    during bypass, to keep them time-aligned. Select Off to remove this delay.
    The Vintage and Modern presets start at −24 dB and −21 dB wet gain to
    compensate for their resonant peaks. Custom IRs start at 0 dB. Double-click
    a fader to restore its default or click the number to enter a value.
-3. Master gain sets the recorded level. The monitor has separate gain and mute.
+4. Master gain sets the recorded level. The monitor has separate gain and mute.
    Physical outputs clamp at full scale. Meters and stereo 32-bit float WAVs
    retain overloads above 0 dBFS. Recordings never overwrite existing files.
 
@@ -72,17 +79,36 @@ run at 48 kHz. CPU requirements depend on the model and PipeWire quantum.
 
 ## Preset credits
 
-The three renamed, otherwise unchanged NAM files are **Glass, gain 2.5**,
-**Ember, gain 5** and **Monolith, gain 7.5** by Sean Snaider (BellyDSP),
+The five renamed, otherwise unchanged guitar heads are **Glass, gain 2.5**,
+**Ember, gain 5**, **Monolith, gain 7.5**, **Lantern, gain 5** and **Forge, gain 5** by Sean Snaider (BellyDSP),
 licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 These are synthetic gray-box amp models. [Original files and manifest](https://github.com/SeanSnaider/BellyDSP/tree/6100f85509d9cb4f4e352b0f6551c9857bd09c85/content).
 
-The two renamed WAVs are [Jesters Brutal Pack 1.0](https://www.jester-dyne-productions.com/brutal-ir-pack/)
+The four [RiffSmith rigs](https://github.com/hartmamt/riffsmith/tree/228b801ccc8b518d0a1fb53a8e63355a2fbd153f/public/nam/models)
+by Matt Hartman include cabinets. Their MIT notice is in RiffSmith-LICENSE.txt.
+Start with **Cab → Off** on these rigs.
+
+**Harbor** (clean bass head), **Copper** (asymmetric drive) and **Divide**
+(parallel drive with a clean low band) are original synthetic models.
+[Training script](../../../../scripts/train_bass_nam.py) uses generated test
+signals. Each runs independently and leaves the cabinet up to you.
+
+[Jason Z’s pedal captures](https://github.com/pelennor2170/NAM_models/tree/944ca6718581c60cc5365586d2f378d740e181f3)
+of the Tech 21 dUg DP-3X and Boss HM-2 are separate GPLv3 model files.
+For a standalone build, copy the whole `community` directory including
+COPYING to `assets/live_audio/community` beside the executable.
+The original files omit a rate and use the NAM default of 48 kHz here.
+
+The seven synthesized guitar and bass cabinet IRs by
+[Darwin’s Cat](https://darwinscat.com/felitronics/ir) are renamed, unmodified
+48 kHz samples under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+The original two 4×12 WAVs are [Jesters Brutal Pack 1.0](https://www.jester-dyne-productions.com/brutal-ir-pack/)
 patch 2 and [Jesters Emerald Pack 1.0](https://www.jester-dyne-productions.com/emerald-ir-pack/)
 patch 5 by Bastian Karschewski, Jester Dyne Productions, dedicated under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The upstream
 Brutal file is shortened and faded. See sources.json for exact provenance and
-the adjacent files for both license texts.
+the adjacent files for license texts.
 
 ## Noise generator
 

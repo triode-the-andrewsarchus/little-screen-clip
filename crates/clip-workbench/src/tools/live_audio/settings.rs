@@ -72,7 +72,7 @@ impl Setup {
             let bundled = if custom || choice.index == 0 {
                 String::new()
             } else {
-                labels[choice.index].to_owned()
+                labels[choice.index].label.to_owned()
             };
             data.insert(format!("{key}_PRESET"), bundled);
         }
