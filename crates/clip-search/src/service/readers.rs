@@ -1,5 +1,6 @@
 //! Read-only source jobs; completion never grants permission to mutate the catalog.
 use super::super::reader::{self, Reply, Request};
+use crate::SearchError;
 use little_clip_core::BackgroundJobs;
 use little_clip_core::jobs::task::Task;
 use sha2::{Digest, Sha256};
@@ -13,7 +14,7 @@ use std::{
 };
 
 const LIMIT: usize = 2;
-type ReadTask = Task<Result<Reply, String>>;
+type ReadTask = Task<Result<Reply, SearchError>>;
 
 pub(super) struct Readers {
     jobs: BackgroundJobs,
@@ -29,7 +30,7 @@ struct Pending {
     signature: [u8; 32],
     watch: Option<Arc<File>>,
     task: ReadTask,
-    ready: Option<Result<Reply, String>>,
+    ready: Option<Result<Reply, SearchError>>,
 }
 impl Pending {
     fn affected_watch(&self) -> Option<Arc<File>> {
@@ -98,7 +99,7 @@ impl Readers {
         generation: i64,
         path: &Path,
         request: Request,
-        reply: Result<Reply, String>,
+        reply: Result<Reply, SearchError>,
     ) {
         let signature = Sha256::digest(serde_json::to_vec(&request).unwrap()).into();
         let task = Task::start_unbounded(&self.jobs, |_| Ok(Reply::Verified));
@@ -161,7 +162,7 @@ impl Readers {
             {
                 pending.ready = Some(
                     reply
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| SearchError::Failed(error.to_string()))
                         .and_then(|reply| reply),
                 );
             }
@@ -173,7 +174,7 @@ impl Readers {
         generation: i64,
         path: &Path,
         request: Request,
-    ) -> Result<Option<Reply>, String> {
+    ) -> Result<Option<Reply>, SearchError> {
         self.submit(root, generation, path, request, None)
     }
     pub fn watch_handle(&self, root: i64) -> Option<Arc<File>> {
@@ -213,7 +214,7 @@ impl Readers {
         path: &Path,
         request: Request,
         watch: Option<Arc<File>>,
-    ) -> Result<Option<Reply>, String> {
+    ) -> Result<Option<Reply>, SearchError> {
         let signature: [u8; 32] =
             Sha256::digest(serde_json::to_vec(&request).map_err(|error| error.to_string())?).into();
         if let Some(pending) = self.pending.get_mut(&root) {

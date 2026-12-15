@@ -5,6 +5,7 @@ mod svg;
 pub mod verification;
 mod video;
 use super::policy::{self, Root};
+use crate::SearchError;
 use base64::Engine;
 #[cfg(not(any(
     target_arch = "x86_64",
@@ -162,7 +163,7 @@ impl Prepared {
 ///
 /// # Errors
 /// Returns cancellation, child, bounded-protocol or operation failures.
-pub fn call(request: &Request, cancel: &AtomicBool) -> Result<Reply, String> {
+pub fn call(request: &Request, cancel: &AtomicBool) -> Result<Reply, SearchError> {
     if matches!(request, Request::List { output: None, .. }) {
         inventory::call(request, cancel)
     } else {
@@ -175,7 +176,7 @@ pub fn watch(
     path: &Path,
     handle: &std::fs::File,
     cancel: &AtomicBool,
-) -> Result<WatchRegistration, String> {
+) -> Result<WatchRegistration, SearchError> {
     let (command, fd) = CommandRequest::new("/proc/self/exe")
         .inherit_handle(handle)
         .map_err(|e| e.to_string())?;
@@ -252,7 +253,7 @@ fn call_with(
     request: &Request,
     command: CommandRequest,
     cancel: &AtomicBool,
-) -> Result<Reply, String> {
+) -> Result<Reply, SearchError> {
     let timeout = match request {
         Request::Restore { .. } => 300,
         Request::Extract { entry, .. } if little_clip_core::document::is_rtf(&entry.path) => 30,
@@ -265,10 +266,9 @@ fn call_with(
         .own_process_group()
         .timeout(Duration::from_secs(timeout))
         .max_output_bytes(24 * 1024 * 1024)
-        .run_cancellable(cancel)
-        .map_err(|e| e.to_string())?;
+        .run_cancellable(cancel)?;
     if !output.status.success() || output.stdout_truncated {
-        return Err(format!("Search reader failed: {}", output.stderr_lossy()));
+        return Err(format!("Search reader failed: {}", output.stderr_lossy()).into());
     }
     let reply = serde_json::from_slice::<Result<Reply, String>>(&output.stdout)
         .map_err(|e| format!("Invalid search reader reply: {e}"))??;

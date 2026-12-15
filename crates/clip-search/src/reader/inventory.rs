@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
-pub(super) fn call(request: &Request, cancel: &AtomicBool) -> Result<Reply, String> {
+pub(super) fn call(request: &Request, cancel: &AtomicBool) -> Result<Reply, SearchError> {
     let mut output = tempfile::tempfile().map_err(|e| e.to_string())?;
     let (command, fd) = CommandRequest::new("/proc/self/exe")
         .inherit_handle(&output)
@@ -20,7 +20,7 @@ pub(super) fn call(request: &Request, cancel: &AtomicBool) -> Result<Reply, Stri
         _ => return Err("Invalid inventory transport reply".into()),
     }
     if cancel.load(Ordering::Acquire) {
-        return Err("Search cancelled".into());
+        return Err(SearchError::Cancelled);
     }
     if output.metadata().map_err(|e| e.to_string())?.len() > MAX_BYTES {
         return Err("Directory inventory exceeds 128 MiB transfer limit".into());
@@ -29,11 +29,11 @@ pub(super) fn call(request: &Request, cancel: &AtomicBool) -> Result<Reply, Stri
     let directory = serde_json::from_reader(BufReader::new(output.take(MAX_BYTES)))
         .map_err(|e| format!("Invalid directory inventory: {e}"))?;
     if cancel.load(Ordering::Acquire) {
-        return Err("Search cancelled".into());
+        return Err(SearchError::Cancelled);
     }
     let inventory = Inventory::new(directory)?;
     if cancel.load(Ordering::Acquire) {
-        return Err("Search cancelled".into());
+        return Err(SearchError::Cancelled);
     }
     Ok(Reply::Directory(inventory))
 }

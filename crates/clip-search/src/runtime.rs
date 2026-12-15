@@ -1,5 +1,6 @@
 //! One owned, cancellable model process; prepared bytes are its only content input.
 use crate::EMBEDDING_DIMENSION as DIMENSION;
+use crate::SearchError;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
@@ -149,19 +150,25 @@ pub struct Model {
 const BACKENDS: [&str; 3] = ["cuda", "vulkan", "cpu"];
 
 enum ModelFailure {
-    Request(String),
+    Request(SearchError),
     Backend(String),
 }
 impl ModelFailure {
-    fn into_message(self) -> String {
+    fn into_error(self) -> SearchError {
         match self {
-            Self::Request(message) | Self::Backend(message) => message,
+            Self::Request(error) => error,
+            Self::Backend(message) => message.into(),
         }
+    }
+}
+impl From<SearchError> for ModelFailure {
+    fn from(error: SearchError) -> Self {
+        Self::Request(error)
     }
 }
 impl From<String> for ModelFailure {
     fn from(message: String) -> Self {
-        Self::Request(message)
+        Self::Request(message.into())
     }
 }
 /// Existing inference protocol role.
@@ -185,12 +192,16 @@ impl Model {
     ///
     /// # Errors
     /// Returns startup, readiness, cancellation or deadline failures after retiring failed children.
-    pub fn start_preferred(paths: &Paths, role: Role, token: &AtomicBool) -> Result<Self, String> {
+    pub fn start_preferred(
+        paths: &Paths,
+        role: Role,
+        token: &AtomicBool,
+    ) -> Result<Self, SearchError> {
         let mut failures = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(120);
         for backend in BACKENDS {
             if token.load(Ordering::Relaxed) {
-                return Err("Model loading cancelled".into());
+                return Err(SearchError::LoadingCancelled);
             }
             match Self::start(paths, backend, role, deadline, token) {
                 Ok(model) => return Ok(model),
@@ -198,13 +209,14 @@ impl Model {
             }
         }
         if token.load(Ordering::Relaxed) {
-            return Err("Model loading cancelled".into());
+            return Err(SearchError::LoadingCancelled);
         }
         check_deadline(deadline, token)?;
         Err(format!(
             "No inference backend could load the model: {}",
             failures.join("; ")
-        ))
+        )
+        .into())
     }
     fn start(
         paths: &Paths,
@@ -275,7 +287,7 @@ impl Model {
         };
         let ready = model
             .receive(deadline, token)
-            .map_err(ModelFailure::into_message)?;
+            .map_err(ModelFailure::into_error)?;
         let compatible = match role {
             Role::Embedding => ready["dimension"].as_u64() == Some(DIMENSION as u64),
             Role::Answer => {
@@ -309,7 +321,7 @@ impl Model {
         request: Value,
         timeout: Duration,
         token: &AtomicBool,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, SearchError> {
         let deadline = Instant::now() + timeout;
         loop {
             match self.exchange_once(request.clone(), deadline, token) {
@@ -319,13 +331,13 @@ impl Model {
                 }
                 Err(failure) => {
                     let recoverable = matches!(failure, ModelFailure::Backend(_));
-                    let message = failure.into_message();
+                    let message = failure.into_error();
                     self.retire();
                     check_deadline(deadline, token)?;
                     if !recoverable || self.info["backend"] == "cpu" {
                         return Err(message);
                     }
-                    self.recover(deadline, token, message)?;
+                    self.recover(deadline, token, message.to_string())?;
                 }
             }
         }
@@ -372,7 +384,7 @@ impl Model {
             return Err(if response["kind"] == "backend" {
                 ModelFailure::Backend(message)
             } else {
-                ModelFailure::Request(message)
+                ModelFailure::Request(message.into())
             });
         }
         Ok(response)
@@ -382,7 +394,7 @@ impl Model {
         deadline: Instant,
         token: &AtomicBool,
         reason: String,
-    ) -> Result<(), String> {
+    ) -> Result<(), SearchError> {
         let current = BACKENDS
             .iter()
             .position(|backend| self.info["backend"] == *backend)
@@ -410,10 +422,7 @@ impl Model {
             }
         }
         check_deadline(deadline, token)?;
-        Err(format!(
-            "Inference backend recovery failed: {}",
-            failures.join("; ")
-        ))
+        Err(format!("Inference backend recovery failed: {}", failures.join("; ")).into())
     }
     /// Returns the usable backend label and any fallback history.
     pub fn backend_status(&self) -> Option<String> {
@@ -446,7 +455,11 @@ impl Model {
     ///
     /// # Errors
     /// Returns transport, cancellation, timeout or invalid-offset errors.
-    pub fn passage(&mut self, text: &str, token: &AtomicBool) -> Result<(usize, usize), String> {
+    pub fn passage(
+        &mut self,
+        text: &str,
+        token: &AtomicBool,
+    ) -> Result<(usize, usize), SearchError> {
         let response = self.exchange(
             json!({"op":"passage", "text":text}),
             Duration::from_secs(10),
@@ -481,7 +494,7 @@ impl Model {
         inputs: &[String],
         query: bool,
         token: &AtomicBool,
-    ) -> Result<Vec<Vec<f32>>, String> {
+    ) -> Result<Vec<Vec<f32>>, SearchError> {
         let key = match (query, inputs) {
             (true, [input]) => Some(input),
             _ => None,
@@ -554,7 +567,7 @@ impl Model {
         image: bool,
         budget: u32,
         token: &AtomicBool,
-    ) -> Result<Vec<f32>, String> {
+    ) -> Result<Vec<f32>, SearchError> {
         if bytes.len() > 8 * 1024 * 1024 {
             return Err("Prepared media exceeds model budget".into());
         }
@@ -578,8 +591,9 @@ fn reply_reader(output: ChildStdout) -> Result<(Replies, JoinHandle<()>), String
                     Ok(count) if count > 256 * 1024 => Err(ModelFailure::Request(
                         "Model helper exceeded response budget".into(),
                     )),
-                    Ok(_) => serde_json::from_slice(&bytes)
-                        .map_err(|e| ModelFailure::Request(format!("Invalid model reply: {e}"))),
+                    Ok(_) => serde_json::from_slice(&bytes).map_err(|e| {
+                        ModelFailure::Request(format!("Invalid model reply: {e}").into())
+                    }),
                     Err(error) => Err(ModelFailure::Backend(error.to_string())),
                 };
                 let failed = response.is_err();
@@ -592,9 +606,9 @@ fn reply_reader(output: ChildStdout) -> Result<(Replies, JoinHandle<()>), String
     Ok((replies, reader))
 }
 
-fn check_deadline(deadline: Instant, token: &AtomicBool) -> Result<(), String> {
+fn check_deadline(deadline: Instant, token: &AtomicBool) -> Result<(), SearchError> {
     if token.load(Ordering::Relaxed) {
-        return Err("Search model request cancelled".into());
+        return Err(SearchError::InferenceCancelled);
     }
     if Instant::now() >= deadline {
         return Err("Search model request timed out".into());
@@ -717,6 +731,7 @@ for line in sys.stdin:
             model
                 .texts(&query, true, &cancel)
                 .unwrap_err()
+                .to_string()
                 .contains("cancelled")
         );
         cancel.store(false, Ordering::Relaxed);
@@ -793,7 +808,7 @@ for line in sys.stdin:
                     &token,
                 )
                 .unwrap_err();
-            assert!(!error.is_empty());
+            assert!(!error.to_string().is_empty());
             assert!(!model.usable());
             assert!(model.backend_status().is_none());
             let starts = recovery_starts(&paths);
@@ -822,7 +837,7 @@ for line in sys.stdin:
                 )
                 .unwrap_err();
             assert_eq!(
-                error,
+                error.to_string(),
                 if cancelled {
                     "Search model request cancelled"
                 } else {
@@ -858,7 +873,7 @@ for line in sys.stdin:
             .err()
             .unwrap();
         cancel.join().unwrap();
-        assert_eq!(error, "Model loading cancelled");
+        assert_eq!(error, SearchError::LoadingCancelled);
         let starts = recovery_starts(&paths);
         assert_eq!(starts.len(), 3);
         assert!(
@@ -897,7 +912,7 @@ time.sleep(30)
         )
         .err()
         .unwrap();
-        assert!(error.contains("Incompatible"), "{error}");
+        assert!(error.to_string().contains("Incompatible"), "{error}");
         std::fs::write(&marker, "requested").unwrap();
         let model = Model::start(
             &paths,
@@ -1004,7 +1019,7 @@ time.sleep(30)
                 &token,
             )
             .unwrap_err();
-        assert!(error.contains("timed out"), "{error}");
+        assert!(error.to_string().contains("timed out"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(3));
         assert!(model.child.try_wait().unwrap().is_some());
         assert!(model.failed);

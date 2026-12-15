@@ -11,7 +11,9 @@ pub(crate) fn current(
     roots: &[SourceRoot],
     cancel: &AtomicBool,
 ) -> Result<HashSet<PathBuf>, String> {
-    with_reader(entries, roots, cancel, super::call)
+    with_reader(entries, roots, cancel, |request, token| {
+        super::call(request, token).map_err(Into::into)
+    })
 }
 
 fn with_reader(

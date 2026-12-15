@@ -1,4 +1,5 @@
 use super::*;
+use crate::SearchError;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum FileProgress {
@@ -96,7 +97,7 @@ impl Worker {
             }
             Ok(Some(Reply::Root(root))) => self.start_scan(root, persist),
             Ok(Some(_)) => Err("Invalid enrollment reply".into()),
-            Err(error) => Err(error),
+            Err(error) => Err(error.into()),
         };
         if let Err(error) = &result
             && let Some(store) = &self.store
@@ -144,9 +145,9 @@ impl Worker {
         self.update_roots(true);
         Ok(())
     }
-    pub(super) fn step(&mut self, work: Work) -> Result<(), String> {
+    pub(super) fn step(&mut self, work: Work) -> Result<(), SearchError> {
         match work {
-            Work::Probe { id, path, persist } => self.probe(id, path, persist),
+            Work::Probe { id, path, persist } => self.probe(id, path, persist).map_err(Into::into),
             Work::Directory {
                 root,
                 id,
@@ -157,14 +158,15 @@ impl Worker {
             } => {
                 // Both inventory and retirement obey the current policy.
                 if self.index_excludes(&path, &root.path) {
-                    self.database()?.retire_path(id, &path)
+                    self.database()?.retire_path(id, &path).map_err(Into::into)
                 } else if let Some(remaining) = remaining {
                     self.finish_directory_inventory(root, id, generation, path, remaining)
+                        .map_err(Into::into)
                 } else {
                     self.scan(root, id, generation, path, recursive)
                 }
             }
-            Work::Inventory(inventory) => self.apply_inventory(*inventory),
+            Work::Inventory(inventory) => self.apply_inventory(*inventory).map_err(Into::into),
             Work::File(file) => self.index_file(*file),
         }
     }
@@ -181,7 +183,7 @@ impl Worker {
         generation: i64,
         path: PathBuf,
         recursive: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), SearchError> {
         let Some(inventory) = self.read_inventory(&root, id, generation, &path)? else {
             self.work.push_back(Work::Directory {
                 root,
@@ -316,7 +318,7 @@ impl Worker {
         id: i64,
         generation: i64,
         path: &Path,
-    ) -> Result<Option<reader::Inventory>, String> {
+    ) -> Result<Option<reader::Inventory>, SearchError> {
         Snapshot::access(&self.snapshot).message = format!(
             "Scanning {}",
             little_clip_core::path_address::display_path(path)
@@ -471,12 +473,15 @@ impl Worker {
         }
         Ok(())
     }
-    pub(super) fn index_file(&mut self, mut file: FileWork) -> Result<(), String> {
+    pub(super) fn index_file(&mut self, mut file: FileWork) -> Result<(), SearchError> {
         if self.stop.load(Ordering::Relaxed) {
-            return Err("Search cancelled".into());
+            return Err(SearchError::Cancelled);
         }
         if self.index_excludes(&file.entry.path, &file.root.path) {
-            return self.database()?.retire_path(file.root_id, &file.entry.path);
+            return self
+                .database()?
+                .retire_path(file.root_id, &file.entry.path)
+                .map_err(Into::into);
         }
         if !file.publishing && file.segments.is_empty() && !self.retry_ready(&file)? {
             return Ok(());
@@ -547,7 +552,7 @@ impl Worker {
         file.staging = Some(permit);
         true
     }
-    pub(super) fn extract_file(&mut self, mut file: FileWork) -> Result<(), String> {
+    pub(super) fn extract_file(&mut self, mut file: FileWork) -> Result<(), SearchError> {
         if file.segments.len() >= MAX_FILE_SEGMENTS {
             file.coverage = format!(
                 "partial: segment limit {MAX_FILE_SEGMENTS}; {}",
@@ -594,7 +599,7 @@ impl Worker {
         let prepared = file.prepared.take().unwrap();
         self.finish_file(file, prepared)
     }
-    pub(super) fn check_file_content(&mut self, file: &mut FileWork) -> Result<bool, String> {
+    pub(super) fn check_file_content(&mut self, file: &mut FileWork) -> Result<bool, SearchError> {
         if !matches!(file.source_check, SourceCheck::Pending) {
             return Ok(true);
         }
@@ -623,7 +628,7 @@ impl Worker {
         }
         Ok(true)
     }
-    pub(super) fn text_segment(&mut self, file: &mut FileWork) -> Result<Segment, String> {
+    pub(super) fn text_segment(&mut self, file: &mut FileWork) -> Result<Segment, SearchError> {
         let prepared = file.prepared.as_ref().unwrap();
         let start = file.text_cursor;
         let mut limit = (start + 8192).min(prepared.text.len());
@@ -686,7 +691,7 @@ impl Worker {
         Ok(vector)
     }
 
-    pub(super) fn media_segment(&mut self, prepared: &Prepared) -> Result<Segment, String> {
+    pub(super) fn media_segment(&mut self, prepared: &Prepared) -> Result<Segment, SearchError> {
         let bytes = STANDARD
             .decode(prepared.data.as_ref().unwrap())
             .map_err(|e| e.to_string())?;
@@ -721,7 +726,7 @@ impl Worker {
         &mut self,
         mut file: FileWork,
         prepared: Prepared,
-    ) -> Result<(), String> {
+    ) -> Result<(), SearchError> {
         if prepared.data.is_some() {
             match self.media_segment(&prepared) {
                 Ok(segment) => file.segments.push(segment),
@@ -756,7 +761,11 @@ impl Worker {
             super::super::store::Retry::Stopped => Ok(false),
         }
     }
-    pub(super) fn file_failure(&mut self, mut file: FileWork, error: String) -> Result<(), String> {
+    pub(super) fn file_failure(
+        &mut self,
+        mut file: FileWork,
+        error: SearchError,
+    ) -> Result<(), SearchError> {
         // A stopped reader/model cannot validate or publish a partial result.
         // Keep its last committed state, while retaining genuine failures for
         // the root error handler instead of converting them to cancellation.
@@ -767,14 +776,14 @@ impl Worker {
             self.work.push_front(Work::File(Box::new(file)));
             return Ok(());
         }
-        if !self.remember_file_failure(&file, &error, !file.segments.is_empty())? {
+        if !self.remember_file_failure(&file, &error.to_string(), !file.segments.is_empty())? {
             return Ok(());
         }
         file.failed = true;
         if !file.segments.is_empty() {
             file.coverage = format!(
                 "partial: {}; retained {} completed segments; planned coverage: {}",
-                error.chars().take(240).collect::<String>(),
+                error.to_string().chars().take(240).collect::<String>(),
                 file.segments.len(),
                 file.coverage
             );
@@ -805,30 +814,30 @@ impl Worker {
         }
         Ok(current)
     }
-    pub(super) fn background_interrupted(&self, error: &str) -> bool {
+    pub(super) fn background_interrupted(&self, error: &SearchError) -> bool {
         let interrupted = Dispatch::access(&self.dispatch)
             .cancel
             .load(Ordering::Relaxed)
             && matches!(
                 error,
-                "Model loading cancelled" | "Search model request cancelled"
+                SearchError::LoadingCancelled | SearchError::InferenceCancelled
             );
         if interrupted {
             Snapshot::access(&self.snapshot).backend = None;
         }
         interrupted
     }
-    pub(super) fn shutdown_cancelled(&self, error: &str) -> bool {
+    pub(super) fn shutdown_cancelled(&self, error: &SearchError) -> bool {
         self.stop.load(Ordering::Relaxed)
             && matches!(
                 error,
-                "command cancelled"
-                    | "Search cancelled"
-                    | "Model loading cancelled"
-                    | "Search model request cancelled"
+                SearchError::Cancelled
+                    | SearchError::ReaderCancelled
+                    | SearchError::LoadingCancelled
+                    | SearchError::InferenceCancelled
             )
     }
-    pub(super) fn publish_file(&mut self, mut file: FileWork) -> Result<(), String> {
+    pub(super) fn publish_file(&mut self, mut file: FileWork) -> Result<(), SearchError> {
         file.publishing = true;
         match self.verify_index_file(&file)? {
             FileProgress::Ready => {}
@@ -877,7 +886,7 @@ impl Worker {
     pub(super) fn read_prepared(
         &mut self,
         file: &mut FileWork,
-    ) -> Result<Option<Prepared>, String> {
+    ) -> Result<Option<Prepared>, SearchError> {
         let Some(reply) = self.read_file(
             file,
             Request::Extract {
@@ -912,7 +921,7 @@ impl Worker {
             _ => Err("Invalid extraction reply".into()),
         }
     }
-    fn verify_index_file(&mut self, file: &FileWork) -> Result<FileProgress, String> {
+    fn verify_index_file(&mut self, file: &FileWork) -> Result<FileProgress, SearchError> {
         let error = match self.read_file(
             file,
             Request::Verify {
@@ -931,16 +940,16 @@ impl Worker {
         // A failed identity check disqualifies both staged results and any
         // searchable publication from this revision. Keep the saved prefix
         // on disk for a future retry that verifies the source again.
-        self.remember_file_failure(file, &error, false)?;
+        self.remember_file_failure(file, &error.to_string(), false)?;
         Ok(FileProgress::Rejected)
     }
     pub(super) fn read_file(
         &mut self,
         file: &FileWork,
         request: Request,
-    ) -> Result<Option<Reply>, String> {
+    ) -> Result<Option<Reply>, SearchError> {
         if self.stop.load(Ordering::Relaxed) {
-            return Err("Search cancelled".into());
+            return Err(SearchError::Cancelled);
         }
         self.readers
             .request(file.root_id, file.generation, &file.entry.path, request)
@@ -1230,7 +1239,7 @@ impl Worker {
                 lexical.message.push_str(&format!(" · {error}"));
                 Ok(lexical)
             }
-            Err(error) => Err(error),
+            Err(error) => Err(error.into()),
         }
     }
 

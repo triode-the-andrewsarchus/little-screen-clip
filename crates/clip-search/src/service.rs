@@ -9,6 +9,7 @@ use super::{
     runtime::{Model, Paths, Role},
     store::{Checkpoint, RootState, Segment, Store},
 };
+use crate::SearchError;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use little_clip_core::config::FileSearchConfig;
 use little_clip_core::file_inventory::Entry;
@@ -813,7 +814,7 @@ impl Worker {
         // Its result must pass the normal source/policy checks before either.
         if matches!(work, Work::Probe { .. }) {
             let result = self.step(work);
-            self.report(result);
+            self.report(result.map_err(String::from));
             self.update_roots(true);
             return;
         }
@@ -842,6 +843,7 @@ impl Worker {
             if self.shutdown_cancelled(&error) {
                 return;
             }
+            let error = error.to_string();
             if self.store.as_ref().is_some_and(Store::storage_failed) {
                 self.pause_capacity(format!("Index storage write failed: {error} · check disk space and retry in Search settings"));
             }
@@ -1046,7 +1048,7 @@ impl Worker {
         }
         Ok(self.store.as_mut().unwrap())
     }
-    fn model(&mut self, role: Role, cancel: &AtomicBool) -> Result<&mut Model, String> {
+    fn model(&mut self, role: Role, cancel: &AtomicBool) -> Result<&mut Model, SearchError> {
         if self
             .model
             .as_ref()

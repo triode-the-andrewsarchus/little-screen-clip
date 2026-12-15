@@ -949,8 +949,21 @@ fn shutdown_during_indexing_preserves_pending_and_checkpointed_files() {
                 )
             };
             let failure = worker.file_failure(fresh_file(), "decoder failed".into());
-            assert_eq!(failure.unwrap_err(), "decoder failed");
-            assert!(!worker.shutdown_cancelled("decoder failed"));
+            assert_eq!(
+                failure.unwrap_err(),
+                SearchError::Failed("decoder failed".into())
+            );
+            for cancelled in [
+                SearchError::Cancelled,
+                SearchError::LoadingCancelled,
+                SearchError::InferenceCancelled,
+                little_clip_core::CommandError::Cancelled.into(),
+            ] {
+                assert!(worker.shutdown_cancelled(&cancelled));
+                let decoder_message = SearchError::from(cancelled.to_string());
+                assert!(!worker.shutdown_cancelled(&decoder_message));
+                assert!(!worker.background_interrupted(&decoder_message));
+            }
             worker.stop.store(false, Ordering::Relaxed);
             worker
                 .file_failure(fresh_file(), "decoder failed".into())
@@ -1567,7 +1580,7 @@ fn changed_embedding_pipeline_retires_work_and_aborts_before_new_inference() {
     std::fs::write(worker.paths.helpers.join("pipeline"), "updated").unwrap();
     worker.model = None;
     let error = worker.text_segment(&mut owned_file).err().unwrap();
-    assert!(error.contains("pipeline changed"));
+    assert!(error.to_string().contains("pipeline changed"));
     assert_eq!(owned_file.text_cursor, 0);
     assert_eq!(owned_file.segments.len(), 1);
     assert_eq!(owned_file.segments[0].text, "old prefix");

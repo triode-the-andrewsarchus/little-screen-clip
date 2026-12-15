@@ -124,7 +124,9 @@ impl HereScope {
         exclusions: &[std::path::PathBuf],
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
-        self.prepare_with(path, hidden, exclusions, cancel, reader::call)
+        self.prepare_with(path, hidden, exclusions, cancel, |request, token| {
+            reader::call(request, token).map_err(Into::into)
+        })
     }
     fn prepare_with(
         &self,
