@@ -94,8 +94,13 @@ impl Preview {
                 .iter()
                 .map(|m| AtomicU32::new(m.level.to_bits()))
                 .collect();
-            self.unavailable =
-                !output.play(Pluck::new(&modes, gains.clone(), rate, selection.len()));
+            self.unavailable = !output.play(Pluck::new(
+                &modes,
+                gains.clone(),
+                rate,
+                selection.len(),
+                neck.layout.bass,
+            ));
             if self.unavailable {
                 return;
             }
@@ -163,10 +168,12 @@ pub(super) struct Pluck {
     mix: f32,
     glide: f32,
     energy_loss: f32,
+    transient: f32,
+    transient_loss: f32,
 }
 
 impl Pluck {
-    fn new(modes: &[Mode], gains: Arc<[AtomicU32]>, rate: u32, strings: usize) -> Self {
+    fn new(modes: &[Mode], gains: Arc<[AtomicU32]>, rate: u32, strings: usize, bass: bool) -> Self {
         let waves = modes
             .iter()
             .enumerate()
@@ -194,6 +201,10 @@ impl Pluck {
             release: (rate / 200).max(1),
             mix: 0.12 / (strings as f32).sqrt(),
             glide: 1.,
+            // Dry guitar attacks have a short excess of energy over the
+            // ringing modes. Apply it once to the mix, before limiting.
+            transient: if bass { 0. } else { 0.07 },
+            transient_loss: (-1. / (0.040 * rate as f32)).exp(),
             energy_loss: (-2. * slowest * 128. / rate as f32).exp(),
         };
         pluck.retune();
@@ -231,6 +242,10 @@ impl Iterator for Pluck {
             sample += s * part.level;
             part.phase = (s * dc + c * ds, c * dc - s * ds);
         }
+        if self.transient > 1e-6 {
+            sample *= 1. + self.transient;
+            self.transient *= self.transient_loss;
+        }
         let fade = self.remaining.min(self.tail) as f32 / self.tail as f32;
         let release = self.release as f32 / (self.rate / 200).max(1) as f32;
         Some((sample * self.mix).clamp(-0.85, 0.85) * fade * release)
@@ -252,6 +267,21 @@ impl rodio::Source for Pluck {
     }
 }
 
+// Exercise the actual dry preview path for offline comparisons, keeping
+// the random tuning offset fixed between renders and out of the metrics.
+#[cfg(test)]
+pub(super) fn reference_note(instrument: &Instrument, pos: Position) -> Vec<f32> {
+    let selection = [(pos, StringModel::new(&instrument.neck, pos, 440.))];
+    let modes = attack(&selection, &instrument.pickups, || 0.);
+    let gains: Arc<[_]> = modes
+        .iter()
+        .map(|m| AtomicU32::new(m.level.to_bits()))
+        .collect();
+    Pluck::new(&modes, gains.clone(), 48000, 1, instrument.neck.layout.bass)
+        .take(48000 * 3)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,7 +299,7 @@ mod tests {
     #[test]
     fn pluck_tracks_pitch_damps_and_stops_at_silence() {
         let gains: Arc<[_]> = Arc::from([AtomicU32::new(1f32.to_bits())]);
-        let audio: Vec<_> = Pluck::new(&[sine(440.)], gains.clone(), 48000, 1).collect();
+        let audio: Vec<_> = Pluck::new(&[sine(440.)], gains.clone(), 48000, 1, false).collect();
         assert_eq!(audio.len(), 144000);
         let crossings = audio[..48000]
             .windows(2)
@@ -287,7 +317,7 @@ mod tests {
     fn ring_out_responds_to_controls_and_releases_on_replacement() {
         let gains: Arc<[_]> = (0..48).map(|_| AtomicU32::new(1f32.to_bits())).collect();
         let modes: Vec<_> = (1..=48).map(|n| sine(n as f32 * 1000.)).collect();
-        let mut pluck = Pluck::new(&modes, gains.clone(), 32000, 1);
+        let mut pluck = Pluck::new(&modes, gains.clone(), 32000, 1, false);
         assert_eq!(pluck.waves.len(), 15);
         let attack: Vec<_> = pluck.by_ref().take(500).collect();
         assert!(attack.iter().all(|x| x.abs() <= 0.85));
