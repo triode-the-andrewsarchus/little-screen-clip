@@ -1415,12 +1415,7 @@ pub(super) fn model_thumbnail(
     }
 }
 
-/// Returns whether any popup or context menu is currently open or opening.
-pub(super) fn popup_open(ctx: &egui::Context) -> bool {
-    ctx.input(|input| input.pointer.secondary_clicked() || input.pointer.secondary_down())
-        || egui::Popup::is_any_open(ctx)
-        || ctx.any_popup_open()
-}
+pub(super) use clip_ui::ui_ext::popup_open;
 
 /// Restricts passive preview hover to the enabled, visible portion of its row.
 pub(super) fn preview_hovered(ui: &Ui, rect: Rect) -> bool {

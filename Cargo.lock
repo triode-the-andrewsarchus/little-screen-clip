@@ -1676,6 +1676,7 @@ dependencies = [
  "clip-search",
  "clip-similarity",
  "clip-studios",
+ "clip-system",
  "clip-transfers",
  "clip-ui",
  "csv",
@@ -1698,7 +1699,6 @@ dependencies = [
  "lyon_tessellation",
  "midir",
  "object 0.40.0",
- "raw-cpuid",
  "raw-window-handle",
  "realfft",
  "regex",
@@ -1718,7 +1718,6 @@ dependencies = [
  "tracing-subscriber",
  "trash",
  "ttf-parser 0.25.1",
- "udev",
  "unicode-width 0.2.3",
  "url",
  "uuid",
@@ -1881,6 +1880,24 @@ dependencies = [
  "tracing",
  "uuid",
  "webpx",
+]
+
+[[package]]
+name = "clip-system"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "clip-ui",
+ "egui",
+ "libc",
+ "little-clip-core",
+ "raw-cpuid",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "udev",
+ "uuid",
 ]
 
 [[package]]

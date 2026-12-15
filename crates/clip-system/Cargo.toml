@@ -1,0 +1,33 @@
+[package]
+name = "clip-system"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+ui = ["dep:clip-ui", "dep:egui"]
+test-support = ["ui"]
+
+[dependencies]
+clip-ui = { path = "../clip-ui", optional = true }
+egui = { workspace = true, optional = true }
+rustix.workspace = true
+little-clip-core = { path = "../little-clip-core" }
+serde.workspace = true
+serde_json.workspace = true
+uuid = { workspace = true }
+udev = "0.9.3"
+tempfile = "3.27"
+libc = "0.2"
+chrono = "0.4"
+
+[dev-dependencies]
+clip-ui = { path = "../clip-ui", features = ["test-support"] }
+egui.workspace = true
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+raw-cpuid = "11.6.0"
+
+[lints]
+workspace = true

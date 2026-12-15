@@ -9,6 +9,7 @@ license.workspace = true
 ui-inspection = ["eframe/inspection"]
 
 [dependencies]
+clip-system = { path = "../clip-system", features = ["ui"] }
 clip-geography = { path = "../clip-geography" }
 clip-constellation = { path = "../clip-constellation" }
 clip-transfers = { path = "../clip-transfers" }
@@ -49,7 +50,6 @@ tiny-skia = { workspace = true }
 lyon_tessellation = "=1.0.22"
 ttf-parser = "0.25"
 wuff = "0.2.10"
-udev = "0.9.3"
 syntect = { workspace = true }
 unicode-width = "0.2.3"
 regex = { workspace = true }
@@ -72,15 +72,13 @@ realfft = "3.5.1"
 midir = "0.11"
 
 [dev-dependencies]
+clip-system = { path = "../clip-system", features = ["test-support"] }
 clip-similarity = { path = "../clip-similarity", features = ["test-support"] }
 egui_kittest.workspace = true
 clip-ui = { path = "../clip-ui", features = ["test-support"] }
 little-clip-render = { path = "../little-clip-render", features = ["test-support"] }
 clip-search = { path = "../clip-search", features = ["test-support"] }
 clip-studios = { path = "../clip-studios", features = ["test-support"] }
-
-[target.'cfg(target_arch = "x86_64")'.dependencies]
-raw-cpuid = "11.6.0"
 
 [lints]
 workspace = true

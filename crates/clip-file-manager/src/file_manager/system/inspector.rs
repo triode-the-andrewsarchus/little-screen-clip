@@ -504,7 +504,7 @@ mod tests {
         let path = temp.path().join("related-file");
         std::fs::write(&path, "fixture").unwrap();
         let relation = Relation::new("Browse fixture", path.clone());
-        let mut document = super::super::worker::interface(&path).unwrap();
+        let mut document = super::super::test_interface(&path).unwrap();
         document.kind = little_clip_core::kernel_interface::Kind::Character { major: 7, minor: 1 };
         std::fs::remove_file(path).unwrap();
         let mut inspector = Inspector::new(document);
@@ -567,7 +567,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("related-file");
         std::fs::write(&path, "reference only").unwrap();
-        let mut document = super::super::worker::interface(&path).unwrap();
+        let mut document = super::super::test_interface(&path).unwrap();
         document.relations = vec![Relation::new("Drag reference", path.clone())];
         let inspector = Inspector::new(document);
         let context = egui::Context::default();
@@ -662,7 +662,7 @@ mod tests {
         ] {
             let previous_error = previous_error.map(str::to_owned);
             let mut previous =
-                super::super::worker::interface(std::path::Path::new("/proc/uptime")).unwrap();
+                super::super::test_interface(std::path::Path::new("/proc/uptime")).unwrap();
             previous.last_error = document_error.map(str::to_owned);
             previous.generation = 41;
             let mut fact = super::super::model::Fact::text(
