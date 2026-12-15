@@ -846,9 +846,12 @@ mod tests {
     #[test]
     fn debug_handler_glyphs_stay_inside_the_badge() {
         let mut config = AppConfig::default();
-        config.display.show_debug_handler = true;
-        let renderer = ScreenRenderer::new(config).unwrap();
-        let pixmap = renderer.render_pixmap(&SlotManager::default()).unwrap();
+        config.display.show_debug_handler = false;
+        let mut renderer = ScreenRenderer::new(config).unwrap();
+        let manager = SlotManager::default();
+        let without_badge = renderer.render_pixmap(&manager).unwrap();
+        renderer.config.display.show_debug_handler = true;
+        let pixmap = renderer.render_pixmap(&manager).unwrap();
         let (r, g, b, _) = parse_hex_color(&renderer.palette.colors.text_inverse);
         let (x_start, x_end) = (32usize, 460usize);
         let badge_y = SCREEN_HEIGHT as usize - 42;
@@ -857,8 +860,10 @@ mod tests {
 
         for y in 0..SCREEN_HEIGHT as usize {
             for x in x_start..x_end {
-                let pixel = &pixmap.data()[(y * SCREEN_WIDTH as usize + x) * 4..][..4];
-                if pixel[0] == r && pixel[1] == g && pixel[2] == b {
+                // Other elements can legitimately share the badge foreground.
+                let offset = (y * SCREEN_WIDTH as usize + x) * 4;
+                let pixel = &pixmap.data()[offset..offset + 3];
+                if pixel == [r, g, b] && pixel != &without_badge.data()[offset..offset + 3] {
                     glyph_bounds = Some(match glyph_bounds {
                         Some((top, bottom)) => (top.min(y), bottom.max(y)),
                         None => (y, y),
