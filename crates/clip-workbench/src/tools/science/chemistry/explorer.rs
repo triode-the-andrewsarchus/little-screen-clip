@@ -11,6 +11,13 @@ use egui::{
 
 #[derive(Default)]
 pub(super) struct Explorer {
+    pub(super) inspector: super::Inspector,
+    pub(super) colors: super::maps::Scheme,
+    pub(super) orbitals: super::orbitals::Panel,
+    pub(super) spectra: super::spectra::Spectra,
+    pub(super) nuclides: super::nuclides::Panel,
+    pub(super) partner: Option<usize>,
+    pub(super) hovered: Option<usize>,
     layout: Layout,
     camera: Camera,
     previous: String,
@@ -96,6 +103,8 @@ impl Chemistry {
                 }
             }
             ui.separator();
+            ex.colors.fields(ui);
+            ui.separator();
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .desired_width(285.)
@@ -132,6 +141,9 @@ impl Chemistry {
     }
     pub(in super::super) fn elements(&mut self, ui: &mut Ui) {
         self.controls(ui);
+        if self.explorer.colors.state() {
+            self.explorer.colors.atmosphere(ui);
+        }
         let filter = Filter::new(&self.query.trim().to_ascii_lowercase());
         let ex = &mut self.explorer;
         if ex.previous != self.query {
@@ -145,13 +157,14 @@ impl Chemistry {
         }
         ui.separator();
         let width = ui.available_width();
-        let height = (ui.clip_rect().height() - 136.).max(325.);
+        let legend_height = if ex.colors.families() { 94. } else { 60. };
+        let height = (ui.clip_rect().bottom() - ui.cursor().top() - legend_height).max(300.);
         if width < 790. {
             self.table(ui, &filter, height.min(width * 0.95));
             self.details(ui);
         } else {
             ui.horizontal_top(|ui| {
-                let w = width - (width * 0.31).clamp(337., 462.);
+                let w = width - (width * 0.31).clamp(365., 475.);
                 ui.allocate_ui_with_layout(
                     vec2(w, 0.),
                     egui::Layout::top_down(egui::Align::Min),
@@ -235,21 +248,31 @@ impl Chemistry {
             let world = project.inverse() * p;
             map.tiles.iter().find(|t| t.contains(world)).map(|t| t.z)
         });
+        ex.hovered = hit;
         if let Some(z) = hit {
             if response.clicked() {
                 response.request_focus();
-                self.atom = z;
+                if ui.input(|i| i.modifiers.shift) {
+                    ex.partner = Some(z);
+                    ex.inspector = super::Inspector::Compare;
+                } else {
+                    self.atom = z;
+                    ex.locate = response.double_clicked();
+                }
                 if !filter.matches[z - 1] {
                     self.query.clear();
                 }
-                ex.locate = response.double_clicked();
             }
             let e = &ELEMENTS[z - 1];
             response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text_at_pointer(format!(
-                    "{} · {} ({})\n{} u · {}",
-                    z, e.name, e.symbol, e.mass, e.family
+                    "{} · {} ({})\n{} u · {}\nShift-click to compare",
+                    z,
+                    e.name,
+                    e.symbol,
+                    e.mass,
+                    ex.colors.readout(z, self.atom)
                 ));
         } else if ex.camera.zoom > 1. {
             let cursor = if response.dragged() {
@@ -260,6 +283,10 @@ impl Chemistry {
             response.on_hover_cursor(cursor);
         }
         Chart {
+            colors: ex.colors.colors(self.atom),
+            partner: ex
+                .partner
+                .filter(|_| ex.inspector == super::Inspector::Compare),
             numbers: ex.layout == Layout::Grid || ex.camera.zoom > 1.4,
             p: ui.painter_at(canvas),
             project,
@@ -268,11 +295,17 @@ impl Chemistry {
             ink: ui.visuals().text_color(),
         }
         .paint(map, self.atom, hit, filter);
-        self.legend(ui);
+        if ex.colors.families() {
+            self.legend(ui);
+        } else {
+            ex.colors.legend(ui, self.atom);
+        }
     }
 }
 
 struct Chart {
+    colors: [Color32; 118],
+    partner: Option<usize>,
     numbers: bool,
     p: Painter,
     project: RectTransform,
@@ -322,6 +355,10 @@ impl Chart {
         {
             self.border(&map.tiles[z - 1], 2., self.ink);
         }
+        if let Some(z) = self.partner {
+            self.border(&map.tiles[z - 1], 4., Color32::BLACK);
+            self.border(&map.tiles[z - 1], 2., Color32::from_rgb(255, 204, 50));
+        }
         let t = &map.tiles[selected - 1];
         self.border(t, 4., Color32::WHITE);
         self.border(t, 2., Color32::BLACK);
@@ -332,9 +369,8 @@ impl Chart {
     }
     fn tile(&self, t: &Tile, enabled: bool) {
         let e = &ELEMENTS[t.z - 1];
-        let fill = e
-            .color()
-            .lerp_to_gamma(self.background, if enabled { 0.05 } else { 0.85 });
+        let fill =
+            self.colors[t.z - 1].lerp_to_gamma(self.background, if enabled { 0.05 } else { 0.85 });
         let mut mesh = Mesh::default();
         for &p in &t.outline {
             mesh.colored_vertex(self.project * p, fill);

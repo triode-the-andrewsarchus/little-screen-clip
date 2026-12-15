@@ -113,7 +113,7 @@ impl Curve {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, e: &Element) {
+pub(super) fn show(ui: &mut Ui, e: &Element, map: &mut super::maps::Scheme) {
     let Some(curve) = CURVES.get(e.symbol) else {
         ui.weak("No pressure curve in this dataset.");
         return;
@@ -126,7 +126,12 @@ pub(super) fn show(ui: &mut Ui, e: &Element) {
     });
     header.response.on_hover_text(help);
     let height = (ui.clip_rect().height() * 0.31).clamp(148., 226.);
-    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let sense = if map.state() {
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
     let frame = Rect::from_min_max(r.min + vec2(48., 14.), r.max - vec2(8., 24.));
     if frame.width() < 80. {
         return;
@@ -137,6 +142,13 @@ pub(super) fn show(ui: &mut Ui, e: &Element) {
         range: curve.range(),
     };
     chart.draw(ui);
+    if map.state() {
+        chart.map_cursor(ui, &response, map);
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(classify(e, map.temperature, map.pressure));
+            ui.weak("Drag the chart to set table conditions.");
+        });
+    }
     let (label, ink) = if let Some(p) = response.hover_pos().filter(|&p| frame.contains(p)) {
         response.on_hover_cursor(egui::CursorIcon::Crosshair);
         (chart.probe(ui, p), ui.visuals().text_color())
@@ -366,6 +378,25 @@ impl Chart<'_> {
         let t = egui::remap(p.x, self.frame.x_range(), self.range[0]..=self.range[1]);
         (t, f, self.curve.state(t, f))
     }
+    fn map_cursor(&self, ui: &Ui, response: &egui::Response, map: &mut super::maps::Scheme) {
+        if (response.clicked() || response.dragged())
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            let (t, f, _) = self.sample(self.frame.clamp(p));
+            map.temperature = t.clamp(1., 7000.);
+            map.pressure = self.curve.pressure(f).clamp(0.1, 20000.);
+            ui.ctx().request_repaint();
+        }
+        let selected = pos2(
+            self.x(map.temperature),
+            self.y(self.curve.fraction(map.pressure)),
+        );
+        if self.frame.contains(selected) {
+            ui.painter().circle_filled(selected, 4., Color32::WHITE);
+            ui.painter()
+                .circle_stroke(selected, 4., (2., Color32::BLACK));
+        }
+    }
     fn probe(&self, ui: &Ui, p: Pos2) -> String {
         let (t, f, state) = self.sample(p);
         let kpa = self.curve.pressure(f);
@@ -376,6 +407,43 @@ impl Chart<'_> {
             .vline(self.x(t), self.frame.y_range(), (1., cross));
         format!("≈ {state}   {} K  ·  {} kPa", compact(t), compact(kpa))
     }
+}
+
+pub(super) fn classify(e: &Element, t: f32, p: f32) -> &'static str {
+    if let Some(c) = CURVES.get(e.symbol) {
+        if (c.low..=c.high).contains(&p) {
+            return c.state(t, c.fraction(p));
+        }
+        if c.source == "fluid" && p > c.high && t > c.vapor(1.) {
+            return "Supercritical";
+        }
+    }
+    if (p - AIR).abs() < 0.01 {
+        if matches!(e.symbol, "C" | "As") {
+            return if t >= e.properties[5].parse().unwrap_or(f32::INFINITY) {
+                "Gas"
+            } else {
+                "Solid"
+            };
+        }
+        if let (Ok(m), Ok(b)) = (
+            e.properties[4].parse::<f32>(),
+            e.properties[5].parse::<f32>(),
+        ) {
+            if t >= b {
+                return "Gas";
+            }
+            return if t < m && e.symbol != "He" {
+                "Solid"
+            } else {
+                "Liquid"
+            };
+        }
+        if (t - 298.15).abs() < 0.01 && matches!(e.state, "Solid" | "Liquid" | "Gas") {
+            return e.state;
+        }
+    }
+    "Unknown"
 }
 
 #[cfg(test)]
@@ -468,4 +536,13 @@ mod tests {
             "Solid + liquid"
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn whole_table_reports_critical_limits_and_unknowns() {
+    let oxygen = &super::ELEMENTS[7];
+    assert_eq!(classify(oxygen, 80., AIR), "Liquid");
+    assert_eq!(classify(oxygen, 300., 6000.), "Supercritical");
+    assert_eq!(classify(&super::ELEMENTS[117], 300., 6000.), "Unknown");
 }

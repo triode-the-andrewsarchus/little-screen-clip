@@ -3,10 +3,28 @@ use super::{accent, field, value, view};
 use egui::{Align2, Color32, FontId, Rect, RichText, Sense, Ui, vec2};
 use std::{collections::BTreeMap, sync::LazyLock};
 
+mod compare;
+mod envelope;
 mod explorer;
 mod formula;
 mod layouts;
+mod maps;
+pub(super) mod nuclides;
+mod orbitals;
 mod phase;
+mod reaction;
+mod solution;
+mod spectra;
+
+#[derive(Default, Debug, Copy, Clone, PartialEq, Eq, Hash)]
+enum Inspector {
+    #[default]
+    Data,
+    Spectrum,
+    Shells,
+    Isotopes,
+    Compare,
+}
 
 struct Element {
     symbol: &'static str,
@@ -102,6 +120,10 @@ pub(super) struct Chemistry {
     input: String,
     amount: f64,
     moles: bool,
+    reaction: reaction::Balance,
+    solution: solution::Solution,
+    balancing: bool,
+    envelope: envelope::Preview,
 }
 
 impl Default for Chemistry {
@@ -113,6 +135,10 @@ impl Default for Chemistry {
             input: "CuSO4·5H2O".into(),
             amount: 1.,
             moles: true,
+            reaction: Default::default(),
+            solution: Default::default(),
+            balancing: false,
+            envelope: Default::default(),
         }
     }
 }
@@ -174,7 +200,20 @@ impl Chemistry {
         });
         self.navigation(ui);
         ui.separator();
-        let id = ui.make_persistent_id("element-properties");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            ui.spacing_mut().button_padding.x = 4.;
+            for (tab, name) in [
+                (Inspector::Data, "Data"),
+                (Inspector::Spectrum, "Spectra"),
+                (Inspector::Shells, "Shells"),
+                (Inspector::Isotopes, "Isotopes"),
+                (Inspector::Compare, "Compare"),
+            ] {
+                ui.selectable_value(&mut self.explorer.inspector, tab, name);
+            }
+        });
+        let id = ui.make_persistent_id(("element-properties", self.explorer.inspector));
         let changed = ui.data_mut(|d| {
             let last = d.get_temp_mut_or_default::<usize>(id);
             std::mem::replace(last, self.atom) != self.atom
@@ -187,10 +226,28 @@ impl Chemistry {
         if changed {
             area = area.vertical_scroll_offset(0.);
         }
-        area.show(ui, |ui| {
-            phase::show(ui, e);
-            ui.separator();
-            self.properties(ui, e);
+        area.show(ui, |ui| match self.explorer.inspector {
+            Inspector::Data => {
+                let e = &ELEMENTS[self.atom - 1];
+                phase::show(ui, e, &mut self.explorer.colors);
+                ui.separator();
+                self.properties(ui, e);
+                maps::more(ui, self.atom);
+            }
+            Inspector::Spectrum => self.explorer.spectra.show(ui, self.atom),
+            Inspector::Shells => self.explorer.orbitals.show(ui, self.atom),
+            Inspector::Isotopes => {
+                if let Some(to) = self.explorer.nuclides.show(ui, self.atom) {
+                    self.atom = to;
+                    self.query.clear();
+                }
+            }
+            Inspector::Compare => compare::show(
+                ui,
+                self.atom,
+                &mut self.explorer.partner,
+                self.explorer.hovered,
+            ),
         });
     }
 
@@ -230,6 +287,14 @@ impl Chemistry {
     }
 
     pub(super) fn formula(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.balancing, false, "Formula & solutions");
+            ui.selectable_value(&mut self.balancing, true, "Balance equation");
+        });
+        if self.balancing {
+            return self.reaction.show(ui);
+        }
+
         ui.horizontal_wrapped(|ui| {
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.input)
@@ -306,6 +371,16 @@ impl Chemistry {
             .inner
         });
         ui.add_space(12.);
+        if ui.available_width() > 820. {
+            ui.columns(2, |cols| {
+                self.solution.show(&mut cols[0], molar);
+                self.envelope.show(&mut cols[1], &atoms, molar);
+            });
+        } else {
+            self.solution.show(ui, molar);
+            self.envelope.show(ui, &atoms, molar);
+        }
+        ui.add_space(10.);
         composition(ui, &atoms, molar);
         if atoms.keys().copied().any(isotope) {
             ui.colored_label(
