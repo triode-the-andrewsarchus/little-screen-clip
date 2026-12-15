@@ -201,20 +201,18 @@ impl Video {
             &mut self.last_activity,
         ) || response.context_menu_opened();
         picture_input(ui, &response, overlay_visible, &mut self.fullscreen, player);
-        if self.fullscreen {
-            if overlay_visible || player.error.is_some() {
-                let (back, exit) = fullscreen_controls(
-                    ui,
-                    rect,
-                    &self.path,
-                    player,
-                    &mut self.transport,
-                    palette,
-                    copies,
-                );
-                *close |= back;
-                self.fullscreen &= !exit;
-            }
+        if self.fullscreen && (overlay_visible || player.error.is_some()) {
+            let (back, exit) = fullscreen_controls(
+                ui,
+                rect,
+                &self.path,
+                player,
+                &mut self.transport,
+                palette,
+                copies,
+            );
+            *close |= back;
+            self.fullscreen &= !exit;
         }
         dismiss_key(
             ui,

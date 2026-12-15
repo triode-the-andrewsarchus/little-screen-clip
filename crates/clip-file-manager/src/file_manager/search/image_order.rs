@@ -128,7 +128,7 @@ impl ImageOrder {
             None => "Pending".into(),
         }
     }
-    pub fn order(&self, directory: &Directory, visible: &mut Vec<usize>, descending: bool) {
+    pub fn order(&self, directory: &Directory, visible: &mut [usize], descending: bool) {
         sorting::Sort::default().apply(directory, visible);
         visible.sort_by(|&a, &b| {
             sorting::available(

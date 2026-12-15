@@ -351,11 +351,8 @@ impl Digital {
             self.pending.is_some(),
             "Reading digital transitions…",
         );
-        match self.visible_window() {
-            Some((_, Err(error))) => {
-                ui.weak(error);
-            }
-            _ => {}
+        if let Some((_, Err(error))) = self.visible_window() {
+            ui.weak(error);
         }
         if let Some(index) = wired {
             self.panel.wire_lane(index);

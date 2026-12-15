@@ -55,13 +55,15 @@ impl View {
     pub(super) fn ui(
         &mut self,
         ui: &mut Ui,
-        net: &SpiceNetlistDocument,
         deck: &Arc<Document>,
         origin: &FileSource,
         related: &[CompanionLink],
         palette: &little_clip_core::palette::AppPalette,
         state: &mut ViewerState,
     ) -> bool {
+        let Document::SpiceNetlist(net) = deck.as_ref() else {
+            return false;
+        };
         let saved = related
             .iter()
             .find(|link| link.format == EdaFormat::LtspiceSchematic);

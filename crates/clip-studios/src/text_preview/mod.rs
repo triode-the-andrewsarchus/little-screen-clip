@@ -87,6 +87,8 @@ pub struct TextPreviewData {
     line_first_fragment: Arc<Vec<usize>>,
 }
 
+type HighlightSpans = Vec<(usize, usize, Color32)>;
+
 const SYNTAX_CHECKPOINT_STRIDE: usize = 128;
 const MAX_SYNTAX_LINE_BYTES: usize = 64 * 1024;
 
@@ -99,7 +101,7 @@ struct SyntaxStateCache {
     )>,
     scratch: String,
     active_line: Option<usize>,
-    active_spans: Vec<(usize, usize, Color32)>,
+    active_spans: HighlightSpans,
 }
 
 impl SyntaxStateCache {
@@ -223,7 +225,7 @@ impl SyntaxStateCache {
         rows: std::ops::Range<usize>,
         syntax: &'static SyntaxReference,
         palette: &AppPalette,
-    ) -> Vec<(usize, Vec<(usize, usize, Color32)>)> {
+    ) -> Vec<(usize, HighlightSpans)> {
         if rows.is_empty() || code_fragments.is_empty() || line_first_fragment.is_empty() {
             return Vec::new();
         }

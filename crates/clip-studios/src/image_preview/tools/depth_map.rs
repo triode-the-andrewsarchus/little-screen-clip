@@ -397,9 +397,9 @@ impl ImagePreviewState {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_min_height(44.0);
-                    if self.show_processing_progress(ui, "Estimating depth map…", base_c, f_low) {
-                        return;
-                    } else if let Some(err) = &self.bg_removal_error {
+                    let processing =
+                        self.show_processing_progress(ui, "Estimating depth map…", base_c, f_low);
+                    if !processing && let Some(err) = &self.bg_removal_error {
                         ui.add(
                             crate::icons::Icon::Alert.label(
                                 egui::RichText::new(err.to_string())
@@ -408,7 +408,7 @@ impl ImagePreviewState {
                                     .color(diff_del),
                             ),
                         );
-                    } else {
+                    } else if !processing {
                         ui.label(
                             egui::RichText::new("Estimates relative distance from the camera.")
                                 .size(crate::ui_ext::BODY_FONT_SIZE)

@@ -783,7 +783,7 @@ async fn reload_config(ctx: &Arc<DaemonContext>) -> IpcResponse {
                 .collect()
         };
         for item in items.into_values() {
-            schedule_audio_waveform_generation(&item, Arc::clone(&ctx));
+            schedule_audio_waveform_generation(&item, Arc::clone(ctx));
         }
     }
     ctx.refresh_display().await;

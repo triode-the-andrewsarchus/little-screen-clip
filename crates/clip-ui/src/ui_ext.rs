@@ -2047,7 +2047,7 @@ mod tests {
             crate::ui_appearance::apply_visuals(&ctx, &palette);
             let style = ctx.global_style();
             assert_eq!(TextStyle::Small.resolve(&style).size, SMALL_FONT_SIZE);
-            assert!(SMALL_FONT_SIZE >= 12.0);
+            assert!(TextStyle::Small.resolve(&style).size >= 12.0);
             assert!(TextStyle::Small.resolve(&style).size < TextStyle::Body.resolve(&style).size);
             assert!(TextStyle::Body.resolve(&style).size < TextStyle::Heading.resolve(&style).size);
             assert!(TextStyle::Button.resolve(&style).size >= BODY_FONT_SIZE);

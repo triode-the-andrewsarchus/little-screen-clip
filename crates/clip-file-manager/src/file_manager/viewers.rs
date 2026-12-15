@@ -31,7 +31,7 @@ pub(super) mod video_audio;
 enum Loaded {
     Comparison([little_clip_ops::diff::DiffTarget; 2]),
     EngineeringComparison(Box<super::engineering_compare::Viewer>),
-    Archive(super::container_preview::archive::Viewer),
+    Archive(Box<super::container_preview::archive::Viewer>),
     System(Box<super::system::Document>),
     Font(super::font_strip::viewer::Viewer),
     Notebook(super::notebook::viewer::Viewer),
@@ -75,7 +75,7 @@ enum Loaded {
 enum ViewerSession {
     Comparison(Box<DiffViewerState>),
     EngineeringComparison(Box<super::engineering_compare::Viewer>),
-    Archive(super::container_preview::archive::Viewer),
+    Archive(Box<super::container_preview::archive::Viewer>),
     System(Box<super::system::Inspector>),
     Font(super::font_strip::viewer::Viewer),
     Notebook(super::notebook::viewer::Viewer),
@@ -1283,9 +1283,9 @@ fn load_scoped(
         return Ok(preview);
     }
     match checked_file_kind(path, metadata.len(), cancelled)? {
-        Kind::Archive => {
-            super::container_preview::archive::Viewer::load(path, cancelled).map(Loaded::Archive)
-        }
+        Kind::Archive => super::container_preview::archive::Viewer::load(path, cancelled)
+            .map(Box::new)
+            .map(Loaded::Archive),
         Kind::Document(Format::Multisample) => super::multisample::Viewer::load(path, cancelled)
             .map(|viewer| Loaded::Multisample(Box::new(viewer))),
         Kind::Document(Format::Embroidery) => super::embroidery::Viewer::load(path, cancelled)

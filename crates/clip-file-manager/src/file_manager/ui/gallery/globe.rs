@@ -132,13 +132,13 @@ impl PhotoLayer<'_> {
             );
             if scanning_visible {
                 ui.label(format!("Finding photo locations · {count} found"));
-            } else if scanning {
-                return;
-            } else if count == 0 {
-                ui.label("No photos with GPS data");
-            } else {
-                let noun = if count == 1 { "photo" } else { "photos" };
-                ui.label(format!("{count} located {noun}"));
+            } else if !scanning {
+                if count == 0 {
+                    ui.label("No photos with GPS data");
+                } else {
+                    let noun = if count == 1 { "photo" } else { "photos" };
+                    ui.label(format!("{count} located {noun}"));
+                }
             }
         });
     }

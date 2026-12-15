@@ -617,11 +617,10 @@ impl Viewer {
                     render_with_panels(ui, &self.doc, &mut self.state, palette);
                 }
             }
-            Document::SpiceNetlist(net) => {
+            Document::SpiceNetlist(_) => {
                 let related = self.links_enabled.then_some(self.related.as_slice());
                 if !self.spice_schematic.ui(
                     ui,
-                    net,
                     &self.doc,
                     &self.source,
                     related.unwrap_or_default(),
