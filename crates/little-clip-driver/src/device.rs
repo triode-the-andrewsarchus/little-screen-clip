@@ -1,7 +1,7 @@
 //! Trofeo Vision USB hardware interface and protocol communication.
 
 use rusb::{DeviceHandle, GlobalContext};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use thiserror::Error;
 use tracing::{debug, info, warn};
 
@@ -95,6 +95,8 @@ pub struct TrofeoDriver {
     /// Device parameters negotiated during handshake.
     pub info: DeviceInfo,
     serial: String,
+    frame: Vec<u8>,
+    last_probe: Instant,
 }
 
 impl TrofeoDriver {
@@ -142,6 +144,8 @@ impl TrofeoDriver {
                 height: 462,
             },
             serial,
+            frame: Vec::new(),
+            last_probe: Instant::now(),
         };
 
         driver.do_handshake()?;
@@ -226,45 +230,14 @@ impl TrofeoDriver {
     /// Prepares chunked USB frame from JPEG bytes and streams it to the display.
     pub fn send_frame(&mut self, jpeg_bytes: &[u8]) -> Result<(), DriverError> {
         let total_size = jpeg_bytes.len();
-        if total_size > MAX_JPEG_PAYLOAD_BYTES {
-            return Err(DriverError::PayloadTooLarge { size: total_size });
+        let num_chunks = pack_frame(&mut self.frame, self.info.chunk_cmd, jpeg_bytes)?;
+        // Every send still requires a complete ACK. Only the additional
+        // identity check needs separate, slower control transfers.
+        if self.last_probe.elapsed() >= Duration::from_secs(5) {
+            self.check_alive()?;
+            self.last_probe = Instant::now();
         }
-
-        let (num_chunks, last_chunk_data) = frame_chunk_layout(total_size);
-
-        // Pad chunks to multiple of CHUNK_BURST_ALIGNMENT (4)
-        let remainder = num_chunks % CHUNK_BURST_ALIGNMENT;
-        let padded_chunks = if remainder != 0 {
-            num_chunks + (CHUNK_BURST_ALIGNMENT - remainder)
-        } else {
-            num_chunks
-        };
-
-        let mut buffer = vec![0u8; padded_chunks * CHUNK_SIZE];
-
-        for i in 0..num_chunks {
-            let offset = i * CHUNK_SIZE;
-            let is_last = i == num_chunks - 1;
-            let data_len = if is_last {
-                last_chunk_data
-            } else {
-                CHUNK_DATA_SIZE
-            };
-
-            // 16-byte chunk header
-            buffer[offset] = 0x01;
-            buffer[offset + 1] = 0xFF;
-            buffer[offset + 2..offset + 6].copy_from_slice(&(total_size as u32).to_le_bytes());
-            buffer[offset + 6..offset + 8].copy_from_slice(&(data_len as u16).to_le_bytes());
-            buffer[offset + 8] = self.info.chunk_cmd; // chunk_cmd from handshake!
-            buffer[offset + 9..offset + 11].copy_from_slice(&(num_chunks as u16).to_le_bytes());
-            buffer[offset + 11..offset + 13].copy_from_slice(&(i as u16).to_le_bytes());
-
-            let src_offset = i * CHUNK_DATA_SIZE;
-            buffer[offset + CHUNK_HEADER_SIZE..offset + CHUNK_HEADER_SIZE + data_len]
-                .copy_from_slice(&jpeg_bytes[src_offset..src_offset + data_len]);
-        }
-
+        let buffer = &self.frame;
         // Send in bursts of 4096 bytes
         let total_bytes = buffer.len();
         let mut pos = 0;
@@ -302,6 +275,50 @@ impl TrofeoDriver {
         );
         Ok(())
     }
+}
+
+fn pack_frame(
+    buffer: &mut Vec<u8>,
+    chunk_cmd: u8,
+    jpeg_bytes: &[u8],
+) -> Result<usize, DriverError> {
+    let total_size = jpeg_bytes.len();
+    if total_size > MAX_JPEG_PAYLOAD_BYTES {
+        return Err(DriverError::PayloadTooLarge { size: total_size });
+    }
+
+    let (num_chunks, last_chunk_data) = frame_chunk_layout(total_size);
+
+    let padded_chunks = num_chunks.next_multiple_of(CHUNK_BURST_ALIGNMENT);
+    // Clear even previously used bytes so a short frame cannot leak an
+    // earlier JPEG through reserved headers or the final burst padding.
+    buffer.clear();
+    buffer.resize(padded_chunks * CHUNK_SIZE, 0);
+
+    for i in 0..num_chunks {
+        let offset = i * CHUNK_SIZE;
+        let is_last = i == num_chunks - 1;
+        let data_len = if is_last {
+            last_chunk_data
+        } else {
+            CHUNK_DATA_SIZE
+        };
+
+        // 16-byte chunk header
+        buffer[offset] = 0x01;
+        buffer[offset + 1] = 0xFF;
+        buffer[offset + 2..offset + 6].copy_from_slice(&(total_size as u32).to_le_bytes());
+        buffer[offset + 6..offset + 8].copy_from_slice(&(data_len as u16).to_le_bytes());
+        buffer[offset + 8] = chunk_cmd;
+        buffer[offset + 9..offset + 11].copy_from_slice(&(num_chunks as u16).to_le_bytes());
+        buffer[offset + 11..offset + 13].copy_from_slice(&(i as u16).to_le_bytes());
+
+        let src_offset = i * CHUNK_DATA_SIZE;
+        buffer[offset + CHUNK_HEADER_SIZE..offset + CHUNK_HEADER_SIZE + data_len]
+            .copy_from_slice(&jpeg_bytes[src_offset..src_offset + data_len]);
+    }
+
+    Ok(num_chunks)
 }
 
 fn validate_frame_ack(ack: &[u8]) -> Result<(), DriverError> {
@@ -386,6 +403,21 @@ mod tests {
             assert_eq!(parse_handshake_response(&response).ok(), expected);
         }
         assert!(parse_handshake_response(&response[..22]).is_err());
+    }
+
+    #[test]
+    fn shorter_frame_reuses_storage_and_clears_every_padding_byte() {
+        let mut frame = Vec::new();
+        pack_frame(&mut frame, 1, &[0xab; CHUNK_DATA_SIZE * 5]).unwrap();
+        let storage = frame.as_ptr();
+        assert_eq!(pack_frame(&mut frame, 2, &[5, 6]).unwrap(), 1);
+        assert_eq!(frame.as_ptr(), storage);
+        assert_eq!(frame.len(), CHUNK_SIZE * CHUNK_BURST_ALIGNMENT);
+        assert_eq!(frame[8], 2);
+        assert_eq!(&frame[13..CHUNK_HEADER_SIZE], &[0; 3]);
+        assert_eq!(&frame[CHUNK_HEADER_SIZE..][..2], &[5, 6]);
+        assert!(frame[CHUNK_HEADER_SIZE + 2..].iter().all(|&byte| byte == 0));
+        assert!(pack_frame(&mut frame, 1, &vec![0; MAX_JPEG_PAYLOAD_BYTES + 1]).is_err());
     }
 
     #[test]

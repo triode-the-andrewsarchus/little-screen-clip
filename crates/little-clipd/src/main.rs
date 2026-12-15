@@ -453,10 +453,7 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     // Hardware enumeration, writes, recovery and release share one dedicated thread.
     // Frame publication never waits for USB; only the newest frame is retained.
     let _display_worker =
-        display_worker::spawn(display_rx, TrofeoDriver::open, |driver, frame| {
-            driver.check_alive()?;
-            driver.send_frame(frame)
-        })?;
+        display_worker::spawn(display_rx, TrofeoDriver::open, TrofeoDriver::send_frame)?;
 
     let rolling_audio = Arc::new(std::sync::RwLock::new(RollingAudioBuffer::new(
         config.audio.rolling_capture_duration_sec,
