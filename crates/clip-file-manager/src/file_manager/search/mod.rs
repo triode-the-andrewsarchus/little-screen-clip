@@ -382,7 +382,7 @@ impl FileManager {
     pub(in crate::file_manager) fn tick_search(&mut self, jobs: &little_clip_core::BackgroundJobs) {
         self.tick_answer_columns();
         let clear_results = if let Some(service) = &self.search.service {
-            let mut snapshot = service.snapshot.lock().unwrap();
+            let mut snapshot = service.snapshot();
             self.search.settings = snapshot.settings.clone();
             snapshot.clear_results.take()
         } else {
@@ -425,7 +425,7 @@ impl FileManager {
             .search
             .service
             .as_ref()
-            .and_then(|service| service.snapshot.lock().ok()?.result.take());
+            .and_then(|service| service.snapshot().result.take());
         let Some(result) = result else { return };
         if result.id != self.search.request_id || !self.search.pending {
             return;
@@ -509,7 +509,7 @@ impl FileManager {
             .service
             .as_ref()
             .map(|service| {
-                let mut snapshot = service.snapshot.lock().unwrap();
+                let mut snapshot = service.snapshot();
                 (
                     snapshot.answers.drain(..).collect::<Vec<_>>(),
                     snapshot.answer_pipeline.clone(),
@@ -562,7 +562,7 @@ mod tests {
     #[test]
     fn pending_search_paints_progress_only_for_its_current_request() {
         let (service, _receiver) = queued_service();
-        service.snapshot.lock().unwrap().progress = Some(SearchProgress {
+        service.snapshot().progress = Some(SearchProgress {
             id: 7,
             checked: Arc::new(AtomicU64::new(4500)),
         });

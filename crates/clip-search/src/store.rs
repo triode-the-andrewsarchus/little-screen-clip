@@ -123,7 +123,10 @@ pub(crate) struct ReadCancellation<'a> {
 
 impl Drop for ReadCancellation<'_> {
     fn drop(&mut self) {
-        self.active.lock().unwrap().take();
+        self.active
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take();
     }
 }
 
@@ -170,7 +173,7 @@ impl Store {
                 Some(move || {
                     active
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(|poison| poison.into_inner())
                         .as_ref()
                         .is_some_and(|cancel| cancel.load(Ordering::Relaxed))
                 }),
@@ -193,7 +196,10 @@ impl Store {
     /// Enables cancellation for a scoped read on the coordinator's connection.
     /// Drop the guard before accepting a write. Do not overlap read scopes.
     pub(crate) fn cancel_read(&self, cancel: &Arc<AtomicBool>) -> ReadCancellation<'_> {
-        *self.read_cancel.lock().unwrap() = Some(Arc::clone(cancel));
+        *self
+            .read_cancel
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(Arc::clone(cancel));
         ReadCancellation {
             active: &self.read_cancel,
         }

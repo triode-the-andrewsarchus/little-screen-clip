@@ -245,13 +245,10 @@ if self.search.automatic { label.clone().on_hover_text("Search as you type in th
         let is_busy =
             self.search.edit_at.is_some() || self.search.pending || self.search.images.active();
         let checked = if self.search.pending {
-            self.search.service.as_ref().and_then(|service| {
-                service
-                    .snapshot
-                    .lock()
-                    .unwrap()
-                    .checked_segments(self.search.request_id)
-            })
+            self.search
+                .service
+                .as_ref()
+                .and_then(|service| service.snapshot().checked_segments(self.search.request_id))
         } else {
             None
         };
@@ -388,7 +385,7 @@ if self.search.automatic { label.clone().on_hover_text("Search as you type in th
             .service
             .as_ref()
             .map(|service| {
-                let snapshot = service.snapshot.lock().unwrap();
+                let snapshot = service.snapshot();
                 (
                     snapshot.roots.clone(),
                     snapshot.message.clone(),

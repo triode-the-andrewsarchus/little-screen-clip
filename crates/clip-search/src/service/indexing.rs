@@ -17,7 +17,7 @@ impl Worker {
             .collect::<Vec<_>>();
         little_clip_core::config::save_file_search_roots(&roots).map_err(|e| e.to_string())?;
         self.config.roots = roots;
-        self.snapshot.lock().unwrap().settings = self.config.clone();
+        Snapshot::access(&self.snapshot).settings = self.config.clone();
         Ok(())
     }
     pub(super) fn enrollment_id(&self, path: &Path) -> Result<Option<i64>, String> {
@@ -194,7 +194,7 @@ impl Worker {
             return Ok(());
         };
         // Identify the pipeline before admitting current segment reuse.
-        let stop = self.dispatch.lock().unwrap().cancel.clone();
+        let stop = Dispatch::access(&self.dispatch).cancel.clone();
         if let Err(error) = self.model(Role::Embedding, &stop) {
             if self.background_interrupted(&error) {
                 self.work.push_front(Work::Directory {
@@ -272,7 +272,7 @@ impl Worker {
     ) -> Result<(), String> {
         let started = Instant::now();
         let before = inventory.entries.len();
-        let cancel = self.dispatch.lock().unwrap().cancel.clone();
+        let cancel = Dispatch::access(&self.dispatch).cancel.clone();
         for _ in 0..64 {
             if cancel.load(Ordering::Relaxed) || started.elapsed() >= Duration::from_millis(8) {
                 break;
@@ -317,7 +317,7 @@ impl Worker {
         generation: i64,
         path: &Path,
     ) -> Result<Option<reader::Inventory>, String> {
-        self.snapshot.lock().unwrap().message = format!(
+        Snapshot::access(&self.snapshot).message = format!(
             "Scanning {}",
             little_clip_core::path_address::display_path(path)
         );
@@ -328,7 +328,7 @@ impl Worker {
                 self.cancel_reads(Some(id));
                 // A refused watch does not invalidate a completed inventory.
                 // Monitor handles actual coverage gaps independently.
-                self.snapshot.lock().unwrap().error = Some(format!(
+                Snapshot::access(&self.snapshot).error = Some(format!(
                     "Change monitoring incomplete: {error}; periodic reconciliation remains enabled"
                 ));
             }
@@ -555,7 +555,7 @@ impl Worker {
             );
             return self.publish_file(file);
         }
-        self.snapshot.lock().unwrap().message = format!("Indexing {}", file.entry.name);
+        Snapshot::access(&self.snapshot).message = format!("Indexing {}", file.entry.name);
         if file.prepared.is_none() {
             let result = self.read_prepared(&mut file);
             let prepared = match result {
@@ -579,7 +579,7 @@ impl Worker {
                 Ok(segment) => segment,
                 Err(error) => {
                     self.model = None;
-                    self.snapshot.lock().unwrap().backend = None;
+                    Snapshot::access(&self.snapshot).backend = None;
                     return self.file_failure(file, error);
                 }
             };
@@ -630,7 +630,7 @@ impl Worker {
         while !prepared.text.is_char_boundary(limit) {
             limit -= 1;
         }
-        let stop = self.dispatch.lock().unwrap().cancel.clone();
+        let stop = Dispatch::access(&self.dispatch).cancel.clone();
         let (end, next) = self
             .model(Role::Embedding, &stop)?
             .passage(&prepared.text[start..limit], &stop)?;
@@ -647,7 +647,7 @@ impl Worker {
             start + end
         );
         let input = format!("title: none | text: {text}");
-        let stop = self.dispatch.lock().unwrap().cancel.clone();
+        let stop = Dispatch::access(&self.dispatch).cancel.clone();
         let input_hash = Sha256::digest(input.as_bytes()).to_vec();
         let vector = match self.cached_vector("text", &input_hash)? {
             Some(vector) => vector,
@@ -656,7 +656,7 @@ impl Worker {
                     .model(Role::Embedding, &stop)?
                     .texts(std::slice::from_ref(&input), false, &stop)?
                     .remove(0);
-                self.snapshot.lock().unwrap().generated_vectors += 1;
+                Snapshot::access(&self.snapshot).generated_vectors += 1;
                 vector
             }
         };
@@ -681,7 +681,7 @@ impl Worker {
             .database()?
             .reusable_vector(&pipeline, modality, hash)?;
         if vector.is_some() {
-            self.snapshot.lock().unwrap().reused_vectors += 1;
+            Snapshot::access(&self.snapshot).reused_vectors += 1;
         }
         Ok(vector)
     }
@@ -695,7 +695,7 @@ impl Worker {
             return Err("Unsupported vision token budget".into());
         }
         let input_hash = media_hash(&bytes, &prepared.modality, budget);
-        let stop = self.dispatch.lock().unwrap().cancel.clone();
+        let stop = Dispatch::access(&self.dispatch).cancel.clone();
         let vector = match self.cached_vector(&prepared.modality, &input_hash)? {
             Some(vector) => vector,
             None => {
@@ -705,7 +705,7 @@ impl Worker {
                     budget,
                     &stop,
                 )?;
-                self.snapshot.lock().unwrap().generated_vectors += 1;
+                Snapshot::access(&self.snapshot).generated_vectors += 1;
                 vector
             }
         };
@@ -727,7 +727,7 @@ impl Worker {
                 Ok(segment) => file.segments.push(segment),
                 Err(error) => {
                     self.model = None;
-                    self.snapshot.lock().unwrap().backend = None;
+                    Snapshot::access(&self.snapshot).backend = None;
                     if self.background_interrupted(&error) {
                         file.prepared = Some(prepared);
                     }
@@ -806,13 +806,15 @@ impl Worker {
         Ok(current)
     }
     pub(super) fn background_interrupted(&self, error: &str) -> bool {
-        let interrupted = self.dispatch.lock().unwrap().cancel.load(Ordering::Relaxed)
+        let interrupted = Dispatch::access(&self.dispatch)
+            .cancel
+            .load(Ordering::Relaxed)
             && matches!(
                 error,
                 "Model loading cancelled" | "Search model request cancelled"
             );
         if interrupted {
-            self.snapshot.lock().unwrap().backend = None;
+            Snapshot::access(&self.snapshot).backend = None;
         }
         interrupted
     }
@@ -849,11 +851,11 @@ impl Worker {
                 self.database()?.clear_file_retry(file.id)?;
             }
             if matches!(file.source_check, SourceCheck::Reuse(_)) {
-                self.snapshot.lock().unwrap().reused_vectors += file
-                    .segments
-                    .iter()
-                    .filter(|segment| segment.vector.is_some())
-                    .count() as u64;
+                Snapshot::access(&self.snapshot).reused_vectors +=
+                    file.segments
+                        .iter()
+                        .filter(|segment| segment.vector.is_some())
+                        .count() as u64;
             }
             let digest = match file.source_check {
                 SourceCheck::Pending => None,
@@ -1208,7 +1210,7 @@ impl Worker {
             .and_then(|model| model.texts(&[input], true, cancel));
         match vector {
             Ok(mut vectors) => {
-                self.snapshot.lock().unwrap().progress = Some(SearchProgress {
+                Snapshot::access(&self.snapshot).progress = Some(SearchProgress {
                     id,
                     checked: Arc::new(AtomicU64::new(0)),
                 });

@@ -354,7 +354,7 @@ impl FileManager {
             .search
             .service
             .as_ref()
-            .map(|service| service.snapshot.lock().unwrap().settings.clone())
+            .map(|service| service.snapshot().settings.clone())
             .unwrap_or_else(|| self.search.settings.clone());
         self.search.preferences = Settings {
             open: true,
@@ -385,7 +385,7 @@ impl FileManager {
             .service
             .as_ref()
             .map(|service| {
-                let snapshot = service.snapshot.lock().unwrap();
+                let snapshot = service.snapshot();
                 ViewState {
                     roots: snapshot.roots.clone(),
                     message: snapshot.message.clone(),

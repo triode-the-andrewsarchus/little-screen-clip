@@ -93,6 +93,12 @@ pub struct Snapshot {
     notifier: Option<crate::ChangeNotifier>,
 }
 impl Snapshot {
+    // Presentation data is recoverable. Keep accepted maintenance state and
+    // previously published results intact even if an observer unwinds.
+    fn access(shared: &Mutex<Self>) -> std::sync::MutexGuard<'_, Self> {
+        shared.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
     pub fn checked_segments(&self, request: u64) -> Option<u64> {
         self.progress
             .as_ref()
@@ -103,7 +109,7 @@ impl Snapshot {
 
 fn publish_search_result(snapshot: &Mutex<Snapshot>, result: SearchResult) {
     let notifier = {
-        let mut snapshot = snapshot.lock().unwrap();
+        let mut snapshot = Snapshot::access(snapshot);
         if result.complete {
             snapshot.progress = None;
         }
@@ -125,6 +131,16 @@ struct Dispatch {
     cancel: Arc<AtomicBool>,
 }
 impl Dispatch {
+    fn access(shared: &Mutex<Self>) -> std::sync::MutexGuard<'_, Self> {
+        shared.lock().unwrap_or_else(|poison| {
+            // Queue accounting may be incomplete. Retire admission, signal
+            // reads and let already accepted commands drain.
+            let mut dispatch = poison.into_inner();
+            dispatch.close_admission();
+            dispatch
+        })
+    }
+
     fn close_admission(&mut self) {
         self.stopped = true;
         self.cancel.store(true, Ordering::Relaxed);
@@ -155,6 +171,11 @@ pub struct Service {
     worker: Option<std::thread::JoinHandle<()>>,
 }
 impl Service {
+    /// Borrows the last published presentation state, including write outcomes.
+    pub fn snapshot(&self) -> std::sync::MutexGuard<'_, Snapshot> {
+        Snapshot::access(&self.snapshot)
+    }
+
     /// Starts the existing coordinator with private paths and guarded preferences.
     ///
     /// # Errors
@@ -212,15 +233,23 @@ impl Service {
     }
     /// Returns whether accepted index maintenance still owns completion.
     pub fn maintenance_busy(&self) -> bool {
-        self.snapshot.lock().unwrap().maintenance
+        Snapshot::access(&self.snapshot).maintenance
     }
     /// Closes admission and polls accepted work and child retirement without waiting.
     ///
     /// Returns `false` until queued controls, maintenance and the coordinator have
     /// settled. The host must keep polling rather than discard this service.
     pub fn allow_close(&mut self) -> bool {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.is_finished())
+        {
+            self.retire_finished_worker();
+            return true;
+        }
         let queued = {
-            let mut dispatch = self.dispatch.lock().unwrap();
+            let mut dispatch = Dispatch::access(&self.dispatch);
             dispatch.close_admission();
             dispatch.queued != 0
         };
@@ -237,10 +266,28 @@ impl Service {
         {
             return false;
         }
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join(); // is_finished: never wait on the UI thread.
-        }
+        self.retire_finished_worker();
         true
+    }
+    fn retire_finished_worker(&mut self) {
+        {
+            let mut dispatch = Dispatch::access(&self.dispatch);
+            dispatch.close_admission();
+            // A finished coordinator no longer owns a receiver or any work.
+            dispatch.queued = 0;
+        }
+        if let Some(worker) = self.worker.take()
+            && worker.join().is_err()
+        {
+            let mut snapshot = self.snapshot();
+            snapshot.error = Some("Search worker stopped unexpectedly".into());
+            if snapshot.maintenance {
+                snapshot.maintenance = false;
+                snapshot.maintenance_outcome = Some(Err(
+                    "Worker stopped during maintenance. Check the index before retrying.".into(),
+                ));
+            }
+        }
     }
     pub fn send(&self, command: Command) -> Result<(), String> {
         let cancel = match &command {
@@ -252,14 +299,14 @@ impl Service {
             &command,
             Command::Backup(_) | Command::Restore(_) | Command::Clear | Command::Recover
         );
-        let mut snapshot = self.snapshot.lock().unwrap();
+        let mut snapshot = Snapshot::access(&self.snapshot);
         if maintenance && snapshot.maintenance {
             return Err("Index maintenance is already in progress".into());
         }
         if maintenance {
             snapshot.maintenance = true;
         }
-        let mut dispatch = self.dispatch.lock().unwrap();
+        let mut dispatch = Dispatch::access(&self.dispatch);
         if dispatch.stopped {
             if maintenance {
                 snapshot.maintenance = false;
@@ -290,7 +337,7 @@ impl Service {
 
     pub fn set_notifier(&self, notify: crate::ChangeNotifier) {
         let (available, previous) = {
-            let mut snapshot = self.snapshot.lock().unwrap();
+            let mut snapshot = Snapshot::access(&self.snapshot);
             let previous = snapshot.notifier.replace(notify.clone());
             (snapshot.result.is_some(), previous)
         };
@@ -464,7 +511,10 @@ impl Worker {
                 Duration::from_millis(100)
             }) {
                 Ok(command) => {
-                    self.dispatch.lock().unwrap().queued -= 1;
+                    {
+                        let mut dispatch = Dispatch::access(&self.dispatch);
+                        dispatch.queued = dispatch.queued.saturating_sub(1);
+                    }
                     let maintenance = matches!(
                         &command,
                         Command::Backup(_)
@@ -477,7 +527,7 @@ impl Worker {
                     self.report(result);
                     self.check_storage_fault();
                     if maintenance {
-                        let mut snapshot = self.snapshot.lock().unwrap();
+                        let mut snapshot = Snapshot::access(&self.snapshot);
                         snapshot.maintenance = false;
                         snapshot.maintenance_outcome =
                             Some(failure.map_or(Ok(snapshot.message.clone()), Err));
@@ -500,7 +550,7 @@ impl Worker {
         }
     }
     fn background_tick(&mut self) {
-        if self.dispatch.lock().unwrap().stopped {
+        if Dispatch::access(&self.dispatch).stopped {
             return;
         }
         self.readers.poll();
@@ -525,12 +575,13 @@ impl Worker {
                     .is_some_and(|model| model.last_used.elapsed() > Duration::from_secs(300))
         {
             self.model = None;
-            self.snapshot.lock().unwrap().backend = None;
+            Snapshot::access(&self.snapshot).backend = None;
         }
-        self.snapshot.lock().unwrap().backend = self.model.as_ref().and_then(Model::backend_status);
+        Snapshot::access(&self.snapshot).backend =
+            self.model.as_ref().and_then(Model::backend_status);
     }
     fn restore_enrollment(&mut self) {
-        self.snapshot.lock().unwrap().has_index =
+        Snapshot::access(&self.snapshot).has_index =
             std::fs::symlink_metadata(self.paths.data.join("index.sqlite"))
                 .is_ok_and(|metadata| metadata.is_file());
         // Empty defaults do not create a DB, load a model, or inspect any roots.
@@ -695,7 +746,7 @@ impl Worker {
     }
     fn next_work(&mut self) -> Option<Work> {
         // Admission and cancellation reset must be atomic with Service::send.
-        if !self.dispatch.lock().unwrap().begin_background() {
+        if !Dispatch::access(&self.dispatch).begin_background() {
             return None;
         }
         let mut work = self.work.remove(self.ready_work()?)?;
@@ -713,12 +764,12 @@ impl Worker {
     }
     fn pause_capacity(&mut self, reason: String) {
         self.capacity_blocked = true;
-        self.snapshot.lock().unwrap().capacity = Some(format!("Indexing paused: {reason}"));
+        Snapshot::access(&self.snapshot).capacity = Some(format!("Indexing paused: {reason}"));
         self.update_roots(true);
     }
     fn retry_capacity(&mut self) {
         self.capacity_blocked = false;
-        self.snapshot.lock().unwrap().capacity = None;
+        Snapshot::access(&self.snapshot).capacity = None;
         if let Some(store) = &self.store {
             self.report(store.reset_storage_fault());
         }
@@ -801,7 +852,7 @@ impl Worker {
             self.work.retain(|work| work.root_id() != root_id);
             self.monitor.failed(root_id);
             self.model = None;
-            self.snapshot.lock().unwrap().backend = None;
+            Snapshot::access(&self.snapshot).backend = None;
             self.report(Err(error));
         } else if !self.work.iter().any(|work| work.root_id() == root_id)
             && !self.finishing.contains(&root_id)
@@ -809,7 +860,7 @@ impl Worker {
             self.finishing.push_back(root_id);
         }
         if self.work.is_empty() {
-            let mut snapshot = self.snapshot.lock().unwrap();
+            let mut snapshot = Snapshot::access(&self.snapshot);
             snapshot.message = format!(
                 "Embedding work: {} generated · {} reused",
                 snapshot.generated_vectors, snapshot.reused_vectors
@@ -818,9 +869,10 @@ impl Worker {
         self.update_roots(self.work.is_empty());
     }
     fn report(&self, result: Result<(), String>) {
-        self.snapshot.lock().unwrap().backend = self.model.as_ref().and_then(Model::backend_status);
+        Snapshot::access(&self.snapshot).backend =
+            self.model.as_ref().and_then(Model::backend_status);
         if let Err(error) = result {
-            self.snapshot.lock().unwrap().error = Some(error);
+            Snapshot::access(&self.snapshot).error = Some(error);
         }
     }
     fn finish_root(&mut self) {
@@ -854,7 +906,7 @@ impl Worker {
         self.update_roots(true);
     }
     fn read_admission(&self) -> Option<Arc<AtomicBool>> {
-        let mut dispatch = self.dispatch.lock().unwrap();
+        let mut dispatch = Dispatch::access(&self.dispatch);
         dispatch.begin_background().then(|| dispatch.cancel.clone())
     }
     fn prune_background(&mut self) {
@@ -957,7 +1009,7 @@ impl Worker {
                 }
             }
         }
-        self.snapshot.lock().unwrap().roots = roots;
+        Snapshot::access(&self.snapshot).roots = roots;
         self.roots_dirty = false;
     }
     fn root_summary(&self) -> Result<Option<Vec<RootState>>, String> {
@@ -990,7 +1042,7 @@ impl Worker {
             self.store = Some(store);
             self.pruning = Some(Default::default());
             self.pruning_dirty = false;
-            self.snapshot.lock().unwrap().has_index = true;
+            Snapshot::access(&self.snapshot).has_index = true;
         }
         Ok(self.store.as_mut().unwrap())
     }
@@ -1001,7 +1053,7 @@ impl Worker {
             .is_some_and(|model| model.role != role || !model.usable())
         {
             self.model = None;
-            self.snapshot.lock().unwrap().backend = None;
+            Snapshot::access(&self.snapshot).backend = None;
         }
         if self.model.is_none() {
             self.paths.resolve_helpers()?;
@@ -1028,16 +1080,16 @@ impl Worker {
                     );
                 }
             } else {
-                self.snapshot.lock().unwrap().answer_pipeline =
+                Snapshot::access(&self.snapshot).answer_pipeline =
                     Some(model.info["pipeline"].to_string());
             }
-            self.snapshot.lock().unwrap().backend = model.backend_status();
+            Snapshot::access(&self.snapshot).backend = model.backend_status();
             self.model = Some(model);
         }
         Ok(self.model.as_mut().unwrap())
     }
     fn command(&mut self, command: Command) -> Result<(), String> {
-        self.snapshot.lock().unwrap().error = None;
+        Snapshot::access(&self.snapshot).error = None;
         match command {
             Command::Backup(path) => self.backup(&path),
             Command::Restore(path) => self.restore_index(&path),
@@ -1069,7 +1121,7 @@ impl Worker {
                 self.database()?.remove_root(id)?;
                 self.monitor.remove(id, Some(&path));
                 {
-                    let mut snapshot = self.snapshot.lock().unwrap();
+                    let mut snapshot = Snapshot::access(&self.snapshot);
                     snapshot.clear_results = Some(ResultReset::Scope);
                     snapshot.result = None;
                 }
@@ -1085,9 +1137,9 @@ impl Worker {
                     .unwrap_or_else(|error| Answer::status(State::Failed, error));
                 if matches!(answer.state, State::Failed) {
                     self.model = None;
-                    self.snapshot.lock().unwrap().backend = None;
+                    Snapshot::access(&self.snapshot).backend = None;
                 }
-                let mut snapshot = self.snapshot.lock().unwrap();
+                let mut snapshot = Snapshot::access(&self.snapshot);
                 while snapshot.answers.len() >= 8 {
                     snapshot.answers.pop_front();
                 }
@@ -1108,7 +1160,7 @@ impl Worker {
                 let result = self.search(id, &path, &query, hidden, &cancel, here);
                 if self.model.as_ref().is_some_and(|model| !model.usable()) {
                     self.model = None;
-                    self.snapshot.lock().unwrap().backend = None;
+                    Snapshot::access(&self.snapshot).backend = None;
                 }
                 publish_search_result(
                     &self.snapshot,
@@ -1123,17 +1175,17 @@ impl Worker {
         }
     }
     fn backup(&mut self, path: &Path) -> Result<(), String> {
-        self.snapshot.lock().unwrap().message = "Backing up the index…".into();
+        Snapshot::access(&self.snapshot).message = "Backing up the index…".into();
         let cancel = self.stop.clone();
         self.database()?.export(path, &cancel)?;
-        self.snapshot.lock().unwrap().message = format!(
+        Snapshot::access(&self.snapshot).message = format!(
             "Index backup saved: {}",
             little_clip_core::path_address::display_path(path)
         );
         Ok(())
     }
     fn restore_index(&mut self, path: &Path) -> Result<(), String> {
-        self.snapshot.lock().unwrap().message = "Validating index backup…".into();
+        Snapshot::access(&self.snapshot).message = "Validating index backup…".into();
         let cancel = self.stop.clone();
         let limits = self.config.limits.clone();
         let prepared =
@@ -1144,7 +1196,7 @@ impl Worker {
         little_clip_core::config::save_file_search_preferences(&config)
             .map_err(|e| e.to_string())?;
         self.config = config;
-        self.snapshot.lock().unwrap().settings = self.config.clone();
+        Snapshot::access(&self.snapshot).settings = self.config.clone();
         let configured = self
             .config
             .roots
@@ -1168,7 +1220,7 @@ impl Worker {
         self.monitor.reset_watches();
         self.model = None;
         {
-            let mut snapshot = self.snapshot.lock().unwrap();
+            let mut snapshot = Snapshot::access(&self.snapshot);
             snapshot.settings = self.config.clone();
             snapshot.clear_results = Some(ResultReset::Semantic);
             snapshot.result = None;
@@ -1186,7 +1238,7 @@ impl Worker {
         little_clip_core::config::save_file_search_preferences(&config)
             .map_err(|error| error.to_string())?;
         self.config = config;
-        self.snapshot.lock().unwrap().settings = self.config.clone();
+        Snapshot::access(&self.snapshot).settings = self.config.clone();
         let warning = self.database()?.clear_generated()?;
         self.finish_maintenance(warning.unwrap_or_else(|| {
             "Index cleared; indexing paused. Enrolled folders and model files were kept.".into()
@@ -1201,7 +1253,7 @@ impl Worker {
         self.model = None;
         self.restore_enrollment();
         self.retry_capacity();
-        let mut snapshot = self.snapshot.lock().unwrap();
+        let mut snapshot = Snapshot::access(&self.snapshot);
         snapshot.clear_results = Some(ResultReset::Semantic);
         snapshot.result = None;
         snapshot.backend = None;
@@ -1222,7 +1274,7 @@ impl Worker {
         self.config = config;
         self.retry_capacity();
         {
-            let mut snapshot = self.snapshot.lock().unwrap();
+            let mut snapshot = Snapshot::access(&self.snapshot);
             snapshot.settings = self.config.clone();
             snapshot.message = "Search preferences saved".into();
             if scope_changed {
@@ -1266,9 +1318,9 @@ impl Worker {
 
     fn setup(&mut self, answer: bool) -> Result<(), String> {
         self.model = None;
-        self.snapshot.lock().unwrap().backend = None;
+        Snapshot::access(&self.snapshot).backend = None;
         self.paths.resolve_helpers()?;
-        self.snapshot.lock().unwrap().message =
+        Snapshot::access(&self.snapshot).message =
             "Installing pinned model and inference runtime…".into();
         let mut request = little_clip_core::process::CommandRequest::new("python3")
             .arg("-I")
@@ -1296,7 +1348,7 @@ impl Worker {
                 output.stderr_lossy()
             ));
         }
-        self.snapshot.lock().unwrap().message =
+        Snapshot::access(&self.snapshot).message =
             "Model installed. Rebuild an enrolled folder to continue indexing.".into();
         Ok(())
     }

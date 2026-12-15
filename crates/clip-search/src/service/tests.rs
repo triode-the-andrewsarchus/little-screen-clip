@@ -1908,3 +1908,45 @@ fn dropping_service_with_poisoned_dispatch_still_cancels_without_panicking() {
     assert!(interactive.load(Ordering::Relaxed));
     assert!(dispatch.lock().err().unwrap().into_inner().stopped);
 }
+
+#[test]
+fn poisoned_dispatch_stops_new_work_without_panicking_on_close() {
+    let (mut service, _receiver) = queued_service();
+    let dispatch = service.dispatch.clone();
+    assert!(
+        std::thread::spawn(move || {
+            let _guard = dispatch.lock().unwrap();
+            panic!("interrupted dispatch");
+        })
+        .join()
+        .is_err()
+    );
+    assert!(service.send(Command::Clear).is_err());
+    assert!(!service.maintenance_busy());
+    assert!(service.allow_close());
+}
+
+#[test]
+fn panicked_worker_cannot_strand_maintenance_or_poison_the_gui() {
+    let (mut service, _receiver) = queued_service();
+    service.send(Command::Clear).unwrap();
+    let shared = service.snapshot.clone();
+    let worker = std::thread::spawn(move || {
+        let _guard = shared.lock().unwrap();
+        panic!("interrupted maintenance");
+    });
+    let until = Instant::now() + Duration::from_secs(3);
+    while !worker.is_finished() {
+        assert!(Instant::now() < until);
+        std::thread::yield_now();
+    }
+    service.worker = Some(worker);
+    assert!(service.maintenance_busy());
+    assert!(service.allow_close());
+    assert!(!service.maintenance_busy());
+    assert!(service.allow_close());
+    assert!(matches!(
+        service.snapshot().maintenance_outcome,
+        Some(Err(_))
+    ));
+}
