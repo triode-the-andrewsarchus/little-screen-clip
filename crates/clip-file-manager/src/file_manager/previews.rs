@@ -1080,8 +1080,6 @@ impl EntryPreviews {
     pub const MIN_GALLERY_EDGE: u32 = 64;
     pub const MAX_GALLERY_EDGE: u32 = 1024;
     pub const GALLERY_EDGE_STEP: u32 = 64;
-    pub const MAX_GALLERY_ENTRIES: usize = 512;
-    pub const MAX_GALLERY_TEXTURE_BYTES: usize = 128 * 1024 * 1024;
 
     pub fn gallery_size(&self, path: &std::path::Path) -> u32 {
         self.gallery_sizes.get(path).copied().unwrap_or(0)
@@ -1095,8 +1093,6 @@ impl EntryPreviews {
     }
 
     pub fn request_gallery(&mut self, entry: &Entry, edge: u32, orientation: Option<u8>) {
-        self.cache
-            .ensure_default_budget(Self::MAX_GALLERY_ENTRIES, Self::MAX_GALLERY_TEXTURE_BYTES);
         let id = self.identity(entry);
         let edge = edge
             .clamp(Self::MIN_GALLERY_EDGE, Self::MAX_GALLERY_EDGE)

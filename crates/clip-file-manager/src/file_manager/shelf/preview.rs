@@ -611,18 +611,20 @@ pub(in crate::file_manager) struct Previews {
     drop_cpu_images: BTreeSet<uuid::Uuid>,
     last_used: BTreeMap<uuid::Uuid, u64>,
     access_tick: u64,
-    max_ready_entries: Option<usize>,
-    max_ready_bytes: Option<usize>,
+    budget: Option<(usize, usize)>,
 }
 
-fn texture_bytes(ready: &Ready) -> usize {
+const DEFAULT_BUDGET: (usize, usize) = (512, 128 * 1024 * 1024);
+
+fn retained_bytes(ready: &Ready) -> usize {
     let handle_bytes = |h: &Option<egui::TextureHandle>| -> usize {
         h.as_ref().map_or(0, |t| {
             let [w, h] = t.size();
             w.saturating_mul(h).saturating_mul(4)
         })
     };
-    handle_bytes(&ready.texture)
+    ready.data.buffer_bytes()
+        + handle_bytes(&ready.texture)
         + handle_bytes(&ready.spectrum_texture)
         + ready.hash_textures.iter().map(handle_bytes).sum::<usize>()
 }
@@ -634,14 +636,9 @@ impl Previews {
     pub fn is_pending(&self, id: uuid::Uuid) -> bool {
         self.pending.contains_key(&id)
     }
+    #[cfg(test)]
     pub fn set_budget(&mut self, max_entries: usize, max_bytes: usize) {
-        self.max_ready_entries = Some(max_entries);
-        self.max_ready_bytes = Some(max_bytes);
-    }
-    pub fn ensure_default_budget(&mut self, max_entries: usize, max_bytes: usize) {
-        if self.max_ready_entries.is_none() {
-            self.set_budget(max_entries, max_bytes);
-        }
+        self.budget = Some((max_entries, max_bytes));
     }
     pub fn touch(&mut self, id: uuid::Uuid) {
         if self.ready.contains_key(&id) {
@@ -650,11 +647,8 @@ impl Previews {
         }
     }
     pub fn evict_to_budget(&mut self) -> Vec<uuid::Uuid> {
-        let Some(max_entries) = self.max_ready_entries else {
-            return Vec::new();
-        };
-        let max_bytes = self.max_ready_bytes.unwrap_or(usize::MAX);
-        let mut total_bytes: usize = self.ready.values().map(texture_bytes).sum();
+        let (max_entries, max_bytes) = self.budget.unwrap_or(DEFAULT_BUDGET);
+        let mut total_bytes: usize = self.ready.values().map(retained_bytes).sum();
         let mut evicted = Vec::new();
         while self.ready.len() > max_entries || (total_bytes > max_bytes && !self.ready.is_empty())
         {
@@ -667,7 +661,7 @@ impl Previews {
                 break;
             };
             if let Some(removed) = self.ready.remove(&id) {
-                total_bytes = total_bytes.saturating_sub(texture_bytes(&removed));
+                total_bytes = total_bytes.saturating_sub(retained_bytes(&removed));
                 self.last_used.remove(&id);
                 evicted.push(id);
             }
@@ -803,7 +797,11 @@ impl Previews {
         for (id, result) in completed {
             self.complete(ctx, id, result);
         }
-        let evicted = self.evict_to_budget();
+        let evicted = if changed {
+            self.evict_to_budget()
+        } else {
+            Vec::new()
+        };
         (changed, evicted)
     }
 
@@ -1339,6 +1337,19 @@ fn audio_excerpt(path: &Path) -> (Vec<f32>, Vec<[u8; 3]>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_cpu_buffers_count_even_without_a_texture() {
+        let ctx = egui::Context::default();
+        let id = uuid::Uuid::new_v4();
+        let mut previews = Previews::default();
+        let mut data = Data::new(String::new(), String::new(), Icon::Text);
+        data.waveform = Vec::with_capacity(4096);
+        previews.set_budget(512, 4096);
+        previews.complete(&ctx, id, Ok(data));
+        assert_eq!(previews.evict_to_budget(), vec![id]);
+        assert!(previews.needs(id));
+    }
 
     #[test]
     fn trajectory_sources_use_orbit_previews_while_plain_text_keeps_its_summary() {

@@ -83,6 +83,52 @@ pub(in crate::file_manager) struct PreviewData {
 }
 
 impl PreviewData {
+    /// Counts shared buffers in full for each resident preview. Nested domain
+    /// documents also retain their own format-specific parsing limits.
+    pub(super) fn buffer_bytes(&self) -> usize {
+        let pixels = |image: &ImageThumbnail| image.premultiplied_rgba.capacity();
+        let raster = self
+            .image
+            .iter()
+            .chain(&self.minecraft_terrain)
+            .chain(&self.spectrum)
+            .map(pixels)
+            .sum::<usize>();
+        let animation = self.animated_frames.as_ref().map_or(0, |frames| {
+            frames
+                .frames
+                .iter()
+                .map(|frame| pixels(&frame.image))
+                .sum::<usize>()
+        });
+        let photo = self.photo.as_ref().map_or(0, |analysis| {
+            let strip = &analysis.hilbert_strip;
+            size_of_val(analysis.as_ref())
+                + size_of_val(strip.source_map.segments.as_slice())
+                + size_of_val(strip.source_colors.as_slice())
+                + size_of_val(strip.visible_segments.as_slice())
+                + analysis
+                    .hash_art
+                    .iter()
+                    .flatten()
+                    .map(pixels)
+                    .sum::<usize>()
+        });
+        let midi = self.midi_document.as_ref().map_or(0, |score| {
+            size_of_val(score.data.notes.as_slice()) + size_of_val(score.groups.as_slice())
+        });
+        size_of::<Self>()
+            + self.title.capacity()
+            + self.detail.capacity()
+            + self.text.capacity()
+            + self.waveform.capacity() * size_of::<f32>()
+            + self.waveform_colors.capacity() * size_of::<[u8; 3]>()
+            + raster
+            + animation
+            + photo
+            + midi
+    }
+
     pub(in crate::file_manager) fn new(title: String, detail: String, icon: Icon) -> Self {
         Self {
             title,

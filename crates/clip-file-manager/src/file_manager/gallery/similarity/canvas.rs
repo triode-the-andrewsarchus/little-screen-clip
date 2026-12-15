@@ -409,11 +409,20 @@ impl SimilarityCanvas {
         self.pending_pan_to_grid = None;
     }
 
-    /// Retires pending background jobs.
+    /// Retire the whole collection. Even a completed scan must be rebuilt
+    /// after releasing its vectors, indices and exact source revisions.
     pub fn retire(&mut self) {
-        if self.scan_job.is_some() || self.hash_job.is_some() || self.layout_job.is_some() {
-            self.current_signature = None;
-        }
+        self.current_signature = None;
+        self.entries = Arc::default();
+        self.hashes = HashMap::new();
+        self.feature_models = HashMap::new();
+        self.placements = Vec::new();
+        self.base_placements = Vec::new();
+        self.grids = Vec::new();
+        self.grid_rows = 0;
+        self.grid_cols = 0;
+        self.hashing_progress = (0, 0);
+        self.initial_fit_done = false;
         self.scan_job = None;
         self.hash_job = None;
         self.layout_job = None;
@@ -1515,7 +1524,13 @@ mod lifecycle_tests {
         };
         let pool = BackgroundJobs::new(1, 2);
         canvas.scan_job = Some(Task::start(&pool, Duration::from_secs(2), |_| Vec::new()));
+        canvas.insert_hash(
+            PathBuf::from("/photos/photo.png"),
+            FeatureVector::DHash(1),
+            1,
+        );
         canvas.retire();
+        assert!(canvas.hashes.is_empty());
         assert!(canvas.current_signature.is_none());
         assert!(!canvas.is_scanning());
     }
