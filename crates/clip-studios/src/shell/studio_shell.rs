@@ -802,18 +802,16 @@ impl<'a> StudioShell<'a> {
                         })
                     })
                     .unwrap_or(&self.title);
-                let title_tooltip = if show_badges || self.badges.is_empty() {
+                let title_tooltip = if show_badges {
                     self.title.clone()
                 } else {
-                    format!(
-                        "{}\n{}",
-                        self.title,
-                        self.badges
-                            .iter()
-                            .map(|badge| badge.text.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" · ")
-                    )
+                    let badges = self
+                        .badges
+                        .iter()
+                        .map(|badge| badge.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    format!("{}\n{badges}", self.title).trim_end().to_owned()
                 };
                 super::file_editor::FileEditor::title_label(
                     &mut name_ui,

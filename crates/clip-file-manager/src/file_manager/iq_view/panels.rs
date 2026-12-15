@@ -416,23 +416,7 @@ impl Viewer {
             spacing.button_padding = vec2(4.0, 2.0);
             spacing.item_spacing = vec2(5.0, 4.0);
             self.spectrum_controls(ui);
-            let reading = self.count() >= 2 && self.current_spectrum().is_none();
-            clip_ui::ui_ext::loading_icon_slot(
-                ui,
-                ui.scope_id().with("read_spectrum"),
-                reading,
-                "Reading spectrum…",
-            );
-            match self.current_spectrum() {
-                Some(Ok(measurement)) => show_measurement(ui, measurement, self.show_density),
-                Some(Err(error)) => {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                }
-                None if self.count() < 2 => {
-                    ui.weak("Needs at least two samples");
-                }
-                None => {}
-            }
+            self.spectrum_status(ui);
             self.peak_controls(ui);
         });
         let measurement = self.current_spectrum();
@@ -560,6 +544,26 @@ impl Viewer {
             } else {
                 self.focus_peak(ui, &window);
             }
+        }
+    }
+
+    fn spectrum_status(&self, ui: &mut Ui) {
+        let reading = self.count() >= 2 && self.current_spectrum().is_none();
+        clip_ui::ui_ext::loading_icon_slot(
+            ui,
+            ui.scope_id().with("read_spectrum"),
+            reading,
+            "Reading spectrum…",
+        );
+        match self.current_spectrum() {
+            Some(Ok(measurement)) => show_measurement(ui, measurement, self.show_density),
+            Some(Err(error)) => {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            None if self.count() < 2 => {
+                ui.weak("Needs at least two samples");
+            }
+            None => {}
         }
     }
 

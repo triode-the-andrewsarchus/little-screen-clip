@@ -166,20 +166,14 @@ impl TextPreviewState {
             .inner_margin(egui::Margin::from(crate::ui_ext::SPACE_MD))
             .show(ui, |ui| {
                 // Header (Zone 1)
-                let wide = ui.available_width() >= 900.;
-                let mut modes = Some(modes);
-                let clicked_hatch = shell.render_header_with_title_actions(
-                    ui,
-                    |ui| {
-                        if wide && let Some(show) = modes.take() {
-                            show(ui)
-                        }
-                    },
-                    |ui| self.render_header_actions(ui, ctx, palette),
-                );
-                if let Some(show) = modes {
-                    show(ui)
-                }
+                let actions = |ui: &mut egui::Ui| self.render_header_actions(ui, ctx, palette);
+                let clicked_hatch = if ui.available_width() >= 900. {
+                    shell.render_header_with_title_actions(ui, modes, actions)
+                } else {
+                    let clicked = shell.render_header(ui, actions);
+                    modes(ui);
+                    clicked
+                };
                 if let Some(text) = notice {
                     ui.label(text);
                 }

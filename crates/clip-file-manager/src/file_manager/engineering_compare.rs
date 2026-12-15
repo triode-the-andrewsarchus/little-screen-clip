@@ -141,13 +141,34 @@ impl Viewer {
         })
     }
 
+    fn mode_controls(&mut self, ui: &mut Ui, preview: Option<Mode>) {
+        let mut modes = [
+            (Mode::Sources, "Sources", true),
+            (Mode::Fields, "Decoded fields", true),
+            (Mode::Artwork, "Artwork", preview == Some(Mode::Artwork)),
+            (
+                Mode::Waveforms,
+                "Waveforms",
+                preview == Some(Mode::Waveforms),
+            ),
+            (Mode::Memory, "Memory map", self.tags.is_some()),
+        ];
+        if ui.layout().prefer_right_to_left() {
+            modes.reverse();
+        }
+        for (mode, label, available) in modes {
+            if available {
+                clip_ui::buttons::choice(ui, &mut self.mode, mode, label);
+            }
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
         self.poll(ui);
         let format = self.pair_format();
         let preview = format.and_then(preview_mode);
         let has_diff = self.diff.is_some();
         let modes_in_header = !has_diff && ui.available_width() >= 760.0;
-        let has_tags = self.tags.is_some();
         let mut back = false;
         crate::shell::StudioShell::new(
             "Compare files",
@@ -157,19 +178,14 @@ impl Viewer {
         )
         .render_header(ui, |ui| {
             if has_diff {
-                back = ui.button("Back to comparison").clicked();
+                back = ui
+                    .add(
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .button("Back to comparison", palette),
+                    )
+                    .clicked();
             } else if modes_in_header {
-                if has_tags {
-                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Memory, "Memory map");
-                }
-                if preview == Some(Mode::Waveforms) {
-                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Waveforms, "Waveforms");
-                }
-                if preview == Some(Mode::Artwork) {
-                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Artwork, "Artwork");
-                }
-                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Fields, "Decoded fields");
-                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Sources, "Sources");
+                self.mode_controls(ui, preview);
             }
         });
         if let Some(diff) = &mut self.diff {
@@ -189,19 +205,7 @@ impl Viewer {
         }
         if !modes_in_header {
             ui.separator();
-            ui.horizontal(|ui| {
-                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Sources, "Sources");
-                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Fields, "Decoded fields");
-                if preview == Some(Mode::Artwork) {
-                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Artwork, "Artwork");
-                }
-                if preview == Some(Mode::Waveforms) {
-                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Waveforms, "Waveforms");
-                }
-                if self.tags.is_some() {
-                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Memory, "Memory map");
-                }
-            });
+            ui.horizontal_wrapped(|ui| self.mode_controls(ui, preview));
         }
         if self.mode != Mode::Artwork {
             self.artwork.cancel_pending();

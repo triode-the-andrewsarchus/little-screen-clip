@@ -129,6 +129,19 @@ impl Video {
         }
     }
 
+    fn opening(&self, ui: &Ui) -> bool {
+        clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("video_opening"),
+            !self.stopped
+                && self
+                    .player
+                    .as_ref()
+                    .is_none_or(|p| p.texture.is_none() && p.error.is_none()),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        )
+    }
+
     pub fn ui(
         &mut self,
         ui: &mut Ui,
@@ -140,16 +153,7 @@ impl Video {
             crate::shell::StudioShell::new("Video", crate::icons::Icon::Film, palette, close)
                 .render_header(ui, |_| {});
         }
-        let opening = clip_ui::ui_ext::debounced_busy(
-            ui.ctx(),
-            ui.scope_id().with("video_opening"),
-            !self.stopped
-                && self
-                    .player
-                    .as_ref()
-                    .is_none_or(|p| p.texture.is_none() && p.error.is_none()),
-            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
-        );
+        let opening = self.opening(ui);
         if self.stopped {
             if ui
                 .add(ButtonRole::Primary.button("Play video", palette))
@@ -196,16 +200,7 @@ impl Video {
             was_fullscreen != self.fullscreen,
             &mut self.last_activity,
         ) || response.context_menu_opened();
-        if self.fullscreen && !overlay_visible && response.contains_pointer() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-        }
-        if response.double_clicked() {
-            self.fullscreen = !self.fullscreen;
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-        } else if response.clicked() {
-            player.set_playing(!player.playing());
-        }
+        picture_input(ui, &response, overlay_visible, &mut self.fullscreen, player);
         if self.fullscreen {
             if overlay_visible || player.error.is_some() {
                 let (back, exit) = fullscreen_controls(
@@ -230,6 +225,25 @@ impl Video {
         );
     }
 }
+fn picture_input(
+    ui: &Ui,
+    response: &egui::Response,
+    overlay_visible: bool,
+    fullscreen: &mut bool,
+    player: &mut Session,
+) {
+    if *fullscreen && !overlay_visible && response.contains_pointer() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+    }
+    if response.double_clicked() {
+        *fullscreen = !*fullscreen;
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::Fullscreen(*fullscreen));
+    } else if response.clicked() {
+        player.set_playing(!player.playing());
+    }
+}
+
 fn dismiss_key(
     ui: &Ui,
     fullscreen: &mut bool,

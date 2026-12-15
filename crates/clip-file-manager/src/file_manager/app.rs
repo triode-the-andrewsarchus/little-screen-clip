@@ -762,6 +762,22 @@ impl FileManagerApp {
         }
     }
 
+    // Preview textures may retire during shutdown. Keep only untextured shapes and text.
+    fn closing_snapshot(ctx: &egui::Context) -> Vec<egui::epaint::ClippedShape> {
+        ctx.graphics(|layers| {
+            layers
+                .get(egui::LayerId::background())
+                .into_iter()
+                .flat_map(|list| list.all_entries())
+                .filter(|entry| {
+                    entry.shape.texture_id() == egui::TextureId::default()
+                        && !matches!(entry.shape, egui::Shape::Callback(_) | egui::Shape::Vec(_))
+                })
+                .cloned()
+                .collect()
+        })
+    }
+
     fn request_app_close(&mut self, ctx: &egui::Context) {
         if self.viewers.active() && !self.viewers.request_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -793,23 +809,7 @@ impl FileManagerApp {
                 return;
             }
             self.browser.stop_previews();
-            // Capture once, at the end of the requesting frame. Preview textures
-            // may have been retired, so retain only ordinary untextured shapes and text.
-            self.closing = Some(ctx.graphics(|layers| {
-                layers
-                    .get(egui::LayerId::background())
-                    .into_iter()
-                    .flat_map(|list| list.all_entries())
-                    .filter(|entry| {
-                        entry.shape.texture_id() == egui::TextureId::default()
-                            && !matches!(
-                                entry.shape,
-                                egui::Shape::Callback(_) | egui::Shape::Vec(_)
-                            )
-                    })
-                    .cloned()
-                    .collect()
-            }));
+            self.closing = Some(Self::closing_snapshot(ctx));
             self.finish_app_close(ctx);
         }
     }
