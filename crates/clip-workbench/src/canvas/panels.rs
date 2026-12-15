@@ -275,10 +275,12 @@ impl NodeCanvasState {
                         .max_height(ui.available_height().max(80.0))
                         .show(ui, |ui| {
                             if filtered.is_empty() {
-                                ui.label(
-                                    egui::RichText::new("No matching nodes found.")
-                                        .color(hex_to_c32(&palette.colors.text_muted))
-                                        .italics(),
+                                crate::ui_ext::empty_state(
+                                    ui,
+                                    crate::icons::Icon::Search,
+                                    "No matching nodes found.",
+                                    Some("Try another category or search term."),
+                                    palette,
                                 );
                             } else {
                                 for template in filtered {

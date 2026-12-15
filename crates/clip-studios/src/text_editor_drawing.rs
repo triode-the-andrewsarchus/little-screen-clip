@@ -262,7 +262,7 @@ impl DrawingEditor {
                             .id_salt("drawing_properties")
                             .min_scrolled_height(0.0)
                             .show(ui, |ui| {
-                                self.text_controls(ui);
+                                self.text_controls(ui, palette);
                                 self.properties(ui, palette);
                             });
                     });

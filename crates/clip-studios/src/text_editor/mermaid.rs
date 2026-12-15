@@ -567,7 +567,7 @@ impl MermaidEditor {
                     self.connect_from = Some(id.clone());
                 }
             }
-            if ui.add_enabled(self.delete_proved, ButtonRole::Secondary.button("Delete", palette)).on_disabled_hover_text("Delete is available for standalone declarations that can be removed without changing other items. Remove connected nodes or compound statements in Source.").clicked() {
+            if ui.add_enabled(self.delete_proved, ButtonRole::Destructive.button("Delete", palette)).on_disabled_hover_text("Delete is available for standalone declarations that can be removed without changing other items. Remove connected nodes or compound statements in Source.").clicked() {
                 self.queue(Change::Delete(target));
                 self.selected = None;
             }

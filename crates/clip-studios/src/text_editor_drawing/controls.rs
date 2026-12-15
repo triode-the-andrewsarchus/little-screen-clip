@@ -99,60 +99,28 @@ impl DrawingEditor {
     }
 
     pub(super) fn navigation(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
-        let fill = ui.visuals().widgets.inactive.bg_fill;
-        ui.horizontal(|ui| {
-            if ui
-                .add(clip_ui::ui_ext::icon_button(
-                    Icon::ZoomOut,
-                    16.0,
-                    fill,
-                    None,
-                    palette,
-                ))
-                .on_hover_text("Zoom out")
-                .clicked()
-            {
-                self.camera.scale = (self.camera.scale / 1.25).clamp(0.001, 16.0);
+        use clip_ui::ui_ext::ZoomAction;
+        ui.horizontal_wrapped(|ui| {
+            match clip_ui::ui_ext::zoom_control_bar(
+                ui,
+                self.camera.zoom_percent().round() as u32,
+                palette,
+            ) {
+                Some(ZoomAction::ZoomIn) => {
+                    self.camera.scale = (self.camera.scale * 1.25).clamp(0.001, 16.)
+                }
+                Some(ZoomAction::ZoomOut) => {
+                    self.camera.scale = (self.camera.scale / 1.25).clamp(0.001, 16.)
+                }
+                Some(ZoomAction::Fit) => self.camera.fitted = false,
+                None => {}
             }
             if ui
-                .add_sized(
-                    [
-                        crate::ui_ext::equal_button_width(ui, &["1600%"], false),
-                        crate::ui_ext::CONTROL_HEIGHT,
-                    ],
-                    clip_ui::buttons::ButtonRole::Secondary
-                        .button(format!("{:.0}%", self.camera.zoom_percent()), palette),
-                )
+                .add(clip_ui::buttons::ButtonRole::Secondary.button("1:1", palette))
                 .on_hover_text("Actual size")
                 .clicked()
             {
-                self.camera.scale = 1.0;
-            }
-            if ui
-                .add(clip_ui::ui_ext::icon_button(
-                    Icon::ZoomIn,
-                    16.0,
-                    fill,
-                    None,
-                    palette,
-                ))
-                .on_hover_text("Zoom in")
-                .clicked()
-            {
-                self.camera.scale = (self.camera.scale * 1.25).clamp(0.001, 16.0);
-            }
-            if ui
-                .add(clip_ui::ui_ext::icon_button(
-                    Icon::ZoomFit,
-                    16.0,
-                    fill,
-                    None,
-                    palette,
-                ))
-                .on_hover_text("Fit drawing")
-                .clicked()
-            {
-                self.camera.fitted = false;
+                self.camera.scale = 1.;
             }
             if !self.selected.is_empty() {
                 ui.weak(format!("{} selected", self.selected.len()));
@@ -248,14 +216,12 @@ impl DrawingEditor {
     fn selection_actions(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         if self.tool.is_none() && !self.panning && !self.selected.is_empty() {
             ui.add_space(8.0);
-            ui.label("Actions");
+            crate::ui_ext::section_header(ui, "Actions", palette);
             ui.horizontal(|ui| {
                 if ui
-                    .add(clip_ui::ui_ext::icon_button(
-                        Icon::Trash,
-                        18.0,
-                        ui.visuals().widgets.inactive.bg_fill,
-                        None,
+                    .add(clip_ui::buttons::ButtonRole::Destructive.button_with_icon(
+                        Some(Icon::Trash),
+                        "Delete",
                         palette,
                     ))
                     .on_hover_text("Delete selection")
@@ -267,7 +233,7 @@ impl DrawingEditor {
                 }
                 if self.selected.len() == 1
                     && ui
-                        .button("Add label")
+                        .add(clip_ui::buttons::ButtonRole::Secondary.button("Add label", palette))
                         .on_hover_text("Add a label to a selected rectangle without a label")
                         .clicked()
                 {

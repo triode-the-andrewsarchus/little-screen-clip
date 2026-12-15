@@ -319,19 +319,14 @@ impl SplatViewerState {
         );
         if let Some(error) = &self.error {
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(16.0)), |ui| {
-                egui::Frame::NONE
-                    .fill(colors.recessed)
-                    .inner_margin(crate::ui_ext::SPACE_SM)
-                    .show(ui, |ui| {
-                        ui.colored_label(
-                            crate::ui_ext::contrast_text_c32(
-                                colors.recessed,
-                                Some(colors.danger),
-                                palette,
-                            ),
-                            format!("Unable to display 3D scene\n{error}"),
-                        );
-                    });
+                ui.painter().rect_filled(ui.max_rect(), 0., colors.recessed);
+                crate::ui_ext::empty_state(
+                    ui,
+                    crate::icons::Icon::Alert,
+                    "Unable to display 3D scene",
+                    Some(error),
+                    palette,
+                );
             });
         } else if loading {
             painter.text(

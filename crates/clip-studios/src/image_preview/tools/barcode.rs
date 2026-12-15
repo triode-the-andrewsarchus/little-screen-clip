@@ -295,10 +295,10 @@ impl ImagePreviewState {
                 self.barcode_state.is_scanning,
                 crate::ui_ext::LOADING_SHOW_DELAY_SECS,
             );
-            let (badge_txt, fg, bg) = if scanning {
-                ("Scanning image…".to_string(), base_c, b_low)
+            let (badge_txt, fg) = if scanning {
+                ("Scanning image…".to_string(), base_c)
             } else if let Some(status) = self.barcode_queue_status.as_ref() {
-                (status.clone(), f_med, b_low)
+                (status.clone(), f_med)
             } else if count > 0 {
                 (
                     format!(
@@ -306,14 +306,14 @@ impl ImagePreviewState {
                         count, self.barcode_state.last_scan_duration_ms
                     ),
                     base_c,
-                    b_low,
                 )
             } else if self.barcode_state.has_scanned {
-                ("No Barcodes Detected".to_string(), f_med, b_low)
+                ("No Barcodes Detected".to_string(), f_med)
             } else {
-                ("Ready to Scan".to_string(), f_med, b_low)
+                ("Ready to Scan".to_string(), f_med)
             };
-            chip_badge(ui, &badge_txt, fg, bg);
+
+            crate::ui_ext::badge_pill(ui, &badge_txt, Some(fg), palette);
 
             ui.add_space(crate::ui_ext::SPACE_SM);
             ui.label(
@@ -365,7 +365,7 @@ impl ImagePreviewState {
                         .corner_radius(CornerRadius::from(crate::ui_ext::CONTROL_CORNER_RADIUS))
                         .show(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
-                                chip_badge(ui, &det.format, base_c, b_low);
+                                crate::ui_ext::badge_pill(ui, &det.format, Some(base_c), palette);
 
                                 let display_text = if det.text.chars().count() > 36 {
                                     format!("{}…", det.text.chars().take(36).collect::<String>())

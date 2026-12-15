@@ -400,13 +400,7 @@ impl ImagePreviewState {
         );
 
         ui.add_space(crate::ui_ext::SPACE_MD);
-        ui.label(
-            egui::RichText::new("PRESET")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "PRESET", palette);
         let preset_width =
             crate::ui_ext::wrapped_equal_button_width(ui, &["NASA / ASTER", "Preserve"], false, 2);
         ui.horizontal_wrapped(|ui| {
@@ -443,13 +437,7 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("COLOR MODEL")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "COLOR MODEL", palette);
         let mode_width =
             crate::ui_ext::wrapped_equal_button_width(ui, &["Correlation", "Covariance"], false, 2);
         ui.horizontal_wrapped(|ui| {
@@ -480,12 +468,7 @@ impl ImagePreviewState {
         });
 
         ui.add_space(crate::ui_ext::SPACE_MD);
-        ui.label(
-            egui::RichText::new("OUTPUT DISTRIBUTION")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text),
-        );
+        crate::ui_ext::section_header(ui, "OUTPUT DISTRIBUTION", palette);
 
         let mut preserve_mean = matches!(self.dcs_state.params.target_mean, TargetValue::Preserve);
         if ui
@@ -523,7 +506,11 @@ impl ImagePreviewState {
             let response = ui.add(
                 egui::Slider::new(&mut self.dcs_state.custom_mean, 0.0..=255.0).show_value(false),
             );
-            if response.changed() {
+            let reset = clip_ui::sliders::slider_double_clicked(ui, &response);
+            if reset {
+                self.dcs_state.custom_mean = 127.5;
+            }
+            if reset || response.changed() {
                 self.dcs_state.params.target_mean = TargetValue::Custom(self.dcs_state.custom_mean);
                 self.dcs_state.params_dirty = true;
                 recompute |= !response.dragged();
@@ -571,7 +558,11 @@ impl ImagePreviewState {
             let response = ui.add(
                 egui::Slider::new(&mut self.dcs_state.custom_sigma, 1.0..=200.0).show_value(false),
             );
-            if response.changed() {
+            let reset = clip_ui::sliders::slider_double_clicked(ui, &response);
+            if reset {
+                self.dcs_state.custom_sigma = 50.;
+            }
+            if reset || response.changed() {
                 self.dcs_state.params.target_sigma =
                     TargetValue::Custom(self.dcs_state.custom_sigma);
                 self.dcs_state.params_dirty = true;
@@ -585,13 +576,7 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("SAMPLING & CLIPPING")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "SAMPLING & CLIPPING", palette);
 
         ui.label(
             egui::RichText::new("Highlight clipping")
@@ -708,7 +693,6 @@ impl ImagePreviewState {
         palette: &AppPalette,
     ) {
         let f_high = hex_to_c32(&palette.colors.text_primary);
-        let f_med = hex_to_c32(&palette.colors.text_secondary);
         let f_low = hex_to_c32(&palette.colors.text_muted);
         let diff_del = hex_to_c32(&palette.diff_del);
         let base_c = hex_to_c32(&palette.harmonies.base);
@@ -738,11 +722,12 @@ impl ImagePreviewState {
         let (Some(stats), Some(transform)) = (&self.dcs_state.stats, &self.dcs_state.transform)
         else {
             ui.add_space(crate::ui_ext::SPACE_MD);
-            ui.label(
-                egui::RichText::new("No analysis is available yet.")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .italics()
-                    .color(f_med),
+            crate::ui_ext::empty_state(
+                ui,
+                crate::icons::Icon::Image,
+                "No analysis is available yet.",
+                None,
+                palette,
             );
             return;
         };
@@ -754,13 +739,7 @@ impl ImagePreviewState {
         };
 
         ui.add_space(crate::ui_ext::SPACE_MD);
-        ui.label(
-            egui::RichText::new("OVERVIEW")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(f_med),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "OVERVIEW", palette);
         for (label, value) in [
             ("Samples", format!("{} px", stats.sample_count)),
             ("Compute", format!("{} ms", self.dcs_state.last_duration_ms)),
@@ -793,13 +772,7 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("CHANNEL STATISTICS")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(f_med),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "CHANNEL STATISTICS", palette);
         for (index, band) in ["R", "G", "B"].into_iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
@@ -826,12 +799,7 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("CORRELATION MATRIX")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(f_med),
-        );
+        crate::ui_ext::section_header(ui, "CORRELATION MATRIX", palette);
         draw_numeric_rows(
             ui,
             "dcs_corr",
@@ -842,12 +810,7 @@ impl ImagePreviewState {
         );
 
         ui.add_space(10.0);
-        ui.label(
-            egui::RichText::new("COVARIANCE MATRIX")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(f_med),
-        );
+        crate::ui_ext::section_header(ui, "COVARIANCE MATRIX", palette);
         draw_numeric_rows(
             ui,
             "dcs_cov",
@@ -860,12 +823,7 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("PRINCIPAL COMPONENTS")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(f_med),
-        );
+        crate::ui_ext::section_header(ui, "PRINCIPAL COMPONENTS", palette);
         for (index, value) in transform.eigenvalues.into_iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(
@@ -885,12 +843,7 @@ impl ImagePreviewState {
         }
 
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("EIGENVECTORS")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(f_med),
-        );
+        crate::ui_ext::section_header(ui, "EIGENVECTORS", palette);
         draw_numeric_rows(
             ui,
             "dcs_eigenvectors",
@@ -903,12 +856,7 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("RGB TRANSFORM")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(f_med),
-        );
+        crate::ui_ext::section_header(ui, "RGB TRANSFORM", palette);
         draw_numeric_rows(
             ui,
             "dcs_transform",
@@ -932,12 +880,7 @@ impl ImagePreviewState {
             ui.add_space(crate::ui_ext::SPACE_MD);
             ui.separator();
             ui.add_space(crate::ui_ext::SPACE_SM);
-            ui.label(
-                egui::RichText::new("CLIPPING LIMITS")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .strong()
-                    .color(f_med),
-            );
+            crate::ui_ext::section_header(ui, "CLIPPING LIMITS", palette);
             for (index, band) in ["R", "G", "B"].into_iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(
@@ -964,12 +907,7 @@ impl ImagePreviewState {
             ui.add_space(crate::ui_ext::SPACE_MD);
             ui.separator();
             ui.add_space(crate::ui_ext::SPACE_SM);
-            ui.label(
-                egui::RichText::new("DIAGNOSTICS")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .strong()
-                    .color(diff_del),
-            );
+            crate::ui_ext::section_header(ui, "DIAGNOSTICS", palette);
             for warning in &transform.warnings {
                 ui.add(
                     crate::icons::Icon::Alert.label(

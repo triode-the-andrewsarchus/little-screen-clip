@@ -403,31 +403,21 @@ impl ImagePreviewState {
         }
 
         ui.add_space(crate::ui_ext::SPACE_MD);
-        ui.separator();
-        ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("PICKED COLORS")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .strong()
-                    .color(text),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(self.pick_color_state.picked_colors.len().to_string())
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .color(muted),
-                );
-            });
-        });
-
+        let count = self.pick_color_state.picked_colors.len();
+        let heading = if count == 0 {
+            "PICKED COLORS".to_owned()
+        } else {
+            format!("PICKED COLORS ({count})")
+        };
+        crate::ui_ext::section_header(ui, &heading, palette);
         if self.pick_color_state.picked_colors.is_empty() {
             ui.add_space(crate::ui_ext::SPACE_SM);
-            ui.label(
-                egui::RichText::new("No colors picked yet.")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .italics()
-                    .color(muted),
+            crate::ui_ext::empty_state(
+                ui,
+                crate::icons::Icon::Palette,
+                "No colors picked yet.",
+                None,
+                palette,
             );
             return;
         }

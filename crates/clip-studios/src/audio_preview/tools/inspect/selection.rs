@@ -161,22 +161,6 @@ impl AudioPreviewState {
                         .show(ui, |ui| {
                             for (idx, &(s, e)) in slices_copy.iter().enumerate() {
                                 let is_active = active_idx == Some(idx);
-                                let (bg_col, border_col, pref_col) = if is_active {
-                                    (
-                                        hex_to_c32_alpha(&palette.harmonies.base, 40),
-                                        hex_to_c32(&palette.harmonies.base),
-                                        hex_to_c32(&palette.harmonies.base),
-                                    )
-                                } else {
-                                    (
-                                        hex_to_c32(&palette.colors.surface_recessed),
-                                        hex_to_c32(&palette.colors.surface_panel),
-                                        hex_to_c32(&palette.colors.text_secondary),
-                                    )
-                                };
-                                let text_col =
-                                    crate::contrast_text_c32(bg_col, Some(pref_col), palette);
-
                                 let label = format!(
                                     "#{}: {:02}:{:04.1}-{:02}:{:04.1} ({:.2}s)",
                                     idx + 1,
@@ -186,13 +170,7 @@ impl AudioPreviewState {
                                     e % 60.0,
                                     e - s
                                 );
-                                let btn = egui::Button::new(
-                                    egui::RichText::new(label).strong().color(text_col),
-                                )
-                                .fill(bg_col)
-                                .stroke(Stroke::new(1.0_f32, border_col))
-                                .corner_radius(CornerRadius::from(crate::ui_ext::CONTROL_CORNER_RADIUS))
-                                .min_size(Vec2::new(0.0, crate::ui_ext::CONTROL_HEIGHT));
+let btn=clip_ui::buttons::selection_button(None,label,is_active,palette);
 
                                 let btn_resp = ui.add(btn).on_hover_text(
                                     "Left-Click: focus & seek | Right-Click: preview slice (hold or toggle [L] to loop)",

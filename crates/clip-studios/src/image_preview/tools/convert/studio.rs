@@ -93,13 +93,7 @@ impl ImagePreviewState {
         );
 
         ui.add_space(crate::ui_ext::SPACE_MD);
-        ui.label(
-            egui::RichText::new("OUTPUT FORMAT")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "OUTPUT FORMAT", palette);
 
         let formats = [
             (ConvertTargetFormat::Png, "PNG"),
@@ -131,13 +125,7 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("ENCODING")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "ENCODING", palette);
 
         match self.convert_state.target_format {
             ConvertTargetFormat::Png => {
@@ -275,13 +263,7 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("FILE SIZE")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "FILE SIZE", palette);
 
         let original_size = self.file_size_bytes;
         let converted_size = if self.convert_state.output_matches(&self.input_stamp()) {
@@ -403,13 +385,7 @@ impl ImagePreviewState {
         }
 
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("COPY TO SLOT")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "COPY TO SLOT", palette);
         let slot_width =
             crate::ui_ext::wrapped_equal_button_width(ui, &["Left hand", "Right hand"], false, 2);
         ui.horizontal_wrapped(|ui| {

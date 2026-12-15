@@ -304,7 +304,6 @@ impl Model3dViewerState {
 
         let bg = crate::hex_to_c32(&palette.colors.canvas);
         let b_low = crate::hex_to_c32(&palette.colors.surface_recessed);
-        let f_high = crate::hex_to_c32(&palette.colors.text_primary);
 
         let show_busy = crate::ui_ext::debounced_busy(
             ui.ctx(),
@@ -318,7 +317,7 @@ impl Model3dViewerState {
             }
             ModelLoadingStatus::Error(err) => {
                 let err_msg = err.clone();
-                self.render_error(ui, &err_msg, palette, close, now, bg, b_low, f_high);
+                self.render_error(ui, &err_msg, palette, close, now, bg);
             }
             ModelLoadingStatus::Ready => {
                 self.render_ready(ui, palette, close, now, bg, b_low);
@@ -543,10 +542,6 @@ impl Model3dViewerState {
         });
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Studio rendering keeps source geometry, display state and host interaction outputs explicit"
-    )]
     fn render_error(
         &mut self,
         ui: &mut egui::Ui,
@@ -555,8 +550,6 @@ impl Model3dViewerState {
         close: &mut bool,
         now: f64,
         bg: Color32,
-        b_low: Color32,
-        f_high: Color32,
     ) {
         egui::Frame::NONE.fill(bg).show(ui, |ui| {
             let mut shell = StudioShell::new(&self.title, Icon::Alert, palette, close)
@@ -584,25 +577,13 @@ impl Model3dViewerState {
                 );
             }
 
-            let toast = self.status_toast.active(now).cloned();
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                shell.render_footer(ui, &toast, now);
-                let available_size = ui.available_size();
-                let (rect, _) = ui.allocate_exact_size(available_size, egui::Sense::hover());
-                let painter = ui.painter_at(rect);
-                painter.rect_filled(
-                    rect,
-                    CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),
-                    b_low,
-                );
-
-                let text = format!("Unable to load 3D model:\n\n{}", err);
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    text,
-                    egui::FontId::proportional(crate::ui_ext::BODY_FONT_SIZE),
-                    f_high,
+            shell.body_above_footer(ui, self.status_toast.active(now).cloned(), now, |ui| {
+                crate::ui_ext::empty_state(
+                    ui,
+                    Icon::Alert,
+                    "Unable to load 3D model:",
+                    Some(err),
+                    palette,
                 );
             });
         });

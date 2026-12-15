@@ -173,8 +173,17 @@ impl SignalPainter {
         });
         ui.horizontal(|ui| {
             ui.label("Cell width");
-            clip_ui::sliders::render_track_slider(ui, &mut self.zoom, 22.0..=80.0, 150.0, palette)
-                .on_hover_text("Width of one source cell; arrow keys adjust when focused.");
+            let response = clip_ui::sliders::render_track_slider(
+                ui,
+                &mut self.zoom,
+                22.0..=80.0,
+                150.0,
+                palette,
+            )
+            .on_hover_text("Width of one source cell; double-click to reset.");
+            if clip_ui::sliders::slider_double_clicked(ui, &response) {
+                self.zoom = Self::default().zoom;
+            }
         });
         let mut changed = None;
         egui::ScrollArea::both()

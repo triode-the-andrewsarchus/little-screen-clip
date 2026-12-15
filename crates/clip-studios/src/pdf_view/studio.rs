@@ -289,35 +289,45 @@ impl PdfEditorState {
                 false,
                 crate::ui_ext::LOADING_SHOW_DELAY_SECS,
             );
-            ui.centered_and_justified(|ui| {
-                if self.info_job.is_none() {
-                    ui.label("No document pages available. Reload the file to try again.");
-                } else if show_loading {
-                    ui.label("Loading pages…");
-                }
-            });
+            if self.info_job.is_none() {
+                crate::ui_ext::empty_state(
+                    ui,
+                    crate::icons::Icon::Pdf,
+                    "No document pages available.",
+                    Some("Reload the file to try again."),
+                    palette,
+                );
+            } else if show_loading {
+                ui.centered_and_justified(|ui| ui.label("Loading pages…"));
+            }
             return;
         };
         self.ensure_page_texture(page_num, ctx);
         self.viewport.select_page(page_num);
         ui.horizontal(|ui| {
-            if ui
-                .add(
-                    clip_ui::buttons::ButtonRole::Secondary
-                        .button("Fit", palette)
-                        .compact(),
-                )
-                .clicked()
-            {
-                self.viewport.zoom = 1.0;
-                self.viewport.pan = Vec2::ZERO;
+            use clip_ui::ui_ext::ZoomAction;
+            match clip_ui::ui_ext::zoom_control_bar(
+                ui,
+                (self.viewport.zoom * 100.).round() as u32,
+                palette,
+            ) {
+                Some(ZoomAction::ZoomIn) => {
+                    self.viewport.zoom = (self.viewport.zoom * 1.25).min(32.)
+                }
+                Some(ZoomAction::ZoomOut) => {
+                    self.viewport.zoom = (self.viewport.zoom / 1.25).max(0.25)
+                }
+                Some(ZoomAction::Fit) => {
+                    self.viewport.zoom = 1.;
+                    self.viewport.pan = Vec2::ZERO;
+                }
+                None => {}
             }
-            ui.label(format!("{:.0}%", self.viewport.zoom * 100.0));
         });
         ui.separator();
         if let Some(error) = &self.document_tools.layout_error {
             ui.collapsing("Text selection unavailable", |ui| {
-                ui.label(error);
+                ui.colored_label(ui.visuals().error_fg_color, error);
             });
         }
         let page = self.pages.iter().find(|page| page.page_num == page_num);

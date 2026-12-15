@@ -282,7 +282,6 @@ impl ImagePreviewState {
         self.invalidate_stale_palette_result();
 
         let accent = hex_to_c32(&palette.harmonies.base);
-        let secondary = hex_to_c32(&palette.harmonies.triadic_1);
         let surface = hex_to_c32(&palette.colors.surface_panel);
         let text = hex_to_c32(&palette.colors.text_secondary);
         let muted = hex_to_c32(&palette.colors.text_muted);
@@ -361,33 +360,24 @@ impl ImagePreviewState {
                 }
             },
         );
-        ui.separator();
-        ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("DOMINANT COLORS")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .strong()
-                    .color(secondary),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(self.palette_state.extracted_colors.len().to_string())
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .color(muted),
-                );
-            });
-        });
-        ui.add_space(crate::ui_ext::SPACE_XS);
-
+        let count = self.palette_state.extracted_colors.len();
+        let heading = if count == 0 {
+            "DOMINANT COLORS".to_owned()
+        } else {
+            format!("DOMINANT COLORS ({count})")
+        };
+        crate::ui_ext::section_header(ui, &heading, palette);
         if self.palette_state.extracted_colors.is_empty() {
             ui.add_space(crate::ui_ext::SPACE_SM);
-            ui.label(
-                egui::RichText::new("No palette extracted yet.")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .italics()
-                    .color(muted),
-            );
+            ui.allocate_ui(egui::vec2(ui.available_width(), 80.), |ui| {
+                crate::ui_ext::empty_state(
+                    ui,
+                    crate::icons::Icon::Palette,
+                    "No palette extracted yet.",
+                    None,
+                    palette,
+                );
+            });
             let extract = clip_ui::buttons::ButtonRole::Primary.button("Extract palette", palette);
             if ui
                 .add_sized(

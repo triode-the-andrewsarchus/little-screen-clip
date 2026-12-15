@@ -144,7 +144,13 @@ impl Viewer {
     }
     fn caption(&self, ui: &mut Ui, palette: &AppPalette) {
         let Some(cue) = self.document.cues.get(self.selected) else {
-            ui.label("This file has no subtitle cues.");
+            crate::ui_ext::empty_state(
+                ui,
+                crate::icons::Icon::Text,
+                "This file has no subtitle cues.",
+                None,
+                palette,
+            );
             return;
         };
         let colors = WorkbenchColors::from_palette(palette);

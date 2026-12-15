@@ -155,12 +155,24 @@ impl SpreadsheetViewerState {
 
                 shell.body_above_footer(ui, self.status_toast.active(now).cloned(), now, |ui| {
                     let Some(sheet) = self.data.sheets.get(self.active_sheet_idx) else {
-                        ui.label("No sheet data available.");
+                        crate::ui_ext::empty_state(
+                            ui,
+                            crate::icons::Icon::Spreadsheet,
+                            "No sheet data available.",
+                            None,
+                            palette,
+                        );
                         return;
                     };
 
                     if sheet.is_empty() {
-                        ui.label("Sheet is empty.");
+                        crate::ui_ext::empty_state(
+                            ui,
+                            crate::icons::Icon::Spreadsheet,
+                            "Sheet is empty.",
+                            None,
+                            palette,
+                        );
                         return;
                     }
 

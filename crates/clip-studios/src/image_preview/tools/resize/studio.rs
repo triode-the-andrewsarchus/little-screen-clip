@@ -40,13 +40,7 @@ impl ImagePreviewState {
 
         match self.resize_state.sub_tab {
             ResizeSubTab::Pixels => {
-                ui.label(
-                    egui::RichText::new("OUTPUT DIMENSIONS")
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .strong()
-                        .color(text),
-                );
-                ui.add_space(crate::ui_ext::SPACE_XS);
+                crate::ui_ext::section_header(ui, "OUTPUT DIMENSIONS", palette);
 
                 // Width and height stay together as one WxH control.
                 ui.horizontal(|ui| {
@@ -132,13 +126,7 @@ impl ImagePreviewState {
                 }
 
                 ui.add_space(crate::ui_ext::SPACE_MD);
-                ui.label(
-                    egui::RichText::new("SCALE PRESET")
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .strong()
-                        .color(text),
-                );
-                ui.add_space(crate::ui_ext::SPACE_XS);
+                crate::ui_ext::section_header(ui, "SCALE PRESET", palette);
                 let current = (self.current_rgba.width(), self.current_rgba.height());
                 let presets = [
                     ("25%", 0.25_f32),
@@ -165,12 +153,7 @@ impl ImagePreviewState {
                 });
 
                 ui.add_space(crate::ui_ext::SPACE_MD);
-                ui.label(
-                    egui::RichText::new("RESAMPLING")
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .strong()
-                        .color(text),
-                );
+                crate::ui_ext::section_header(ui, "RESAMPLING", palette);
                 egui::ComboBox::from_id_salt("resize_filter_combo")
                     .selected_text(self.resize_state.filter.label())
                     .width(ui.available_width())
@@ -227,13 +210,7 @@ impl ImagePreviewState {
                 }
             }
             ResizeSubTab::FileSize => {
-                ui.label(
-                    egui::RichText::new("TARGET SIZE")
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .strong()
-                        .color(text),
-                );
-                ui.add_space(crate::ui_ext::SPACE_XS);
+                crate::ui_ext::section_header(ui, "TARGET SIZE", palette);
 
                 let presets = [
                     ("250 KB", 250.0_f32, false),
@@ -282,12 +259,7 @@ impl ImagePreviewState {
                 });
 
                 ui.add_space(crate::ui_ext::SPACE_MD);
-                ui.label(
-                    egui::RichText::new("OUTPUT FORMAT")
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .strong()
-                        .color(text),
-                );
+                crate::ui_ext::section_header(ui, "OUTPUT FORMAT", palette);
                 egui::ComboBox::from_id_salt("opt_format_combo")
                     .selected_text(self.resize_state.target_format.label())
                     .width(ui.available_width())
@@ -369,12 +341,7 @@ impl ImagePreviewState {
                     ui.add_space(crate::ui_ext::SPACE_MD);
                     ui.separator();
                     ui.add_space(crate::ui_ext::SPACE_SM);
-                    ui.label(
-                        egui::RichText::new("OPTIMIZED RESULT")
-                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                            .strong()
-                            .color(success),
-                    );
+                    crate::ui_ext::section_header(ui, "OPTIMIZED RESULT", palette);
                     ui.label(
                         egui::RichText::new(format!(
                             "{} of {}",

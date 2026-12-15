@@ -316,15 +316,16 @@ impl AudioPreviewState {
             self.show_transients = !self.show_transients;
         }
         let mut sensitivity = transient_sensitivity_to_slider(self.transient_sensitivity);
-        if ui
-            .add_enabled(
-                ready && self.show_transients,
-                egui::Slider::new(&mut sensitivity, 0.0..=1.0)
-                    .text("Sensitivity")
-                    .show_value(false),
-            )
-            .changed()
-        {
+        let enabled = ready && self.show_transients;
+        let response = ui.add_enabled(
+            enabled,
+            egui::Slider::new(&mut sensitivity, 0.0..=1.0)
+                .text("Sensitivity")
+                .show_value(false),
+        );
+        if enabled && clip_ui::sliders::slider_double_clicked(ui, &response) {
+            self.set_transient_sensitivity(DEFAULT_TRANSIENT_SENSITIVITY);
+        } else if response.changed() {
             self.set_transient_sensitivity(transient_sensitivity_from_slider(sensitivity));
         }
         if let Some((start, end)) = self.active_selection_range() {

@@ -378,13 +378,22 @@ impl ImagePreviewState {
             let mut changed = false;
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(staged, egui::Button::new("Undo edit"))
+                    .add_enabled(
+                        staged,
+                        clip_ui::buttons::ButtonRole::Secondary.button("Undo edit", palette),
+                    )
                     .clicked()
                 {
                     editor.params.undo_edit();
                     changed = true;
                 }
-                if ui.add_enabled(staged, egui::Button::new("Clear")).clicked() {
+                if ui
+                    .add_enabled(
+                        staged,
+                        clip_ui::buttons::ButtonRole::Destructive.button("Clear", palette),
+                    )
+                    .clicked()
+                {
                     editor.params.clear_edits();
                     changed = true;
                 }

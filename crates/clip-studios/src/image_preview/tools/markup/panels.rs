@@ -24,14 +24,7 @@ impl ImagePreviewState {
             );
             ui.add_space(crate::ui_ext::SPACE_SM);
 
-            ui.label(
-                egui::RichText::new("SHAPES & TOOLS")
-                    .extra_letter_spacing(1.0)
-                    .strong()
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(f_med),
-            );
-            ui.add_space(crate::ui_ext::SPACE_XS);
+            crate::ui_ext::section_header(ui, "SHAPES & TOOLS", palette);
 
             let tools = [
                 MarkupToolType::Select,
@@ -67,13 +60,7 @@ impl ImagePreviewState {
             ui.separator();
             ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
 
-            ui.label(
-                egui::RichText::new("COLOR PALETTE")
-                    .extra_letter_spacing(1.0)
-                    .strong()
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(f_med),
-            );
+            crate::ui_ext::section_header(ui, "COLOR PALETTE", palette);
             ui.add_space(crate::ui_ext::ITEM_SPACING_Y);
 
             // Swatches grid: 3 columns
@@ -158,14 +145,7 @@ impl ImagePreviewState {
             ui.add_space(crate::ui_ext::SPACE_SM);
 
             // ── Section 1: Properties ──
-            ui.label(
-                egui::RichText::new("STYLE & SIZING")
-                    .extra_letter_spacing(1.0)
-                    .strong()
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(f_med),
-            );
-            ui.add_space(crate::ui_ext::SPACE_XS);
+            crate::ui_ext::section_header(ui, "STYLE & SIZING", palette);
 
             // Stroke Width Slider
             ui.horizontal(|ui| {
@@ -277,13 +257,7 @@ impl ImagePreviewState {
 
             // ── Section 2: Layers / Placed Items List ──
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("LAYERS")
-                        .extra_letter_spacing(1.0)
-                        .strong()
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .color(f_med),
-                );
+                crate::ui_ext::section_header(ui, "LAYERS", palette);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         egui::RichText::new(format!("{} items", self.markup_state.items.len()))

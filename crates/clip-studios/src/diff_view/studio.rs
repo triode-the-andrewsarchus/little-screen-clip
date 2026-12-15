@@ -306,7 +306,13 @@ impl DiffViewerState {
         }
         let overlay_error = self.overlay_error.as_ref().filter(|_| overlay);
         if let Some(error) = self.decode_error.as_ref().or(overlay_error) {
-            ui.centered_and_justified(|ui| ui.label(error));
+            crate::ui_ext::empty_state(
+                ui,
+                crate::icons::Icon::Alert,
+                "Comparison unavailable",
+                Some(error),
+                palette,
+            );
             return;
         }
         let sizes = if let Some(svg) = &self.svg {

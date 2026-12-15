@@ -49,21 +49,6 @@ pub(super) fn image_studio_footer_hint(mode: ImageToolMode) -> &'static str {
     }
 }
 
-pub(super) fn chip_badge(ui: &mut egui::Ui, text: &str, text_col: Color32, bg_col: Color32) {
-    let frame = egui::Frame::NONE
-        .fill(bg_col)
-        .corner_radius(CornerRadius::from(crate::ui_ext::CONTROL_CORNER_RADIUS))
-        .inner_margin(egui::Margin::symmetric(6, 2));
-    frame.show(ui, |ui| {
-        ui.label(
-            egui::RichText::new(text)
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text_col),
-        );
-    });
-}
-
 pub(super) fn draw_checkerboard(
     painter: &egui::Painter,
     rect: Rect,

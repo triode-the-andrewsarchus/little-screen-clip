@@ -440,13 +440,7 @@ impl ImagePreviewState {
         ui.add_space(10.0);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("PROCESSING")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "PROCESSING", palette);
         let processing_size = Vec2::new(ui.available_width(), 74.0);
         ui.allocate_ui_with_layout(
             processing_size,
@@ -660,12 +654,7 @@ impl ImagePreviewState {
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("RECOGNIZED TEXT")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .strong()
-                    .color(text),
-            );
+            crate::ui_ext::section_header(ui, "RECOGNIZED TEXT", palette);
             ui.add_enabled_ui(has_output, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui

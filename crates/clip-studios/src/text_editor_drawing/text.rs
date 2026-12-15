@@ -132,7 +132,7 @@ impl DrawingEditor {
         });
     }
 
-    pub(super) fn text_controls(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn text_controls(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         self.text_notice = None;
         if self.tool.is_none()
             && self.selected.is_empty()
@@ -168,7 +168,7 @@ impl DrawingEditor {
             return;
         };
         ui.separator();
-        ui.label(egui::RichText::new("Text").strong());
+        crate::ui_ext::section_header(ui, "Text", palette);
         let mut apply = false;
         let mut cancel = false;
         ui.add_enabled_ui(!self.busy(), |ui| {
@@ -190,9 +190,14 @@ impl DrawingEditor {
             }
             ui.horizontal(|ui| {
                 apply = ui
-                    .add_enabled(valid, egui::Button::new("Apply text"))
+                    .add_enabled(
+                        valid,
+                        clip_ui::buttons::ButtonRole::Primary.button("Apply text", palette),
+                    )
                     .clicked();
-                cancel = ui.button("Cancel").clicked();
+                cancel = ui
+                    .add(clip_ui::buttons::ButtonRole::Secondary.button("Cancel", palette))
+                    .clicked();
             });
             output
                 .response
@@ -352,7 +357,8 @@ mod tests {
         let context = egui::Context::default();
         let _ = clip_ui::test_support::run_frame(&context, egui::RawInput::default(), |context| {
             context.root_ui(|ui| {
-                egui::CentralPanel::default().show(ui, |ui| editor.text_controls(ui))
+                egui::CentralPanel::default()
+                    .show(ui, |ui| editor.text_controls(ui, &AppPalette::default()))
             });
         });
         assert!(editor.text_draft.as_ref() == Some(&newer));

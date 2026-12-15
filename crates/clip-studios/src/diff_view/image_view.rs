@@ -113,7 +113,7 @@ impl DiffViewerState {
         }));
     }
 
-    pub(super) fn render_image_tolerance(&mut self, ui: &mut egui::Ui, _palette: &AppPalette) {
+    pub(super) fn render_image_tolerance(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         ui.label("Tolerance");
         let slider = egui::Slider::new(&mut self.image_options.threshold, 0.0..=0.5).step_by(0.01);
         let resp = ui
@@ -129,7 +129,12 @@ impl DiffViewerState {
         for value in [0.05_f32, 0.10, 0.20] {
             let is_current = (self.image_options.threshold - value).abs() < 0.005;
             if ui
-                .add(egui::Button::new(format!("{value:.2}")).selected(is_current))
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    format!("{value:.2}"),
+                    is_current,
+                    palette,
+                ))
                 .clicked()
                 && !is_current
             {

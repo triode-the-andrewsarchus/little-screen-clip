@@ -931,12 +931,7 @@ impl ImagePreviewState {
 
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("SEGMENTATION")
-                    .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .strong()
-                    .color(text),
-            );
+            crate::ui_ext::section_header(ui, "SEGMENTATION", palette);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     egui::RichText::new(if has_prompt {
@@ -1010,13 +1005,7 @@ impl ImagePreviewState {
         ui.add_space(10.0);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("PROCESSING")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "PROCESSING", palette);
 
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), 44.0),
@@ -1071,13 +1060,7 @@ impl ImagePreviewState {
         ui.add_space(crate::ui_ext::SPACE_MD);
         ui.separator();
         ui.add_space(crate::ui_ext::SPACE_SM);
-        ui.label(
-            egui::RichText::new("OUTPUT")
-                .size(crate::ui_ext::BODY_FONT_SIZE)
-                .strong()
-                .color(text),
-        );
-        ui.add_space(crate::ui_ext::SPACE_XS);
+        crate::ui_ext::section_header(ui, "OUTPUT", palette);
 
         ui.vertical(|ui| {
             let left = clip_ui::buttons::ButtonRole::Secondary.button("Left hand", palette);

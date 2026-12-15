@@ -553,7 +553,11 @@ impl AudioPreviewState {
                         },
                     )
                 };
-                if sens_response.changed() {
+                if sens_enabled && clip_ui::sliders::slider_double_clicked(ui, &sens_response) {
+                    self.set_transient_sensitivity(
+                        crate::audio_preview::DEFAULT_TRANSIENT_SENSITIVITY,
+                    );
+                } else if sens_response.changed() {
                     self.set_transient_sensitivity(transient_sensitivity_from_slider(
                         sensitivity_position,
                     ));

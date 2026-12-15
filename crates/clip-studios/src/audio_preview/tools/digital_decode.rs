@@ -1236,10 +1236,12 @@ impl AudioPreviewState {
                             .collect();
 
                         if active_protocols.is_empty() {
-                            ui.label(
-                                egui::RichText::new("No digital signals detected in buffer.")
-                                    .italics()
-                                    .color(text_f_med),
+                            crate::ui_ext::empty_state(
+                                ui,
+                                crate::icons::Icon::Info,
+                                "No digital signals detected in buffer.",
+                                None,
+                                palette,
                             );
                             return;
                         }
@@ -1339,8 +1341,12 @@ impl AudioPreviewState {
                             .collect();
 
                         if filtered_symbols.is_empty() {
-                            ui.label(
-                                egui::RichText::new("No matching event records.").color(text_f_med),
+                            crate::ui_ext::empty_state(
+                                ui,
+                                crate::icons::Icon::Search,
+                                "No matching event records.",
+                                None,
+                                palette,
                             );
                             return;
                         }
