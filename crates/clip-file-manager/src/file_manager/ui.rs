@@ -595,20 +595,34 @@ impl FileManager {
                 self.parent();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(ui_ext::mode_tab_button_icon(
-                        Some(Icon::Eye),
+                let colors = WorkbenchColors::from_palette(palette);
+                let hidden_tip = if self.show_hidden {
+                    "Hide hidden files [Ctrl+H]"
+                } else {
+                    "Show hidden files [Ctrl+H]"
+                };
+                let hidden_response = ui
+                    .add(ui_ext::icon_button(
+                        Icon::Eye,
+                        ui_ext::CONTROL_ICON_SIZE,
                         if self.show_hidden {
-                            "Hidden: on"
+                            colors.accent
                         } else {
-                            "Hidden: off"
+                            colors.panel
                         },
-                        self.show_hidden,
+                        None,
                         palette,
                     ))
-                    .on_hover_text("Show hidden files [Ctrl+H]")
-                    .clicked()
-                {
+                    .on_hover_text(hidden_tip);
+                hidden_response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::Button,
+                        true,
+                        self.show_hidden,
+                        "Hidden files",
+                    )
+                });
+                if hidden_response.clicked() {
                     self.toggle_hidden();
                 }
                 if nav_button(ui, Icon::Repeat, "Refresh [F5]", true, palette) {

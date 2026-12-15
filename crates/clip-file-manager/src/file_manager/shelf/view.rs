@@ -9,6 +9,8 @@ use egui::{Align2, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
 use little_clip_core::palette::AppPalette;
 use little_clip_core::{HandSide, SlotId};
 
+const ROW_LABEL_WIDTH: f32 = 64.0;
+
 impl FileManager {
     pub(in crate::file_manager) fn shelf_ui(&mut self, ui: &mut Ui, palette: &AppPalette) {
         self.shelf.previews.poll(ui.ctx());
@@ -57,6 +59,34 @@ impl FileManager {
                         None,
                         palette,
                     );
+                    if ui
+                        .add_enabled(
+                            !self.selected_paths().is_empty(),
+                            ButtonRole::Secondary
+                                .button_with_icon(Some(Icon::Plus), "Add selected", palette)
+                                .compact(),
+                        )
+                        .on_hover_text("Keep selected files as a group on this Shelf")
+                        .clicked()
+                    {
+                        *action = Some(Action::CollectSelection);
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.shelf.busy(),
+                            ButtonRole::Secondary
+                                .button_with_icon(
+                                    Some(Icon::Clipboard),
+                                    "Capture clipboard",
+                                    palette,
+                                )
+                                .compact(),
+                        )
+                        .on_hover_text("Capture the desktop clipboard onto this Shelf")
+                        .clicked()
+                    {
+                        *action = Some(Action::Capture);
+                    }
                     self.shelf
                         .selected_controls(ui, self.directory.is_some(), action, palette);
                     ui.menu_button("More", |ui| {
@@ -283,19 +313,34 @@ impl Shelf {
         });
 
         let collected_response = row_shell(ui, "Collected", colors, height, |ui, card_height| {
-            collection_actions(ui, colors, card_height, action);
-            for entry in self.entries.iter_mut() {
-                collected_card_ui(
-                    ui,
-                    entry,
-                    &mut self.previews,
-                    self.selected,
-                    colors,
-                    card_height,
-                    busy,
-                    can_place,
-                    action,
+            if self.entries.is_empty() {
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width().max(240.0), card_height),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                "Drag files or hands here, or use Add selected / Capture clipboard.",
+                            )
+                            .small()
+                            .color(colors.text_muted),
+                        );
+                    },
                 );
+            } else {
+                for entry in self.entries.iter_mut() {
+                    collected_card_ui(
+                        ui,
+                        entry,
+                        &mut self.previews,
+                        self.selected,
+                        colors,
+                        card_height,
+                        busy,
+                        can_place,
+                        action,
+                    );
+                }
             }
         });
 
@@ -390,10 +435,10 @@ fn row_shell(
     let card_height = (height - 10.0).max(24.0);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(
-            vec2(90.0, height),
+            vec2(ROW_LABEL_WIDTH, height),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                ui.set_min_size(vec2(90.0, height));
+                ui.set_min_size(vec2(ROW_LABEL_WIDTH, height));
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(label)
@@ -414,75 +459,6 @@ fn row_shell(
             });
     })
     .response
-}
-
-fn collection_actions(
-    ui: &mut Ui,
-    colors: WorkbenchColors,
-    height: f32,
-    action: &mut Option<Action>,
-) {
-    for (title, hint, next) in [
-        (
-            "Add selected files",
-            "Keep a group on this Shelf",
-            Action::CollectSelection,
-        ),
-        (
-            "Capture clipboard",
-            "Keep current text, image or files",
-            Action::Capture,
-        ),
-    ] {
-        let (rect, response) = ui.allocate_exact_size(vec2(196.0, height), Sense::click());
-        let painter = ui.painter_at(rect);
-        painter.rect(
-            rect,
-            3.0,
-            colors.recessed,
-            Stroke::new(1.0_f32, colors.border),
-            egui::StrokeKind::Inside,
-        );
-        Icon::Plus.paint(
-            &painter,
-            Rect::from_center_size(pos2(rect.min.x + 20.0, rect.center().y), vec2(18.0, 18.0)),
-            colors.text_muted,
-        );
-        painter.text(
-            pos2(
-                rect.min.x + 38.0,
-                if height >= 48.0 {
-                    rect.min.y + 12.0
-                } else {
-                    rect.center().y
-                },
-            ),
-            if height >= 48.0 {
-                Align2::LEFT_TOP
-            } else {
-                Align2::LEFT_CENTER
-            },
-            title,
-            FontId::proportional(13.0),
-            colors.text_secondary,
-        );
-        if height >= 48.0 {
-            painter.text(
-                rect.min + vec2(40.0, 31.0),
-                Align2::LEFT_TOP,
-                hint,
-                FontId::proportional(11.0),
-                colors.text_muted,
-            );
-        }
-        response.clone().on_hover_text(match &next {
-            Action::CollectSelection => "Select files in the folder, then click to keep them as a group. You can add more groups at any time.",
-            _ => "Capture the desktop clipboard as a new collection. It stays available after the clipboard changes. Click again to capture another item.",
-        });
-        if response.clicked() {
-            *action = Some(next);
-        }
-    }
 }
 
 #[expect(
@@ -1265,14 +1241,9 @@ mod tests {
         );
         assert_eq!(manager.shelf_hand_drop_rects.len(), 2);
 
-        // Find the close button inside the first Collected card (third card after 2 collection buttons:
-        // row label 90 + spacing + 2*(196 + spacing) -> starts around x = 8 + 90 + 2*196 + ...).
-        // Compute exact close center from collected_rect top + 11px and find it by hovering/clicking.
-        // Instead, clear selection on card 0 and sweep along the header close x or compute exact position:
-        // Each collection button is 196 wide + default item_spacing.x (8.0) -> card 0 starts at:
-        // collected_rect.left() + 90 + spacing + 2 * (196 + spacing).
+        // Find the close button inside the first Collected card.
         let spacing = ctx.global_style().spacing.item_spacing.x;
-        let first_card_min_x = collected_rect.left() + 90.0 + spacing + 2.0 * (196.0 + spacing);
+        let first_card_min_x = collected_rect.left() + ROW_LABEL_WIDTH + spacing;
         let close_pos = pos2(first_card_min_x + 196.0 - 12.0, collected_rect.top() + 11.0);
 
         let mut click = egui::RawInput::default();
@@ -1335,7 +1306,7 @@ mod tests {
         // Header should no longer render an "Item" menu button; right-clicking the card opens its menu.
         let spacing = ctx.global_style().spacing.item_spacing.x;
         let card_pos = pos2(
-            collected_rect.left() + 90.0 + spacing + 2.0 * (196.0 + spacing) + 40.0,
+            collected_rect.left() + ROW_LABEL_WIDTH + spacing + 40.0,
             collected_rect.top() + 30.0,
         );
         let mut hover = egui::RawInput::default();

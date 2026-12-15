@@ -145,59 +145,77 @@ impl FileManager {
             self.search.literal,
         );
         ui.add_space(crate::ui_ext::SPACE_XS);
-        let edit_output = ui.horizontal(|ui| {
-            crate::icons::Icon::Search.ui(ui, crate::ui_ext::CONTROL_ICON_SIZE, colors.accent);
-            let label = ui.label(if self.search.automatic {
-                "Find · automatic scope"
-            } else {
-                "Find"
-            });
-            let focus_input = self.search.focus;
-            if focus_input {
-                self.search.focus = false;
-                // Apply pending focus before TextEdit consumes this frame's
-                // events, including paste/Enter queued with Ctrl+F.
-                ui.memory_mut(|memory| memory.request_focus(input_id()));
-            }
-            let mut output = egui::TextEdit::singleline(&mut self.search.draft)
-                .id(input_id())
-                .hint_text(":image,10kb..2MB name  ·  :emb:\"description\"")
-                .desired_width((ui.available_width() - 320.0).max(80.0))
-                .show(ui);
-            output.response.response = output.response.response.labelled_by(label.id);
-            if self.search.automatic && output.response.changed() {
-                self.search.edited(ui.input(|input| input.time));
-            }
-            // lost_focus only recognizes a field focused in the previous
-            // frame, so also accept Enter with this frame's explicit Ctrl+F.
-            submit = (focus_input || output.response.lost_focus())
-                && ui.input(|input| input.key_pressed(Key::Enter));
-            if ui.add(crate::ui_ext::mode_tab_button("Literal", self.search.literal, palette))
-                .on_hover_text("Treat the whole input as a filename, including a leading colon. Changes apply when you press Search.")
-                .clicked() {
-                self.search.literal = !self.search.literal;
-                self.search.focus = true;
-                self.search.automatic = false;
-                self.search.edit_at = None;
-            }
-            let mut options_visible = false;
-            ui.menu_button("Options", |ui| {
-                options_visible = true;
-                if let Some(command) = self.search.controls.ui(ui, &self.search.draft, self.search.literal, palette) {
-                    self.search.draft = command;
-                    self.search.literal = false;
-                    self.search.automatic = false;
-                    self.search.edit_at = None;
-                    self.search.error = None;
-                    self.search.focus = true;
-                    ui.close();
-                }
-            });
-            self.search.controls.visible = options_visible;
-            submit |= ui.add(ButtonRole::Primary.button("Search", palette)).clicked();
-            close = ui.add(ButtonRole::Secondary.button("Close", palette)).clicked();
-            output
-        }).inner;
+        let edit_output = ui
+            .horizontal(|ui| {
+                crate::icons::Icon::Search.ui(ui, crate::ui_ext::CONTROL_ICON_SIZE, colors.accent);
+                let label = ui.label(if self.search.automatic {
+                    "Find · automatic scope"
+                } else {
+                    "Find"
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = ui.add(ButtonRole::Secondary.button("Close", palette)).clicked();
+                    submit |= ui.add(ButtonRole::Primary.button("Search", palette)).clicked();
+                    let mut options_visible = false;
+                    ui.menu_button("Options", |ui| {
+                        options_visible = true;
+                        if let Some(command) = self.search.controls.ui(
+                            ui,
+                            &self.search.draft,
+                            self.search.literal,
+                            palette,
+                        ) {
+                            self.search.draft = command;
+                            self.search.literal = false;
+                            self.search.automatic = false;
+                            self.search.edit_at = None;
+                            self.search.error = None;
+                            self.search.focus = true;
+                            ui.close();
+                        }
+                    });
+                    self.search.controls.visible = options_visible;
+                    if ui
+                        .add(crate::ui_ext::mode_tab_button(
+                            "Literal",
+                            self.search.literal,
+                            palette,
+                        ))
+                        .on_hover_text(
+                            "Treat the whole input as a filename, including a leading colon. Changes apply when you press Search.",
+                        )
+                        .clicked()
+                    {
+                        self.search.literal = !self.search.literal;
+                        self.search.focus = true;
+                        self.search.automatic = false;
+                        self.search.edit_at = None;
+                    }
+                    let focus_input = self.search.focus;
+                    if focus_input {
+                        self.search.focus = false;
+                        // Apply pending focus before TextEdit consumes this frame's
+                        // events, including paste/Enter queued with Ctrl+F.
+                        ui.memory_mut(|memory| memory.request_focus(input_id()));
+                    }
+                    let mut output = egui::TextEdit::singleline(&mut self.search.draft)
+                        .id(input_id())
+                        .hint_text(":image,10kb..2MB name  ·  :emb:\"description\"")
+                        .desired_width(ui.available_width().max(80.0))
+                        .show(ui);
+                    output.response.response = output.response.response.labelled_by(label.id);
+                    if self.search.automatic && output.response.changed() {
+                        self.search.edited(ui.input(|input| input.time));
+                    }
+                    // lost_focus only recognizes a field focused in the previous
+                    // frame, so also accept Enter with this frame's explicit Ctrl+F.
+                    submit |= (focus_input || output.response.lost_focus())
+                        && ui.input(|input| input.key_pressed(Key::Enter));
+                    output
+                })
+                .inner
+            })
+            .inner;
         self.search.completion.ui(
             ui,
             &mut self.search.draft,

@@ -19,9 +19,10 @@ impl FileManager {
     }
 
     pub(crate) fn transfer_toolbar(&mut self, ui: &mut Ui, palette: &AppPalette) {
-        if ui
-            .add(ButtonRole::Secondary.button("Clear held files", palette))
-            .clicked()
+        if self.transfers.clipboard.is_some()
+            && ui
+                .add(ButtonRole::Secondary.button("Clear held files", palette))
+                .clicked()
         {
             self.transfers.clipboard = None;
         }
@@ -384,7 +385,8 @@ impl Transfers {
         if !self.trash.open {
             return;
         }
-        let mut close = false;
+        let mut close = !ctx.egui_wants_keyboard_input()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         let mut restore = false;
         egui::Window::new("Trash")
             .title_bar(false)
@@ -407,9 +409,6 @@ impl Transfers {
                                 .button("Restore selected", palette)
                                 .compact(),
                         )
-                        .clicked();
-                    close |= ui
-                        .add(ButtonRole::Secondary.button("Close", palette).compact())
                         .clicked();
                     clip_ui::ui_ext::loading_icon_slot(
                         ui,

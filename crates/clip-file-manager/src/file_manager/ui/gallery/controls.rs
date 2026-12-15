@@ -197,12 +197,15 @@ impl FileManager {
     ) {
         // Floating HUD pill
         let hud_id = Id::unique("similarity_canvas_hud");
-        let hud_pos = pos2(canvas_rect.right() - 250.0, canvas_rect.bottom() - 44.0);
+        let offset = (canvas_rect.right_bottom() - vec2(12.0, 12.0))
+            - ui.ctx().content_rect().right_bottom();
         egui::Area::new(hud_id)
             .order(egui::Order::Middle)
-            .fixed_pos(hud_pos)
+            .fade_in(false)
+            .anchor(egui::Align2::RIGHT_BOTTOM, offset)
             .show(ui.ctx(), |ui| {
                 hud_frame(ui, colors).show(ui, |ui| {
+                    ui.set_max_width((canvas_rect.width() - 24.0).max(120.0));
                     ui.horizontal(|ui| {
                         if ui
                             .add(

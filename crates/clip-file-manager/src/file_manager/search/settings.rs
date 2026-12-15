@@ -250,7 +250,8 @@ impl Settings {
                     "Search settings",
                     palette,
                 );
-                egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
+                let scroll_max_h = (ctx.content_rect().height() - 180.0).clamp(200.0, 460.0);
+                egui::ScrollArea::vertical().max_height(scroll_max_h).show(ui, |ui| {
                     ui.label("Nothing is indexed until you enroll a folder with its Index button.");
                     ui.checkbox(&mut self.draft.paused, "Pause background indexing");
                     ui.checkbox(&mut self.draft.include_hidden, "Include eligible hidden files when indexing");
@@ -267,26 +268,11 @@ impl Settings {
                             clip_ui::sliders::render_context_slider(ui, modality, value, -1.0..=1.0, default, "", ui.spacing().slider_width, palette);
                         }
                     });
-                    ui.add_space(clip_ui::ui_ext::SPACE_XS);
-                    ui.horizontal(|ui| {
-                        if ui.add(ButtonRole::Primary.button("Save preferences", palette)).clicked() {
-                            self.draft.excluded_paths = self.exclusions.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
-                            self.draft.always_search = self.locations.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
-                            match validate(&self.draft) {
-                                Ok(()) => { self.error = None; command = Some(Command::Preferences(self.draft.clone())); }
-                                Err(error) => self.error = Some(error),
-                            }
-                        }
-                        if ui.add(ButtonRole::Secondary.button("Close", palette)).clicked() { self.open = false; }
-                    });
-                    if let Some(error) = self.error.as_deref().or(error) {
-                        ui.colored_label(ui.visuals().error_fg_color, error);
-                    } else if !status.is_empty() { ui.small(status); }
                     ui.separator();
                     ui.collapsing("Excluded search paths", |ui| {
                         ui.small("One exact absolute file or folder address per line. A folder excludes its descendants. Use the resolved address from the browser; no glob syntax. Source files are unchanged.");
                         ui.add(egui::TextEdit::multiline(&mut self.exclusions).id_salt("search_excluded_paths").desired_rows(3).desired_width(f32::INFINITY));
-                        ui.small("Apply with Save preferences above. Protected exclusions cannot be removed.");
+                        ui.small("Protected exclusions cannot be removed.");
                     });
                     ui.separator();
                     ui.collapsing("Offline results", |ui| {
@@ -314,6 +300,46 @@ impl Settings {
                     ui.collapsing("Index maintenance", |ui| {
                         command = self.maintenance_ui(ui, busy, has_index, outcome, palette).or(command.take());
                     });
+                });
+                ui.separator();
+                if let Some(error) = self.error.as_deref().or(error) {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                } else if !status.is_empty() {
+                    ui.small(status);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(ButtonRole::Primary.button("Save preferences", palette))
+                        .clicked()
+                    {
+                        self.draft.excluded_paths = self
+                            .exclusions
+                            .lines()
+                            .map(str::trim)
+                            .filter(|line| !line.is_empty())
+                            .map(str::to_owned)
+                            .collect();
+                        self.draft.always_search = self
+                            .locations
+                            .lines()
+                            .map(str::trim)
+                            .filter(|line| !line.is_empty())
+                            .map(str::to_owned)
+                            .collect();
+                        match validate(&self.draft) {
+                            Ok(()) => {
+                                self.error = None;
+                                command = Some(Command::Preferences(self.draft.clone()));
+                            }
+                            Err(error) => self.error = Some(error),
+                        }
+                    }
+                    if ui
+                        .add(ButtonRole::Secondary.button("Cancel", palette))
+                        .clicked()
+                    {
+                        self.open = false;
+                    }
                 });
             });
         self.open &= open && !header_closed;

@@ -343,81 +343,92 @@ impl Collection {
         let mut target = None;
         let mut visible = Vec::new();
         let mut keep = BTreeSet::new();
-        egui::ScrollArea::horizontal()
-            .id_salt("image_studio_photo_strip")
-            .max_height(112.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for index in 0..self.photos.len() {
-                        let waveform = self
-                            .waveforms
-                            .then(|| self.waveform_ready(&self.photos[index]))
-                            .flatten();
-                        if waveform == Some(false) {
-                            keep.insert(self.photos[index].preview_id);
-                            continue;
-                        }
-                        let photo = &mut self.photos[index];
-                        let state = if index == self.index {
-                            active
-                        } else {
-                            photo.session.as_deref()
-                        };
-                        let (rect, response) =
-                            ui.allocate_exact_size(egui::vec2(116.0, 100.0), egui::Sense::click());
-                        if self.reveal_active && index == self.index {
-                            response.scroll_to_me(Some(egui::Align::Center));
-                        }
-                        if !ui.is_rect_visible(rect) {
-                            continue;
-                        }
-                        visible.push(photo.path.clone());
-                        keep.insert(photo.preview_id);
-                        let stamp = state.map(ImagePreviewState::input_stamp);
-                        if stamp != photo.preview_stamp {
-                            self.previews.invalidate(photo.preview_id);
-                            photo.preview_stamp = stamp;
-                        }
-                        if self.previews.needs(photo.preview_id) {
-                            self.previews.request(
-                                photo.preview_id,
-                                if self.waveforms {
-                                    Source::SpiceWaveform(photo.path.clone())
-                                } else {
-                                    Source::StudioPhoto {
-                                        path: photo.path.clone(),
-                                        snapshot: state
-                                            .map(ImagePreviewState::display_image_snapshot_request),
-                                    }
-                                },
+        if self.photos.len() > 1 {
+            egui::ScrollArea::horizontal()
+                .id_salt("image_studio_photo_strip")
+                .max_height(112.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for index in 0..self.photos.len() {
+                            let waveform = self
+                                .waveforms
+                                .then(|| self.waveform_ready(&self.photos[index]))
+                                .flatten();
+                            if waveform == Some(false) {
+                                keep.insert(self.photos[index].preview_id);
+                                continue;
+                            }
+                            let photo = &mut self.photos[index];
+                            let state = if index == self.index {
+                                active
+                            } else {
+                                photo.session.as_deref()
+                            };
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::vec2(116.0, 100.0),
+                                egui::Sense::click(),
                             );
+                            if self.reveal_active && index == self.index {
+                                response.scroll_to_me(Some(egui::Align::Center));
+                            }
+                            if !ui.is_rect_visible(rect) {
+                                continue;
+                            }
+                            visible.push(photo.path.clone());
+                            keep.insert(photo.preview_id);
+                            let stamp = state.map(ImagePreviewState::input_stamp);
+                            if stamp != photo.preview_stamp {
+                                self.previews.invalidate(photo.preview_id);
+                                photo.preview_stamp = stamp;
+                            }
+                            if self.previews.needs(photo.preview_id) {
+                                self.previews.request(
+                                    photo.preview_id,
+                                    if self.waveforms {
+                                        Source::SpiceWaveform(photo.path.clone())
+                                    } else {
+                                        Source::StudioPhoto {
+                                            path: photo.path.clone(),
+                                            snapshot: state.map(
+                                                ImagePreviewState::display_image_snapshot_request,
+                                            ),
+                                        }
+                                    },
+                                );
+                            }
+                            paint_photo(
+                                ui,
+                                rect,
+                                photo,
+                                state,
+                                &self.previews,
+                                index == self.index,
+                                self.ratings.values.get(&photo.path).copied().unwrap_or(0),
+                            );
+                            let selectable = ready && (!self.waveforms || waveform == Some(true));
+                            if self.waveforms {
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::Button,
+                                        selectable,
+                                        photo
+                                            .path
+                                            .file_name()
+                                            .unwrap_or_default()
+                                            .to_string_lossy(),
+                                    )
+                                });
+                            }
+                            if selectable && response.clicked() {
+                                target = Some(index);
+                            }
+                            response.on_hover_text(super::super::display_path(&photo.path));
                         }
-                        paint_photo(
-                            ui,
-                            rect,
-                            photo,
-                            state,
-                            &self.previews,
-                            index == self.index,
-                            self.ratings.values.get(&photo.path).copied().unwrap_or(0),
-                        );
-                        let selectable = ready && (!self.waveforms || waveform == Some(true));
-                        if self.waveforms {
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::Role::Button,
-                                    selectable,
-                                    photo.path.file_name().unwrap_or_default().to_string_lossy(),
-                                )
-                            });
-                        }
-                        if selectable && response.clicked() {
-                            target = Some(index);
-                        }
-                        response.on_hover_text(super::super::display_path(&photo.path));
-                    }
+                    });
                 });
-            });
+        } else {
+            visible.extend(self.photos.iter().map(|photo| photo.path.clone()));
+        }
         self.reveal_active = false;
         self.previews.retain(&keep);
         self.visible_photos = visible;
@@ -847,6 +858,34 @@ mod rename_tests {
         source.write(&destination, b"saved after rename").unwrap();
         assert_eq!(std::fs::read(destination).unwrap(), b"saved after rename");
     }
+    #[test]
+    fn single_photo_collection_hides_redundant_filmstrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.png");
+        let b = dir.path().join("b.png");
+        std::fs::write(&a, b"fixture").unwrap();
+        std::fs::write(&b, b"fixture").unwrap();
+        let mut single = Collection::new(vec![a.clone()], Default::default(), 0);
+        let mut pair = Collection::new(vec![a, b], Default::default(), 0);
+        let palette = AppPalette::default();
+        let height_for = |collection: &mut Collection| {
+            let ctx = Context::default();
+            let mut allocated = 0.0_f32;
+            let _ = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let start_y = ui.cursor().min.y;
+                        let _ = collection.controls(ui, true, None, &palette);
+                        allocated = (ui.cursor().min.y - start_y).max(0.0);
+                    })
+                });
+            });
+            allocated
+        };
+        assert_eq!(height_for(&mut single), 0.0);
+        assert!(height_for(&mut pair) >= 100.0);
+    }
+
     #[test]
     fn rename_rejects_changed_source_and_existing_destination() {
         let dir = tempfile::tempdir().unwrap();

@@ -89,7 +89,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
 - [x] **C3 — Reclaim Workbench vertical & horizontal space**:
   - Merge brand + tabs + theme toggle onto one compact row in `header.rs`; cap mirror height on compact windows; condense Node Machine toolbar & Script Editor chrome; drop duplicate script edit button; replace `- 20.0` / `- 75.0` width hacks.
 
-- [ ] **C4 — Reclaim File Manager browser & preview space**:
+- [x] **C4 — Reclaim File Manager browser & preview space**:
   - Gate `"Clear held files"` on active clipboard; compact icon-only `Hidden` toggle; move Shelf `"Add selected"` / `"Capture clipboard"` to header and narrow row label; hide single-photo viewer filmstrip; right-dock `search/ui.rs` buttons (remove `- 320.0`); anchor `similarity_status_hud`; pin `Search settings` Save/Cancel footer; remove duplicate `"Close"` buttons and Masonry double-filename tooltip.
 
 - [ ] **C5 — Reclaim Studio & Specialized Viewer space**:

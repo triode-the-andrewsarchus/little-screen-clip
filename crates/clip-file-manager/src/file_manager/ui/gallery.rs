@@ -440,7 +440,6 @@ impl FileManager {
                     &mut hovered_path,
                 );
                 if !super::popup_open(ui.ctx()) {
-                    response.clone().on_hover_text(&entry.name);
                     self.search.result_hover(&response, entry);
                 }
                 if entry.directory {
