@@ -24,6 +24,12 @@ pub(super) struct Document {
     pub detail: String,
     pub description: String,
 }
+impl Document {
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.bytes.capacity() + self.detail.capacity() + self.description.capacity()
+    }
+}
+
 pub(super) fn known(path: &Path) -> bool {
     super::document_format::Format::for_path(path) == Some(super::document_format::Format::Font)
 }

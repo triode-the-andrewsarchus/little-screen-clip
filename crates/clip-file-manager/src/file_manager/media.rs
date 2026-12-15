@@ -114,6 +114,46 @@ pub(in crate::file_manager) struct PreviewData {
     pub document: Option<std::sync::Arc<super::text_strip::Document>>,
 }
 
+impl PreviewPayload {
+    fn heap_bytes(&self) -> usize {
+        use little_clip_core::brushes::{BrushPreset, BrushTipKind};
+        match self {
+            Self::Font(font) => font.heap_bytes(),
+            Self::Binary(binary) => binary.heap_bytes(),
+            Self::Embroidery(layout) => size_of_val(layout.colors()),
+            Self::Spreadsheet(sheet) => {
+                sheet.name.capacity()
+                    + size_of_val(sheet.merges.as_slice())
+                    + sheet.rows.capacity() * size_of::<Vec<String>>()
+                    + sheet
+                        .rows
+                        .iter()
+                        .map(|row| {
+                            row.capacity() * size_of::<String>()
+                                + row.iter().map(String::capacity).sum::<usize>()
+                        })
+                        .sum::<usize>()
+            }
+            Self::Brush(library) => {
+                library.brushes.capacity() * size_of::<BrushPreset>()
+                    + library
+                        .brushes
+                        .iter()
+                        .map(|preset| {
+                            preset.name.capacity()
+                                + preset.detail.capacity()
+                                + match &preset.tip {
+                                    BrushTipKind::AlphaMask { alpha, .. } => alpha.len(),
+                                    BrushTipKind::Parametric { .. } => 0,
+                                }
+                        })
+                        .sum::<usize>()
+            }
+            _ => 0,
+        }
+    }
+}
+
 impl PreviewData {
     /// Counts shared buffers in full for each resident preview. Nested domain
     /// documents also retain their own format-specific parsing limits.
@@ -151,6 +191,8 @@ impl PreviewData {
         });
         size_of::<Self>()
             + self.payload.retained_bytes()
+            + self.payload.heap_bytes()
+            + self.document.as_ref().map_or(0, |doc| doc.retained_bytes())
             + self.title.capacity()
             + self.detail.capacity()
             + self.text.capacity()
@@ -494,6 +536,21 @@ pub(super) use little_clip_core::item::raster_preview_limits;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_budget_charges_nested_cell_text_only_while_the_sheet_is_retained() {
+        let mut data = PreviewData::new(String::new(), String::new(), Icon::Text);
+        let initial = data.buffer_bytes();
+        let sheet = little_clip_core::spreadsheet::SpreadsheetSheet::new(
+            "Data".into(),
+            vec![vec!["value".repeat(4096)]],
+        );
+        data.payload = PreviewPayload::Spreadsheet(Arc::new(sheet));
+        assert!(data.buffer_bytes() >= initial + 5 * 4096);
+        assert!(data.spreadsheet().is_some() && data.binary().is_none());
+        data.payload = PreviewPayload::Empty;
+        assert_eq!(data.buffer_bytes(), initial);
+    }
 
     #[test]
     fn thumbnail_worker_distinguishes_real_video_from_attached_artwork() {

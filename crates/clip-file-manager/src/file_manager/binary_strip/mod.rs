@@ -60,6 +60,23 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     data
 }
 impl Document {
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.description.capacity()
+            + self.hash.capacity()
+            + self.values.capacity()
+            + self.uf2_payload.capacity() * size_of::<u16>()
+            + self.sections.capacity() * size_of::<Section>()
+            + self
+                .sections
+                .iter()
+                .map(|section| section.name.capacity())
+                .sum::<usize>()
+            + self
+                .icon
+                .as_ref()
+                .map_or(0, |image| image.premultiplied_rgba.capacity())
+    }
+
     fn region(&self, offset: u64) -> (&str, [u8; 3]) {
         if self.uf2 {
             let within = offset % 512;

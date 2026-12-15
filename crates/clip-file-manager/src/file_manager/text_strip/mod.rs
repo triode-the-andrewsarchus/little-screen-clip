@@ -99,6 +99,28 @@ struct ExcerptLine {
 }
 
 impl Document {
+    pub(super) fn retained_bytes(&self) -> usize {
+        let mut bytes = size_of::<Self>()
+            + self.language.capacity()
+            + self.badge.capacity()
+            + self.note.capacity()
+            + self.bins.capacity() * size_of::<Bin>();
+        for bin in &self.bins {
+            bytes += bin.last_line.capacity()
+                + bin.cells.capacity() * size_of::<[u32; COLORS.len()]>()
+                + bin.excerpt.capacity() * size_of::<ExcerptLine>();
+            for line in &bin.excerpt {
+                bytes += line.runs.capacity() * size_of::<(String, usize)>()
+                    + line
+                        .runs
+                        .iter()
+                        .map(|(text, _)| text.capacity())
+                        .sum::<usize>();
+            }
+        }
+        bytes
+    }
+
     pub(super) fn hover_line(&self, fraction: f32, width: usize) -> usize {
         self.bins[self.display_range(fraction, width).start].start as usize + 1
     }

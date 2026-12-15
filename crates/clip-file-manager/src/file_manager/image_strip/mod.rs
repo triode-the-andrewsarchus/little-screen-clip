@@ -169,15 +169,10 @@ mod tests {
     fn hilbert_strip_hover_and_click_interaction() {
         let ctx = egui::Context::default();
         let analysis = test_analysis();
-        let ready = Ready {
-            data: Data {
-                photo: Some(Arc::new(analysis)),
-                ..Data::new("test.png".into(), "detail".into(), Icon::Image)
-            },
-            texture: None,
-            spectrum_texture: None,
-            hash_textures: [None, None],
-        };
+        let ready = Ready::new(Data {
+            photo: Some(Arc::new(analysis)),
+            ..Data::new("test.png".into(), "detail".into(), Icon::Image)
+        });
         let entry = test_entry();
         let identity = uuid::Uuid::new_v4();
         let mut hover = Hover::default();
@@ -325,15 +320,10 @@ mod tests {
             hash_art: [None, None],
             metadata: Default::default(),
         };
-        let ready = Ready {
-            data: Data {
-                photo: Some(Arc::new(analysis)),
-                ..Data::new("test.png".into(), "detail".into(), Icon::Image)
-            },
-            texture: None,
-            spectrum_texture: None,
-            hash_textures: [None, None],
-        };
+        let ready = Ready::new(Data {
+            photo: Some(Arc::new(analysis)),
+            ..Data::new("test.png".into(), "detail".into(), Icon::Image)
+        });
         let entry = test_entry();
         let identity = uuid::Uuid::new_v4();
         let mut hover = Hover::default();

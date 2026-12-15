@@ -461,10 +461,24 @@ impl Source {
 pub(in crate::file_manager) use super::super::media::PreviewData as Data;
 
 pub(in crate::file_manager) struct Ready {
+    cpu_bytes: usize,
     pub data: Data,
     pub texture: Option<egui::TextureHandle>,
     pub spectrum_texture: Option<egui::TextureHandle>,
     pub hash_textures: [Option<egui::TextureHandle>; 2],
+}
+
+impl Ready {
+    /// Charge nested buffers once, after any CPU-only images were released.
+    pub(in crate::file_manager) fn new(data: Data) -> Self {
+        Self {
+            cpu_bytes: data.buffer_bytes(),
+            data,
+            texture: None,
+            spectrum_texture: None,
+            hash_textures: [None, None],
+        }
+    }
 }
 
 /// Drives frame-timed GPU texture updates for an animated hover preview.
@@ -626,7 +640,7 @@ fn retained_bytes(ready: &Ready) -> usize {
             w.saturating_mul(h).saturating_mul(4)
         })
     };
-    ready.data.buffer_bytes()
+    ready.cpu_bytes
         + handle_bytes(&ready.texture)
         + handle_bytes(&ready.spectrum_texture)
         + ready.hash_textures.iter().map(handle_bytes).sum::<usize>()
@@ -889,10 +903,10 @@ impl Previews {
         self.ready.insert(
             id,
             Ready {
-                data,
                 texture,
                 hash_textures,
                 spectrum_texture,
+                ..Ready::new(data)
             },
         );
         self.touch(id);
@@ -912,6 +926,7 @@ impl Previews {
             "Schematic unavailable"
         };
         super::super::eda::spice_artwork_notice(&mut ready.data, label, &error.to_string());
+        ready.cpu_bytes = ready.data.buffer_bytes();
         true
     }
 }

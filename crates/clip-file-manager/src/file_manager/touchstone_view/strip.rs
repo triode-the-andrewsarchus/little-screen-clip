@@ -346,12 +346,7 @@ mod tests {
         let directory =
             crate::file_manager::filesystem::read_directory(folder.path(), &cancel).unwrap();
         let entry = &directory.entries[0];
-        let ready = Ready {
-            data: load(&path, &cancel),
-            texture: None,
-            spectrum_texture: None,
-            hash_textures: [None, None],
-        };
+        let ready = Ready::new(load(&path, &cancel));
         assert!(ready.data.touchstone().is_some(), "{}", ready.data.detail);
         let ctx = egui::Context::default();
         let colors =
