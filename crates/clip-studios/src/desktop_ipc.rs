@@ -1,95 +1,12 @@
 //! Shared synchronous desktop IPC transport; callers keep it off the UI thread.
 
-use little_clip_core::ipc::{IpcRequest, IpcResponse, MAX_IPC_REQUEST_BYTES, RuntimeDirectory};
-
-// Match the largest existing desktop reader (Shelf inventory). Callers can
-// impose tighter limits on individual replies, such as hydrated slot data.
-pub(crate) const MAX_REPLY_BYTES: u64 = 96 * 1024 * 1024;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
+use little_clip_core::ipc::{IpcRequest, IpcResponse};
 use std::time::Duration;
 
-pub use little_clip_core::ipc::socket_path;
-
-pub fn request(
-    request: &IpcRequest,
-    timeout: Option<Duration>,
-    max_bytes: u64,
-    max_request_bytes: usize,
-) -> Result<IpcResponse, Box<dyn std::error::Error>> {
-    request_on_send(request, timeout, max_bytes, max_request_bytes, || {})
-}
-
-/// Calls `on_send` after preparation succeeds, immediately before writing to the socket.
-/// Once this hook runs, a missing reply cannot rule out daemon ownership.
-pub(crate) fn request_on_send(
-    request: &IpcRequest,
-    timeout: Option<Duration>,
-    max_bytes: u64,
-    max_request_bytes: usize,
-    on_send: impl FnOnce(),
-) -> Result<IpcResponse, Box<dyn std::error::Error>> {
-    let encoded = BoundedRequest::encode(request, max_request_bytes)?;
-    let runtime = RuntimeDirectory::open()?;
-    let mut stream = UnixStream::connect(runtime.socket_path())?;
-    stream.set_read_timeout(timeout)?;
-    stream.set_write_timeout(timeout)?;
-    on_send();
-    stream.write_all(&encoded.bytes)?;
-    read_response(BufReader::new(stream), max_bytes)
-}
-
-fn read_response(
-    reader: impl BufRead,
-    max_bytes: u64,
-) -> Result<IpcResponse, Box<dyn std::error::Error>> {
-    let limit = max_bytes.min(MAX_REPLY_BYTES);
-    let mut line = Vec::new();
-    let count = reader.take(limit + 1).read_until(b'\n', &mut line)?;
-    if count == 0 {
-        return Err("Daemon closed connection without responding".into());
-    }
-    if count as u64 > limit {
-        return Err(format!("Daemon response exceeds the {limit}-byte limit").into());
-    }
-    if !line.ends_with(b"\n") {
-        return Err("Daemon closed connection before completing its response".into());
-    }
-    Ok(serde_json::from_slice(&line)?)
-}
-
-struct BoundedRequest {
-    bytes: Vec<u8>,
-    limit: usize,
-}
-
-impl BoundedRequest {
-    fn encode(request: &IpcRequest, limit: usize) -> Result<Self, Box<dyn std::error::Error>> {
-        let mut frame = Self {
-            bytes: Vec::new(),
-            limit: limit.min(MAX_IPC_REQUEST_BYTES),
-        };
-        serde_json::to_writer(&mut frame, request)?;
-        frame.write_all(b"\n")?;
-        Ok(frame)
-    }
-}
-
-impl Write for BoundedRequest {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
-            return Err(std::io::Error::other(format!(
-                "Shared hand request exceeds the {}-byte limit. Place this content as a file instead.",
-                self.limit
-            )));
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
+pub use little_clip_core::ipc::{
+    socket_path,
+    transport::{MAX_REPLY_BYTES, request, request_on_send},
+};
 
 // Retained handoffs may wait indefinitely for a daemon reply. Keep their fixed
 // worker/queue budget independent of cancellable previews. QueueFull is returned
@@ -209,43 +126,6 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
         mpsc,
     };
-
-    #[test]
-    fn request_limit_includes_newline_before_handoff() {
-        let request = IpcRequest::GetState;
-        let body = serde_json::to_vec(&request).unwrap();
-        let frame = BoundedRequest::encode(&request, body.len() + 1).unwrap();
-        assert_eq!(frame.bytes, [body.as_slice(), b"\n"].concat());
-        let sent = std::cell::Cell::new(false);
-        let error = request_on_send(&request, None, MAX_REPLY_BYTES, body.len(), || {
-            sent.set(true)
-        })
-        .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains(&format!("{}-byte limit", body.len()))
-        );
-        assert!(!sent.get());
-    }
-
-    #[test]
-    fn desktop_reader_requires_one_complete_bounded_reply() {
-        let line = b"{\"Success\":{\"message\":\"ok\"}}\n";
-        let limit = line.len() as u64;
-        assert!(matches!(
-            read_response(&line[..], limit).unwrap(),
-            IpcResponse::Success { .. }
-        ));
-        assert!(read_response(&line[..], limit - 1).is_err());
-        assert!(read_response(&line[..line.len() - 1], limit).is_err());
-        assert!(
-            read_response(&b""[..], limit)
-                .unwrap_err()
-                .to_string()
-                .contains("without responding")
-        );
-    }
 
     #[test]
     fn stalled_mutations_leave_previews_available_and_reject_before_execution() {

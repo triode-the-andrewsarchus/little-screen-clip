@@ -131,11 +131,7 @@ async fn send_ipc_req(
     reader: &mut BufReader<OwnedReadHalf>,
     request: &IpcRequest,
 ) -> Result<IpcResponse, Box<dyn std::error::Error>> {
-    let mut bytes = serde_json::to_vec(request)?;
-    if bytes.len() >= MAX_IPC_REQUEST_BYTES {
-        return Err(format!("IPC request exceeds the {MAX_IPC_REQUEST_BYTES}-byte limit").into());
-    }
-    bytes.push(b'\n');
+    let bytes = little_clip_core::ipc::transport::encode_request(request, MAX_IPC_REQUEST_BYTES)?;
     tokio::time::timeout(IPC_IO_TIMEOUT, writer.write_all(&bytes))
         .await
         .map_err(|_| "Timed out sending IPC request")??;
@@ -160,14 +156,8 @@ async fn read_ipc_response(
     limit: u64,
 ) -> Result<IpcResponse, Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();
-    let count = reader.take(limit + 1).read_until(b'\n', &mut bytes).await?;
-    if count as u64 > limit {
-        return Err(format!("Daemon response exceeds the {limit}-byte limit").into());
-    }
-    if count == 0 {
-        return Err("Daemon closed connection without responding".into());
-    }
-    Ok(serde_json::from_slice(&bytes)?)
+    reader.take(limit + 1).read_until(b'\n', &mut bytes).await?;
+    little_clip_core::ipc::transport::decode_response(&bytes, limit)
 }
 
 async fn copy_item_to_os_clipboard(
@@ -460,6 +450,7 @@ async fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
                 println!("  {} : {}", k.bold(), st);
             }
         }
+        IpcResponse::Capabilities { .. } => return Err("Unexpected daemon capabilities".into()),
         IpcResponse::ScenePreviews(_) => return Err("Unexpected scene preview response".into()),
         IpcResponse::Error { error } => {
             eprintln!("{}: {}", "Error".red().bold(), error);

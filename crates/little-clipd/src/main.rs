@@ -820,6 +820,10 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
         let req: Result<IpcRequest, _> = serde_json::from_slice(&request_bytes);
         let references_only = matches!(&req, Ok(IpcRequest::PushFileReferences { .. }));
         let resp = match req {
+            Ok(IpcRequest::GetCapabilities) => IpcResponse::Capabilities {
+                version: 1,
+                base64_images: true,
+            },
             Ok(IpcRequest::GetState) => {
                 info!("Processing GetState...");
                 let mgr = ctx.manager.read().await;

@@ -7,6 +7,7 @@ use crate::slot::{HandSide, SlotId, SlotManager};
 use serde::{Deserialize, Serialize};
 
 mod runtime;
+pub mod transport;
 pub use runtime::{RuntimeDirectory, socket_path};
 
 /// Maximum serialized request size, including the terminating newline.
@@ -15,6 +16,8 @@ pub const MAX_IPC_REQUEST_BYTES: usize = 1024 * 1024;
 /// Request command messages sent from clients (`clipctl`, `clip-workbench`) to `little-clipd`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum IpcRequest {
+    /// Read-only feature negotiation before a client sends a new wire format.
+    GetCapabilities,
     /// Queries the complete `SlotManager` state.
     GetState,
     /// Queries lightweight slot cards for polling; use `GetSlotItem` for changed item details.
@@ -29,6 +32,7 @@ pub enum IpcRequest {
     },
     /// Pushes raw image bytes and MIME type into the specified hand.
     PushImage {
+        #[serde(with = "transport::image_bytes")]
         bytes: Vec<u8>,
         mime: String,
         #[serde(default = "default_left_hand")]
@@ -149,6 +153,8 @@ fn default_left_hand() -> HandSide {
 /// Response messages returned by `little-clipd` across the IPC socket.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum IpcResponse {
+    /// Version and optional features of this connection.
+    Capabilities { version: u32, base64_images: bool },
     /// Identity-scoped acknowledgement or terminal route observation.
     ClipboardRoute {
         request_id: uuid::Uuid,
