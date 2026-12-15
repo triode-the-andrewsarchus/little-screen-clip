@@ -24,3 +24,6 @@ oxideav-gltf = { version = "=0.0.4", default-features = false }
 nalgebra = { version = "0.35", default-features = false, features = ["std"] }
 
 tempfile = "3.27"
+
+[lints]
+workspace = true

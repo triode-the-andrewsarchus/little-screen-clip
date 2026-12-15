@@ -103,3 +103,6 @@ eda-view = { version = "0.1.0", default-features = false, features = ["schematic
 dune-netlist = "0.8.1"
 graphlay = { version = "=0.4.0", default-features = false }
 dune-raw = "0.8.1"
+
+[lints]
+workspace = true

@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Integration fixtures exercise real child binaries"
+    )
+)]
 //! Exercise internal worker dispatch through the actual file-manager executable.
 use std::process::Command;
 

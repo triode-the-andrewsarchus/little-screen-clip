@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Process fixtures run subprocesses and test the production runner independently"
+    )
+)]
 //! Command-line control utility for Little Screen Clip daemon (`clipctl`).
 //!
 //! Provides CLI commands to inspect slots, push text, swap cards, run transformations,

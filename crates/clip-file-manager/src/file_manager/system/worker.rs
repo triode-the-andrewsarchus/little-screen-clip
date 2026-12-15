@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_types,
+    reason = "The system worker retains child admission through reaping"
+)]
 use super::{Document, Fact, Relation};
 use little_clip_core::{
     BackgroundJobs, CommandRequest,

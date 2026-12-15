@@ -34,3 +34,6 @@ flate2 = "1.1"
 
 [dev-dependencies]
 zip.workspace = true
+
+[lints]
+workspace = true

@@ -20,6 +20,10 @@ members = [
     "crates/clip-media-protocol",
 ]
 
+[workspace.lints.clippy]
+disallowed_methods = "deny"
+disallowed_types = "deny"
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"

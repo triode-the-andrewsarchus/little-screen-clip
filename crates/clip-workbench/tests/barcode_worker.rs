@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Integration fixtures exercise real child binaries"
+    )
+)]
 // This integration test must launch Cargo's actual binary target to cover the
 // hidden helper-mode dispatch in `main`; unit tests live beside the worker.
 use image::RgbaImage;

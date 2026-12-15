@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Integration fixtures exercise real child binaries"
+    )
+)]
 //! Exercise the real executable and descriptor protocol, including exec-time inheritance.
 use std::{
     fs::File,

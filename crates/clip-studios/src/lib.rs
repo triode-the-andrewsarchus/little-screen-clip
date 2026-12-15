@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Process fixtures run subprocesses and test the production runner independently"
+    )
+)]
 //! Shared desktop studios, guarded file access and owned preview/export work.
 //!
 //! Hosts own window lifecycle, browser navigation and document selection. Sessions

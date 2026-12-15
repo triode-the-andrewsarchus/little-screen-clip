@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Process fixtures run subprocesses and test the production runner independently"
+    )
+)]
 //! Standalone file-manager application and browser-owned services.
 pub mod file_manager;
 pub mod worker_cli;

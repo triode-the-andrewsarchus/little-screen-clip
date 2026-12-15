@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Integration fixtures exercise real child binaries"
+    )
+)]
 use image::{ImageFormat, Rgba, RgbaImage};
 use std::io::Cursor;
 use std::process::Command;

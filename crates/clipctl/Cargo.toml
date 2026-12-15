@@ -17,3 +17,6 @@ colored = "3.1"
 
 [dev-dependencies]
 tempfile = "3"
+
+[lints]
+workspace = true

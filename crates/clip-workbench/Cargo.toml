@@ -38,3 +38,6 @@ little-clip-render = { path = "../little-clip-render", features = ["test-support
 webpx = { version = "0.4.1", default-features = false, features = ["std", "encode"] }
 rxing = { version = "0.9.4", default-features = false, features = ["client_support", "serde", "encoding_rs", "encoders", "decoders", "full_barcode_format_support", "multi_barcode_readers"] }
 clip-studios = { path = "../clip-studios", features = ["test-support"] }
+
+[lints]
+workspace = true

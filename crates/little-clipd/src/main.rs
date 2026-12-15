@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Process fixtures run subprocesses and test the production runner independently"
+    )
+)]
 //! Little Screen Clip background daemon (`little-clipd`).
 //!
 //! Manages active clipboard items, background audio recording, physical display updates,

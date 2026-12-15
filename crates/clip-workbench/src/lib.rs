@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Process fixtures run subprocesses and test the production runner independently"
+    )
+)]
 //! Shared desktop UI, studio viewers, and workbench application (`clip-workbench`).
 
 use eframe::egui;

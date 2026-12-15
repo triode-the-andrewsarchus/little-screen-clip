@@ -1,3 +1,8 @@
+#![allow(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "The shared runner owns process construction and lifecycle"
+)]
 //! Bounded execution of local external commands.
 //!
 //! This module is the shared boundary for tools launched by operations, the daemon, and the

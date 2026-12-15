@@ -1,0 +1,7 @@
+# Keep production process construction behind the bounded runner.
+disallowed-methods = [
+    { path = "std::process::Command::new", reason = "Construct a CommandRequest and retain its cancellation and child ownership." },
+]
+disallowed-types = [
+    { path = "std::process::Command", reason = "Use CommandRequest until the point of an explicitly owned child handoff." },
+]

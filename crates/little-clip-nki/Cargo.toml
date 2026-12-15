@@ -10,3 +10,6 @@ description = "Isolated read-only Kontakt mapping helper"
 serde_json.workspace = true
 flate2 = "1.1"
 roxmltree.workspace = true
+
+[lints]
+workspace = true

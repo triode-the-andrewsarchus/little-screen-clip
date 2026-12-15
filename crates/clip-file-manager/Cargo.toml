@@ -82,3 +82,6 @@ clip-studios = { path = "../clip-studios", features = ["test-support"] }
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 raw-cpuid = "11.6.0"
+
+[lints]
+workspace = true

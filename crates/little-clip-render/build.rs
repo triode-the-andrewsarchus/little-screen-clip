@@ -1,3 +1,8 @@
+#![allow(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "The build script runs the pinned toolchains before core is available"
+)]
 //! Build pinned local engines and publish immutable companion artifacts.
 use std::{
     collections::hash_map::DefaultHasher,

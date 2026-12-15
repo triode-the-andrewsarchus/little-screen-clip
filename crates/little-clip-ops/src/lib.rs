@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Process fixtures run subprocesses and test the production runner independently"
+    )
+)]
 //! `little-clip-ops` provides text transformations, syntax and binary diffing,
 //! perceptual image diffs, MIDI synthesis, spreadsheet/CSV parsing, STL mesh rendering,
 //! unit/timestamp conversions, and DAG execution pipelines.

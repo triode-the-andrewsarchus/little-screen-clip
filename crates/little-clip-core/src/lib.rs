@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Process fixtures run subprocesses and test the production runner independently"
+    )
+)]
 //! `little-clip-core` provides fundamental domain models, clipboard item representations,
 //! multi-slot history management, audio/video analysis, configuration definitions, and IPC contracts
 //! for the Little Screen Clip ecosystem.

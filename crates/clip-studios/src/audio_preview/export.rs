@@ -980,6 +980,10 @@ pub(super) fn handoff_audio_files(
     })
 }
 
+#[allow(
+    clippy::disallowed_types,
+    reason = "Audio export owns the prepared FFmpeg child and staging descriptors"
+)]
 pub fn run_audio_command_cancellable(
     command: &mut std::process::Command,
     cancelled: &AtomicBool,
@@ -1424,6 +1428,10 @@ pub(super) enum AudioRenderMode {
     SessionGraph,
 }
 
+#[allow(
+    clippy::disallowed_types,
+    reason = "Audio export owns the prepared FFmpeg child and staging descriptors"
+)]
 pub(super) fn audio_export_command(
     source: &Path,
     region: &AudioSaveRegion,
