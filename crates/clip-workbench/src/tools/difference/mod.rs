@@ -269,11 +269,28 @@ impl Difference {
     }
 
     fn filter_controls(&mut self, ui: &mut Ui) {
-        if ui.button("Apply to equations").clicked() {
+        let compact = ui.max_rect().width() < 1310.;
+        if ui
+            .button(if compact {
+                "Apply"
+            } else {
+                "Apply to equations"
+            })
+            .on_hover_text("Load this filter into Equations")
+            .clicked()
+        {
             self.apply_filter();
             self.page = Page::Equations;
         }
-        if ui.button("Measure response").clicked() {
+        if ui
+            .button(if compact {
+                "Measure"
+            } else {
+                "Measure response"
+            })
+            .on_hover_text("Measure the filter in Signal lab")
+            .clicked()
+        {
             self.apply_filter();
             self.lab.sweep = true;
             self.page = Page::Lab;
@@ -283,7 +300,10 @@ impl Difference {
             self.page = Page::Export;
         }
         self.implementation.controls(ui, &self.filter);
-        if ui.button("Reset filter").clicked() {
+        if ui
+            .button(if compact { "Reset" } else { "Reset filter" })
+            .clicked()
+        {
             self.implementation.open = false;
             let live_preview = self.filter.live_preview;
             self.filter = FilterDesignerState {

@@ -92,6 +92,11 @@ impl Filter {
 impl Chemistry {
     fn controls(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
+            let compact = ui.max_rect().width() < 1320.;
+            if compact {
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.spacing_mut().button_padding.x = 6.;
+            }
             let ex = &mut self.explorer;
             for (layout, title, hint) in Layout::ALL {
                 if ui
@@ -107,8 +112,12 @@ impl Chemistry {
             ui.separator();
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .desired_width(285.)
-                    .hint_text("Symbol, number, name or family"),
+                    .desired_width(if compact { 175. } else { 285. })
+                    .hint_text(if compact {
+                        "Find an element"
+                    } else {
+                        "Symbol, number, name or family"
+                    }),
             );
             if ui
                 .add_enabled(!self.query.is_empty(), egui::Button::new("Clear"))

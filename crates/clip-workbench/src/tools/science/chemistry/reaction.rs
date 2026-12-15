@@ -335,16 +335,47 @@ impl Balance {
             view::copy(ui, "Copy equation", &equation);
         });
         ui.add_space(10.);
-        view::panel(ui, |ui| {
-            ui.strong("Available reactants");
-            r.amounts(ui, &mut self.inputs);
-        });
-        ui.add_space(10.);
-        view::panel(ui, |ui| {
-            ui.strong("Consumption and theoretical yield");
-            ui.weak("Assumes complete conversion of the limiting reagent. Masses use neutral atomic weights.");
-            egui::ScrollArea::horizontal().show(ui, |ui| r.yield_table(ui, &self.inputs));
-        });
+        let inputs = |ui: &mut Ui, values: &mut BTreeMap<String, Amount>| {
+            view::panel(ui, |ui| {
+                ui.strong("Available reactants");
+                r.amounts(ui, values);
+                let extent = r.extent(values);
+                ui.separator();
+                ui.weak("Fraction consumed");
+                for (s, &n) in r.species[..r.split].iter().zip(&r.coefficients) {
+                    let before = values[&s.name].mol;
+                    let fraction = if before == 0. {
+                        0.
+                    } else {
+                        (extent * n as f64 / before).clamp(0., 1.)
+                    };
+                    ui.horizontal(|ui| {
+                        view::aligned(ui, 142., 24., egui::Label::new(&s.name));
+                        ui.add(
+                            egui::ProgressBar::new(fraction as f32)
+                                .text(format!("{:.2}%", 100. * fraction)),
+                        );
+                    });
+                }
+            });
+        };
+        let results = |ui: &mut Ui, values: &BTreeMap<String, Amount>| {
+            view::panel(ui, |ui| {
+                ui.strong("Consumption and theoretical yield");
+                ui.weak("Assumes complete conversion of the limiting reagent. Masses use neutral atomic weights.");
+                egui::ScrollArea::horizontal().show(ui, |ui| r.yield_table(ui, values));
+            });
+        };
+        if ui.available_width() > 1070. {
+            ui.columns(2, |col| {
+                inputs(&mut col[0], &mut self.inputs);
+                results(&mut col[1], &self.inputs);
+            });
+        } else {
+            inputs(ui, &mut self.inputs);
+            ui.add_space(10.);
+            results(ui, &self.inputs);
+        }
     }
 }
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! Independent normally distributed estimates with deterministic Monte Carlo sampling.
+//! Correlated normal estimates with deterministic Monte Carlo sampling.
 use super::super::calculator::expression::{Expr, parse};
 use super::super::view;
 use super::{Cache, Ui, copy, number, row};
