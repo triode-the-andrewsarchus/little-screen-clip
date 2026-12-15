@@ -1,4 +1,6 @@
 //! Reciprocal period/frequency/wavelength conversion and wave interference.
+mod boundary;
+mod tank;
 use super::{accent, choices, field, format_unit, value};
 use crate::tools::view::value_slider;
 use egui::{Align2, Color32, FontId, Sense, Stroke, Ui, pos2, vec2};
@@ -20,6 +22,9 @@ const PREFIXES: [(&str, f64); 11] = [
 ];
 
 pub(super) struct Waves {
+    page: usize,
+    tank: tank::Tank,
+    boundary: boundary::Boundary,
     medium: usize,
     temperature: f64,
     refractive_index: f64,
@@ -37,6 +42,9 @@ pub(super) struct Waves {
 impl Default for Waves {
     fn default() -> Self {
         Self {
+            page: 0,
+            tank: Default::default(),
+            boundary: Default::default(),
             medium: 0,
             temperature: 20.,
             refractive_index: 1.5,
@@ -153,6 +161,15 @@ impl Waves {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui) {
+        choices(
+            ui,
+            &mut self.page,
+            &["Wavelength", "Ripple tank", "Doppler", "Refraction"],
+        );
+        ui.separator();
+        if self.page == 3 {
+            return self.boundary.refraction(ui);
+        }
         self.source(ui);
         let speed = self.speed();
         let f = self.frequency();
@@ -164,6 +181,12 @@ impl Waves {
             value(ui, "Wavelength", format_unit(lambda, "m"));
             value(ui, "Period", format_unit(1. / f, "s"));
         });
+        if self.page == 1 {
+            return self.tank.show(ui, lambda);
+        }
+        if self.page == 2 {
+            return self.boundary.doppler(ui, speed, f, self.medium);
+        }
         ui.horizontal_wrapped(|ui| {
             value(ui, "Quarter wave", format_unit(lambda * 0.25, "m"));
             value(ui, "Half wave", format_unit(lambda * 0.5, "m"));

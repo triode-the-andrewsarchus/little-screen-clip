@@ -1,4 +1,6 @@
 //! Thin-lens photography and an interactive radial distortion chart.
+mod bench;
+mod diffraction;
 mod photo;
 use super::{accent, field, ratio, value};
 use crate::tools::{art::ToolExport, view};
@@ -13,6 +15,8 @@ pub(super) struct Optics {
     coc: f64,
     wavelength: f64,
     diagram: usize,
+    pitch: f64,
+    bench: bench::Bench,
     photo: photo::Photo,
     pub(super) export: ToolExport,
     dispersion: f64,
@@ -29,6 +33,8 @@ impl Default for Optics {
             coc: 0.03,
             wavelength: 550.,
             diagram: 0,
+            pitch: 4.,
+            bench: bench::Bench::default(),
             photo: photo::Photo::with_barrel(),
             export: ToolExport::default(),
             dispersion: 0.012,
@@ -83,6 +89,11 @@ impl Optics {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.diagram, 0, "Lens distortion");
             ui.selectable_value(&mut self.diagram, 1, "Focus & depth of field");
+            ui.selectable_value(&mut self.diagram, 2, "Optical bench");
+            ui.selectable_value(&mut self.diagram, 3, "Diffraction");
+            if self.diagram == 2 {
+                return;
+            }
             if self.diagram == 0 {
                 ui.separator();
                 self.save_photo(ui);
@@ -112,12 +123,17 @@ impl Optics {
                 self.coc = 0.03;
                 self.dispersion = 0.012;
                 self.wavelength = 550.;
+                self.pitch = 4.;
             }
         });
         ui.separator();
         let remaining = height - (ui.cursor().top() - top) - 2.;
         if self.diagram == 0 {
             self.distortion(ui, item, remaining);
+        } else if self.diagram == 2 {
+            self.bench.show(ui, remaining, &mut self.wavelength);
+        } else if self.diagram == 3 {
+            self.diffraction(ui, remaining);
         } else {
             let left = (ui.available_width() * 0.45).clamp(350., 680.);
             crate::tools::layout::split(ui, remaining, left, |settings, plot| {
