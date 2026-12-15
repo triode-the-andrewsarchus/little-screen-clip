@@ -74,7 +74,7 @@ impl FileManager {
                 }
                 for index in start..paths.len() {
                     if index > start || start > 0 {
-                        ui.weak("›");
+                        Icon::ArrowRight.ui(ui, 11.0, colors.text_muted);
                     }
                     let is_file = file && index + 1 == paths.len();
                     let width = (widths[index] - 20.0).min(ui.available_width().max(1.0));

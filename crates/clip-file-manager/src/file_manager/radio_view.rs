@@ -199,12 +199,15 @@ impl Viewer {
             }
             if let Some(brush) = self.frequency.brush.as_ref() {
                 let label = format!(
-                    "{} to {}  ×",
+                    "{} to {}",
                     radio::frequency_label(*brush.start()),
                     radio::frequency_label(*brush.end()),
                 );
                 if ui
-                    .button(label)
+                    .add(egui::Button::image_and_text(
+                        crate::icons::Icon::Close.image_tinted(12.0, ui.visuals().text_color()),
+                        label,
+                    ))
                     .on_hover_text("Clear the receive/transmit range filter")
                     .clicked()
                 {
@@ -333,13 +336,22 @@ impl Viewer {
                             .order
                             .filter(|(sorted, _)| *sorted == column)
                             .map(|(_, descending)| descending);
-                        let caption = match direction {
-                            Some(true) => format!("{title} ↓"),
-                            Some(false) => format!("{title} ↑"),
-                            None => title.to_owned(),
+                        let button = match direction {
+                            Some(descending) => {
+                                let icon = if descending {
+                                    crate::icons::Icon::ArrowDown
+                                } else {
+                                    crate::icons::Icon::ArrowUp
+                                };
+                                egui::Button::image_and_text(
+                                    icon.image_tinted(12.0, ui.visuals().selection.bg_fill),
+                                    title,
+                                )
+                            }
+                            None => egui::Button::new(title),
                         };
                         if ui
-                            .add(egui::Button::new(caption).frame(false).truncate())
+                            .add(button.frame(false).truncate())
                             .on_hover_text("Sort the filtered channels")
                             .clicked()
                         {

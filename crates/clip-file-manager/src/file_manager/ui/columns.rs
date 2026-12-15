@@ -102,11 +102,9 @@ fn row(ui: &mut Ui, entry: &Entry, selected: bool, colors: WorkbenchColors) -> e
         colors.text_primary,
     );
     if entry.directory || super::super::container_preview::inventory::archive(&entry.path) {
-        painter.text(
-            rect.right_center() - vec2(8.0, 0.0),
-            egui::Align2::RIGHT_CENTER,
-            "›",
-            FontId::proportional(18.0),
+        Icon::ArrowRight.paint(
+            &painter,
+            Rect::from_center_size(rect.right_center() - vec2(12.0, 0.0), vec2(12.0, 12.0)),
             colors.text_secondary,
         );
     }

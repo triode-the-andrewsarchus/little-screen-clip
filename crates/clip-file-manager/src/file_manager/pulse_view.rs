@@ -217,13 +217,22 @@ impl Viewer {
                         let direction = order
                             .filter(|(sorted, _)| *sorted == column)
                             .map(|(_, descending)| descending);
-                        let caption = match direction {
-                            Some(true) => format!("{title} ↓"),
-                            Some(false) => format!("{title} ↑"),
-                            None => title.to_owned(),
+                        let button = match direction {
+                            Some(descending) => {
+                                let icon = if descending {
+                                    crate::icons::Icon::ArrowDown
+                                } else {
+                                    crate::icons::Icon::ArrowUp
+                                };
+                                egui::Button::image_and_text(
+                                    icon.image_tinted(12.0, ui.visuals().selection.bg_fill),
+                                    title,
+                                )
+                            }
+                            None => egui::Button::new(title),
                         };
                         if ui
-                            .add(egui::Button::new(caption).frame(false).truncate())
+                            .add(button.frame(false).truncate())
                             .on_hover_text("Sort the matching signals")
                             .clicked()
                         {

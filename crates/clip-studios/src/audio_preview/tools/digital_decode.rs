@@ -1260,16 +1260,19 @@ impl AudioPreviewState {
 
                             ui.group(|ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!("● {}", proto.label()))
-                                            .strong()
-                                            .color(crate::ui_ext::contrast_text_c32_on(
-                                                ui.visuals().panel_fill,
-                                                ui.visuals().panel_fill,
-                                                Some(col),
-                                                palette,
-                                            )),
+                                    let (dot, _) = ui.allocate_exact_size(
+                                        egui::Vec2::splat(8.0),
+                                        egui::Sense::hover(),
                                     );
+                                    ui.painter().circle_filled(dot.center(), 4.0, col);
+                                    ui.label(egui::RichText::new(proto.label()).strong().color(
+                                        crate::ui_ext::contrast_text_c32_on(
+                                            ui.visuals().panel_fill,
+                                            ui.visuals().panel_fill,
+                                            Some(col),
+                                            palette,
+                                        ),
+                                    ));
                                     ui.label(
                                         egui::RichText::new(format!("({} symbols)", symbols.len()))
                                             .color(text_f_med),

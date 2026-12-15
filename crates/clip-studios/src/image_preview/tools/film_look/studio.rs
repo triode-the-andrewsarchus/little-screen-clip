@@ -630,7 +630,7 @@ impl ImagePreviewState {
                                         .map(|label| crate::ui_ext::equal_button_width(ui, &[*label], false).max(36.0))
                                         .sum::<f32>()
                                     + if self.undo_stack.is_empty() { 0.0 } else {
-                                        crate::ui_ext::equal_button_width(ui, &["⟲ Undo (Ctrl+Z)"], false)
+                                        crate::ui_ext::equal_button_width(ui, &["Undo (Ctrl+Z)"], true)
                                     };
                                 // Reserve buttons, value fields, the WB label, and inter-control spacing.
                                 let slider_w = ((ui.available_width() - button_width - 300.0) / 6.0 - 50.0)
@@ -848,9 +848,10 @@ impl ImagePreviewState {
                                             self.film_sim_state.enable_grain = true;
                                             self.film_sim_state.style = FilmStyle::Accurate;
                                             self.film_sim_state.mark_dirty();
-                                            self.show_toast(
-                                                "⟲ All parameters reset to defaults",
-                                            );
+                                            self.show_toast(crate::ui_ext::StatusMessage::new(
+                                                crate::icons::Icon::Undo,
+                                                "All parameters reset to defaults",
+                                            ));
                                         }
 
                                         ui.add_space(crate::ui_ext::SPACE_XS);

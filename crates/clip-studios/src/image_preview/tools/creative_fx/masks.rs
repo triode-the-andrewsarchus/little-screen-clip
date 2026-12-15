@@ -886,17 +886,20 @@ impl ImagePreviewState {
 
         ui.add_space(crate::ui_ext::SPACE_XS);
         let invert_text = match (config.source, config.invert) {
-            (CreativeFxMaskSource::DepthMap, true) => "⇄ Invert Mask: ON (Far / Background)",
-            (CreativeFxMaskSource::DepthMap, false) => "⇄ Invert Mask: OFF (Near / Foreground)",
-            (CreativeFxMaskSource::BackgroundRemovalAlpha, true) => {
-                "⇄ Invert Mask: ON (Background)"
-            }
+            (CreativeFxMaskSource::DepthMap, true) => "Invert Mask: ON (Far / Background)",
+            (CreativeFxMaskSource::DepthMap, false) => "Invert Mask: OFF (Near / Foreground)",
+            (CreativeFxMaskSource::BackgroundRemovalAlpha, true) => "Invert Mask: ON (Background)",
             (CreativeFxMaskSource::BackgroundRemovalAlpha, false) => {
-                "⇄ Invert Mask: OFF (Foreground)"
+                "Invert Mask: OFF (Foreground)"
             }
         };
-        let invert_button = crate::ui_ext::mode_tab_button(invert_text, config.invert, palette)
-            .min_size(Vec2::new(full_w, crate::ui_ext::CONTROL_HEIGHT));
+        let invert_button = crate::ui_ext::mode_tab_button_icon(
+            Some(crate::icons::Icon::Swap),
+            invert_text,
+            config.invert,
+            palette,
+        )
+        .min_size(Vec2::new(full_w, crate::ui_ext::CONTROL_HEIGHT));
         if ui
             .add(invert_button)
             .on_hover_text("Swap the foreground and background mask regions")

@@ -278,7 +278,12 @@ fn stage_row(
             focus.selected = index;
         }
         let remove = ui
-            .small_button("×")
+            .add(
+                Button::image(
+                    crate::icons::Icon::Close.image_tinted(12.0, ui.visuals().text_color()),
+                )
+                .small(),
+            )
             .on_hover_text(format!("Remove {name}"))
             .clicked();
         RowAction {

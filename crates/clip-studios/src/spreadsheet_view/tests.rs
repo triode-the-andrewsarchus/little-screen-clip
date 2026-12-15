@@ -124,6 +124,43 @@ fn rendered_text_position(output: &egui::FullOutput, host: egui::Rect, text: &st
         .unwrap_or_else(|| panic!("could not find rendered {text:?} in {host:?}"))
 }
 
+fn inline_next_sheet_button_center(output: &egui::FullOutput, host: egui::Rect) -> egui::Pos2 {
+    fn collect_candidates(
+        shape: &egui::epaint::Shape,
+        host: egui::Rect,
+        candidates: &mut Vec<egui::Rect>,
+    ) {
+        match shape {
+            egui::epaint::Shape::Vec(children) => {
+                for child in children {
+                    collect_candidates(child, host, candidates);
+                }
+            }
+            egui::epaint::Shape::Rect(rect_shape)
+                if host.contains(rect_shape.rect.center())
+                    && rect_shape.rect.top() < host.top() + 36.0
+                    && rect_shape.rect.width() >= 14.0
+                    && rect_shape.rect.width() <= 40.0
+                    && rect_shape.rect.height() >= 14.0
+                    && rect_shape.rect.height() <= 36.0 =>
+            {
+                candidates.push(rect_shape.rect);
+            }
+            _ => {}
+        }
+    }
+
+    let mut candidates = Vec::new();
+    for shape in &output.shapes {
+        collect_candidates(&shape.shape, host, &mut candidates);
+    }
+    candidates
+        .into_iter()
+        .max_by(|a, b| a.center().x.total_cmp(&b.center().x))
+        .unwrap_or_else(|| panic!("could not find inline next-sheet button in {host:?}"))
+        .center()
+}
+
 fn pointer_click_events(position: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
     vec![
         egui::Event::PointerMoved(position),
@@ -162,7 +199,7 @@ fn inline_spreadsheet_previews_share_data_with_independent_navigation() {
     assert!(second_first_cell_clip.min.x >= rects[1].min.x);
     assert!(second_first_cell_clip.max.x <= rects[1].max.x);
     assert!(second_first_cell_clip.width() <= INLINE_SPREADSHEET_COLUMN_WIDTH + 1.0);
-    let next_position = rendered_text_position(&initial, rects[0], "›");
+    let next_position = inline_next_sheet_button_center(&initial, rects[0]);
     render_inline_pair(
         &ctx,
         &mut first,
@@ -323,7 +360,7 @@ fn inline_spreadsheet_navigation_stays_one_row_for_many_sheets() {
         "grid should remain visible below a single navigation row"
     );
 
-    let next_position = rendered_text_position(&output, rects[0], "›");
+    let next_position = inline_next_sheet_button_center(&output, rects[0]);
     render_inline_pair(
         &ctx,
         &mut first,

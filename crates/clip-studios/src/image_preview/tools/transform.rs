@@ -9,7 +9,10 @@ impl ImagePreviewState {
         self.dirty_texture = true;
         self.crop_state.normalized_rect =
             Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
-        self.show_toast("⟳ Rotated 90° Clockwise");
+        self.show_toast(crate::ui_ext::StatusMessage::new(
+            crate::icons::Icon::RotateCw,
+            "Rotated 90° Clockwise",
+        ));
     }
 
     pub fn rotate_ccw(&mut self) {
@@ -20,7 +23,10 @@ impl ImagePreviewState {
         self.dirty_texture = true;
         self.crop_state.normalized_rect =
             Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
-        self.show_toast("⟲ Rotated 90° Counter-Clockwise");
+        self.show_toast(crate::ui_ext::StatusMessage::new(
+            crate::icons::Icon::RotateCcw,
+            "Rotated 90° Counter-Clockwise",
+        ));
     }
 
     pub fn rotate_180(&mut self) {
@@ -43,7 +49,10 @@ impl ImagePreviewState {
         self.current_rgba = Arc::new(image::imageops::flip_horizontal(self.current_rgba.as_ref()));
         self.mark_pixels_changed();
         self.dirty_texture = true;
-        self.show_toast("⇆ Flipped Horizontally");
+        self.show_toast(crate::ui_ext::StatusMessage::new(
+            crate::icons::Icon::FlipHorizontal,
+            "Flipped Horizontally",
+        ));
     }
 
     pub fn flip_vertical(&mut self) {
@@ -52,7 +61,10 @@ impl ImagePreviewState {
         self.current_rgba = Arc::new(image::imageops::flip_vertical(self.current_rgba.as_ref()));
         self.mark_pixels_changed();
         self.dirty_texture = true;
-        self.show_toast("⇅ Flipped Vertically");
+        self.show_toast(crate::ui_ext::StatusMessage::new(
+            crate::icons::Icon::FlipVertical,
+            "Flipped Vertically",
+        ));
     }
 
     pub(crate) fn render_transform_toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {

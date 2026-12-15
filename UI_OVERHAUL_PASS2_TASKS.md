@@ -103,7 +103,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
 - [x] **D1 — Clean copy, Debug leaks, engine jargon, fake progress bars & trailing `\n` tooltips**:
   - Strip Rust `Debug` leaks, library/engine jargon, fake looping progress bars, verbose tutorial/disclaimer paragraphs, and trailing `\n` tooltips across `clip-workbench`, `clip-studios`, and `clip-file-manager`.
 
-- [ ] **D2 — Replace Unicode UI glyphs with `Icon::*` SVGs or painted swatches**:
+- [x] **D2 — Replace Unicode UI glyphs with `Icon::*` SVGs or painted swatches**:
   - Convert `×`, `›`, `‹`, `↑`, `↓`, `▸`, `↶`, `↷`, `⇄`, `⟳`, `✦`, `█`, `●`, `■`, `↗` across `clip-workbench`, `clip-studios`, and `clip-file-manager`.
 
 - [ ] **D3 — Fix dark-only hardcoded `Color32` fills bypassing `WorkbenchColors`**:

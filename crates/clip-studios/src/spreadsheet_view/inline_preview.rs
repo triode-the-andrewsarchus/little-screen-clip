@@ -108,6 +108,7 @@ impl InlineSpreadsheetPreview {
             .inner_margin(egui::Margin::from(crate::ui_ext::SPACE_SM))
             .show(&mut content, |ui| {
                 if data.sheets.len() > 1 {
+                    let nav_colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(palette);
                     ui.push_id(id, |ui| {
                         let label_width = (ui.available_width()
                             - 2.0 * ui.spacing().interact_size.x
@@ -117,10 +118,16 @@ impl InlineSpreadsheetPreview {
                             if ui
                                 .add_enabled(
                                     active_sheet_idx > 0,
-                                    clip_ui::buttons::ButtonRole::Secondary
-                                        .button("‹", palette)
-                                        .min_size(Vec2::ZERO),
+                                    crate::ui_ext::icon_button(
+                                        crate::icons::Icon::ArrowLeft,
+                                        12.0,
+                                        nav_colors.raised,
+                                        Some(nav_colors.text_secondary),
+                                        palette,
+                                    )
+                                    .min_size(Vec2::splat(ui.spacing().interact_size.y)),
                                 )
+                                .on_hover_text("Previous sheet")
                                 .clicked()
                             {
                                 active_sheet_idx -= 1;
@@ -140,10 +147,16 @@ impl InlineSpreadsheetPreview {
                             if ui
                                 .add_enabled(
                                     active_sheet_idx + 1 < data.sheets.len(),
-                                    clip_ui::buttons::ButtonRole::Secondary
-                                        .button("›", palette)
-                                        .min_size(Vec2::ZERO),
+                                    crate::ui_ext::icon_button(
+                                        crate::icons::Icon::ArrowRight,
+                                        12.0,
+                                        nav_colors.raised,
+                                        Some(nav_colors.text_secondary),
+                                        palette,
+                                    )
+                                    .min_size(Vec2::splat(ui.spacing().interact_size.y)),
                                 )
+                                .on_hover_text("Next sheet")
                                 .clicked()
                             {
                                 active_sheet_idx += 1;

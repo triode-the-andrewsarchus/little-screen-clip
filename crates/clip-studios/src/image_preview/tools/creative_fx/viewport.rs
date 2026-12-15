@@ -518,7 +518,10 @@ impl ImagePreviewState {
                                 }
                                 self.creative_fx_state.selected_preset_name = "Default".to_string();
                                 self.creative_fx_state.mark_dirty();
-                                self.show_toast("⟲ Parameters reset to defaults");
+                                self.show_toast(crate::ui_ext::StatusMessage::new(
+                                    crate::icons::Icon::Undo,
+                                    "Parameters reset to defaults",
+                                ));
                             }
 
                             if self.creative_fx_state.last_render_duration_ms > 0 {

@@ -214,7 +214,7 @@ impl NodeCanvasState {
             self.redo_stack.push(self.graph.clone());
             self.graph = prev;
             self.prune_script_editors();
-            self.status_message = Some(("↶ Undo".to_string(), false));
+            self.status_message = Some(("Undo".to_string(), false));
         }
     }
 
@@ -224,7 +224,7 @@ impl NodeCanvasState {
             self.undo_stack.push(self.graph.clone());
             self.graph = next;
             self.prune_script_editors();
-            self.status_message = Some(("↷ Redo".to_string(), false));
+            self.status_message = Some(("Redo".to_string(), false));
         }
     }
 

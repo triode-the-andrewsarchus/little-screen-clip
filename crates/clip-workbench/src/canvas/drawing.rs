@@ -400,11 +400,9 @@ pub(super) fn render_node_card(
         Some(close_color),
         palette,
     );
-    painter.text(
-        close_rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "×",
-        egui::FontId::monospace(14.0 * zoom),
+    crate::icons::Icon::Close.paint(
+        painter,
+        Rect::from_center_size(close_rect.center(), Vec2::splat(12.0 * zoom)),
         close_col,
     );
 

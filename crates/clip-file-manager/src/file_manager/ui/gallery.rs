@@ -170,15 +170,15 @@ impl FileManager {
 
     fn masonry_toolbar(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let is_time = self.sort.column == super::super::sorting::Column::Modified;
-        let sort_label = match (self.sort.column, self.sort.descending) {
-            (super::super::sorting::Column::Modified, true) => "Sort: Date ↓",
-            (super::super::sorting::Column::Modified, false) => "Sort: Date ↑",
-            (super::super::sorting::Column::Name, false) => "Sort: Name (A-Z)",
-            (super::super::sorting::Column::Name, true) => "Sort: Name (Z-A)",
-            _ => "Sort: Date ↓",
+        let (sort_icon, sort_label) = match (self.sort.column, self.sort.descending) {
+            (super::super::sorting::Column::Modified, true) => (Icon::ArrowDown, "Sort: Date"),
+            (super::super::sorting::Column::Modified, false) => (Icon::ArrowUp, "Sort: Date"),
+            (super::super::sorting::Column::Name, false) => (Icon::ArrowUp, "Sort: Name (A-Z)"),
+            (super::super::sorting::Column::Name, true) => (Icon::ArrowDown, "Sort: Name (Z-A)"),
+            _ => (Icon::ArrowDown, "Sort: Date"),
         };
         let sort_resp = ui
-            .add(ButtonRole::Secondary.button(sort_label, palette))
+            .add(ButtonRole::Secondary.button_with_icon(Some(sort_icon), sort_label, palette))
             .on_hover_text("Switch photo sorting between Date and Name. Right-click for options.");
         if sort_resp.clicked() {
             let next_col = if is_time {

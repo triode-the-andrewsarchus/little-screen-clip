@@ -17,7 +17,10 @@ impl ImagePreviewState {
         if let Some(prev) = self.undo_stack.pop() {
             self.redo_stack.push(self.current_rgba.clone());
             self.restore_history_pixels(prev);
-            self.show_toast("⟲ Undone");
+            self.show_toast(crate::ui_ext::StatusMessage::new(
+                crate::icons::Icon::Undo,
+                "Undone",
+            ));
         } else {
             self.show_toast("Nothing to undo");
         }
@@ -27,7 +30,10 @@ impl ImagePreviewState {
         if let Some(next) = self.redo_stack.pop() {
             self.undo_stack.push(self.current_rgba.clone());
             self.restore_history_pixels(next);
-            self.show_toast("⟳ Redone");
+            self.show_toast(crate::ui_ext::StatusMessage::new(
+                crate::icons::Icon::Redo,
+                "Redone",
+            ));
         }
     }
 

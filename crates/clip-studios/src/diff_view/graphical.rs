@@ -217,7 +217,10 @@ fn labels(ui: &mut Ui, mode: Mode, labels: [&str; 2], colors: [Color32; 2], blin
         for (index, (ui, label)) in columns.iter_mut().zip(labels).enumerate() {
             ui.horizontal(|ui| {
                 if matches!(mode, Mode::Overlay | Mode::SideBySide) {
-                    ui.colored_label(colors[index], "■");
+                    let (swatch, _) =
+                        ui.allocate_exact_size(egui::Vec2::splat(10.0), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(swatch, egui::CornerRadius::same(2), colors[index]);
                 }
                 ui.add(egui::Label::new(format!("{} · {label}", ["A", "B"][index])).truncate())
                     .on_hover_text(label);

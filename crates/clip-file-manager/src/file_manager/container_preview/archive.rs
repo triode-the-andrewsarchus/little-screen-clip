@@ -295,11 +295,20 @@ impl Viewer {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show_rows(ui, 26.0, rows.len(), |ui, range| {
                     for (name, directory, ordinal) in &rows[range] {
-                        let label = format!("{} {}", if *directory { "▸" } else { "" }, name);
-                        if ui
-                            .selectable_label(!directory && *ordinal == self.selected, label)
-                            .clicked()
-                        {
+                        let selected = !directory && *ordinal == self.selected;
+                        let response = if *directory {
+                            ui.add(
+                                egui::Button::image_and_text(
+                                    Icon::Folder.image_tinted(14.0, ui.visuals().text_color()),
+                                    name,
+                                )
+                                .frame(false)
+                                .truncate(),
+                            )
+                        } else {
+                            ui.selectable_label(selected, name)
+                        };
+                        if response.clicked() {
                             if *directory {
                                 self.folder = if self.folder.is_empty() {
                                     name.clone()

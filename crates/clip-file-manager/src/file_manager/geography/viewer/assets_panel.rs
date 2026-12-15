@@ -1163,7 +1163,8 @@ fn render_license_row(
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.hyperlink_to("Source ↗", url);
+                    ui.hyperlink_to("Source", url);
+                    crate::icons::Icon::Link.ui(ui, 12.0, colors.accent);
                     if let Some(license) = license {
                         badge_pill(ui, license, None, palette);
                     }

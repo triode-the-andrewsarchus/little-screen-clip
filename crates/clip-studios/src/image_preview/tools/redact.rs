@@ -599,7 +599,10 @@ impl ImagePreviewState {
             super::sam::stamp_sam_mask_on_inpaint_mask(target, &mask, val);
             self.update_inpaint_mask_texture(ctx);
             if val > 0 {
-                self.show_toast("✦ Object added to inpaint mask");
+                self.show_toast(crate::ui_ext::StatusMessage::new(
+                    crate::icons::Icon::Sparkles,
+                    "Object added to inpaint mask",
+                ));
             } else {
                 self.show_toast("Object erased from inpaint mask");
             }
@@ -702,7 +705,10 @@ impl ImagePreviewState {
             self.metadata = None;
         }
 
-        self.show_toast(format!("█ Burned {} redaction bars into image", count));
+        self.show_toast(crate::ui_ext::StatusMessage::new(
+            crate::icons::Icon::Shield,
+            format!("Burned {count} redaction bars into image"),
+        ));
     }
 
     /// Deletes the currently selected redaction bar.
