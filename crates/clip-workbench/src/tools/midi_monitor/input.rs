@@ -71,6 +71,18 @@ pub struct Worker {
 }
 impl Worker {
     pub fn start(selection: Selection) -> Result<Self, String> {
+        Self::listen(selection, None)
+    }
+    pub fn instrument(ctx: &egui::Context) -> Result<Self, String> {
+        Self::listen(
+            Selection {
+                all: true,
+                ..Default::default()
+            },
+            Some(ctx.clone()),
+        )
+    }
+    fn listen(selection: Selection, wake: Option<egui::Context>) -> Result<Self, String> {
         let (requests, rx) = mpsc::channel();
         let (inventory, ports) = mpsc::channel();
         let (tx, events) = mpsc::sync_channel(4096);
@@ -83,9 +95,19 @@ impl Worker {
                 let mut selected = selection;
                 let mut connections = BTreeMap::new();
                 loop {
-                    let snapshot = refresh(&selected, &mut connections, &tx, &output, start);
+                    let snapshot = refresh(
+                        &selected,
+                        &mut connections,
+                        &tx,
+                        &output,
+                        start,
+                        wake.as_ref(),
+                    );
                     if inventory.send(snapshot).is_err() {
                         break;
+                    }
+                    if let Some(ctx) = &wake {
+                        ctx.request_repaint();
                     }
                     match rx.recv_timeout(Duration::from_secs(2)) {
                         Ok(s) => selected = rx.try_iter().last().unwrap_or(s),
@@ -114,6 +136,7 @@ fn refresh(
     tx: &SyncSender<Packet>,
     dropped: &Arc<AtomicU64>,
     start: Instant,
+    wake: Option<&egui::Context>,
 ) -> Inventory {
     let mut snapshot = Inventory {
         names: Default::default(),
@@ -142,7 +165,7 @@ fn refresh(
             continue;
         }
         let name = snapshot.names[&id].clone();
-        match subscribe(p, tx.clone(), dropped.clone(), start) {
+        match subscribe(p, tx.clone(), dropped.clone(), start, wake.cloned()) {
             Ok(c) => {
                 connections.insert(id, (name, c));
             }
@@ -157,6 +180,7 @@ fn subscribe(
     tx: SyncSender<Packet>,
     dropped: Arc<AtomicU64>,
     start: Instant,
+    wake: Option<egui::Context>,
 ) -> Result<MidiInputConnection<()>, String> {
     let mut input = MidiInput::new("Little Clip MIDI").map_err(|e| e.to_string())?;
     input.ignore(Ignore::None);
@@ -166,6 +190,14 @@ fn subscribe(
             &port,
             "Monitor",
             move |timestamp, bytes, _| {
+                if wake.is_some()
+                    && !matches!(
+                        bytes,
+                        [0x80..=0x9f, _, _] | [0xb0..=0xbf, 64 | 120 | 121 | 123, _] | [0xff]
+                    )
+                {
+                    return;
+                }
                 let packet = Packet {
                     device: device.clone(),
                     timestamp,
@@ -175,6 +207,9 @@ fn subscribe(
                 };
                 if tx.try_send(packet).is_err() {
                     dropped.fetch_add(1, Relaxed);
+                }
+                if let Some(ctx) = &wake {
+                    ctx.request_repaint();
                 }
             },
             (),

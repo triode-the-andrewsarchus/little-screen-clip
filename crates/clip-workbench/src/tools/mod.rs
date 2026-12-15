@@ -169,6 +169,7 @@ impl Tools {
         }
         self.audio.suspend();
         if index == midi {
+            self.midi.enter();
             self.midi.show(ui);
         } else {
             self.sampler.show(ui, &config.live_audio);

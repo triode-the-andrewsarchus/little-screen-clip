@@ -41,7 +41,9 @@ fn finger(p: &Painter, tip: Pos2) {
 }
 
 impl Rig {
-    pub(super) fn diagram(&mut self, ui: &mut Ui, length: f32, fret: i32) {
+    pub(super) fn diagram(&mut self, ui: &mut Ui, string: StringModel, fret: i32) {
+        let length = string.mm;
+        let spacing = self.spacing(string.site.layout);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.), Sense::hover());
         let line = r.shrink2(vec2(79., 0.));
         let y = r.top() + 33.;
@@ -127,15 +129,16 @@ impl Rig {
             }
             remaining -= 1;
             let right = line.right() - 12. - remaining as f32 * 24.;
-            let center = pos2(x(pickup.distance).min(right).max(left), y + 13.);
+            let distance = pickup.at(string.site, spacing);
+            let center = pos2(x(distance).min(right).max(left), y + 13.);
             left = center.x + 24.;
-            let ink = if active && pickup.distance <= length {
+            let ink = if active && (0.0..=length).contains(&distance) {
                 color
             } else {
                 Color32::GRAY
             };
-            if let Some(d) = marker(name, pickup.distance, ink, center) {
-                pickup.distance = d.clamp(5., 320.);
+            if let Some(d) = marker(name, distance, ink, center) {
+                pickup.distance = (pickup.distance + d - distance).clamp(5., 320.);
             }
         }
     }

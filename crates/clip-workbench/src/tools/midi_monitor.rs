@@ -1,7 +1,7 @@
-//! Receive-only multi-device MIDI diagnostics. Capturing is always opt-in.
+//! Receive-only multi-device MIDI diagnostics. Listen on entry until disconnected.
 mod decoder;
 mod example;
-mod input;
+pub(super) mod input;
 mod mode;
 mod scope;
 use decoder::{CLOCK, NOTES, Port, SYSEX, TYPES};
@@ -88,6 +88,7 @@ impl Entry {
 
 #[derive(Default)]
 pub(super) struct State {
+    entered: bool,
     worker: Option<Worker>,
     selection: Selection,
     known: BTreeMap<String, Arc<str>>,
@@ -114,6 +115,10 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn suspend(&mut self) {
+        self.entered = false;
+        self.disconnect();
+    }
+    fn disconnect(&mut self) {
         self.worker = None;
         self.connected.clear();
         self.scope.stop();
@@ -220,6 +225,14 @@ impl State {
         self.worker.is_some() || self.total > 0 || !self.known.is_empty()
     }
 
+    // Only the live workbench owns subscriptions. Rendering a captured
+    // performance for review must not start a new session or clear its data.
+    pub(super) fn enter(&mut self) {
+        if !self.entered && !self.example {
+            self.entered = true;
+            self.start(true);
+        }
+    }
     pub(super) fn show(&mut self, ui: &mut Ui) {
         self.poll();
         if self.worker.is_some() {
@@ -276,7 +289,11 @@ impl State {
     fn session_bar(&mut self, ui: &mut Ui) {
         if self.worker.is_some() {
             if ui.button("Disconnect").clicked() {
-                self.suspend();
+                self.disconnect();
+            }
+            if self.total == 0 && ui.button("Offline performance").clicked() {
+                self.disconnect();
+                self.example();
             }
             ui.label(format!(
                 "{} inputs   {} events",
@@ -286,8 +303,7 @@ impl State {
         } else if self.example {
             ui.colored_label(ui.visuals().warn_fg_color, "Offline playback");
             if ui.button("Close").clicked() {
-                self.reset();
-                self.known.clear();
+                self.start(true);
             }
         } else {
             ui.weak("Stopped");

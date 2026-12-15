@@ -1,35 +1,93 @@
 //! Ideal plucked-string velocity sampled by the active magnetic pickups.
+mod circuit;
+mod details;
 mod diagram;
+mod placement;
+use super::vibration::Site;
 use super::*;
+use circuit::{Coil, Harness};
 use std::f32::consts::PI;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
+#[serde(from = "StoredPickup")]
 struct Pickup {
     kind: usize,
     distance: f32,
     gain: f32,
+    angle: f32,
+    split_mm: f32,
+    coil: Coil,
+}
+#[derive(serde::Deserialize)]
+struct StoredPickup {
+    kind: usize,
+    distance: f32,
+    gain: f32,
+    #[serde(default)]
+    angle: f32,
+    #[serde(default = "default_split")]
+    split_mm: f32,
+    coil: Option<Coil>,
+}
+impl From<StoredPickup> for Pickup {
+    fn from(p: StoredPickup) -> Self {
+        Self {
+            kind: p.kind,
+            distance: p.distance,
+            gain: p.gain,
+            angle: p.angle,
+            split_mm: p.split_mm,
+            coil: p.coil.unwrap_or_else(|| Coil::typical(p.kind)),
+        }
+    }
+}
+fn default_split() -> f32 {
+    20.
 }
 
 const MIDDLE: Color32 = Color32::from_rgb(210, 155, 249);
-const KINDS: [&str; 4] = ["Off", "Single coil", "P-90", "Humbucker"];
+const KINDS: [&str; 5] = ["Off", "Single coil", "P-90", "Humbucker", "Split P"];
 
 impl Pickup {
-    fn response(&self, k: f32, length: f32) -> f32 {
+    fn new(kind: usize, distance: f32, gain: f32) -> Self {
+        Self {
+            kind,
+            distance,
+            gain,
+            angle: 0.,
+            split_mm: 20.,
+            coil: Coil::typical(kind),
+        }
+    }
+
+    fn valid(&self) -> bool {
+        self.kind < KINDS.len()
+            && self.coil.valid()
+            && (-30.0..=30.).contains(&self.angle)
+            && (-40.0..=40.).contains(&self.split_mm)
+            && (5.0..=320.).contains(&self.distance)
+            && (0.0..=1.).contains(&self.gain)
+    }
+
+    fn response(&self, k: f32, length: f32, distance: f32) -> (f32, f32) {
         let (width, spacing) = match self.kind {
             1 => (6., 0.),
             2 => (13., 0.),
             3 => (7., 18.),
-            _ => return 0.,
+            4 => (10., 0.),
+            _ => return (0., 0.),
         };
-        // The string beyond the stop or bridge contributes no motion.
+        let cos = self.angle.to_radians().cos();
+        let width = width / cos;
+        let half = spacing / (2. * cos);
         let sample = |center: f32| {
             let lo = (center - width * 0.5).clamp(0., length);
             let hi = (center + width * 0.5).clamp(0., length);
             ((k * lo).cos() - (k * hi).cos()) / (k * width)
         };
-        self.gain
-            * 0.5
-            * (sample(self.distance - spacing * 0.5) + sample(self.distance + spacing * 0.5))
+        let a = sample(distance - half);
+        let b = sample(distance + half);
+        ((a + b) * 0.5, (a * a + b * b) * 0.5)
     }
 
     fn edit(&mut self, ui: &mut Ui, id: &str, color: Color32) {
@@ -39,6 +97,7 @@ impl Pickup {
                 egui::Label::new(RichText::new(id).color(trace_color(ui, color)))
                     .halign(egui::Align::Min),
             );
+            let old = self.kind;
             egui::ComboBox::from_id_salt(id)
                 .width(122.)
                 .selected_text(KINDS[self.kind])
@@ -47,7 +106,14 @@ impl Pickup {
                         ui.selectable_value(&mut self.kind, i, *name);
                     }
                 });
+            if old != self.kind && self.kind != 0 {
+                self.coil = Coil::typical(self.kind);
+                if self.kind == 4 && self.split_mm == 0. {
+                    self.split_mm = 20.;
+                }
+            }
             ui.add_enabled_ui(self.kind != 0, |ui| {
+                details::toggle(ui, id);
                 ui.add(
                     egui::DragValue::new(&mut self.distance)
                         .range(5.0..=320.)
@@ -70,6 +136,8 @@ impl Pickup {
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Rig {
+    harness: Harness,
+    spacing_mm: Option<f32>,
     middle: Pickup,
     switch: Switch,
     volume: f32,
@@ -78,30 +146,20 @@ pub struct Rig {
     neck: Pickup,
     reverse: bool,
     pluck: f32,
-    force: f32,
+    pub(super) force: f32,
 }
 
 impl Default for Rig {
     fn default() -> Self {
         Self {
-            middle: Pickup {
-                kind: 0,
-                distance: 100.,
-                gain: 0.85,
-            },
+            harness: Harness::default(),
+            spacing_mm: None,
+            middle: Pickup::new(0, 100., 0.85),
             switch: Switch::Center,
             volume: 0.8,
             tone: 1.,
-            bridge: Pickup {
-                kind: 1,
-                distance: 42.,
-                gain: 1.,
-            },
-            neck: Pickup {
-                kind: 3,
-                distance: 158.,
-                gain: 0.7,
-            },
+            bridge: Pickup::new(1, 42., 1.),
+            neck: Pickup::new(3, 158., 0.7),
             reverse: false,
             pluck: 0.19,
             force: 1.,
@@ -132,44 +190,25 @@ impl Switch {
 
 impl Rig {
     pub(super) fn valid(&self) -> bool {
-        (0.01..=0.99).contains(&self.pluck)
+        self.harness.valid()
+            && self.spacing_mm.is_none_or(|s| (6.0..=25.).contains(&s))
+            && (0.01..=0.99).contains(&self.pluck)
             && (0.1..=3.).contains(&self.force)
             && (0.0..=1.).contains(&self.volume)
             && (0.0..=1.).contains(&self.tone)
             && (self.middle.kind != 0
                 || !matches!(self.switch, Switch::NeckMiddle | Switch::MiddleBridge))
-            && [&self.neck, &self.middle, &self.bridge].iter().all(|p| {
-                p.kind < KINDS.len()
-                    && (5.0..=320.).contains(&p.distance)
-                    && (0.0..=1.).contains(&p.gain)
-            })
-    }
-
-    fn response(&self, n: usize, length: f32) -> f32 {
-        let h = n as f32 * PI;
-        let [neck, middle, bridge] = self.switch.active(self.middle.kind != 0);
-        let sample = |p: &Pickup, on| {
-            if on {
-                p.response(h / length, length)
-            } else {
-                0.
-            }
-        };
-        let n = sample(&self.neck, neck);
-        sample(&self.bridge, bridge)
-            + sample(&self.middle, middle)
-            + if self.reverse { -n } else { n }
+            && [&self.neck, &self.middle, &self.bridge]
+                .into_iter()
+                .all(Pickup::valid)
     }
 
     pub(super) fn partials(&self, string: StringModel) -> impl Iterator<Item = Mode> + '_ {
-        let rolloff = (1. - self.tone).powi(3) / 400.;
         string
             .modes(self.pluck, self.force)
             .enumerate()
             .map(move |(i, mut mode)| {
-                let ratio = mode.hz * rolloff;
-                mode.level *=
-                    self.response(i + 1, string.mm) * self.volume / (1. + ratio * ratio).sqrt();
+                self.load_mode(string, i + 1, &mut mode);
                 mode
             })
     }
@@ -182,7 +221,7 @@ impl Rig {
         reference: f32,
         solo: &str,
     ) {
-        self.diagram(ui, string.mm, fret);
+        self.diagram(ui, string, fret);
         if ui.available_width() > 1140. && ui.available_height() < 470. {
             ui.columns(2, |cols| {
                 self.controls(&mut cols[0]);
@@ -192,6 +231,7 @@ impl Rig {
             self.controls(ui);
             self.chart(ui, string, reference, solo);
         }
+        self.details(ui, string.site);
     }
 
     fn selector(&mut self, ui: &mut Ui) {
@@ -221,7 +261,7 @@ impl Rig {
             };
             ui.vertical(|ui| {
                 ui.set_width(width);
-                ui.spacing_mut().slider_width = (width - 405.).max(77.);
+                ui.spacing_mut().slider_width = (width - 430.).max(50.);
                 self.selector(ui);
                 self.neck.edit(ui, "Neck", AQUA);
                 let old = self.middle.kind;
@@ -333,7 +373,7 @@ impl Rig {
                 .is_some_and(|pt| (pt.x - x).abs() < width / 2.)
             {
                 label = format!(
-                    "{solo}  ·  #{n}   {}   {freq:.1} Hz   {db:.1} dB   +{:.1} cents",
+                    "{solo}  ·  #{n}   {}   {freq:.1} Hz   {db:.1} dB   {:+.1} cents",
                     tuner::label(midi),
                     1200. * (freq / (string.hz * n as f32)).log2()
                 );
@@ -346,7 +386,14 @@ impl Rig {
 
 fn dial(ui: &mut Ui, name: &str, value: &mut f32, reset: f32, wide: bool) {
     let radius = if wide { 30. } else { 19. };
-    let (r, res) = ui.allocate_exact_size(vec2(82., radius * 2. + 27.), Sense::click_and_drag());
+    let (r, _) = ui.allocate_exact_size(vec2(82., radius * 2. + 27.), Sense::hover());
+    let gear = Rect::from_center_size(r.right_top() + vec2(-7., 8.), vec2(21., 21.));
+    let res = ui.interact(
+        r.shrink2(vec2(11., 0.)),
+        ui.scope_id().with(name),
+        Sense::click_and_drag(),
+    );
+    details::gear(ui, name, gear);
     if res.double_clicked() {
         *value = reset;
     }
@@ -404,15 +451,15 @@ mod tests {
         rig.pluck = 0.13;
         rig.neck.kind = 0;
         rig.bridge.distance = 160.;
-        assert!(rig.response(2, 640.).abs() > 0.1);
-        assert!(rig.response(2, 320.).abs() < 1e-5);
+        assert!(rig.bridge.response(2. * PI / 640., 640., 160.).0.abs() > 0.1);
+        assert!(rig.bridge.response(2. * PI / 320., 320., 160.).0.abs() < 1e-5);
         rig.neck = rig.bridge.clone();
         rig.reverse = true;
-        assert_eq!(rig.response(1, 640.), 0.);
+        assert_eq!(signal(&rig, 0), 0.);
     }
 
     #[test]
-    fn selector_sums_only_the_active_coils_and_tone_rolls_off_highs() {
+    fn selector_loads_only_the_active_coils_and_tone_rolls_off_highs() {
         use Switch::*;
         let mut rig = Rig::default();
         rig.middle.kind = 1;
@@ -429,10 +476,9 @@ mod tests {
         let mb = sound(MiddleBridge);
         assert_ne!(n, m);
         assert_ne!(m, b);
-        for i in 0..n.len() {
-            assert!((n[i] + m[i] - nm[i]).abs() < 1e-6);
-            assert!((m[i] + b[i] - mb[i]).abs() < 1e-6);
-        }
+        assert_ne!(nm, m);
+        assert_ne!(mb, b);
+        assert_ne!(nm, mb);
         rig.switch = Center;
         rig.tone = 0.;
         let dark = rig
@@ -454,8 +500,23 @@ mod tests {
         for key in ["switch", "middle", "tone", "volume", "force"] {
             data.as_table_mut().unwrap().remove(key);
         }
+        for id in ["bridge", "neck"] {
+            let old = data[id].as_table_mut().unwrap();
+            for key in ["angle", "coil", "split_mm"] {
+                old.remove(key);
+            }
+        }
+        data.as_table_mut().unwrap().remove("harness");
         let mut rig: Rig = data.try_into().unwrap();
         assert!(rig.valid());
+        assert!(rig.neck.coil == Coil::typical(3));
+        rig.neck.angle = 12.;
+        rig.neck.coil.turns = 9400;
+        rig.neck.coil.active = true;
+        rig.bridge.kind = 4;
+        rig.bridge.split_mm = -15.;
+        rig.harness.cap_nf = 47.;
+        rig.spacing_mm = Some(11.);
         assert_eq!(rig.switch.active(false), [true, false, true]);
         rig.middle.kind = 2;
         rig.switch = Switch::MiddleBridge;

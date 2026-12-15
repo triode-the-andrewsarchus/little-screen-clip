@@ -2,6 +2,7 @@
 //! own edits and undo stack while the workbench is open.
 mod board;
 mod library;
+mod midi;
 mod model;
 mod pickup;
 mod preview;
@@ -48,12 +49,14 @@ pub(in crate::tools::live_audio) struct Fretboard {
     units: strings::Units,
     pickups: bool,
     preview: preview::Preview,
+    midi: midi::Midi,
     library: library::Library,
 }
 
 impl Fretboard {
     pub(in crate::tools::live_audio) fn stop_preview(&mut self) {
         self.preview.stop();
+        self.midi = Default::default();
     }
 
     fn choices(bass: bool) -> &'static [usize] {
@@ -142,10 +145,13 @@ impl Fretboard {
             self.units.geometry(ui, neck);
             ui.separator();
             self.board.controls(ui, layout);
+            self.midi.control(ui);
         });
         ui.separator();
         self.board.key.controls(ui);
         let reference = music.reference_hz;
+        self.midi.poll(ui, &mut self.board, instrument, reference);
+        let neck = &mut instrument.neck;
         let clicked = self.board.show(ui, neck, reference);
         let pos = self.board.selection;
         let wire = neck.wires[pos.wire];
