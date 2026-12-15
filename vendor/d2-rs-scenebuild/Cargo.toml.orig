@@ -14,6 +14,8 @@ readme = "../../README.md"
 
 [features]
 default = []
+# The desktop renderer resolves bundled content offline.
+native-http = ["dep:reqwest", "dep:tokio"]
 # Oracle tier: tests that read Go-oracle artifacts regenerated into
 # oracle-cache/fixtures by scripts/regen-fixtures.py (docs/FIXTURES.md).
 oracle-fixtures = []
@@ -38,8 +40,8 @@ serde_json.workspace = true
 url = "2.5"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-reqwest.workspace = true
-tokio.workspace = true
+reqwest = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -24,9 +24,9 @@ mod latex;
 mod legend;
 mod markdown;
 mod metadata;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-http", not(target_arch = "wasm32")))]
 pub mod netpolicy;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-http", not(target_arch = "wasm32")))]
 pub mod netpolicy_client;
 mod pattern_sources;
 mod patterns;
@@ -90,7 +90,7 @@ use golib::geo;
 use golib::label::Position;
 use golib::shape::{self as libshape, Shape as _};
 use golib::svgpath;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-http", not(target_arch = "wasm32")))]
 pub use image_resolver::NativeImageHttpClient;
 pub use image_resolver::{
     IMAGE_HTTP_HEADERS, ImageAssetLimits, ImageAssetUsage, ImageCacheUsage, ImageFileReader,

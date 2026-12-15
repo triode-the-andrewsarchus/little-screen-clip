@@ -4,10 +4,10 @@ use super::{ImageAssetLimits, context, error, limit, quote};
 use crate::ImageResolveError;
 use d2_rs_core::CancellationToken;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-http", not(target_arch = "wasm32")))]
 #[path = "image_http_native.rs"]
 mod native;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-http", not(target_arch = "wasm32")))]
 pub use native::NativeImageHttpClient;
 
 pub const IMAGE_HTTP_HEADERS: [(&str, &str); 3] = [

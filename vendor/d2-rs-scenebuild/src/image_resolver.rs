@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use crate::{ImageKind, ImageResolveError, ImageResolver, ImageResource};
 #[path = "image_http.rs"]
 mod http;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-http", not(target_arch = "wasm32")))]
 pub use http::NativeImageHttpClient;
 pub use http::{IMAGE_HTTP_HEADERS, ImageHttpClient, ImageHttpResponse};
 #[path = "image_cache.rs"]
@@ -305,9 +305,9 @@ impl RasterImageResolver {
             base_dir: clean(&base_dir),
             limits,
             files,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "native-http", not(target_arch = "wasm32")))]
             http: Some(Arc::new(NativeImageHttpClient::default())),
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(not(all(feature = "native-http", not(target_arch = "wasm32"))))]
             http: None,
             owns_http_transport: true,
             session: Mutex::default(),
