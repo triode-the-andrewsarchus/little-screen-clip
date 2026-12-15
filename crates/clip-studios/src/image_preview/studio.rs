@@ -141,6 +141,23 @@ impl ImagePreviewState {
         }
     }
 
+    fn film_update_due(
+        ctx: &egui::Context,
+        dirty: &mut Option<std::time::Instant>,
+        delay_ms: u64,
+    ) -> bool {
+        let Some(start) = dirty else { return false };
+        let delay = std::time::Duration::from_millis(delay_ms);
+        let remaining = delay.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            *dirty = None;
+            true
+        } else {
+            ctx.request_repaint_after(remaining);
+            false
+        }
+    }
+
     fn tick_film_jobs(&mut self, ctx: &egui::Context) {
         if self.active_mode != ImageToolMode::FilmSim && !self.film_sim_state.initialized() {
             return;
@@ -161,27 +178,15 @@ impl ImagePreviewState {
                     retry_at.saturating_duration_since(std::time::Instant::now()),
                 );
             }
-            if let Some(dirty_at) = self.film_sim_state.params_dirty_at
-                && !self.film_sim_state.is_rendering
+            if !self.film_sim_state.is_rendering
+                && Self::film_update_due(ctx, &mut self.film_sim_state.params_dirty_at, 400)
             {
-                let delay = std::time::Duration::from_millis(400);
-                if dirty_at.elapsed() >= delay {
-                    self.film_sim_state.params_dirty_at = None;
-                    self.run_film_sim_render();
-                } else {
-                    ctx.request_repaint_after(delay.saturating_sub(dirty_at.elapsed()));
-                }
+                self.run_film_sim_render();
             }
-            if let Some(dirty_at) = self.film_sim_state.thumbnail_dirty_at
-                && !self.film_sim_state.is_generating_thumbnails
+            if !self.film_sim_state.is_generating_thumbnails
+                && Self::film_update_due(ctx, &mut self.film_sim_state.thumbnail_dirty_at, 500)
             {
-                let delay = std::time::Duration::from_millis(500);
-                if dirty_at.elapsed() >= delay {
-                    self.film_sim_state.thumbnail_dirty_at = None;
-                    self.run_thumbnail_batch();
-                } else {
-                    ctx.request_repaint_after(delay.saturating_sub(dirty_at.elapsed()));
-                }
+                self.run_thumbnail_batch();
             }
             self.retry_thumbnail_batch_if_due(BackgroundJobs::global());
             if let Some(retry_at) = self.film_sim_state.thumbnail_retry_at {
