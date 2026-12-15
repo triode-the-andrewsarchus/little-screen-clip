@@ -1,6 +1,7 @@
 //! Presets store instrument properties. The active scale and fret selection
 //! remain independent, so the player can compare the same pattern on two necks.
 use super::*;
+mod session;
 use little_clip_core::config::AppConfig;
 use serde::{Deserialize, Serialize};
 
@@ -110,6 +111,7 @@ struct Selection {
 
 #[derive(Default)]
 pub(super) struct Library {
+    session: session::Session,
     entries: Option<[Entries; 2]>,
     selected: Option<Selection>,
     previous: BTreeMap<Layout, (Option<Selection>, i32, bool)>,
@@ -195,7 +197,7 @@ impl Library {
     }
 
     fn write(&mut self, ui: &Ui, layout: Layout, name: String, preset: Option<Preset>) {
-        self.writer.start(ui, move || {
+        self.writer.start(ui.ctx(), move || {
             let value = preset
                 .as_ref()
                 .map(toml::Value::try_from)
@@ -211,8 +213,12 @@ impl Fretboard {
     pub(in crate::tools::live_audio) fn configure(
         &mut self,
         config: &little_clip_core::config::WorkbenchConfig,
+        music: &mut music::Music,
     ) {
-        self.library.entries.get_or_insert_with(|| {
+        if self.library.entries.is_some() {
+            return;
+        }
+        self.library.entries = Some({
             let mut entries = [Entries::new(), Entries::new()];
             for (name, value) in &config.guitars {
                 let p = Preset::decode(value);
@@ -231,6 +237,7 @@ impl Fretboard {
             }
             entries
         });
+        self.restore(config.fretboard.as_ref(), music);
     }
 
     pub(in crate::tools::live_audio) fn poll_settings(&mut self, ctx: &egui::Context) -> bool {
@@ -261,7 +268,7 @@ impl Fretboard {
                 entries.remove(&name);
             }
         }
-        lib.writer.busy()
+        lib.session.poll(ctx) || lib.writer.busy()
     }
 
     fn snapshot(&self, music: &music::Music) -> Preset {
@@ -363,6 +370,12 @@ impl Fretboard {
 
     pub(super) fn edit_name(&mut self, ui: &mut Ui, music: &music::Music) {
         let lib = &mut self.library;
+        if let Some(error) = &lib.session.writer.error {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("Fretboard settings · {error}"),
+            );
+        }
         if let Some(error) = &lib.writer.error {
             ui.colored_label(
                 ui.visuals().error_fg_color,
@@ -492,7 +505,7 @@ mod tests {
         config.guitars.insert("Stage".into(), guitar);
         config.basses.insert("Stage".into(), bass);
         let mut f = Fretboard::default();
-        f.configure(&config);
+        f.configure(&config, &mut music::Music::default());
         let [guitars, basses] = f.library.entries.unwrap();
         assert_eq!(guitars.len(), 1);
         assert_eq!(basses.len(), 2);

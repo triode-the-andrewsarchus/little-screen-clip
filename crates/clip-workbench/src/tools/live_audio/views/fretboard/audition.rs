@@ -11,6 +11,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 
 const RATE: u32 = 48_000;
 
+#[derive(Default)]
 pub(super) struct Audition {
     signal: Signal,
     drive: f32,
@@ -22,23 +23,96 @@ pub(super) struct Audition {
     error: Option<String>,
 }
 
-impl Default for Audition {
-    fn default() -> Self {
+// Save menu labels instead of positions so catalog additions do not retarget a rig.
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Sound {
+    amp: String,
+    cab: String,
+    amp_file: String,
+    cab_file: String,
+    bypass: bool,
+    editing: bool,
+    drive: f32,
+    input: f32,
+    output: f32,
+    eq: [f32; 3],
+    compressor: compressor::Settings,
+}
+
+impl Sound {
+    pub fn starter(bass: bool) -> Self {
+        let mut sound = Audition::default().sound();
+        let (amp, cab) = if bass {
+            ("Harbor · clean", "Closed 2×10")
+        } else {
+            ("Glass · clean", "Open 1×10")
+        };
+        sound.amp = amp.into();
+        sound.cab = cab.into();
+        sound.compressor.enabled = bass;
+        sound
+    }
+
+    pub fn valid(&self) -> bool {
+        let c = self.compressor;
+        [self.drive, self.input, self.output]
+            .into_iter()
+            .all(|x| (-24.0..=24.).contains(&x))
+            && self.eq.iter().all(|x| (-12.0..=12.).contains(x))
+            && (0.0..=1.).contains(&c.amount)
+            && (0.0..=100.).contains(&c.blend)
+            && (0.0..=24.).contains(&c.makeup)
+            && (-24.0..=12.).contains(&c.level)
+            && [
+                c.trim.threshold,
+                c.trim.ratio,
+                c.trim.attack,
+                c.trim.release,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+    }
+}
+
+impl Audition {
+    pub fn sound(&self) -> Sound {
+        Sound {
+            amp: AMPS[self.amp.index].label.into(),
+            cab: CABS[self.cab.index].label.into(),
+            amp_file: self.amp.file.clone(),
+            cab_file: self.cab.file.clone(),
+            bypass: self.bypass,
+            editing: self.editing,
+            drive: self.drive,
+            input: self.signal.amp_in,
+            output: self.signal.amp_out,
+            eq: self.signal.eq,
+            compressor: self.signal.comp,
+        }
+    }
+
+    pub fn restore(sound: &Sound) -> Self {
+        let choice = |presets: &[effects::Preset], label: &str, file: &str| Choice {
+            index: presets
+                .iter()
+                .position(|p| p.label == label)
+                .unwrap_or_default(),
+            file: file.to_owned(),
+        };
         Self {
-            drive: 0.,
+            amp: choice(AMPS, &sound.amp, &sound.amp_file),
+            cab: choice(CABS, &sound.cab, &sound.cab_file),
+            bypass: sound.bypass,
+            editing: sound.editing,
+            drive: sound.drive,
             signal: Signal {
-                comp: compressor::Settings {
-                    enabled: true,
-                    ..Default::default()
-                },
+                comp: sound.compressor,
+                amp_in: sound.input,
+                amp_out: sound.output,
+                eq: sound.eq,
                 ..Default::default()
             },
-            amp: Default::default(),
-            cab: Default::default(),
-            bypass: false,
-            editing: false,
-            worker: None,
-            error: None,
+            ..Default::default()
         }
     }
 }

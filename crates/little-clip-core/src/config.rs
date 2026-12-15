@@ -584,6 +584,9 @@ impl WorkbenchAppearance {
 /// Workbench application editor settings.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WorkbenchConfig {
+    /// Last fretboard session. Its instrument and effect data belong to the workbench.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fretboard: Option<toml::Value>,
     /// Named guitars. Older configurations may also store bass setups here.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub guitars: std::collections::BTreeMap<String, toml::Value>,
@@ -887,6 +890,11 @@ impl AppConfig {
     /// Resolves the shared fixed Light/Dark colors for the workbench and display.
     pub fn resolve_palette(&self) -> crate::palette::AppPalette {
         crate::palette::AppPalette::for_appearance(self.workbench.appearance)
+    }
+
+    /// Update the last session independently of named instruments and live routing.
+    pub fn save_fretboard(session: toml::Value) -> Result<(), Box<dyn std::error::Error>> {
+        save_setting_to_file("workbench", "fretboard", session)
     }
 
     /// Save a named guitar or bass, or remove just that entry when given None.
@@ -1664,6 +1672,22 @@ constellation_pad_keys = [";qjk", "aoeu", "',.p", "1234"]
         assert_eq!(loaded.file_manager.photo_recursive_limit, 12_000);
         assert_eq!(loaded.file_manager.photo_recursive_depth, 24);
         assert_eq!(loaded.file_manager.photo_recursive_timeout_seconds, 0);
+    }
+
+    #[test]
+    fn fretboard_updates_preserve_named_instruments_and_live_audio() {
+        let text =
+            "[workbench.guitars]\nStage = { frets = 21 }\n[workbench.live_audio]\nRATE = '48000'\n";
+        let state = toml::toml! { bass_active = true
+            [bass]
+            amp = "Harbor"
+        };
+        let updated =
+            update_setting_in_text(text, "workbench", "fretboard", state.clone()).unwrap();
+        let workbench = toml::from_str::<AppConfig>(&updated).unwrap().workbench;
+        assert_eq!(workbench.fretboard, Some(state.into()));
+        assert_eq!(workbench.guitars["Stage"]["frets"].as_integer(), Some(21));
+        assert_eq!(workbench.live_audio["RATE"], "48000");
     }
 
     #[test]

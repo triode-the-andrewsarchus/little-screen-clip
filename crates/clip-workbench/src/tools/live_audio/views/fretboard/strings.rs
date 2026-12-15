@@ -1,7 +1,7 @@
 use super::*;
 use egui::DragValue;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Units {
     mm: bool,
     newtons: bool,

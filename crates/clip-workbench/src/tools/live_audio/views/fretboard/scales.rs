@@ -26,12 +26,13 @@ pub(super) fn interval_color(degree: usize) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+const BLUES: &[usize] = &[0, 3, 5, 6, 7, 10];
 const SCALES: &[(&str, &[usize])] = &[
     ("Major", &[0, 2, 4, 5, 7, 9, 11]),
     ("Natural minor", &[0, 2, 3, 5, 7, 8, 10]),
     ("Major pentatonic", &[0, 2, 4, 7, 9]),
     ("Minor pentatonic", &[0, 3, 5, 7, 10]),
-    ("Blues", &[0, 3, 5, 6, 7, 10]),
+    ("Blues", BLUES),
     ("Harmonic minor", &[0, 2, 3, 5, 7, 8, 11]),
     ("Melodic minor", &[0, 2, 3, 5, 7, 9, 11]),
     ("Dorian", &[0, 2, 3, 5, 7, 9, 10]),
@@ -49,20 +50,21 @@ const SCALES: &[(&str, &[usize])] = &[
     ("Diminished 7", &[0, 3, 6, 9]),
 ];
 
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Key {
     pub root: usize,
     pub degrees: [bool; 12],
     flats: bool,
-    display: usize,
+    pub(super) display: usize,
 }
 
 impl Default for Key {
     fn default() -> Self {
         Self {
-            root: 0,
-            degrees: mask(SCALES[0].1),
+            root: 4, // E
+            degrees: mask(BLUES),
             flats: false,
-            display: 0,
+            display: 1,
         }
     }
 }

@@ -2,7 +2,7 @@
 //! filter never touches the audio path.
 use super::engine::{Sample, blend, mix::Fader::*};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Curve {
     pub threshold: f32,
     pub ratio: f32,
@@ -10,6 +10,7 @@ pub(super) struct Curve {
     pub release: f32,
 }
 
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Settings {
     pub enabled: bool,
     pub amount: f32,

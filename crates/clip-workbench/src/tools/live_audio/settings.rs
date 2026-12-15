@@ -21,12 +21,16 @@ impl<T: Send + 'static> Writer<T> {
         self.job.is_some()
     }
 
-    pub fn start(&mut self, ui: &Ui, save: impl FnOnce() -> Result<T, String> + Send + 'static) {
+    pub fn start(
+        &mut self,
+        ctx: &egui::Context,
+        save: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) {
         self.error = None;
         self.job = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
             save()
         }));
-        ui.ctx().request_repaint();
+        ctx.request_repaint();
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) -> Option<T> {
@@ -99,7 +103,7 @@ impl State {
             .clicked()
         {
             let data = self.setup.routing_settings();
-            self.routing_save.start(ui, move || {
+            self.routing_save.start(ui.ctx(), move || {
                 AppConfig::save_live_audio_routing(&data).map_err(|e| e.to_string())?;
                 Ok(data)
             });
