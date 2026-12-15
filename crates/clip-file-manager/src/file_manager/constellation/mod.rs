@@ -24,12 +24,9 @@
 //! [`generated_model`] contains a fixed heuristic ensemble. Its scores and naming
 //! priors group similar samples; they are not a calibrated instrument classifier.
 
-pub mod audio_probe;
+pub use clip_constellation::{audio_probe, classifier, db, generated_model};
 mod background;
-pub mod classifier;
 mod compressor_ui;
-pub mod db;
-pub mod generated_model;
 mod history;
 pub mod indexer;
 mod layer_source;
@@ -1335,5 +1332,28 @@ mod tests {
             wide_count
         );
         assert!(wide_count > tight_count);
+    }
+}
+
+trait CategoryColor {
+    fn color(&self) -> egui::Color32;
+}
+
+impl CategoryColor for SampleCategory {
+    fn color(&self) -> egui::Color32 {
+        match self {
+            SampleCategory::Kick => egui::Color32::from_rgb(224, 46, 77), // Crimson Red
+            SampleCategory::Snare => egui::Color32::from_rgb(53, 163, 215), // Sky Blue
+            SampleCategory::Clap => egui::Color32::from_rgb(217, 105, 140), // Rose Pink
+            SampleCategory::HihatClosed => egui::Color32::from_rgb(216, 186, 57), // Golden Yellow
+            SampleCategory::HihatOpen => egui::Color32::from_rgb(76, 181, 82), // Emerald Green
+            SampleCategory::Cymbal => egui::Color32::from_rgb(0, 184, 148), // Teal Aqua
+            SampleCategory::Tom => egui::Color32::from_rgb(162, 155, 254), // Soft Violet
+            SampleCategory::Percussion => egui::Color32::from_rgb(225, 112, 85), // Coral Orange
+            SampleCategory::Bass => egui::Color32::from_rgb(108, 92, 231), // Ultraviolet
+            SampleCategory::Melodic => egui::Color32::from_rgb(44, 155, 176), // Bright Cyan
+            SampleCategory::Vocal => egui::Color32::from_rgb(253, 121, 168), // Pastel Pink
+            SampleCategory::Loop => egui::Color32::from_rgb(85, 230, 193), // Mint Green
+        }
     }
 }

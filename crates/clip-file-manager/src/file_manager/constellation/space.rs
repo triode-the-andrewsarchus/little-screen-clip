@@ -1,4 +1,5 @@
 //! Shared geometry for painting, picking, dragging, reveals and audition trails.
+use super::CategoryColor;
 use super::{ConstellationState, multisample};
 use egui::{Color32, Pos2, Stroke, Vec2};
 

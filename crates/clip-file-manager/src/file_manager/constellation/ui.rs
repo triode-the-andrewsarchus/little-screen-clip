@@ -1,5 +1,6 @@
 //! Pitch-height sample map with duration-sized stars and folder-local note families.
 
+use super::CategoryColor;
 use super::ConstellationState;
 use super::db::ConstellationSample;
 use super::generated_model::SampleCategory;

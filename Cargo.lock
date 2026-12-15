@@ -1572,6 +1572,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "clip-constellation"
+version = "0.1.0"
+dependencies = [
+ "little-clip-core",
+ "realfft",
+ "rusqlite",
+ "serde",
+]
+
+[[package]]
 name = "clip-diagram-protocol"
 version = "0.1.0"
 dependencies = [
@@ -1661,6 +1671,7 @@ dependencies = [
  "bytes",
  "bzip2 0.6.1",
  "chrono",
+ "clip-constellation",
  "clip-file-formats",
  "clip-search",
  "clip-similarity",

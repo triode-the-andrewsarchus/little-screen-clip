@@ -9,6 +9,7 @@ license.workspace = true
 ui-inspection = ["eframe/inspection"]
 
 [dependencies]
+clip-constellation = { path = "../clip-constellation" }
 clip-transfers = { path = "../clip-transfers" }
 clip-similarity = { path = "../clip-similarity" }
 clip-file-formats = { path = "../clip-file-formats" }

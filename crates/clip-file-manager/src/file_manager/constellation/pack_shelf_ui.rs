@@ -1,5 +1,6 @@
 //! Compact drum rack, selected-pad editor, and reference-pack browser.
 
+use super::CategoryColor;
 use super::ConstellationState;
 use clip_ui::buttons::ButtonRole;
 use egui::{Rect, Stroke, Vec2};
