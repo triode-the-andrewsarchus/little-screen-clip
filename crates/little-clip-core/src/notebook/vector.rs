@@ -8,7 +8,7 @@ use resvg::{
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::io::Cursor;
-use std::sync::{Arc, LazyLock, atomic::AtomicBool};
+use std::sync::{Arc, atomic::AtomicBool};
 
 pub(crate) fn rasterize(
     svg: &str,
@@ -307,19 +307,4 @@ pub(super) fn verify_crops(scene: &RetainedPage, svg: &str, cancel: &AtomicBool,
     }
 }
 
-fn fonts() -> &'static Arc<resvg::usvg::fontdb::Database> {
-    static FONTS: LazyLock<Arc<resvg::usvg::fontdb::Database>> = LazyLock::new(|| {
-        let mut fonts = resvg::usvg::fontdb::Database::new();
-        for bytes in crate::font_assets::GRAPHVIZ_FONT_BYTES {
-            fonts.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(bytes)));
-        }
-        fonts.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(
-            crate::font_assets::CJK_FONT_BYTES,
-        )));
-        fonts.set_sans_serif_family("Arimo");
-        fonts.set_serif_family("Tinos");
-        fonts.set_monospace_family("Cousine");
-        Arc::new(fonts)
-    });
-    &FONTS
-}
+use crate::font_assets::svg_fonts as fonts;

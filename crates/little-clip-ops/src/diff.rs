@@ -6,15 +6,13 @@
 
 use little_clip_core::{ClipItem, ClipPayload};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use syntect::easy::HighlightLines;
-use syntect::highlighting::ThemeSet;
 use syntect::parsing::SyntaxReference;
 #[cfg(test)]
 use uuid::Uuid;
 
 use little_clip_core::syntax::SYNTAX_WITHOUT_NEWLINES as SYNTAX_SET;
-static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
+use little_clip_core::syntax::THEME_SET;
 
 fn find_syntax(lang: &str) -> &'static SyntaxReference {
     little_clip_core::syntax::highlight_syntax(lang, false)

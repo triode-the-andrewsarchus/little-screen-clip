@@ -1642,6 +1642,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-font-assets"
+version = "0.1.0"
+
+[[package]]
 name = "clip-media-protocol"
 version = "0.1.0"
 dependencies = [
@@ -6758,6 +6762,7 @@ dependencies = [
  "calamine",
  "can-dbc",
  "chrono",
+ "clip-font-assets",
  "clip-media-protocol",
  "csv",
  "dune-netlist",

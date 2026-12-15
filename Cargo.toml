@@ -2,6 +2,7 @@
 exclude = ["vendor/excalidraw-render", "vendor/spark/rust", "vendor/dbml-rs", "vendor/plantuml-core", "vendor/document-svg-drawio", "vendor/structurizr-rs", "vendor/tikra", "vendor/minedmap", "vendor/remarkable-rm"]
 resolver = "2"
 members = [
+    "crates/clip-font-assets",
     "crates/little-clip-core",
     "crates/little-clip-driver",
     "crates/little-clip-render",

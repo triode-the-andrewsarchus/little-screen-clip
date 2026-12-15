@@ -6,7 +6,7 @@ use little_clip_core::{
 use std::{
     io::{Read, Write},
     sync::{
-        Arc, LazyLock,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -441,22 +441,7 @@ fn render_inline(
     Ok(rendered)
 }
 
-fn default_fonts() -> &'static Arc<resvg::usvg::fontdb::Database> {
-    static FONTS: LazyLock<Arc<resvg::usvg::fontdb::Database>> = LazyLock::new(|| {
-        let mut database = resvg::usvg::fontdb::Database::new();
-        database.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(
-            little_clip_core::font_assets::CJK_FONT_BYTES,
-        )));
-        database.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(
-            little_clip_core::font_assets::EMOJI_FONT_BYTES,
-        )));
-        database.set_sans_serif_family("Noto Sans CJK JP");
-        database.set_serif_family("Noto Sans CJK JP");
-        database.set_monospace_family("Noto Sans CJK JP");
-        Arc::new(database)
-    });
-    &FONTS
-}
+use little_clip_core::font_assets::svg_fonts as default_fonts;
 
 fn parse_svg(
     svg: &str,

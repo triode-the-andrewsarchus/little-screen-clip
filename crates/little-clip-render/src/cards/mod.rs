@@ -21,14 +21,12 @@ use little_clip_core::color::parse_hex_color_rgba_or_white as parse_hex_color;
 use little_clip_core::{ClipItem, ClipPayload, SlotId, SlotManager};
 use little_clip_core::{midi, model3d, network_preview, spreadsheet, timestamps, units};
 use std::path::Path;
-use std::sync::LazyLock;
 use syntect::easy::HighlightLines;
-use syntect::highlighting::ThemeSet;
 use syntect::parsing::SyntaxReference;
 use tiny_skia::*;
 
 use little_clip_core::syntax::SYNTAX_WITHOUT_NEWLINES as SYNTAX_SET;
-static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
+use little_clip_core::syntax::THEME_SET;
 
 pub(crate) fn find_syntax(lang: &str) -> &'static SyntaxReference {
     little_clip_core::syntax::highlight_syntax(lang, false)

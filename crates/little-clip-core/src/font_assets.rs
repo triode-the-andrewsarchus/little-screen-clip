@@ -1,25 +1,46 @@
-//! Portable fallback font bytes shared by desktop and raster presentation.
-//!
-//! Font parsing and glyph caches belong to each renderer. The original assets
-//! and their license files remain in the canonical presentation asset directory.
+//! Bundled metric-compatible SVG text faces, without system-font discovery.
+use std::sync::{Arc, LazyLock};
 
-/// Bundled Noto Sans CJK JP regular face (SIL OFL 1.1).
-pub static CJK_FONT_BYTES: &[u8] =
-    include_bytes!("../../little-clip-render/assets/fonts/NotoSansCJK-JP-Regular.ttf");
-/// Bundled Noto Emoji regular monochrome face (SIL OFL 1.1).
-pub static EMOJI_FONT_BYTES: &[u8] =
-    include_bytes!("../../little-clip-render/assets/fonts/NotoEmoji-Regular.ttf");
+pub use clip_font_assets::{CJK_FONT_BYTES, EMOJI_FONT_BYTES, GRAPHVIZ_FONT_BYTES};
 
-/// Bundled metric-compatible Times, Helvetica and Courier families (SIL OFL 1.1).
-pub static GRAPHVIZ_FONT_BYTES: &[&[u8]] = &[
-    include_bytes!("../../little-clip-render/assets/fonts/graphviz/Arimo-Italic[wght].ttf"),
-    include_bytes!("../../little-clip-render/assets/fonts/graphviz/Arimo[wght].ttf"),
-    include_bytes!("../../little-clip-render/assets/fonts/graphviz/Cousine-Bold.ttf"),
-    include_bytes!("../../little-clip-render/assets/fonts/graphviz/Cousine-BoldItalic.ttf"),
-    include_bytes!("../../little-clip-render/assets/fonts/graphviz/Cousine-Italic.ttf"),
-    include_bytes!("../../little-clip-render/assets/fonts/graphviz/Cousine-Regular.ttf"),
-    include_bytes!("../../little-clip-render/assets/fonts/graphviz/Tinos-Bold.ttf"),
-    include_bytes!("../../little-clip-render/assets/fonts/graphviz/Tinos-BoldItalic.ttf"),
-    include_bytes!("../../little-clip-render/assets/fonts/graphviz/Tinos-Italic.ttf"),
-    include_bytes!("../../little-clip-render/assets/fonts/graphviz/Tinos-Regular.ttf"),
-];
+/// Shared by SVG renderers and guarded readers. Only bundled data is loaded.
+pub fn svg_fonts() -> &'static Arc<resvg::usvg::fontdb::Database> {
+    static FONTS: LazyLock<Arc<resvg::usvg::fontdb::Database>> = LazyLock::new(|| {
+        let mut database = resvg::usvg::fontdb::Database::new();
+        for bytes in [CJK_FONT_BYTES, EMOJI_FONT_BYTES] {
+            database.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(bytes)));
+        }
+        for bytes in GRAPHVIZ_FONT_BYTES {
+            database.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(bytes)));
+        }
+        // The SVG names the metric families (Helvetica/Times/Courier), while
+        // the bundled faces use their own family names. Keep both names on
+        // each style/weight so explicit requests do not fall back to Tinos.
+        let aliases: &[(&str, &[&str])] = &[
+            ("Tinos", &["Times", "Times-Roman", "Times New Roman"]),
+            ("Arimo", &["Helvetica", "Arial"]),
+            ("Cousine", &["Courier", "Courier New"]),
+        ];
+        let faces: Vec<_> = database.faces().cloned().collect();
+        for mut face in faces {
+            let names = aliases
+                .iter()
+                .find(|(name, _)| face.families.iter().any(|(family, _)| family == name));
+            if let Some((_, names)) = names {
+                for name in *names {
+                    face.families.push((
+                        (*name).into(),
+                        resvg::usvg::fontdb::Language::English_UnitedStates,
+                    ));
+                }
+                database.remove_face(face.id);
+                database.push_face_info(face);
+            }
+        }
+        database.set_serif_family("Tinos");
+        database.set_sans_serif_family("Arimo");
+        database.set_monospace_family("Cousine");
+        Arc::new(database)
+    });
+    &FONTS
+}

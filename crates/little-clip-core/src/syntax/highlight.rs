@@ -2,6 +2,10 @@
 use std::sync::LazyLock;
 use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet};
 
+/// Highlighting themes used by cards, studio previews and text diffs.
+pub static THEME_SET: LazyLock<syntect::highlighting::ThemeSet> =
+    LazyLock::new(syntect::highlighting::ThemeSet::load_defaults);
+
 /// Shared grammar inventory for callers that highlight lines with their terminators.
 pub static SYNTAX_WITH_NEWLINES: LazyLock<SyntaxSet> = LazyLock::new(|| build_syntax_set(true));
 /// Shared grammar inventory for callers that highlight lines without terminators.

@@ -29,10 +29,9 @@ use regex::RegexBuilder;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock, mpsc::Receiver};
+use std::sync::{Arc, OnceLock, mpsc::Receiver};
 use std::time::{Duration, Instant};
 use syntect::easy::HighlightLines;
-use syntect::highlighting::ThemeSet;
 use syntect::parsing::SyntaxReference;
 
 /// Maps syntax highlighting hues into the fixed application palette harmonies.
@@ -48,7 +47,7 @@ pub fn map_syntect_color_to_theme(
 }
 
 pub use little_clip_core::syntax::SYNTAX_WITH_NEWLINES as SYNTAX_SET;
-pub static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
+pub use little_clip_core::syntax::THEME_SET;
 
 const MINIMAP_COLUMNS: usize = 96;
 const MINIMAP_WIDTH: f32 = 112.0;

@@ -8,7 +8,7 @@ use super::layout::{
 use super::panels::PanelAssets;
 use super::rack::{RACK_HP_WIDTH, RACK_ROW_HEIGHT, RackRailLayout, StripLineup};
 use std::fmt::Write as _;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 /// Rendered RGBA pixel buffer returned to desktop/workbench callers.
 #[derive(Clone, Debug)]
@@ -1254,19 +1254,4 @@ fn rasterize_svg_rgba(svg: &str, scale: f32) -> Result<RenderedDiagram, String> 
     })
 }
 
-fn diagram_fonts() -> &'static Arc<resvg::usvg::fontdb::Database> {
-    static FONTS: LazyLock<Arc<resvg::usvg::fontdb::Database>> = LazyLock::new(|| {
-        let mut fonts = resvg::usvg::fontdb::Database::new();
-        for bytes in crate::font_assets::GRAPHVIZ_FONT_BYTES {
-            fonts.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(bytes)));
-        }
-        fonts.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(
-            crate::font_assets::EMOJI_FONT_BYTES,
-        )));
-        fonts.set_sans_serif_family("Arimo");
-        fonts.set_serif_family("Tinos");
-        fonts.set_monospace_family("Cousine");
-        Arc::new(fonts)
-    });
-    &FONTS
-}
+use crate::font_assets::svg_fonts as diagram_fonts;

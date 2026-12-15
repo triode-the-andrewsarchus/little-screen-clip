@@ -2,22 +2,9 @@
 use super::{Engine, Prepared, STANDARD};
 use resvg::usvg;
 use std::sync::{
-    Arc, LazyLock,
+    Arc,
     atomic::{AtomicBool, Ordering},
 };
-
-static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
-    let mut fonts = usvg::fontdb::Database::new();
-    // Use the same bundled fallback as the application; never scan SVG-selected
-    // font paths or host font directories in this content reader.
-    fonts.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(
-        little_clip_core::font_assets::CJK_FONT_BYTES,
-    )));
-    fonts.set_sans_serif_family("Noto Sans CJK JP");
-    fonts.set_serif_family("Noto Sans CJK JP");
-    fonts.set_monospace_family("Noto Sans CJK JP");
-    Arc::new(fonts)
-});
 
 pub(super) fn prepare(bytes: &[u8]) -> Result<Prepared, String> {
     let omitted = Arc::new(AtomicBool::new(false));
@@ -26,7 +13,7 @@ pub(super) fn prepare(bytes: &[u8]) -> Result<Prepared, String> {
     let raster = usvg::ImageHrefResolver::default_data_resolver();
     let options = usvg::Options {
         font_family: "Noto Sans CJK JP".into(),
-        fontdb: Arc::clone(&FONTS),
+        fontdb: Arc::clone(little_clip_core::font_assets::svg_fonts()),
         image_href_resolver: usvg::ImageHrefResolver {
             // Nested vectors are omitted from search thumbnails; raster data
             // remains subject to the reader’s decode budget.
