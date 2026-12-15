@@ -138,13 +138,25 @@ impl Viewer {
             self.recenter(hz);
         }
         let colors = WorkbenchColors::from_palette(palette);
-        let mut shell = crate::shell::StudioShell::new(
+        let badge = format!(
+            "{}-port · Touchstone {}",
+            self.summary.metadata.ports,
+            self.summary.metadata.version.label()
+        );
+        let mut fit_clicked = false;
+        crate::shell::StudioShell::new(
             "RF measurements",
             crate::icons::Icon::Crosshair,
             palette,
             close,
-        );
-        shell.render_header(ui, |_| {});
+        )
+        .with_badge(badge, None)
+        .render_header(ui, |ui| {
+            fit_clicked = ui.button("Fit").clicked();
+        });
+        if fit_clicked {
+            self.set_viewport(self.full);
+        }
         self.toolbar(ui);
         self.status(ui);
         self.draw_marker_tools(ui, copies, colors);
@@ -187,11 +199,7 @@ impl Viewer {
         let ports = meta.ports;
         let s_parameters = meta.parameter == Parameter::S;
         let previous_panel = self.panel;
-        let mut fit = false;
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("{}-port", ports));
-            ui.weak(format!("Touchstone {}", meta.version.label()));
-            ui.separator();
             if ports <= 4 {
                 for response in 0..ports {
                     for stimulus in 0..ports {
@@ -230,15 +238,11 @@ impl Viewer {
                     clip_ui::buttons::choice(ui, &mut self.projection, Projection::Vswr, "VSWR");
                 }
             }
-            fit = ui.button("Fit").clicked();
             choose_panel(ui, &mut self.panel, s_parameters);
         });
         self.select_trace(trace);
         if self.panel == Panel::Bands && previous_panel != Panel::Bands {
             self.projection = Projection::Decibels;
-        }
-        if fit {
-            self.set_viewport(self.full);
         }
     }
 

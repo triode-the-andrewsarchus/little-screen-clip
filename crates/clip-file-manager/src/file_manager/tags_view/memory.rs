@@ -66,32 +66,38 @@ impl View {
         self.editor.as_ref().is_some_and(Editor::busy)
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, source: &Arc<Source>) {
-        self.title(ui, colors);
+    pub fn poll(&mut self) {
         if let Some(editor) = self.editor.as_mut() {
             editor.poll();
-            ui.horizontal_wrapped(|ui| {
-                for (label, records) in [("NDEF records", true), ("Memory", false)] {
-                    if ui
-                        .add(
-                            egui::Button::new(label)
-                                .selected(self.show_records == records && !editor.open),
-                        )
-                        .clicked()
-                    {
-                        self.show_records = records;
-                        editor.open = false;
-                    }
-                }
+        }
+    }
+
+    pub fn header_actions(&mut self, ui: &mut Ui) {
+        if let Some(editor) = self.editor.as_mut() {
+            if ui
+                .add(egui::Button::new("Edit NDEF message").selected(editor.open))
+                .clicked()
+            {
+                self.show_records = true;
+                editor.open = true;
+            }
+            for (label, records) in [("Memory", false), ("NDEF records", true)] {
                 if ui
-                    .add(egui::Button::new("Edit NDEF message").selected(editor.open))
+                    .add(
+                        egui::Button::new(label)
+                            .selected(self.show_records == records && !editor.open),
+                    )
                     .clicked()
                 {
-                    self.show_records = true;
-                    editor.open = true;
+                    self.show_records = records;
+                    editor.open = false;
                 }
-            });
+            }
         }
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, source: &Arc<Source>) {
+        self.title(ui, colors);
         ui.separator();
         if let Some(editor) = self.editor.as_mut().filter(|editor| editor.open) {
             if self.ndef.as_ref().is_some_and(|records| records.partial) {

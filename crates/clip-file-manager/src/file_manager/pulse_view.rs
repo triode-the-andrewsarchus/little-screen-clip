@@ -116,11 +116,12 @@ impl Viewer {
             crate::icons::Icon::Zap,
             palette,
             close,
-        );
-        shell.render_header(ui, |_| {});
+        )
+        .with_badge(format!("{} signals", self.capture.signals.len()), None);
         if !self.capture.complete {
-            ui.weak("Showing the available prefix of this capture");
+            shell = shell.with_badge("Partial capture", Some(ui.visuals().warn_fg_color));
         }
+        shell.render_header(ui, |_| {});
         if self.capture.signals.len() > 1 {
             let width = (ui.available_width() * 0.56).clamp(120.0, 640.0);
             egui::Panel::left("ir_signal_bank")

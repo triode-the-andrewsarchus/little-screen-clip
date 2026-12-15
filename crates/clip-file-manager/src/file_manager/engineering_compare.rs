@@ -143,15 +143,47 @@ impl Viewer {
 
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
         self.poll(ui);
-        let mut shell = crate::shell::StudioShell::new(
+        let format = self.pair_format();
+        let preview = format.and_then(preview_mode);
+        let has_diff = self.diff.is_some();
+        let modes_in_header = !has_diff && ui.available_width() >= 760.0;
+        let has_tags = self.tags.is_some();
+        let mut back = false;
+        let mut refresh_matches = false;
+        crate::shell::StudioShell::new(
             "Compare files",
             crate::icons::Icon::BinaryDiff,
             palette,
             close,
-        );
-        shell.render_header(ui, |_| {});
+        )
+        .render_header(ui, |ui| {
+            if has_diff {
+                back = ui.button("Back to comparison").clicked();
+            } else if modes_in_header {
+                if self.mode == Mode::Fields
+                    && ui
+                        .checkbox(&mut self.show_matches, "Show matching fields")
+                        .changed()
+                {
+                    refresh_matches = true;
+                }
+                if has_tags {
+                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Memory, "Memory map");
+                }
+                if preview == Some(Mode::Waveforms) {
+                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Waveforms, "Waveforms");
+                }
+                if preview == Some(Mode::Artwork) {
+                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Artwork, "Artwork");
+                }
+                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Fields, "Decoded fields");
+                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Sources, "Sources");
+            }
+        });
+        if refresh_matches {
+            self.refresh_fields();
+        }
         if let Some(diff) = &mut self.diff {
-            let mut back = ui.button("Back to comparison").clicked();
             if !back {
                 let ctx = ui.ctx().clone();
                 diff.tick(&ctx);
@@ -163,32 +195,32 @@ impl Viewer {
             return;
         }
         self.toolbar(ui);
-        let format = self.pair_format();
-        let preview = format.and_then(preview_mode);
         if let Some(note) = &self.note {
             ui.label(note);
         }
-        ui.separator();
-        ui.horizontal(|ui| {
-            clip_ui::buttons::choice(ui, &mut self.mode, Mode::Sources, "Sources");
-            clip_ui::buttons::choice(ui, &mut self.mode, Mode::Fields, "Decoded fields");
-            if preview == Some(Mode::Artwork) {
-                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Artwork, "Artwork");
-            }
-            if preview == Some(Mode::Waveforms) {
-                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Waveforms, "Waveforms");
-            }
-            if self.tags.is_some() {
-                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Memory, "Memory map");
-            }
-            if self.mode == Mode::Fields
-                && ui
-                    .checkbox(&mut self.show_matches, "Show matching fields")
-                    .changed()
-            {
-                self.refresh_fields();
-            }
-        });
+        if !modes_in_header {
+            ui.separator();
+            ui.horizontal(|ui| {
+                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Sources, "Sources");
+                clip_ui::buttons::choice(ui, &mut self.mode, Mode::Fields, "Decoded fields");
+                if preview == Some(Mode::Artwork) {
+                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Artwork, "Artwork");
+                }
+                if preview == Some(Mode::Waveforms) {
+                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Waveforms, "Waveforms");
+                }
+                if self.tags.is_some() {
+                    clip_ui::buttons::choice(ui, &mut self.mode, Mode::Memory, "Memory map");
+                }
+                if self.mode == Mode::Fields
+                    && ui
+                        .checkbox(&mut self.show_matches, "Show matching fields")
+                        .changed()
+                {
+                    self.refresh_fields();
+                }
+            });
+        }
         if self.mode != Mode::Artwork {
             self.artwork.cancel_pending();
         }

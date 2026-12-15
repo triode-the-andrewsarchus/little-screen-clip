@@ -1,5 +1,5 @@
 use super::{
-    Copies, MAX_EXPORT_SAMPLES, Viewer, WaterfallFrame, midpoint, plot,
+    Viewer, WaterfallFrame, midpoint, plot,
     spectrum::{MAX_PEAK_WINDOWS, Measurement},
     waterfall,
 };
@@ -17,44 +17,6 @@ use std::ops::Range;
 const MEASURED: Color32 = Color32::from_rgb(247, 150, 203);
 
 impl Viewer {
-    pub(super) fn toolbar(&mut self, ui: &mut Ui, copies: &mut Copies) {
-        let Some(loaded) = &self.loaded else { return };
-        let metadata = loaded.recording.capture().metadata();
-        let datatype = metadata.encoding.name();
-        let rate = metadata.sample_rate_hz;
-        let count = self.count();
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(datatype);
-            if let Some(rate) = rate {
-                ui.weak(display_value(rate, "Sa/s"));
-            }
-            ui.weak(plot::sample_label(count, rate));
-            if ui.button("Fit recording").clicked() {
-                self.peak_view_before = None;
-                self.view = 0..count;
-                self.delay(ui);
-            }
-            if let Some(selection) = self.selection.as_ref() {
-                let count = selection.end - selection.start;
-                ui.label(format!("Selected {}", plot::sample_label(count, rate)));
-                if ui
-                    .add_enabled(
-                        count <= MAX_EXPORT_SAMPLES && !copies.busy(),
-                        egui::Button::new("Copy I/Q CSV"),
-                    )
-                    .on_hover_text("Copy up to 262,144 normalized I/Q sample pairs as a CSV file")
-                    .clicked()
-                {
-                    self.copy(ui, copies);
-                }
-                if ui.small_button("Clear selection").clicked() {
-                    self.restore_peak_view(ui);
-                    self.selection = None;
-                }
-            }
-        });
-    }
-
     pub(super) fn activity(&mut self, ui: &mut Ui) {
         let Some(loaded) = &self.loaded else { return };
         let count = self.count();

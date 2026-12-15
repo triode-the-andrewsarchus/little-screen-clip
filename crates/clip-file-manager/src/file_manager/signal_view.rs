@@ -208,6 +208,7 @@ impl Viewer {
         } else {
             "Signal analysis".to_owned()
         };
+        let actions_in_header = ui.available_width() >= 720.0;
         let mut shell =
             crate::shell::StudioShell::new(&title, crate::icons::Icon::Waves, palette, close);
         if multi {
@@ -216,8 +217,13 @@ impl Viewer {
         if self.session_dirty() {
             shell = shell.with_badge("Modified", Some(ui.visuals().warn_fg_color));
         }
-        shell.render_header(ui, |_| {});
-        self.controls(ui, palette);
+        shell.render_header(ui, |ui| {
+            if actions_in_header {
+                self.save_buttons(ui);
+                self.derived.button(ui);
+            }
+        });
+        self.controls(ui, palette, actions_in_header);
         self.align_recordings(ui);
         if let [source] = &mut self.sources[..]
             && source.clock == Clock::default()
@@ -251,49 +257,57 @@ impl Viewer {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui, palette: &AppPalette) {
+    fn controls(&mut self, ui: &mut Ui, palette: &AppPalette, actions_in_header: bool) {
         let grouped = self.compares_recordings();
         if grouped {
             self.comparison.reconcile(&self.sources);
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().interact_size.y = 24.0;
-            ui.spacing_mut().button_padding.y = 2.0;
-            self.derived.button(ui);
-            self.save_buttons(ui);
-            let unavailable = self
-                .sources
-                .iter()
-                .filter(|source| matches!(source.capture, Capture::Unavailable(_)));
-            if let Some(first) = unavailable.clone().next() {
-                let count = unavailable.count();
-                if ui.button(format!("Review {count} unavailable")).clicked() {
-                    self.reveal_source = Some(first.id);
+        let has_unavailable = self
+            .sources
+            .iter()
+            .any(|source| matches!(source.capture, Capture::Unavailable(_)));
+        if !actions_in_header || self.sources.len() > 1 || has_unavailable || self.error.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().interact_size.y = 24.0;
+                ui.spacing_mut().button_padding.y = 2.0;
+                if !actions_in_header {
+                    self.derived.button(ui);
+                    self.save_buttons(ui);
                 }
-            }
-            if self.sources.len() > 1 {
-                if ui
-                    .add(egui::Button::new("Clock alignment").selected(self.alignment.open))
-                    .clicked()
-                {
-                    let pinned = self.reference_time();
-                    self.alignment.toggle(&self.span, pinned);
+                let unavailable = self
+                    .sources
+                    .iter()
+                    .filter(|source| matches!(source.capture, Capture::Unavailable(_)));
+                if let Some(first) = unavailable.clone().next() {
+                    let count = unavailable.count();
+                    if ui.button(format!("Review {count} unavailable")).clicked() {
+                        self.reveal_source = Some(first.id);
+                    }
                 }
-                if ui.button("Fit all").clicked() {
-                    self.span = extent_on(&self.sources, self.alignment.preview(&self.sources));
+                if self.sources.len() > 1 {
+                    if ui
+                        .add(egui::Button::new("Clock alignment").selected(self.alignment.open))
+                        .clicked()
+                    {
+                        let pinned = self.reference_time();
+                        self.alignment.toggle(&self.span, pinned);
+                    }
+                    if ui.button("Fit all").clicked() {
+                        self.span = extent_on(&self.sources, self.alignment.preview(&self.sources));
+                    }
+                    clip_ui::buttons::toggle(ui, &mut self.show_offsets, "Time offsets");
+                    if grouped {
+                        self.comparison_toolbar(ui);
+                    }
+                    if let Some(probe) = self.probe {
+                        ui.monospace(display_value(probe, "s"));
+                    }
                 }
-                clip_ui::buttons::toggle(ui, &mut self.show_offsets, "Time offsets");
-                if grouped {
-                    self.comparison_toolbar(ui);
+                if let Some(error) = &self.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
                 }
-                if let Some(probe) = self.probe {
-                    ui.monospace(display_value(probe, "s"));
-                }
-            }
-            if let Some(error) = &self.error {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-            }
-        });
+            });
+        }
         if self.show_offsets && self.sources.len() > 1 {
             self.offset_controls(ui);
         }

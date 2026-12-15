@@ -164,7 +164,76 @@ impl Viewer {
             palette,
             close,
         );
-        shell.render_header(ui, |_| {});
+        let loaded_meta = self.loaded.as_ref().map(|loaded| {
+            let metadata = loaded.recording.capture().metadata();
+            let datatype = metadata.encoding.name().to_owned();
+            let rate = metadata.sample_rate_hz;
+            let count = self.count();
+            let info = match rate {
+                Some(rate) => format!(
+                    "{datatype} · {} · {}",
+                    little_clip_core::engineering::waveforms::display_value(rate, "Sa/s"),
+                    plot::sample_label(count, Some(rate))
+                ),
+                None => format!("{datatype} · {}", plot::sample_label(count, None)),
+            };
+            let selection = self.selection.as_ref().map(|selection| {
+                let sel_count = selection.end - selection.start;
+                (
+                    sel_count,
+                    format!("Selected {}", plot::sample_label(sel_count, rate)),
+                )
+            });
+            (count, info, selection)
+        });
+        if let Some((_, info, selection)) = &loaded_meta {
+            shell = shell.with_badge(info, None);
+            if let Some((_, sel_label)) = selection {
+                shell = shell.with_badge(sel_label, None);
+            }
+        }
+        let mut fit_clicked = false;
+        let mut copy_clicked = false;
+        let mut clear_clicked = false;
+        let copies_busy = copies.busy();
+        shell.render_header(ui, |ui| {
+            if let Some((_, _, selection)) = &loaded_meta {
+                if let Some((sel_count, _)) = selection {
+                    if ui.small_button("Clear selection").clicked() {
+                        clear_clicked = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            *sel_count <= MAX_EXPORT_SAMPLES && !copies_busy,
+                            egui::Button::new("Copy I/Q CSV"),
+                        )
+                        .on_hover_text(
+                            "Copy up to 262,144 normalized I/Q sample pairs as a CSV file",
+                        )
+                        .clicked()
+                    {
+                        copy_clicked = true;
+                    }
+                }
+                if ui.button("Fit recording").clicked() {
+                    fit_clicked = true;
+                }
+            }
+        });
+        if let Some((count, _, _)) = loaded_meta {
+            if fit_clicked {
+                self.peak_view_before = None;
+                self.view = 0..count;
+                self.delay(ui);
+            }
+            if copy_clicked {
+                self.copy(ui, copies);
+            }
+            if clear_clicked {
+                self.restore_peak_view(ui);
+                self.selection = None;
+            }
+        }
         self.raw_controls(ui);
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -175,7 +244,6 @@ impl Viewer {
             }
             return;
         }
-        self.toolbar(ui, copies);
         self.activity(ui);
         self.annotation_panel(ui);
         self.spectral_views(ui);

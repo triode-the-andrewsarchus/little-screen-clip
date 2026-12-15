@@ -66,16 +66,9 @@ impl View {
         self.viewport = start..start + width;
     }
 
-    pub fn ui(
-        &mut self,
-        ui: &mut Ui,
-        colors: WorkbenchColors,
-        source: &Arc<Source>,
-        copies: &mut Copies,
-    ) {
-        self.poll();
+    pub fn ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, source: &Arc<Source>) {
         self.start_index(ui, source);
-        self.controls(ui, source, copies);
+        self.controls(ui);
         if self.samples() == 0 {
             ui.weak("No samples available");
         } else {
@@ -97,38 +90,38 @@ impl View {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui, source: &Arc<Source>, copies: &mut Copies) {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("{} samples", self.samples()));
-            if ui.button("Fit").clicked() {
-                self.viewport = 0..self.samples();
-            }
-            clip_ui::buttons::toggle(ui, &mut self.show_samples, "Sample rows");
-            let rows = self
-                .selection
-                .clone()
-                .or_else(|| self.selected.map(|row| row..row + 1));
-            let eligible = rows
-                .as_ref()
-                .is_some_and(|range| range.end - range.start <= MAX_COPY);
-            if ui
-                .add_enabled(
-                    self.index.is_some() && eligible && !copies.busy(),
-                    egui::Button::new("Copy samples as CSV"),
-                )
-                .on_hover_text("Copy up to 16,384 selected measurements")
-                .clicked()
-                && let (Some(index), Some(rows)) = (self.index.clone(), rows)
-            {
-                let source = source.clone();
-                copies.start(ui.ctx(), move |cancel| {
-                    copy_samples(&source, &index, rows, cancel)
-                });
-            }
-            if self.index.is_none() && !self.preview.complete {
-                ui.weak("Capture prefix");
-            }
-        });
+    pub fn header_actions(&mut self, ui: &mut Ui, source: &Arc<Source>, copies: &mut Copies) {
+        let rows = self
+            .selection
+            .clone()
+            .or_else(|| self.selected.map(|row| row..row + 1));
+        let eligible = rows
+            .as_ref()
+            .is_some_and(|range| range.end - range.start <= MAX_COPY);
+        if ui
+            .add_enabled(
+                self.index.is_some() && eligible && !copies.busy(),
+                egui::Button::new("Copy samples as CSV"),
+            )
+            .on_hover_text("Copy up to 16,384 selected measurements")
+            .clicked()
+            && let (Some(index), Some(rows)) = (self.index.clone(), rows)
+        {
+            let source = source.clone();
+            copies.start(ui.ctx(), move |cancel| {
+                copy_samples(&source, &index, rows, cancel)
+            });
+        }
+        clip_ui::buttons::toggle(ui, &mut self.show_samples, "Sample rows");
+        if ui.button("Fit").clicked() {
+            self.viewport = 0..self.samples();
+        }
+    }
+
+    fn controls(&mut self, ui: &mut Ui) {
+        if self.index.is_none() && !self.preview.complete {
+            ui.weak("Capture prefix");
+        }
         if let Some(error) = self.error.as_deref() {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
@@ -401,7 +394,7 @@ impl View {
         }
     }
 
-    fn samples(&self) -> u64 {
+    pub(super) fn samples(&self) -> u64 {
         self.index
             .as_ref()
             .map_or(self.preview.samples.len() as u64, |index| index.samples())
@@ -451,7 +444,7 @@ impl View {
         ));
     }
 
-    fn poll(&mut self) {
+    pub(super) fn poll(&mut self) {
         if let Some(result) = poll(&mut self.index_job) {
             match result {
                 Ok(index) => {
@@ -527,9 +520,8 @@ mod tests {
         let palette =
             crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
         let colors = WorkbenchColors::from_palette(&palette);
-        let mut copies = Copies::default();
         let harness = Harness::builder().allow_missing_glyphs().build_ui_state(
-            move |ui, view: &mut View| view.ui(ui, colors, &source, &mut copies),
+            move |ui, view: &mut View| view.ui(ui, colors, &source),
             view,
         );
         assert!(harness.query_by_label("No samples available").is_some());

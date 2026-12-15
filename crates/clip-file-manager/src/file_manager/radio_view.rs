@@ -107,8 +107,18 @@ impl Viewer {
             crate::icons::Icon::Waves,
             palette,
             close,
-        );
-        shell.render_header(ui, |_| {});
+        )
+        .with_badge(self.plan.format.title(), None);
+        if let Some(model) = &self.plan.model {
+            shell = shell.with_badge(model, None);
+        }
+        let has_both = !self.plan.channels.is_empty() && !self.plan.records.is_empty();
+        shell.render_header(ui, |ui| {
+            if has_both {
+                clip_ui::buttons::choice(ui, &mut self.memory, true, "Clone records");
+                clip_ui::buttons::choice(ui, &mut self.memory, false, "Channels");
+            }
+        });
         self.header(ui);
         if self.memory {
             self.clone_records(ui);
@@ -118,16 +128,6 @@ impl Viewer {
     }
 
     fn header(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(self.plan.format.title());
-            if let Some(model) = &self.plan.model {
-                ui.label(model);
-            }
-            if !self.plan.channels.is_empty() && !self.plan.records.is_empty() {
-                clip_ui::buttons::choice(ui, &mut self.memory, false, "Channels");
-                clip_ui::buttons::choice(ui, &mut self.memory, true, "Clone records");
-            }
-        });
         if self.memory {
             ui.horizontal_wrapped(|ui| {
                 ui.weak(format!("{} records", self.plan.records.len()));

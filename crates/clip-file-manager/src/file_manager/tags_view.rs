@@ -78,21 +78,43 @@ impl Viewer {
     }
 
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette, copies: &mut Copies) {
+        let dirty = self.dirty();
+        let count_badge = match &mut self.mode {
+            Mode::Memory(view) => {
+                view.poll();
+                None
+            }
+            Mode::Trace(view) => {
+                view.poll();
+                Some(format!("{} frames", view.rows()))
+            }
+            Mode::Signal(view) => {
+                view.poll();
+                Some(format!("{} samples", view.samples()))
+            }
+        };
         let mut shell = crate::shell::StudioShell::new(
             self.title,
             crate::icons::Icon::Crosshair,
             palette,
             close,
         );
-        if self.dirty() {
+        if let Some(badge) = count_badge {
+            shell = shell.with_badge(badge, None);
+        }
+        if dirty {
             shell = shell.with_badge("Modified", Some(ui.visuals().warn_fg_color));
         }
-        shell.render_header(ui, |_| {});
+        shell.render_header(ui, |ui| match &mut self.mode {
+            Mode::Memory(view) => view.header_actions(ui),
+            Mode::Trace(view) => view.header_actions(ui, &self.source, copies),
+            Mode::Signal(view) => view.header_actions(ui, &self.source, copies),
+        });
         let colors = WorkbenchColors::from_palette(palette);
         match &mut self.mode {
             Mode::Memory(view) => view.ui(ui, colors, &self.source),
-            Mode::Trace(view) => view.ui(ui, colors, &self.source, copies),
-            Mode::Signal(view) => view.ui(ui, colors, &self.source, copies),
+            Mode::Trace(view) => view.ui(ui, colors, &self.source),
+            Mode::Signal(view) => view.ui(ui, colors, &self.source),
         }
     }
 

@@ -81,15 +81,8 @@ impl View {
         self.scroll_to = Some((row - self.page).saturating_sub(3) as usize);
     }
 
-    pub fn ui(
-        &mut self,
-        ui: &mut Ui,
-        colors: WorkbenchColors,
-        source: &Arc<Source>,
-        copies: &mut Copies,
-    ) {
-        self.poll();
-        self.controls(ui, source, copies, colors);
+    pub fn ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, source: &Arc<Source>) {
+        self.controls(ui, colors);
         self.overview(ui, colors);
         self.navigation(ui);
         let width = ui.available_width();
@@ -120,43 +113,41 @@ impl View {
         }
     }
 
-    fn controls(
-        &self,
-        ui: &mut Ui,
-        source: &Arc<Source>,
-        copies: &mut Copies,
-        colors: WorkbenchColors,
-    ) {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("{} frames", self.rows()));
-            let rows = self
-                .selection
-                .clone()
-                .unwrap_or(self.selected..self.selected + 1);
-            if ui
-                .add_enabled(
-                    self.index.is_some() && rows.end - rows.start <= 4096 && !copies.busy(),
-                    egui::Button::new("Copy timing CSV"),
-                )
-                .on_hover_text("Copy up to 4,096 frames of timing and length measurements")
-                .clicked()
-                && let Some(index) = self.index.clone()
-            {
-                let source = source.clone();
-                copies.start(ui.ctx(), move |cancel| {
-                    copy_timings(&source, &index, rows, cancel)
-                });
-            }
-            if let Some(index) = &self.index {
-                ui.colored_label(colors.accent, format!("{} reader", index.reader_frames));
-                ui.colored_label(colors.warning, format!("{} tag", index.tag_frames));
-            } else if !self.preview.complete {
-                ui.weak("Capture prefix");
-            }
-            if let Some(span) = &self.selection {
-                ui.monospace(format!("Frames {}–{}", span.start + 1, span.end));
-            }
-        });
+    pub fn header_actions(&self, ui: &mut Ui, source: &Arc<Source>, copies: &mut Copies) {
+        let rows = self
+            .selection
+            .clone()
+            .unwrap_or(self.selected..self.selected + 1);
+        if ui
+            .add_enabled(
+                self.index.is_some() && rows.end - rows.start <= 4096 && !copies.busy(),
+                egui::Button::new("Copy timing CSV"),
+            )
+            .on_hover_text("Copy up to 4,096 frames of timing and length measurements")
+            .clicked()
+            && let Some(index) = self.index.clone()
+        {
+            let source = source.clone();
+            copies.start(ui.ctx(), move |cancel| {
+                copy_timings(&source, &index, rows, cancel)
+            });
+        }
+    }
+
+    fn controls(&self, ui: &mut Ui, colors: WorkbenchColors) {
+        if self.index.is_some() || !self.preview.complete || self.selection.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(index) = &self.index {
+                    ui.colored_label(colors.accent, format!("{} reader", index.reader_frames));
+                    ui.colored_label(colors.warning, format!("{} tag", index.tag_frames));
+                } else if !self.preview.complete {
+                    ui.weak("Capture prefix");
+                }
+                if let Some(span) = &self.selection {
+                    ui.monospace(format!("Frames {}–{}", span.start + 1, span.end));
+                }
+            });
+        }
         if let Some(error) = self.error.as_deref() {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
@@ -322,7 +313,7 @@ impl View {
         })
     }
 
-    fn rows(&self) -> u64 {
+    pub(super) fn rows(&self) -> u64 {
         self.index
             .as_ref()
             .map_or(self.preview.frames.len() as u64, |index| index.rows())
@@ -386,7 +377,7 @@ impl View {
         ));
     }
 
-    fn poll(&mut self) {
+    pub(super) fn poll(&mut self) {
         if let Some(result) = poll(&mut self.index_job) {
             match result {
                 Ok(index) => self.index = Some(Arc::new(index)),

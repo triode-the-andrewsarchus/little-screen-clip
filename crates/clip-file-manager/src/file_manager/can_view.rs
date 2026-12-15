@@ -130,13 +130,44 @@ impl Viewer {
         self.poll();
         self.database.poll(ui.ctx(), &self.capture);
         let colors = WorkbenchColors::from_palette(palette);
+        let actions_in_header = !self.intervals.visible() && ui.available_width() >= 760.0;
+        let (summary_badge, errors_badge, indexing_badge) = {
+            let summary = self.summary();
+            let prefix = if summary.complete { "" } else { " initial" };
+            (
+                format!(
+                    "{} · {}{prefix} frames · {} buses",
+                    summary.format.label(),
+                    summary.frames,
+                    summary.channels.len()
+                ),
+                (summary.errors > 0).then(|| format!("{} errors", summary.errors)),
+                (self.index_job.is_some() && !summary.complete).then_some("Indexing all frames…"),
+            )
+        };
         let mut shell = crate::shell::StudioShell::new(
             "CAN capture",
             crate::icons::Icon::Crosshair,
             palette,
             close,
-        );
-        shell.render_header(ui, |_| {});
+        )
+        .with_badge(summary_badge, None);
+        if let Some(errors) = errors_badge {
+            shell = shell.with_badge(errors, Some(colors.warning));
+        }
+        if let Some(indexing) = indexing_badge {
+            shell = shell.with_badge(indexing, None);
+        }
+        let mut open_intervals = None;
+        shell.render_header(ui, |ui| {
+            if actions_in_header {
+                open_intervals = self.intervals_action(ui);
+                self.copy_action(ui, copies);
+            }
+        });
+        if let Some(stream) = open_intervals {
+            self.open_intervals_for(ui.ctx(), stream);
+        }
         if self.intervals.visible()
             && let Some(index) = &self.index
         {
@@ -159,7 +190,7 @@ impl Viewer {
                 .show(ui, |ui| {
                     ui.spacing_mut().interact_size.y = 24.0;
                     ui.spacing_mut().button_padding.y = 2.0;
-                    self.frame_workspace(ui, colors, copies);
+                    self.frame_workspace(ui, colors, copies, actions_in_header);
                 });
         }
         self.request_index(ui.ctx());
@@ -173,8 +204,30 @@ impl Viewer {
         }
     }
 
-    fn frame_workspace(&mut self, ui: &mut Ui, colors: WorkbenchColors, copies: &mut Copies) {
-        self.toolbar(ui, copies);
+    fn open_intervals_for(
+        &mut self,
+        ctx: &egui::Context,
+        stream: little_clip_core::engineering::can::intervals::Stream,
+    ) {
+        let full = activity::domain(self.summary());
+        let scope = self.selected_span().map_or_else(
+            || full.clone(),
+            |span| span.start.max(full.start)..span.end.min(full.end),
+        );
+        self.intervals
+            .open(stream, if scope.is_empty() { full } else { scope });
+        self.windows.clear_request();
+        ctx.request_repaint();
+    }
+
+    fn frame_workspace(
+        &mut self,
+        ui: &mut Ui,
+        colors: WorkbenchColors,
+        copies: &mut Copies,
+        actions_in_header: bool,
+    ) {
+        self.toolbar(ui, copies, actions_in_header);
         self.filter_controls(ui);
         self.timeline(ui, colors);
         self.signal_plot(ui, colors, copies);
@@ -189,37 +242,17 @@ impl Viewer {
             .map_or(&self.prefix, |index| &index.summary)
     }
 
-    fn toolbar(&mut self, ui: &mut Ui, copies: &mut Copies) {
-        let summary = self.summary();
-        let stream = ui
-            .horizontal_wrapped(|ui| {
-                ui.strong(summary.format.label());
-                let prefix = if summary.complete { "" } else { " initial" };
-                ui.weak(format!(
-                    "{}{prefix} frames · {} buses",
-                    summary.frames,
-                    summary.channels.len()
-                ));
-                if summary.errors > 0 {
-                    ui.weak(format!("{} errors", summary.errors));
-                }
-                if self.index_job.is_some() && !summary.complete {
-                    ui.weak("Indexing all frames…");
-                }
-                self.copy_action(ui, copies);
-                self.intervals_action(ui)
-            })
-            .inner;
-        if let Some(stream) = stream {
-            let full = activity::domain(self.summary());
-            let scope = self.selected_span().map_or_else(
-                || full.clone(),
-                |span| span.start.max(full.start)..span.end.min(full.end),
-            );
-            self.intervals
-                .open(stream, if scope.is_empty() { full } else { scope });
-            self.windows.clear_request();
-            ui.ctx().request_repaint();
+    fn toolbar(&mut self, ui: &mut Ui, copies: &mut Copies, actions_in_header: bool) {
+        if !actions_in_header {
+            let stream = ui
+                .horizontal_wrapped(|ui| {
+                    self.copy_action(ui, copies);
+                    self.intervals_action(ui)
+                })
+                .inner;
+            if let Some(stream) = stream {
+                self.open_intervals_for(ui.ctx(), stream);
+            }
         }
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);

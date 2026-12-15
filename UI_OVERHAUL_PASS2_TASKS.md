@@ -81,10 +81,10 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
 - [x] **C1 — Remove outer `SPACE_MD` margin wrappers around `StudioShell`**:
   - `crates/clip-studios/src/{model3d_view,splat_view,diff_view/studio,binary_diff_view/chrome,midi_view/studio}.rs`.
 
-- [ ] **C2 — Populate empty `StudioShell::render_header` bars & fold stacked toolbars**:
+- [x] **C2 — Populate empty `StudioShell::render_header` bars & fold stacked toolbars**:
   - [x] C2a (`clip-studios`): fold header controls / zoom / text diff mode / text editor save actions into `StudioShell::render_header` (`model3d_view`, `midi_view`, `diff_view/{studio,text}`, `text_editor`).
   - [x] C2b (`clip-file-manager` document/media/data viewers): `database`, `calendar`, `mail`, `embroidery`, `notebook`, `ebook`, `container_preview/archive`, `multisample`, `gcode`, `font_strip`.
-  - [ ] C2c (`clip-file-manager` RF/signal/capture viewers): `touchstone_view`, `packets_view`, `flowgraph_view`, `radio_view`, `signal_view`, `scope_view`, `logic_view`, `iq_view`, `tags_view`, `can_view`.
+  - [x] C2c (`clip-file-manager` RF/signal/capture viewers): `touchstone_view`, `packets_view`, `flowgraph_view`, `radio_view`, `pulse_view`, `signal_view`, `iq_view`, `tags_view`, `can_view`, `engineering_compare`.
 
 - [ ] **C3 — Reclaim Workbench vertical & horizontal space**:
   - Merge brand + tabs + theme toggle onto one compact row in `header.rs`; cap mirror height on compact windows; condense Node Machine toolbar & Script Editor chrome; drop duplicate script edit button; replace `- 20.0` / `- 75.0` width hacks.

@@ -116,7 +116,13 @@ impl Viewer {
             close,
         )
         .with_session_title();
-        shell.render_header(ui, |_| {});
+        let mut swap_clicked = false;
+        shell.render_header(ui, |ui| {
+            swap_clicked = ui.button("Swap A/B").clicked();
+        });
+        if swap_clicked {
+            self.order.swap(0, 1);
+        }
         ui.scope(|ui| {
             ui.spacing_mut().interact_size.y = 24.0;
             ui.spacing_mut().button_padding.y = 2.0;
@@ -185,9 +191,6 @@ impl Viewer {
                     format!("{}  {}", panels::letter(slot), side.name().display()),
                 )
                 .on_hover_text(side.path.to_string_lossy());
-            }
-            if ui.button("Swap A/B").clicked() {
-                self.order.swap(0, 1);
             }
             let mut mhz = self.marker * 1e-6;
             if ui

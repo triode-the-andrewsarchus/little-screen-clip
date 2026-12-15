@@ -90,7 +90,42 @@ impl Viewer {
             palette,
             close,
         );
-        shell.render_header(ui, |_| {});
+        if !self.graph.title.is_empty() && self.graph.title != "GNU Radio flowgraph" {
+            shell = shell.with_badge(&self.graph.title, None);
+        }
+        let version_badge = self.graph.version.as_ref().map_or_else(
+            || self.graph.format.label().to_owned(),
+            |version| format!("GRC {version}"),
+        );
+        shell = shell
+            .with_badge(
+                format!(
+                    "{} blocks · {} connections",
+                    self.graph.blocks.len(),
+                    self.graph.connections.len()
+                ),
+                None,
+            )
+            .with_badge(version_badge, None);
+        if self.graph.skipped_blocks > 0 || self.graph.skipped_connections > 0 {
+            shell = shell.with_badge(
+                format!(
+                    "{} unresolved",
+                    self.graph.skipped_blocks + self.graph.skipped_connections
+                ),
+                Some(colors.warning),
+            );
+        }
+        let mut fit_clicked = false;
+        shell.render_header(ui, |ui| {
+            if ui.button("Fit").clicked() {
+                fit_clicked = true;
+            }
+        });
+        if fit_clicked {
+            self.camera = Camera::default();
+            self.reveal = None;
+        }
         self.toolbar(ui);
         let size = ui.available_size_before_wrap();
         if size.x >= 680.0 {
@@ -116,36 +151,6 @@ impl Viewer {
 
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.strong(&self.graph.title);
-            ui.weak(format!(
-                "{} blocks · {} connections",
-                self.graph.blocks.len(),
-                self.graph.connections.len()
-            ));
-            if let Some(version) = &self.graph.version {
-                ui.weak(format!("GRC {version}"));
-            } else {
-                ui.weak(self.graph.format.label());
-            }
-            if self.graph.skipped_blocks > 0 || self.graph.skipped_connections > 0 {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    format!(
-                        "{} unresolved entries",
-                        self.graph.skipped_blocks + self.graph.skipped_connections
-                    ),
-                )
-                .on_hover_text(format!(
-                    "{} malformed or duplicate blocks · {} invalid or unresolved connections",
-                    self.graph.skipped_blocks, self.graph.skipped_connections,
-                ));
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Fit").clicked() {
-                self.camera = Camera::default();
-                self.reveal = None;
-            }
             let query = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .id_salt("flowgraph-search")

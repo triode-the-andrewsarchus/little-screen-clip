@@ -133,17 +133,94 @@ impl Viewer {
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette, copies: &mut Copies) {
         self.poll();
         let colors = WorkbenchColors::from_palette(palette);
+        let actions_in_header = ui.available_width() >= 760.0;
+        let reading_full = self.index.is_none() && !self.summary.complete && !self.index_failed;
+        let show_reading = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("packets-full-activity"),
+            reading_full,
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        let summary_text = if let Some(index) = &self.index {
+            let interfaces = index.interfaces().count();
+            let unit = if interfaces == 1 {
+                "interface"
+            } else {
+                "interfaces"
+            };
+            if index.untimed_packets() > 0 {
+                format!(
+                    "{} · {} packets · {interfaces} {unit} · {} untimed",
+                    capture::name(self.summary.format),
+                    index.points(),
+                    index.untimed_packets()
+                )
+            } else {
+                format!(
+                    "{} · {} packets · {interfaces} {unit}",
+                    capture::name(self.summary.format),
+                    index.points()
+                )
+            }
+        } else if self.summary.complete {
+            format!(
+                "{} · {} packets",
+                capture::name(self.summary.format),
+                self.summary.packets.len()
+            )
+        } else if self.index_failed {
+            format!("{} · initial packets", capture::name(self.summary.format))
+        } else if show_reading {
+            format!(
+                "{} · Reading full activity…",
+                capture::name(self.summary.format)
+            )
+        } else {
+            format!(
+                "{} · {} packets",
+                capture::name(self.summary.format),
+                self.summary.packets.len()
+            )
+        };
         let mut shell = crate::shell::StudioShell::new(
             "Packet capture",
             crate::icons::Icon::Crosshair,
             palette,
             close,
-        );
-        shell.render_header(ui, |_| {});
+        )
+        .with_badge(summary_text, None);
+        let compression = match self.summary.format.compression {
+            Compression::Plain => None,
+            Compression::Gzip => Some("gzip"),
+            Compression::Zstd => Some("zstd"),
+            Compression::Lz4 => Some("LZ4"),
+        };
+        if let Some(label) = compression {
+            shell = shell.with_badge(label, None);
+        }
+        if let Some(range) = self.range.as_ref() {
+            shell = shell.with_badge(format!("Selection {}–{}", range.start + 1, range.end), None);
+        }
+        shell.render_header(ui, |ui| {
+            if actions_in_header {
+                clip_ui::buttons::toggle(ui, &mut self.protocol_colors, "Protocol colors");
+                if ui
+                    .add(egui::Button::new("Conversations").selected(self.conversation_panel.open))
+                    .clicked()
+                {
+                    if self.conversation_panel.open {
+                        self.conversation_panel.close();
+                    } else {
+                        self.conversation_panel.open = true;
+                    }
+                }
+                self.copy_action(ui, copies);
+            }
+        });
         ui.scope(|ui| {
             ui.spacing_mut().interact_size.y = 24.0;
             ui.spacing_mut().button_padding.y = 2.0;
-            self.controls(ui, copies, palette);
+            self.controls(ui, copies, palette, actions_in_header);
         });
         self.timeline(ui, colors);
         ui.push_id(self.conversation_visit.is_some(), |ui| {
@@ -159,67 +236,29 @@ impl Viewer {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui, copies: &mut Copies, palette: &AppPalette) {
-        let reading_full = self.index.is_none() && !self.summary.complete && !self.index_failed;
-        let show_reading = clip_ui::ui_ext::debounced_busy(
-            ui.ctx(),
-            ui.scope_id().with("packets-full-activity"),
-            reading_full,
-            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
-        );
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(capture::name(self.summary.format));
-            if let Some(index) = &self.index {
-                let interfaces = index.interfaces().count();
-                let unit = if interfaces == 1 {
-                    "interface"
-                } else {
-                    "interfaces"
-                };
-                ui.weak(format!("{} packets · {interfaces} {unit}", index.points()));
-                if index.untimed_packets() > 0 {
-                    ui.weak(format!("{} untimed", index.untimed_packets()));
+    fn controls(
+        &mut self,
+        ui: &mut Ui,
+        copies: &mut Copies,
+        palette: &AppPalette,
+        actions_in_header: bool,
+    ) {
+        if !actions_in_header {
+            ui.horizontal_wrapped(|ui| {
+                self.copy_action(ui, copies);
+                if ui
+                    .add(egui::Button::new("Conversations").selected(self.conversation_panel.open))
+                    .clicked()
+                {
+                    if self.conversation_panel.open {
+                        self.conversation_panel.close();
+                    } else {
+                        self.conversation_panel.open = true;
+                    }
                 }
-            } else if self.summary.complete {
-                ui.weak(format!("{} packets", self.summary.packets.len()));
-            } else if self.index_failed {
-                ui.weak("Showing initial packets");
-            } else if show_reading {
-                ui.weak("Reading full activity…");
-            } else {
-                ui.weak(format!("{} packets", self.summary.packets.len()));
-            }
-            let compression = self.summary.format.compression;
-            if compression != Compression::Plain {
-                let label = match compression {
-                    Compression::Plain => "",
-                    Compression::Gzip => "gzip",
-                    Compression::Zstd => "zstd",
-                    Compression::Lz4 => "LZ4",
-                };
-                ui.weak(label)
-                    .on_hover_text("Seeking may decode earlier data in the compressed stream");
-            }
-            self.copy_action(ui, copies);
-            if ui
-                .add(egui::Button::new("Conversations").selected(self.conversation_panel.open))
-                .clicked()
-            {
-                if self.conversation_panel.open {
-                    self.conversation_panel.close();
-                } else {
-                    self.conversation_panel.open = true;
-                }
-            }
-            ui.checkbox(&mut self.protocol_colors, "Protocol colors");
-            if let Some(range) = self.range.as_ref() {
-                ui.monospace(format!(
-                    "Source selection  {}–{}",
-                    range.start + 1,
-                    range.end
-                ));
-            }
-        });
+                ui.checkbox(&mut self.protocol_colors, "Protocol colors");
+            });
+        }
         self.filter_controls(ui, palette);
         if let Some(error) = self.error.as_deref() {
             ui.colored_label(ui.visuals().error_fg_color, error);
