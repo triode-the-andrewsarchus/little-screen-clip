@@ -2,11 +2,13 @@ mod flow;
 mod mixer;
 mod noise;
 mod rig;
+mod spectrum;
+pub(super) use spectrum::{ROWS as SPECTRUM_ROWS, spectrum_row};
 pub(super) mod tuner;
 use super::*;
 use crate::tools::view::{plot_bg, plot_grid, trace_color};
 use egui::{Align2, FontId, Rect, Sense, Stroke, TextEdit, pos2, vec2};
-use meter::{N, db};
+use meter::db;
 
 const GOLD: Color32 = Color32::from_rgb(249, 183, 95);
 const AQUA: Color32 = Color32::from_rgb(80, 210, 190);
@@ -454,179 +456,7 @@ fn waveform(ui: &mut Ui, phase: &[[f32; 2]], height: f32) {
         p.add(egui::Shape::line(pts, Stroke::new(1.5, *color)));
     }
 }
-const WIDTH: usize = 512;
-pub(super) fn spectrum_row(bins: &[f32], rate: u32) -> Vec<f32> {
-    let bin = |i: usize| {
-        ((20. * 1000_f32.powf(i as f32 / WIDTH as f32)) * N as f32 / rate as f32).round() as usize
-    };
-    (0..WIDTH)
-        .map(|i| {
-            let start = bin(i).min(bins.len() - 1);
-            let end = bin(i + 1).max(start + 1).min(bins.len());
-            bins[start..end].iter().copied().fold(-120., f32::max)
-        })
-        .collect()
-}
 impl State {
-    pub(super) fn spectrum(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Spectrum · dBFS");
-            let mut hold = !self.hide_hold;
-            if ui
-                .checkbox(
-                    &mut hold,
-                    RichText::new("Peak hold").color(if ui.visuals().dark_mode {
-                        GOLD
-                    } else {
-                        ui.visuals().text_color()
-                    }),
-                )
-                .changed()
-            {
-                self.hide_hold = !hold;
-            }
-            if let Some((i, v)) = self
-                .meter
-                .bins
-                .iter()
-                .enumerate()
-                .skip(2)
-                .max_by(|a, b| a.1.total_cmp(b.1))
-                && *v > -110.
-            {
-                ui.monospace(format!(
-                    "{:.1} Hz    {v:.1} dBFS",
-                    i as f32 * self.setup.rate as f32 / N as f32
-                ));
-            }
-            ui.weak(format!(
-                "Hann  ·  {N} samples  ·  {:.2} Hz/bin",
-                self.setup.rate as f32 / N as f32
-            ));
-        });
-        let (r, res) = graph(ui, ((ui.available_height() - 54.) * 0.59).clamp(178., 400.));
-        let p = ui.painter();
-        let chart = Rect::from_min_max(r.min + vec2(44., 15.), r.max - vec2(21., 27.));
-        let y = |db: f32| chart.top() + (-db / 100.).clamp(0., 1.) * chart.height();
-        for db in [-100, -80, -60, -40, -20, 0] {
-            let py = y(db as f32);
-            p.hline(chart.x_range(), py, Stroke::new(1., plot_grid(ui)));
-            p.text(
-                pos2(chart.left() - 7., py),
-                Align2::RIGHT_CENTER,
-                db,
-                FontId::monospace(11.),
-                ui.visuals().text_color(),
-            );
-        }
-        for hz in [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000] {
-            let x = chart.left() + chart.width() * (hz as f32 / 20.).log10() / 3.;
-            p.vline(x, chart.y_range(), Stroke::new(1., plot_grid(ui)));
-            let label = if hz >= 1000 {
-                format!("{}k", hz / 1000)
-            } else {
-                hz.to_string()
-            };
-            p.text(
-                pos2(x, chart.bottom() + 13.),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::monospace(12.),
-                ui.visuals().text_color(),
-            );
-        }
-        if let Some(row) = self.history.back() {
-            let line = |values: &[f32], color, width| {
-                let points = values
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| {
-                        pos2(
-                            chart.left() + i as f32 * chart.width() / WIDTH as f32,
-                            y(*v),
-                        )
-                    })
-                    .collect();
-                p.add(egui::Shape::line(points, Stroke::new(width, color)));
-            };
-            if !self.hide_hold && !self.meter.hold.is_empty() {
-                line(
-                    &spectrum_row(&self.meter.hold, self.setup.rate),
-                    trace_color(ui, GOLD),
-                    1.,
-                );
-            }
-            line(row, trace_color(ui, BLUE), 2.);
-            if let Some(pt) = res.hover_pos().filter(|pt| chart.contains(*pt)) {
-                let t = (pt.x - chart.left()) / chart.width();
-                p.vline(
-                    pt.x,
-                    chart.y_range(),
-                    Stroke::new(1., ui.visuals().text_color()),
-                );
-                let v = row[((t * WIDTH as f32) as usize).min(WIDTH - 1)];
-                res.on_hover_text(format!("{:.1} Hz    {v:.1} dBFS", 20. * 1000_f32.powf(t)));
-            }
-        } else {
-            p.text(
-                chart.center(),
-                Align2::CENTER_CENTER,
-                "Waiting for audio",
-                FontId::proportional(17.),
-                ui.visuals().text_color(),
-            );
-        }
-        ui.add_space(8.);
-        ui.horizontal(|ui| {
-            ui.strong("Spectrogram");
-            ui.weak("20 Hz – 20 kHz   ·   Newest at bottom   ·   −100 to 0 dBFS");
-        });
-        self.spectrogram(ui);
-    }
-    fn spectrogram(&mut self, ui: &mut Ui) {
-        let (r, hover) = graph(ui, (ui.available_height() - 8.).clamp(106., 340.));
-        if self.history.is_empty() {
-            return;
-        }
-        let area = Rect::from_min_max(r.min + vec2(44., 0.), r.max - vec2(21., 0.));
-        let background = plot_bg(ui);
-        let mut image = egui::ColorImage::filled([WIDTH, 120], background);
-        for (i, row) in self.history.iter().rev().take(120).enumerate() {
-            for (x, db) in row.iter().enumerate() {
-                let [r, g, b, _] =
-                    little_clip_core::audio::inferno_colormap((1. + db / 100.).clamp(0., 1.));
-                // Blend the near-silent floor into the current plot surface.
-                let opacity = egui::remap_clamp(*db, -100.0..=-78., 0.0..=1.);
-                image[(x, 119 - i)] = background.lerp_to_gamma(Color32::from_rgb(r, g, b), opacity);
-            }
-        }
-        let options = egui::TextureOptions::NEAREST;
-        let texture = if let Some(tex) = &mut self.texture {
-            tex.set(image, options);
-            tex
-        } else {
-            self.texture
-                .insert(ui.ctx().load_texture("live-spectrum", image, options))
-        };
-        ui.painter().image(
-            texture.id(),
-            area,
-            Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-            Color32::WHITE,
-        );
-        if let Some(pt) = hover.hover_pos().filter(|p| area.contains(*p)) {
-            let t = (pt.x - area.left()) / area.width();
-            let row = ((area.bottom() - pt.y) / area.height() * 120.) as usize;
-            if let Some(values) = self.history.iter().rev().nth(row) {
-                let v = values[((t * WIDTH as f32) as usize).min(WIDTH - 1)];
-                ui.painter()
-                    .vline(pt.x, area.y_range(), (1., ui.visuals().text_color()));
-                ui.painter()
-                    .hline(area.x_range(), pt.y, (1., ui.visuals().text_color()));
-                hover.on_hover_text(format!("{:.1} Hz    {v:.1} dBFS", 20. * 1000_f32.powf(t)));
-            }
-        }
-    }
     pub(super) fn stereo(&self, ui: &mut Ui) {
         if ui.available_height() < 575. {
             ui.spacing_mut().interact_size.y = 25.;

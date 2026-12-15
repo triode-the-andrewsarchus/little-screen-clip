@@ -8,6 +8,7 @@ Use **Ctrl+K** to find a tool by name. The [full workbench review](workbench-ui-
 | [Uncertainty](#uncertainty-and-expression-entry) | Read the syntax while editing a valid or invalid expression | Evaluated every expression in the guide |
 | [Live rig](#live-rig-and-noise) | Follow signal levels, link and unlink hardware returns, bypass effects | Recorded a stereo take on virtual ports |
 | [Noise](#live-rig-and-noise) | Tune the filter and change Q while watching the preview | Compared the running filter with the plotted response |
+| [Spectrum](#spectrum) | Hover a note to locate its octaves in both plots | Checked A1 through A9 at four sample rates |
 | [Charts](#charts-and-meters) | Read axes, labels and overlays in both appearances | Reviewed desktop and compact layouts |
 | [Elements](#elements) | Change layouts and find the same element | Checked all 118 targets in every layout |
 | [Optics](#optics) | Load, distort, compare and save a photo | Checked folded and off-center images |
@@ -77,6 +78,14 @@ The [routing guide](../crates/clip-workbench/assets/live_audio/README.md) explai
 **Generator → Noise** offers an unfiltered source and low-pass, high-pass and band-pass modes. Drag the response to tune. The two plots distinguish filter gain from the level of the resulting source. A resonant filter can push peaks above full scale. The [REW generator](https://www.roomeqwizard.com/help/help_en-GB/html/siggen.html) and [Audio Test Bench](https://github.com/Michael-pdlsn/Audio-Test-Bench) informed the source grouping and preview.
 
 ![Noise filter with a high Q setting and the resulting waveform beyond full scale](assets/noise-filter.png)
+
+## Spectrum
+
+In **Audio → Spectrum**, hover a note in the color key to highlight that note across octaves. For example, A2 at 110 Hz, A3 at 220 Hz and A4 at 440 Hz all appear violet. Changing **A4** shifts the bands in both plots and shares the tuning reference with the tuner. Hover either plot to read the nearest note, frequency and level.
+
+![The A key highlights the A peaks across the spectrum and spectrogram](assets/spectrum-octaves.png)
+
+The [ColorChord display](https://github.com/cnlohr/colorchord/blob/949eddff626cc44b5e1cc21167d0c91fa2fe9145/ecc3/test/test.c#L194) inspired the repeating colors. Each semitone has a distinct hue. Height shows level in the live trace, and stronger colors show louder sounds in the spectrogram. The top reading identifies the strongest spectral peak, which can be a harmonic. A curve fitted to the neighboring FFT bins improves the frequency estimate for isolated bass tones. Closely spaced tones can still merge.
 
 ## Elements
 

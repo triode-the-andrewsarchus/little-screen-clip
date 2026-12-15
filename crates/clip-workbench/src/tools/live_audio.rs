@@ -324,7 +324,7 @@ impl State {
             if !m.bins.is_empty() {
                 self.history
                     .push_back(views::spectrum_row(&m.bins, self.setup.rate));
-                if self.history.len() > 120 {
+                if self.history.len() > views::SPECTRUM_ROWS {
                     self.history.pop_front();
                 }
             }
