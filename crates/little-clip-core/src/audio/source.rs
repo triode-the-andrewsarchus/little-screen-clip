@@ -140,6 +140,11 @@ fn cache() -> &'static Mutex<VecDeque<Cached>> {
     static CACHE: OnceLock<Mutex<VecDeque<Cached>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
 }
+pub(crate) fn release_pcm() {
+    if let Ok(mut cache) = cache().try_lock() {
+        cache.clear();
+    }
+}
 fn cached(key: Revision) -> Option<Arc<[u8]>> {
     let mut cache = cache().lock().ok()?;
     let index = cache

@@ -17,8 +17,8 @@ use crate::onnx_runtime::{
 
 /// Pure-Rust ONNX Runtime session for Segment Anything (MobileSAM).
 pub struct NativeSamSession {
-    encoder_session: ort::session::Session,
-    decoder_session: ort::session::Session,
+    encoder_session: crate::onnx_runtime::ModelSession,
+    decoder_session: crate::onnx_runtime::ModelSession,
     cached_embeddings: Option<ndarray::ArrayD<f32>>,
     orig_w: u32,
     orig_h: u32,

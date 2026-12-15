@@ -1,0 +1,199 @@
+//! Process-wide admission for resident inference sessions. Only inference
+//! workers wait here. The UI never waits for a model or its cache lock.
+
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+use std::time::{Duration, Instant};
+
+const MIB: u64 = 1024 * 1024;
+const HEADROOM: u64 = 2048 * MIB;
+static GOVERNOR: MemoryGovernor = MemoryGovernor::new();
+
+// Permit small paired models (e.g. SAM encoder and decoder). A heavyweight
+// session owns all slots until its actual runtime or child process retires.
+const SLOTS: usize = 4;
+struct MemoryGovernor {
+    used: AtomicUsize,
+    waiting: AtomicUsize,
+    pressure_epoch: AtomicUsize,
+    hooks: Mutex<Vec<fn()>>,
+}
+
+impl MemoryGovernor {
+    const fn new() -> Self {
+        Self {
+            used: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
+            pressure_epoch: AtomicUsize::new(0),
+            hooks: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn reserve(&self, slots: usize) -> bool {
+        self.used
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                (used + slots <= SLOTS).then_some(used + slots)
+            })
+            .is_ok()
+    }
+
+    fn trim(&self) {
+        self.pressure_epoch.fetch_add(1, Ordering::Release);
+        crate::audio::release_pcm();
+        crate::model3d::release_models();
+        let hooks = self.hooks.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for release in hooks {
+            release();
+        }
+    }
+}
+
+/// Register once per static cache. The callback must skip busy entries.
+pub fn register_cache(release: fn()) {
+    GOVERNOR
+        .hooks
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(release);
+}
+
+/// Cache owners can cheaply notice pressure on their next update.
+pub fn pressure_epoch() -> usize {
+    GOVERNOR.pressure_epoch.load(Ordering::Acquire)
+}
+
+/// Active workers can yield a cached session at a safe batch boundary.
+pub fn model_waiting() -> bool {
+    GOVERNOR.waiting.load(Ordering::Acquire) != 0
+}
+
+/// Lifetime reservation held through session destruction or child reaping.
+#[derive(Debug)]
+pub struct ModelLease(usize);
+
+impl ModelLease {
+    /// Wait for a bounded time for a conflicting model to retire.
+    ///
+    /// # Errors
+    /// Returns a retryable error on cancellation or sustained contention.
+    pub fn acquire(weights: u64, cancelled: impl Fn() -> bool) -> Result<Self, String> {
+        let slots = if weights >= 512 * MIB {
+            SLOTS
+        } else if weights >= 128 * MIB {
+            2
+        } else {
+            1
+        };
+        if cancelled() {
+            return Err("Model loading cancelled".into());
+        }
+        if GOVERNOR.reserve(slots) {
+            return Ok(Self(slots));
+        }
+        GOVERNOR.waiting.fetch_add(1, Ordering::AcqRel);
+        GOVERNOR.trim();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let result = loop {
+            if cancelled() {
+                break Err("Model loading cancelled".into());
+            }
+            if GOVERNOR.reserve(slots) {
+                break Ok(Self(slots));
+            }
+            if Instant::now() >= deadline {
+                break Err("Another model is still in use. Try again shortly.".into());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        GOVERNOR.waiting.fetch_sub(1, Ordering::AcqRel);
+        result
+    }
+
+    /// Check fresh available RAM before constructing a CPU execution provider.
+    ///
+    /// # Errors
+    /// Refuses unknown or insufficient headroom, including cgroup limits.
+    pub fn check_cpu(&self, weights: u64) -> Result<(), String> {
+        let required = cpu_requirement(weights);
+        if available_bytes().is_some_and(|free| free >= required) {
+            return Ok(());
+        }
+        GOVERNOR.trim();
+        if available_bytes().is_some_and(|free| free >= required) {
+            return Ok(());
+        }
+        Err(format!(
+            "CPU inference needs at least {} MiB available including desktop headroom",
+            required / MIB
+        ))
+    }
+}
+
+impl Drop for ModelLease {
+    fn drop(&mut self) {
+        GOVERNOR.used.fetch_sub(self.0, Ordering::AcqRel);
+    }
+}
+
+// Allow for expansion, activations and temporary copies in addition to weights.
+fn cpu_requirement(weights: u64) -> u64 {
+    HEADROOM.saturating_add(weights.saturating_mul(3).max(512 * MIB))
+}
+
+fn available_bytes() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = info
+        .lines()
+        .find_map(|line| line.strip_prefix("MemAvailable:"))?;
+    let mut free = line
+        .split_whitespace()
+        .next()?
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(1024)?;
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    if let Some(path) = cgroup.lines().find_map(|line| line.strip_prefix("0::/")) {
+        let root = std::path::Path::new("/sys/fs/cgroup");
+        for relative in std::path::Path::new(path).ancestors() {
+            if !relative
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            {
+                return None;
+            }
+            let dir = root.join(relative);
+            let Ok(limit) = std::fs::read_to_string(dir.join("memory.max")) else {
+                continue;
+            };
+            if limit.trim() == "max" {
+                continue;
+            }
+            let used = std::fs::read_to_string(dir.join("memory.current")).ok()?;
+            free = free.min(
+                limit
+                    .trim()
+                    .parse::<u64>()
+                    .ok()?
+                    .saturating_sub(used.trim().parse().ok()?),
+            );
+        }
+    }
+    Some(free)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn giant_models_exclude_other_sessions_but_small_pairs_fit() {
+        let governor = MemoryGovernor::new();
+        assert!(governor.reserve(1));
+        assert!(governor.reserve(1));
+        assert!(!governor.reserve(SLOTS));
+        assert_eq!(governor.used.load(Ordering::Acquire), 2);
+        assert!(cpu_requirement(2326336512) > 8 * 1024 * MIB);
+        assert_eq!(cpu_requirement(u64::MAX), u64::MAX);
+    }
+}

@@ -78,6 +78,7 @@ fn index_with_cache(
         if missing.is_empty() {
             continue;
         }
+        yield_to_waiting_model(&mut embedder, cancelled);
         if cancelled.load(Ordering::Relaxed) {
             return;
         }
@@ -109,6 +110,20 @@ fn index_with_cache(
         }
         if !results.is_empty() && output.send(results).is_err() {
             return;
+        }
+    }
+}
+
+fn yield_to_waiting_model(embedder: &mut Option<Option<SiglipEmbedder>>, cancelled: &AtomicBool) {
+    // Yield only between batches. The next uncached batch can reload the
+    // encoder after the waiting query has acquired its reservation.
+    if matches!(*embedder, Some(Some(_))) && little_clip_core::memory::model_waiting() {
+        *embedder = None;
+        while little_clip_core::memory::model_waiting() {
+            if cancelled.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
         }
     }
 }

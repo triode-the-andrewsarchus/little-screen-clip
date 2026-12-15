@@ -117,6 +117,11 @@ impl ModelCache {
 }
 
 static MODEL_CACHE: Mutex<Option<ModelCache>> = Mutex::new(None);
+pub(crate) fn release_models() {
+    if let Ok(mut cache) = MODEL_CACHE.try_lock() {
+        *cache = None;
+    }
+}
 
 /// Counts the cache-owned allocation footprint; callers' allocations and Arc
 /// reference counts are deliberately outside this cache budget.

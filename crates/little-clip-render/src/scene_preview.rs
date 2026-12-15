@@ -51,6 +51,7 @@ struct Entry {
 pub(crate) struct PreviewCache {
     entries: HashMap<Key, Entry>,
     clock: u64,
+    pressure_epoch: usize,
 }
 
 impl PreviewCache {
@@ -59,6 +60,12 @@ impl PreviewCache {
         key: Key,
         bake: impl FnOnce(Arc<AtomicBool>) -> Result<OrbitLoop, String> + Send + 'static,
     ) -> Preview {
+        let epoch = little_clip_core::memory::pressure_epoch();
+        if self.pressure_epoch != epoch {
+            self.pressure_epoch = epoch;
+            self.entries
+                .retain(|old, entry| old == &key || matches!(entry.value, Value::Pending(_)));
+        }
         self.entries.retain(|old, _| {
             old.path != key.path
                 || (old.modified == key.modified

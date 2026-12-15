@@ -15,8 +15,9 @@ use crate::{
     file_manager::{gallery::thumbnail, search::PreviewContext},
     file_source::FileSource,
     onnx_runtime::{
-        SIGLIP2_GIANT_MODEL_NAME, SIGLIP2_GIANT_TEXT_MODEL_NAME, SIGLIP2_GIANT_TOKENIZER_NAME,
-        ensure_model, load_session, models_cache_dir,
+        ModelSession, SIGLIP2_GIANT_MODEL_NAME, SIGLIP2_GIANT_TEXT_MODEL_NAME,
+        SIGLIP2_GIANT_TOKENIZER_NAME, ensure_model_cancellable, load_session_cancellable,
+        models_cache_dir,
     },
 };
 
@@ -33,7 +34,7 @@ const MIN_NORM_EPSILON: f32 = 1e-7;
 
 /// Vision feature extractor backed by a SigLIP 2 Giant ONNX model.
 pub struct SiglipEmbedder {
-    session: ort::session::Session,
+    session: ModelSession,
     /// Revision captured around session creation, rather than after inference.
     pub(super) encoder_revision: Vec<u8>,
 }
@@ -56,15 +57,16 @@ impl SiglipEmbedder {
         if cancelled.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
-        let model_path = ensure_model(SIGLIP2_GIANT_MODEL_NAME, None)
-            .map_err(|e| format!("Failed to ensure SigLIP 2 model: {e}"))?;
+        let model_path =
+            ensure_model_cancellable(SIGLIP2_GIANT_MODEL_NAME, None, cancelled, |_, _| {})
+                .map_err(|e| format!("Failed to ensure SigLIP 2 model: {e}"))?;
         if cancelled.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
 
         let encoder_revision =
             super::cache::model_revision().ok_or("Cannot identify SigLIP vision model")?;
-        let session = load_session(&model_path)
+        let session = load_session_cancellable(&model_path, cancelled)
             .map_err(|e| format!("ORT SigLIP 2 model load failed: {e}"))?;
         if super::cache::model_revision().as_ref() != Some(&encoder_revision) {
             return Err("SigLIP vision model changed while loading".into());
@@ -300,7 +302,7 @@ pub fn normalize_l2(vec: &mut [f32]) {
 
 /// Text feature extractor backed by a SigLIP 2 Giant ONNX model and tokenizer.
 pub struct SiglipTextEmbedder {
-    session: ort::session::Session,
+    session: ModelSession,
     tokenizer: tokenizers::Tokenizer,
     revision: TextRevision,
 }
@@ -343,30 +345,37 @@ static TEXT_ENCODER_CACHE: Mutex<Option<(TextRevision, SiglipTextEmbedder)>> = M
 
 /// Releases any cached SigLIP text encoder ONNX session when similarity mode retires.
 pub(super) fn clear_text_encoder_cache() {
-    if let Ok(mut cached) = TEXT_ENCODER_CACHE.lock() {
+    if let Ok(mut cached) = TEXT_ENCODER_CACHE.try_lock() {
         *cached = None;
     }
 }
 
 /// Reuses the serialized text worker's loaded session across concept searches.
 pub(super) fn embed_query(prompt: &str, cancelled: &AtomicBool) -> Result<Vec<f32>, String> {
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| little_clip_core::memory::register_cache(clear_text_encoder_cache));
     let mut cached = TEXT_ENCODER_CACHE
         .lock()
         .map_err(|_| "Text encoder cache unavailable")?;
     if cancelled.load(Ordering::Relaxed) {
+        *cached = None;
         return Err("Search cancelled".into());
     }
     let (revision, encoder) = reuse_text_encoder(&mut cached, cached_text_revision(), || {
-        let encoder = SiglipTextEmbedder::try_new()?;
+        let encoder = SiglipTextEmbedder::try_new(cancelled)?;
         Ok((encoder.revision.clone(), encoder))
     })?;
     if cancelled.load(Ordering::Relaxed) {
+        *cached = None;
         return Err("Search cancelled".into());
     }
     let result = encoder.embed_text(prompt);
     if cached_text_revision().as_ref() != Some(revision) {
         *cached = None;
         return Err("SigLIP text encoder changed during search".into());
+    }
+    if cancelled.load(Ordering::Relaxed) || little_clip_core::memory::model_waiting() {
+        *cached = None;
     }
     result
 }
@@ -377,18 +386,20 @@ impl SiglipTextEmbedder {
     /// # Errors
     ///
     /// Returns an error if the model or tokenizer cannot be loaded.
-    pub fn try_new() -> Result<Self, String> {
-        let model_path = ensure_model(SIGLIP2_GIANT_TEXT_MODEL_NAME, None)
-            .map_err(|e| format!("Failed to ensure SigLIP 2 text model: {e}"))?;
-        let tokenizer_path = ensure_model(SIGLIP2_GIANT_TOKENIZER_NAME, None)
-            .map_err(|e| format!("Failed to ensure SigLIP 2 tokenizer: {e}"))?;
+    pub fn try_new(cancelled: &AtomicBool) -> Result<Self, String> {
+        let model_path =
+            ensure_model_cancellable(SIGLIP2_GIANT_TEXT_MODEL_NAME, None, cancelled, |_, _| {})
+                .map_err(|e| format!("Failed to ensure SigLIP 2 text model: {e}"))?;
+        let tokenizer_path =
+            ensure_model_cancellable(SIGLIP2_GIANT_TOKENIZER_NAME, None, cancelled, |_, _| {})
+                .map_err(|e| format!("Failed to ensure SigLIP 2 tokenizer: {e}"))?;
         let revision = text_revision(&model_path, &tokenizer_path)
             .ok_or("Cannot identify SigLIP text model and tokenizer")?;
 
         let tokenizer = tokenizers::Tokenizer::from_file(&tokenizer_path)
             .map_err(|e| format!("Failed to load SigLIP 2 tokenizer: {e}"))?;
 
-        let session = load_session(&model_path)
+        let session = load_session_cancellable(&model_path, cancelled)
             .map_err(|e| format!("ORT SigLIP 2 text model load failed: {e}"))?;
 
         if text_revision(&model_path, &tokenizer_path).as_ref() != Some(&revision) {
@@ -571,7 +582,8 @@ mod tests {
     #[test]
     #[ignore = "requires cached SigLIP model and CUDA GPU"]
     fn vision_kernels_execute_on_cuda() {
-        ensure_model(SIGLIP2_GIANT_MODEL_NAME, None).expect("ensure FP16 vision graph and weights");
+        crate::onnx_runtime::ensure_model(SIGLIP2_GIANT_MODEL_NAME, None)
+            .expect("ensure FP16 vision graph and weights");
         assert!(crate::onnx_runtime::is_model_cached(
             SIGLIP2_GIANT_MODEL_NAME
         ));
@@ -593,7 +605,7 @@ mod tests {
             "fp16" => (
                 "fp16",
                 SIGLIP2_GIANT_MODEL_NAME,
-                ensure_model(SIGLIP2_GIANT_MODEL_NAME, None)
+                crate::onnx_runtime::ensure_model(SIGLIP2_GIANT_MODEL_NAME, None)
                     .expect("ensure FP16 vision graph and weights"),
             ),
             "int8" => {
@@ -655,7 +667,6 @@ mod tests {
             "Set SIMILARITY_SAMPLES_DIR to the cat/burger fixture directory"
         );
         let mut vision = SiglipEmbedder::try_new().expect("Initialize vision encoder");
-        let mut text = SiglipTextEmbedder::try_new().expect("Initialize text encoder");
         let vectors = vision
             .embed_batch(
                 &[cat_path, burger_path],
@@ -665,6 +676,9 @@ mod tests {
             .unwrap();
         let cat = vectors[0].to_vec();
         let burger = vectors[1].to_vec();
+        drop(vision);
+        let mut text =
+            SiglipTextEmbedder::try_new(&AtomicBool::new(false)).expect("Initialize text encoder");
         let cat_text = text.embed_text("cat").unwrap();
         let food_text = text.embed_text("food").unwrap();
         let score = |a: &[f32], b: &[f32]| {

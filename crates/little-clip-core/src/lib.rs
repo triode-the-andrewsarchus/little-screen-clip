@@ -43,6 +43,7 @@ pub mod presentation {
 pub mod markdown_metadata;
 pub mod media_backend;
 pub mod media_stream;
+pub mod memory;
 pub mod natural_sort;
 pub mod notebook;
 pub mod page_region;

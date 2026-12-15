@@ -60,15 +60,41 @@ impl Paths {
     pub fn models(&self) -> PathBuf {
         self.data.join("models")
     }
-    /// Checks required runtime/model files on the worker; does not start inference.
-    pub fn configured(&self, role: Role) -> bool {
-        let files: &[&str] = match role {
+    fn model_files(role: Role) -> &'static [&'static str] {
+        match role {
             Role::Embedding => &[
                 "embeddinggemma-2-Q8_0.gguf",
                 "mmproj-embeddinggemma-2-Q8_0.gguf",
             ],
             Role::Answer => &["Qwen_Qwen3.5-9B-Q8_0.gguf"],
-        };
+        }
+    }
+
+    fn reserve_model(
+        &self,
+        role: Role,
+        backend: &str,
+        deadline: Instant,
+        token: &AtomicBool,
+    ) -> Result<little_clip_core::memory::ModelLease, String> {
+        let weights = Paths::model_files(role)
+            .iter()
+            .filter_map(|name| self.models().join(name).metadata().ok())
+            .map(|file| file.len())
+            .sum::<u64>();
+        let lease = little_clip_core::memory::ModelLease::acquire(weights, || {
+            check_deadline(deadline, token).is_err()
+        })?;
+        if backend == "cpu" {
+            lease.check_cpu(weights)?;
+        }
+        check_deadline(deadline, token)?;
+        Ok(lease)
+    }
+
+    /// Checks required runtime and model files without starting inference.
+    pub fn configured(&self, role: Role) -> bool {
+        let files = Self::model_files(role);
         self.runtime().join("lib/libclip-search.so").is_file()
             && (role == Role::Embedding || self.runtime().join("lib/libclip-answer.so").is_file())
             && files.iter().all(|name| self.models().join(name).is_file())
@@ -101,6 +127,7 @@ type Replies = mpsc::Receiver<Result<Value, ModelFailure>>;
 /// Calls block the owning worker, never the UI. Dropping the model kills/reaps
 /// its child and joins the reply reader. Inputs are prepared data, not source paths.
 pub struct Model {
+    lease: Option<little_clip_core::memory::ModelLease>,
     child: Child,
     input: ChildStdin,
     replies: Replies,
@@ -187,6 +214,7 @@ impl Model {
         token: &AtomicBool,
     ) -> Result<Self, String> {
         check_deadline(deadline, token)?;
+        let lease = paths.reserve_model(role, backend, deadline, token)?;
         let mut request = little_clip_core::process::CommandRequest::new("python3")
             .die_with_parent()
             .arg("-I")
@@ -231,6 +259,7 @@ impl Model {
             }
         };
         let mut model = Self {
+            lease: Some(lease),
             child,
             input,
             replies,
@@ -411,6 +440,7 @@ impl Model {
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
+        self.lease = None;
     }
     /// Requests validated UTF-8 passage boundaries for the supplied text.
     ///

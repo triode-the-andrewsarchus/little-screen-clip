@@ -16,6 +16,7 @@ mod render;
 pub use render::{WavEncoding, WavRenderOptions, render_wav};
 pub(crate) mod sampled_wave;
 mod source;
+pub(crate) use source::release_pcm;
 pub use source::{
     AudioInput, SeekableAudio, ToolAudioInput, from_file as audio_input_from_file,
     needs_audio_preparation, open_audio_input, open_tool_audio_input,

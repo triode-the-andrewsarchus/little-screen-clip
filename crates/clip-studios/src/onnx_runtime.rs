@@ -73,6 +73,24 @@ pub fn get_ort_environment() -> Result<ort::environment::Environment, String> {
     Ok(env)
 }
 
+/// The runtime is destroyed before its process-wide memory reservation.
+pub struct ModelSession {
+    session: ort::session::Session,
+    _lease: little_clip_core::memory::ModelLease,
+}
+
+impl std::ops::Deref for ModelSession {
+    type Target = ort::session::Session;
+    fn deref(&self) -> &Self::Target {
+        &self.session
+    }
+}
+impl std::ops::DerefMut for ModelSession {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.session
+    }
+}
+
 /// Loads an ONNX model with CUDA device 0, falling back to CPU with a warning.
 ///
 /// Registration can succeed even if CUDA fails during session creation. Both stages
@@ -82,8 +100,19 @@ pub fn get_ort_environment() -> Result<ort::environment::Environment, String> {
 /// # Errors
 /// Returns an error if the environment, session options, or model cannot be loaded
 /// on either provider. A failed CPU retry retains the CUDA error for diagnostics.
-pub fn load_session(path: &std::path::Path) -> Result<ort::session::Session, String> {
-    load_session_with_options(path, Ok)
+pub fn load_session(path: &std::path::Path) -> Result<ModelSession, String> {
+    load_session_cancellable(path, &AtomicBool::new(false))
+}
+
+/// Loads a session while allowing cancellation during memory admission.
+///
+/// # Errors
+/// Returns load or admission failures, including cancellation.
+pub fn load_session_cancellable(
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> Result<ModelSession, String> {
+    load_session_with_options(path, cancelled, Ok)
 }
 
 /// Conservative upper bound on CUDA EP arena allocation so desktop compositors keep headroom.
@@ -119,12 +148,28 @@ fn configure_bounded_session(
 
 fn load_session_with_options(
     path: &std::path::Path,
+    cancelled: &AtomicBool,
     configure: impl Fn(
         ort::session::builder::SessionBuilder,
     ) -> Result<ort::session::builder::SessionBuilder, String>,
-) -> Result<ort::session::Session, String> {
+) -> Result<ModelSession, String> {
+    let mut weights = path.metadata().map_err(|e| e.to_string())?.len();
+    if path
+        .file_name()
+        .is_some_and(|name| name == SIGLIP2_GIANT_MODEL_NAME)
+    {
+        let external = path.with_file_name(SIGLIP2_GIANT_MODEL_DATA_NAME);
+        // Custom single-file exports have no external weights sidecar.
+        match external.metadata() {
+            Ok(meta) => weights = weights.saturating_add(meta.len()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
     load_session_with_loader(
         &path.display().to_string(),
+        weights,
+        cancelled,
         bounded_cuda_provider(),
         |builder| configure(configure_bounded_session(builder)?),
         |mut builder| builder.commit_from_file(path).map_err(|e| e.to_string()),
@@ -132,14 +177,13 @@ fn load_session_with_options(
 }
 
 /// Loads a bundled model using the same CUDA/CPU fallback as cached models.
-pub(crate) fn load_bundled_session(
-    name: &str,
-    bytes: &[u8],
-) -> Result<ort::session::Session, String> {
+pub(crate) fn load_bundled_session(name: &str, bytes: &[u8]) -> Result<ModelSession, String> {
     load_session_with_loader(
         name,
+        bytes.len() as u64,
+        &AtomicBool::new(false),
         // Small coordinate errors become visible pixel shifts at full resolution.
-        ort::ep::CUDA::default().with_tf32(false),
+        bounded_cuda_provider().with_tf32(false),
         |builder| builder.with_intra_threads(4).map_err(|e| e.to_string()),
         |mut builder| builder.commit_from_memory(bytes).map_err(|e| e.to_string()),
     )
@@ -147,40 +191,52 @@ pub(crate) fn load_bundled_session(
 
 fn load_session_with_loader(
     name: &str,
+    weights: u64,
+    cancelled: &AtomicBool,
     cuda: ort::ep::CUDA,
     configure: impl Fn(
         ort::session::builder::SessionBuilder,
     ) -> Result<ort::session::builder::SessionBuilder, String>,
     load: impl Fn(ort::session::builder::SessionBuilder) -> Result<ort::session::Session, String>,
-) -> Result<ort::session::Session, String> {
+) -> Result<ModelSession, String> {
     use ort::ep::ExecutionProvider;
 
+    let lease = little_clip_core::memory::ModelLease::acquire(weights, || {
+        cancelled.load(Ordering::Relaxed)
+    })?;
     let env = get_ort_environment()?;
     let build =
         || ort::session::Session::builder(&env).map_err(|e| format!("ORT builder failed: {e}"));
     let mut builder = build()?;
-    if let Err(error) = cuda.register(&mut builder) {
-        tracing::warn!(%error, model = name, "ONNX Runtime: CUDA registration failed; using CPU");
-        // Discard potentially modified options after failed provider registration.
-        return load(configure(build()?)?).map_err(|cpu_error| {
-            format!("ORT model load failed: CUDA registration: {error}; CPU: {cpu_error}")
-        });
-    }
-    match load(configure(builder)?) {
+    let gpu = match cuda.register(&mut builder) {
+        Ok(()) => load(configure(builder)?),
+        Err(error) => Err(format!("registration: {error}")),
+    };
+    let session = match gpu {
         Ok(session) => {
             tracing::info!(
                 model = name,
                 "ONNX Runtime: CUDA session initialized (device 0)"
             );
-            Ok(session)
+            session
         }
-        Err(cuda_error) => {
-            tracing::warn!(%cuda_error, model = name, "ONNX Runtime: CUDA session failed; retrying on CPU");
-            load(configure(build()?)?).map_err(|cpu_error| {
-                format!("ORT model load failed: CUDA: {cuda_error}; CPU: {cpu_error}")
-            })
+        Err(error) => {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err("Model loading cancelled".into());
+            }
+            lease
+                .check_cpu(weights)
+                .map_err(|reason| format!("CUDA: {error}; {reason}"))?;
+            tracing::warn!(%error, model = name, "ONNX Runtime: CUDA unavailable; retrying on CPU");
+            // Never reuse options after failed CUDA provider registration.
+            load(configure(build()?)?)
+                .map_err(|cpu| format!("ORT model load failed: CUDA: {error}; CPU: {cpu}"))?
         }
-    }
+    };
+    Ok(ModelSession {
+        session,
+        _lease: lease,
+    })
 }
 
 /// Resolves the download URL for a named model, checking any explicit override first,
@@ -667,7 +723,7 @@ pub fn assert_cuda_execution(model_name: &str, run: impl FnOnce(&mut ort::sessio
     assert_cuda_execution_with_loader(
         model_name,
         |prefix| {
-            load_session_with_options(&model, |builder| {
+            load_session_with_options(&model, &AtomicBool::new(false), |builder| {
                 builder.with_profiling(prefix).map_err(|e| e.to_string())
             })
         },
@@ -686,7 +742,9 @@ pub(crate) fn assert_bundled_cuda_execution(
         |prefix| {
             load_session_with_loader(
                 name,
-                ort::ep::CUDA::default().with_tf32(false),
+                bytes.len() as u64,
+                &AtomicBool::new(false),
+                bounded_cuda_provider().with_tf32(false),
                 |builder| {
                     let builder = builder.with_intra_threads(4).map_err(|e| e.to_string())?;
                     builder.with_profiling(prefix).map_err(|e| e.to_string())
@@ -701,7 +759,7 @@ pub(crate) fn assert_bundled_cuda_execution(
 #[cfg(any(test, feature = "test-support"))]
 fn assert_cuda_execution_with_loader(
     model_name: &str,
-    load: impl FnOnce(&Path) -> Result<ort::session::Session, String>,
+    load: impl FnOnce(&Path) -> Result<ModelSession, String>,
     run: impl FnOnce(&mut ort::session::Session),
 ) {
     let profile = tempfile::tempdir().unwrap();

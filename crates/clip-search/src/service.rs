@@ -517,11 +517,12 @@ impl Worker {
         if self.roots_dirty {
             self.update_roots(false);
         }
-        if !self.config.keep_model_loaded
-            && self
-                .model
-                .as_ref()
-                .is_some_and(|model| model.last_used.elapsed() > Duration::from_secs(300))
+        if little_clip_core::memory::model_waiting()
+            || !self.config.keep_model_loaded
+                && self
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| model.last_used.elapsed() > Duration::from_secs(300))
         {
             self.model = None;
             self.snapshot.lock().unwrap().backend = None;
